@@ -375,6 +375,30 @@ public enum MapLODLayout {
         }
     }
 
+    /// 军牌跟随军团，优先下方，遇到城名或其他军牌才移到上方。碰撞按文字实宽计算。
+    /// 城名使用独立的只读网格，不因军团移动反复重排。
+    public static func placeTroopBadge(
+        x: Float, y: Float, lift: Float, width: Float, height: Float,
+        viewportWidth: Float, viewportHeight: Float,
+        cities: SpatialGrid, badges: inout SpatialGrid
+    ) -> Float? {
+        let halfW = width * 0.5 + 1.5
+        let halfH = height * 0.5 + 1.0
+        guard width > 0, height > 0, lift > 0,
+              x >= halfW, x + halfW <= viewportWidth,
+              viewportWidth.isFinite, viewportHeight.isFinite else { return nil }
+        for side in 0..<2 {
+            let dy = side == 0 ? lift : -lift
+            let centerY = y + dy
+            guard centerY >= halfH, centerY + halfH <= viewportHeight else { continue }
+            let rect = ScreenRect(minX: x - halfW, maxX: x + halfW, minY: centerY - halfH, maxY: centerY + halfH)
+            guard !cities.overlaps(rect), !badges.overlaps(rect) else { continue }
+            badges.insert(rect)
+            return dy
+        }
+        return nil
+    }
+
     /// 8 方位智能防遮挡排布（v19.0.0 增强稳态锚点记忆与粘性防闪烁）：
     /// - 恒定 4pt 城标呼吸间距（`clearance = 4.0`）；
     /// - 优先复用上一帧稳定方位 `preferredAnchors` 并为已在屏城名 `stickyIds` 提供同级稳态加权，彻底消灭微拖/微缩放闪跳；
@@ -443,27 +467,23 @@ public enum MapLODLayout {
             let gap = c.emblemRadiusPx + clearancePx
             let diagGap = gap * 0.78
 
-            let offsets: [(Float, Float)] = [
-                (0, -(gap + halfH)),                           // 0: 正北 N
-                (0, (gap + halfH)),                            // 1: 正南 S
-                (gap + halfW, 0),                              // 2: 正东 E
-                (-(gap + halfW), 0),                           // 3: 正西 W
-                (diagGap + halfW * 0.72, -(diagGap + halfH)),  // 4: 东北 NE
-                (-(diagGap + halfW * 0.72), -(diagGap + halfH)),// 5: 西北 NW
-                (diagGap + halfW * 0.72, (diagGap + halfH)),   // 6: 东南 SE
-                (-(diagGap + halfW * 0.72), (diagGap + halfH)),// 7: 西南 SW
-            ]
-
-            // v19.0.0 优先尝试上一帧锁定方位，避免拖屏/微缩放时城名反复在南北东西之间跳跃闪烁
-            var tryOrder = [0, 1, 2, 3, 4, 5, 6, 7]
-            if let pref = preferredAnchors[c.id], pref > 0 && pref < offsets.count {
-                tryOrder.removeAll { $0 == pref }
-                tryOrder.insert(pref, at: 0)
-            }
-
-            var chosen: PlacedLabel? = nil
-            for idx in tryOrder {
-                let off = offsets[idx]
+            // 先试上帧锚点，再按固定方向补齐，不为每个候选分配偏移表和顺序数组。
+            let preferred = preferredAnchors[c.id] ?? 0
+            let first = (0..<8).contains(preferred) ? preferred : 0
+            var chosen: PlacedLabel?
+            for attempt in 0..<8 {
+                let idx = attempt == 0 ? first : (attempt <= first ? attempt - 1 : attempt)
+                let off: (Float, Float)
+                switch idx {
+                case 0: off = (0, -(gap + halfH))
+                case 1: off = (0, gap + halfH)
+                case 2: off = (gap + halfW, 0)
+                case 3: off = (-(gap + halfW), 0)
+                default:
+                    let dx = diagGap + halfW * 0.72
+                    let dy = diagGap + halfH
+                    off = (idx.isMultiple(of: 2) ? dx : -dx, idx < 6 ? -dy : dy)
+                }
                 let cx = c.screenX + off.0
                 let cy = c.screenY + off.1
                 let box = ScreenRect(
@@ -472,10 +492,8 @@ public enum MapLODLayout {
                     minY: cy - halfH - padY,
                     maxY: cy + halfH + padY
                 )
-                if !c.forceShow {
-                    if box.minX < 2 || box.maxX > viewportWidth - 2 || box.minY < 2 || box.maxY > viewportHeight - 2 {
-                        continue
-                    }
+                if box.minX < 2 || box.maxX > viewportWidth - 2 || box.minY < 2 || box.maxY > viewportHeight - 2 {
+                    continue
                 }
                 if !grid.overlaps(box, ignoringOwner: c.id) {
                     chosen = PlacedLabel(id: c.id, offsetX: off.0, offsetY: off.1, anchorIndex: idx, rect: box)
@@ -488,12 +506,21 @@ public enum MapLODLayout {
                 let er = c.emblemRadiusPx + 1.5
                 grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
                 placed.append(hit)
-            } else if c.forceShow {
-                let off = offsets[0]
-                let cx = c.screenX + off.0, cy = c.screenY + off.1
-                let box = ScreenRect(minX: cx - halfW - padX, maxX: cx + halfW + padX, minY: cy - halfH - padY, maxY: cy + halfH + padY)
-                grid.insert(box)
-                placed.append(PlacedLabel(id: c.id, offsetX: off.0, offsetY: off.1, anchorIndex: 0, rect: box))
+            } else if c.forceShow, c.screenX >= 0, c.screenX <= viewportWidth,
+                      c.screenY >= 0, c.screenY <= viewportHeight {
+                // 角落的选中城名可沿边内收；仍不可直接盖住已有文字。
+                let dx = halfW + padX, dy = halfH + padY
+                guard dx * 2 + 4 <= viewportWidth, dy * 2 + 4 <= viewportHeight else { continue }
+                let cx = min(viewportWidth - 2 - dx, max(2 + dx, c.screenX))
+                for idx in 0...1 {
+                    let cy = c.screenY + (idx == 0 ? -1 : 1) * (gap + halfH)
+                    guard cy >= dy + 2, cy + dy <= viewportHeight - 2 else { continue }
+                    let box = ScreenRect(minX: cx - dx, maxX: cx + dx, minY: cy - dy, maxY: cy + dy)
+                    guard !grid.overlaps(box, ignoringOwner: c.id) else { continue }
+                    grid.insert(box)
+                    placed.append(PlacedLabel(id: c.id, offsetX: cx - c.screenX, offsetY: cy - c.screenY, anchorIndex: idx, rect: box))
+                    break
+                }
             }
         }
         return placed

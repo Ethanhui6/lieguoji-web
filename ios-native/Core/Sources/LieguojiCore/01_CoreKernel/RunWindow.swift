@@ -140,6 +140,9 @@ public enum RunWindow {
             func combat(_ a: JS) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
                 let aid = a.fieldString("id")
                 if let c = memo[aid] { return c }
+                if sharedSupplyCtx == nil && regimesOn && UnitKinds.enabled {
+                    sharedSupplyCtx = ArmyTactics.SupplyContext(r, soa: anyCaptured ? nil : soa, space: space)
+                }
                 let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa); memo[aid] = c; return c
             }
             let attacker: String?

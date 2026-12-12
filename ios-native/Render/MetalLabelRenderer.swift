@@ -146,13 +146,17 @@ final class MetalLabelRenderer {
             return float4(rgb, finalA);
         }
         if (in.extra.y > 0.5 && in.extra.y < 1.5) {
-            // 实心圆角军牌 / 血条微阴影
-            float2 d = abs(in.uv - float2(0.5)) * 2.0;
-            float corner = length(max(d - float2(0.72, 0.45), float2(0.0)));
-            float edge = 1.0 - smoothstep(0.22, 0.34, corner);
-            float a = edge * aMaster;
-            if (a <= 0.004) discard_fragment();
-            return float4(in.fill.rgb, a);
+            // 实际宽高比下的圆角距离场，避免窄进度条与长数字两端被裁掉。
+            float aspect = abs(in.extra.x);
+            bool plate = in.extra.x > 0.0;
+            float2 extent = float2(aspect, 1.0);
+            float radius = min(plate ? 0.46 : 0.85, aspect);
+            float2 d = abs(in.uv * 2.0 - 1.0) * extent - extent + radius;
+            float sd = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
+            float aa = max(0.012, 0.65 * fwidth(sd));
+            float a = (1.0 - smoothstep(-aa, aa, sd)) * aMaster;
+            float rim = plate ? smoothstep(-0.13, -0.025, sd) * (0.44 - 0.20 * in.uv.y) : 0.0;
+            return float4(mix(in.fill.rgb, float3(0.87, 0.75, 0.51), rim), a);
         }
         float4 smp = atlas.sample(s, in.uv);
         // v15.0.0：屏幕空间导数自适应抗锯齿（fwidth），任意缩放倍率下皆锐利通透、零糊块！
@@ -217,7 +221,7 @@ final class MetalLabelRenderer {
     private var bakedGeoRegionKey: String = ""
     private var bakedGeoDirty: Bool = false
     /// 活跃海港坐标（供城名 8 方位避让检测，防止城名压住海港锚标）
-    var seaPorts: [SIMD2<Float>] = []
+    var seaPorts: [SIMD2<Float>] = [] { didSet { cityFrame = nil } }
 
     // MARK: - World-Space Label Models
 
@@ -275,7 +279,19 @@ final class MetalLabelRenderer {
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
     private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
-    private var occupiedScratch: [(minX: Float, maxX: Float, minY: Float, maxY: Float)] = []
+    // 城市图层仅依赖镜头、选区、地名和显示设置。军团、天气与时间推进不改变它。
+    private struct CityFrame: Equatable {
+        let cx, cy, scale, width, height, iconScale, nameScale, reveal: Float
+        let selection: Int?
+        let names, icons: Bool
+        let layout: MapLODLayout.NationLabelLayout
+        let density: MapLODLayout.LegendDensity
+        let lod: MapLODLayout.ZoomLOD
+    }
+    private var cityFrame: CityFrame?
+    private var cityVertexCount = 0
+    private var cityNeedsFrame = false
+    private var cityTextGrid = MapLODLayout.SpatialGrid()
     private var currentLOD: MapLODLayout.ZoomLOD = .l1Global
     /// v19.0.0 城名持久化稳态槽位记忆与平滑淡入淡出状态（彻底根治拖屏/缩放/行军引发的地图名字狂闪）
     private var cityPreferredAnchors: [Int: Int] = [:]
@@ -308,7 +324,7 @@ final class MetalLabelRenderer {
 
     var isAnimating: Bool {
         let now = CACurrentMediaTime()
-        return nationItems.contains { $0.animDuration > 0 && (now - $0.animStart) < $0.animDuration }
+        return cityNeedsFrame || nationItems.contains { $0.animDuration > 0 && (now - $0.animStart) < $0.animDuration }
     }
 
     // MARK: - Init
@@ -364,7 +380,6 @@ final class MetalLabelRenderer {
         scratchInk.reserveCapacity(144 * 144)
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
-        occupiedScratch.reserveCapacity(96)
         // v16.0.0/v39.1.9：预热数字、兵力/舰队军情前缀及 AI 战术调试视图字形，运行中零 CoreText 阻塞与零图集重建
         for ch in "0123456789.万千亿+-·[]T: 艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
     }
@@ -626,6 +641,7 @@ final class MetalLabelRenderer {
             }
         }
         nationItems = next
+        cityFrame = nil
         bakedNationDirty = true
     }
 
@@ -746,6 +762,9 @@ final class MetalLabelRenderer {
             }
         }
         cityItems = result
+        cityTextGrid = MapLODLayout.SpatialGrid()
+        cityFrame = nil
+        cityNeedsFrame = false
         cityPreferredAnchors.removeAll(keepingCapacity: true)
         cityStickyIds.removeAll(keepingCapacity: true)
         cityLabelAlphas.removeAll(keepingCapacity: true)
@@ -818,6 +837,8 @@ final class MetalLabelRenderer {
         if shelfY + gh + 2 > atlasHeight {
             // 4096×2048 可容纳 4,000+ 不同汉字；极端情况重置时同时清空图集残留像素，避免旧字形残影渗边
             glyphs.removeAll(keepingCapacity: true)
+            cityFrame = nil
+            bakedGeoDirty = true
             troopGlyphCache.removeAll(keepingCapacity: true)
             for i in cityItems.indices { cityItems[i].cachedGlyphs = nil }
             bakedNationDirty = true
@@ -1126,12 +1147,13 @@ final class MetalLabelRenderer {
         wPx: Float, hPx: Float,
         r: Float, g: Float, b: Float, a: Float
     ) {
+        let aspect = (hPx > 4 ? wPx : -wPx) / hPx
         let x0 = cxPx - wPx * 0.5, x1 = cxPx + wPx * 0.5
         let y0 = cyPx - hPx * 0.5, y1 = cyPx + hPx * 0.5
-        let v00 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x0, pxY: y0, uvX: 0, uvY: 0, fillR: r, fillG: g, fillB: b, alpha: a, haloA: 0, mode: 1, worldEm: 0, minPx: 0)
-        let v10 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x1, pxY: y0, uvX: 1, uvY: 0, fillR: r, fillG: g, fillB: b, alpha: a, haloA: 0, mode: 1, worldEm: 0, minPx: 0)
-        let v01 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x0, pxY: y1, uvX: 0, uvY: 1, fillR: r, fillG: g, fillB: b, alpha: a, haloA: 0, mode: 1, worldEm: 0, minPx: 0)
-        let v11 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x1, pxY: y1, uvX: 1, uvY: 1, fillR: r, fillG: g, fillB: b, alpha: a, haloA: 0, mode: 1, worldEm: 0, minPx: 0)
+        let v00 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x0, pxY: y0, uvX: 0, uvY: 0, fillR: r, fillG: g, fillB: b, alpha: a, haloA: aspect, mode: 1, worldEm: 0, minPx: 0)
+        let v10 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x1, pxY: y0, uvX: 1, uvY: 0, fillR: r, fillG: g, fillB: b, alpha: a, haloA: aspect, mode: 1, worldEm: 0, minPx: 0)
+        let v01 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x0, pxY: y1, uvX: 0, uvY: 1, fillR: r, fillG: g, fillB: b, alpha: a, haloA: aspect, mode: 1, worldEm: 0, minPx: 0)
+        let v11 = LabelVertex(worldX: worldX, worldY: worldY, pxX: x1, pxY: y1, uvX: 1, uvY: 1, fillR: r, fillG: g, fillB: b, alpha: a, haloA: aspect, mode: 1, worldEm: 0, minPx: 0)
         scratchVerts.append(v00); scratchVerts.append(v10); scratchVerts.append(v01)
         scratchVerts.append(v01); scratchVerts.append(v10); scratchVerts.append(v11)
     }
@@ -1294,8 +1316,16 @@ final class MetalLabelRenderer {
         armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
         _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
-        guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else { return }
-        scratchVerts.removeAll(keepingCapacity: true)
+        cityNeedsFrame = false
+        guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else {
+            if cityFrame != nil || !cityStickyIds.isEmpty {
+                cityFrame = nil
+                cityTextGrid = MapLODLayout.SpatialGrid()
+                cityStickyIds.removeAll(keepingCapacity: true)
+                cityLabelAlphas.removeAll(keepingCapacity: true)
+            }
+            return
+        }
 
         let now = CACurrentMediaTime()
         let dt = lastCityDrawTime > 0 ? Float(min(0.12, max(0.008, now - lastCityDrawTime))) : 0.016
@@ -1313,11 +1343,28 @@ final class MetalLabelRenderer {
         // 1) 4 级缩放 LOD（内置滞回带防边界闪烁）
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
+        let frame = CityFrame(cx: cx, cy: cy, scale: scale, width: vpW, height: vpH,
+                              iconScale: iconScale, nameScale: nameScale, reveal: revealAlpha,
+                              selection: selectedProvince, names: showCities, icons: showIcons,
+                              layout: labelLayout, density: legendDensity, lod: lod)
+        var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
+        if cityFrame == frame {
+            if cityVertexCount == 0 { return }
+            if let buffer = cityPool.buffer {
+                drawBuffer(buffer, count: cityVertexCount, pool: cityPool, encoder: encoder,
+                           commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+                return
+            }
+        }
+        cityFrame = nil
+        cityTextGrid = MapLODLayout.SpatialGrid()
+        scratchVerts.removeAll(keepingCapacity: true)
+        var needsLayout = false
 
         // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 沿海港口微标避让盒
         var preoccupied = [MapLODLayout.ScreenRect]()
         preoccupied.reserveCapacity(min(192, nationItems.count * 4 + seaPorts.count))
-        for n in nationItems where n.alpha > 0.05 {
+        for n in nationItems where showCities && n.alpha > 0.05 {
             let baseEm = n.targetEm * nameScale
             let rawPx = baseEm * scale
             if rawPx < n.minPoints || rawPx > 88.0 { continue }
@@ -1349,7 +1396,7 @@ final class MetalLabelRenderer {
                 }
             }
         }
-        if showIcons && !seaPorts.isEmpty {
+        if showCities && showIcons && !seaPorts.isEmpty {
             let portPad: Float = max(7.0, min(11.0, 6.0 * iconScale + scale * 1.4))
             for pt in seaPorts {
                 if abs(pt.x - cx) > halfW || abs(pt.y - cy) > halfH { continue }
@@ -1452,7 +1499,14 @@ final class MetalLabelRenderer {
                             break
                         }
                     }
-                    if incomplete { continue }
+                    if incomplete {
+                        needsLayout = true
+                        if !isInteracting { cityNeedsFrame = true }
+                        continue
+                    }
+                    // 字形装好后再以真实字宽做一次避让。
+                    needsLayout = true
+                    cityNeedsFrame = true
                     if built.count > 1 { adv += spacing * Float(built.count - 1) }
                     cityItems[idx].cachedGlyphs = built
                     cityItems[idx].cachedTotalAdv = adv
@@ -1464,7 +1518,9 @@ final class MetalLabelRenderer {
                 let prevA = cityLabelAlphas[idx] ?? (isSel ? 1.0 : 0.0)
                 let smoothA = isSel ? 1.0 : min(targetFade, prevA + fadeStep)
                 cityLabelAlphas[idx] = smoothA
+                if smoothA < targetFade { cityNeedsFrame = true }
                 guard smoothA > 0.02 else { continue }
+                cityTextGrid.insert(pl.rect)
 
                 let r: Float = c.isCapital ? 0.659 : 0.141
                 let g: Float = c.isCapital ? 0.196 : 0.114
@@ -1497,8 +1553,11 @@ final class MetalLabelRenderer {
             cityStickyIds.removeAll(keepingCapacity: true)
             cityLabelAlphas.removeAll(keepingCapacity: true)
         }
-        var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
-        submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        if uploaded && !cityNeedsFrame && !needsLayout {
+            cityVertexCount = scratchVerts.count
+            cityFrame = frame
+        }
     }
 
     // MARK: - Render Pass 3: GPU Troop Count Pills & Commander Flags (120Hz Zero-Lag Lock!)
@@ -1531,23 +1590,18 @@ final class MetalLabelRenderer {
         let halfW = Float(viewport.width) * 0.5 / max(0.001, scale) + 60
         let halfH = Float(viewport.height) * 0.5 / max(0.001, scale) + 60
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
-        let baseLiftY = iconPixels * 0.56 + 6.5
+        let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
-        var occupied = Set<Int64>()
-        occupied.reserveCapacity(min(items.count, 128))
+        var occupied = MapLODLayout.SpatialGrid(cellSize: 36)
 
         for it in items {
             if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
             guard !it.text.isEmpty else { continue }
             let sx = vpHalfW + (it.worldX - cx) * scale + it.spreadPxX
-            let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY + baseLiftY
+            let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY
             guard sx.isFinite && sy.isFinite else { continue }
-            let gx = Int64((sx / 30.0).rounded(.down))
-            let gy = Int64((sy / 14.0).rounded(.down))
-            let cellKey = (gx &<< 32) ^ (gy & 0xffff_ffff)
-            if !occupied.insert(cellKey).inserted { continue }
-            let fontPx: Float = 9.8
+            let fontPx: Float = 10.5
             let cached: (entries: [GlyphEntry], widthEm: Float)
             if let hit = troopGlyphCache[it.text] {
                 cached = hit
@@ -1572,28 +1626,35 @@ final class MetalLabelRenderer {
                     if troopGlyphCache.count > 512 { troopGlyphCache.removeAll(keepingCapacity: true) }
                     troopGlyphCache[it.text] = (entries, max(0.5, wEm))
                 }
+                guard allReady, !entries.isEmpty else { continue }
                 cached = (entries, max(0.5, wEm))
             }
             let textW = cached.widthEm * fontPx
-            let pillW = max(26.0, textW + 8.0)
-            let pillH: Float = 12.5
+            let pillW = max(28.0, textW + 9.0)
+            let pillH: Float = 16
+            guard let dy = MapLODLayout.placeTroopBadge(
+                x: sx, y: sy, lift: baseLiftY, width: pillW, height: pillH,
+                viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
+                cities: cityTextGrid, badges: &occupied
+            ) else { continue }
             let pxX = it.spreadPxX
-            let pxY = it.spreadPxY + baseLiftY
+            let pxY = it.spreadPxY + dy
 
-            // 深漆底牌
-            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.11, g: 0.09, b: 0.07, a: 0.80 * revealAlpha)
-            // 底部精锐/士气进度细条
-            let frac = max(0.08, min(1.0, it.ratio))
-            let barW = (pillW - 4.0) * frac
-            let barX = pxX - (pillW - 4.0) * 0.5 + barW * 0.5
-            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: pxY + pillH * 0.5 - 1.5, wPx: barW, hPx: 2.2, r: it.barR, g: it.barG, b: it.barB, a: 0.95 * revealAlpha)
+            // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
+            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
+            let trackW = pillW - 6
+            let trackY = pxY + 5.5
+            let barW = max(0.6, trackW * min(1, it.ratio))
+            let barX = pxX - (trackW - barW) * 0.5
+            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
+            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
             // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
             if !cached.entries.isEmpty {
                 emitGlyphEntries(
                     cached.entries,
                     totalAdv: cached.widthEm,
                     worldX: it.worldX, worldY: it.worldY,
-                    pxOffsetX: pxX, pxOffsetY: pxY - 0.8,
+                    pxOffsetX: pxX, pxOffsetY: pxY - 1.35,
                     fontSizePx: fontPx,
                     letterSpacingEm: 0.0,
                     fillR: 0.97, fillG: 0.95, fillB: 0.90,
@@ -1611,21 +1672,29 @@ final class MetalLabelRenderer {
         visibleNationSnapshot()
     }
 
-    private func submit(pool: MapBufferPool, encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer, uniforms: inout MapRenderer.Uniforms, params: inout PassParams) {
-        guard !scratchVerts.isEmpty else { return }
+    @discardableResult
+    private func submit(pool: MapBufferPool, encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer, uniforms: inout MapRenderer.Uniforms, params: inout PassParams) -> Bool {
+        guard !scratchVerts.isEmpty else { return true }
         let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
         guard let buf = pool.write(device: device, length: byteLen, capacity: max(2048, byteLen * 3 / 2), { b in
             scratchVerts.withUnsafeBytes { raw in
                 if let base = raw.baseAddress { memcpy(b.contents(), base, byteLen) }
             }
-        }) else { return }
+        }) else { return false }
+        drawBuffer(buf, count: scratchVerts.count, pool: pool, encoder: encoder,
+                   commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        return true
+    }
+
+    private func drawBuffer(_ buf: MTLBuffer, count: Int, pool: MapBufferPool, encoder: MTLRenderCommandEncoder,
+                            commandBuffer: MTLCommandBuffer, uniforms: inout MapRenderer.Uniforms, params: inout PassParams) {
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(buf, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<MapRenderer.Uniforms>.stride, index: 2)
         encoder.setVertexBytes(&params, length: MemoryLayout<PassParams>.stride, index: 3)
         encoder.setFragmentTexture(atlasTexture, index: 0)
         encoder.setFragmentSamplerState(sampler, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: scratchVerts.count)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: count)
         pool.recordRead(in: commandBuffer)
     }
 }

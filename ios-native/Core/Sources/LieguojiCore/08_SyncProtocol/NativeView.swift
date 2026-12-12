@@ -854,10 +854,9 @@ extension NativeEngine {
         let graphProvinces = bridge?.graph.provinces
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
         var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
-        var frameSupplyMemo = [Int: (state: String, origin: Int?)]()
         func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
             if let existing = lazySupplyCtx { return existing }
-            let created = ArmyTactics.SupplyContext(r, soa: stateSoA)
+            let created = ArmyTactics.SupplyContext(r, soa: stateSoA, space: space)
             lazySupplyCtx = created
             return created
         }
@@ -1257,23 +1256,10 @@ extension NativeEngine {
                         // 本国实控领土上的部队恒为 0 跳粮道，零 BFS 直算！
                         x.supplyState = (rawSupply < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                         x.supplyOriginProvince = x.province
-                    } else if x.province >= 0 && nationIdxVal >= 0 && x.seaSupplyCut != true && x.embarked != true {
-                        let sKey = (nationIdxVal << 20) ^ x.province
-                        if let cached = frameSupplyMemo[sKey] {
-                            x.supplyState = (rawSupply < 22 && cached.state == ArmyTactics.SupplyState.full.rawValue) ? ArmyTactics.SupplyState.strained.rawValue : cached.state
-                            x.supplyOriginProvince = cached.origin
-                        } else {
-                            var ctx = ensureSupplyCtx()
-                            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province, ctx: &ctx)
-                            lazySupplyCtx = ctx
-                            let rawSt = sup.state.rawValue
-                            if rawSupply >= 22 { frameSupplyMemo[sKey] = (rawSt, sup.originProvince) }
-                            x.supplyState = rawSt
-                            x.supplyOriginProvince = sup.originProvince
-                        }
                     } else {
+                        // 只共享路线。相同驻地的军团余粮和断航状态不同，必须分别判定。
                         var ctx = ensureSupplyCtx()
-                        let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx)
+                        let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx, includeReason: false)
                         lazySupplyCtx = ctx
                         x.supplyState = sup.state.rawValue
                         x.supplyOriginProvince = sup.originProvince

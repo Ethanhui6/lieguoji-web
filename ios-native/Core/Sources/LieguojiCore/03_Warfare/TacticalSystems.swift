@@ -180,32 +180,20 @@ public enum ArmyTactics {
     /// O(1) `UInt64` 位图交战/通行判定 + CSR 扁平多源 BFS 全图补给线解算（单国 < 0.02ms，零 JS 嵌套查表）。
     public struct SupplyContext {
         public let soa: WorldSoA
-        let provinces: [JS]
-        var pidToIndex: [String: Int] { soa.provIndex }
-        let controllers: [String]
-        var friendlyArmyMaskByNation: [Int: ContiguousArray<UInt8>] = [:]
+        private(set) var friendlyArmyMaskByNation: [Int: ContiguousArray<UInt8>] = [:]
 
         public init(_ r: JS, soa existing: WorldSoA? = nil, space: [Armies.Located]? = nil) {
             let built = existing ?? WorldSoA.shared(for: r)
             self.soa = built
-            self.provinces = r.world.provinces.asArray
-            var ctrls = [String]()
-            ctrls.reserveCapacity(built.provinceCount)
-            for p in 0..<built.provinceCount {
-                let ci = Int(built.provController[p])
-                ctrls.append((ci >= 0 && ci < built.nationIds.count) ? built.nationIds[ci] : "")
-            }
-            self.controllers = ctrls
-            if let space {
-                var masks = [Int: ContiguousArray<UInt8>]()
-                for v in space where v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" && v.army.status.asString != "retreating" {
-                    guard let pid = v.province?.id.asString, let pIdx = built.provIndex[pid],
-                          let nIdx = built.nationIndex[v.army.nationId.asString] else { continue }
-                    var m = masks[nIdx] ?? ContiguousArray<UInt8>(repeating: 0, count: built.provinceCount)
-                    if pIdx >= 0 && pIdx < m.count { m[pIdx] = 1 }
-                    masks[nIdx] = m
-                }
-                self.friendlyArmyMaskByNation = masks
+            guard let space else { return }
+            // 通过 Dictionary 的可写下标就地置位，避免每支军队写入都复制全州数组。
+            for v in space {
+                let a = v.army
+                let status = a.fieldString("status")
+                guard a.fieldNumber("troops") > 0, status != "destroyed", status != "retreating",
+                      let p = v.province, let pi = built.provIndex[p.fieldString("id")],
+                      let ni = built.nationIndex[a.fieldString("nationId")] else { continue }
+                friendlyArmyMaskByNation[ni, default: ContiguousArray(repeating: 0, count: built.provinceCount)][pi] = 1
             }
         }
 
@@ -225,11 +213,12 @@ public enum ArmyTactics {
 
     /// 实时判定某支军队的陆海补给状态与最近补给来源州索引（供战斗惩罚与大地图绘制陆海补给线）。
     public static func supplyStatus(_ r: JS, army: JS, provinceIndex: Int?) -> (state: SupplyState, originProvince: Int?, reason: String) {
-        var ctx = SupplyContext(r)
+        let useRelays = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        var ctx = SupplyContext(r, space: useRelays ? Armies.space(r) : nil)
         return supplyStatus(r, army: army, provinceIndex: provinceIndex, ctx: &ctx)
     }
 
-    public static func supplyStatus(_ r: JS, army: JS, provinceIndex: Int?, ctx: inout SupplyContext) -> (state: SupplyState, originProvince: Int?, reason: String) {
+    public static func supplyStatus(_ r: JS, army: JS, provinceIndex: Int?, ctx: inout SupplyContext, includeReason: Bool = true) -> (state: SupplyState, originProvince: Int?, reason: String) {
         let id = army.id.asString
         let nation = army.nationId.asString
         let supplies = army.supplies.optionalNumber ?? 100
@@ -254,19 +243,19 @@ public enum ArmyTactics {
         }
         if viaSea && hops <= 3 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "母港"
-            return (supplies < 22 ? .cut : (hops <= 2 && supplies >= 50 ? .full : .strained), origOpt, "经\(hubName)海上补给线接济前线")
+            return (supplies < 22 ? .cut : (hops <= 2 && supplies >= 50 ? .full : .strained), origOpt, includeReason ? "经\(hubName)海上补给线接济前线" : "")
         }
         if hops == 1 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "邻州"
-            return (supplies < 20 ? .cut : supplies < 52 ? .strained : .full, origOpt, "由邻州\(hubName)陆路输粮（1 跳粮道）")
+            return (supplies < 20 ? .cut : supplies < 52 ? .strained : .full, origOpt, includeReason ? "由邻州\(hubName)陆路输粮（1 跳粮道）" : "")
         }
         if hops <= 3 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "后方"
-            return (supplies < 26 ? .cut : .strained, origOpt, "粮道延展 \(hops) 跳，经\(hubName)转运补给")
+            return (supplies < 26 ? .cut : .strained, origOpt, includeReason ? "粮道延展 \(hops) 跳，经\(hubName)转运补给" : "")
         }
         if hops <= 5 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "后方"
-            return (supplies < 35 ? .cut : .strained, origOpt, "深纵粮道拉长至 \(hops) 跳（源\(hubName)），补给吃紧")
+            return (supplies < 35 ? .cut : .strained, origOpt, includeReason ? "深纵粮道拉长至 \(hops) 跳（源\(hubName)），补给吃紧" : "")
         }
         // 无陆海连通：孤军深入敌后，断粮围困
         if supplies < 42 {
@@ -387,7 +376,7 @@ public enum ArmyTactics {
             }
             let moving = v.travel.fieldString("status") == "moving"
             var supplyCtx = ensureSupplyCtx()
-            let sup = supplyStatus(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx)
+            let sup = supplyStatus(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx, includeReason: false)
 
             // 战阵粮耗差异
             if form.supplyDrainFactor > 1.01 { supplies = max(0, supplies - 0.8) }

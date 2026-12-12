@@ -225,7 +225,7 @@ public enum CombatReader {
                 polAtk = f(polAtk * f(riverMul))
             }
             // v14.0.0/v25.0.0/v39.0.9 跨军团复用单次 SupplyContext + WorldSoA，并按合围断供阶段递增战力折损（−15% → −40%）
-            var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa)
+            var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa, space: Armies.space(r))
             defer { sharedSupply = supply }
             let encDaysNow = !r.regimes.encircledDays.isNull ? (r.regimes.encircledDays[aid].safeOptionalInt ?? 0) : 0
             if encDaysNow > 0 || ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {
@@ -254,7 +254,7 @@ public enum CombatReader {
             let form = ArmyTactics.formation(r, armyId: aid)
             let fldOrder = ArmyTactics.fieldOrder(r, armyId: aid)
             let vet = ArmyTactics.veterancyInfo(r, armyId: aid, nationId: nation)
-            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: index, ctx: &supply)
+            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: index, ctx: &supply, includeReason: false)
             let role = UnitKinds.byKey[unitKey]?.role
             var formAtk = form.attackFactor
             if form == .wedge && (role == .cavalry || role == .heavy || role == .horseArcher) { formAtk += 0.06 }

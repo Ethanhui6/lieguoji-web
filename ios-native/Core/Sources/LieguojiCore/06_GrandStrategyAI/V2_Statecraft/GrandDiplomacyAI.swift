@@ -119,8 +119,11 @@ public enum GrandDiplomacyAI {
 
             // 动作 B：在和平邻国与潜在反霸伙伴中挑选最具价值的 1 位拉拢对象
             let maxDefensePacts = diplomaticSkill >= 72 ? 3 : 2
-            var bestPartner: (id: String, name: String, score: Double, opinion: Int)? = nil
-            for cand in aliveNations {
+            // 保存下标即可，避免在循环中反复借用、替换含两个字符串的可选元组。
+            var bestIndex: Int?
+            var bestScore = 8.0
+            var bestOpinion = 0
+            for (index, cand) in aliveNations.enumerated() {
                 guard cand.id != topHegId, !enemySet.contains(cand.id) else { continue }
                 // 避免同时拉拢过于弱小或已经签满防御协定的国家
                 guard cand.land >= max(2, provinceCount / 5) else { continue }
@@ -136,12 +139,15 @@ public enum GrandDiplomacyAI {
                     // 仅当现有盟友关系下滑时适度修好维系
                     sc = rep.score < 45 ? (42.0 - Double(rep.score)) : -99.0
                 }
-                if sc > (bestPartner?.score ?? 8.0) {
-                    bestPartner = (cand.id, cand.name, sc, rep.score)
+                if sc > bestScore {
+                    bestIndex = index
+                    bestScore = sc
+                    bestOpinion = rep.score
                 }
             }
 
-            if let pick = bestPartner {
+            if let bestIndex {
+                let pick = aliveNations[bestIndex]
                 courtedId = pick.id
                 courtedName = pick.name
                 let gain = 2.2 + MilitaryV2.clamp(Double(diplomaticSkill - 45) * 0.06, 0.0, 3.2)
@@ -150,10 +156,10 @@ public enum GrandDiplomacyAI {
                 // 若信任深厚且尚未缔约，克制缔结互不侵犯或合纵防御协定
                 if !allies.contains(pick.id) {
                     let hasNap = DiplomacyDeep.hasTreaty(r, id, pick.id, kind: "nonAggression")
-                    if doctrine == .balanceAgainstHegemon && allies.count < maxDefensePacts && pick.opinion >= 38 && topHegThreat >= 42 {
+                    if doctrine == .balanceAgainstHegemon && allies.count < maxDefensePacts && bestOpinion >= 38 && topHegThreat >= 42 {
                         DiplomacyDeep.upsertTreaty(r, a: id, b: pick.id, kind: "defense", years: 8)
                         signedKind = "defense"
-                    } else if !hasNap && pick.opinion >= 14 {
+                    } else if !hasNap && bestOpinion >= 14 {
                         DiplomacyDeep.upsertTreaty(r, a: id, b: pick.id, kind: "nonAggression", years: 6)
                         signedKind = "nonAggression"
                     }

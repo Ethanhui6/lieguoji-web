@@ -123,7 +123,13 @@ public final class WorldSoA {
         public let viaSea: ContiguousArray<UInt8>
     }
 
-    private var supplyFields: [Int: SupplyField] = [:]
+    // 同一轮同步内，战术、战区与界面可能传入不同的驻军分布。每国仅保留最近一份，
+    // 同一缓冲的 ContiguousArray 比较直接命中，其他缓冲按内容核对，不能只看国家。
+    private struct SupplyEntry {
+        let relays: ContiguousArray<UInt8>?
+        let field: SupplyField
+    }
+    private var supplyFields: [Int: SupplyEntry] = [:]
     private var unblockedPortsCache: [Int: Set<Int>] = [:]
     private var blockadedPortCache: [Int: Bool] = [:]
     /// v20.0.0 惰性突出部标志缓存（0 = 未算, 1 = 否, 2 = 是；纯 Int32 数组比对，取代每格 5 次 JS 字典查表！）
@@ -736,14 +742,13 @@ public final class WorldSoA {
     /// - 海路中继：若本国有未封锁海港，任何沿海非被封锁港口可经海路获得 2 跳等效海上补给（并向内陆再辐射 1 跳滩头）；
     /// - 其余：`hops == Int16.max`，判定为深入敌后且彻底切断陆海粮道的孤悬包围圈！
     public func supplyField(_ r: JS, nationIdx: Int, friendlyOccupiedMask: ContiguousArray<UInt8>? = nil) -> SupplyField {
-        if let cached = supplyFields[nationIdx] { return cached }
+        if let cached = supplyFields[nationIdx], cached.relays == friendlyOccupiedMask { return cached.field }
         var hops = ContiguousArray<Int16>(repeating: Int16.max, count: provinceCount)
         var origin = ContiguousArray<Int32>(repeating: -1, count: provinceCount)
         var viaSea = ContiguousArray<UInt8>(repeating: 2, count: provinceCount)
 
         guard nationIdx >= 0 && nationIdx < nationCount && provinceCount > 0 else {
             let empty = SupplyField(hops: hops, origin: origin, viaSea: viaSea)
-            supplyFields[nationIdx] = empty
             return empty
         }
 
@@ -804,7 +809,7 @@ public final class WorldSoA {
         }
 
         let field = SupplyField(hops: hops, origin: origin, viaSea: viaSea)
-        supplyFields[nationIdx] = field
+        supplyFields[nationIdx] = SupplyEntry(relays: friendlyOccupiedMask, field: field)
         return field
     }
 

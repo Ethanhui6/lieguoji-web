@@ -1032,7 +1032,9 @@ public enum Daily {
         if Profile.measure("d.people", { People.month(r) }) || r.world.day.asInt % 30 == 0 { Government.refreshLeaderCombat(r) }
         Profile.measure("d.fleets") { Naval.settleFleetFood(r) }
         let daySoA = WorldSoA.shared(for: r)
-        let daySpace = Armies.space(r)
+        var daySpace = Armies.space(r)
+        let spaceRevision = r.armyPositions.revision.asNumber
+        let spaceCount = r.world.armies.length
         Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.tactics") { ArmyTactics.dailyTick(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.economy") { economy(r, soa: daySoA, space: daySpace) }
@@ -1047,6 +1049,11 @@ public enum Daily {
         if appFast {
             Profile.measure("d.garrison") { SiegeGarrisonEngine.dailyTick(r, soa: daySoA) }
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
+            // 退役、募兵、调令和合编可能已替换行军记录。仅在发生变动时更新一次，
+            // 避免后续合围判断与各级指挥继续读取日初的名册和位置。
+            if r.armyPositions.revision.asNumber != spaceRevision || r.world.armies.length != spaceCount {
+                daySpace = Armies.space(r)
+            }
             Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r, soa: daySoA, space: daySpace) }
             // v39.1.9 三层指挥体系：L1 国家战略层 → L2 战区战役层（两栖/空海协同）→ 空军 6 态 FSM → 看门狗防卡死
             Profile.measure("d.stratAI") { StrategicAI.dailyTick(r, soa: daySoA) }

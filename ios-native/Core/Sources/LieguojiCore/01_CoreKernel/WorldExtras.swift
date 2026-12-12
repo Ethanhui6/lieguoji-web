@@ -77,8 +77,11 @@ extension NativeEngine {
         let form = ArmyTactics.formation(r, armyId: id)
         let fldOrder = ArmyTactics.fieldOrder(r, armyId: id)
         let vet = ArmyTactics.veterancyInfo(r, armyId: id, nationId: nid)
-        let locProv = Armies.space(r).first(where: { $0.army.id.asString == id })?.province.flatMap { p in provinces.firstIndex { $0.id.asString == p.id.asString } }
-        let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: locProv)
+        let positions = Armies.space(r)
+        let useRelays = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        var supply = ArmyTactics.SupplyContext(r, space: useRelays ? positions : nil)
+        let locProv = positions.first(where: { $0.army.id.asString == id })?.province.flatMap { supply.soa.provIndex[$0.fieldString("id")] }
+        let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: locProv, ctx: &supply)
         let counters = ArmyTactics.counterReport(for: unitKey)
         o.formation = JS(form.rawValue); o.formationLabel = JS(form.label); o.formationNote = JS(form.note)
         o.fieldOrder = JS(fldOrder.rawValue); o.fieldOrderLabel = JS(fldOrder.label); o.fieldOrderNote = JS(fldOrder.note)

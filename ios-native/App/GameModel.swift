@@ -213,11 +213,13 @@ import LieguojiCore
     }
     /// v19.0.0 无缝开卷与「卷首史话」剧本导览信息（迁入 @Observable LaunchStore，彻底隔离建世期状态广播）
     struct LaunchingBackdrop {
-        let image: UIImage?
+        // 预览可能先于 worldEpoch 创建，独立标识能区分取消后立即重开的同名剧本。
+        let previewID = UUID()
+        var image: UIImage?
         let title: String
         let subtitle: String
         let seal: String
-        let badge: String
+        var badge: String
         var overview: String = ""
         var keyFocus: String = ""
         var highlights: [String] = []
@@ -1750,10 +1752,10 @@ import LieguojiCore
             preview: options.launchPreview,
             phase: .founding,
             overview: tplNote,
-            keyFocus: "原作构造地质 · 树状水系 · 自由演义",
+            keyFocus: "山川形势",
             highlights: []
         )
-        if options.launchPreview == nil, let inputs = previewInputs {
+        if options.launchPreview == nil, let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
             let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
             let tpl = options.template
             let n = options.nations
@@ -1763,11 +1765,8 @@ import LieguojiCore
                     terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n, cities: cities, showNations: true)
                 }.value
                 guard let self, self.phase == .founding, let img = res?.image else { return }
-                if let cur = self.launchingBackdrop, cur.image == nil {
-                    self.launchingBackdrop = LaunchingBackdrop(
-                        image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge,
-                        overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
-                    )
+                if let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
+                    self.launchingBackdrop?.image = img
                 }
             }
         }
@@ -1849,18 +1848,15 @@ import LieguojiCore
             keyFocus: focusText,
             highlights: highlightLines
         )
-        if resolvedPreview == nil, let inputs = previewInputs {
+        if resolvedPreview == nil, let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
             Task { @MainActor [weak self] in
                 let img = await Task.detached(priority: .userInitiated) {
                     HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
                 }.value
                 guard let self, let img else { return }
                 HistoricalThumbnailCache.shared.store(img, for: cacheKey)
-                if self.phase == .founding, let cur = self.launchingBackdrop, cur.image == nil {
-                    self.launchingBackdrop = LaunchingBackdrop(
-                        image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge,
-                        overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
-                    )
+                if self.phase == .founding, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
+                    self.launchingBackdrop?.image = img
                 }
             }
         }
@@ -2111,7 +2107,7 @@ import LieguojiCore
                 launchStore.mode = .briefing
                 launchStore.readyToEnter = true
                 generationNote = "山河舆图已就绪"
-                if let cur = launchingBackdrop {
+                if launchingBackdrop != nil {
                     let actualProvCount = world.meta.provinces.count
                     let actualMeshTag = world.cellCount >= 90_000 ? "120K 史诗" : (world.cellCount >= 40_000 ? "60K 高精" : "20K 标准")
                     let updatedBadge: String
@@ -2120,10 +2116,7 @@ import LieguojiCore
                     } else {
                         updatedBadge = "\(world.meta.nations.count) 国 · \(actualProvCount) 州郡 · \(actualMeshTag)"
                     }
-                    launchingBackdrop = LaunchingBackdrop(
-                        image: cur.image, title: cur.title, subtitle: cur.subtitle, seal: cur.seal,
-                        badge: updatedBadge, overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
-                    )
+                    launchingBackdrop?.badge = updatedBadge
                 }
                 await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                     guard self.worldEpoch == epoch else { cont.resume(); return }

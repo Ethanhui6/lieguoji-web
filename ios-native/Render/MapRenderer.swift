@@ -121,9 +121,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let cellPipeline: MTLRenderPipelineState
-    /// 开卷: GPU generation reveal (sea veil → shore-to-peak ink → state wash from capitals).
+    /// 在已绘制的山川上由都城向外呈现列国颜色。
     private let revealPipeline: MTLRenderPipelineState
-    private let veilPipeline: MTLRenderPipelineState
     /// 易主逐顶点平滑渐变（LieguojiCore.LandFade）。
     private let fadePipeline: MTLRenderPipelineState
     private var previousColors: MTLBuffer?
@@ -389,7 +388,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let library: MTLLibrary
         let cellPipeline: MTLRenderPipelineState
         let revealPipeline: MTLRenderPipelineState
-        let veilPipeline: MTLRenderPipelineState
         let fadePipeline: MTLRenderPipelineState
         let flatPipeline: MTLRenderPipelineState
         let riverPipeline: MTLRenderPipelineState
@@ -636,7 +634,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     library: library,
                     cellPipeline: try pipeline("cellVertex", "landFragment", .none),
                     revealPipeline: try pipeline("revealVertex", "revealFragment", .none),
-                    veilPipeline: try pipeline("quadVertex", "veilFragment", .alpha),
                     fadePipeline: try pipeline("fadeVertex", "landFragment", .none),
                     flatPipeline: try pipeline("flatVertex", "flatFragment", .alpha),
                     riverPipeline: try pipeline("riverVertex", "riverFragment", .alpha),
@@ -700,7 +697,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         cellPipeline = assets.cellPipeline
         revealPipeline = assets.revealPipeline
-        veilPipeline = assets.veilPipeline
         fadePipeline = assets.fadePipeline
         flatPipeline = assets.flatPipeline
         riverPipeline = assets.riverPipeline
@@ -3079,7 +3075,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if mapScissor.width > 0 && mapScissor.height > 0 {
             encoder.setScissorRect(mapScissor)
             let stage = reveal
-            func ramp(_ from: Float) -> Float { min(1, max(0, (stage - from) / 0.07)) }
+            func ramp(_ from: Float) -> Float {
+                let t = min(1, max(0, (stage - from) / 0.14))
+                return t * t * (3 - 2 * t)
+            }
 
             // 1 & 2. v11.0.0 Early-Z 深度零过绘顺序：
             // 常规模式（stage >= 1）先绘不透明陆地写深度 z=0，再绘海面做 depth < 1.0 硬件早剔，跳过 60–80% 陆下无效海面片元！
@@ -3143,19 +3142,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if let mBorder = maritimeBorderLines, mBorder.count > 0 {
                     let lineAlpha: Float = (viewKey == "maritime") ? 0.92 : 0.42
                     borderSdf(mBorder, alpha: lineAlpha)
-                }
-                if stage < 0.2 {
-                    var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
-                    var sheet = SIMD4<Float>(Self.paper.r, Self.paper.g, Self.paper.b, stage)
-                    let deep = MapPalette.ocean(display.ocean).deep
-                    var water = SIMD4<Float>(deep.r, deep.g, deep.b, 0), extent = SIMD4<Float>(map.width, map.height, 0, 0)
-                    encoder.setRenderPipelineState(veilPipeline)
-                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                    encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
-                    encoder.setFragmentBytes(&sheet, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-                    encoder.setFragmentBytes(&water, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
-                    encoder.setFragmentBytes(&extent, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
                 }
                 drawLandPass()
             }
@@ -3221,7 +3207,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 4. 矢量图层（1 指令 colorFragment / flatFragment）
             if stage < 0.82 {
                 if coastInk == nil { coastInk = self.buffer(MapLayers.coastInk(map).vertices, stride: 6) }
-                colored(coastInk, alpha: ramp(0.1) * (1 - ramp(0.75)))
+                colored(coastInk, alpha: 1 - ramp(0.68))
             } else if coastInk != nil { coastInk = nil }
             if display.provinceLines { colored(provinceLines, alpha: ramp(0.5)) }
             if let rivers, rivers.count > 0, stage > 0.42 {

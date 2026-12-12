@@ -1898,10 +1898,12 @@ import LieguojiCore
         await generate(nw)
     }
 
-    /// 等待新挂载的 MapView 完成首帧布局与相机初始化，确保开卷动画与镜头推拉 100% 落在新地图上不跳帧、不闪屏。
+    /// 布局完成后还需等本世界首帧提交。无 drawable 或切到后台时允许超时退出。
     private func waitForMapMount(after token: Int) async {
-        let deadline = CACurrentMediaTime() + 0.45
-        while controller.mapMountToken == token && CACurrentMediaTime() < deadline {
+        let expected = controller.activeWorldID
+        let deadline = CACurrentMediaTime() + 1.25
+        while controller.activeWorldID == expected, !Task.isCancelled, CACurrentMediaTime() < deadline {
+            if controller.mapMountToken != token && controller.submittedWorldID == expected { return }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
     }
@@ -2167,10 +2169,6 @@ import LieguojiCore
             }
             launchStore.mode = .revealing
             launchStore.revealStarted = true
-            if !ShotTour.on && GameFeel.shared.showLaunchBriefing {
-                try? await Task.sleep(nanoseconds: 220_000_000)
-                guard epoch == worldEpoch else { return }
-            }
             await rise(epoch)
             guard epoch == worldEpoch else { return }
             if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
@@ -2229,14 +2227,14 @@ import LieguojiCore
         }
     }
 
-    /// 生宣墨晕展开：默认 0.6s 轻快展卷入局（开启卷首导览卡时为 1.4s）；`ShotTour.on` 严格保留逐帧截图节点。
+    /// 预览退场和地图着色并行，截图仍采集同一条时间线。
     private func rise(_ epoch: Int) async {
         controller.interactive = false
         controller.reveal = 0
         if !ShotTour.on {
             if UIAccessibility.isReduceMotionEnabled { controller.reveal = 1; return }
-            let revealDuration = GameFeel.shared.showLaunchBriefing ? 1.4 : 0.6
-            await playReveal(from: 0.01, duration: revealDuration, push: true, publishProgress: false, while: { self.worldEpoch == epoch })
+            let revealDuration = GameFeel.shared.showLaunchBriefing ? 0.86 : 0.62
+            await playReveal(from: 0.01, duration: revealDuration, push: controller.play.introCamera, publishProgress: false, while: { self.worldEpoch == epoch })
             return
         }
         if ShotTour.capturingScenario { controller.reveal = 1; return }
@@ -2510,17 +2508,19 @@ import LieguojiCore
         return loaded.0
     }
 
-    /// Land rises from the sea, then the states' colours wash over it (seamless ~1.15s ink unroll after Metal map is mounted).
+    /// 继续存档也沿用新地图的首帧门槛和辅助功能设置。
     private func reveal(_ world: WorldMap, mountBefore: Int? = nil) async {
+        let epoch = worldEpoch
         controller.interactive = false
-        controller.reveal = 0.06
+        controller.reveal = UIAccessibility.isReduceMotionEnabled ? 1 : 0
         if let token = mountBefore { await waitForMapMount(after: token) }
         else { try? await Task.sleep(nanoseconds: 32_000_000) }
+        guard epoch == worldEpoch, !Task.isCancelled else { return }
         phase = .playing
-        await playReveal(from: 0.06, duration: 1.15, push: controller.play.introCamera)
-        if phase == .playing {
-            controller.interactive = true
+        if !UIAccessibility.isReduceMotionEnabled {
+            await playReveal(duration: 0.58, push: controller.play.introCamera, while: { self.worldEpoch == epoch })
         }
+        if epoch == worldEpoch && phase == .playing { controller.interactive = true }
     }
 
     /// Plays a reveal on the map's display link, smooth at the screen's rate.
@@ -2529,17 +2529,17 @@ import LieguojiCore
     func playReveal(from start: Float = 0, duration: Double, push: Bool = false, publishProgress: Bool = false, while keep: () -> Bool = { true }) async {
         controller.reveal = start
         controller.animateReveal(from: start, to: 1, duration: duration, push: push)
-        let sleepNs: UInt64 = publishProgress ? 180_000_000 : 120_000_000
-        // v17.1.1：硬截止壁钟兜底，即便展卷中途切后台或 CADisplayLink 暂停也绝不会永久卡死在 99%！
+        let serial = controller.revealClockSerial
+        let sleepNs: UInt64 = publishProgress ? 100_000_000 : 32_000_000
         let deadline = CACurrentMediaTime() + max(0.5, duration) + 1.25
-        while !controller.revealDone && keep() && CACurrentMediaTime() < deadline {
+        while !controller.revealDone && keep() && !Task.isCancelled && CACurrentMediaTime() < deadline {
             try? await Task.sleep(nanoseconds: sleepNs)
-            if publishProgress {
-                controller.reveal = controller.revealNow ?? 1
-            }
+            guard serial == controller.revealClockSerial, keep() else { return }
+            if publishProgress { controller.reveal = controller.revealNow ?? 1 }
         }
-        // Cut short (the title left for a new world): the next reveal owns the map from here.
-        if keep() { controller.reveal = 1 }
+        // 迟到的旧任务不能清除下一个世界正在使用的时钟。
+        guard serial == controller.revealClockSerial, keep() else { return }
+        controller.reveal = 1
         controller.endReveal()
     }
 

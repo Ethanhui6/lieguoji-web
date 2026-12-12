@@ -2729,10 +2729,7 @@ struct LoadingSlowRecoveryBar: View {
     }
 }
 
-/// v24.0.0 宋韵「卷首御览 · 副本导览」两段式入局页：
-/// - 阶段一（加载前 / 建图就绪）：全幅宋韵宣纸呈现真实国界缩略舆图、时代印鉴、剧本史话背景、战略脉络与推荐势力导览，
-///   地图在后台建成后立刻亮起朱砂「启卷展图 · 墨晕入局」印钮（并支持「细览卷首」驻留细读，不再 0.5 秒一闪而过！）；
-/// - 阶段二（墨晕展开）：点击启卷后丝滑淡出至温润空白生宣，把 100% 屏幕交给经典水墨浸润展开动画！
+/// 保留剧本导览，预览只由这一层绘制。地图就绪后整层交给实时地形。
 struct LaunchingBackdropView: View {
     let launchStore: LaunchStore
     @ObservedObject var controller: MapController
@@ -2742,17 +2739,11 @@ struct LaunchingBackdropView: View {
     var onCancel: () -> Void = {}
     var onDowngrade: ((MapResolutionTier) -> Void)? = nil
 
-    private func opacityForReveal(_ reveal: Float) -> Double {
-        if ShotTour.on && reveal >= 0.025 { return 0 }
-        if launchStore.revealStarted { return 0.0 }
-        if reveal <= 0.02 { return 1.0 }
-        return Double(max(0, 1.0 - reveal / 0.08))
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let backdrop = launchStore.backdrop {
-            let reveal = controller.revealNow ?? controller.reveal
-            let alpha = opacityForReveal(reveal)
+            let alpha: Double = launchStore.revealStarted && !ShotTour.showLoadingChrome ? 0 : 1
             let ready = launchStore.readyToEnter
             let note = launchStore.note
 
@@ -2986,7 +2977,8 @@ struct LaunchingBackdropView: View {
                 }
             }
             .opacity(alpha)
-            .animation(.easeOut(duration: 0.32), value: alpha)
+            .animation(reduceMotion ? nil : .timingCurve(0.3, 0, 0.2, 1, duration: 0.30), value: alpha)
+            .accessibilityHidden(alpha == 0)
         }
     }
 }
@@ -3083,17 +3075,6 @@ struct FoundingView: View {
         StageMeta(until: 0, seal: "绘", title: "绘制舆图", poetic: "铺设地貌、疆界与地名")
     ]
 
-    static let stages: [StageMeta] = [
-        StageMeta(until: 0.15, seal: "海", title: "铺纸注海", poetic: "澄墨入宣，四海波兴"),
-        StageMeta(until: 0.30, seal: "岸", title: "勾勒海岸", poetic: "岬湾初定，洲岛分明"),
-        StageMeta(until: 0.44, seal: "山", title: "晕染山河", poetic: "青绿皴染，峰峦叠翠"),
-        StageMeta(until: 0.50, seal: "川", title: "疏浚江河", poetic: "大河奔流，林木蔚然"),
-        StageMeta(until: 0.56, seal: "州", title: "划分州郡", poetic: "经纬分疆，郡县棋布"),
-        StageMeta(until: 0.75, seal: "国", title: "分封列国", poetic: "裂土封侯，诸雄并起"),
-        StageMeta(until: 0.85, seal: "界", title: "勘定国界", poetic: "四境既明，雄关星列"),
-        StageMeta(until: 1.00, seal: "城", title: "营建城邦", poetic: "城郭宏开，通商海港"),
-    ]
-
     @State private var started = Date()
 
     var body: some View {
@@ -3102,29 +3083,17 @@ struct FoundingView: View {
             let note = launchStore.note
             let reveal = liveReveal
             let elapsed = max(0, context.date.timeIntervalSince(started))
-            let inPrepPhase = (controller.revealClock == nil && reveal < 0.05)
+            let inPrepPhase = !launchStore.revealStarted && controller.revealClock == nil && reveal < 0.05
             let canSkip = !inPrepPhase && controller.revealClock != nil && reveal > 0.06 && !ShotTour.on
 
             let prepIndex = min(Self.prepStages.count - 1, max(0, launchStore.stageIndex))
-            let revealStageIdx = Self.stages.firstIndex { reveal < $0.until } ?? (Self.stages.count - 1)
-            let progress = Double(min(1, max(0, reveal)))
-
-            let headerMeta: StageMeta = {
-                if inPrepPhase {
-                    let base = Self.prepStages[prepIndex]
-                    if !note.isEmpty && note != "正在生成地形" {
-                        return StageMeta(until: base.until, seal: base.seal, title: note, poetic: base.poetic)
-                    }
-                    return base
-                }
-                return Self.stages[revealStageIdx]
-            }()
-            let stepIndex = inPrepPhase ? prepIndex : revealStageIdx
-            let stepTotal = inPrepPhase ? max(1, launchStore.stageTotal) : Self.stages.count
-            let prevTitle: String? = (!inPrepPhase && revealStageIdx > 0) ? Self.stages[revealStageIdx - 1].title : nil
+            let base = Self.prepStages[prepIndex]
+            let headerMeta = note.isEmpty || note == "正在生成地形" ? base :
+                StageMeta(until: base.until, seal: base.seal, title: note, poetic: base.poetic)
+            let stepTotal = max(1, launchStore.stageTotal)
 
             VStack {
-                if !ShotTour.on {
+                if !ShotTour.on && (canSkip || inPrepPhase) {
                     LoadingTopBar(isSkip: canSkip) {
                         if canSkip {
                             controller.skipReveal()
@@ -3134,129 +3103,56 @@ struct FoundingView: View {
                     }
                 }
                 Spacer()
-                if let preview = launchStore.backdrop?.image {
-                    Image(uiImage: preview)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 520, maxHeight: 300)
-                        .padding(.horizontal, 22)
-                        // 同一张开局舆图衔接实时地形，避免准备结束后先闪一帧空白。
-                        .opacity(inPrepPhase ? 1 : min(1, max(0, (0.94 - progress) / 0.62)))
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
-                    Spacer()
-                }
-                if !inPrepPhase && launchStore.revealStarted && !ShotTour.on {
-                    // v24.0.0 墨晕展卷期极简轻雅落款胶囊：让出 95%+ 画面全屏呈现经典生宣水墨晕开！
-                    HStack(spacing: 10) {
-                        SealFace(text: headerMeta.seal, size: 28)
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text(headerMeta.title)
-                                .font(Theme.serif(14.5))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                            Text(headerMeta.poetic)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink2)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        EditorialValueText("\(Int((min(1.0, Double(max(0, reveal))) * 100).rounded()))%", size: 13.5, color: GiltTokens.Palette.amber)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: 328)
-                    .background(Theme.paperLight.opacity(0.86), in: Capsule())
-                    .overlay(Capsule().stroke(Theme.gold.opacity(0.45), lineWidth: 0.8).allowsHitTesting(false))
-                    .shadow(color: Theme.ink.opacity(0.10), radius: 6, y: 2)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 26)
-                } else {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack(alignment: .center, spacing: 10) {
-                        if inPrepPhase {
+                // 实时地形已在下层。不要再画缩略图或每百毫秒闪过一条阶段横幅。
+                if inPrepPhase {
+                    VStack(alignment: .leading, spacing: 11) {
+                        HStack(alignment: .center, spacing: 10) {
                             InkDotMatrixLoader(gridSize: 7, side: 32, tint: GiltTokens.Palette.goldDeep)
+                            FoundingCartoucheHeader(meta: headerMeta, prevTitle: nil)
+                                .equatable()
                         }
-                        FoundingCartoucheHeader(
-                            meta: headerMeta,
-                            prevTitle: prevTitle
+                        CreationStageRule(step: prepIndex + 1, total: stepTotal)
+                        LoadingSlowRecoveryBar(
+                            launchStore: launchStore,
+                            maxWidth: .infinity,
+                            onCancel: cancel,
+                            onDowngrade: onDowngrade
                         )
-                        .equatable()
-                    }
-
-                    // 建图展示真实阶段，展图展示动画进度。
-                    if inPrepPhase {
-                        VStack(spacing: 6) {
-                            CreationStageRule(step: stepIndex + 1, total: stepTotal)
-                            LoadingSlowRecoveryBar(
-                                launchStore: launchStore,
-                                maxWidth: .infinity,
-                                onCancel: cancel,
-                                onDowngrade: onDowngrade
-                            )
-                        }
-                    } else {
-                        BrassPlaybackLine(progress: CGFloat(progress))
-                    }
-
-                    HStack(spacing: 8) {
-                        if !inPrepPhase {
-                            EditorialValueText("\(Int((progress * 100).rounded()))%", size: 15.5, color: GiltTokens.Palette.amber)
-                        }
-                        Text(inPrepPhase ? "建图 \(stepIndex + 1)/\(stepTotal)" : "展图 \(stepIndex + 1)/\(stepTotal)")
+                        Text("建图 \(prepIndex + 1)/\(stepTotal)")
                             .font(Theme.caption)
                             .foregroundStyle(GiltTokens.Palette.secondary)
-                            .monospacedDigit()
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if canSkip {
-                            Button {
-                                GameFeel.shared.tap()
-                                controller.skipReveal()
-                            } label: {
-                                Text("跳过动画 ›")
-                                    .font(Theme.label)
-                                    .foregroundStyle(GiltTokens.Palette.amberInk)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(GiltTokens.Palette.amber, in: Capsule())
-                            }
-                            .buttonStyle(PressStyle())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                    }
 
-                    if elapsed > 20 {
-                        HStack(spacing: 8) {
-                            Text("高精图集数据较多，仍在推算")
-                                .font(Theme.kai(13))
-                                .foregroundStyle(Theme.ink2)
-                            Spacer(minLength: 8)
-                            Button(action: cancel) {
-                                Text("放弃，回标题")
+                        if elapsed > 20 {
+                            HStack(spacing: 8) {
+                                Text("高精图集数据较多，仍在推算")
                                     .font(Theme.kai(13))
-                                    .foregroundStyle(Theme.seal)
-                                    .frame(minHeight: 36)
+                                    .foregroundStyle(Theme.ink2)
+                                Spacer(minLength: 8)
+                                Button(action: cancel) {
+                                    Text("放弃，回标题")
+                                        .font(Theme.kai(13))
+                                        .foregroundStyle(Theme.seal)
+                                        .frame(minHeight: 36)
+                                }
+                                .buttonStyle(PressStyle())
                             }
-                            .buttonStyle(PressStyle())
+                            .transition(.opacity)
                         }
-                        .transition(.opacity)
                     }
-                }
-                .padding(.horizontal, 18).padding(.vertical, 16)
-                .frame(maxWidth: 368, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
-                        .fill(GiltTokens.Palette.surfaceRaised.opacity(0.96))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
-                        .strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0)
-                        .allowsHitTesting(false)
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 34)
+                    .padding(.horizontal, 18).padding(.vertical, 16)
+                    .frame(maxWidth: 368, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                            .fill(GiltTokens.Palette.surfaceRaised.opacity(0.96))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                            .strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0)
+                            .allowsHitTesting(false)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 34)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

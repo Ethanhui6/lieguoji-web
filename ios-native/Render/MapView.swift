@@ -18,6 +18,8 @@ import LieguojiCore
 
     func prepareForWorldSwitch(to nextWorldID: UUID) {
         activeWorldID = nextWorldID
+        submittedWorldID = nil
+        endReveal()
         syncScheduled = false
         onReleaseMap?()
     }
@@ -317,6 +319,7 @@ import LieguojiCore
     private(set) var revealClock: (from: Float, to: Float, start: CFTimeInterval, duration: Double, push: Bool)?
     private(set) var revealClockSerial = 0
     var mapMountToken = 0
+    var submittedWorldID: UUID?
     var onMapMounted: (() -> Void)?
     var onRevealClock: (() -> Void)?
     var onSkipReveal: (() -> Void)?
@@ -2260,9 +2263,9 @@ struct MapView: UIViewRepresentable {
                 syncTroopVisibility(reveal: startReveal)
                 if c.push {
                     let target = camera
-                    var from = target; from.scale = target.scale * 1.18
+                    var from = target; from.scale = target.scale * 1.045
                     set(from)
-                    animate(to: target, duration: c.duration * 1.08)
+                    animate(to: target, duration: c.duration)
                 }
             }
             startLink()
@@ -2941,6 +2944,9 @@ struct MapView: UIViewRepresentable {
         }
 
         private func frameDrawn(_ t: CFTimeInterval) {
+            // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
+            guard worldID == controller.activeWorldID else { return }
+            if controller.submittedWorldID != worldID { controller.submittedWorldID = worldID }
             if lastFrame > 0, t - lastFrame < 0.25 { stats.record(seconds: t - lastFrame) }
             lastFrame = t
             if !metrics.isHidden, t - lastReport > 0.5 {

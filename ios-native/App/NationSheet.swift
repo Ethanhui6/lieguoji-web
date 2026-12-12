@@ -809,10 +809,10 @@ struct NationSheet: View {
                                         Text(pinned ? "已钉入竖签" : "钉入左侧竖签对比")
                                             .font(Theme.caption)
                                     }
-                                    .foregroundStyle(pinned ? Theme.seal : Theme.ink2)
+                                    .foregroundStyle(pinned ? Theme.tealInk : Theme.ink2)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
-                                    .background(pinned ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
+                                    .background(pinned ? Theme.tealInk.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
                                     .frame(minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
@@ -824,7 +824,7 @@ struct NationSheet: View {
                                 let mil = h.skills.count > 1 ? Int(h.skills[1]) : 50
                                 let adm = h.skills.count > 3 ? Int(h.skills[3]) : 50
                                 HStack(spacing: 6) {
-                                    Text(ovLex.isRepublican ? "候任" : "储君").font(Theme.caption).foregroundStyle(Theme.seal)
+                                    Text(ovLex.isRepublican ? "候任" : "储君").font(Theme.caption).foregroundStyle(Theme.goldDeep)
                                     Text("\(h.name)（\(Int(h.age))岁）").font(Theme.caption).foregroundStyle(Theme.ink)
                                     Spacer(minLength: 4)
                                     Text("武\(mil) · 政\(adm)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
@@ -911,7 +911,7 @@ struct NationSheet: View {
                             PhosphorIcon(glyph: .polity, size: 15, weight: .light).foregroundStyle(Theme.ink2)
                             Text("议会席位").font(Theme.serif(15.5)).tracking(1.4).foregroundStyle(Theme.ink)
                             if let r = rulingP {
-                                Text("执政 · \(r.name) \(r.seats)席").font(Theme.sans(12.5)).foregroundStyle(Theme.seal).monospacedDigit()
+                                Text("执政 · \(r.name) \(r.seats)席").font(Theme.sans(12.5)).foregroundStyle(Theme.tealInk).monospacedDigit()
                             }
                             Spacer()
                             Button {

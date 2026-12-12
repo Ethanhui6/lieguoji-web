@@ -33,10 +33,6 @@ public final class NativeWorldStore: @unchecked Sendable {
     private var syncedFleetCount: Int = -1
     private let lock = NSLock()
 
-    /// 上一次执行 `Nobility.advance` 时的疆域哈希，用于 App 模式错峰分频时仍保证失地/灭亡 0 延迟响应。
-    private var lastNobilityProvHash: UInt64 = 0
-    private var lastNobilityDay: Int = -100
-
     private static let poolLock = NSLock()
     private static var pool: [(id: ObjectIdentifier, run: WeakBox<JS>, store: NativeWorldStore)] = []
 
@@ -186,9 +182,8 @@ public final class NativeWorldStore: @unchecked Sendable {
 
     /// 判断今日是否需要运行 `Nobility.advance(r)`：
     /// - 网页对照模式（`!UnitKinds.enabled` 或 `!regimes.enabled`）永远每日执行，100% 保持 Golden 逐位一致；
-    /// - 近现代工业时代（一战/二战/冷战现代）：无封建世家采邑战，仅在月初（每 30 日）或疆域易主时同步一次，
-    ///   直接省掉二战/现代大战中每日数千人物婚配与世家全扫的巨额无谓开销；
-    /// - 古代/中古/火器时代：任何疆域易主、月初、或满 3 日周期即执行，兼顾世家鲜活感与百团混战极速流畅。
+    /// - 现代最长间隔 15 日，其余 3 日。每 30 日或州归属变化时立即处理。
+    /// - 执行时点会影响婚姻、事件和经济，须随 App 运行态保存。旧档缺字段时沿用首次调度。
     public func shouldRunNobilityToday(_ r: JS, soa existingSoA: WorldSoA? = nil) -> Bool {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else {
             return true
@@ -200,18 +195,19 @@ public final class NativeWorldStore: @unchecked Sendable {
 
         lock.lock()
         defer { lock.unlock() }
-        let borderChanged = (pHash != lastNobilityProvHash)
-        let dayDelta = day - lastNobilityDay
-        let monthStart = (day % 30 == 0)
-        let shouldRun: Bool
-        if era.isModernEra {
-            shouldRun = borderChanged || monthStart || dayDelta >= 15 || lastNobilityDay < 0
-        } else {
-            shouldRun = borderChanged || monthStart || dayDelta >= 3 || lastNobilityDay < 0
-        }
+        let progress = r.regimes.nobilitySchedule
+        let previousDay = progress.day.safeOptionalInt ?? -1
+        // JS 数字为 Double，十六进制字符串可无损保留所有 64 位疆域指纹。
+        let border = String(pHash, radix: 16)
+        let borderChanged = progress.border.optionalString != border
+        let shouldRun = previousDay < 0 || previousDay > day || borderChanged
+            || (day != previousDay && day % 30 == 0)
+            || day - previousDay >= (era.isModernEra ? 15 : 3)
         if shouldRun {
-            lastNobilityProvHash = pHash
-            lastNobilityDay = day
+            let next = JS.object()
+            next.day = JS(day)
+            next.border = JS(border)
+            r.regimes.nobilitySchedule = next
         }
         return shouldRun
     }

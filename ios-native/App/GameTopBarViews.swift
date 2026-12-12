@@ -932,7 +932,7 @@ struct ComputeRouteSheet: View {
                         .lineLimit(1)
                         .frame(width: 72, height: 34)
                         .background(
-                            (switchingId != nil && !isBusy) ? Theme.wash : Theme.seal.opacity(isBusy ? 0.72 : 1),
+                            (switchingId != nil && !isBusy) ? Theme.wash : Theme.commandSurface.opacity(isBusy ? 0.72 : 1),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
                         .frame(minHeight: 44)
@@ -1043,10 +1043,10 @@ struct GameReconnectBanner: View {
             } label: {
                 Text("立即重试")
                     .font(Theme.sans(11.5))
-                    .foregroundStyle(Theme.seal)
+                    .foregroundStyle(Theme.tealInk)
                     .padding(.horizontal, 10)
                     .frame(height: 27)
-                    .background(Theme.seal.opacity(0.10), in: Capsule())
+                    .background(Theme.tealInk.opacity(0.10), in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.7))
             }
             .buttonStyle(PressStyle())

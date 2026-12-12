@@ -602,7 +602,7 @@ extension NativeEngine {
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
         var nationQuality = [String: (milTech: Int, quality: Double)]()
         var nationTechSig = [String: UInt64](minimumCapacity: nations.count)
-        // v24.0.0 / v30.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（附按国真实内容指纹 `techSig`，避免每 5 日误刷静止军团视图缓存！）。
+        // 国力和统帅在跨日时可能改变。保持同日批算和内容指纹，避免读档前后显示不同日期的数据。
         @inline(__always) func mixHashU64(_ h: inout UInt64, _ v: UInt64) {
             h = (h ^ v) &* 1099511628211
         }
@@ -615,7 +615,7 @@ extension NativeEngine {
         let techCacheKey: Int = {
             var warCnt = 0
             for e in enemies { warCnt &+= e.count }
-            return (w.day.asInt / 5) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 31
+            return w.day.asInt &* 131_071 &+ nations.count &* 997 &+ warCnt &* 31
         }()
         let useCachedTech = appTechActive && (nationTechCache?.key == techCacheKey)
         var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)]? = (appTechActive && !useCachedTech) ? [:] : nil
@@ -772,7 +772,7 @@ extension NativeEngine {
         if appTechActive && !slim {
             var warCnt = 0
             for e in enemies { warCnt &+= e.count }
-            dispKey = (w.day.asInt / 3) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 17
+            dispKey = w.day.asInt &* 131_071 &+ nations.count &* 997 &+ warCnt &* 17
             if let hit = nationDisplayCache, hit.key == dispKey {
                 nationStatic = hit.rows
                 branchLabelCache = hit.branchLabels
@@ -1094,9 +1094,10 @@ extension NativeEngine {
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
                     let rSig = Self.travelRouteSig(tr)
                     cachedRouteSig = rSig
-                    let spdBkt = Int((baseSp * unitSp * 10.0).rounded())
                     let isRet = (statusStr == "retreating")
-                    if let rnHit = routeNoteCache[id], rnHit.routeSig == rSig, rnHit.legBucket == curLeg, rnHit.spdBucket == spdBkt, rnHit.retreating == isRet {
+                    let noteKey = RouteNoteKey(travel: tr, baseSpeed: baseSp, unitSpeed: unitSp,
+                                               secondsPerTick: secPerTick, retreating: isRet)
+                    if let rnHit = routeNoteCache[id], rnHit.key == noteKey {
                         routeNote = rnHit.note
                     } else {
                         let remLegs = max(1, tr.nodes.count - 1 - curLeg)
@@ -1137,7 +1138,7 @@ extension NativeEngine {
                         }
                         routeNote = builtNote
                         if routeNoteCache.count > 2048 { routeNoteCache.removeAll(keepingCapacity: true) }
-                        routeNoteCache[id] = (rSig, curLeg, spdBkt, isRet, builtNote)
+                        routeNoteCache[id] = (noteKey, builtNote)
                     }
                 }
             } else if !slim && travelStatus == "blocked" {

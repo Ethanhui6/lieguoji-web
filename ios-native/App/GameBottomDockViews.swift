@@ -28,7 +28,7 @@ struct GameBottomChrome: View {
             if let undo = model.recentUndoOrder, panel == nil, !model.replayActive, !hiddenByMode {
                 HStack(spacing: 10) {
                     InkIcon(glyph: .rewind, size: 13.5, weight: 1.85)
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                     Text("已下达：\(undo.summary)")
                         .font(Theme.label)
                         .foregroundStyle(Theme.ink)
@@ -390,7 +390,7 @@ struct GameTacticalMicroDock: View {
                             .minimumScaleFactor(0.75)
                         Text("\(f.ships)舰")
                             .font(Theme.sans(11.5, weight: .semibold))
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.goldDeep)
                             .monospacedDigit()
                             .fixedSize()
                         Text("舰体\(hullPct)%")

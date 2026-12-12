@@ -58,6 +58,7 @@ struct RootView: View {
     @ObservedObject private var platform = OnlinePlatform.shared
     @ObservedObject private var hotPack = HotPackManager.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reducePhaseMotion
     @Environment(\.verticalSizeClass) private var sysVerticalClass
     var body: some View {
         ZStack {
@@ -78,7 +79,7 @@ struct RootView: View {
                     ViewBoundary {
                         LaunchOverlayHost(model: model)
                     }
-                    .transition(GiltTransitions.exposureOverlay())
+                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
                 }
                 switch model.phase {
                 case .splash:
@@ -87,7 +88,7 @@ struct RootView: View {
                     ViewBoundary {
                         TitleView(model: model)
                     }
-                    .transition(GiltTransitions.exposureOverlay())
+                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
                 case .generating, .founding:
                     EmptyView()
                 case .playing:
@@ -97,7 +98,7 @@ struct RootView: View {
                             .opacity(model.replayActive ? 0 : 1)
                             .allowsHitTesting(!model.replayActive)
                     }
-                    .transition(GiltTransitions.exposureOverlay())
+                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
                 case .editing:
                     if let ed = model.editor {
                         ViewBoundary {
@@ -120,11 +121,11 @@ struct RootView: View {
                     SplashView(isReady: model.map != nil) {
                         finishSplash()
                     }
-                    .transition(GiltTransitions.exposureOverlay())
+                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
                     .zIndex(10)
                 }
             }
-            .animation(GiltMotion.exposureLift, value: model.phase)
+            .animation(reducePhaseMotion ? .easeOut(duration: 0.12) : GiltMotion.exposureLift, value: model.phase)
         }
         // 退入后台时优雅暂驻服务器并落盘本地；切回前台自动秒级无感续连并恢复推演（同时监听 scenePhase 与 UIApplication 全套生命周期通知，防 iOS 挂起漏触发）。
         .onChange(of: scenePhase) { _, phase in
@@ -258,7 +259,7 @@ struct RootView: View {
         model.controller.reveal = 1
         model.controller.endReveal()
         CrashBreadcrumb.mark("title")
-        withAnimation(GiltMotion.exposureLift) {
+        withAnimation(reducePhaseMotion ? .easeOut(duration: 0.12) : GiltMotion.exposureLift) {
             model.phase = .title
         }
         if ShotTour.on {

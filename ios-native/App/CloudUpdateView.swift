@@ -21,7 +21,7 @@ private struct SongProgressRibbon: View {
                         LinearGradient(
                             colors: completed
                                 ? [Theme.jade.opacity(0.85), Theme.jade]
-                                : [Theme.seal.opacity(0.82), Theme.seal],
+                                : [Theme.tealInk.opacity(0.82), Theme.tealInk],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
@@ -71,7 +71,7 @@ struct HotpatchSyncBanner: View {
                     let pct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
                     Text("\(pct)%")
                         .font(Theme.caption)
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                         .monospacedDigit()
                 }
                 SongProgressRibbon(progress: min(1.0, max(0.0, hotPack.progress)))
@@ -213,11 +213,11 @@ struct HotUpdateSheet: View {
                                 } label: {
                                     HStack(alignment: .center, spacing: 10) {
                                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(checked ? Theme.seal : Color.clear)
+                                            .fill(checked ? Theme.commandSurface : Color.clear)
                                             .frame(width: 18, height: 18)
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .stroke(checked ? Theme.seal : Theme.ink2.opacity(0.45), lineWidth: 1.2)
+                                                    .stroke(checked ? Theme.commandSurface : Theme.ink2.opacity(0.45), lineWidth: 1.2)
                                             )
                                             .overlay {
                                                 if checked {
@@ -322,7 +322,7 @@ struct HotUpdateSheet: View {
                 if hotPack.updating && !speedText.isEmpty {
                     Text(speedText)
                         .font(Theme.serif(19))
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                         .monospacedDigit()
                 } else {
                     let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
@@ -345,9 +345,9 @@ struct HotUpdateSheet: View {
                     } label: {
                         Text("暂停")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                             .padding(.horizontal, 9).padding(.vertical, 3.5)
-                            .background(Theme.seal.opacity(0.08), in: Capsule())
+                            .background(Theme.tealInk.opacity(0.08), in: Capsule())
                     }
                     .buttonStyle(.giltRow)
                 }
@@ -370,7 +370,7 @@ struct HotUpdateSheet: View {
                         if hotPack.updating {
                             Text("\(Int(hotPack.progress * 100))%")
                                 .font(Theme.caption)
-                                .foregroundStyle(Theme.seal)
+                                .foregroundStyle(Theme.tealInk)
                                 .monospacedDigit()
                                 .fixedSize()
                         }
@@ -390,7 +390,7 @@ struct HotUpdateSheet: View {
         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(hotPack.updating ? Theme.seal.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
+                .strokeBorder(hotPack.updating ? Theme.tealInk.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
         )
     }
 
@@ -522,7 +522,7 @@ struct CloudUpdateSheet: View {
 
                             if platform.probingMirrors && platform.mirrorResults.isEmpty {
                                 HStack(spacing: 10) {
-                                    InkBusy(tint: Theme.seal, track: Theme.hairline).frame(width: 44)
+                                    InkBusy(tint: Theme.tealInk, track: Theme.hairline).frame(width: 44)
                                     Text("正在并发测试国内镜像、边缘节点与源站吞吐…")
                                         .font(Theme.caption)
                                         .foregroundStyle(Theme.ink2)
@@ -701,12 +701,12 @@ struct CloudUpdateSheet: View {
                         .monospacedDigit()
                 }
                 PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
-                    .foregroundStyle(Theme.seal)
+                    .foregroundStyle(Theme.tealInk)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("云端新版").font(Theme.caption).foregroundStyle(Theme.seal)
+                    Text("云端新版").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     Text("v\(info.latestVersion)")
                         .font(Theme.serif(19))
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                         .monospacedDigit()
                 }
                 Spacer(minLength: 6)
@@ -754,7 +754,7 @@ struct CloudUpdateSheet: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                .strokeBorder(Theme.seal.opacity(0.18), lineWidth: 0.5)
+                .strokeBorder(Theme.tealInk.opacity(0.18), lineWidth: 0.5)
                 .padding(2.5)
                 .allowsHitTesting(false)
         )
@@ -765,10 +765,10 @@ struct CloudUpdateSheet: View {
             HStack(spacing: 7) {
                 Text("v\(version)")
                     .font(Theme.serif(16.5))
-                    .foregroundStyle(accent ? Theme.seal : Theme.ink)
+                    .foregroundStyle(accent ? Theme.tealInk : Theme.ink)
                     .monospacedDigit()
                 if let tag, !tag.isEmpty {
-                    PaperTag(text: tag, color: accent ? Theme.seal : Theme.ink2, size: 10)
+                    PaperTag(text: tag, color: accent ? Theme.tealInk : Theme.ink2, size: 10)
                 }
                 Spacer(minLength: 4)
                 if !date.isEmpty {
@@ -786,7 +786,7 @@ struct CloudUpdateSheet: View {
                     HStack(alignment: .top, spacing: 7) {
                         Text("\(idx + 1).")
                             .font(Theme.caption)
-                            .foregroundStyle(accent ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(accent ? Theme.tealInk : Theme.ink2)
                             .monospacedDigit()
                             .frame(width: 16, alignment: .trailing)
                         Text(line)
@@ -828,7 +828,7 @@ struct CloudUpdateSheet: View {
                     Spacer(minLength: 2)
                     if isSelected && mirror.ok {
                         PhosphorIcon(glyph: .check, size: 11, weight: .fill)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                     } else if isBest {
                         Text("优")
                             .font(Theme.sans(10))
@@ -860,12 +860,12 @@ struct CloudUpdateSheet: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .background(
-                isSelected && mirror.ok ? Theme.seal.opacity(0.065) : Theme.paperLight.opacity(0.9),
+                isSelected && mirror.ok ? Theme.tealInk.opacity(0.065) : Theme.paperLight.opacity(0.9),
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected && mirror.ok ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: isSelected && mirror.ok ? 1.0 : 0.75)
+                    .stroke(isSelected && mirror.ok ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: isSelected && mirror.ok ? 1.0 : 0.75)
             )
             .opacity(mirror.ok ? 1.0 : 0.55)
         }

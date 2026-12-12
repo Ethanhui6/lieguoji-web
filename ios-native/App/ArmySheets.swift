@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreText
+import ImageIO
 import UniformTypeIdentifiers
 import LieguojiCore
 
@@ -36,10 +37,10 @@ struct ArmyRow: View {
                         PaperTag(text: Echelon.name(troops: army.troops, culture: map.meta.nations.indices.contains(army.nation) ? map.meta.nations[army.nation].culture : ""), color: Theme.ink2, size: 10.5).fixedSize()
                     }
                     if let duty = army.duty.flatMap({ Self.duties[$0] }) {
-                        PaperTag(text: duty, color: Theme.seal, size: 10.5).fixedSize()
+                        PaperTag(text: duty, color: Theme.tealInk, size: 10.5).fixedSize()
                     }
                     if let tier = army.equipTier, tier >= 1 {
-                        PaperTag(text: "T\(tier)", color: tier >= 5 ? Theme.seal : Theme.jade, size: 10.0).fixedSize()
+                        PaperTag(text: "T\(tier)", color: tier >= 5 ? Theme.goldDeep : Theme.jade, size: 10.0).fixedSize()
                     }
                     if let tactic = army.tacticTag, !tactic.isEmpty {
                         PaperTag(text: tactic, color: Theme.jade, size: 10.0).fixedSize()
@@ -58,7 +59,7 @@ struct ArmyRow: View {
                     if abs(mult - 1.0) >= 0.15 {
                         Text("战力 \(Names.wan(Int(eff.rounded())))")
                             .font(Theme.sans(10))
-                            .foregroundStyle(mult >= 1.2 ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(mult >= 1.2 ? Theme.goldDeep : Theme.ink2)
                             .monospacedDigit()
                     }
                 }
@@ -124,25 +125,58 @@ struct ArmySheet: View {
         ("李靖", "lijing"), ("岳飞", "yuefei"), ("织田信长", "oda"), ("武田信玄", "takeda"),
         ("上杉谦信", "uesugi"), ("拿破仑", "napoleon"), ("威灵顿", "wellington"), ("库图佐夫", "kutuzov"),
     ]
-    /// v16.0.0 内存缓存将领肖像 + 负命中缓存，彻底消除 SwiftUI 60Hz 重绘时主线程同步读盘卡顿！
-    private static let portraitCache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
-        return c
-    }()
-    private static var portraitMisses = Set<String>()
-    private static func commanderPortrait(for name: String) -> UIImage? {
-        if let hit = portraitCache.object(forKey: name as NSString) { return hit }
-        if portraitMisses.contains(name) { return nil }
-        for item in portraitKeys where name.contains(item.match) {
-            if let url = HotPackManager.resourceURL(name: "gen_\(item.file)", ext: "png", subdirectory: "GeneralPortraits"),
-               let img = UIImage(contentsOfFile: url.path) {
-                portraitCache.setObject(img, forKey: name as NSString)
-                return img
+    /// 48 点徽章先使用兵徽占位。读取及缩图不占用面板首帧。
+    private struct CommanderBadge: View {
+        let commander: String?
+        let unit: String
+        let tint: Color
+        @AppStorage("hotpack.installedVersion") private var packVersion = 0
+        @State private var loaded: (key: String, image: UIImage)?
+        private static let cache: NSCache<NSString, UIImage> = {
+            let c = NSCache<NSString, UIImage>()
+            c.countLimit = 32
+            c.totalCostLimit = 3 * 1024 * 1024
+            return c
+        }()
+
+        var body: some View {
+            let file = commander.flatMap { name in ArmySheet.portraitKeys.first { name.contains($0.match) }?.file }
+            let key = "\(packVersion)/\(file ?? "")"
+            Group {
+                if let loaded, loaded.key == key {
+                    Image(uiImage: loaded.image)
+                        .resizable().interpolation(.high).scaledToFill()
+                        .frame(width: 48, height: 48)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(tint, lineWidth: 2))
+                } else {
+                    UnitMark(unit: unit, color: tint)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .task(id: key) {
+                guard let file else { loaded = nil; return }
+                if let hit = Self.cache.object(forKey: key as NSString) {
+                    loaded = (key, hit)
+                    return
+                }
+                let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    guard let url = HotPackManager.resourceURL(name: "gen_\(file)", ext: "png", subdirectory: "GeneralPortraits"),
+                          let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+                    let options: [CFString: Any] = [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 160,
+                        kCGImageSourceShouldCacheImmediately: true
+                    ]
+                    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+                    return UIImage(cgImage: cg)
+                }.value
+                guard !Task.isCancelled, let image, let cg = image.cgImage else { return }
+                Self.cache.setObject(image, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+                loaded = (key, image)
             }
         }
-        portraitMisses.insert(name)
-        return nil
     }
 
     var body: some View {
@@ -163,26 +197,13 @@ struct ArmySheet: View {
 
                     // 1. 军牌抬头：国色兵徽 + 史实名将肖像徽章（HotPack v7）+ 军号编制 + 主将徽记 + 定位圆钮
                     HStack(spacing: 12) {
-                        if let cmdName = a.commander, let portrait = Self.commanderPortrait(for: cmdName) {
-                            Color.clear
-                                .frame(width: 48, height: 48)
-                                .overlay {
-                                    Image(uiImage: portrait)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .scaledToFill()
-                                }
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(tint, lineWidth: 2))
-                        } else {
-                            UnitMark(unit: a.unit, color: tint).frame(width: 48, height: 48)
-                        }
+                        CommanderBadge(commander: a.commander, unit: a.unit, tint: tint)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(a.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
                                 if a.banner == "ruler" {
                                     let lexArmy = LocalizationEngine.lexicon(culture: nation?.culture, polity: nation?.polity, style: nil)
-                                    PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.seal, size: 11)
+                                    PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.goldDeep, size: 11)
                                 }
                             }
                             HStack(spacing: 6) {
@@ -200,7 +221,7 @@ struct ArmySheet: View {
                                 let tacStr = a.tacticTag.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
                                 Text("\(role)：\(c)\(milStr)\(bonusStr)\(tacStr)")
                                     .font(Theme.caption)
-                                    .foregroundStyle((a.commanderBonusPct ?? 0) < 0 || a.banner == "ruler" ? Theme.seal : Theme.ink2)
+                                    .foregroundStyle((a.commanderBonusPct ?? 0) < 0 ? Theme.seal : (a.banner == "ruler" ? Theme.goldDeep : Theme.ink2))
                                     .lineLimit(1)
                             } else if let tactic = a.tacticTag, !tactic.isEmpty {
                                 Text("战法学说：\(tactic)")
@@ -340,7 +361,7 @@ struct ArmySheet: View {
                     if let d = a.destination, d >= 0, d < map.meta.provinces.count {
                         if d != a.province {
                             InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
-                            Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.seal)
+                            Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.tealInk)
                         } else if a.travel == "moving" {
                             Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
@@ -368,10 +389,10 @@ struct ArmySheet: View {
                     let tierLabel = WorldDepth.TechBranch.military.tierName(tier, era: eraObj)
                     Divider2()
                     HStack(spacing: 7) {
-                        PaperTag(text: "装备 T\(tier)·\(tierLabel)", color: tier >= 5 ? Theme.seal : Theme.jade, size: 11)
+                        PaperTag(text: "装备 T\(tier)·\(tierLabel)", color: tier >= 5 ? Theme.goldDeep : Theme.jade, size: 11)
                         Text("综合战力 \(Names.wan(Int(eff.rounded())))（单兵 ×\(String(format: "%.2f", ratio))）")
                             .font(Theme.caption)
-                            .foregroundStyle(ratio >= 1.35 ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(ratio >= 1.35 ? Theme.goldDeep : Theme.ink2)
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -404,7 +425,7 @@ struct ArmySheet: View {
                     let armyCul = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : nil
                     HStack(alignment: .center, spacing: 7) {
                         ArtEmblem(image: BundleArt.warCrest(for: armyCul), size: 22, fallback: .military)
-                        Text(wg).font(Theme.caption).foregroundStyle(Theme.seal).fixedSize(horizontal: false, vertical: true)
+                        Text(wg).font(Theme.caption).foregroundStyle(Theme.tealInk).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                 }
@@ -493,9 +514,9 @@ struct ArmySheet: View {
                             }
                             Spacer(minLength: 4)
                             if active {
-                                PaperTag(text: "当前", color: Theme.seal, size: 10)
+                                PaperTag(text: "当前", color: Theme.tealInk, size: 10)
                             } else {
-                                Text("改编").font(Theme.caption).foregroundStyle(Theme.seal)
+                                Text("改编").font(Theme.caption).foregroundStyle(Theme.tealInk)
                             }
                         }
                         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -671,7 +692,7 @@ enum FleetText {
     }
     static func rankBadge(xp: Int?, ships: Int) -> (text: String, color: Color) {
         let v = xp ?? 0
-        if v >= 120 { return ("无敌舰队", Theme.seal) }
+        if v >= 120 { return ("无敌舰队", Theme.goldDeep) }
         if v >= 60 { return ("镇海主力", Theme.gold) }
         if v >= 25 || ships >= 5 { return ("精锐水师", Theme.jade) }
         return ("新编水师", Theme.ink2)
@@ -904,11 +925,11 @@ struct FleetSheet: View {
                 GameFeel.shared.tap()
                 model.controller.fly(x: Double(f.x), y: Double(f.y))
             } label: {
-                InkIcon(glyph: .locate, size: 18, weight: 1.8, accent: Theme.seal.opacity(0.24))
-                    .foregroundStyle(Theme.seal)
+                InkIcon(glyph: .locate, size: 18, weight: 1.8, accent: Theme.tealInk.opacity(0.24))
+                    .foregroundStyle(Theme.tealInk)
                     .frame(width: 40, height: 40)
                     .background(Theme.paper2.opacity(0.92), in: Circle())
-                    .overlay(Circle().stroke(Theme.seal.opacity(0.32), lineWidth: 0.9))
+                    .overlay(Circle().stroke(Theme.tealInk.opacity(0.32), lineWidth: 0.9))
             }
             .buttonStyle(PressStyle()).accessibilityLabel("定位舰队")
             if inSidePanel, !hasBackBar, let close = sidePanelClose {
@@ -926,7 +947,7 @@ struct FleetSheet: View {
 
         Group2 {
             HStack(spacing: 10) {
-                InkIcon(glyph: .military, size: 16, weight: 1.75).foregroundStyle(Theme.seal)
+                InkIcon(glyph: .military, size: 16, weight: 1.75).foregroundStyle(Theme.goldDeep)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text("水师提督：\(f.admiral ?? "未委任")").font(Theme.section).foregroundStyle(Theme.ink)
@@ -934,7 +955,7 @@ struct FleetSheet: View {
                             PaperTag(text: skillLabel, color: Theme.gold, size: 10)
                         }
                         if let bonus = f.admiralBonus, bonus > 0 {
-                            PaperTag(text: "海战火力 +\(bonus)%", color: Theme.seal, size: 10)
+                            PaperTag(text: "海战火力 +\(bonus)%", color: Theme.goldDeep, size: 10)
                         }
                         if f.repairActive == true {
                             PaperTag(text: "船坞抢修中", color: Theme.jade, size: 10)
@@ -1077,7 +1098,7 @@ struct FleetSheet: View {
             SectionLabel("本国海港 · 驻泊补粮", inset: false)
             Spacer()
             Button(action: pickOnMap) {
-                GameActionLabel(title: "地图选港", symbol: "hand.tap").font(Theme.label).foregroundStyle(Theme.seal)
+                GameActionLabel(title: "地图选港", symbol: "hand.tap").font(Theme.label).foregroundStyle(Theme.tealInk)
             }
             .buttonStyle(PressStyle()).disabled(busy)
         }
@@ -1146,9 +1167,9 @@ struct FleetSheet: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 if active {
-                    PaperTag(text: "奉行中", color: Theme.seal, size: 10)
+                    PaperTag(text: "奉行中", color: Theme.tealInk, size: 10)
                 } else {
-                    Text("传令").font(Theme.caption).foregroundStyle(Theme.seal)
+                    Text("传令").font(Theme.caption).foregroundStyle(Theme.tealInk)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -1171,7 +1192,7 @@ struct FleetSheet: View {
         } label: {
             HStack(spacing: 10) {
                 InkIcon(glyph: .war, size: 15, weight: 1.7)
-                    .foregroundStyle(on ? Theme.danger : Theme.seal)
+                    .foregroundStyle(on ? Theme.danger : Theme.tealInk)
                     .frame(width: Theme.Layout.iconGutter)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -1210,7 +1231,7 @@ struct FleetSheet: View {
                 }
                 Spacer()
                 Text("\(Int(item.distance)) 里").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
-                PortSelectDot(on: on, color: Theme.seal)
+                PortSelectDot(on: on, color: Theme.tealInk)
             }
             .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
             .background(on ? Theme.mark : .clear)
@@ -1231,13 +1252,13 @@ struct FleetSheet: View {
                 HStack {
                     Text("总编制：\(draftTotal) 艘战舰 · \(draftTotal * 200) 官兵").font(Theme.section).foregroundStyle(Theme.ink)
                     Spacer()
-                    PaperTag(text: "\(shipProf.heavyShort)\(hShare)% · \(shipProf.lightShort)\(lShare)% · \(shipProf.supportShort)\(gShare)%", color: Theme.seal, size: 10)
+                    PaperTag(text: "\(shipProf.heavyShort)\(hShare)% · \(shipProf.lightShort)\(lShare)% · \(shipProf.supportShort)\(gShare)%", color: Theme.tealInk, size: 10)
                 }
                 GeometryReader { geo in
                     let w = max(10, geo.size.width)
                     HStack(spacing: 2) {
                         if draftHeavy > 0 {
-                            RoundedRectangle(cornerRadius: 3).fill(Theme.seal)
+                            RoundedRectangle(cornerRadius: 3).fill(Theme.tealInk)
                                 .frame(width: max(6, w * CGFloat(draftHeavy) / CGFloat(draftTotal)))
                         }
                         if draftLight > 0 {

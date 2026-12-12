@@ -43,6 +43,10 @@ test('a timeout fails even when screenshots exist',t => {
   writeFileSync(join(d,'tour-status.json'),JSON.stringify({finished:false}));
   assert.throws(() => checkNativeTour(d),/未到达 done/);
 });
+test('a missing mounted quick wheel fails even after done', t => {
+  const d = fixture(t); unlinkSync(join(d,'04e-quick-wheel.png'));
+  assert.throws(() => checkNativeTour(d),/04e-quick-wheel/);
+});
 test('a missing military screen fails even after done',t => {
   const d = fixture(t); unlinkSync(join(d,'12-military.png'));
   assert.throws(() => checkNativeTour(d),/12-military/);

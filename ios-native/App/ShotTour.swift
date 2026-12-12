@@ -224,6 +224,7 @@ enum ShotTour {
         await washTour(model)
         show(nil); await wait(0.4)
         model.pause(saving: false)
+        await captureQuickWheel(model)
         await profilePausedPanels(model, show: show)
         show(nil); await wait(0.9)
         views(true); await wait(1.0); await shoot("07-views"); views(false); await wait(0.6)
@@ -284,6 +285,20 @@ enum ShotTour {
             return
         }
         await shoot("done")
+    }
+
+    /// 只走长按的展示与取消路径。没有挂载实际菜单时不生成合格截图。
+    @MainActor private static func captureQuickWheel(_ model: GameModel) async {
+        let key = "quick.radialFirst"
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(original, forKey: key) }
+        let controller = model.controller
+        guard controller.presentWheelProbe?() == true else { return }
+        await wait(0.48)
+        if controller.onLongPressDrag != nil { await shoot("04e-quick-wheel") }
+        controller.wheelGesture(.cancelled, .zero)
+        await wait(0.35)
     }
 
     @MainActor private static func waitReveal(_ model: GameModel, timeout: TimeInterval = 12) async {

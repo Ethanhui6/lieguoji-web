@@ -6,7 +6,7 @@ export const requiredShots = [
   '01-title','01b-settings','01b-vellum','01b-atlas','01c-new-world','01d-archive',
   '02-loading-chrome',
   '02-founding','02a-sea','02b-rise','02c-ink','02d-states','02e-borders',
-  '03-world','03a-landscape-base','03b-colors-dense','03c-season-winter','04-war-0','04-war-1','04-war-2','04c-capital-spotlight','04d-map-unrolled','07-views',
+  '03-world','03a-landscape-base','03b-colors-dense','03c-season-winter','04-war-0','04-war-1','04-war-2','04c-capital-spotlight','04d-map-unrolled','04e-quick-wheel','07-views',
   '10-nations','11-nation','11e-nation-military','11f-nation-diplomacy','12-military','14-diplomacy','15-chronicle',
   '16-statistics','17-edicts','18-menu','18b-war-rules','19-province','30-landscape','31-landscape-nation',
   '41e-herald-house','41f-herald-marriage',

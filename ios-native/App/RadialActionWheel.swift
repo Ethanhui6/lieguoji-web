@@ -112,8 +112,31 @@ private struct RadialWedgeShape: Shape {
 
         var p = Path()
         guard oEnd.radians > oStart.radians, iEnd.radians > iStart.radians else { return p }
-        p.addArc(center: center, radius: outerRadius, startAngle: oStart, endAngle: oEnd, clockwise: false)
-        p.addArc(center: center, radius: innerRadius, startAngle: iEnd, endAngle: iStart, clockwise: true)
+        // 视觉扇面让出地图，点击区域仍覆盖完整方向。两侧短边与内外圆弧平滑相接。
+        if gapPoints == 0 {
+            p.addArc(center: center, radius: outerRadius, startAngle: oStart, endAngle: oEnd, clockwise: false)
+            p.addArc(center: center, radius: innerRadius, startAngle: iEnd, endAngle: iStart, clockwise: true)
+        } else {
+            func point(_ r: CGFloat, _ theta: Double) -> CGPoint {
+                CGPoint(x: center.x + r * CGFloat(cos(theta)), y: center.y + r * CGFloat(sin(theta)))
+            }
+            let start = startAngle.radians, end = endAngle.radians
+            let outerCut = 10.0 / Double(outerRadius), innerCut = 7.0 / Double(innerRadius)
+            let edgeOuter = outerRadius - 10, edgeInner = innerRadius + 7
+            let padOuter = Double(gapPoints / edgeOuter) * 0.5
+            let padInner = Double(gapPoints / edgeInner) * 0.5
+            let first = oStart.radians + outerCut
+            p.addArc(center: center, radius: outerRadius, startAngle: .radians(first),
+                     endAngle: .radians(oEnd.radians - outerCut), clockwise: false)
+            p.addQuadCurve(to: point(edgeOuter, end - padOuter), control: point(outerRadius, oEnd.radians))
+            p.addLine(to: point(edgeInner, end - padInner))
+            p.addQuadCurve(to: point(innerRadius, iEnd.radians - innerCut), control: point(innerRadius, iEnd.radians))
+            p.addArc(center: center, radius: innerRadius, startAngle: .radians(iEnd.radians - innerCut),
+                     endAngle: .radians(iStart.radians + innerCut), clockwise: true)
+            p.addQuadCurve(to: point(edgeInner, start + padInner), control: point(innerRadius, iStart.radians))
+            p.addLine(to: point(edgeOuter, start + padOuter))
+            p.addQuadCurve(to: point(outerRadius, first), control: point(outerRadius, oStart.radians))
+        }
         p.closeSubpath()
         return p
     }
@@ -158,17 +181,18 @@ struct RadialActionWheel: View {
                 let b = Angle.radians(angle + step * 0.5)
                 let lit = activeIndex == i
                 let wedge = RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
-                                             outerRadius: outerRadius, gapPoints: 2.4)
+                                             outerRadius: outerRadius, gapPoints: 5.2)
                 let dx = CGFloat(cos(angle)), dy = CGFloat(sin(angle))
                 let lift: CGFloat = reduceMotion ? 0 : (open ? (lit ? 6 : 0) : -7)
                 Button {
                     onSelectAction?(i)
                 } label: {
                     ZStack {
-                        wedge.fill(lit ? Theme.mark : Theme.folioSurface.opacity(0.96))
+                        wedge.fill(GiltTokens.Palette.bar.opacity(0.94))
+                        wedge.fill(Theme.mark).opacity(lit ? 1 : 0)
                         wedge.stroke(lit ? Theme.goldRim : Theme.hairline.opacity(0.6), lineWidth: 0.65)
                         RadialRimArcShape(startAngle: .radians(a.radians + 0.16), endAngle: .radians(b.radians - 0.16), radius: outerRadius - 3)
-                            .stroke(Theme.goldDeep.opacity(lit ? 1 : 0.32), style: StrokeStyle(lineWidth: lit ? 1.6 : 0.65, lineCap: .round))
+                            .stroke(Theme.goldDeep.opacity(lit ? 1 : 0.49), style: StrokeStyle(lineWidth: lit ? 1.6 : 0.72, lineCap: .round))
                         VStack(spacing: 3) {
                             PhosphorIcon(glyph: item.glyph, size: 16, weight: lit ? .fill : .light)
                                 .foregroundStyle(lit ? Theme.tealInk : Theme.goldDeep)
@@ -179,7 +203,8 @@ struct RadialActionWheel: View {
                         .offset(x: dx * 79, y: dy * 79)
                     }
                     .frame(width: outerRadius * 2, height: outerRadius * 2)
-                    .contentShape(wedge)
+                    .contentShape(RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
+                                                   outerRadius: outerRadius, gapPoints: 0))
                 }
                 .buttonStyle(.giltSubtle)
                 .offset(x: dx * lift, y: dy * lift)

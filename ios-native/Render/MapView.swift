@@ -42,6 +42,7 @@ import LieguojiCore
             onSheet = nil
             onFramingRequest = nil
             cameraScale = nil
+            presentWheelProbe = nil
             nameFrame = nil
             renderer = nil
             placed = nil
@@ -106,6 +107,8 @@ import LieguojiCore
     var onFramingRequest: (() -> Void)?
     /// The camera's scale now and the scale at which the whole map fits (CI checks the map can be unrolled).
     var cameraScale: (() -> (scale: Double, fit: Double))?
+    /// 截图验收在当前可见地块走实际选点和开轮盘路径，随后直接取消。
+    var presentWheelProbe: (() -> Bool)?
     /// CI 测量：当前的地图渲染器。
     var renderer: (() -> MapRenderer?)?
     /// Zoom by a factor around the screen centre (the + / − buttons).
@@ -313,7 +316,9 @@ import LieguojiCore
     var onSheet: (() -> Void)?
     var onFleetTarget: ((Int) -> Void)?
     /// Generation reveal (title screen), 0…1; labels and markers appear at 1.
-    @Published var reveal: Float = 1
+    @Published var reveal: Float = 1 {
+        didSet { if reveal != oldValue && revealClock == nil { scheduleSync() } }
+    }
     /// A reveal played on the map's display link (smooth, without a SwiftUI update each frame); the
     /// published `reveal` then only follows it coarsely for the panels. `push`: the camera eases in.
     private(set) var revealClock: (from: Float, to: Float, start: CFTimeInterval, duration: Double, push: Bool)?
@@ -344,7 +349,11 @@ import LieguojiCore
         return c.from + (c.to - c.from) * e
     }
     var revealDone: Bool { revealClock.map { CACurrentMediaTime() - $0.start >= $0.duration } ?? true }
-    func endReveal() { revealClock = nil }
+    func endReveal() {
+        guard revealClock != nil else { return }
+        revealClock = nil
+        scheduleSync()
+    }
     /// Title screen: the map is a backdrop and takes no gestures (locked off by default until gameplay starts).
     @Published var interactive = false
     /// 山河回放期间锁定地图单击与长按（允许自由拖拽缩放舆图，但不弹出州郡/军团/快捷面板干扰回放）。
@@ -766,6 +775,20 @@ struct IsolatedMapHostView: View, Equatable {
 
     var body: some View {
         MapView(map: map, controller: controller, worldID: worldID)
+    }
+}
+
+/// 保存按下时的屏幕坐标和世界坐标。手势识别的等待时间、菜单避边和抬手都不能改变落点。
+struct MapPressAnchor {
+    let screen: CGPoint
+    let world: SIMD2<Double>
+    init?(screen: CGPoint, camera: MapCamera, viewport: (width: Double, height: Double)) {
+        guard camera.isValid, screen.x.isFinite, screen.y.isFinite,
+              viewport.width.isFinite, viewport.height.isFinite, viewport.width > 0, viewport.height > 0 else { return nil }
+        let target = camera.toWorld(x: Double(screen.x), y: Double(screen.y), viewport: viewport)
+        guard target.x.isFinite, target.y.isFinite else { return nil }
+        self.screen = screen
+        world = SIMD2(target.x, target.y)
     }
 }
 
@@ -1265,6 +1288,25 @@ struct MapView: UIViewRepresentable {
                 guard let self, let renderer = self.renderer else { return (0, 0) }
                 return (renderer.camera.scale, self.bounds.lowerBound)
             }
+            controller.presentWheelProbe = { [weak self] in
+                guard let self, self.worldID == self.controller.activeWorldID else { return false }
+                let vp = self.viewport
+                // 由屏幕中央向外找一个有归属的陆地，避免用海面或地图边缘代替有效手势。
+                for ring in 0...9 {
+                    for row in -ring...ring {
+                        for col in -ring...ring where max(abs(row), abs(col)) == ring {
+                            let p = CGPoint(x: vp.width * (0.5 + Double(col) * 0.04),
+                                            y: vp.height * (0.5 + Double(row) * 0.04))
+                            guard let origin = MapPressAnchor(screen: p, camera: self.camera, viewport: vp),
+                                  let province = self.pressProvince(origin),
+                                  self.map.meta.provinces.indices.contains(province),
+                                  self.map.meta.provinces[province].nation >= 0 else { continue }
+                            return self.openWheel(origin, province: province)
+                        }
+                    }
+                }
+                return false
+            }
             controller.onFramingRequest = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
                 self.applyFramingRequests()
@@ -1422,6 +1464,9 @@ struct MapView: UIViewRepresentable {
             (g is UIPinchGestureRecognizer || g is UIPanGestureRecognizer) && (other is UIPinchGestureRecognizer || other is UIPanGestureRecognizer)
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
+                pressStart = MapPressAnchor(screen: touch.location(in: mtk), camera: camera, viewport: viewport)
+            }
             // Any new touch stops a fling or a camera animation, as in Maps, and defers director cruise.
             controller.lastUserTouchTime = CACurrentMediaTime()
             let wasMovingOverlay = isFlinging || animation != nil || overlayCanvas.transform != .identity
@@ -1991,20 +2036,32 @@ struct MapView: UIViewRepresentable {
         }
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
+        private var pressStart: MapPressAnchor?
+        private func pressProvince(_ origin: MapPressAnchor) -> Int? {
+            let w = origin.world
+            guard w.x >= 0, w.y >= 0, w.x < Double(map.width), w.y < Double(map.height),
+                  let cell = picker.cell(atX: Float(w.x), y: Float(w.y)),
+                  map.province.indices.contains(cell), map.province[cell] >= 0 else { return nil }
+            return Int(map.province[cell])
+        }
+        private func openWheel(_ origin: MapPressAnchor, province: Int) -> Bool {
+            guard controller.interactive, !controller.replayLocked, controller.pickPrompt == nil,
+                  controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil,
+                  !controller.boxSelecting, !controller.terrainBrush, let open = controller.onLongPress else { return false }
+            open(province, origin.screen, origin.world)
+            controller.wheelGesture(.began, origin.screen)
+            return true
+        }
         @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
             guard let mtk else { return }
             let p = g.location(in: mtk)
             switch g.state {
             case .began:
-                guard controller.interactive, !controller.replayLocked else { return }
-                guard controller.pickPrompt == nil, controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil, !controller.boxSelecting, !controller.terrainBrush else { return }
-                guard p.x.isFinite && p.y.isFinite else { return }
-                let w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
-                guard let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 else { return }
+                defer { pressStart = nil }
+                guard let origin = pressStart, let province = pressProvince(origin),
+                      openWheel(origin, province: province) else { return }
                 pressing = true
                 impact.impactOccurred(intensity: 0.85)
-                controller.onLongPress?(Int(map.province[cell]), p, SIMD2(w.x, w.y))
-                controller.wheelGesture(.began, p)
             case .changed:
                 guard pressing, p.x.isFinite && p.y.isFinite else { return }
                 controller.wheelGesture(.changed, p)

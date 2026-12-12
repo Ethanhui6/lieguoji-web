@@ -13,6 +13,8 @@ import Foundation
 ///   path, pushed outwards by 0.3 × the shorter half; a path under 2.4 units stops the province's
 ///   arrows for that update.
 /// Presentation only: it reads the run and never changes it.
+/// App worlds resolve reciprocal fronts from current orders in province order, including after reload.
+/// Classic worlds retain the original history-dependent rule above.
 public final class BattleArrows {
     public struct Arrow: Sendable {
         public let source: Int, target: Int, attacker: Int, defender: Int
@@ -23,6 +25,7 @@ public final class BattleArrows {
     private var starts = [Int: Set<Int>]()
     private var mids = [Int64: TravelPoint?]()
     private var neighbors: [[Int]]?
+    private var appFront: (owners: [Int], targets: [Int: [Int]])?
     public init() {}
     public var all: [Arrow] { arrows.keys.sorted().flatMap { arrows[$0]! } }
 
@@ -96,7 +99,10 @@ public final class BattleArrows {
             guard let t = autoArmies[a.fieldString("id")].targetId.optionalString, let p = provinceIndex[t], let n = nationIndex[a.fieldString("nationId")] else { continue }
             targeting[p, default: []].append(n)
         }
-        if targeting.isEmpty && arrows.isEmpty {
+        if targeting.isEmpty {
+            arrows.removeAll(keepingCapacity: true)
+            starts.removeAll(keepingCapacity: true)
+            appFront = nil
             return
         }
         let owner: [Int]
@@ -134,9 +140,30 @@ public final class BattleArrows {
             if let v = wars[k] { return v }
             let v = RunWindow.atWar(r, nations[a].fieldString("id"), nations[b].fieldString("id")); wars[k] = v; return v
         }
+        let app = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        var previous = [Int: [Arrow]]()
+        if app {
+            // Two armies can attack one another. Keeping whichever arrow was seen first reversed
+            // the displayed direction after reopening a save. Rebuild on changes in the actual
+            // front, retaining the animation timestamp of each surviving arrow.
+            var active = [Int: [Int]](minimumCapacity: targeting.count)
+            for (p, ids) in targeting where owner[p] >= 0 {
+                let hostile = ids.filter { war($0, owner[p]) }
+                if !hostile.isEmpty { active[p] = hostile }
+            }
+            if let last = appFront, last.owners == owner, last.targets == active { return }
+            appFront = (owner, active)
+            targeting = active
+            previous = arrows
+            arrows = [:]
+            starts.removeAll(keepingCapacity: true)
+        } else {
+            appFront = nil
+        }
         for p in provinces.indices {
             if g.byProvince.indices.contains(p) == false || g.byProvince[p].count < Self.minCells || owner[p] < 0 { continue }
-            let armies = (targeting[p] ?? []).filter { war($0, owner[p]) }
+            if app && targeting[p] == nil { continue }
+            let armies = app ? (targeting[p] ?? []) : (targeting[p] ?? []).filter { war($0, owner[p]) }
             if armies.isEmpty { arrows[p] = nil; starts[p]?.removeAll(); continue }
             let kept = (arrows[p] ?? []).filter { owner[$0.source] == $0.attacker && war($0.attacker, owner[p]) }
             if !kept.isEmpty { arrows[p] = kept; continue }
@@ -172,7 +199,10 @@ public final class BattleArrows {
                     let vx = mid.x - (centers[n].x + centers[p].x) / 2, vy = mid.y - (centers[n].y + centers[p].y) / 2, len = jsHypot(vx, vy)
                     let push = min(d1, d2) * 0.3 / Self.unitsPerMap * scale
                     let control = len > 1e-9 ? TravelPoint(x: mid.x + vx / len * push, y: mid.y + vy / len * push) : mid
-                    made.append(Arrow(source: n, target: p, attacker: owner[n], defender: owner[p], start: centers[n], control: control, end: centers[p], born: day))
+                    let born = previous[p]?.first {
+                        $0.source == n && $0.attacker == owner[n] && $0.defender == owner[p]
+                    }?.born ?? day
+                    made.append(Arrow(source: n, target: p, attacker: owner[n], defender: owner[p], start: centers[n], control: control, end: centers[p], born: born))
                     set.insert(n)
                 }
             }

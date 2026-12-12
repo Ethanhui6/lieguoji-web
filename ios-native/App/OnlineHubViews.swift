@@ -967,7 +967,7 @@ private struct HubProfileTabView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                active ? Theme.seal : Theme.paper,
+                active ? Theme.commandSurface : Theme.paper,
                 in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
             )
             .overlay(

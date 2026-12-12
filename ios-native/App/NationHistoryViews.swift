@@ -269,9 +269,9 @@ struct NationHistoryTab: View {
                         if r.capitalProvince >= 0 { locateProvince(r.capitalProvince) }
                     } label: {
                         VStack(spacing: 3) {
-                            Text("\(r.peakProvinces)").font(Theme.caption).foregroundStyle(isStrong ? Theme.seal : Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                            Text("\(r.peakProvinces)").font(Theme.caption).foregroundStyle(isStrong ? Theme.tealInk : Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(r.active ? Theme.seal : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
+                                .fill(r.active ? Theme.tealInk : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
                                 .frame(maxWidth: 20).frame(height: h)
                             Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.tealInk : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
                         }
@@ -318,7 +318,7 @@ struct NationHistoryTab: View {
                             HStack(spacing: 6) {
                                 Text(reign.styledName ?? "\(reign.title) · \(reign.name)").font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                                 if reign.active {
-                                    PaperTag(text: "在位", color: Theme.seal)
+                                    PaperTag(text: "在位", color: Theme.tealInk)
                                 } else if strongest {
                                     PaperTag(text: "极盛", color: Theme.jade)
                                 }
@@ -380,10 +380,11 @@ struct NationHistoryTab: View {
                                     InkIcon(glyph: .locate, size: 13, weight: 1.7)
                                     Text(reign.capitalName.isEmpty ? "定位都城" : "定位·\(reign.capitalName)").font(Theme.caption).lineLimit(1)
                                 }
-                                .foregroundStyle(Theme.seal)
+                                .foregroundStyle(Theme.tealInk)
                                 .padding(.horizontal, 9).frame(height: 28)
-                                .background(Theme.seal.opacity(0.09), in: Capsule())
-                                .overlay(Capsule().stroke(Theme.seal.opacity(0.3), lineWidth: 0.8))
+                                .background(Theme.tealInk.opacity(0.09), in: Capsule())
+                                .overlay(Capsule().stroke(Theme.tealInk.opacity(0.3), lineWidth: 0.8))
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -416,7 +417,7 @@ struct NationHistoryTab: View {
                     // 在位大事（均可定位地图）
                     if !reign.events.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("在位纪要").font(Theme.caption).foregroundStyle(Theme.seal)
+                            Text("在位纪要").font(Theme.caption).foregroundStyle(Theme.tealInk)
                             ForEach(Array(reign.events.enumerated()), id: \.offset) { _, ev in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(yearText(era, ev.year)).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().frame(width: 68, alignment: .leading)
@@ -425,9 +426,11 @@ struct NationHistoryTab: View {
                                     if let p = ev.province, map.meta.provinces.indices.contains(p) {
                                         Button { locateProvince(p) } label: {
                                             InkIcon(glyph: .locate, size: 13, weight: 1.7)
-                                                .foregroundStyle(Theme.seal)
+                                                .foregroundStyle(Theme.tealInk)
                                                 .frame(width: 26, height: 26)
-                                                .background(Theme.seal.opacity(0.08), in: Circle())
+                                                .background(Theme.tealInk.opacity(0.08), in: Circle())
+                                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                                                .accessibilityLabel("在地图上定位")
                                         }
                                         .buttonStyle(PressStyle())
                                     }
@@ -442,7 +445,7 @@ struct NationHistoryTab: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .paperCard(tint: reign.active ? Theme.seal : nil)
+        .paperCard(tint: reign.active ? Theme.tealInk : nil)
     }
 
     private func skillBadge(_ label: String, _ value: Double) -> some View {

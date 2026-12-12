@@ -546,12 +546,20 @@ struct StatisticsSheet: View {
         .sorted { $0.value > $1.value }
     }
     @State private var category = "power"
-    @State private var rows: [StatisticsRow] = []
-    @State private var entered = false
+    private struct Result {
+        let category: String
+        let world: UUID
+        let rows: [StatisticsRow]
+        let top: Double
+    }
+    @State private var result: Result?
+    private var entered: Bool { result?.category == category && result?.world == model.worldID }
     @Namespace private var catPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        ScrollView {
+        let rows = entered ? (result?.rows ?? []) : []
+        let top = result?.top ?? 1
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: model.state.map { "\($0.dateText) · 呈御览" }, seal: "奏折")
                     ScrollViewReader { proxy in
@@ -597,7 +605,6 @@ struct StatisticsSheet: View {
                         )
                         .onChange(of: category) { _, next in withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
-                    let top = max(1, rows.lazy.map { abs($0.value) }.max() ?? 1)
                     if let st = model.state {
                         let aliveNations = st.nations.lazy.filter(\.alive).count
                         GiltStatTrio(items: [
@@ -606,6 +613,11 @@ struct StatisticsSheet: View {
                             .init(id: "armies", value: "\(st.armies.count)军", caption: "在编军团")
                         ])
                         .padding(.horizontal, Theme.Layout.pageInset)
+                    }
+                    if !entered {
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .accessibilityLabel("正在读取排行")
                     }
                     let showPodium = rows.count >= 3 && category != "wars" && category != "campaigns"
                     if showPodium {
@@ -636,7 +648,7 @@ struct StatisticsSheet: View {
                     if showPodium {
                         podiumStrip(rows: Array(rows.prefix(3)), top: top)
                             .padding(.horizontal, Theme.Layout.pageInset)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                            .transition(.opacity)
                     }
                     let restOffset = showPodium ? 3 : 0
                     // 以名次定位槽位，战役重名也能独立显示。切片保留原下标，无需再复制或枚举整榜。
@@ -707,17 +719,20 @@ struct StatisticsSheet: View {
                 }
                 .padding(.bottom, 28)
             }
-            .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
-            let requested = category
-            let next = requested == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(requested)
-            guard !Task.isCancelled, category == requested else { return }
-            if reduceMotion || !entered {
-                rows = next
-                entered = true
-            } else {
-                withAnimation(Motion.panel) { rows = next }
+            .task(id: "\(model.worldID)-\(category)-\((model.state?.day ?? 0) / 30)") {
+                let requested = category
+                let world = model.worldID
+                let next = requested == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(requested)
+                guard !Task.isCancelled, category == requested, model.worldID == world else { return }
+                let snapshot = Result(category: requested, world: world, rows: next,
+                                      top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
+                // 一次发布标题对应的整批数据。大表更新时不为每一行排队播放动画。
+                if !entered && !reduceMotion {
+                    withAnimation(.easeOut(duration: 0.16)) { result = snapshot }
+                } else {
+                    result = snapshot
+                }
             }
-        }
     }
 
     @ViewBuilder
@@ -755,8 +770,6 @@ struct StatisticsSheet: View {
                             .overlay(
                                 Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
                             )
-                            .scaleEffect(entered ? 1 : 0.76)
-                            .animation(reduceMotion ? nil : Motion.stamp.delay(m.delay), value: entered)
                         let pParts = row.text.components(separatedBy: " · ")
                         let pPrimary = pParts.first ?? row.text
                         let pDetail = pParts.count > 1 ? pParts.dropFirst().joined(separator: " ") : nil

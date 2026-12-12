@@ -965,7 +965,7 @@ struct ReplayOverlay: View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(model.replayPlaying ? (model.replayReversing ? Theme.jade : Theme.seal) : Theme.ink2.opacity(0.42))
+                    .fill(model.replayPlaying ? (model.replayReversing ? Theme.jade : Theme.tealInk) : Theme.ink2.opacity(0.42))
                     .frame(width: 6, height: 6)
                 Text(frame.dateText)
                     .font(Theme.serif(15))
@@ -1021,7 +1021,7 @@ struct ReplayOverlay: View {
             } label: {
                 HStack(spacing: landscape ? 7 : 5) {
                     Circle()
-                        .fill(model.replayPlaying ? (model.replayReversing ? Theme.jade : Theme.seal) : Theme.ink2.opacity(0.42))
+                        .fill(model.replayPlaying ? (model.replayReversing ? Theme.jade : Theme.tealInk) : Theme.ink2.opacity(0.42))
                         .frame(width: 6, height: 6)
                         .animation(Motion.panel, value: model.replayPlaying)
                     Text(frame.dateText)
@@ -1073,7 +1073,7 @@ struct ReplayOverlay: View {
                     model.controller.play.showReplayPlacard = showDetails
                 } label: {
                     InkIcon(glyph: .ranking, size: 16, weight: showDetails ? 1.95 : 1.65, filled: showDetails)
-                        .foregroundStyle(showDetails ? Theme.seal : Theme.ink)
+                        .foregroundStyle(showDetails ? Theme.tealInk : Theme.ink)
                         .frame(width: btnW, height: barH).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel("当帧天下大势")
@@ -1098,7 +1098,7 @@ struct ReplayOverlay: View {
                     showNodes.toggle()
                 } label: {
                     InkIcon(glyph: .chronicle, size: 16, weight: showNodes ? 1.95 : 1.65, filled: showNodes)
-                        .foregroundStyle(showNodes ? Theme.seal : Theme.ink)
+                        .foregroundStyle(showNodes ? Theme.tealInk : Theme.ink)
                         .frame(width: btnW, height: barH).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel("历史节点")
@@ -1112,8 +1112,8 @@ struct ReplayOverlay: View {
                     confirmRollback = nil
                     model.exitReplay()
                 } label: {
-                    InkIcon(glyph: .retreat, size: 16, weight: 1.85, accent: Theme.seal.opacity(0.28))
-                        .foregroundStyle(Theme.seal)
+                    InkIcon(glyph: .retreat, size: 16, weight: 1.85, accent: Theme.tealInk.opacity(0.28))
+                        .foregroundStyle(Theme.tealInk)
                         .frame(width: btnW, height: barH).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel("返回当下")
@@ -1133,7 +1133,7 @@ struct ReplayOverlay: View {
             if scrubIndex != nil {
                 HStack(spacing: 7) {
                     KindSeal(kind: .of(frame.kind), size: 18)
-                    Text(frame.dateText).font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
+                    Text(frame.dateText).font(Theme.label).foregroundStyle(Theme.tealInk).monospacedDigit()
                     Text("· \(frame.headline)").font(Theme.caption).foregroundStyle(Theme.ink).lineLimit(1)
                 }
                 .padding(.horizontal, 12).frame(height: 30)
@@ -1267,7 +1267,7 @@ struct ReplayOverlay: View {
                             frameCount: timeline.frames.count,
                             majorIndices: model.cachedReplayMajorIndices,
                             index: idx,
-                            tint: model.replayReversing ? Theme.jade : Theme.seal,
+                            tint: model.replayReversing ? Theme.jade : Theme.commandSurface,
                             onPause: { model.pauseReplay() },
                             onScrub: { target in
                                 scrubIndex = target
@@ -1289,9 +1289,9 @@ struct ReplayOverlay: View {
                                 InkIcon(glyph: .play, size: 13, weight: 1.85)
                                 Text("返回推演并自动录制历史帧").font(Theme.label).lineLimit(1)
                             }
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 36)
+                            .frame(height: 44)
                             .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                         }
@@ -1336,7 +1336,7 @@ struct ReplayOverlay: View {
             } label: {
                 Text(model.replaySpeedText)
                     .font(Theme.body)
-                    .foregroundStyle(model.replaySpeed != 1 ? Theme.seal : Theme.ink)
+                    .foregroundStyle(model.replaySpeed != 1 ? Theme.tealInk : Theme.ink)
                     .monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .frame(minWidth: 44, maxWidth: 48, minHeight: sealSize, maxHeight: sealSize)
@@ -1509,7 +1509,7 @@ struct ReplayOverlay: View {
                         VStack(spacing: 3) {
                             HStack(spacing: 6) {
                                 Text("\(rank + 1)")
-                                    .font(Theme.caption).foregroundStyle(rank < 3 ? Theme.seal : Theme.ink2)
+                                    .font(Theme.caption).foregroundStyle(rank < 3 ? Theme.tealInk : Theme.ink2)
                                     .monospacedDigit()
                                     .frame(width: 14, alignment: .trailing)
                                 Circle().fill(color).frame(width: 7.5, height: 7.5)
@@ -1543,7 +1543,7 @@ struct ReplayOverlay: View {
         .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
-    private func dockButton(active: Bool, tint: Color = Theme.seal, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
+    private func dockButton(active: Bool, tint: Color = Theme.commandSurface, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
         Button {
             action()
         } label: {
@@ -1828,7 +1828,7 @@ private struct ReplayNodesSheet: View {
                                                 Text("· 首强 \(MapLayers.stateLabel(f.topName, full: false)) \(f.topProvinces)州")
                                                     .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                                             }
-                                            if active { PaperTag(text: "当前", color: Theme.seal) }
+                                            if active { PaperTag(text: "当前", color: Theme.tealInk) }
                                         }
                                         Text(f.headline).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     }

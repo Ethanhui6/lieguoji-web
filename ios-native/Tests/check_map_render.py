@@ -39,6 +39,7 @@ def source(root):
         symbol(read("App/GameModel+FoundingAndEvents.swift"), "struct EventReadingState {"),
         symbol(read("App/Engine.swift"), "struct ChronicleEntry:"),
         symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
+        symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
         symbol(renderer, "struct ArmyMapLOD {"),
@@ -108,17 +109,24 @@ func testCamera() {
                 let x = w / 2 + 20 * sin(a), y = h / 2 + 30 * cos(a)
                 let dx = sin(a), dy = cos(a)
                 let before = cam.toWorld(x: x, y: y, viewport: vp)
+                let press = MapPressAnchor(screen: CGPoint(x:x, y:y), camera:cam, viewport:vp)!
+                let drift = cam.toWorld(x:x+11.75, y:y, viewport:vp)
+                precondition(abs(press.world.x - drift.x) > 1e-7)
                 let moved = cam.panned(dx: dx, dy: dy)
                 cam = moved.zoomed(by: 1 + 0.01 * sin(a), anchorX: x + dx, anchorY: y + dy, viewport: vp, bounds: bounds)
                 let after = cam.toWorld(x: x + dx, y: y + dy, viewport: vp)
                 precondition(abs(before.x - after.x) + abs(before.y - after.y) < 1e-7)
-                cam = cam.clamped(map: size, viewport: vp, margin: 78)
+                precondition(press.world == SIMD2(before.x,before.y) && press.screen == CGPoint(x:x, y:y))
+                cam = cam.clamped(map: size, viewport: vp, margin: 26)
                 precondition(cam.isValid && bounds.contains(cam.scale))
                 checks += 1
             }
         }
     }
-    print("PASS camera anchor and map bounds", checks)
+    let cam = MapCamera(centerX: 1, centerY: 1, scale: 2)
+    precondition(MapPressAnchor(screen: .zero, camera: cam, viewport: (0, 1)) == nil)
+    precondition(MapPressAnchor(screen: CGPoint(x: CGFloat.nan, y: 3), camera: cam, viewport: (400, 900)) == nil)
+    print("PASS touch-down, 11.75pt drift, camera anchor and map bounds", checks)
 }
 
 func testProfiler() {

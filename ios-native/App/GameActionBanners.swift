@@ -201,11 +201,11 @@ struct GamePaintBanner: View {
                     controller.brushName = nil
                     controller.brushAction = nil
                 }
-                .font(Theme.kai(13.5)).foregroundStyle(Theme.seal).fixedSize()
+                .font(Theme.kai(13.5)).foregroundStyle(Theme.tealInk).fixedSize()
             }
             if controller.placingArmy {
                 HStack(spacing: 8) {
-                    InkIcon(glyph: .military, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
+                    InkIcon(glyph: .military, size: 15, weight: 1.75).foregroundStyle(Theme.tealInk)
                     PaperTrack(value: Binding(get: { Double(controller.placeCount) }, set: { v in
                         let k = Int(v.rounded())
                         if k != controller.placeCount { controller.placeCount = k; GameFeel.shared.tap() }
@@ -256,7 +256,7 @@ struct GameSquadQuickStrip: View {
     var body: some View {
         HStack(spacing: 6) {
             InkIcon(glyph: .command, size: 12.5, weight: 1.75)
-                .foregroundStyle(Theme.seal)
+                .foregroundStyle(Theme.goldDeep)
             ForEach([1, 2, 3], id: \.self) { slot in
                 let cnt = model.rtsControlGroupLiveIndices(slot).count
                 if cnt > 0 {
@@ -391,7 +391,7 @@ struct GameRtsBanner: View {
                         .foregroundStyle(hasSlot ? Theme.onAccent : Theme.ink2)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                        .background(hasSlot ? Theme.seal : Theme.wash.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .background(hasSlot ? Theme.commandSurface : Theme.wash.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(hasSlot ? Color.clear : Theme.hairline, lineWidth: 0.7))
                         .contentShape(Rectangle())
                         .onTapGesture {

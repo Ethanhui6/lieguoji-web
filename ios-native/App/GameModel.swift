@@ -1906,6 +1906,8 @@ import LieguojiCore
     /// 布局完成后还需等本世界首帧提交。无 drawable 或切到后台时允许超时退出。
     private func waitForMapMount(after token: Int) async {
         let expected = controller.activeWorldID
+        // 同一世界沿用已显示的建图预览时无需等待第二次挂载。
+        if controller.mapMountToken == token, controller.submittedWorldID == expected { return }
         let deadline = CACurrentMediaTime() + 1.25
         while controller.activeWorldID == expected, !Task.isCancelled, CACurrentMediaTime() < deadline {
             if controller.mapMountToken != token && controller.submittedWorldID == expected { return }

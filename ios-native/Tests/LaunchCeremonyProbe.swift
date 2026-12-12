@@ -1,0 +1,40 @@
+// swiftc App/LaunchCeremony.swift Tests/LaunchCeremonyProbe.swift -o /tmp/launch-probe
+@main enum LaunchCeremonyProbe {
+    static func main() {
+        for reduceMotion in [true, false] {
+            for earlySkip in [true, false] {
+                var entry = LaunchCeremony()
+                if earlySkip {
+                    precondition(entry.requestSkip())
+                    precondition(!entry.requestSkip() && !entry.started)
+                }
+                let result = entry.begin(reduceMotion: reduceMotion)
+                precondition(result == (earlySkip ? .skipped : (reduceMotion ? .dissolve : .unfold)))
+                precondition(entry.begin(reduceMotion: false) == nil)
+                if !earlySkip { precondition(entry.requestSkip()) }
+                precondition(!entry.requestSkip())
+                entry = LaunchCeremony()
+                precondition(entry.begin(reduceMotion: false) == .unfold)
+            }
+        }
+        precondition(LaunchCeremony.duration == 3.6)
+        var gate = OpeningFrameWait()
+        for _ in 0..<1000 {
+            precondition(gate.poll(delta: 10, active: false, submitted: true, visible: true) == .wait)
+        }
+        var retries = 0
+        for _ in 0..<70 {
+            switch gate.poll(delta: 0.1, active: true, submitted: true, visible: false) {
+            case .redraw: retries += 1
+            case .wait: break
+            default: preconditionFailure("cannot unlock before presentation")
+            }
+        }
+        precondition((9...12).contains(retries))
+        var timeout = gate
+        for _ in 0..<11 { _ = timeout.poll(delta: 0.1, active: true, submitted: true, visible: false) }
+        precondition(timeout.poll(delta: 0, active: true, submitted: true, visible: false) == .timedOut)
+        precondition(gate.poll(delta: 0, active: true, submitted: true, visible: true) == .ready)
+        print("PASS 3.6s intro, reduce motion, skip before and during reveal, one-shot handoff, next world, foreground gate and timeout")
+    }
+}

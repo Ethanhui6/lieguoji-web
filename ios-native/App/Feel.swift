@@ -707,7 +707,7 @@ struct FeelSettings: View {
             Divider2()
             PaperSwitch(title: "打开面板时暂停（更流畅）", on: $feel.pauseInMenus)
             Divider2()
-            PaperSwitch(title: "开局停留卷首导览卡（关闭则疾速进图）", on: $feel.showLaunchBriefing)
+            PaperSwitch(title: "展卷前停留，细览剧本导览", on: $feel.showLaunchBriefing)
         }
         .padding(.horizontal, 16)
     }

@@ -357,18 +357,27 @@ extension GameModel {
     }
 
     func activateLocalCopy(_ data: Data, card: ArchivedWorld) async -> String? {
+        let epoch = worldEpoch
         do {
             try await Task.detached(priority: .utility) { try WorldSaveCodec.validate(data) }.value
+            try Task.checkCancellation()
+            try checkWorld(epoch)
             if replayActive { exitReplay() }
             pause(saving: false, fetchFullState: false)
             if state != nil && phase == .playing {
                 guard await saveNow() else { return "保存当前进度失败，已取消切换。" }
             }
+            try Task.checkCancellation()
+            try checkWorld(epoch)
             guard await archiveCurrent() else { return failure ?? "当前世界无法归档。" }
+            try Task.checkCancellation()
+            try checkWorld(epoch)
             let save = Self.saveURL, backup = Self.backupSaveURL, ticket = WorldSaveStore.nextTicket()
             try await Task.detached(priority: .utility) {
                 try LocalWorldArchive.write(data, to: save, card: card, backup: backup, ticket: ticket)
             }.value
+            try Task.checkCancellation()
+            try checkWorld(epoch)
             await continueGame()
             return failure
         } catch { return error.localizedDescription }
@@ -376,11 +385,14 @@ extension GameModel {
 
     /// 始终以副本展卷，原卷宗与待恢复的孤档都保留。
     func openArchived(_ world: ArchivedWorld) async {
+        let epoch = worldEpoch
+        guard !Task.isCancelled else { return }
         let url = Self.archiveFolder.appendingPathComponent(world.id + ".lgj")
         guard url.deletingLastPathComponent().standardizedFileURL.path == Self.archiveFolder.standardizedFileURL.path,
               let data = try? WorldSaveStore.data(url) else { failure = "该卷宗主体已丢失。"; return }
         if let expected = world.payloadID {
             let fingerprint = await Task.detached(priority: .utility) { WorldSaveStore.fingerprint(data) }.value
+            guard !Task.isCancelled, worldEpoch == epoch else { return }
             guard fingerprint == expected else { failure = "卷宗主体与索引不一致，已保留原件。"; return }
         }
         var copy = world
@@ -388,7 +400,9 @@ extension GameModel {
         copy.sourceBranch = world.branchID
         copy.sourceDay = world.day
         copy.branchID = UUID()
-        if let error = await activateLocalCopy(data, card: copy) { failure = "卷宗无法读取：\(error)" }
+        if let error = await activateLocalCopy(data, card: copy), !Task.isCancelled, worldEpoch == epoch {
+            failure = "卷宗无法读取：\(error)"
+        }
     }
 
     func deleteArchived(_ world: ArchivedWorld) -> Bool {

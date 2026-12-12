@@ -1339,8 +1339,10 @@ import LieguojiCore
         let epoch = worldEpoch
         guard await archiveCurrent(), worldEpoch == epoch else { return }
         beginCheckpointBranch()
-        launchStore.foundingStage = 0
-        launchStore.stageIndex = 0
+        nextLaunchToken &+= 1
+        launchStore.activeToken = nextLaunchToken
+        launchStore.reset()
+        controller.interactive = false
         launchStore.mode = .founding
         launchStore.currentTier = NativeHost.selectedResolutionTier
         launchStore.startedAt = Date()
@@ -1351,7 +1353,13 @@ import LieguojiCore
                                    "heights": Data(ed.heights).base64EncodedString()]
         // 划定列国: the drawn states (their land and capitals) found the world as laid out.
         if let layout = ed.layout { json["layout"] = layout; json["count"] = layout["seeds"]?.count ?? ed.nations }
-        guard let text = String(data: (try? JSONSerialization.data(withJSONObject: json)) ?? Data(), encoding: .utf8) else { return }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: json),
+              let text = String(data: encoded, encoding: .utf8) else {
+            launchStore.reset()
+            controller.interactive = true
+            failure = "自绘地图参数无法编码，请检查地形与划界后重试。"
+            return
+        }
         detachEditor()
         // v38.9.6：自绘编辑器处于 .terrain 地形模式，开世建图必须重置回政区视图并清空叠加标签/色块，防止开局不显示国名。
         controller.mode = .political
@@ -1360,9 +1368,8 @@ import LieguojiCore
         controller.viewFills = nil
         controller.viewKey = ""
         map = ed.map
-        controller.reveal = 1
         phase = .founding
-        let settled = Date()
+        let mountBefore = controller.mapMountToken
         var made = Self.nativeOptions(seed: ed.seed, template: ed.template, nations: ed.nations, provinces: max(ed.nations, ed.provinces), relations: o.relations,
                                       naming: o.naming, cultures: o.cultures, climate: o.climate)
         made.heights = ed.heights
@@ -1378,27 +1385,28 @@ import LieguojiCore
             switch founded {
             case .native(let made):
                 world = try await adoptNative(made, rebelMode: o.rebelMode)
-                controller.editorMap = world; controller.editorSeaDirty = true; controller.editorRevision &+= 1
             case .web(let built):
                 world = try await open(built)
                 try checkWorld(epoch)
-                // The engine's world (rivers, cities, names) replaces the drawn preview in place.
-                controller.editorMap = world; controller.editorSeaDirty = true; controller.editorRevision &+= 1
                 launchStore.foundingStage = 3
                 launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
                 try await handOver(applyNewWorldRules: true, rebelMode: o.rebelMode)
             }
             guard epoch == worldEpoch else { return }
-            let wait = 2.6 - Date().timeIntervalSince(settled)
-            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-            guard epoch == worldEpoch else { return }
-            controller.editorMap = nil
+            try await waitForMapMount(after: mountBefore)
+            try checkWorld(epoch)
+            await rise(epoch)
+            try checkWorld(epoch)
+            try Task.checkCancellation()
+            activeCancelFlag = nil
+            launchStore.mode = .idle
             controller.mode = .political
             mapView = .state
             controller.viewLabels = nil
             controller.viewFills = nil
             controller.viewKey = ""
             phase = .playing; controller.interactive = true
+            controller.wakeForPlay(clearModal: true)
             ensureCloudConnectedNow()
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -1475,12 +1483,19 @@ import LieguojiCore
                 phase: .generating
             )
             await self.openArchived(world)
+            if !Task.isCancelled, self.phase == .generating, self.failure != nil {
+                self.toTitle()
+            }
         }
     }
 
     /// v16.2.0 / v38.9.2 由 GameModel 统一托管开局协程，绑定单调 `launchToken`，杜绝旧任务退出误清新一轮 `launchInFlight`。
     func launchNewWorld(_ options: NewWorld) {
         guard !launchStore.launchInFlight else { return }
+        var options = options
+        if options.seed.isEmpty && options.historicalScenario == nil {
+            options.seed = String(UInt32.random(in: 0...UInt32.max))
+        }
         nextLaunchToken &+= 1
         let token = nextLaunchToken
         launchStore.activeToken = token
@@ -1535,10 +1550,20 @@ import LieguojiCore
     }
 
     func beginInkReveal() {
-        launchStore.mode = .revealing
-        launchStore.revealStarted = true
+        guard launchStore.mode == .briefing else { return }
         launchStore.autoCountdown = 0
         releaseBriefingContinuation()
+    }
+
+    /// 只跳过表演。读档、校验和首帧交接永远由原来的启动任务完成。
+    func requestLaunchSkip(token: UInt64) {
+        guard token == launchStore.activeToken, phase == .founding || phase == .generating,
+              launchStore.ceremony.requestSkip() else { return }
+        if launchStore.mode == .briefing {
+            beginInkReveal()
+        } else if launchStore.revealStarted && controller.revealClock != nil {
+            controller.skipReveal()
+        }
     }
 
     /// v38.9.3：慢加载或建世失败时一键切换较低地图精度并安全重启本次开局。
@@ -1597,6 +1622,7 @@ import LieguojiCore
         pendingHistoricalModal = nil
         eventModalMinimized = false
         controller.modalOpen = false
+        controller.endReveal()
         controller.interactive = false; controller.drifting = false; controller.reveal = 1
         phase = .title
         if map == nil && !ShotTour.on {
@@ -1744,7 +1770,9 @@ import LieguojiCore
         keyFocus: String = "",
         highlights: [String] = []
     ) {
-        launchStore.revealStarted = false
+        launchStore.ceremony = LaunchCeremony()
+        launchStore.readyToEnter = false
+        controller.interactive = false
         launchingBackdrop = LaunchingBackdrop(
             image: preview,
             title: title,
@@ -1760,7 +1788,7 @@ import LieguojiCore
             launchStore.mode = .founding
             launchStore.foundingStage = 0
             launchStore.stageIndex = 0
-            controller.reveal = 0
+            // 标题底图仍在退场。新世界挂载时才重置显影，避免旧图先闪成空白纸面。
             generationNote = "正在勘测所选山河模板"
         } else {
             launchStore.mode = .generating
@@ -1809,7 +1837,7 @@ import LieguojiCore
                     terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n, cities: cities, showNations: true, climate: climate)
                 }.value
                 guard let self, self.phase == .founding, let img = res?.image else { return }
-                if let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
+                if !self.launchStore.revealStarted, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
                     self.launchingBackdrop?.image = img
                 }
             }
@@ -1899,7 +1927,7 @@ import LieguojiCore
                 }.value
                 guard let self, let img else { return }
                 HistoricalThumbnailCache.shared.store(img, for: cacheKey)
-                if self.phase == .founding, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
+                if self.phase == .founding, !self.launchStore.revealStarted, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
                     self.launchingBackdrop?.image = img
                 }
             }
@@ -1920,27 +1948,28 @@ import LieguojiCore
     /// 新建与读档共享交接条件。仅算前台等待时间，迟到的上一幅地图不能解锁。
     private func waitForMapMount(after token: Int) async throws {
         let expected = worldID
-        var elapsed = 0.0
+        let epoch = worldEpoch
+        var gate = OpeningFrameWait()
         var last = CACurrentMediaTime()
         while controller.activeWorldID == expected && worldID == expected {
             try Task.checkCancellation()
+            try checkWorld(epoch)
             let now = CACurrentMediaTime()
-            if UIApplication.shared.applicationState != .background {
-                let submitted = controller.submittedWorldID == expected
-                if (controller.mapMountToken != token || submitted),
-                   controller.openingFrame?.id == expected { return }
-                elapsed += min(0.1, max(0, now - last))
-                // 窗口恢复时系统可能丢弃已提交的 drawable。先尝试重新触发同步。
-                if elapsed >= 1.25, submitted {
-                    controller.scheduleSync()
-                    CrashBreadcrumb.mark("map.open.submittedFallback")
-                    return
-                }
-                if elapsed >= 6 {
-                    throw NSError(domain: "Lieguoji.Map", code: 1, userInfo: [
-                        NSLocalizedDescriptionKey: "舆图尚未完成首帧绘制，请重新进入。"
-                    ])
-                }
+            let submitted = controller.submittedWorldID == expected
+            let visible = (controller.mapMountToken != token || submitted) && controller.openingFrame?.id == expected
+            switch gate.poll(delta: now - last,
+                             active: UIApplication.shared.applicationState == .active,
+                             submitted: submitted, visible: visible) {
+            case .ready:
+                CrashBreadcrumb.mark("map.open.visible")
+                return
+            case .redraw:
+                controller.scheduleSync()
+            case .timedOut:
+                throw NSError(domain: "Lieguoji.Map", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "舆图尚未完成首帧绘制，请重新进入。"
+                ])
+            case .wait: break
             }
             last = now
             try await Task.sleep(nanoseconds: 12_000_000)
@@ -1970,7 +1999,6 @@ import LieguojiCore
         expressEventToast = nil
         controller.modalOpen = false
         launchStore.readyToEnter = false
-        launchStore.revealStarted = false
         launchStore.briefingPinned = false
         launchStore.autoCountdown = 0
         launchStore.currentTier = activeTier
@@ -1992,7 +2020,6 @@ import LieguojiCore
         controller.viewLabels = nil
         controller.viewFills = nil
         controller.viewKey = ""
-        controller.reveal = 0
         controller.armies = []
         controller.troopTexts = [:]
         controller.troopRatios = [:]
@@ -2104,7 +2131,7 @@ import LieguojiCore
                     MapRenderer.prepared = loaded.2
                     mountBefore = controller.mapMountToken
                     state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.effects = MapEffects(); controller.seaPorts = []
-                    controller.reveal = 0
+                    controller.reveal = openingReveal
                     switchWorld(to: loaded.0)
                     controller.snapArmies = true
                     apply(loaded.1)
@@ -2130,7 +2157,7 @@ import LieguojiCore
                     if let layers = loaded.layers { MapRenderer.prepared = layers }
                     mountBefore = controller.mapMountToken
                     state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.effects = MapEffects(); controller.seaPorts = []
-                    controller.reveal = 0
+                    controller.reveal = openingReveal
                     switchWorld(to: loaded.world)
                     controller.snapArmies = true
                     apply(loaded.state)
@@ -2173,8 +2200,8 @@ import LieguojiCore
                     }
                 }
             }
-            // v38.7.3：默认跳过 5 秒强制导览停留与 260ms 空白等待，疾速展卷入局；玩家可在设置中随时开启「开局停留卷首导览卡」。
-            if !ShotTour.on, GameFeel.shared.showLaunchBriefing, launchingBackdrop != nil {
+            // 导览停留是独立偏好，不影响之后的展卷时长。
+            if !ShotTour.on, !launchStore.ceremony.skipRequested, GameFeel.shared.showLaunchBriefing, launchingBackdrop != nil {
                 launchStore.mode = .briefing
                 launchStore.readyToEnter = true
                 generationNote = "山河舆图已就绪"
@@ -2208,10 +2235,9 @@ import LieguojiCore
                 }
                 guard epoch == worldEpoch else { return }
             }
-            launchStore.mode = .revealing
-            launchStore.revealStarted = true
             await rise(epoch)
             guard epoch == worldEpoch else { return }
+            try Task.checkCancellation()
             if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
             CrashBreadcrumb.mark("play.enter")
             launchStore.mode = .idle
@@ -2253,8 +2279,8 @@ import LieguojiCore
             }
         } catch {
             if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
-            MapRenderer.prepared = nil
             guard epoch == worldEpoch else { return }
+            MapRenderer.prepared = nil
             if error is CancellationError || cancelFlag.isCancelled {
                 toTitle()
                 return
@@ -2268,25 +2294,43 @@ import LieguojiCore
         }
     }
 
+    /// 预先跳过或减少动态效果时，首帧直接呈现完成的地图。
+    private var openingReveal: Float {
+        if ShotTour.on { return 0 }
+        return launchStore.ceremony.skipRequested || UIAccessibility.isReduceMotionEnabled ? 1 : 0
+    }
+
     /// 预览退场和地图着色并行，截图仍采集同一条时间线。
     private func rise(_ epoch: Int) async {
+        guard epoch == worldEpoch, !Task.isCancelled,
+              let presentation = launchStore.ceremony.begin(reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
+        launchStore.mode = .revealing
         controller.interactive = false
-        controller.reveal = 0
         if !ShotTour.on {
-            if UIAccessibility.isReduceMotionEnabled { controller.reveal = 1; return }
-            let revealDuration = GameFeel.shared.showLaunchBriefing ? 0.86 : 0.62
-            await playReveal(from: 0.01, duration: revealDuration, push: controller.play.introCamera, publishProgress: false, while: { self.worldEpoch == epoch })
+            switch presentation {
+            case .skipped, .dissolve:
+                // 同步显出真实地图。宿主只淡出一层底纸，不移动相机。
+                controller.reveal = 1
+                try? await Task.sleep(nanoseconds: UInt64(LaunchCeremony.reducedFade * 1_000_000_000))
+            case .unfold:
+                await playReveal(duration: LaunchCeremony.duration, push: controller.play.introCamera,
+                                 while: { self.worldEpoch == epoch })
+            }
             return
         }
+        controller.reveal = 0
         if ShotTour.capturingScenario { controller.reveal = 1; return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
-        let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]
+        let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.19, "02a-sea"), (0.42, "02b-rise"), (0.60, "02c-ink"), (0.75, "02d-states"), (0.90, "02e-borders")]
         for shot in shots {
+            guard worldEpoch == epoch, !Task.isCancelled else { return }
             controller.reveal = shot.at
             await Task.yield()
             try? await Task.sleep(nanoseconds: 120_000_000)
+            guard worldEpoch == epoch, !Task.isCancelled else { return }
             await ShotTour.shoot(shot.name)
         }
+        guard worldEpoch == epoch, !Task.isCancelled else { return }
         controller.reveal = 1
     }
 
@@ -2302,7 +2346,7 @@ import LieguojiCore
     }
 
     func continueGame(expectedFingerprint: String? = nil) async {
-        guard !launchStore.launchInFlight else { return }
+        guard !Task.isCancelled, !launchStore.launchInFlight else { return }
         nextLaunchToken &+= 1
         let token = nextLaunchToken
         launchStore.activeToken = token
@@ -2326,7 +2370,13 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         worldEpoch &+= 1
         let epoch = worldEpoch
-        launchStore.revealStarted = false
+        // 从卷宗列表切到主档时沿用校验期间的跳过请求，直接续读则开启新一轮。
+        if phase != .generating {
+            launchStore.ceremony = LaunchCeremony()
+            launchingBackdrop = nil
+        }
+        launchStore.readyToEnter = false
+        controller.interactive = false
         phase = .generating; failure = nil; generationNote = "正在读取存档"
         launchStore.mode = .generating
         launchStore.startedAt = Date()
@@ -2392,7 +2442,7 @@ import LieguojiCore
                 controller.troopBarColors = [:]
                 controller.effects = MapEffects()
                 controller.snapArmies = true
-                controller.reveal = 0
+                controller.reveal = openingReveal
                 controller.world = nil
                 switchWorld(to: loaded.0)
                 apply(loaded.1); lastSavedDay = loaded.1.day
@@ -2403,7 +2453,6 @@ import LieguojiCore
                 await Task.yield()
                 let restored = try await webHost.call("load(text)", ["text": saved])
                 try checkWorld(epoch)
-                controller.reveal = 0
                 world = try await open(restored)
                 try checkWorld(epoch)
                 try await handOver()
@@ -2421,18 +2470,22 @@ import LieguojiCore
             controller.wakeForPlay(clearModal: true)
             CrashBreadcrumb.mark("cont.playing")
             ensureCloudConnectedNow()
-        } catch { if epoch == worldEpoch { CrashBreadcrumb.mark("cont.error"); launchingBackdrop = nil; failure = "存档无法读取：\(error.localizedDescription)"; phase = .title } }
+        } catch {
+            guard epoch == worldEpoch else { return }
+            CrashBreadcrumb.mark("cont.error")
+            if !(error is CancellationError) { failure = "存档无法读取：\(error.localizedDescription)" }
+            toTitle()
+        }
     }
 
     private func open(_ text: String) async throws -> WorldMap {
         let epoch = worldEpoch
-        let keeps = phase == .founding
-        let loaded = try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared?) in
+        let loaded = try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared) in
             let decoded = try JSONDecoder().decode(LoadedWorld.self, from: Data(text.utf8))
             guard let bin = Data(base64Encoded: decoded.bin) else { throw EngineError.message("地图数据损坏") }
             let world = try WorldMap(binary: bin, meta: decoded.meta)
             // A new map view will be built (a loaded save): its layers are prepared here, off the main thread.
-            return (world, decoded.state, keeps ? nil : MapLayers.prepare(world))
+            return (world, decoded.state, MapLayers.prepare(world))
         }.value
         try checkWorld(epoch)
         return show(loaded.0, loaded.1, layers: loaded.2)
@@ -2529,8 +2582,7 @@ import LieguojiCore
     /// 本机 Swift 建好的世界（NativeHost.create）：先完成规则生效与国名国色同步，再一次性呈现在地图上。
     private func adoptNative(_ made: NativeHost.Made, rebelMode: String? = nil) async throws -> WorldMap {
         let epoch = worldEpoch
-        let keeps = phase == .founding
-        let loaded = try await decodeFinalNative(made, epoch: epoch, prepareLayers: !keeps, rebelMode: rebelMode)
+        let loaded = try await decodeFinalNative(made, epoch: epoch, prepareLayers: true, rebelMode: rebelMode)
         try checkWorld(epoch)
         controller.snapArmies = true
         state = nil
@@ -2541,35 +2593,29 @@ import LieguojiCore
     }
     /// The decoded world on screen (shared by open and adoptNative).
     private func show(_ world: WorldMap, _ first: GameState, layers: MapLayers.Prepared?) -> WorldMap {
-        let loaded = (world, first)
+        // 同样的顶点、州郡数量不代表是同一张地图。新卷不能沿用旧卷的显影场与首帧凭证。
         if let layers { MapRenderer.prepared = layers }
-        if phase == .founding, let shown = map, shown.vertices.count == loaded.0.vertices.count, shown.cellCount == loaded.0.cellCount, shown.province.count == loaded.0.province.count, shown.meta.provinces.count == loaded.0.meta.provinces.count {
-            // The device-built preview has the same geometry: keep its map view (rebuilding the Metal
-            // map and every label here was the hitch before entering the world); only states and names update.
-            map = loaded.0; lastSubmittedOwners = loaded.0.meta.provinces.map(\.nation); controller.world = loaded.0
-        } else {
-            controller.world = nil
-            switchWorld(to: loaded.0)
-        }
-        apply(loaded.1)
-        lastSavedDay = loaded.1.day
-        return loaded.0
+        controller.editorMap = nil
+        controller.reveal = openingReveal
+        controller.world = nil
+        switchWorld(to: world)
+        apply(first)
+        lastSavedDay = first.day
+        return world
     }
 
     /// 继续存档也沿用新地图的首帧门槛和辅助功能设置。
     private func reveal(_ world: WorldMap, mountBefore: Int) async throws {
         let epoch = worldEpoch
         controller.interactive = false
-        controller.reveal = UIAccessibility.isReduceMotionEnabled ? 1 : 0
+        controller.reveal = openingReveal
         try await waitForMapMount(after: mountBefore)
         try checkWorld(epoch)
         try Task.checkCancellation()
-        launchStore.revealStarted = true
-        if !UIAccessibility.isReduceMotionEnabled {
-            await playReveal(from: 0.01, duration: 0.62, push: controller.play.introCamera, while: { self.worldEpoch == epoch })
-        }
+        await rise(epoch)
         try checkWorld(epoch)
         try Task.checkCancellation()
+        launchStore.mode = .idle
         phase = .playing
         controller.interactive = true
     }

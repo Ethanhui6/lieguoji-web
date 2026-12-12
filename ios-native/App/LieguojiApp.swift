@@ -77,7 +77,7 @@ struct RootView: View {
             ZStack {
                 if model.phase == .founding || model.phase == .generating {
                     ViewBoundary {
-                        LaunchOverlayHost(model: model)
+                        LaunchOverlayHost(model: model, token: model.launchStore.activeToken)
                     }
                     .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
                 }
@@ -128,6 +128,8 @@ struct RootView: View {
             .animation(reducePhaseMotion ? .easeOut(duration: 0.12)
                        : .timingCurve(0.32, 0, 0.18, 1, duration: 0.32), value: model.phase)
         }
+        // 标题、建图、读档和对局沿用同一状态栏几何，只有背景越过安全区。
+        .statusBarHidden()
         // 退入后台时优雅暂驻服务器并落盘本地；切回前台自动秒级无感续连并恢复推演（同时监听 scenePhase 与 UIApplication 全套生命周期通知，防 iOS 挂起漏触发）。
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, model.phase == .playing { Task { await model.handleAppBackground() } }
@@ -518,44 +520,61 @@ extension EnvironmentValues {
     }
 }
 
-/// v38.9.3：统一加载叠层宿主——严禁外层 `.ignoresSafeArea()` 吃掉系统顶部安全区，
-/// 由内部各视图仅对纯装饰背景层全屏铺满，确保右上角「返回标题 / 跳过展卷」稳居灵动岛与刘海之下。
+/// 只保留一条顶栏和一个准备页。底纸退场时不再插入第二个加载界面。
 private struct LaunchOverlayHost: View {
     @ObservedObject var model: GameModel
+    let token: UInt64
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func cancel() {
+        guard model.launchStore.activeToken == token, !model.launchStore.revealStarted,
+              model.phase == .founding || model.phase == .generating else { return }
+        model.cancelGeneration()
+    }
+
+    @ViewBuilder private var preparation: some View {
+        if model.phase == .generating {
+            GeneratingView(launchStore: model.launchStore)
+        } else if model.phase == .founding && model.launchStore.backdrop != nil {
+            LaunchingBackdropView(
+                launchStore: model.launchStore,
+                ocean: model.controller.display.ocean,
+                onEnterMap: { model.beginInkReveal() },
+                onPinBriefing: { model.pinLaunchBriefing() },
+                onCancel: cancel,
+                onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
+            )
+        } else if model.phase == .founding {
+            FoundingView(
+                launchStore: model.launchStore,
+                cancel: cancel,
+                onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
+            )
+        }
+    }
 
     var body: some View {
-        ZStack {
-            if model.phase == .founding && model.launchStore.backdrop != nil {
-                LaunchingBackdropView(
-                    launchStore: model.launchStore,
-                    controller: model.controller,
-                    ocean: model.controller.display.ocean,
-                    onEnterMap: { model.beginInkReveal() },
-                    onPinBriefing: { model.pinLaunchBriefing() },
-                    onCancel: { model.cancelGeneration() },
-                    onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
-                )
-                .allowsHitTesting(model.phase == .founding && !model.launchStore.revealStarted)
-                .transition(.opacity)
+        let started = model.launchStore.revealStarted
+        let skipQueued = model.launchStore.ceremony.skipRequested
+        let fade = reduceMotion || skipQueued ? LaunchCeremony.reducedFade : 0.32
+        ZStack(alignment: .top) {
+            if !started {
+                preparation
+                    .transition(.opacity)
             }
-            if model.phase == .generating && !model.launchStore.revealStarted {
-                GeneratingView(
-                    launchStore: model.launchStore,
-                    onCancel: { model.cancelGeneration() }
+            if !ShotTour.on || ShotTour.showLoadingChrome {
+                LoadingTopBar(
+                    started: started,
+                    skipQueued: skipQueued,
+                    onCancel: cancel,
+                    onSkip: { model.requestLaunchSkip(token: token) },
+                    onFrameMeasured: ShotTour.showLoadingChrome ? { ShotTour.lastLoadingButtonFrame = $0 } : nil
                 )
-                .transition(.opacity)
-            } else if (model.phase == .founding || model.phase == .generating),
-                      !(ShotTour.showLoadingChrome && model.launchStore.backdrop != nil),
-                      model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
-                FoundingView(
-                    controller: model.controller,
-                    launchStore: model.launchStore,
-                    cancel: { model.cancelGeneration() },
-                    onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
-                )
-                .transition(.opacity)
+                .allowsHitTesting(model.phase == .founding || model.phase == .generating)
             }
         }
+        .animation(.easeInOut(duration: fade), value: started)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

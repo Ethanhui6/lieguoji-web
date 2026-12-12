@@ -1275,13 +1275,14 @@ struct MapView: UIViewRepresentable {
             }
             controller.onSkipReveal = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID, let renderer = self.renderer else { return }
+                let target = self.animation?.to ?? renderer.camera
                 self.animation = nil
                 renderer.setReveal(1)
                 self.labels?.alpha = 1
                 self.effects.alpha = 1
                 self.syncTroopVisibility(reveal: 1)
                 if self.viewport.width > 0 && self.viewport.height > 0 {
-                    self.set(MapCamera.cover(map: self.mapSize, viewport: self.viewport), sync: false)
+                    self.set(target, sync: false)
                 }
             }
             controller.onHits = { [weak self] hits in

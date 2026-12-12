@@ -260,12 +260,23 @@ extension MapRenderer {
         return o;
     }
     fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]]) {
-        // 从第一帧保留地貌和海岸。时间推进时沿建图已算好的距离场着色。
-        float radius = clamp(in.field.y, 0.0, 1.0);
-        float start = 0.04 + 0.32 * radius;
-        float wash = smoothstep(start, start + 0.44, r.w);
-        float3 relief = mix(in.terrain.rgb, in.color.rgb, 0.20);
-        return float4(mix(relief, in.color.rgb, wash), 1.0);
+        // Fixed in world space. Ink picks up the paper grain without swimming as the camera settles.
+        float t = clamp(r.w, 0.0, 1.0);
+        if (t >= 0.90) return float4(in.color.rgb, 1.0);
+        float heightRank = clamp(in.field.x, 0.0, 1.0);
+        float reach = clamp(in.field.y, 0.0, 1.0);
+        float fibre = fbm2(in.world * float2(0.078, 0.111)) - 0.5;
+        // Keep the land silhouette visible from the first frame. Follow the actual coast-to-ridge field.
+        float coast = 0.085 + 0.28 * heightRank + fibre * 0.064;
+        float relief = smoothstep(coast, coast + 0.19, t);
+        float3 primer = mix(in.terrain.rgb, r.rgb, 0.47);
+        float3 rgb = mix(primer, in.terrain.rgb, relief);
+        // A soft capillary front and a narrow pigment rim, staggered by distance from each capital.
+        float front = t - (0.565 + 0.205 * reach + 0.052 * fibre);
+        float wet = smoothstep(-0.065, 0.070, front);
+        float rim = wet * (1.0 - wet);
+        rgb = mix(rgb, in.color.rgb, wet) * (1.0 - 0.23 * rim);
+        return float4(rgb, 1.0);
     }
 
     vertex FlatOut flatVertex(uint id [[vertex_id]], const device float2* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {

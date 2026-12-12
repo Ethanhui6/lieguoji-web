@@ -4,7 +4,7 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
-/// Brass Fretlight 胶片显影冷启动开屏（v39.3.9 重铸：暖黑玄案 + 钨丝柔光 + 等待底图就绪后零闪屏丝滑揭幕，彻底淘汰白屏与 7 秒卡顿展卷）。
+/// 题签先收笔，稳定的底纸再与已上屏的首页交接。
 struct SplashView: View {
     let world: UUID?
     let frameIsVisible: (UUID) -> Bool
@@ -20,8 +20,9 @@ struct SplashView: View {
 
     private func finishOnce() {
         guard !finished else { return }
-        finished = true
-        done()
+        withAnimation(.easeIn(duration: reduceMotion || ShotTour.on ? 0.08 : 0.18)) {
+            finished = true
+        }
     }
 
     var body: some View {
@@ -91,7 +92,7 @@ struct SplashView: View {
 
                 Spacer()
 
-                Group {
+                ZStack {
                     if waitingForMap {
                         VStack(spacing: 8) {
                             BrassPlaybackLine(indeterminate: true)
@@ -101,19 +102,21 @@ struct SplashView: View {
                                 .tracking(1.6)
                                 .foregroundStyle(GiltTokens.Palette.tertiary)
                         }
-                    } else {
-                        Text("轻触进入")
-                            .font(GiltTokens.Typography.meta)
-                            .tracking(2.6)
-                            .foregroundStyle(GiltTokens.Palette.gold)
-                            .opacity(subtitleShown ? 0.86 : 0)
                     }
                 }
-                .frame(minHeight: 44)
+                .frame(height: 44)
                 .padding(.bottom, 40)
             }
+            .opacity(finished ? 0 : 1)
         }
         .contentShape(Rectangle())
+        .task(id: finished) {
+            guard finished else { return }
+            do {
+                try await Task.sleep(nanoseconds: reduceMotion || ShotTour.on ? 80_000_000 : 180_000_000)
+            } catch { return }
+            if !Task.isCancelled { done() }
+        }
         .onTapGesture {
             GameFeel.shared.tap()
             minBeatDone = true
@@ -122,7 +125,7 @@ struct SplashView: View {
         .task(id: minBeatDone ? world : nil) {
             guard minBeatDone, let world else { return }
             while !finished && !Task.isCancelled {
-                if frameIsVisible(world) {
+                if UIApplication.shared.applicationState == .active, frameIsVisible(world) {
                     finishOnce()
                     return
                 }
@@ -131,12 +134,16 @@ struct SplashView: View {
         }
         .task(id: minBeatDone) {
             guard minBeatDone else { return }
-            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 450_000_000) } catch { return }
             guard !finished, !Task.isCancelled else { return }
             withAnimation(GiltMotion.fade) { waitingForMap = true }
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-            guard !Task.isCancelled else { return }
-            finishOnce()
+            // 背景资源损坏时仍保留进入首页的能力。后台挂起不计作前台超时。
+            var activeTicks = 0
+            while !finished && activeTicks < 50 {
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                if UIApplication.shared.applicationState == .active { activeTicks += 1 }
+            }
+            if !Task.isCancelled { finishOnce() }
         }
         .task {
             if reduceMotion || ShotTour.on {
@@ -145,10 +152,10 @@ struct SplashView: View {
                 subtitleShown = true
                 do { try await Task.sleep(nanoseconds: 240_000_000) } catch { return }
             } else {
-                withAnimation(.easeOut(duration: 0.36)) { revealed = true }
-                withAnimation(.easeOut(duration: 0.27).delay(0.10)) { lineExpanded = true }
-                withAnimation(.easeOut(duration: 0.26).delay(0.19)) { subtitleShown = true }
-                do { try await Task.sleep(nanoseconds: 620_000_000) } catch { return }
+                withAnimation(.easeOut(duration: 0.52)) { revealed = true }
+                withAnimation(.easeOut(duration: 0.48).delay(0.15)) { lineExpanded = true }
+                withAnimation(.easeOut(duration: 0.38).delay(0.29)) { subtitleShown = true }
+                do { try await Task.sleep(nanoseconds: 940_000_000) } catch { return }
             }
             if !Task.isCancelled { minBeatDone = true }
         }
@@ -2564,44 +2571,60 @@ private struct TerrainSilhouette: View {
     }
 }
 
-/// v38.9.3：统一加载顶栏操作胶囊（位于真实系统安全区之内，视觉高 36pt、触控热区 ≥44×44pt），
-/// 统一用于 `LaunchingBackdropView`、`GeneratingView` 与 `FoundingView`，彻底杜绝贴顶压入灵动岛/刘海。
+/// 顶栏不随进度切换身份。返回与跳过有各自独立的 44pt 热区。
 struct LoadingTopBar: View {
-    var isSkip: Bool = false
-    let action: () -> Void
+    let started: Bool
+    let skipQueued: Bool
+    let onCancel: () -> Void
+    let onSkip: () -> Void
     var onFrameMeasured: ((CGRect) -> Void)? = nil
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 0)
+        HStack(spacing: 12) {
             Button {
                 GameFeel.shared.tap()
-                action()
+                onCancel()
             } label: {
-                HStack(spacing: 4) {
-                    if isSkip {
-                        InkIcon(glyph: .play, size: 11, weight: 1.8)
-                            .foregroundStyle(Theme.onAccent)
-                    } else {
-                        PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
-                            .foregroundStyle(Theme.ink2)
-                    }
-                    Text(isSkip ? "跳过展卷" : "返回标题")
-                        .font(Theme.sans(12.5, weight: .medium))
-                        .foregroundStyle(isSkip ? Theme.onAccent : Theme.ink)
-                        .lineLimit(1)
+                HStack(spacing: 5) {
+                    PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
+                    Text("返回标题").font(Theme.label)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(isSkip ? Theme.commandSurface : Theme.paperLight.opacity(0.95), in: Capsule())
-                .overlay(Capsule().stroke(isSkip ? Theme.goldRim.opacity(0.45) : Theme.hairline, lineWidth: 0.75))
-                .shadow(color: Theme.ink.opacity(0.10), radius: 5, y: 2)
+                .foregroundStyle(Theme.ink)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltSubtle)
+            .accessibilityIdentifier("loading.return")
+            .opacity(started ? 0 : 1)
+            .accessibilityHidden(started)
+            .disabled(started)
+
+            Spacer(minLength: 0)
+            Button {
+                GameFeel.shared.tap()
+                onSkip()
+            } label: {
+                HStack(spacing: 6) {
+                    if !skipQueued { InkIcon(glyph: .play, size: 11, weight: 1.8) }
+                    Text(skipQueued ? "已跳过展卷" : "跳过展卷")
+                        .font(Theme.label)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous)
+                        .strokeBorder(Theme.goldRim.opacity(0.62), lineWidth: 0.8)
+                )
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltSubtle)
+            .disabled(skipQueued)
             .accessibilityIdentifier("loading.top.action")
-            .accessibilityLabel(isSkip ? "跳过展卷" : "返回标题")
+            .accessibilityLabel(skipQueued ? "已跳过展卷，正在加载" : "跳过展卷")
             .background {
                 if let onFrameMeasured {
                     GeometryReader { g in
@@ -2710,18 +2733,14 @@ struct LoadingSlowRecoveryBar: View {
 /// 保留剧本导览，预览只由这一层绘制。地图就绪后整层交给实时地形。
 struct LaunchingBackdropView: View {
     let launchStore: LaunchStore
-    @ObservedObject var controller: MapController
     let ocean: String
     var onEnterMap: () -> Void = {}
     var onPinBriefing: () -> Void = {}
     var onCancel: () -> Void = {}
     var onDowngrade: ((MapResolutionTier) -> Void)? = nil
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         if let backdrop = launchStore.backdrop {
-            let alpha: Double = launchStore.revealStarted && !ShotTour.showLoadingChrome ? 0 : 1
             let ready = launchStore.readyToEnter
             let note = launchStore.note
 
@@ -2749,11 +2768,7 @@ struct LaunchingBackdropView: View {
 
                     VStack(spacing: 0) {
                         if !ShotTour.on || ShotTour.showLoadingChrome {
-                            LoadingTopBar(
-                                isSkip: false,
-                                action: onCancel,
-                                onFrameMeasured: ShotTour.showLoadingChrome ? { ShotTour.lastLoadingButtonFrame = $0 } : nil
-                            )
+                            Spacer().frame(height: 52)
                         }
 
                         ScrollView(.vertical, showsIndicators: false) {
@@ -2777,55 +2792,10 @@ struct LaunchingBackdropView: View {
                                 }
                                 .frame(maxWidth: cardMaxW)
 
-                                // 2. 真实国界宋韵画框预览（v38.9.5：严格按原图比例紧贴裁角，消除左右青绿留边条且零裁切版图）
-                                if let img = backdrop.image {
-                                    let imgAspect = img.size.height > 1 ? (img.size.width / img.size.height) : (16.0 / 9.0)
-                                    Image(uiImage: img)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .aspectRatio(imgAspect, contentMode: .fit)
-                                        .overlay {
-                                            LinearGradient(
-                                                colors: [.clear, GiltTokens.Palette.mapScrim.opacity(0.46)],
-                                                startPoint: .center,
-                                                endPoint: .bottom
-                                            )
-                                            .allowsHitTesting(false)
-                                        }
-                                        .overlay(alignment: .bottomLeading) {
-                                            Text(backdrop.badge)
-                                                .font(Theme.label)
-                                                .foregroundStyle(Theme.onAccent)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 4)
-                                                .background(GiltTokens.Palette.mapScrim.opacity(0.84), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                                                        .strokeBorder(GiltTokens.Palette.hudBorder.opacity(0.85), lineWidth: 0.8)
-                                                        .allowsHitTesting(false)
-                                                )
-                                                .padding(10)
-                                        }
-                                        .background(Theme.seaColor(ocean))
-                                        .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                                                .stroke(Theme.gold.opacity(0.55), lineWidth: 1.0)
-                                                .allowsHitTesting(false)
-                                        )
-                                        .shadow(color: Theme.ink.opacity(0.12), radius: 8, y: 3)
-                                        .frame(maxWidth: cardMaxW, maxHeight: isCompactH ? 132 : min(310, geo.size.height * 0.34))
-                                } else {
-                                    HStack(spacing: 8) {
-                                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
-                                        Text(backdrop.badge)
-                                            .font(Theme.label)
-                                            .foregroundStyle(Theme.tealInk)
-                                            .lineLimit(1)
-                                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: 0.75)
-                                    }
-                                    .frame(maxWidth: cardMaxW)
-                                }
+                                // 预览异步就绪时只在题图内显影，正文和操作区的基线保持不动。
+                                LaunchMapPlate(image: backdrop.image, badge: backdrop.badge, ocean: ocean)
+                                    .frame(width: cardMaxW,
+                                           height: min(cardMaxW * 9 / 16, isCompactH ? 132 : min(310, geo.size.height * 0.34)))
 
                                 // 3. 舆图下方直接排印史话与势力导览。
                                 if !backdrop.overview.isEmpty || !backdrop.highlights.isEmpty {
@@ -2954,17 +2924,67 @@ struct LaunchingBackdropView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
-            .opacity(alpha)
-            .animation(reduceMotion ? nil : .timingCurve(0.3, 0, 0.2, 1, duration: 0.30), value: alpha)
-            .accessibilityHidden(alpha == 0)
+
         }
     }
 }
 
-// 引擎建世铺卷过场（v38.9.8 极简宣纸静雅构型：取消无限旋转虚线杂环，统一 InkDotMatrixLoader + 细金框朱印）
+private struct LaunchMapPlate: View {
+    let image: UIImage?
+    let badge: String
+    let ocean: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .overlay {
+                        LinearGradient(colors: [.clear, GiltTokens.Palette.mapScrim.opacity(0.46)],
+                                       startPoint: .center, endPoint: .bottom)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        Text(badge)
+                            .font(Theme.label)
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(GiltTokens.Palette.mapScrim.opacity(0.84),
+                                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .padding(10)
+                    }
+                    .background(Theme.seaColor(ocean))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                            .strokeBorder(Theme.gold.opacity(0.55), lineWidth: 1)
+                    )
+                    .transition(.opacity)
+            } else {
+                VStack(spacing: 14) {
+                    BrassEmblemMark(size: 36, glowing: false)
+                    HStack(spacing: 8) {
+                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
+                        Text(badge)
+                            .font(Theme.label)
+                            .foregroundStyle(Theme.tealInk)
+                            .multilineTextAlignment(.center)
+                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.30), value: image != nil)
+        .allowsHitTesting(false)
+    }
+}
+
 struct GeneratingView: View {
     let launchStore: LaunchStore
-    var onCancel: (() -> Void)? = nil
     var body: some View {
         let note = launchStore.note
         ZStack {
@@ -2995,13 +3015,6 @@ struct GeneratingView: View {
                 )
             }
             .padding(.horizontal, 28)
-
-            if let onCancel, !ShotTour.on {
-                VStack {
-                    LoadingTopBar(isSkip: false, action: onCancel)
-                    Spacer()
-                }
-            }
         }
     }
 }
@@ -3026,11 +3039,9 @@ private struct CreationStageRule: View {
 }
 
 struct FoundingView: View {
-    @ObservedObject var controller: MapController
     let launchStore: LaunchStore
     let cancel: () -> Void
     var onDowngrade: ((MapResolutionTier) -> Void)? = nil
-    private var liveReveal: Float { controller.revealNow ?? controller.reveal }
 
     struct StageMeta: Equatable {
         let until: Float
@@ -3051,14 +3062,10 @@ struct FoundingView: View {
     @State private var started = Date()
 
     var body: some View {
-        // v16.2.0：10Hz 节流刷新（较旧版 30Hz 降 67% 建世期主线程占用），右上角安全区新增随时可点的干净「返回标题」按钮。
-        TimelineView(.animation(minimumInterval: 1.0 / 10.0)) { context in
+        // 只在自绘世界的准备阶段显示进度。揭幕完全交给 Metal 时钟。
+        TimelineView(.periodic(from: started, by: 1)) { context in
             let note = launchStore.note
-            let reveal = liveReveal
             let elapsed = max(0, context.date.timeIntervalSince(started))
-            let inPrepPhase = !launchStore.revealStarted && controller.revealClock == nil && reveal < 0.05
-            let canSkip = !inPrepPhase && controller.revealClock != nil && reveal > 0.06 && reveal < 0.97 && !ShotTour.on
-
             let prepIndex = min(Self.prepStages.count - 1, max(0, launchStore.stageIndex))
             let base = Self.prepStages[prepIndex]
             let headerMeta = note.isEmpty || note == "正在生成地形" ? base :
@@ -3066,18 +3073,8 @@ struct FoundingView: View {
             let stepTotal = max(1, launchStore.stageTotal)
 
             VStack {
-                if !ShotTour.on && (canSkip || inPrepPhase) {
-                    LoadingTopBar(isSkip: canSkip) {
-                        if canSkip {
-                            controller.skipReveal()
-                        } else {
-                            cancel()
-                        }
-                    }
-                }
-                Spacer()
-                // 实时地形已在下层。不要再画缩略图或每百毫秒闪过一条阶段横幅。
-                if inPrepPhase {
+                Spacer(minLength: 52)
+                Group {
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(alignment: .center, spacing: 10) {
                             InkDotMatrixLoader(gridSize: 7, side: 32, tint: GiltTokens.Palette.goldDeep)
@@ -3129,29 +3126,7 @@ struct FoundingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if inPrepPhase && launchStore.backdrop == nil {
-                    GiltTokens.Palette.canvas.ignoresSafeArea().transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.20), value: inPrepPhase)
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [GiltTokens.Palette.mapScrim.opacity(0.32), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 92)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if canSkip {
-                    GameFeel.shared.tap()
-                    controller.skipReveal()
-                }
-            }
+            .background(GiltTokens.Palette.canvas.ignoresSafeArea())
         }
         .onAppear { started = Date() }
     }

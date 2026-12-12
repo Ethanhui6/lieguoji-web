@@ -3380,8 +3380,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
 
             // 4. 矢量图层（1 指令 colorFragment / flatFragment）
-            if display.provinceLines { borderSdf(provinceLines, alpha: ramp(0.5)) }
-            if let rivers, rivers.count > 0, stage > 0.42 {
+            if display.provinceLines { borderSdf(provinceLines, alpha: ramp(0.71)) }
+            if let rivers, rivers.count > 0, stage > 0.18 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
                     var deepColor: SIMD4<Float>
@@ -3409,7 +3409,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 )
                 let bank = SIMD4<Float>(0.34 + wWinter * 0.08, 0.27 + wWinter * 0.07, 0.19 + wWinter * 0.07, 1)
                 var rp = RiverParams(deepColor: deep, shallowColor: shallow, bankColor: bank)
-                u.alpha = ramp(0.42)
+                u.alpha = ramp(0.18)
                 encoder.setRenderPipelineState(riverPipeline)
                 encoder.setVertexBuffer(rivers.buffer, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
@@ -3418,7 +3418,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: rivers.count)
                 u.alpha = 1
             }
-            if stage > 0.42 { colored(extraRivers, alpha: ramp(0.42)) }
+            if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
             if display.seaRoutes { colored(seaLanes, alpha: ramp(0.7)) }
             if let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
                 let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42

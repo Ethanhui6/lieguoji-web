@@ -108,6 +108,7 @@ struct AppUpdateInfo: Codable, Equatable, Sendable {
     let latestBuild: Int
     let releaseDate: String
     let ipaSizeMB: Double
+    let ipaSizeBytes: Int64?
     let downloadUrl: String
     let directIpaUrl: String
     let webDownloadUrl: String
@@ -1470,17 +1471,6 @@ private final class TokenBox: @unchecked Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    nonisolated private static func cleanupOldIPAs(in dir: URL, keeping keepName: String) {
-        let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        for item in items {
-            let name = item.lastPathComponent
-            if name != keepName && (name.hasSuffix(".ipa") || name.hasSuffix(".ipa.part")) {
-                try? fm.removeItem(at: item)
-            }
-        }
-    }
-
     nonisolated private static func isLikelyZipHeader(_ data: Data) -> Bool {
         if data.count >= 2 {
             let i0 = data.startIndex
@@ -1709,12 +1699,31 @@ private final class TokenBox: @unchecked Sendable {
         let build = infoSnapshot?.latestBuild ?? Self.currentBuildNumber
         let fallbackSizeMB = infoSnapshot?.ipaSizeMB ?? 44.5
         let expectedSha256 = infoSnapshot?.ipaSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let updatesDir = caches.appendingPathComponent("Updates", isDirectory: true)
-        let dest = updatesDir.appendingPathComponent("lieguoji-\(ver)-b\(build).ipa")
-        let partDest = updatesDir.appendingPathComponent("lieguoji-\(ver)-b\(build).ipa.part")
-        Self.cleanupOldIPAs(in: updatesDir, keeping: dest.lastPathComponent)
+        let filename = "lieguoji-\(ver)-b\(build).ipa"
+        let updatesDir = IPAStore.directory
+        guard IPAStore.validName(filename), IPAStore.sharedURL == nil else {
+            downloadingIPA = false
+            downloadDetail = IPAStore.sharedURL == nil ? "更新版本信息无效，请重新检查更新。" : "请先完成当前分享。"
+            return
+        }
+        let dest = updatesDir.appendingPathComponent(filename)
+        let partDest = dest.appendingPathExtension("part")
+        do {
+            try FileManager.default.createDirectory(at: updatesDir, withIntermediateDirectories: true)
+            let capacity = try updatesDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            let reported = infoSnapshot?.ipaSizeBytes.map(Double.init) ?? (fallbackSizeMB * 1_048_576)
+            guard reported > 0, reported.isFinite,
+                  let available = capacity.volumeAvailableCapacityForImportantUsage,
+                  Double(available) >= reported + 1_048_576 else {
+                downloadingIPA = false
+                downloadDetail = "请检查可用空间，或前往储存管理清理旧安装包后重试。"
+                return
+            }
+        } catch {
+            downloadingIPA = false
+            downloadDetail = "无法准备更新目录，请检查可用空间后重试。"
+            return
+        }
 
         let dlTask = Task { [weak self] in
             guard let self else { return }
@@ -1974,6 +1983,7 @@ private final class TokenBox: @unchecked Sendable {
                         self.downloadingIPA = false
                         self.downloadProgress = 1.0
                         self.downloadDetail = String(format: "安装包已就绪（%.1f MB），请选择巨魔 / AltStore / SideStore 安装", totalMB)
+                        IPAStore.register(dest, sha256: expectedSha256)
                         self.downloadedIPAURL = dest
                         GameFeel.shared.notify(.success)
                         return
@@ -2056,6 +2066,7 @@ private final class TokenBox: @unchecked Sendable {
                         self.downloadingIPA = false
                         self.downloadProgress = 1.0
                         self.downloadDetail = "安装包已就绪，请选择巨魔 / AltStore / SideStore 安装"
+                        IPAStore.register(fileURL, sha256: expectedSha256)
                         self.downloadedIPAURL = fileURL
                         GameFeel.shared.notify(.success)
                     case .failure(let err):

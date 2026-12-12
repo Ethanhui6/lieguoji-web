@@ -108,6 +108,7 @@ private struct AppearanceInkRippleOverlay: View {
 
 struct RootView: View {
     @StateObject private var model = GameModel()
+    @State private var checkedUpdateStorage = false
     @ObservedObject private var platform = OnlinePlatform.shared
     @ObservedObject private var hotPack = HotPackManager.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -194,6 +195,17 @@ struct RootView: View {
             if model.phase == .playing { Task { await model.handleAppForeground() } }
         }
         .task { GameFeel.shared.start() }
+        // A successful share is not an installation. Wait for a usable foreground screen
+        // and a loaded local map, even when the splash animation finishes early.
+        .task(id: scenePhase == .active && model.map != nil && (model.phase == .title || model.phase == .playing)) {
+            guard !checkedUpdateStorage, scenePhase == .active, model.map != nil,
+                  model.phase == .title || model.phase == .playing else { return }
+            do { try await Task.sleep(nanoseconds: 900_000_000) } catch { return }
+            guard !Task.isCancelled, !platform.downloadingIPA, platform.downloadedIPAURL == nil,
+                  IPAStore.sharedURL == nil else { return }
+            await IPAStore.cleanAfterLaunch()
+            if !Task.isCancelled { checkedUpdateStorage = true }
+        }
         // v10.1.0 移除冷启动局域网 UDP 广播与多路空连探测，杜绝开机弹窗与后台抢占带宽；玩家打开算力线路面板时再按需测速。
         // 启动自动检测云端版本、免换包 228MB+ 真实 GIS 典藏热更清单、续签账号会话与腾讯云专属服。
         .task {

@@ -833,6 +833,7 @@ struct UnifiedSettingsSheet: View {
     }
 
     @State private var tab: SettingsTab = .visual
+    @State private var showStorageManagement = false
     @AppStorage("quick.radialFirst") private var radialWheelFirst: Bool = true
     @AppStorage("launch.autoEnterWhenReady") private var autoEnterWhenReady: Bool = false
 
@@ -963,6 +964,22 @@ struct UnifiedSettingsSheet: View {
 
     private var systemTab: some View {
         VStack(alignment: .leading, spacing: 14) {
+            SectionLabel("本机数据")
+            Group2 {
+                Button { showStorageManagement = true } label: {
+                    MenuRow(symbol: "archivebox.fill", title: "储存管理")
+                }
+                .buttonStyle(.giltRow)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .sheet(isPresented: $showStorageManagement) {
+                StorageManagementView(inGame: inGame)
+                    .presentationDetents([.fraction(0.89)])
+                    .presentationCornerRadius(Theme.Control.cornerSheet)
+                    .presentationBackground { MemorialPaper() }
+                    .presentationDragIndicator(.hidden)
+            }
+
             SectionLabel("远程计算与云端存档")
             RemoteSettings(model: model)
 

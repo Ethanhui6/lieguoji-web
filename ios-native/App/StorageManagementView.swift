@@ -1,0 +1,264 @@
+import SwiftUI
+
+/// 入口同时服务于标题页和局内系统设置。所有文件读取、核验和回收都在低优先级任务中执行。
+@MainActor
+struct StorageManagementView: View {
+    let inGame: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var section: StorageInventory.Section = .saves
+    @State private var snapshot = StorageInventory.Snapshot()
+    @State private var selected: StorageInventory.Entry?
+    @State private var confirming = false
+    @State private var busy = true
+    @State private var removing = false
+    @State private var generation = 0
+    @State private var notice = ""
+    @State private var query = ""
+
+    private static func roots() -> StorageInventory.Roots? {
+        let fm = FileManager.default
+        guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        return StorageInventory.Roots(documents: documents, caches: caches, hot: HotPackManager.rootURL)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GiltNavBar(title: "储存管理", subtitle: "仅统计本机游戏管理的文件", trailingText: "完成",
+                       onTrailing: { if !removing { dismiss() } })
+            if let selected {
+                detail(selected)
+                    .transition(GiltTransitions.pageSlide(backward: false, reduceMotion: reduceMotion))
+            } else {
+                catalogue
+                    .transition(GiltTransitions.pageSlide(backward: true, reduceMotion: reduceMotion))
+            }
+        }
+        .foregroundStyle(Theme.ink)
+        .interactiveDismissDisabled(removing)
+        .task(id: generation) { await reload() }
+    }
+
+    private var catalogue: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                overview
+                categories
+                if !notice.isEmpty {
+                    Text(notice).font(Theme.label).foregroundStyle(Theme.jade)
+                        .accessibilityLabel("储存管理结果，\(notice)")
+                }
+                if !snapshot.warnings.isEmpty {
+                    DisclosureGroup("有 \(snapshot.warnings.count) 项需复核") {
+                        ForEach(snapshot.warnings.indices, id: \.self) { i in
+                            Text(snapshot.warnings[i]).font(Theme.caption)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.font(Theme.label).foregroundStyle(Theme.seal)
+                }
+                Text(section.explanation).font(Theme.caption).foregroundStyle(Theme.ink2)
+                if section == .updates {
+                    IPAStorageControls(onChanged: { refresh() })
+                }
+                if !busy || !snapshot.entries.isEmpty {
+                    catalogueRows
+                }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+        }
+        .scrollDismissesKeyboard(.immediately)
+    }
+
+    private var overview: some View {
+        FolioCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("游戏文稿与数据").font(Theme.label).foregroundStyle(Theme.ink2)
+                        Text(busy ? "正在核算…" : StorageInventory.format(snapshot.total))
+                            .font(Theme.title).monospacedDigit()
+                    }
+                    Spacer()
+                    Button { refresh() } label: {
+                        Text("重新扫描").font(Theme.label).foregroundStyle(GiltTokens.Palette.tealInk)
+                            .frame(minWidth: 64, minHeight: 44)
+                    }.buttonStyle(.giltSubtle).disabled(busy)
+                }
+                if let available = snapshot.available {
+                    line("系统可用空间", StorageInventory.format(available))
+                }
+                if !busy { line("可移除的缓存", StorageInventory.format(snapshot.removable)) }
+                Text("按已分配空间统计，硬链接只计一次。未计应用本体、其他容器和系统临时文件。")
+                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+            }
+        }
+    }
+
+    private var categories: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StorageInventory.Section.allCases) { option in
+                    Button {
+                        section = option
+                        query = ""
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text(option.rawValue).font(Theme.label)
+                            Text(busy ? "…" : StorageInventory.format(snapshot.size(option)))
+                                .font(Theme.caption).monospacedDigit()
+                        }
+                        .foregroundStyle(option == section ? GiltTokens.Palette.tealInk : Theme.ink2)
+                        .frame(minWidth: 66, minHeight: 48)
+                        .padding(.horizontal, 5)
+                        .background(option == section ? GiltTokens.Palette.tealWash : Theme.paperLight,
+                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    }
+                    .buttonStyle(.giltStandard)
+                    .accessibilityAddTraits(option == section ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var catalogueRows: some View {
+        let all = snapshot.entries.filter { $0.section == section }
+        let rows = query.isEmpty ? all : all.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+        }
+        if all.count > 4 || !query.isEmpty {
+            TextField("按名称或文件名查找", text: $query)
+                .font(Theme.body).padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+        }
+        if rows.isEmpty {
+            Text(query.isEmpty ? "此类别暂无本机文件" : "没有符合条件的文件")
+                .font(Theme.label).foregroundStyle(Theme.ink2).frame(maxWidth: .infinity, minHeight: 80)
+        }
+        ForEach(rows) { item in
+            Button { select(item) } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.name).font(Theme.body).lineLimit(2)
+                        Text(item.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Text(StorageInventory.format(item.bytes)).font(Theme.label).monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                    PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light).foregroundStyle(Theme.ink2)
+                }
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .disabled(busy)
+            Divider2()
+        }
+    }
+
+    private func detail(_ item: StorageInventory.Entry) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Button { select(nil) } label: {
+                    Text("返回\(section.rawValue)列表").font(Theme.label)
+                        .foregroundStyle(GiltTokens.Palette.tealInk).frame(minHeight: 44)
+                }.buttonStyle(.giltSubtle).disabled(removing)
+                Text(item.name).font(Theme.section)
+                Text(item.note).font(Theme.label).foregroundStyle(Theme.ink2)
+                FolioCard {
+                    VStack(spacing: 9) {
+                        line("计入总量", StorageInventory.format(item.bytes))
+                        line("独占文件", StorageInventory.format(item.exclusive))
+                        line("共享硬链接", StorageInventory.format(item.shared))
+                        line("可单独回收", StorageInventory.format(item.reclaimable))
+                    }
+                }
+                if item.shared > 0 {
+                    Text("同一份共享文件只在首次统计时计入总量。保留所有引用，不把共享空间当作可回收空间。")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                ForEach(item.references.indices, id: \.self) { i in
+                    Text(item.references[i]).font(Theme.label).foregroundStyle(Theme.ink2)
+                }
+                if item.removable { removalButtons(item) }
+                Text("文件明细（\(item.files.count)）").font(Theme.section)
+                ForEach(item.files, id: \.path) { file in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(file.path).font(Theme.label).textSelection(.enabled)
+                        line("已分配", "\(file.allocated.formatted()) 字节")
+                        line("文件长度", "\(file.size.formatted()) 字节")
+                        if file.links > 1 { line("硬链接数", file.links.formatted()) }
+                        line("最近修改", file.modified.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Divider2()
+                }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.bottom, 28)
+        }
+    }
+
+    @ViewBuilder private func removalButtons(_ item: StorageInventory.Entry) -> some View {
+        if confirming {
+            Text("仅移除这一项，最多释放 \(StorageInventory.format(item.reclaimable))。需要时会重新生成或下载。")
+                .font(Theme.label).foregroundStyle(Theme.ink2)
+            GiltHoldConfirmButton(title: removing ? "正在复核…" : "长按确认移除", disabled: removing) {
+                remove(item)
+            }
+            Button { confirming = false } label: {
+                Text("取消").font(Theme.body).frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.giltRow).disabled(removing)
+        } else {
+            Button { confirming = true } label: {
+                Text("移除此缓存").font(Theme.body).foregroundStyle(Theme.seal)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.giltStandard)
+        }
+    }
+
+    private func line(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(name).font(Theme.label).foregroundStyle(Theme.ink2)
+            Spacer(minLength: 0)
+            Text(value).font(Theme.label).monospacedDigit().multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func select(_ entry: StorageInventory.Entry?) {
+        confirming = false
+        withAnimation(reduceMotion ? nil : GiltMotion.pagePush) { selected = entry }
+    }
+
+    private func refresh() {
+        busy = true
+        notice = ""
+        generation &+= 1
+    }
+
+    private func reload() async {
+        guard let roots = Self.roots() else {
+            notice = "未找到本机文稿目录，未执行任何清理。"
+            busy = false
+            return
+        }
+        let job = Task.detached(priority: .utility) { StorageInventory.scan(roots) }
+        let next = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        guard !Task.isCancelled else { return }
+        snapshot = next
+        busy = false
+    }
+
+    private func remove(_ item: StorageInventory.Entry) {
+        guard !removing, let roots = Self.roots() else { return }
+        removing = true
+        Task {
+            let result = await Task.detached(priority: .utility) { StorageInventory.removeCache(item, roots: roots) }.value
+            snapshot = result.snapshot
+            notice = result.message
+            removing = false
+            select(nil)
+        }
+    }
+}

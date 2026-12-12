@@ -667,7 +667,7 @@ struct CloudUpdateSheet: View {
                     get: { platform.downloadedIPAURL.map(DownloadedIPAItem.init) },
                     set: { if $0 == nil { platform.downloadedIPAURL = nil } }
                 )) { item in
-                    ShareSheet(items: [item.url])
+                    IPAActivitySheet(url: item.url)
                 }
             } else {
                 VStack(spacing: 16) {

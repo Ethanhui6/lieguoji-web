@@ -1027,6 +1027,7 @@ struct ChronicleSheet: View {
     @State private var encStats: EncyclopediaIndex.IndexStats = EncyclopediaIndex.shared.stats
     @State private var encReady: Bool = false
     @State private var sailingYear: Int? = nil
+    @State private var filterYear: Int?
     @State private var exportedChronicle: ExportFile? = nil
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
@@ -1057,10 +1058,13 @@ struct ChronicleSheet: View {
     }
 
     private var shown: [ChronicleEntry] {
-        if nationFilter == nil && keyword.isEmpty { return entries }
-        return entries.filter { e in
-            (nationFilter.map { e.nations.contains($0) } ?? true)
-                && (keyword.isEmpty || e.text.contains(keyword) || e.reason.contains(keyword))
+        let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if nationFilter == nil && filterYear == nil && query.isEmpty { return entries }
+        return entries.filter { entry in
+            if let year = filterYear, yearOf(entry.day) != year { return false }
+            if let nation = nationFilter, !entry.nations.contains(nation) { return false }
+            return query.isEmpty || entry.text.localizedCaseInsensitiveContains(query)
+                || entry.reason.localizedCaseInsensitiveContains(query)
         }
     }
     private func yearLabel(_ year: Int) -> String { year > 0 ? "\(year)" : "前\(year < 0 ? -year : 1)" }
@@ -1130,6 +1134,9 @@ struct ChronicleSheet: View {
             if let n = Self.openNation { nationFilter = n; Self.openNation = nil }
         }
         .onChange(of: category) { _, _ in limit = 80; open = nil }
+        .onChange(of: keyword) { _, _ in limit = 80; open = nil }
+        .onChange(of: filterYear) { _, _ in limit = 80; open = nil }
+        .onChange(of: nationFilter) { _, _ in limit = 80; open = nil }
         .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
             let requested = category
             let result = await model.chronicle(requested)
@@ -1223,48 +1230,12 @@ struct ChronicleSheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        // 极简搜寻 + 只看一国
-        ChronicleFilterBar(keyword: $keyword, nation: filterName, clearNation: { nationFilter = nil })
+        ChronicleFilterBar(keyword: $keyword, nation: filterName, clearNation: { nationFilter = nil },
+                           year: filterYear.map { yearLabel($0) + "年" }, clearYear: { filterYear = nil },
+                           count: allShown.count)
             .padding(.horizontal, Theme.Layout.pageInset)
-
-        // 极简下划线分类条（去胶囊套娃，朱砂红仅落于选中项底线）
-        VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 15) {
-                    ForEach(Self.categories, id: \.0) { c in
-                        let on = category == c.0
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) { category = c.0 }
-                        } label: {
-                            VStack(spacing: 7) {
-                                Text(c.1)
-                                    .font(on ? Theme.serif(14) : Theme.sans(13.5))
-                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                    .tracking(on ? 0.6 : 0)
-                                    .lineLimit(1)
-                                Rectangle()
-                                    .fill(on ? Theme.teal : Color.clear)
-                                    .frame(height: 2.0)
-                            }
-                            .padding(.top, 4)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.giltRow)
-                    }
-                }
-                .padding(.leading, Theme.Layout.pageInset)
-                .padding(.trailing, Theme.Layout.pageInset + 18)
-            }
-            .mask(
-                HStack(spacing: 0) {
-                    Theme.ink
-                    LinearGradient(colors: [Theme.ink, Theme.ink.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 24)
-                }
-            )
-            EditorialDivider(inset: Theme.Layout.pageInset)
-        }
+        ChipPicker(items: Self.categories, selection: $category)
+            .padding(.horizontal, Theme.Layout.pageInset)
 
         if groups.count >= 5 {
             SailingChronicleTOC(
@@ -1278,7 +1249,7 @@ struct ChronicleSheet: View {
 
         if groups.isEmpty && annalsReady {
             Group2 {
-                Row(label: "史册记载", value: keyword.isEmpty && nationFilter == nil ? "尚无记载" : "未找到相符的纪事")
+                Row(label: "史册记载", value: keyword.isEmpty && nationFilter == nil && filterYear == nil ? "尚无记载" : "未找到相符的纪事")
             }
             .padding(.horizontal, Theme.Layout.pageInset)
         } else {
@@ -1440,7 +1411,17 @@ struct ChronicleSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
-        ChronicleDigest(entries: digest, yearOf: yearOf, yearText: yearLabel)
+        ChronicleDigest(entries: digest, yearOf: yearOf, yearText: yearLabel) { year in
+            filterYear = year
+            keyword = ""
+            nationFilter = nil
+            category = "all"
+            entries = digest
+            open = nil
+            limit = 80
+            annalsReady = true
+            page = "annals"
+        }
             .padding(.horizontal, Theme.Layout.pageInset)
     }
 

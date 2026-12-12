@@ -91,6 +91,9 @@ struct ChronicleDigest: View {
     let entries: [ChronicleEntry]
     let yearOf: (Int) -> Int
     let yearText: (Int) -> String
+    let readYear: (Int) -> Void
+    @State private var focus: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     fileprivate struct Year: Identifiable {
         let id: Int
@@ -121,9 +124,9 @@ struct ChronicleDigest: View {
         if now.other > 0 { parts.append("人事 \(now.other) 条") }
         var text = parts.isEmpty ? "是岁无事可记" : "是岁" + parts.joined(separator: "，")
         if let before, before.total > 0 {
-            if now.war > before.war { text += "；兵事多于去岁" }
-            else if now.war < before.war { text += "；兵事少于去岁" }
-            else if now.war == 0 { text += "；四境无战" }
+            if now.war > before.war { text += "，兵事多于去岁" }
+            else if now.war < before.war { text += "，兵事少于去岁" }
+            else if now.war == 0 { text += "，四境无战" }
         }
         return text + "。"
     }
@@ -147,20 +150,57 @@ struct ChronicleDigest: View {
             if rows.isEmpty {
                 Text("尚无记载").font(Theme.label).foregroundStyle(Theme.ink2)
             } else {
-                HStack(alignment: .bottom, spacing: 8) {
-                    ForEach(rows) { row in
-                        DigestBar(year: row, peak: peak, label: yearText(row.id), latest: row.id == rows.last?.id)
+                let chosen = rows.firstIndex { $0.id == focus } ?? (rows.count - 1)
+                let now = rows[chosen]
+                // Keep native buttons, including VoiceOver and scroll semantics. Each year gets a
+                // full-size touch target even in portrait where eight 44-point columns won't fit.
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .bottom, spacing: 3) {
+                            ForEach(rows) { row in
+                                Button {
+                                    guard focus != row.id else { return }
+                                    focus = row.id
+                                } label: {
+                                    DigestBar(year: row, peak: peak, label: yearText(row.id), latest: row.id == now.id)
+                                        .frame(width: 46, height: 112)
+                                        .background {
+                                            if row.id == now.id {
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(Theme.tealWash)
+                                                    .transition(.opacity)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.giltSubtle)
+                                .accessibilityLabel("\(yearText(row.id))年，共\(row.total)条纪事")
+                                .accessibilityAddTraits(row.id == now.id ? .isSelected : [])
+                                .id(row.id)
+                            }
+                        }
+                        .animation(reduced ? nil : GiltMotion.chartUI, value: now.id)
+                    }
+                    .onAppear { proxy.scrollTo(now.id, anchor: .center) }
+                    .onChange(of: now.id) { _, year in
+                        withAnimation(reduced ? nil : GiltMotion.chartUI) { proxy.scrollTo(year, anchor: .center) }
                     }
                 }
-                .frame(height: 104)
-                .padding(.top, 4)
-                if let now = rows.last {
-                    Text(note(now, rows.count > 1 ? rows[rows.count - 2] : nil))
-                        .font(Theme.sans(13))
-                        .foregroundStyle(Theme.ink2)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                Button { readYear(now.id) } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("查阅\(yearText(now.id))年纪事").font(Theme.label).foregroundStyle(Theme.tealInk)
+                            Text(note(now, chosen > 0 && rows[chosen-1].id + 1 == now.id ? rows[chosen-1] : nil))
+                                .font(Theme.kai(13)).foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light).foregroundStyle(Theme.tealInk)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.giltRow)
             }
             EditorialDivider()
         }
@@ -189,7 +229,7 @@ private struct DigestBar: View {
         VStack(spacing: 4) {
             Text("\(year.total)")
                 .font(Theme.numeral(13))
-                .foregroundStyle(latest ? Theme.seal : Theme.ink2)
+                .foregroundStyle(latest ? Theme.tealInk : Theme.ink2)
                 .monospacedDigit()
             VStack(spacing: 0) {
                 Rectangle().fill(Theme.ink2.opacity(0.28)).frame(height: height(year.other))
@@ -201,7 +241,7 @@ private struct DigestBar: View {
             .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
             Text(label)
                 .font(Theme.numeral(12))
-                .foregroundStyle(latest ? Theme.seal : Theme.ink2)
+                .foregroundStyle(latest ? Theme.tealInk : Theme.ink2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
         }
@@ -214,39 +254,67 @@ struct ChronicleFilterBar: View {
     @Binding var keyword: String
     let nation: String?
     let clearNation: () -> Void
+    let year: String?
+    let clearYear: () -> Void
+    let count: Int
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private func tag(_ title: String, clear: @escaping () -> Void) -> some View {
+        Button(action: clear) {
+            HStack(spacing: 5) {
+                Text(title).font(Theme.label).lineLimit(1)
+                PhosphorIcon(glyph: .close, size: 11, weight: .light)
+            }
+            .padding(.horizontal, 10).frame(height: 32)
+            .foregroundStyle(Theme.tealInk).background(Theme.mark, in: Capsule())
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.giltSubtle)
+        .accessibilityLabel("移除筛选，\(title)")
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        VStack(spacing: 2) {
             HStack(spacing: 8) {
-                PhosphorIcon(glyph: .search, size: 15, weight: .light).foregroundStyle(Theme.ink2)
-                TextField("", text: $keyword, prompt: Text("搜寻史册……").foregroundColor(Theme.ink2.opacity(0.6)))
-                    .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !keyword.isEmpty {
-                    Button { keyword = "" } label: {
-                        PhosphorIcon(glyph: .close, size: 12, weight: .light)
-                            .foregroundStyle(Theme.ink2)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    PhosphorIcon(glyph: .search, size: 15, weight: .light)
+                        .foregroundStyle(focused ? Theme.tealInk : Theme.ink2)
+                    TextField("搜寻记载与缘由", text: $keyword)
+                        .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.tealInk)
+                        .focused($focused).submitLabel(.search)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { focused = false }
+                    if !keyword.isEmpty {
+                        Button { keyword = "" } label: {
+                            PhosphorIcon(glyph: .close, size: 13, weight: .light)
+                                .foregroundStyle(Theme.ink2).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltSubtle)
+                        .accessibilityLabel("清空搜寻")
                     }
-                    .buttonStyle(.giltRow)
+                }
+                .padding(.leading, 12).padding(.trailing, keyword.isEmpty ? 12 : 0)
+                .frame(minHeight: 44)
+                .background(Theme.paper2.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(focused ? Theme.tealInk : Theme.hairline, lineWidth: focused ? 1 : 0.75))
+                if focused {
+                    Button("完成") { focused = false }
+                        .font(Theme.label).foregroundStyle(Theme.tealInk)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 12).frame(height: 40)
-            .background(Theme.paper2.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-
-            if let nation {
-                Button(action: clearNation) {
-                    HStack(spacing: 5) {
-                        Text(nation).font(Theme.sans(12, weight: .medium)).lineLimit(1)
-                        PhosphorIcon(glyph: .close, size: 10, weight: .light)
-                    }
-                    .foregroundStyle(Theme.seal)
-                    .padding(.horizontal, 12).frame(height: 40)
-                    .background(Theme.seal.opacity(0.11), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.75))
+            .animation(reduced ? nil : GiltMotion.segmentSlide, value: focused)
+            if nation != nil || year != nil || !keyword.isEmpty {
+                HStack(spacing: 6) {
+                    if let year { tag(year, clear: clearYear) }
+                    if let nation { tag(nation, clear: clearNation) }
+                    Spacer(minLength: 0)
+                    Text("\(count) 条").font(Theme.numeral(14)).foregroundStyle(Theme.ink2)
+                        .fixedSize().contentTransition(reduced ? .identity : .numericText(value: Double(count)))
                 }
-                .buttonStyle(PressStyle())
             }
         }
     }

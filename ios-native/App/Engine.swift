@@ -155,7 +155,21 @@ struct GeneralEntry: Decodable, Identifiable {
 struct ChronicleEntry: Decodable, Identifiable {
     let day: Int; let text: String; let kind: String; let reason: String; let nations: [Int]
     var province: Int? = nil
-    var id: String { "\(day)|\(text)" }
+    // A day can contain two identical reports. Index only duplicates, never the whole feed.
+    var occurrence = 0
+    var id: String { "\(day)|\(kind)|\(province ?? -1)|\(occurrence)|\(text)" }
+    private enum CodingKeys: String, CodingKey { case day, text, kind, reason, nations, province }
+    static func identified(_ entries: [Self]) -> [Self] {
+        var rows = entries
+        var seen = [String: Int](minimumCapacity: rows.count)
+        for i in rows.indices.reversed() {
+            rows[i].occurrence = 0
+            let key = rows[i].id
+            rows[i].occurrence = seen[key, default: 0]
+            seen[key, default: 0] += 1
+        }
+        return rows
+    }
 }
 
 struct ProvinceInfo: Decodable {

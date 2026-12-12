@@ -36,6 +36,8 @@ def source(root):
     motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
     camera = read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift")
     parts = [
+        symbol(read("App/GameModel+FoundingAndEvents.swift"), "struct EventReadingState {"),
+        symbol(read("App/Engine.swift"), "struct ChronicleEntry:"),
         symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
@@ -237,6 +239,30 @@ func testWheel() {
     print("PASS six wheel directions, dead zone, hysteresis and both corners")
 }
 
+func testEventReader() {
+    var reader = EventReadingState()
+    precondition(reader.beginSubmission() == nil)
+    reader.replace(with: "report")
+    reader.beginReading()
+    precondition(reader.isReading && reader.beginSubmission() == nil)
+    reader.replace(with: "choice")
+    let first = reader.beginSubmission()!
+    precondition(!reader.isReading && reader.accepts(first) && reader.beginSubmission() == nil)
+    reader.allowRetry()
+    let retry = reader.beginSubmission()!
+    precondition(!reader.accepts(first) && reader.accepts(retry))
+    reader.replace(with: nil)
+    reader.replace(with: "choice")
+    precondition(!reader.accepts(retry))
+    let row = ChronicleEntry(day: 43, text: "纪事", kind: "war", reason: "", nations: [1])
+    let many = ChronicleEntry.identified(Array(repeating: row, count: 420))
+    let previous = ChronicleEntry.identified(Array(repeating: row, count: 419))
+    precondition(Set(many.map(\.id)).count == 420)
+    precondition(many.dropFirst().map(\.id) == previous.map(\.id))
+    print("PASS event reading, duplicate submission, retry, stale response and 420 chronicle identities")
+}
+
+testEventReader()
 testWheel()
 testBlend()
 testCamera()

@@ -179,7 +179,11 @@ import LieguojiCore
     private var foregroundRecovering = false
     private var lastForegroundHandledAt: CFTimeInterval = 0
     /// v8.0.0 待玩家抉择的真实历史大事件弹窗（如德奥合并、九一八事变、闪击波兰、西安事变）
-    @Published var pendingHistoricalModal: HistoricalEvents.PendingModal? = nil
+    @Published var pendingHistoricalModal: HistoricalEvents.PendingModal? = nil {
+        didSet { if oldValue?.id != pendingHistoricalModal?.id { eventReader.replace(with: pendingHistoricalModal?.id) } }
+    }
+    var eventReader = EventReadingState()
+    @Published var eventRetryGeneration = 0
     /// v14.0.0 玩家点击「暂隐看图 / 定位战区」后将事件弹窗折叠为顶部续阅条并解冻地图镜头
     @Published var eventModalMinimized: Bool = false
     /// v9.0.0 快讯不暂停模式下的顶部历史事件浮条（零打断看海）
@@ -3135,12 +3139,15 @@ import LieguojiCore
                     expressEventTask?.cancel()
                     expressEventTask = Task { @MainActor [weak self] in
                         guard let self else { return }
-                        let res = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
+                        var res = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
                         if !res.ok {
                             try? await Task.sleep(nanoseconds: 240_000_000)
-                            _ = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
+                            guard !Task.isCancelled else { return }
+                            res = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
                         }
-                        if let data = res.state, let resolved = await Self.decode(GameState.self, from: data), !self.playing {
+                        guard !Task.isCancelled else { return }
+                        if let data = res.state, let resolved = await Self.decode(GameState.self, from: data),
+                           !Task.isCancelled, !self.playing, self.pendingHistoricalModal == nil || self.pendingHistoricalModal?.id == modal.id {
                             self.apply(resolved)
                         }
                         try? await Task.sleep(nanoseconds: 4_800_000_000)
@@ -3190,7 +3197,7 @@ import LieguojiCore
             }
         } else if next.pendingHistoricalEvent == nil && pendingHistoricalModal != nil {
             // 若云端或引擎已自动收起该号外事件，同步解除本地弹窗遮罩，绝不遗留死模态
-            if pendingHistoricalModal?.resolved == true {
+            if pendingHistoricalModal?.resolved == true, !eventReader.isReading {
                 pendingHistoricalModal = nil
                 eventModalMinimized = false
                 controller.modalOpen = false

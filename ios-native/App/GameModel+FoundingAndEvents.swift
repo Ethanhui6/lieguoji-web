@@ -206,50 +206,78 @@ extension GameModel {
               let decoded = try? JSONDecoder().decode(TrackerPayload.self, from: raw) else {
             return (activeHistoricalFreedom, [])
         }
+        guard !Task.isCancelled else { return (activeHistoricalFreedom, []) }
         if activeHistoricalFreedom != decoded.freedom {
             activeHistoricalFreedom = decoded.freedom
         }
         return (decoded.freedom, decoded.items)
     }
 
-    /// v15.0.0 零失误历史事件决议：记录去重守卫、核验 RPC 返回、弱网自动退避重试 1 次，并始终解冻地图无缝恢复推演！
+    /// A previously acknowledged report is a document, not a pending choice.
+    func readExpressEvent(_ report: HistoricalEvents.PendingModal) {
+        guard pendingHistoricalModal == nil, expressEventToast?.id == report.id else { return }
+        expressEventToast = nil
+        eventModalMinimized = false
+        wasPlayingBeforeModal = false
+        pendingHistoricalModal = report
+        eventReader.beginReading()
+        controller.modalOpen = true
+    }
+
     func resolveHistoricalEvent(choiceIndex: Int) async {
         guard let modal = pendingHistoricalModal else { return }
         deferredEventPresentTask?.cancel()
         deferredEventPresentTask = nil
-        lastEventResolvedAt = CACurrentMediaTime()
+        if eventReader.isReading {
+            pendingHistoricalModal = nil
+            eventModalMinimized = false
+            controller.modalOpen = false
+            return
+        }
+        guard let ticket = eventReader.beginSubmission() else { return }
         let shouldResume = wasPlayingBeforeModal
-        wasPlayingBeforeModal = false
-        eventModalMinimized = false
-        pendingHistoricalModal = nil
-        controller.modalOpen = false
+        var res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
+        if !res.ok && eventReader.accepts(ticket) {
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard eventReader.accepts(ticket) else { return }
+            res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
+        }
+        guard eventReader.accepts(ticket) else { return }
+        guard res.ok else {
+            eventReader.allowRetry()
+            eventRetryGeneration &+= 1
+            notice = res.reason.isEmpty ? "暂未收到结果，请重试" : res.reason
+            return
+        }
+        let next: GameState?
+        if let data = res.state { next = await Self.decode(GameState.self, from: data) }
+        else { next = nil }
+        guard eventReader.accepts(ticket) else { return }
+        lastEventResolvedAt = CACurrentMediaTime()
         recentlyResolvedEventIds[modal.id] = Date()
         if recentlyResolvedEventIds.count > 32 {
             let cutoff = Date().addingTimeInterval(-30)
             recentlyResolvedEventIds = recentlyResolvedEventIds.filter { $0.value > cutoff }
         }
-        var res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
-        if !res.ok {
-            // v17.1.0 零超时重送：若玩家长时间思考导致空闲链路休眠，静默退避并重试，绝不向玩家报“事件超时”！
-            try? await Task.sleep(nanoseconds: 260_000_000)
-            res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
-        }
-        if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
-            apply(next)
-        }
+        wasPlayingBeforeModal = false
+        pendingHistoricalModal = nil
+        eventModalMinimized = false
+        controller.modalOpen = false
+        if let next { apply(next) }
         if !res.reason.isEmpty && !res.reason.contains("过期") && !res.reason.contains("超时") {
             notice = res.reason
         }
-        controller.wakeForPlay(clearModal: true)
+        if pendingHistoricalModal != nil && shouldResume { wasPlayingBeforeModal = true }
+        controller.wakeForPlay(clearModal: pendingHistoricalModal == nil)
         forcePublishForAction()
-        if shouldResume && !playing && phase == .playing && pendingHistoricalModal == nil {
-            play()
-        }
+        if shouldResume && !playing && phase == .playing && pendingHistoricalModal == nil { play() }
     }
 
     /// 暂隐历史事件弹窗并立即解冻地图镜头，可选飞往事发战区供玩家亲自勘察形势后再返回抉择。
     func minimizeHistoricalEventModal(focusProvince: Int? = nil) {
         guard pendingHistoricalModal != nil else { return }
+        deferredEventPresentTask?.cancel()
+        deferredEventPresentTask = nil
         eventModalMinimized = true
         controller.modalOpen = false
         if let p = focusProvince, p >= 0 {
@@ -260,6 +288,8 @@ extension GameModel {
     /// 从顶部续阅条重新展开已暂隐的历史事件弹窗。
     func restoreHistoricalEventModal() {
         guard pendingHistoricalModal != nil else { return }
+        deferredEventPresentTask?.cancel()
+        deferredEventPresentTask = nil
         eventModalMinimized = false
         controller.modalOpen = true
     }
@@ -281,3 +311,24 @@ extension GameModel {
     }
 }
 
+
+/// Only a new event or explicit close may invalidate the open report or a pending response.
+struct EventReadingState {
+    private(set) var isReading = false
+    private var activeID: String?
+    private var ticket: UUID?
+    mutating func replace(with id: String?) {
+        activeID = id
+        ticket = nil
+        isReading = false
+    }
+    mutating func beginReading() { isReading = activeID != nil }
+    mutating func beginSubmission() -> UUID? {
+        guard activeID != nil, !isReading, ticket == nil else { return nil }
+        let id = UUID()
+        ticket = id
+        return id
+    }
+    func accepts(_ id: UUID) -> Bool { ticket == id }
+    mutating func allowRetry() { ticket = nil }
+}

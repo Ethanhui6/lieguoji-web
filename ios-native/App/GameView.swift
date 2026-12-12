@@ -701,8 +701,8 @@ private struct GameHudCanvas: View {
                         modal: modal,
                         route: model.activeHistoricalRoute,
                         eventControl: model.activeEventControl,
+                        retryGeneration: model.eventRetryGeneration,
                         onChoose: { idx in
-                            GameFeel.shared.tap()
                             Task { await model.resolveHistoricalEvent(choiceIndex: idx) }
                         },
                         onLocate: { pIdx in
@@ -715,7 +715,7 @@ private struct GameHudCanvas: View {
                             Task { await model.setEventControl(nextMode) }
                         }
                     )
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.14))))
                     .zIndex(130)
                 }
             }

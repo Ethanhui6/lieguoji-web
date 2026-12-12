@@ -548,6 +548,8 @@ struct HistoricalEventModalOverlay: View {
     let modal: HistoricalEvents.PendingModal
     let route: String
     var eventControl: String = "decide"
+    var retryGeneration = 0
+    @Environment(\.accessibilityReduceMotion) private var eventReduceMotion
     let onChoose: (Int) -> Void
     var onLocate: ((Int) -> Void)? = nil
     var onMinimize: ((Int?) -> Void)? = nil
@@ -621,15 +623,14 @@ struct HistoricalEventModalOverlay: View {
 
             ZStack {
                 // v38.0.1：彻底移除半透明背景遮罩误触关窗，玩家必须看清并明确点击选项或「合卷继续」按钮！
-                GiltTokens.Palette.canvas.opacity(appeared ? 0.68 : 0.0)
+                GiltTokens.Palette.mapScrim.opacity(appeared ? 0.48 : 0.0)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
 
                 VStack(alignment: .leading, spacing: 0) {
-                    if !inputGuardReady {
-                        BrassPlaybackLine(progress: guardProgress)
-                            .accessibilityHidden(true)
-                    }
+                    BrassPlaybackLine(progress: guardProgress)
+                        .opacity(inputGuardReady ? 0 : 1)
+                        .accessibilityHidden(true)
                     if isLandscape {
                         editorialMasthead(isLandscape: true)
                         Divider2()
@@ -660,9 +661,7 @@ struct HistoricalEventModalOverlay: View {
                         .allowsHitTesting(false)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous))
-                .compositingGroup()
-                .blur(radius: appeared ? 0 : 2.5)
-                .scaleEffect(appeared ? 1.0 : 0.92)
+                .offset(y: appeared || eventReduceMotion ? 0 : 7)
                 .opacity(appeared ? 1.0 : 0.0)
             }
             .frame(width: safeW, height: safeH)
@@ -673,10 +672,11 @@ struct HistoricalEventModalOverlay: View {
             if decodedImage == nil {
                 decodedImage = EventScrollImageCache.cached(modal.illustration)
             }
-            withAnimation(GiltMotion.modalPresent) {
+            withAnimation(.easeOut(duration: eventReduceMotion ? 0.10 : 0.21)) {
                 appeared = true
             }
         }
+        .onChange(of: retryGeneration) { _, _ in choosing = false }
         .onChange(of: modal.id) { _, _ in
             choosing = false
             armInputGuard()
@@ -697,17 +697,21 @@ struct HistoricalEventModalOverlay: View {
                 let local = await Task.detached(priority: .userInitiated) {
                     EventScrollImageCache.bundledSync(key)
                 }.value
+                guard !Task.isCancelled else { return }
                 if let local {
                     decodedImage = local
                     loadingImage = false
                 } else {
-                    decodedImage = await EventScrollImageCache.loadAsync(key)
+                    let loaded = await EventScrollImageCache.loadAsync(key)
+                    guard !Task.isCancelled else { return }
+                    decodedImage = loaded
                     loadingImage = false
                 }
             }
             // v17.1.0 异步无感升级为服务器托管 1600px 高清历史实景真图
-            if let hd = await EventScrollImageCache.loadServerHD(eventId: modal.id, illustration: modal.illustration) {
+            if let hd = await EventScrollImageCache.loadServerHD(eventId: modal.id, illustration: modal.illustration), !Task.isCancelled {
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
                     withAnimation(Motion.fade) {
                         decodedImage = hd
                     }

@@ -107,11 +107,7 @@ struct GameTopChrome: View {
                     modal: express,
                     onTapOpen: {
                         GameFeel.shared.tap()
-                        if let pIdx = express.focusProvince { controller.fly(to: pIdx) }
-                        model.expressEventToast = nil
-                        model.eventModalMinimized = false
-                        model.controller.modalOpen = true
-                        model.pendingHistoricalModal = express
+                        model.readExpressEvent(express)
                     },
                     onDismiss: {
                         GameFeel.shared.tap()
@@ -131,7 +127,7 @@ struct GameTopChrome: View {
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
                 .transition(.move(edge: .top).combined(with: .opacity))
-            } else if hudVisible && model.herald != nil && model.pendingHistoricalModal == nil {
+            } else if hudVisible && model.pendingHistoricalModal == nil {
                 GameHeraldHost(
                     model: model,
                     controller: controller,
@@ -149,8 +145,8 @@ struct GameTopChrome: View {
         .animation(GameView.hudSpring, value: model.remoteReconnecting)
         .animation(GameView.hudSpring, value: model.remoteOfflineManual)
         .animation(GameView.hudSpring, value: model.remoteAddress != nil)
-        .animation(GameView.hudSpring, value: model.eventModalMinimized)
-        .animation(GameView.hudSpring, value: model.expressEventToast?.id)
+        .animation(.easeOut(duration: 0.16), value: model.eventModalMinimized)
+        .animation(.easeOut(duration: 0.16), value: model.expressEventToast?.id)
         .onChange(of: viewsOpen) { _, isOpen in
             if isOpen && cloudPickerOpen { cloudPickerOpen = false }
         }

@@ -13,7 +13,6 @@ struct HeraldBanner: View {
     private let leadPolity: String
     private let onTap: (() -> Void)?
     private let onDismiss: (() -> Void)?
-    @State private var appeared = false
     @State private var dragY: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -78,7 +77,6 @@ struct HeraldBanner: View {
 
     var body: some View {
         let corner: CGFloat = GiltTokens.Radius.note
-        let showContent = appeared || reduceMotion || ShotTour.on
         HStack(spacing: 11) {
             RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(participantColors.first ?? accent)
@@ -160,9 +158,8 @@ struct HeraldBanner: View {
         )
         .shadow(color: GiltTokens.Palette.mapScrim.opacity(0.42), radius: 16, y: 6)
         .padding(.horizontal, 16)
-        .scaleEffect(x: showContent ? 1 : 0.94, y: showContent ? 1 : 0.96, anchor: .top)
-        .offset(y: (showContent ? 0 : -10) + min(0, dragY))
-        .opacity(showContent ? Double(max(0.25, 1 + min(0, dragY) / 48)) : 0)
+        .offset(y: min(0, dragY))
+        .opacity(Double(max(0.25, 1 + min(0, dragY) / 52)))
         .contentShape(Rectangle())
         .onTapGesture {
             GiltHaptics.shared.tapLight()
@@ -179,22 +176,7 @@ struct HeraldBanner: View {
                     }
                 }
         )
-        .onAppear {
-            if reduceMotion || ShotTour.on {
-                appeared = true
-            } else {
-                withAnimation(GiltMotion.toastExpand) { appeared = true }
-            }
-        }
-        .onChange(of: herald.id) { _, _ in
-            dragY = 0
-            if reduceMotion || ShotTour.on {
-                appeared = true
-            } else {
-                appeared = false
-                withAnimation(GiltMotion.toastExpand) { appeared = true }
-            }
-        }
+        .onChange(of: herald.id) { _, _ in dragY = 0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(herald.text)
     }
@@ -397,7 +379,6 @@ struct HeraldTickerBar: View {
     private let leadColor: Color
     private let onTap: (() -> Void)?
     private let onDismiss: (() -> Void)?
-    @State private var appeared = false
     @State private var dragY: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -436,7 +417,6 @@ struct HeraldTickerBar: View {
     }
 
     var body: some View {
-        let visible = appeared || reduceMotion || ShotTour.on
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(leadColor)
@@ -473,9 +453,9 @@ struct HeraldTickerBar: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 44, alignment: .top)
         .contentShape(Rectangle())
-        .scaleEffect(visible ? 1 : 0.96, anchor: .top)
-        .offset(y: (visible ? 0 : -6) + min(0, dragY))
-        .opacity(visible ? Double(max(0.2, 1 + min(0, dragY) / 40)) : 0)
+        .offset(y: min(0, dragY))
+        .opacity(Double(max(0.25, 1 + min(0, dragY) / 52)))
+        .contentShape(Rectangle())
         .onTapGesture {
             GameFeel.shared.tap()
             if let onTap { onTap() } else { onDismiss?() }
@@ -491,18 +471,7 @@ struct HeraldTickerBar: View {
                     }
                 }
         )
-        .onAppear {
-            if reduceMotion || ShotTour.on { appeared = true }
-            else { withAnimation(GiltMotion.toastExpand) { appeared = true } }
-        }
-        .onChange(of: herald.id) { _, _ in
-            dragY = 0
-            if reduceMotion || ShotTour.on { appeared = true }
-            else {
-                appeared = false
-                withAnimation(GiltMotion.toastExpand) { appeared = true }
-            }
-        }
+        .onChange(of: herald.id) { _, _ in dragY = 0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(herald.text)
     }

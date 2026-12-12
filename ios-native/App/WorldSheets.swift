@@ -1004,6 +1004,8 @@ struct ChronicleSheet: View {
     @State private var page = "annals"
     @State private var category = "all"
     @State private var entries: [ChronicleEntry] = []
+    @State private var annalsReady = false
+    @Environment(\.accessibilityReduceMotion) private var annalsReduceMotion
     @State private var open: String?
     @State private var limit = 80
     /// 岁纪 counts every kind of record, whatever category is listed below.
@@ -1051,11 +1053,12 @@ struct ChronicleSheet: View {
 
     private struct YearGroup: Identifiable {
         let id: Int
-        let items: [ChronicleEntry]
+        var items: [ChronicleEntry]
     }
 
     private var shown: [ChronicleEntry] {
-        entries.filter { e in
+        if nationFilter == nil && keyword.isEmpty { return entries }
+        return entries.filter { e in
             (nationFilter.map { e.nations.contains($0) } ?? true)
                 && (keyword.isEmpty || e.text.contains(keyword) || e.reason.contains(keyword))
         }
@@ -1082,8 +1085,8 @@ struct ChronicleSheet: View {
         var out: [YearGroup] = []
         for e in list {
             let y = yearOf(e.day)
-            if let last = out.last, last.id == y {
-                out[out.count - 1] = YearGroup(id: y, items: last.items + [e])
+            if out.last?.id == y {
+                out[out.count - 1].items.append(e)
             } else {
                 out.append(YearGroup(id: y, items: [e]))
             }
@@ -1126,27 +1129,34 @@ struct ChronicleSheet: View {
         .onAppear {
             if let n = Self.openNation { nationFilter = n; Self.openNation = nil }
         }
-        .onChange(of: category) { _, _ in limit = 80 }
+        .onChange(of: category) { _, _ in limit = 80; open = nil }
         .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
-            entries = await model.chronicle(category)
+            let requested = category
+            let result = await model.chronicle(requested)
+            guard !Task.isCancelled, requested == category else { return }
+            entries = result
+            annalsReady = true
         }
         .task(id: "\(page)-\((model.state?.day ?? 0) / 10)-\(model.activeHistoricalFreedom)") {
             if page == "era" {
-                digest = await model.chronicle("all")
-                timeline = await model.replayTimeline()
+                let history = await model.chronicle("all")
+                guard !Task.isCancelled, page == "era" else { return }
+                let replay = await model.replayTimeline()
+                guard !Task.isCancelled, page == "era" else { return }
+                digest = history
+                timeline = replay
             } else if page == "tracker" {
                 let res = await model.historicalEventStatuses()
+                guard !Task.isCancelled, page == "tracker" else { return }
                 trackerItems = res.items
                 trackerLoaded = true
-            } else if page == "encyclopedia" {
-                await refreshEncyclopedia()
             }
         }
-        .onChange(of: encQuery) { _, _ in
-            if page == "encyclopedia" { Task { await refreshEncyclopedia() } }
-        }
-        .onChange(of: encKind) { _, _ in
-            if page == "encyclopedia" { Task { await refreshEncyclopedia() } }
+        .task(id: "\(page)|\(encKind)|\(encQuery)") {
+            guard page == "encyclopedia" else { return }
+            if !encQuery.isEmpty { try? await Task.sleep(nanoseconds: 135_000_000) }
+            guard !Task.isCancelled else { return }
+            await refreshEncyclopedia()
         }
     }
 
@@ -1266,7 +1276,7 @@ struct ChronicleSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
-        if groups.isEmpty {
+        if groups.isEmpty && annalsReady {
             Group2 {
                 Row(label: "史册记载", value: keyword.isEmpty && nationFilter == nil ? "尚无记载" : "未找到相符的纪事")
             }
@@ -1299,11 +1309,10 @@ struct ChronicleSheet: View {
                     .padding(.bottom, 10)
                     EditorialDivider()
 
-                    ForEach(Array(group.items.enumerated()), id: \.element.id) { idx, e in
+                    ForEach(group.items) { e in
                         chronicleRow(e, isNewest: e.id == newestId)
-                        if idx < group.items.count - 1 { EditorialDivider() }
+                            .overlay(alignment: .bottom) { EditorialDivider() }
                     }
-                    EditorialDivider()
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
                 .id("chronicle-year-\(y)")
@@ -1327,8 +1336,7 @@ struct ChronicleSheet: View {
         let isOpen = open == e.id
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                GameFeel.shared.tap()
-                withAnimation(Motion.panel) { open = isOpen ? nil : e.id }
+                withAnimation(annalsReduceMotion ? nil : .easeOut(duration: 0.17)) { open = isOpen ? nil : e.id }
             } label: {
                 HStack(alignment: .top, spacing: 12) {
                     KindSeal(kind: .of(e.kind), size: 16).padding(.top, 3)
@@ -1610,6 +1618,7 @@ struct ChronicleSheet: View {
             let hits = EncyclopediaIndex.shared.search(query: q, kind: k, limit: 40)
             return (st, hits)
         }.value
+        guard !Task.isCancelled, page == "encyclopedia", encQuery == q, encKind == kindRaw else { return }
         encStats = out.0
         encResults = out.1
         encReady = true

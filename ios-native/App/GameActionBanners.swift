@@ -477,17 +477,17 @@ struct GameHeraldHost: View {
                 if useScroll {
                     HeraldBanner(herald: h, map: map, playVideo: false, onTap: flyAndDismiss, onDismiss: dismiss)
                         .id(h.id)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                        .transition(.opacity)
                 } else {
                     HeraldTickerBar(herald: h, map: map, onTap: flyAndDismiss, onDismiss: dismiss)
                         .id(h.id)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(.opacity)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .padding(.leading, leadInset).padding(.trailing, trailInset)
-        .animation(Motion.panel, value: model.herald?.id)
+        .animation(.easeOut(duration: 0.17), value: model.herald?.id)
         .animation(GameView.hudSpring, value: hudVisible)
     }
 }

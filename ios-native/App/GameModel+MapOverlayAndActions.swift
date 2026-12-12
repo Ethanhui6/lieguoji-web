@@ -545,7 +545,8 @@ extension GameModel {
         await query([GeneralEntry].self) { await native.generals() } ?? []
     }
     func chronicle(_ category: String) async -> [ChronicleEntry] {
-        await query([ChronicleEntry].self) { await native.chronicle(category) } ?? []
+        let rows = await query([ChronicleEntry].self) { await native.chronicle(category) } ?? []
+        return ChronicleEntry.identified(rows)
     }
     func setCalendar(era: String, year: Int?) async -> String? { await finish(native.setCalendar(era: era, year: year)) }
     func setCityCulture(_ province: Int, _ culture: String) async -> String? { await finish(native.setCityCulture(province, culture)) }

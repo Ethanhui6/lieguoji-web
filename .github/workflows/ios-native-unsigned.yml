@@ -46,6 +46,7 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check-quality-gates.mjs --strict-colors
+      - run: python3 scripts/ios_release_notes.py
       - run: node --test scripts/check-native-tour.test.mjs scripts/check-native-appearance.test.mjs
       - run: node --test asset-pipeline/*.test.mjs
       - run: node scripts/secret-scan.mjs
@@ -377,7 +378,8 @@ jobs:
           catalogs = [json.loads(Path(p).read_text(encoding='utf-8')) for p in
                       ['ios-native/Resources/Catalog/release_notes.json', 'server-deploy/platform/release_notes.json']]
           assert catalogs[0] == catalogs[1] and catalogs[0][0]['version'] == version
-          section = re.split(r'(?m)^(?=## )', Path('CHANGELOG.md').read_text(encoding='utf-8'))[1].strip()
+          from scripts.ios_release_notes import player_notes
+          section = player_notes(catalogs[0], Path('CHANGELOG.md').read_text(encoding='utf-8'), version, build)
           assert section.splitlines()[0] == f'## {version} / build {build}'
           with ipa.open('rb') as f:
               digest = hashlib.file_digest(f, 'sha256').hexdigest()

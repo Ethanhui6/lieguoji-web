@@ -737,24 +737,20 @@ private struct HubProfileTabView: View {
                     highlight: platform.updateInfo?.hasAppUpdate == true || hotPack.hasPendingUpdate,
                     disabled: checkBusy || platform.checkingUpdate || hotPack.checking
                 ) {
-                    if platform.updateInfo?.hasAppUpdate == true {
-                        onOpenAppUpdate()
-                        return
-                    }
-                    if hotPack.hasPendingUpdate {
-                        onOpenHotUpdate()
-                        return
-                    }
                     Task {
                         checkBusy = true
-                        let cfgApplied = await platform.bootstrap(manual: true, autoPrompt: false)
-                        if cfgApplied { await model.applyCloud() }
+                        let check = await platform.checkClientRelease()
+                        if check.applied { await model.applyCloud() }
                         let hasPack = await hotPack.checkManifest(autoPrompt: false)
                         checkBusy = false
                         if platform.updateInfo?.hasAppUpdate == true {
                             onOpenAppUpdate()
                         } else if hasPack {
                             onOpenHotUpdate()
+                        } else if !check.checked {
+                            onToast("未能核实客户端版本，请检查网络后重试")
+                        } else if hotPack.errorMessage != nil {
+                            onToast("客户端已是最新，资源版本暂时无法确认")
                         } else {
                             GameFeel.shared.notify(.success)
                             onToast("客户端 v\(OnlinePlatform.currentVersionString) 与热更资源均已是最新")
@@ -1431,14 +1427,18 @@ private struct HubUpdateTabView: View {
                     ) {
                         Task {
                             checkingAll = true
-                            let cfgApplied = await platform.bootstrap(manual: true, autoPrompt: false)
-                            if cfgApplied { await model.applyCloud() }
+                            let check = await platform.checkClientRelease()
+                            if check.applied { await model.applyCloud() }
                             let hasPack = await hotPack.checkManifest(autoPrompt: false)
                             checkingAll = false
                             if platform.updateInfo?.hasAppUpdate == true {
                                 onOpenAppUpdate()
                             } else if hasPack {
                                 onOpenHotUpdate()
+                            } else if !check.checked {
+                                onToast("未能核实客户端版本，请检查网络后重试")
+                            } else if hotPack.errorMessage != nil {
+                                onToast("客户端已是最新，资源版本暂时无法确认")
                             } else {
                                 GameFeel.shared.notify(.success)
                                 onToast("客户端 v\(OnlinePlatform.currentVersionString) 与热更资源均已是最新")

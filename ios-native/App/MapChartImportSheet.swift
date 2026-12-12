@@ -859,10 +859,12 @@ struct MapChartImportSheet: View {
                         InkIcon(glyph: .views, size: 16, weight: 1.75)
                         Text("开卷入画 · 启幕推演").font(Theme.serif(16)).tracking(1.2)
                     }
-                    .foregroundStyle(Theme.onAccent)
+                    .foregroundStyle(playable ? Theme.tealInk : Theme.ink2)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
-                    .background(playable ? Theme.seal : Theme.ink2.opacity(0.4), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .background(playable ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                        .strokeBorder(playable ? Theme.goldRim : Theme.hairline, lineWidth: 0.85))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(!playable)

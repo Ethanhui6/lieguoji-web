@@ -428,9 +428,11 @@ private struct NavalDoctrineCard: View {
 
     var body: some View {
         let grouped = Dictionary(grouping: activeFleets, by: \.nation)
-        let nations = grouped.keys
-            .filter { map.meta.nations.indices.contains($0) }
-            .sorted { shipTotal(grouped[$0]) > shipTotal(grouped[$1]) }
+        let totals = grouped.mapValues { fleets in fleets.reduce(0) { $0 + $1.ships } }
+        let nations = grouped.keys.filter { map.meta.nations.indices.contains($0) }.sorted { a, b in
+            let left = totals[a] ?? 0, right = totals[b] ?? 0
+            return left == right ? a < b : left > right
+        }
         if let first = nations.first {
             let chosen = nations.contains(selectedNation) ? selectedNation : first
             let fleets = grouped[chosen] ?? []
@@ -440,9 +442,9 @@ private struct NavalDoctrineCard: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if nations.count > 1 {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(nations.prefix(8)), id: \.self) { nid in
-                                        nationChip(nid: nid, chosen: chosen, ships: shipTotal(grouped[nid]))
+                                LazyHStack(spacing: 6) {
+                                    ForEach(nations, id: \.self) { nid in
+                                        nationChip(nid: nid, chosen: chosen, ships: totals[nid] ?? 0)
                                     }
                                 }
                             }
@@ -458,10 +460,6 @@ private struct NavalDoctrineCard: View {
                 .padding(.horizontal, 16)
             }
         }
-    }
-
-    private func shipTotal(_ list: [GameState.Fleet]?) -> Int {
-        (list ?? []).reduce(0) { $0 + $1.ships }
     }
 
     private func nationChip(nid: Int, chosen: Int, ships: Int) -> some View {
@@ -481,6 +479,7 @@ private struct NavalDoctrineCard: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(.giltRow)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func missionChip(_ m: MaritimeWarfare.FleetMission, chosen: Int, fleets: [GameState.Fleet]) -> some View {
@@ -502,10 +501,10 @@ private struct NavalDoctrineCard: View {
         } label: {
             Text(shortTitle)
                 .font(Theme.caption)
-                .foregroundStyle(allOn ? Theme.onAccent : Theme.ink)
-                .frame(maxWidth: .infinity).padding(.vertical, 7)
-                .background(allOn ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(allOn ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                .foregroundStyle(allOn ? Theme.tealInk : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(allOn ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(allOn ? Theme.goldRim : Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(PressStyle())
     }

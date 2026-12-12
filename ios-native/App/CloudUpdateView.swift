@@ -468,6 +468,13 @@ struct CloudUpdateSheet: View {
     @State private var copySerial = 0
     @State private var selectedMirrorURL: String? = nil
     @State private var expandedHistory = false
+    @State private var extraVersions = [CloudChangelogEntry]()
+    @Environment(\.accessibilityReduceMotion) private var reduceHistoryMotion
+
+    private struct HistorySource: Equatable, Sendable {
+        let cloud: [CloudChangelogEntry]
+        let version: String
+    }
 
     private let mirrorColumns = [
         GridItem(.flexible(), spacing: 8),
@@ -477,19 +484,7 @@ struct CloudUpdateSheet: View {
     var body: some View {
         ViewBoundary {
             if let info = platform.updateInfo {
-                let extraVersions: [CloudChangelogEntry] = {
-                    var byVer: [String: CloudChangelogEntry] = [:]
-                    for item in ReleaseNotesSheet.notes where !item.lines.isEmpty {
-                        byVer[item.version] = CloudChangelogEntry(version: item.version, build: nil, date: nil, lines: item.lines)
-                    }
-                    for entry in platform.cloudChangelog where !entry.lines.isEmpty {
-                        byVer[entry.version] = entry
-                    }
-                    byVer.removeValue(forKey: info.latestVersion)
-                    return byVer.values
-                        .filter { ReleaseNotesSheet.compareSemver($0.version, info.latestVersion) < 0 }
-                        .sorted { ReleaseNotesSheet.compareSemver($0.version, $1.version) > 0 }
-                }()
+                let source = HistorySource(cloud: platform.cloudChangelog, version: info.latestVersion)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         SheetHeader(
@@ -557,7 +552,7 @@ struct CloudUpdateSheet: View {
                                 }
 
                                 if !extraVersions.isEmpty {
-                                    let shownExtra = expandedHistory ? Array(extraVersions.prefix(4)) : Array(extraVersions.prefix(1))
+                                    let shownExtra = extraVersions.prefix(expandedHistory ? 9 : 1)
                                     ForEach(Array(shownExtra.enumerated()), id: \.element.id) { idx, entry in
                                         let entryTag: String? = (entry.version == info.currentVersion)
                                             ? "已装"
@@ -570,15 +565,16 @@ struct CloudUpdateSheet: View {
                                             accent: false
                                         )
                                     }
-                                    if extraVersions.count > 1 && !expandedHistory {
+                                    if extraVersions.count > 1 {
                                         Button {
                                             GameFeel.shared.tap()
-                                            withAnimation(Motion.panel) { expandedHistory = true }
+                                            withAnimation(reduceHistoryMotion ? nil : GiltMotion.segmentSlide) { expandedHistory.toggle() }
                                         } label: {
                                             HStack(spacing: 5) {
-                                                Text("展开更多版本更新志（+\(min(3, extraVersions.count - 1)) 版）")
+                                                Text(expandedHistory ? "收起往期记录" : "再看 \(min(8, extraVersions.count - 1)) 版更新")
                                                     .font(Theme.caption)
                                                 PhosphorIcon(glyph: .chevronDown, size: 11, weight: .light)
+                                                    .rotationEffect(.degrees(expandedHistory ? 180 : 0))
                                             }
                                             .foregroundStyle(Theme.ink2)
                                             .frame(maxWidth: .infinity)
@@ -636,6 +632,13 @@ struct CloudUpdateSheet: View {
                 .task {
                     syncDefaultSelectedMirror()
                 }
+                .task(id: source) {
+                    let next = await Task.detached(priority: .utility) {
+                        ReleaseLedger.merge(local: ReleaseLedger.notes, cloud: source.cloud)
+                            .filter { ReleaseLedger.compareSemver($0.version, source.version) < 0 }
+                    }.value
+                    if !Task.isCancelled { extraVersions = next }
+                }
                 .task(id: copySerial) {
                     guard copySerial > 0 else { return }
                     try? await Task.sleep(nanoseconds: 2_400_000_000)
@@ -661,7 +664,7 @@ struct CloudUpdateSheet: View {
                     if platform.ipaStatus.file != nil || platform.downloadingIPA {
                         IPATransferCard(platform: platform).padding(.horizontal, Theme.Layout.pageInset)
                     }
-                    Text(platform.checkingUpdate ? "正在连接云端行宫同步版本信息…" : "尚未获取到最新版本信息，点击下方按钮立即检测并测速。")
+                    Text(platform.checkingUpdate ? "正在核对版本…" : "暂未取得版本信息，可重试或打开正式发布页。")
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink2)
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -671,11 +674,15 @@ struct CloudUpdateSheet: View {
                         disabled: platform.checkingUpdate
                     ) {
                         Task {
-                            _ = await platform.bootstrap(manual: true, autoPrompt: false)
+                            _ = await platform.checkClientRelease()
                             await platform.probeDownloadMirrors()
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
+                    if let releases = URL(string: "https://github.com/Ethanhui6/lieguoji-web/releases/latest") {
+                        Link("打开正式发布页", destination: releases)
+                            .font(Theme.label).foregroundStyle(Theme.tealInk).frame(minHeight: 44)
+                    }
                     EditorialTactileButton(title: "关闭", compact: false, fullWidth: true) {
                         dismiss()
                     }

@@ -524,7 +524,7 @@ struct NationDecreesTab: View {
                                     .font(Theme.sans(13.5, weight: on ? .semibold : .regular))
                                     .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                 Rectangle()
-                                    .fill(on ? Theme.seal : Color.clear)
+                                    .fill(on ? Theme.tealInk : Color.clear)
                                     .frame(height: 1.5)
                             }
                         }

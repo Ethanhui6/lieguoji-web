@@ -638,10 +638,10 @@ struct FleetShipyardPanel: View {
         } label: {
             Text(shortTitle)
                 .font(Theme.caption)
-                .foregroundStyle(isAllOn ? Theme.onAccent : Theme.ink)
-                .frame(maxWidth: .infinity).padding(.vertical, 7)
-                .background(isAllOn ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(isAllOn ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                .foregroundStyle(isAllOn ? Theme.tealInk : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isAllOn ? Theme.mark : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(isAllOn ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
         }
         .buttonStyle(PressStyle()).disabled(busy)
     }

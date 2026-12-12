@@ -869,14 +869,12 @@ extension NativeEngine {
         let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA, space: space).supplyReport().encircledArmyIds : []
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
-            let travelObjId = ObjectIdentifier(v.travel)
-            let prevHit = armyViewCache[id]
-            let travelStatus: String
-            if let prev = prevHit, prev.key.travelId == travelObjId,
-               (prev.key.travelStatus == "arrived" || prev.key.travelStatus == "halted") {
-                travelStatus = prev.key.travelStatus
+            let travelStatus = v.travel.fieldString("status")
+            let prevHit: ArmyViewCacheEntry?
+            if let cached = armyViewCache[id], cached.travelRecord === v.travel, cached.key.travelStatus == travelStatus {
+                prevHit = cached
             } else {
-                travelStatus = v.travel.fieldString("status")
+                prevHit = nil
             }
             let moving = travelStatus == "moving"
             let statusStr = a.fieldString("status")
@@ -977,7 +975,7 @@ extension NativeEngine {
                 }
                 if var hit = prevHit {
                     let hk = hit.key
-                    let intsMatch = hk.travelId == travelObjId && hk.cell == v.cell && hk.packedStatic == packedStatic
+                    let intsMatch = hk.cell == v.cell && hk.packedStatic == packedStatic
                         && hk.nationViewSig == nViewSig && hk.nationIdx == nationIdxVal
                         && hk.landDays == landDaysVal && hk.cmdPersonId == cmdPid && hk.cmdMilitary == cmdMil && hk.grpBonus == gBonus
                     if intsMatch
@@ -1015,7 +1013,6 @@ extension NativeEngine {
                     }
                 }
                 cacheStaticKey = ArmyViewStaticKey(
-                    travelId: travelObjId,
                     cell: v.cell,
                     packedStatic: packedStatic,
                     nationViewSig: nViewSig,
@@ -1045,7 +1042,7 @@ extension NativeEngine {
             let travel: ArmyTravel?
             let rx: Double
             let ry: Double
-            if !moving, clashHit == nil, let prev = prevHit, prev.key.travelId == travelObjId, prev.key.cell == v.cell {
+            if !moving, clashHit == nil, let prev = prevHit, prev.key.cell == v.cell {
                 // v28.0.0：静止且 travel 记录未变但兵员/士气/补给更新时，直接复用缓存坐标（免 NSLock 查 bridge.travel 与 displayPoint！）
                 travel = nil
                 rx = prev.point.0
@@ -1314,6 +1311,7 @@ extension NativeEngine {
                 let nq = nationQuality[nid] ?? (3, 1.0)
                 let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
                 armyViewCache[id] = ArmyViewCacheEntry(
+                    travelRecord: v.travel,
                     key: k,
                     row: x,
                     point: (rx, ry),

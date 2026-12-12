@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// 全版本更新志面板与历代更新记录（v38.7.1 起数据外置至 `Catalog/release_notes.json` 按需懒加载）。
-/// 保留 `static let notes` 只读元组接口以兼容公告栏等现有调用方。
-struct ReleaseNotesSheet: View {
+/// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
+enum ReleaseLedger {
     private struct BundledEntry: Decodable {
         let version: String
         let lines: [String]
@@ -22,18 +21,6 @@ struct ReleaseNotesSheet: View {
         return decoded.map { ($0.version, $0.lines) }
     }
 
-    private struct DisplayNote: Identifiable {
-        let id: String
-        let version: String
-        let date: String?
-        let lines: [String]
-        let isCloudNew: Bool
-    }
-
-    @ObservedObject private var platform = OnlinePlatform.shared
-    @State private var showArchive = false
-    @State private var keyword = ""
-
     /// 语义版本号比较（a > b 返回正数，忽略前导 v）。
     static func compareSemver(_ a: String, _ b: String) -> Int {
         func parts(_ raw: String) -> [Int] {
@@ -46,50 +33,58 @@ struct ReleaseNotesSheet: View {
         for i in 0..<n {
             let va = i < pa.count ? pa[i] : 0
             let vb = i < pb.count ? pb[i] : 0
-            if va != vb { return va - vb }
+            if va != vb { return va > vb ? 1 : -1 }
         }
         return 0
     }
 
-    private var mergedNotes: [DisplayNote] {
-        let localVersions = Set(Self.notes.map(\.version))
-        let currentVer = OnlinePlatform.currentVersionString
-        var out: [DisplayNote] = []
-        for (idx, entry) in platform.cloudChangelog.enumerated() where !entry.lines.isEmpty && !localVersions.contains(entry.version) {
-            out.append(DisplayNote(
-                id: "cloud-\(idx)-\(entry.version)",
-                version: entry.version,
-                date: entry.date,
-                lines: entry.lines,
-                isCloudNew: Self.compareSemver(entry.version, currentVer) > 0
-            ))
+    static func merge(local: [(version: String, lines: [String])], cloud: [CloudChangelogEntry]) -> [CloudChangelogEntry] {
+        var byVersion = [String: CloudChangelogEntry]()
+        for item in cloud where !item.lines.isEmpty {
+            let v = item.version.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = v.first == "v" || v.first == "V" ? String(v.dropFirst()) : v
+            guard !key.isEmpty else { continue }
+            byVersion[key] = CloudChangelogEntry(version: key, build: item.build, date: item.date, lines: item.lines)
         }
-        for (idx, item) in Self.notes.enumerated() {
-            out.append(DisplayNote(
-                id: "local-\(idx)-\(item.version)",
-                version: item.version,
-                date: nil,
-                lines: item.lines,
-                isCloudNew: false
-            ))
+        for item in local where !item.lines.isEmpty {
+            let other = byVersion[item.version]
+            byVersion[item.version] = CloudChangelogEntry(version: item.version, build: other?.build, date: other?.date, lines: item.lines)
         }
-        return out.sorted { lhs, rhs in
-            let cmp = Self.compareSemver(lhs.version, rhs.version)
-            return cmp != 0 ? cmp > 0 : lhs.id < rhs.id
+        let ranked = byVersion.values.map { entry in
+            (entry, entry.version.split(separator: ".").map { Int($0) ?? 0 })
         }
+        return ranked.sorted { a, b in
+            a.1 == b.1 ? a.0.version > b.0.version : b.1.lexicographicallyPrecedes(a.1)
+        }.map { $0.0 }
     }
 
+    static func visibleCount(_ items: [CloudChangelogEntry], installed: String) -> Int {
+        let start = items.firstIndex(where: { $0.version == installed }) ?? 0
+        return min(items.count, start + 10)
+    }
+}
+
+struct ReleaseNotesSheet: View {
+    static var notes: [(version: String, lines: [String])] { ReleaseLedger.notes }
+    static func compareSemver(_ a: String, _ b: String) -> Int { ReleaseLedger.compareSemver(a, b) }
+
+    @State private var showArchive = false
+    @State private var keyword = ""
+    @State private var allNotes = [CloudChangelogEntry]()
+    @State private var remote = [CloudChangelogEntry]()
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
     var body: some View {
-        let allNotes = mergedNotes
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearching = !trimmed.isEmpty
-        let filtered: [DisplayNote] = isSearching
+        let filtered: [CloudChangelogEntry] = isSearching
             ? allNotes.filter { note in
                 note.version.localizedCaseInsensitiveContains(trimmed)
                     || note.lines.contains { $0.localizedCaseInsensitiveContains(trimmed) }
             }
             : allNotes
-        let visible = (isSearching || showArchive) ? filtered : Array(filtered.prefix(5))
+        let limit = ReleaseLedger.visibleCount(allNotes, installed: OnlinePlatform.currentVersionString)
+        let visible = (isSearching || showArchive) ? filtered : Array(filtered.prefix(limit))
         let hiddenCount = isSearching ? 0 : max(0, filtered.count - visible.count)
         let currentVer = OnlinePlatform.currentVersionString
         let hasExactCurrent = allNotes.contains { $0.version == currentVer }
@@ -98,39 +93,11 @@ struct ReleaseNotesSheet: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 SheetHeader(title: "本版新增与更新内容", subtitle: AppVersion.text, seal: "记")
 
-                // 关键词检索栏（复用古籍宣纸样式，触控热区 ≥ 44pt）
-                HStack(spacing: 8) {
-                    PhosphorIcon(glyph: .search, size: 14, weight: .light)
-                        .foregroundStyle(Theme.ink2)
-                    TextField(
-                        "",
-                        text: $keyword,
-                        prompt: Text("搜寻版本号或更新内容……").foregroundColor(Theme.ink2.opacity(0.6))
-                    )
-                    .font(Theme.body)
-                    .foregroundStyle(Theme.ink)
-                    .tint(Theme.seal)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    if isSearching {
-                        Button {
-                            GameFeel.shared.tap()
-                            keyword = ""
-                        } label: {
-                            PhosphorIcon(glyph: .close, size: 12, weight: .light)
-                                .foregroundStyle(Theme.ink2)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.giltRow)
-                        .padding(.trailing, -12)
-                    }
+                LedgerSearch(prompt: "搜版本号或更新内容", query: $keyword, count: filtered.count)
+                if !isSearching, !showArchive, let first = visible.first, let last = visible.last {
+                    Text("v\(last.version) 至 v\(first.version) · 共 \(visible.count) 版")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-                .padding(.horizontal, 16)
 
                 if isSearching {
                     Text(filtered.isEmpty ? "未找到包含「\(trimmed)」的版本记录" : "共检索到 \(filtered.count) 个相关版本")
@@ -142,11 +109,11 @@ struct ReleaseNotesSheet: View {
                 ForEach(visible) { note in
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
-                            Text("v" + note.version).font(Theme.kai(19)).foregroundStyle(Theme.seal)
-                            if note.isCloudNew {
-                                PaperTag(text: "云端新版", color: Theme.seal, size: 10)
+                            Text("v" + note.version).font(Theme.kai(19)).foregroundStyle(Theme.tealInk)
+                            if Self.compareSemver(note.version, currentVer) > 0 {
+                                PaperTag(text: "云端新版", color: Theme.tealInk, size: 10)
                             } else if note.version == currentVer || (!hasExactCurrent && note.version == Self.notes.first?.version) {
-                                PaperTag(text: "当前版本", color: Theme.seal, size: 10)
+                                PaperTag(text: "当前版本", color: Theme.tealInk, size: 10)
                             }
                             Spacer()
                             if let d = note.date, !d.isEmpty {
@@ -155,7 +122,7 @@ struct ReleaseNotesSheet: View {
                         }
                         ForEach(Array(note.lines.enumerated()), id: \.offset) { _, line in
                             HStack(alignment: .top, spacing: 7) {
-                                Text("·").font(Theme.body).foregroundStyle(Theme.seal.opacity(0.7))
+                                Text("·").font(Theme.body).foregroundStyle(Theme.tealInk.opacity(0.7))
                                 Text(line)
                                     .font(Theme.body)
                                     .foregroundStyle(Theme.ink)
@@ -171,10 +138,10 @@ struct ReleaseNotesSheet: View {
                     .padding(.horizontal, 16)
                 }
 
-                if !isSearching && filtered.count > 5 {
+                if !isSearching && filtered.count > limit {
                     Button {
                         GameFeel.shared.tap()
-                        withAnimation(Motion.panel) { showArchive.toggle() }
+                        withAnimation(reduced ? nil : Motion.panel) { showArchive.toggle() }
                     } label: {
                         HStack(spacing: 6) {
                             Text(showArchive ? "收起更早历史版本" : "展开更早历史版本（共 \(hiddenCount) 版）")
@@ -182,11 +149,11 @@ struct ReleaseNotesSheet: View {
                             InkIcon(glyph: .chevronDown, size: 13, weight: 1.7)
                                 .rotationEffect(.degrees(showArchive ? 180 : 0))
                         }
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.seal.opacity(0.28), lineWidth: 0.8))
+                        .background(Theme.tealInk.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.tealInk.opacity(0.28), lineWidth: 0.8))
                     }
                     .buttonStyle(PressStyle())
                     .padding(.horizontal, 16)
@@ -194,6 +161,17 @@ struct ReleaseNotesSheet: View {
             }
             .padding(.bottom, 32)
         }
+        .onReceive(OnlinePlatform.shared.$cloudChangelog) { snapshot in
+            if remote != snapshot { remote = snapshot }
+        }
+        .task(id: remote) {
+            let cloud = remote
+            let next = await Task.detached(priority: .userInitiated) {
+                ReleaseLedger.merge(local: ReleaseLedger.notes, cloud: cloud)
+            }.value
+            if !Task.isCancelled { allNotes = next }
+        }
+        .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
         .ignoresSafeArea(.container, edges: .bottom)
     }

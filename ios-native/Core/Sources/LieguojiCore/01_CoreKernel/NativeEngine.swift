@@ -53,7 +53,6 @@ public final class NativeEngine {
     var viewScProvCache: (count: Int, scProvIdx: ContiguousArray<Int32>)?
     /// v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0：驻防静止军团视图静态键（按国真实内容指纹 `nationViewSig` 取代 3/5 日周期键，命中率由 ~53% 跃升至 ~98%+！）+ 数值增量修补缓存项。
     struct ArmyViewStaticKey: Equatable {
-        let travelId: ObjectIdentifier
         let cell: Int
         let packedStatic: UInt64
         let nationViewSig: UInt64
@@ -79,6 +78,8 @@ public final class NativeEngine {
         let grpComp: String
     }
     struct ArmyViewCacheEntry {
+        // 旧行程释放后地址可以被新行程复用。弱引用不持有旧路线，同时能区分同一地址的两条记录。
+        weak var travelRecord: JS?
         let key: ArmyViewStaticKey
         var row: GameState.Army
         let point: (Double, Double)

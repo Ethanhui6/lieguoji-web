@@ -129,6 +129,66 @@ struct AppUpdateInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// 手动检查时同时核对项目的公开正式版。仅接受同仓库、同标签、同版本且有完整摘要的 IPA。
+struct PublishedClient: Decodable, Sendable {
+    struct Asset: Decodable, Sendable {
+        let name: String
+        let size: Int64
+        let digest: String?
+        let browser_download_url: String
+    }
+    let tag_name: String
+    let draft: Bool
+    let prerelease: Bool
+    let published_at: String?
+    let body: String?
+    let assets: [Asset]
+
+    func validated(current: String, build: Int) -> AppUpdateInfo? {
+        guard !draft, !prerelease, tag_name.first == "v" else { return nil }
+        let version = String(tag_name.dropFirst())
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.count <= 6 && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              assets.count == 1, let asset = assets.first, asset.size > 1_000_000 else { return nil }
+        let prefix = "lieguoji-\(version)-build", suffix = "-unsigned.ipa"
+        guard asset.name.hasPrefix(prefix), asset.name.hasSuffix(suffix),
+              let number = Int(asset.name.dropFirst(prefix.count).dropLast(suffix.count)),
+              number > 0, asset.name == prefix + String(number) + suffix,
+              let digest = asset.digest?.lowercased(), digest.hasPrefix("sha256:") else { return nil }
+        let sha = String(digest.dropFirst(7))
+        let base = "https://github.com/Ethanhui6/lieguoji-web/releases"
+        let link = "\(base)/download/\(tag_name)/\(asset.name)"
+        guard asset.browser_download_url == link, sha.utf8.count == 64,
+              sha.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        let notes = (body ?? "").split(separator: "\n").compactMap { line -> String? in
+            let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.hasPrefix("- ") ? String(value.dropFirst(2)) : nil
+        }
+        return AppUpdateInfo(hasAppUpdate: number > build, forceUpdate: false, currentVersion: current,
+            currentBuild: build, latestVersion: version, latestBuild: number, releaseDate: String((published_at ?? "").prefix(10)),
+            ipaSizeMB: Double(asset.size) / 1_048_576, ipaSizeBytes: asset.size, downloadUrl: "\(base)/tag/\(tag_name)",
+            directIpaUrl: link, webDownloadUrl: link, releaseNotes: Array(notes.prefix(20)), ipaMirrors: [link],
+            ipaSha256: sha, ipaChunkSha256: nil)
+    }
+
+    static func due(last: Date?, now: Date, interval: TimeInterval) -> Bool {
+        guard let last else { return true }
+        let elapsed = now.timeIntervalSince(last)
+        return elapsed < 0 || elapsed >= interval
+    }
+
+    static func latest(current: String, build: Int) async -> AppUpdateInfo? {
+        guard let url = URL(string: "https://api.github.com/repos/Ethanhui6/lieguoji-web/releases/latest") else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.setValue("Lieguoji-iOS", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let release = try? JSONDecoder().decode(PublishedClient.self, from: data) else { return nil }
+        return release.validated(current: current, build: build)
+    }
+}
+
 struct ServerSnapshot: Codable, Equatable {
     let name: String
     let region: String
@@ -491,6 +551,9 @@ private final class TokenBox: @unchecked Sendable {
     private var ipaID: UUID?
     private var ipaScanID: UUID?
     private var bootstrappedOnce = false
+    private var lastVersionAttempt: Date?
+    private var promptedBuild: Int?
+    private var releaseLookupActive = false
 
     private nonisolated let session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -577,6 +640,7 @@ private final class TokenBox: @unchecked Sendable {
         if !manual && bootstrappedOnce { return false }
         if checkingUpdate { return false }
         checkingUpdate = true
+        lastVersionAttempt = Date()
         defer { checkingUpdate = false }
 
         let ver = Self.currentVersionString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "11.0.0"
@@ -598,7 +662,6 @@ private final class TokenBox: @unchecked Sendable {
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
             let ms = max(1, Int(((Date().timeIntervalSinceReferenceDate - t0) * 1000).rounded()))
             apiRTTMs = ms
-            lastCheckedAt = Date()
 
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   (root["ok"] as? Bool) == true else { return false }
@@ -677,16 +740,8 @@ private final class TokenBox: @unchecked Sendable {
             if let updObj = root["update"],
                let updData = try? JSONSerialization.data(withJSONObject: updObj),
                let upd = try? dec.decode(AppUpdateInfo.self, from: updData) {
-                if self.updateInfo != upd {
-                    self.updateInfo = upd
-                    self.refreshIPAStorage()
-                }
-                let dismissedBuild = UserDefaults.standard.integer(forKey: "online.dismissedUpdateBuild")
-                if autoPrompt && upd.hasAppUpdate && (manual || upd.forceUpdate || dismissedBuild < upd.latestBuild) {
-                    if !ShotTour.on {
-                        self.showUpdateSheet = true
-                    }
-                }
+                acceptUpdate(upd)
+                if autoPrompt { presentAvailableUpdate(manual: manual) }
             }
 
             // v18.0.1：并行比对多路国内高速 CDN 的最新云端热更配置（只升不降），即便源站暂未重启也能立刻生效最新 v35+ 规则与城名修正！
@@ -702,6 +757,68 @@ private final class TokenBox: @unchecked Sendable {
         } catch {
             return false
         }
+    }
+
+    private func acceptUpdate(_ next: AppUpdateInfo) {
+        lastCheckedAt = Date()
+        // 正式包刚发布时，镜像的索引可能落后。保留本次会话已查到的较新版本。
+        if let known = updateInfo, known.latestBuild > next.latestBuild, !next.forceUpdate { return }
+        if updateInfo != next {
+            if updateInfo?.latestBuild != next.latestBuild && !downloadingIPA {
+                mirrorResults = []
+                preferredMirrorIndex = nil
+            }
+            updateInfo = next
+            refreshIPAStorage()
+        }
+    }
+
+    private func presentAvailableUpdate(manual: Bool) {
+        guard let upd = updateInfo, upd.hasAppUpdate, !ShotTour.on, !showUpdateSheet,
+              !downloadingIPA, downloadedIPAURL == nil, IPAStore.sharedURL == nil else { return }
+        let dismissed = UserDefaults.standard.integer(forKey: "online.dismissedUpdateBuild")
+        guard manual || upd.forceUpdate || (dismissed < upd.latestBuild && promptedBuild != upd.latestBuild) else { return }
+        promptedBuild = upd.latestBuild
+        showUpdateSheet = true
+    }
+
+    /// 返回标题或在标题停留时轻量复查。避免重新引导会话、热更和登录，也不在对局中弹窗。
+    func refreshTitleVersion(returned: Bool) async {
+        guard !ShotTour.on, !checkingUpdate, !releaseLookupActive, !downloadingIPA, downloadedIPAURL == nil,
+              !showUpdateSheet, IPAStore.sharedURL == nil, !Task.isCancelled else { return }
+        if PublishedClient.due(last: lastVersionAttempt, now: Date(), interval: returned ? 60 : 300) {
+            let ver = Self.currentVersionString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            guard let request = makeRequest("/api/v1/version?version=\(ver)&build=\(Self.currentBuildNumber)&patch=\(hotpatchVersion)", timeout: 6) else { return }
+            lastVersionAttempt = Date()
+            let previous = lastCheckedAt
+            struct Reply: Decodable { let ok: Bool; let update: AppUpdateInfo }
+            if let (data, response) = try? await session.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled, previous == lastCheckedAt, !checkingUpdate,
+               let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.ok {
+                acceptUpdate(reply.update)
+            }
+        }
+        guard !Task.isCancelled, !HotPackManager.shared.showHotUpdateSheet, !checkingUpdate, !releaseLookupActive else { return }
+        presentAvailableUpdate(manual: false)
+    }
+
+    /// 手动检查可跨过镜像同步窗口。公开源不携带会话信息，不覆盖强制更新或自定义平台。
+    func checkClientRelease() async -> (applied: Bool, checked: Bool) {
+        guard !checkingUpdate, !releaseLookupActive, !downloadingIPA else { return (false, false) }
+        releaseLookupActive = true
+        defer { releaseLookupActive = false }
+        let stamp = lastCheckedAt
+        let custom = UserDefaults.standard.string(forKey: "platform.baseURL")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let allowPublic = custom.isEmpty && !ShotTour.on
+        let version = Self.currentVersionString, build = Self.currentBuildNumber
+        async let official: AppUpdateInfo? = allowPublic ? PublishedClient.latest(current: version, build: build) : nil
+        let applied = await bootstrap(manual: true, autoPrompt: false)
+        if let release = await official, !Task.isCancelled, !downloadingIPA, updateInfo?.forceUpdate != true,
+           release.latestBuild >= Self.currentBuildNumber,
+           release.latestBuild > (updateInfo?.latestBuild ?? 0) || (stamp == lastCheckedAt && release.latestBuild == updateInfo?.latestBuild) {
+            acceptUpdate(release)
+        }
+        return (applied, stamp != lastCheckedAt)
     }
 
     func dismissCurrentUpdatePrompt() {

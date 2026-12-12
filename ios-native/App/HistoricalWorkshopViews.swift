@@ -1835,16 +1835,16 @@ struct PlayerWorkshopBrowserView: View {
                 } label: {
                     HStack(spacing: 4) {
                         InkIcon(glyph: .star, size: 13.5, weight: 1.8, filled: isLiked)
-                            .foregroundStyle(isLiked ? Theme.onAccent : Theme.seal)
+                            .foregroundStyle(isLiked ? Theme.tealInk : Theme.ink2)
                         Text("\(item.likes)")
                             .font(Theme.caption)
                             .monospacedDigit()
-                            .foregroundStyle(isLiked ? Theme.onAccent : Theme.ink)
+                            .foregroundStyle(isLiked ? Theme.tealInk : Theme.ink)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 38)
-                    .background(isLiked ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(isLiked ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                    .background(isLiked ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(isLiked ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(isLiked)

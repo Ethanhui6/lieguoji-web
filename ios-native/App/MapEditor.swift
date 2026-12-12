@@ -2219,10 +2219,10 @@ private struct EditorTerrainDeck: View {
             withAnimation(Motion.tap) { editor.radius = preset.radius }
         }
         .font(Theme.caption)
-        .foregroundStyle(near ? Theme.onAccent : Theme.ink)
+        .foregroundStyle(near ? Theme.tealInk : Theme.ink)
         .frame(width: 28, height: 28)
-        .background(near ? Theme.seal : Theme.paperLight, in: Circle())
-        .overlay(Circle().stroke(near ? Color.clear : Theme.line))
+        .background(near ? Theme.mark : Theme.paperLight, in: Circle())
+        .overlay(Circle().stroke(near ? Theme.goldRim : Theme.line))
         .buttonStyle(PressStyle())
     }
 
@@ -2262,11 +2262,11 @@ private struct EditorTerrainDeck: View {
         let solid = active || highlight
         return Button(action: action) {
             HStack(spacing: 4) {
-                InkIcon(glyph: glyph, size: 13).foregroundStyle(solid ? Theme.onAccent : Theme.seal)
-                Text(title).font(Theme.caption).foregroundStyle(solid ? Theme.onAccent : Theme.ink).lineLimit(1)
+                InkIcon(glyph: glyph, size: 13).foregroundStyle(solid ? Theme.tealInk : Theme.ink2)
+                Text(title).font(Theme.caption).foregroundStyle(solid ? Theme.tealInk : Theme.ink).lineLimit(1)
             }
             .padding(.horizontal, 10).frame(height: 30)
-            .background(solid ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .background(solid ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(solid ? Theme.gold.opacity(0.45) : Theme.hairline, lineWidth: solid ? 0.9 : 0.65))
         }
         .buttonStyle(PressStyle())
@@ -2468,12 +2468,12 @@ private struct EditorNationDeck: View {
                     withAnimation(Motion.tap) { editor.paintCluster.toggle() }
                 } label: {
                     HStack(spacing: 4) {
-                        InkIcon(glyph: .region, size: 14).foregroundStyle(editor.paintCluster ? Theme.onAccent : Theme.ink)
-                        Text(editor.paintCluster ? "连片涂抹" : "单州涂抹").font(Theme.caption).foregroundStyle(editor.paintCluster ? Theme.onAccent : Theme.ink)
+                        InkIcon(glyph: .region, size: 14).foregroundStyle(editor.paintCluster ? Theme.tealInk : Theme.ink)
+                        Text(editor.paintCluster ? "连片涂抹" : "单州涂抹").font(Theme.caption).foregroundStyle(editor.paintCluster ? Theme.tealInk : Theme.ink)
                     }
                     .frame(maxWidth: .infinity).frame(height: 32)
-                    .background(editor.paintCluster ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(editor.paintCluster ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                    .background(editor.paintCluster ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(editor.paintCluster ? Theme.goldRim : Theme.hairline, lineWidth: 0.65))
                 }
                 .buttonStyle(PressStyle())
 

@@ -41,6 +41,11 @@ def source(root):
         symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
         symbol(read("App/PaperUI.swift"), "enum PaperScale {"),
         symbol(read("App/PaperUI.swift"), "struct StatisticsRow:"),
+        "#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n",
+        symbol(read("App/OnlinePlatform.swift"), "struct CloudChangelogEntry:"),
+        symbol(read("App/OnlinePlatform.swift"), "struct AppUpdateInfo:"),
+        symbol(read("App/OnlinePlatform.swift"), "struct PublishedClient:"),
+        symbol(read("App/ReleaseNotesSheet.swift"), "enum ReleaseLedger {"),
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
@@ -316,6 +321,33 @@ func testRanks() {
     precondition(StatisticsRow.matches([], query: "长安") == [])
     print("PASS rank filter keeps full table positions, supports duplicate names and metrics")
 }
+func testUpdates() {
+    let file = "lieguoji-39.7.3-build372-unsigned.ipa"
+    let link = "https://github.com/Ethanhui6/lieguoji-web/releases/download/v39.7.3/" + file
+    let digest = "sha256:" + String(repeating: "a", count: 64)
+    func read(_ build: Int = 362, name: String = file, url: String = link, sha: String = digest,
+              draft: Bool = false, preview: Bool = false) -> AppUpdateInfo? {
+        let item = PublishedClient.Asset(name: name, size: 5_000_000, digest: sha, browser_download_url: url)
+        return PublishedClient(tag_name: "v39.7.3", draft: draft, prerelease: preview, published_at: "2026-04-01",
+                               body: "- 第一条\n\n- 第二条\n\n校验值", assets: [item]).validated(current: "39.6.3", build: build)
+    }
+    precondition(read()?.hasAppUpdate == true && read()?.releaseNotes == ["第一条", "第二条"])
+    precondition(read(372)?.hasAppUpdate == false && read(373)?.hasAppUpdate == false)
+    precondition(read(name: "other.ipa") == nil && read(url: link + "/other") == nil && read(sha: "bad") == nil)
+    precondition(read(draft: true) == nil && read(preview: true) == nil)
+    let now = Date()
+    precondition(!PublishedClient.due(last: now, now: now.addingTimeInterval(59), interval: 60))
+    precondition(PublishedClient.due(last: now, now: now.addingTimeInterval(60), interval: 60))
+    precondition(PublishedClient.due(last: now, now: now.addingTimeInterval(300), interval: 300))
+    let local = (63...73).map { (version: "39.\($0 / 10).\($0 % 10)", lines: ["本地"]) }
+    let remote = [CloudChangelogEntry(version: "v39.7.3", build: 372, date: nil, lines: ["云端"]),
+                  CloudChangelogEntry(version: "39.7.4", build: 373, date: nil, lines: ["新版本"])]
+    let all = ReleaseLedger.merge(local: local, cloud: remote)
+    precondition(all.count == 12 && all.first?.version == "39.7.4" && all[1].lines == ["本地"])
+    precondition(ReleaseLedger.visibleCount(all, installed: "39.7.3") == 11 && all[10].version == "39.6.4")
+    print("PASS published-only update, exact asset, digest, refresh windows, ten entries and cloud merge")
+}
+testUpdates()
 testRanks()
 testRoleBatches()
 testScale()

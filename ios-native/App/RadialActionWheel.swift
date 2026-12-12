@@ -168,7 +168,8 @@ struct RadialActionWheel: View {
     var onCenterAction: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let innerRadius: CGFloat = 46
+    @Environment(\.accessibilityReduceTransparency) private var highContrast
+    private let innerRadius: CGFloat = 51
     private let outerRadius: CGFloat = 111
 
     var body: some View {
@@ -181,14 +182,14 @@ struct RadialActionWheel: View {
                 let b = Angle.radians(angle + step * 0.5)
                 let lit = activeIndex == i
                 let wedge = RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
-                                             outerRadius: outerRadius, gapPoints: 5.2)
+                                             outerRadius: outerRadius, gapPoints: 7.2)
                 let dx = CGFloat(cos(angle)), dy = CGFloat(sin(angle))
-                let lift: CGFloat = reduceMotion ? 0 : (open ? (lit ? 6 : 0) : -7)
+                let lift: CGFloat = reduceMotion ? 0 : (open ? (lit ? 6 : 0) : -12)
                 Button {
                     onSelectAction?(i)
                 } label: {
                     ZStack {
-                        wedge.fill(GiltTokens.Palette.bar.opacity(0.94))
+                        wedge.fill(GiltTokens.Palette.bar.opacity(highContrast || lit ? 1 : 0.85))
                         wedge.fill(Theme.mark).opacity(lit ? 1 : 0)
                         wedge.stroke(lit ? Theme.goldRim : Theme.hairline.opacity(0.6), lineWidth: 0.65)
                         RadialRimArcShape(startAngle: .radians(a.radians + 0.16), endAngle: .radians(b.radians - 0.16), radius: outerRadius - 3)
@@ -200,7 +201,7 @@ struct RadialActionWheel: View {
                                 .lineLimit(1).minimumScaleFactor(0.84)
                         }
                         .frame(width: 56)
-                        .offset(x: dx * 79, y: dy * 79)
+                        .offset(x: dx * 81, y: dy * 81)
                     }
                     .frame(width: outerRadius * 2, height: outerRadius * 2)
                     .contentShape(RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
@@ -209,6 +210,7 @@ struct RadialActionWheel: View {
                 .buttonStyle(.giltSubtle)
                 .offset(x: dx * lift, y: dy * lift)
                 .opacity(open ? 1 : 0)
+                .scaleEffect(reduceMotion || open ? 1 : 0.93)
                 .animation(reduceMotion ? nil : .spring(response: 0.21, dampingFraction: 0.86), value: activeIndex)
                 .accessibilityLabel(item.title)
                 .accessibilityHint(item.detail)
@@ -352,10 +354,12 @@ struct MapRadialQuickOverlay: View {
                         Circle().fill(ownerColor).frame(width: 5, height: 5)
                         Text(caption).font(Theme.kai(13.5)).foregroundStyle(Theme.ink)
                             .lineLimit(1).minimumScaleFactor(0.85)
+                            .contentTransition(.opacity)
                     }
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .frame(maxWidth: captionWidth)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: caption)
                     .position(x: center.x, y: captionY)
                     .opacity(open ? 1 : 0)
                     .allowsHitTesting(false)

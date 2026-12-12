@@ -164,6 +164,16 @@ struct RootView: View {
             }
             _ = await hotPack.checkManifest(autoPrompt: !platform.showUpdateSheet)
         }
+        .task(id: scenePhase == .active && model.phase == .title) {
+            guard scenePhase == .active, model.phase == .title, !ShotTour.on else { return }
+            do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+            var returned = true
+            while !Task.isCancelled {
+                await platform.refreshTitleVersion(returned: returned)
+                returned = false
+                do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
+            }
+        }
         // 新世界由 Swift 在本机建成，网页引擎只在 Swift 建世界失败、读旧版存档时才按需启动（不再开机预热）。
         .task { await model.loadBackdrop() }
         .sheet(isPresented: $hotPack.showHotUpdateSheet) {

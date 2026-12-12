@@ -36,6 +36,7 @@ def source(root):
     motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
     camera = read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift")
     parts = [
+        symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
         symbol(renderer, "struct ArmyMapLOD {"),
@@ -218,6 +219,25 @@ func testPath() {
     print("PASS 4096-turn path, exact vertices, tangent, endpoint and lag guard", checks)
 }
 
+func testWheel() {
+    for center in [CGPoint(x: 6, y: 5), CGPoint(x: 200, y: 401), CGPoint(x: 420, y: 909)] {
+        func index(_ angle: Double, _ length: Double, _ last: Int? = nil) -> Int? {
+            let a = angle * .pi / 180
+            let p = CGPoint(x: center.x + sin(a) * length, y: center.y - cos(a) * length)
+            return WheelSelection.index(point: p, origin: center, count: 6, previous: last)
+        }
+        for i in 0..<6 {
+            let a = Double(i * 60)
+            precondition(index(a, 0) == nil && index(a, 29.9, i) == nil)
+            precondition(index(a, 80) == i && index(a + 34, 55, i) == i)
+            precondition(index(a + 35, 55, i) == (i + 1) % 6)
+            precondition(index(a - 35, 55, i) == (i + 5) % 6)
+        }
+    }
+    print("PASS six wheel directions, dead zone, hysteresis and both corners")
+}
+
+testWheel()
 testBlend()
 testCamera()
 testProfiler()

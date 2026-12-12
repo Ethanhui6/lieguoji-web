@@ -251,6 +251,21 @@ import LieguojiCore
     var onLongPress: ((Int, CGPoint, SIMD2<Double>) -> Void)?
     /// 长按不松手连续拖动轨迹回调。
     var onLongPressDrag: ((LongPressPhase, CGPoint) -> Void)?
+    // SwiftUI may mount the wheel a frame after UIKit recognizes the hold. Preserve
+    // the latest drag and the release so a quick swipe is never left hanging.
+    private var pendingDrag: CGPoint?
+    private var pendingRelease: (LongPressPhase, CGPoint)?
+    func wheelGesture(_ phase: LongPressPhase, _ point: CGPoint) {
+        if phase == .began { pendingDrag = nil; pendingRelease = nil }
+        if let onLongPressDrag { onLongPressDrag(phase, point); return }
+        if phase == .changed { pendingDrag = point }
+        if phase == .ended || phase == .cancelled { pendingRelease = (phase, point) }
+    }
+    func flushWheelGesture() {
+        if let point = pendingDrag { onLongPressDrag?(.changed, point) }
+        if let (phase, point) = pendingRelease { onLongPressDrag?(phase, point) }
+        pendingDrag = nil; pendingRelease = nil
+    }
     /// 地图点选: a page asked for a province (a new capital…): the prompt on the banner and what the tap does.
     @Published var pickPrompt: String?
     var onPick: ((Int) -> Void)?
@@ -1986,18 +2001,18 @@ struct MapView: UIViewRepresentable {
                 pressing = true
                 impact.impactOccurred(intensity: 0.85)
                 controller.onLongPress?(Int(map.province[cell]), p, SIMD2(w.x, w.y))
-                controller.onLongPressDrag?(.began, p)
+                controller.wheelGesture(.began, p)
             case .changed:
                 guard pressing, p.x.isFinite && p.y.isFinite else { return }
-                controller.onLongPressDrag?(.changed, p)
+                controller.wheelGesture(.changed, p)
             case .ended:
                 if pressing {
-                    controller.onLongPressDrag?(.ended, p)
+                    controller.wheelGesture(.ended, p)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
                 }
             case .cancelled, .failed:
                 if pressing {
-                    controller.onLongPressDrag?(.cancelled, p)
+                    controller.wheelGesture(.cancelled, p)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
                 }
             default:

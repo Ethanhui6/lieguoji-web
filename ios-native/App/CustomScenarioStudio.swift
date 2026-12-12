@@ -944,7 +944,7 @@ struct UnifiedSettingsSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionLabel("快捷操作与节律")
             Group2 {
-                PaperSwitch(title: "长按优先绽放八方位微操轮盘", on: $radialWheelFirst)
+                PaperSwitch(title: "长按地图显示六向指令", on: $radialWheelFirst)
                 Divider2()
                 PaperSwitch(title: "打开面板时自动暂停", on: $controller.play.pauseOnSheet)
                 Divider2()

@@ -191,9 +191,9 @@ struct NationSheet: View {
             .task(id: "\(nation)-\(state.day / 30)-\(refreshNonce)") {
                 let exactCachedInfo = (refreshNonce == 0) ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil
                 let exactCachedSpirits = (refreshNonce == 0) ? model.cachedNationalSpirits(nation, maxAgeDays: 0) : nil
-                if let exactCachedInfo, let exactCachedSpirits {
-                    if info == nil { info = exactCachedInfo }
-                    if spiritsSnapshot == nil { spiritsSnapshot = exactCachedSpirits }
+                if let exactCachedInfo, info == nil { info = exactCachedInfo }
+                if let exactCachedSpirits, spiritsSnapshot == nil { spiritsSnapshot = exactCachedSpirits }
+                if exactCachedInfo != nil && exactCachedSpirits != nil {
                     failed = false
                     if overviewSub == .profile || (tab == .govern && governSub == "history") {
                         await ensureHistoryAndRegimeLoaded(force: false)
@@ -202,6 +202,7 @@ struct NationSheet: View {
                 } else {
                     await reload()
                 }
+                guard !Task.isCancelled else { return }
                 if Self.tourFamily, tree == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { tree = TreePick(id: id, name: h.name) }
             }
             .task(id: tab) {
@@ -2716,11 +2717,16 @@ struct NationSheet: View {
 
     private func reload() async {
         // v16.1.0/v18.1.0：并发拉取核心 NationInfo 与十二维国家精神快照，零串行等待
+        let requestedWorld = model.worldID
+        let requestedNation = nation
         async let loadedInfoTask = model.nationInfo(nation)
         async let loadedSpiritsTask = model.nationalSpirits(nation)
         let loadedInfo = await loadedInfoTask
+        guard !Task.isCancelled, requestedWorld == model.worldID, requestedNation == nation else { return }
+        if let loadedInfo { info = loadedInfo }
+        failed = info == nil
         let loadedSpirits = await loadedSpiritsTask
-        info = loadedInfo; failed = loadedInfo == nil
+        guard !Task.isCancelled, requestedWorld == model.worldID, requestedNation == nation else { return }
         spiritsSnapshot = loadedSpirits
         let nextRel = relationColors()
         if model.controller.relationsNation == nation && model.controller.relations != nextRel {

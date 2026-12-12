@@ -185,8 +185,11 @@ extension GameModel {
     /// v18.1.0/v26.0.0 读取并缓存指定国家的活跃国家精神与十二维综合属性修正快照（首帧零二次高度跳变）。
     func nationalSpirits(_ nation: Int) async -> NationalSpirits.NationSpiritsSnapshot? {
         let rev = controller.worldRevision
+        let requestedDay = state?.day ?? 0
+        let requestedWorld = worldID
         let fetched = await query(NationalSpirits.NationSpiritsSnapshot.self) { await native.nationalSpirits(nation) }
-        if let fetched, controller.worldRevision == rev {
+        guard !Task.isCancelled, controller.worldRevision == rev, requestedWorld == worldID else { return nil }
+        if let fetched, state?.day == requestedDay {
             if nationalSpiritsCache.count > 24 { nationalSpiritsCache.removeAll(keepingCapacity: true) }
             nationalSpiritsCache["\(rev)-\(nation)"] = (day: state?.day ?? 0, snap: fetched)
         }

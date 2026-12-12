@@ -597,8 +597,11 @@ extension GameModel {
 
     func nationInfo(_ index: Int) async -> NationInfo? {
         let rev = controller.worldRevision
+        let requestedDay = state?.day ?? 0
+        let requestedWorld = worldID
         let fetched = await query(NationInfo.self) { await native.nationInfo(index) }
-        if let fetched, controller.worldRevision == rev {
+        guard !Task.isCancelled, controller.worldRevision == rev, requestedWorld == worldID else { return nil }
+        if let fetched, state?.day == requestedDay {
             if nationInfoCache.count > 24 { nationInfoCache.removeAll(keepingCapacity: true) }
             nationInfoCache["\(rev)-\(index)"] = (day: state?.day ?? 0, info: fetched)
         }

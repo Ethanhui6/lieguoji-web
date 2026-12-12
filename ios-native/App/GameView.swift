@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 import LieguojiCore
 
 enum Panel: Identifiable, Equatable {
+    /// These management pages share the same native bottom drawer in both orientations.
+    var usesDrawer: Bool {
+        switch self {
+        case .army, .fleet, .military, .nation, .people, .nationWars, .nationTalks, .nations, .diplomacy: return true
+        default: return false
+        }
+    }
     case editor, quick(Int), province(Int), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
     var id: String {
         switch self {
@@ -103,9 +110,10 @@ struct GameView: View {
     @State private var rtsDefend = false
     /// 统一竖屏底部抽屉三档高度（低档 38% 观图 / 半屏 50% / 展开 89% 留足顶栏与灵动岛安全区，绝不贴顶遮挡状态栏）。
     static let lowDetent = PresentationDetent.fraction(0.38)
-    static let midDetent = PresentationDetent.medium
+    static let midDetent = PresentationDetent.fraction(0.52)
     static let highDetent = PresentationDetent.fraction(0.89)
-    @State private var sheetDetent: PresentationDetent = .medium
+    @State private var sheetDetent: PresentationDetent = GameView.midDetent
+    @State private var trailHeights: [PresentationDetent] = []
     /// The world was paused by a big panel and resumes when it closes.
     @State private var pausedByPanel = false
     /// 等待竖屏原生 `.sheet` 完全收起后再进入山河回放，彻底消除 UIKit 转场竞态与残余遮罩。
@@ -139,9 +147,10 @@ struct GameView: View {
     private var chromeIn: Bool { controller.reveal >= 1 && entered }
     private var hudVisible: Bool { chromeIn && !cleanMap && !(hudAutoHide && idleHidden) }
     private var barHeight: CGFloat { landscape ? 38 : Theme.Control.topHeight }
-    private var sideKey: String? { landscape ? panel?.id : nil }
+    private var usesBottomSheet: Bool { !landscape || panel?.usesDrawer == true }
+    private var sideKey: String? { usesBottomSheet ? nil : panel?.id }
     private var pageShown: Binding<Bool> {
-        Binding(get: { panel != nil && !landscape }, set: { if !$0 && !landscape { panel = nil } })
+        Binding(get: { panel != nil && usesBottomSheet }, set: { if !$0 && usesBottomSheet { panel = nil } })
     }
 
     static func sidePanelWidth(for totalWidth: CGFloat, landscape: Bool, hasPanel: Bool) -> CGFloat {
@@ -311,6 +320,9 @@ struct GameView: View {
     }
 
     private func handlePortraitSheetDismiss() {
+        // A rotation or drill-down may already have opened the next page.
+        guard panel == nil else { return }
+        trailHeights = []
         trail = []
         sheetDetent = Self.midDetent
         if panel == nil {
@@ -339,7 +351,9 @@ struct GameView: View {
     /// 底部主标签模态页（打开时占满高抽屉并立即置 `sheetBottomFraction = 0.89`，触发 Metal 0fps 零发热冻结）。
     private static func isModalFullTab(_ p: Panel) -> Bool {
         switch p {
-        case .editor, .edicts, .statistics, .nations, .military, .diplomacy, .chronicle, .menu:
+        case .nations, .military, .diplomacy:
+            return false
+        case .editor, .edicts, .statistics, .chronicle, .menu:
             return true
         case .quick, .province, .nation, .army, .fleet, .people, .nationWars, .nationTalks:
             return false
@@ -351,18 +365,16 @@ struct GameView: View {
             controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
             return
         }
-        if landscape {
+        if landscape && !p.usesDrawer {
             controller.setSheetPresentation(open: true, bottomFraction: 0, trailingFraction: 0.44)
         } else {
             let bottom: Double
-            if Self.isModalFullTab(p) {
-                bottom = (sheetDetent == Self.lowDetent) ? 0.38 : 0.89
-            } else if sheetDetent == Self.highDetent {
+            if sheetDetent == Self.highDetent {
                 bottom = 0.89
             } else if sheetDetent == Self.lowDetent {
                 bottom = 0.38
             } else {
-                bottom = 0.48
+                bottom = 0.52
             }
             controller.setSheetPresentation(open: true, bottomFraction: bottom, trailingFraction: 0)
         }
@@ -374,7 +386,11 @@ struct GameView: View {
         GameFeel.shared.scrollOpen()
         backward = false
         withAnimation(Motion.sheetSwap) {
-            if let panel { trail.append(panel); if trail.count > 8 { trail.removeFirst() } }
+            if let panel {
+                trail.append(panel)
+                trailHeights.append(sheetDetent)
+                if trail.count > 8 { trail.removeFirst(); trailHeights.removeFirst() }
+            }
             if Self.isModalFullTab(next) { sheetDetent = Self.highDetent }
             panel = next
         }
@@ -405,6 +421,7 @@ struct GameView: View {
             if case .people = next, ShotTour.on { return true }
             return false
         }()
+        trailHeights = []
         if panel == nil {
             trail = []
             sheetDetent = wantHigh ? Self.highDetent : Self.midDetent
@@ -414,7 +431,7 @@ struct GameView: View {
         withAnimation(Motion.sheetSwap) {
             trail = []
             if wantHigh { sheetDetent = Self.highDetent }
-            else if sheetDetent == Self.lowDetent { sheetDetent = Self.midDetent }
+            else if next.usesDrawer || sheetDetent == Self.lowDetent { sheetDetent = Self.midDetent }
             panel = next
         }
     }
@@ -422,7 +439,11 @@ struct GameView: View {
     private func back() {
         guard let last = trail.last else { return }
         backward = true
-        withAnimation(Motion.sheetSwap) { trail.removeLast(); panel = last }
+        withAnimation(Motion.sheetSwap) {
+            trail.removeLast()
+            if let previous = trailHeights.popLast() { sheetDetent = previous }
+            panel = last
+        }
     }
 
     /// The camera to where the army is drawn now.
@@ -445,7 +466,7 @@ struct GameView: View {
     /// 统一进入山河回放：竖屏有原生 sheet 时挂起待 onDismiss 彻底完成后再开回放；横屏或无 sheet 时直接进入。
     private func requestReplay(atDay targetDay: Int?) {
         pausedByPanel = false
-        if !landscape && panel != nil {
+        if usesBottomSheet && panel != nil {
             pendingReplayDay = .some(targetDay)
             closePage()
         } else {
@@ -526,13 +547,13 @@ private struct GameRootStage: View {
     @State private var customSideWidth: CGFloat? = nil
 
     private var panelW: CGFloat {
-        guard landscape, panel != nil else { return 0 }
+        guard landscape, panel?.usesDrawer == false else { return 0 }
         let base = GameView.sidePanelWidth(for: size.width, landscape: true, hasPanel: true)
         guard let custom = customSideWidth else { return base }
         let maxW = max(320, min(460, size.width * 0.54))
         return min(maxW, max(308, custom))
     }
-    private var trailSafe: CGFloat { (landscape && panel != nil) ? (panelW + 20) : 12 }
+    private var trailSafe: CGFloat { panelW > 0 ? (panelW + 20) : 12 }
     private var leadSafe: CGFloat { landscape ? 62 : 12 }
     private var hiddenByMode: Bool { wallpaper || model.replayActive }
 
@@ -1001,7 +1022,7 @@ private struct GameSidePanelOverlay: View {
     }
 
     var body: some View {
-        if landscape, let panel {
+        if landscape, let panel, !panel.usesDrawer {
             let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -1114,6 +1135,7 @@ private struct GamePortraitSheetHost: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let active: Panel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let lastTrail: Panel?
     let backward: Bool
     @Binding var sheetDetent: PresentationDetent
@@ -1133,13 +1155,13 @@ private struct GamePortraitSheetHost: View {
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
                     .environment(\.panelSubPage, hasBack ? subPageStore : nil)
-                    .transition(GiltTransitions.pageSlide(backward: backward))
+                    .transition(GiltTransitions.pageSlide(backward: backward, reduceMotion: reduceMotion))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
         .onChange(of: active.id) { _, _ in subPageStore.clear() }
-        .animation(GiltMotion.pagePush, value: active.id)
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
         .simultaneousGesture(
             DragGesture(minimumDistance: 28)
                 .onEnded { v in
@@ -1151,6 +1173,8 @@ private struct GamePortraitSheetHost: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .presentationDetents([GameView.lowDetent, GameView.midDetent, GameView.highDetent], selection: $sheetDetent)
+        .presentationCompactAdaptation(.none)
+        .presentationContentInteraction(.resizes)
         .presentationBackgroundInteraction(.enabled(upThrough: GameView.midDetent))
         .presentationBackground { MemorialPaper() }
         .presentationDragIndicator(.hidden)

@@ -49,6 +49,7 @@ def source(root):
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
+        symbol(renderer, "struct ScrollMountLayout {"),
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
@@ -353,6 +354,19 @@ func testUpdates() {
     precondition(ReleaseLedger.visibleCount(all, installed: "39.7.3") == 11 && all[10].version == "39.6.4")
     print("PASS published-only update, exact asset, digest, refresh windows, ten entries and cloud merge")
 }
+func testRollers() {
+    for shape: (Float, Float) in [(1600,900),(2048,1024),(320,320),(650,1300)] {
+        for step in 1...1600 {
+            let s = Float(step)/100
+            let a = ScrollMountLayout.bands(width: shape.0, height: shape.1, scale: s)
+            precondition(a.x > a.y && a.w > a.y+a.z && a.x*s <= 23.001)
+            precondition(a.x <= shape.0*0.055 && a.y+a.z <= shape.1*0.055)
+        }
+    }
+    precondition(ScrollMountLayout.bands(width: .nan, height: 40, scale: 1) == .zero)
+    print("PASS 6400 scroll layouts at four aspect ratios")
+}
+testRollers()
 testUpdates()
 testRanks()
 testRoleBatches()

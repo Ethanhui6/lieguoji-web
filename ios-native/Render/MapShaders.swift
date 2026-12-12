@@ -425,89 +425,87 @@ extension MapRenderer {
         return float4(macro, 1.0);
     }
 
-    // 中空四边带卷轴内外投影着色器（极轻量：仅绘书案定向柔影 + 画心四边内阴影与细墨金口，本体交由真实生图贴图 `scrollArtFragment` 呈献）
-    static float sdBox2D(float2 p, float2 b) {
-        float2 q = abs(p) - b;
-        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
+    // 四条互不重叠的画外带。用世界位置采样，木轴、包边和角饰不会随镜头滑动。
+    vertex ScrollRingOut mountVertex(uint id [[vertex_id]], uint side [[instance_id]],
+                                     constant Uniforms& u [[buffer(2)]], constant float4& b [[buffer(3)]]) {
+        const float2 corners[6] = { float2(0,0), float2(1,0), float2(0,1),
+                                    float2(0,1), float2(1,0), float2(1,1) };
+        float w = u.mapWidth, h = u.mapHeight, e = b.w;
+        float2 origin = side == 0 ? float2(-e,-e) : (side == 1 ? float2(w,-e) :
+                        (side == 2 ? float2(0,-e) : float2(0,h)));
+        float2 extent = side < 2 ? float2(e,h+2*e) : float2(w,e);
+        ScrollRingOut out;
+        out.world = origin + corners[id] * extent;
+        out.position = clip(out.world, u, float2(0));
+        return out;
     }
-    vertex ScrollRingOut scrollRingVertex(uint id [[vertex_id]], const device float2* pos [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
-        ScrollRingOut o;
-        float2 w = pos[id];
-        o.world = w;
-        o.position = clip(w, u, float2(0.0));
-        return o;
+    static float mountDistance(float2 v, float2 size) {
+        float2 q = abs(v) - size;
+        return length(max(q, float2(0))) + min(max(q.x, q.y), 0.0);
     }
-    fragment float4 scrollShadowFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
-        float W = max(1.0, u.mapWidth);
-        float H = max(1.0, u.mapHeight);
-        float unit = min(W, H);
+    fragment float4 mountFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
+                                   constant float4& b [[buffer(3)]], texture2d<float> silk [[texture(0)]],
+                                   texture2d<float> roller [[texture(1)]], texture2d<float> corner [[texture(2)]],
+                                   sampler samp [[sampler(0)]]) {
+        float2 size = float2(u.mapWidth, u.mapHeight);
         float2 p = in.world;
-        float aa = max(length(float2(dfdx(p.x), dfdy(p.y))) * 0.72, 0.25);
-
-        float matH = unit * 0.056;
-        float sideTotal = unit * 0.082;
-        float innerW = unit * 0.024;
-
-        float dInL = p.x;
-        float dInR = W - p.x;
-        float dInT = p.y;
-        float dInB = H - p.y;
-        float dIn = min(min(dInL, dInR), min(dInT, dInB));
-
-        // 1. 画心四边柔和双阶内阴影 + 紧贴画心的极细墨金口线
-        if (dIn >= -aa && dIn < innerW) {
-            float dPos = max(0.0, dIn);
-            float wTL = max(exp(-max(0.0, dInT) / (unit * 0.015)), exp(-max(0.0, dInL) / (unit * 0.015)));
-            float dirWeight = mix(0.80, 1.18, clamp(wTL, 0.0, 1.0));
-            float tightShadow = exp(-dPos / (unit * 0.0038)) * 0.30 * dirWeight;
-            float softShadow  = exp(-dPos / (unit * 0.0135)) * 0.13 * dirWeight;
-            float insideMask = smoothstep(-aa, aa, dIn);
-            float innerAlpha = clamp(tightShadow + softShadow, 0.0, 0.44) * insideMask;
-            float3 innerRgb = mix(float3(0.16, 0.115, 0.075), float3(0.36, 0.27, 0.17), clamp(dPos / innerW, 0.0, 1.0));
-            float hairW = max(aa * 0.9, unit * 0.0009);
-            float hair = (1.0 - smoothstep(hairW * 0.4, hairW * 1.4, abs(dPos - hairW * 0.5))) * insideMask;
-            if (hair > 0.01) {
-                innerRgb = mix(innerRgb, float3(0.20, 0.15, 0.10), hair * 0.72);
-                innerAlpha = max(innerAlpha, hair * 0.65);
-            }
-            if (innerAlpha < 0.003) discard_fragment();
-            return float4(innerRgb, innerAlpha * u.alpha);
+        float2 q = min(p, size - p);
+        float r = max(b.x, 0.0001), t = b.y, cap = b.z;
+        float2 mid = size * 0.5;
+        float2 shadowAt = p - mid - r * float2(0.12, 0.19);
+        float sd = mountDistance(shadowAt, mid + float2(r, t));
+        float shade = 0.38 * (1.0 - smoothstep(0.0, 0.70*r, max(0.0, sd)));
+        shade += 0.21 * (1.0 - smoothstep(0.0, 0.19*r, max(0.0, sd)));
+        float3 color = float3(0.050,0.039,0.025);
+        float alpha = shade;
+        float strip = 1.0 + q.x/r;
+        float bar = 1.0 + q.y/t;
+        float edge = 1.0 / max(1.0, r*u.scale);
+        if (q.x < 0.0 && strip >= 0.0 && q.y >= -t-cap) {
+            float along = (p.y + t + cap) / (size.y + 2.0*(t+cap));
+            float pin = clamp(1.0 + (q.y+t)/cap, 0.0, 1.0);
+            float cylinder = clamp(strip/0.438, 0.0, 1.0);
+            // 轴头单独收圆，外侧木纹压暗，中间保留窄高光，右轴仍从西北受光。
+            float bevel = (1.0-pin)*(1.0-pin);
+            float rim = 0.22 + (strip-0.22) * (1.0 + bevel*0.25);
+            float wood = clamp(rim/0.438,0.0,1.0);
+            float uvx = rim < 0.438 ? 0.438*(wood+0.055*sin(wood*6.283185)) : rim;
+            color = roller.sample(samp,float2(uvx,along)).rgb;
+            float lit = p.x < 0.0 ? cylinder : (1.0-cylinder);
+            float spec = exp(-pow(abs(lit-0.32)*7.0,2.0));
+            float oak = 0.74 + 0.30*sin(cylinder*3.141593) + 0.20*spec;
+            float fold = 1.0 - 0.21*exp(-abs(strip-0.43)*21.0);
+            color *= mix(oak,fold,smoothstep(0.392,0.46,strip));
+            color *= 1.0-0.24*bevel;
+            float topRound = (q.y+t+cap)/r - 0.09*pow(abs(cylinder-0.5)*2.0,2.0);
+            float mask = smoothstep(-edge*0.4,edge*0.4,min(rim,topRound));
+            if (q.y < -t) mask *= 1.0-smoothstep(0.432-edge*0.35,0.44+edge*0.35,rim);
+            color = mix(float3(0.050,0.039,0.025),color,mask);
+            alpha = max(alpha,mask);
+        } else if (q.x >= 0.0 && bar >= 0.0) {
+            // 织锦按原比例镜像接续。上下压痕、翻边与纸张截面占有各自的厚度。
+            float repeatCount = max(1.0,round(size.x / (5.33333*t)));
+            float across = 1.0-abs(2.0*fract(p.x/size.x*repeatCount*0.5)-1.0);
+            float v = clamp(bar + 0.023*sin(bar*6.283185),0.0,1.0);
+            color = silk.sample(samp,float2(across,v)).rgb;
+            float curl = 0.83 + 0.18*sin(bar*3.141593);
+            curl += 0.14*exp(-pow(abs(bar-0.16)*13.0,2.0));
+            curl -= 0.21*exp(-pow(abs(bar-0.88)*12.0,2.0));
+            color *= curl * (p.y < 0.0 ? 1.03 : 0.91);
+            color = mix(color,float3(0.97,0.91,0.77),0.78*smoothstep(0.87,0.94,bar));
+            color *= 1.0-0.58*smoothstep(0.965,1.0,bar);
+            color *= 1.0-0.32*exp(-q.x/(r*0.31));
+            alpha = 1.0;
         }
-
-        // 2. 书案东南定向柔和投影（托起整个装裱卷轴，零过绘）
-        if (dIn < 0.0) {
-            float2 outerCenter = float2(W * 0.5, H * 0.5);
-            float2 outerHalf = float2(W * 0.5 + sideTotal, H * 0.5 + matH);
-            float2 sp = p - float2(unit * 0.008, unit * 0.012);
-            float dSh = sdBox2D(sp - outerCenter, outerHalf);
-            if (dSh > -aa && dSh < unit * 0.038) {
-                float a = exp(-max(0.0, dSh) / (unit * 0.011)) * 0.46;
-                if (a >= 0.003) { return float4(0.06, 0.04, 0.025, a * u.alpha); }
-            }
+        float2 cornerUV = (q+float2(0.56*r,t))/(1.24*r);
+        if (all(cornerUV >= 0.0) && all(cornerUV <= 1.0)) {
+            float4 ornament = corner.sample(samp,cornerUV);
+            float metalA = clamp(ornament.a,0.0,1.0);
+            color = mix(color,clamp(ornament.rgb/max(0.001,metalA),0.0,1.0),metalA);
+            alpha = max(alpha,metalA);
         }
-        discard_fragment();
-    }
-
-    // 真实手绘生图卷轴装裱贴图管线（scroll-border-h / scroll-roller-v / scroll-corner，1 次纹理采样 + 西北主光统一色温）
-    struct ScrollArtVertex { packed_float2 world; packed_float2 uv; };
-    struct ScrollArtOut { float4 position [[position]]; float2 world; float2 uv; };
-    vertex ScrollArtOut scrollArtVertex(uint id [[vertex_id]], const device ScrollArtVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
-        ScrollArtVertex sv = v[id];
-        ScrollArtOut o;
-        o.world = float2(sv.world);
-        o.position = clip(o.world, u, float2(0.0));
-        o.uv = float2(sv.uv);
-        return o;
-    }
-    fragment float4 scrollArtFragment(ScrollArtOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
-        float4 p = t.sample(s, in.uv);
-        if (p.a < 0.02) discard_fragment();
-        float3 rgb = clamp(p.rgb / max(p.a, 0.001), 0.0, 1.0);
-        if (u.lighting > 0.01) {
-            float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
-            rgb *= studioLight(mapUV, u.lighting * 0.48);
-        }
-        return float4(clamp(rgb, 0.0, 1.0), p.a * u.alpha);
+        if (alpha < 0.002) discard_fragment();
+        return float4(clamp(color,0.0,1.0),alpha*u.alpha);
     }
 
     // v20.0.0（M1-03）：纯 Metal GPU Instanced 军牌管线（64B 16 字节对齐 SpriteInstance，每军团单实例 6 顶点硬件展开，CPU→GPU 上传量直降 6×！）

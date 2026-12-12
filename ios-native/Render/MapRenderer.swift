@@ -112,7 +112,52 @@ struct ArmyMapLOD {
     }
 }
 
-/// Hardcore single-pass Metal map renderer (Claude lean architecture):
+/// 装裱位于画心外。短边决定远景的卷径，近景限制到 23 点，避免放大成一堵墙。
+struct ScrollMountLayout {
+    static func bands(width: Float, height: Float, scale: Float) -> SIMD4<Float> {
+        guard width.isFinite, height.isFinite, scale.isFinite, min(width, height, scale) > 0 else { return .zero }
+        let unit = min(width, height)
+        let roller = min(unit * 0.051, 23 / scale)
+        let silk = roller * 0.64
+        let cap = roller * 0.38
+        return SIMD4(roller, silk, cap, roller * 1.96)
+    }
+}
+
+private final class ScrollTextures: @unchecked Sendable {
+    struct Set {
+        let silk: MTLTexture
+        let roller: MTLTexture
+        let corner: MTLTexture
+        let readyAt: CFTimeInterval
+    }
+    private let lock = NSLock()
+    private var art: Set?
+    func current() -> Set? {
+        lock.lock()
+        defer { lock.unlock() }
+        return art
+    }
+    init(device: MTLDevice) {
+        // 随共享管线只准备一次，绝不在捏合或拖动手势里解码图片。
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let loader = MTKTextureLoader(device: device)
+            func load(_ name: String) -> MTLTexture? {
+                guard let path = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art")
+                        ?? Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
+                return try? loader.newTexture(URL: path, options: [.SRGB: false, .generateMipmaps: true])
+            }
+            guard let silk = load("scroll-border-h"), let roller = load("scroll-roller-v"),
+                  let corner = load("scroll-corner"), let self else { return }
+            let set = Set(silk: silk, roller: roller, corner: corner, readyAt: CACurrentMediaTime())
+            self.lock.lock()
+            self.art = set
+            self.lock.unlock()
+        }
+    }
+}
+
+/// Single-pass Metal map renderer:
 /// sea texture → land cells (1-multiply seasonal tint) → war ink wash & flip sweep →
 /// province lines → rivers → ornaments / relief → state borders → city/fort/port icons →
 /// carved-lacquer armies & fleets → parchment multiply → precomputed geometric antique scroll mount.
@@ -162,6 +207,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let borderSdfPipeline: MTLRenderPipelineState
     private let gpuLandmarkPipeline: MTLRenderPipelineState
     private let deskPipeline: MTLRenderPipelineState
+    private let mountPipeline: MTLRenderPipelineState
+    private let mountTextures: ScrollTextures
     private let seaPipeline: MTLRenderPipelineState
     private let reliefTilePipeline: MTLRenderPipelineState
     private let proceduralReliefPipeline: MTLRenderPipelineState
@@ -397,6 +444,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let borderSdfPipeline: MTLRenderPipelineState
         let gpuLandmarkPipeline: MTLRenderPipelineState
         let deskPipeline: MTLRenderPipelineState
+        let mountPipeline: MTLRenderPipelineState
+        let mountTextures: ScrollTextures
         let seaPipeline: MTLRenderPipelineState
         let reliefTilePipeline: MTLRenderPipelineState
         let proceduralReliefPipeline: MTLRenderPipelineState
@@ -643,6 +692,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
                     gpuLandmarkPipeline: try pipeline("gpuLandmarkVertex", "gpuLandmarkFragment", .alpha),
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
+                    mountPipeline: try pipeline("mountVertex", "mountFragment", .alpha),
+                    mountTextures: ScrollTextures(device: device),
                     seaPipeline: try pipeline("seaVertex", "seaFragment", .none),
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
                     proceduralReliefPipeline: try pipeline("seaVertex", "proceduralReliefFragment", .multiply),
@@ -706,6 +757,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         borderSdfPipeline = assets.borderSdfPipeline
         gpuLandmarkPipeline = assets.gpuLandmarkPipeline
         deskPipeline = assets.deskPipeline
+        mountPipeline = assets.mountPipeline
+        mountTextures = assets.mountTextures
         seaPipeline = assets.seaPipeline
         reliefTilePipeline = assets.reliefTilePipeline
         proceduralReliefPipeline = assets.proceduralReliefPipeline
@@ -3432,10 +3485,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         // 7. 边框全部位于画心之外，画心铺满时跳过。
         encoder.setScissorRect(fullScissor)
         if deskVisible && (display.scrollMount ?? display.darkEdges) {
-            // A fixed world-width trim becomes a heavy band at close zoom. Thin it optically
-            // without rebuilding geometry or ever covering the map itself.
-            let strength = min(1, max(0.42, 1.25 / max(0.1, Float(camera.scale))))
-            colored(scrollFrameMesh, alpha: strength)
+            if let art = mountTextures.current(), let sampler {
+                var bands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, scale: u.scale)
+                let fade = UIAccessibility.isReduceMotionEnabled ? Float(1) : min(1, max(0, Float((frameTime - art.readyAt) / 0.18)))
+                if fade < 1 { colored(scrollFrameMesh, alpha: 1 - fade) }
+                u.alpha = fade
+                encoder.setRenderPipelineState(mountPipeline)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+                encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+                encoder.setFragmentTexture(art.silk, index: 0)
+                encoder.setFragmentTexture(art.roller, index: 1)
+                encoder.setFragmentTexture(art.corner, index: 2)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
+                u.alpha = 1
+            } else {
+                colored(scrollFrameMesh)
+            }
         }
 
         encoder.endEncoding()

@@ -1075,7 +1075,6 @@ extension NativeEngine {
             var routeNote: String?
             var cachedUnitSp: Double?
             var cachedBaseSp: Double?
-            var cachedRouteSig: UInt64?
             if moving, let bridge, let tr = travel {
                 let g = bridge.graph
                 if let last = tr.nodes.last, g.provinces.indices.contains(last) {
@@ -1092,8 +1091,6 @@ extension NativeEngine {
                 cachedBaseSp = baseSp
                 if !slim {
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
-                    let rSig = Self.travelRouteSig(tr)
-                    cachedRouteSig = rSig
                     let isRet = (statusStr == "retreating")
                     let noteKey = RouteNoteKey(travel: tr, baseSpeed: baseSp, unitSpeed: unitSp,
                                                secondsPerTick: secPerTick, retreating: isRet)
@@ -1186,20 +1183,11 @@ extension NativeEngine {
                 let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
                 let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
                 if unitsPerDay.isFinite && unitsPerDay > 0.02 {
-                    let routeSig = cachedRouteSig ?? Self.travelRouteSig(tr)
-                    let spdBucket = Int((unitsPerDay * 20.0).rounded())
-                    if let hit = pathContractCache[id], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
-                        x.pathHash = hit.hash
-                        x.pathSpeed = hit.speed
-                        x.pathPoints = hit.points
-                    } else {
-                        let contract = Self.extractPathContract(travel: tr, graph: g, safeScale: safeScale, unitsPerDay: unitsPerDay)
-                        x.pathHash = contract.hash
-                        x.pathSpeed = contract.speed
-                        x.pathPoints = contract.points
-                        if pathContractCache.count > 2048 { pathContractCache.removeAll(keepingCapacity: true) }
-                        pathContractCache[id] = (routeSig, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
-                    }
+                    let contract = pathContractCache.contract(.army(id), travel: tr, centers: g.centers,
+                        safeScale: safeScale, unitsPerDay: unitsPerDay, smooth: UnitKinds.enabled)
+                    x.pathHash = contract.hash
+                    x.pathSpeed = contract.speed
+                    x.pathPoints = contract.points
                 }
             }
             if appTechActive {
@@ -1396,22 +1384,12 @@ extension NativeEngine {
                         let fleetTickSpd = Native.fr(2.2) * ForceMotion.mapUnitsPerNativeUnit * secPerTick
                         let fleetUnitsPerDay = Float((max(0.05, fleetTickSpd) * 120.0) / safeScale)
                         if fleetUnitsPerDay.isFinite && fleetUnitsPerDay > 0.02 {
-                            let fKey = "f|" + id
-                            let routeSig = Self.travelRouteSig(fTravelParsed)
-                            let curLeg = max(0, min(fTravelParsed.nodes.count - 1, fTravelParsed.leg))
-                            let spdBucket = Int((fleetUnitsPerDay * 20.0).rounded())
-                            if let hit = pathContractCache[fKey], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
-                                flRow.pathHash = hit.hash
-                                flRow.pathSpeed = hit.speed
-                                flRow.pathPoints = hit.points
-                            } else {
-                                let contract = Self.extractPathContract(travel: fTravelParsed, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
-                                flRow.pathHash = contract.hash
-                                flRow.pathSpeed = contract.speed
-                                flRow.pathPoints = contract.points
-                                if pathContractCache.count > 2048 { pathContractCache.removeAll(keepingCapacity: true) }
-                                pathContractCache[fKey] = (routeSig, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
-                            }
+                            let contract = pathContractCache.contract(.fleet(id), travel: fTravelParsed,
+                                centers: bridge.graph.centers, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay,
+                                smooth: UnitKinds.enabled)
+                            flRow.pathHash = contract.hash
+                            flRow.pathSpeed = contract.speed
+                            flRow.pathPoints = contract.points
                         }
                     }
                 }
@@ -1697,53 +1675,55 @@ extension NativeEngine {
         return out
     }
 
-    /// v38.3.7：航路骨架结构指纹（与 `shallowClone()` 分配的新 `JS` 对象地址解耦，同路径行军沿同 leg 100% 命中 `pathContractCache`！）。
-    @inline(__always)
-    private static func travelRouteSig(_ tr: ArmyTravel) -> UInt64 {
-        let n = tr.nodes.count
-        var h: UInt64 = 14695981039346656037
-        @inline(__always) func mix(_ v: UInt64) { h = (h ^ v) &* 1099511628211 }
-        mix(UInt64(n))
-        if n > 0 {
-            mix(UInt64(bitPattern: Int64(tr.nodes[0])))
-            mix(UInt64(bitPattern: Int64(tr.nodes[n >> 1])))
-            mix(UInt64(bitPattern: Int64(tr.nodes[n - 1])))
-        }
-        if let d = tr.destination {
-            mix(d.x.bitPattern)
-            mix(d.y.bitPattern)
-        }
-        return h == 0 ? 1 : h
-    }
+}
 
-    /// v16.4.0 航路参数化同步合同提取器：
-    /// 从当前 `leg` 沿固定折线 `travel.nodes` 抽取前方最多 10 个关键拐点（始终保留下一格与最终目的地），
-    /// 并基于路线终点与骨架节点生成稳定 32 位 `pathHash`（行军沿同路推进期间指纹永恒不变，供服务端实现同轨静音压缩！）。
-    private static func extractPathContract(
-        travel: ArmyTravel,
-        graph: TravelGraph,
-        safeScale: Double,
-        unitsPerDay: Float
-    ) -> (hash: UInt32, speed: Float, points: [Float]) {
+/// 一个世界内地图中心点不可变。用完整节点判定几何能否复用，进度与速度不改变路线身份。
+struct RouteGeometryCache {
+    enum Key: Hashable {
+        case army(String)
+        case fleet(String)
+    }
+    private struct Entry {
+        let nodes: [Int]
+        let destination: TravelPoint?
+        let scale: Double
+        let smooth: Bool
+        let leg: Int
+        let hash: UInt32
+        let points: [Float]
+    }
+    private var records = [Key: Entry]()
+    var count: Int { records.count }
+
+    mutating func contract(_ key: Key, travel: ArmyTravel, centers: [TravelPoint], safeScale: Double,
+                           unitsPerDay: Float, smooth: Bool) -> (hash: UInt32, speed: Float, points: [Float]) {
         let nodes = travel.nodes
         let count = nodes.count
-        let startIdx = max(0, min(count - 1, travel.leg + 1))
-        let lastNode = nodes[count - 1]
-        let midNode = nodes[count / 2]
-        // 稳定指纹：只锚定终点节点、中点骨架、总格数及最终目的地量化坐标，不随 leg 递增而变！
-        var h: UInt32 = 2166136261
-        @inline(__always) func mix(_ v: UInt32) { h = (h ^ v) &* 16777619 }
-        mix(UInt32(bitPattern: Int32(clamping: lastNode)))
-        mix(UInt32(bitPattern: Int32(clamping: midNode)))
-        mix(UInt32(clamping: count))
-        if let dst = travel.destination, dst.x.isFinite, dst.y.isFinite {
-            let qx = max(Double(Int32.min), min(Double(Int32.max), (dst.x / safeScale * 4.0).rounded()))
-            let qy = max(Double(Int32.min), min(Double(Int32.max), (dst.y / safeScale * 4.0).rounded()))
-            mix(UInt32(bitPattern: Int32(qx)))
-            mix(UInt32(bitPattern: Int32(qy)))
+        let speed = unitsPerDay.isFinite ? max(0.02, min(400.0, unitsPerDay)) : 1.0
+        guard let lastNode = nodes.last else { return (0, speed, []) }
+        let leg = min(count - 1, max(0, travel.leg))
+        let h: UInt32
+        if let hit = records[key], hit.scale == safeScale, hit.smooth == smooth,
+           hit.destination == travel.destination, hit.nodes == nodes {
+            if hit.leg == leg { return (hit.hash, speed, hit.points) }
+            h = hit.hash
+        } else {
+            // 同一条路跨段仍使用同一标识。任意中间节点变化都参与计算，使增量同步能下发改道折点。
+            var hash: UInt32 = 2166136261
+            @inline(__always) func mix(_ v: UInt32) { hash = (hash ^ v) &* 16777619 }
+            @inline(__always) func mixDouble(_ d: Double) {
+                let bits = d == 0 ? 0 : d.bitPattern
+                mix(UInt32(truncatingIfNeeded: bits))
+                mix(UInt32(truncatingIfNeeded: bits >> 32))
+            }
+            mix(UInt32(clamping: count))
+            for node in nodes { mix(UInt32(truncatingIfNeeded: node)) }
+            mixDouble(safeScale)
+            mix(smooth ? 1 : 0)
+            if let dst = travel.destination { mixDouble(dst.x); mixDouble(dst.y) }
+            h = hash == 0 ? 1 : hash
         }
-        if h == 0 { h = 1 }
-
+        let startIdx = min(count - 1, leg + 1)
         var pts = [Float]()
         let remain = count - startIdx
         let maxWaypoints = 10
@@ -1753,8 +1733,8 @@ extension NativeEngine {
             var idx = startIdx
             while idx < count - 1 && (pts.count / 2) < (maxWaypoints - 1) {
                 let c = nodes[idx]
-                if graph.centers.indices.contains(c) {
-                    let pt = graph.centers[c]
+                if centers.indices.contains(c) {
+                    let pt = centers[c]
                     let mx = Float(pt.x / safeScale), my = Float(pt.y / safeScale)
                     if mx.isFinite && my.isFinite {
                         pts.append(mx); pts.append(my)
@@ -1764,7 +1744,7 @@ extension NativeEngine {
             }
         }
         // 始终精确落位最终目的地坐标
-        let finalPt = travel.destination ?? (graph.centers.indices.contains(lastNode) ? graph.centers[lastNode] : nil)
+        let finalPt = travel.destination ?? (centers.indices.contains(lastNode) ? centers[lastNode] : nil)
         if let finalPt {
             let mx = Float(finalPt.x / safeScale), my = Float(finalPt.y / safeScale)
             if mx.isFinite && my.isFinite {
@@ -1774,10 +1754,17 @@ extension NativeEngine {
                 }
             }
         }
-        let finalPts = (UnitKinds.enabled && pts.count >= 6)
+        let finalPts = (smooth && pts.count >= 6)
             ? SplineMovementKernel.smoothPathPoints(pts, subdivisions: 2, maxOutputPoints: 20)
             : pts
-        let safeSpeed = unitsPerDay.isFinite ? max(0.02, min(400.0, unitsPerDay)) : 1.0
-        return (h, safeSpeed, finalPts)
+        // 按单条路线和总条数双重限制驻留。超长路线照常下发，但不让缓存持有整张路径。
+        if count <= 512 {
+            if records.count >= 2048 && records[key] == nil { records.removeAll(keepingCapacity: true) }
+            records[key] = Entry(nodes: nodes, destination: travel.destination, scale: safeScale,
+                                 smooth: smooth, leg: leg, hash: h, points: finalPts)
+        } else {
+            records[key] = nil
+        }
+        return (h, speed, finalPts)
     }
 }

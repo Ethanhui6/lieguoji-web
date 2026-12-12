@@ -5,6 +5,25 @@ import Foundation
 /// rests, attacks the best regular target, garrisons, or returns home, and every order goes through the
 /// same checks as a player command (army-commands47), with its event and position revision.
 public enum ArmyOrders {
+    /// 仅供最多试探四州的调用。前两种返程按州编号破同距，遣返沿用领地原顺序。
+    static func nearestHomes(_ owned: [Int], preserveOrder: Bool = false, distance: (Int) -> Double) -> [Int] {
+        var best = [(province: Int, distance: Double)]()
+        best.reserveCapacity(min(4, owned.count))
+        for p in owned {
+            let d = distance(p)
+            var position = best.count
+            while position > 0 {
+                let prev = best[position - 1]
+                guard d < prev.distance || (d == prev.distance && !preserveOrder && p < prev.province) else { break }
+                position -= 1
+            }
+            guard position < 4 else { continue }
+            if best.count == 4 { best.removeLast() }
+            best.insert((p, d), at: position)
+        }
+        return best.map(\.province)
+    }
+
     static let f = Native.fr
     static let retry = 20
     final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
@@ -1393,13 +1412,11 @@ public enum ArmyOrders {
             // v39.1.9：处于海面但已脱战且停航的陆军运输队，主动就近寻路登岸或回港，绝不永远滞留公海发呆
             if originalTargets, hereProvIdx < 0, !isHeld, aStatus != "fighting", here.travel.fieldString("status") != "moving" {
                 let atPt = g.location(bridge.travel(here.travel)).point
-                let homes = ownedOf(nation).sorted { x, y in
-                    let dx = jsHypot(soaCenterX[x] - atPt.x, soaCenterY[x] - atPt.y)
-                    let dy = jsHypot(soaCenterX[y] - atPt.x, soaCenterY[y] - atPt.y)
-                    return dx != dy ? dx < dy : x < y
+                let homes = nearestHomes(ownedOf(nation)) { q in
+                    jsHypot(soaCenterX[q] - atPt.x, soaCenterY[q] - atPt.y)
                 }
                 var recovered = false
-                for q in homes.prefix(4) {
+                for q in homes {
                     if issue(r, id, .move(province: q, retreat: aStatus == "retreating"), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
                         row.targetId = provinceList[q].id.clone(); row.issuedTick = JS(tick)
                         row.stateLockUntilTick = JS(tick + Int(aiCfg.antiJitter.armyMinStateDurationTicks))
@@ -1442,13 +1459,11 @@ public enum ArmyOrders {
                     let exhausted = a.fieldNumber("morale") < retreatMorale || a.fieldNumber("supplies") <= supplyFloor || troopRatio <= profRetreatFloor
                     if outmatched || exhausted {
                         let at = g.location(bridge.travel(here.travel)).point
-                        func far(_ q: Int) -> Double { jsHypot(soaCenterX[q] - at.x, soaCenterY[q] - at.y) }
-                        let homes = ownedOf(nation).sorted { x, y in
-                            let dx: Double = far(x), dy: Double = far(y)
-                            return dx != dy ? dx < dy : x < y
+                        let homes = nearestHomes(ownedOf(nation)) { q in
+                            jsHypot(soaCenterX[q] - at.x, soaCenterY[q] - at.y)
                         }
                         var fled = false
-                        for q in homes.prefix(4) {
+                        for q in homes {
                             if reason(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) != nil { continue }
                             issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
                             row.targetId = provinceList[q].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
@@ -1980,15 +1995,15 @@ public enum ArmyOrders {
                 continue
             }
             let point = location.point
-            let homes = owned.enumerated().sorted { x, y in
-                let dx = jsHypot(soaCenterX[x.element] - point.x, soaCenterY[x.element] - point.y)
-                let dy = jsHypot(soaCenterX[y.element] - point.x, soaCenterY[y.element] - point.y)
-                return dx != dy ? dx < dy : x.offset < y.offset
-            }.map(\.element)
+            func homeDistance(_ p: Int) -> Double {
+                jsHypot(soaCenterX[p] - point.x, soaCenterY[p] - point.y)
+            }
+            // 原版规则没有试探上限，仍然检查全部领地。App 只检查最近四州。
+            let homes = originalTargets
+                ? nearestHomes(owned, preserveOrder: true, distance: homeDistance)
+                : owned.sorted { homeDistance($0) < homeDistance($1) }
             var returning = false
-            // v15.0.0：滞留海外返乡试探上限（App 模式最多试探最近 4 座本国州，杜绝 80+ 州逐一全图 A* 风暴！）
-            let homePool = originalTargets ? Array(homes.prefix(4)) : homes
-            for p in homePool {
+            for p in homes {
                 if let refused = reason(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) { why = refused; continue }
                 issue(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
                 row.targetId = provinces[p].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick); row.strandedTick = .null

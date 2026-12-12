@@ -40,8 +40,8 @@ public final class NativeEngine {
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)])?
     /// 统帅、政体按日取值，静止军团仍按实际展示内容复用。
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?, dispSig: UInt64)], branchLabels: [String: String])?
-    /// v24.0.0 / v38.3.7 / v39.0.8：行军航路契约、行军文案与静态州城索引 O(1) 缓存。
-    var pathContractCache: [String: (routeSig: UInt64, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
+    /// 路线几何与速度分开，载入新世界时连同地图一起失效。
+    var pathContractCache = RouteGeometryCache()
     // 同一路段内也会推进。完整行程含 offset、起止点及路径，nodes 在 Swift 中按写时复制共享。
     struct RouteNoteKey: Equatable {
         let travel: ArmyTravel
@@ -824,7 +824,7 @@ public final class NativeEngine {
         }
         self.nationTechCache = nil
         self.nationDisplayCache = nil
-        self.pathContractCache.removeAll(keepingCapacity: true)
+        self.pathContractCache = RouteGeometryCache()
         self.routeNoteCache.removeAll(keepingCapacity: true)
         self.armyViewCache.removeAll(keepingCapacity: true)
         self.nationLabelCache = nil

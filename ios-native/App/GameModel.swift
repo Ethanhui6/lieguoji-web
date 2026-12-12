@@ -1286,6 +1286,7 @@ import LieguojiCore
         controller.prepareForWorldSwitch(to: nextID)
         armyRoutes = VisibleRouteCache()
         fleetRoutes = VisibleRouteCache()
+        clearLanes()
         map = nextMap
         worldID = nextID
         return nextID
@@ -3446,7 +3447,7 @@ import LieguojiCore
                 controller.airRevision &+= 1
             }
         }
-        // seaPorts 统一由 refreshArmies() 计算沿海城徽避让坐标后同步，避免同帧往返重建航线
+        // 海港、航线与地图命中统一使用当前海格锚点，避免同帧重复重建。
         let changedForts = next.forts != previous?.forts ? next.forts : nil
         let changedHoly = next.holy != previous?.holy ? next.holy : nil
         let changedWonders = next.wonders != previous?.wonders ? next.wonders : nil
@@ -3500,7 +3501,6 @@ import LieguojiCore
                 controller.weatherRevision &+= 1
             }
         }
-        refreshLanes()
         refreshWashes(previous: previous, next: next)
         refreshArmies()
         // v10.0.0：高速推演（≥8×）时将战争特效图层重建限频至 6Hz（0.16s），避免每帧重建几十个 CoreAnimation 箭头引发闪动与主线程尖峰！
@@ -4244,23 +4244,52 @@ import LieguojiCore
     /// The sea lanes between harbours (built off the main thread when the harbours change), with the
     /// running length along each, for the merchant ships.
     private var lanes: [(from: Int, to: Int, points: [SIMD2<Float>], cumulative: [Float])] = []
-    private var laneKey = ""
-    private func refreshLanes() {
-        guard let map, let ports = state?.ports, ports.count >= 2 else { return }
-        let key = "\(worldID)-\(ports.count)"
+    private var laneKey: HarbourLaneKey?
+    private var laneGeneration: UInt64 = 0
+
+    private func clearLanes() {
+        laneGeneration &+= 1
+        laneKey = nil
+        lanes.removeAll()
+        if !controller.seaPorts.isEmpty { controller.seaPorts = [] }
+        if !controller.seaLaneVertices.isEmpty { controller.seaLaneVertices = [] }
+    }
+
+    private func refreshLanes(_ anchors: [HarbourAnchor]) {
+        guard let map else { clearLanes(); return }
+        let key = HarbourLaneKey(world: worldID, anchors: anchors, sourceCount: state?.ports?.count ?? 0, elevation: map.elevation)
         guard key != laneKey else { return }
+        laneGeneration &+= 1
+        let generation = laneGeneration
         laneKey = key
-        let points = ports.map { (x: $0.x, y: $0.y) }
+        lanes.removeAll()
+        if controller.seaPorts != anchors { controller.seaPorts = anchors }
+        if !controller.seaLaneVertices.isEmpty { controller.seaLaneVertices = [] }
+        // Never pass filtered endpoints as indices into the original fleet/port frame.
+        guard anchors.count >= 2, anchors.count == key.sourceCount else { return }
+        let world = worldID
         Task { [weak self] in
-            let built = await Task.detached(priority: .utility) { () -> [(from: Int, to: Int, points: [SIMD2<Float>], cumulative: [Float])] in
-                MapLayers.seaLanePaths(map, ports: points).map { lane in
+            let result = await Task.detached(priority: .utility) {
+                let points = anchors.map { (x: $0.point.x, y: $0.point.y) }
+                let routes = MapLayers.seaLanePaths(map, ports: points)
+                var mesh = ColoredMesh()
+                var built: [(from: Int, to: Int, points: [SIMD2<Float>], cumulative: [Float])] = []
+                for lane in routes {
                     var run: Float = 0, cumulative = [Float]()
-                    for (j, p) in lane.points.enumerated() { if j > 0 { let v = p - lane.points[j - 1]; run += (v.x * v.x + v.y * v.y).squareRoot() }; cumulative.append(run) }
-                    return (lane.from, lane.to, lane.points, cumulative)
+                    for (j, p) in lane.points.enumerated() {
+                        if j > 0 { let v = p - lane.points[j - 1]; run += (v.x * v.x + v.y * v.y).squareRoot() }
+                        cumulative.append(run)
+                    }
+                    built.append((lane.from, lane.to, lane.points, cumulative))
+                    mesh.polyline(lane.points.flatMap { [$0.x, $0.y] }, width: MapLayers.seaLaneWidth,
+                                  MapPalette.seaLane, alpha: 0.95)
                 }
+                return (built, mesh.vertices)
             }.value
-            guard let self, self.laneKey == key else { return }
-            self.lanes = built
+            guard let self, self.worldID == world, self.laneGeneration == generation, self.state != nil else { return }
+            self.lanes = result.0
+            self.controller.seaLaneVertices = result.1
+            self.refreshArmies()
         }
     }
 
@@ -4287,6 +4316,7 @@ import LieguojiCore
     func refreshArmies() {
         guard let state else {
             controller.armies = []
+            if laneKey != nil || !controller.seaPorts.isEmpty { clearLanes() }
             armyRoutes = VisibleRouteCache()
             fleetRoutes = VisibleRouteCache()
             return
@@ -4331,32 +4361,18 @@ import LieguojiCore
                                           pathSpeed: a.pathSpeed ?? 0,
                                           pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual)
         }
-        // Harbour anchors in the occupier's colour (not tappable; the province panel lists them), then fleets.
-        // v39.1.0：若海港锚点距本州城池圆点过近（< 10 图格），柔和向港湾外侧错开，彻底避免港口图标与沿海城徽重叠！
+        // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
         let choosing = controller.marchingFleet ?? controller.selectedFleet
-        var adjustedPorts = [SIMD2<Float>]()
-        adjustedPorts.reserveCapacity(state.ports?.count ?? 0)
-        for (i, p) in (state.ports ?? []).enumerated() {
-            var px = p.x, py = p.y
-            if let city = cityByProvCache[p.province] {
-                let dx = px - city.x, dy = py - city.y
-                let dist = hypot(dx, dy)
-                if dist < 10.0 {
-                    if dist > 0.5 {
-                        px = city.x + (dx / dist) * 10.5
-                        py = city.y + (dy / dist) * 10.5
-                    } else {
-                        px = city.x + 7.5
-                        py = city.y + 6.5
-                    }
-                }
-            }
-            adjustedPorts.append(SIMD2<Float>(px, py))
-            sprites.append(MapRenderer.ArmySprite(army: -100_000 - i, x: px, y: py, unit: "Port", nation: p.occupier, selected: false, key: "port-\(p.province)"))
+        var anchors = [HarbourAnchor]()
+        anchors.reserveCapacity(state.ports?.count ?? 0)
+        for p in state.ports ?? [] {
+            guard let anchor = HarbourAnchor(id: p.id, province: p.province, x: p.x, y: p.y),
+                  map?.meta.provinces.indices.contains(p.province) == true else { continue }
+            anchors.append(anchor)
+            sprites.append(MapRenderer.ArmySprite(army: -100_000 - p.province, x: p.x, y: p.y, unit: "Port",
+                                                   nation: p.occupier, selected: false, key: anchor.key))
         }
-        if adjustedPorts != controller.seaPorts {
-            controller.seaPorts = adjustedPorts
-        }
+        refreshLanes(anchors)
         for (i, f) in (state.fleets ?? []).enumerated() {
             // One to three ships on the map for one, two to three, and four or more hulls.
             let cult = state.nations.indices.contains(f.nation) ? (state.nations[f.nation].culture ?? "") : ""
@@ -4399,8 +4415,7 @@ import LieguojiCore
                 sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: a, selected: false, key: stableKey))
             }
         }
-        // Land stacks are spread once by MapRenderer in screen space. Keep their world positions exact.
-        Self.offsetFleets(&sprites)
+        // Fleet and land stacks already spread in screen space. Never translate their routes or berth positions.
         // 兵力条与兵力字（预建国色查表，避免每步重复解析 200+ 次 CSS 十六进制字符串）。
         let badgeCount = state.armies.count + (state.fleets?.count ?? 0)
         var counts = [String: String](minimumCapacity: badgeCount)
@@ -4524,22 +4539,6 @@ import LieguojiCore
         default: return a.travel == "moving" ? "行" : nil
         }
     }
-    static func offsetFleets(_ sprites: inout [MapRenderer.ArmySprite]) {
-        for i in sprites.indices where sprites[i].army < 0 && sprites[i].army > -100_000 {
-            var h: UInt32 = 2166136261
-            for u in sprites[i].key.utf8 { h = (h ^ UInt32(u)) &* 16777619 }
-            let angle = Float(h % 360) * .pi / 180, r = Float(1.6 + Double(h >> 9 % 100) / 100 * 1.6)
-            let ox = cos(angle) * r, oy = sin(angle) * r
-            sprites[i].x += ox; sprites[i].y += oy
-            if !sprites[i].pathPoints.isEmpty {
-                let shift = SIMD2<Float>(ox, oy)
-                for j in sprites[i].pathPoints.indices {
-                    sprites[i].pathPoints[j] += shift
-                }
-            }
-        }
-    }
-
 
     func fleet(_ index: Int?) -> GameState.Fleet? {
         guard let i = index, let fleets = state?.fleets, fleets.indices.contains(i) else { return nil }

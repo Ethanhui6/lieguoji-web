@@ -106,6 +106,22 @@ public enum OperationalAI {
             && pc.occupierId.optionalString == nation && (pc.value.optionalNumber ?? 0) >= 15
     }
 
+    /// Validate the same water component at both ends. The land may be friendly
+    /// by treaty. A port occupied by an enemy cannot remain an embarkation point.
+    static func canEmbark(_ r: JS, from pid: String, by nation: String, component: Int,
+                          soa: WorldSoA, sea: Naval.Sea, bridge: ForceBridge) -> Bool {
+        guard component >= 0, let pi = soa.provIndex[pid], let ni = soa.nationIndex[nation],
+              sea.ports.contains(where: { $0.provinceId == pid && sea.component($0.node) == component }),
+              PortSlotSystem.isProvinceCoastal(provinceIndex: pi, seaComponent: component, bridge: bridge, sea: sea)
+        else { return false }
+        let ci = Int(soa.provController[pi])
+        guard soa.hasAccess(ni, ci), soa.nationIds.indices.contains(ci) else { return false }
+        let owner = soa.nationIds[ci]
+        let pc = r.portControl.ports[pid]
+        guard !pc.isNull, soa.hasAccess(nation, pc.occupierId.optionalString ?? owner) else { return false }
+        return !MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: owner)
+    }
+
     /// 只撤销自己创建的后续任务，绝不删除随后由玩家、事件或另一任务接管的指令。
     static func releaseInvalidPortOrders(_ r: JS, soa: WorldSoA, space: [Armies.Located]) {
         let orders = r.regimes.campaignOrders
@@ -425,15 +441,17 @@ public enum OperationalAI {
                 var matchedComp: Int = -1
                 var bestEmbark: Naval.Port? = nil
                 let tx = soa.provCenterX[tIdx], ty = soa.provCenterY[tIdx]
+                let noExit = heldComp.map {
+                    !PortSlotSystem.isProvinceCoastal(provinceIndex: tIdx, seaComponent: $0, bridge: bridge, sea: sea)
+                } ?? false
                 for comp in embarkByComp.keys.sorted() {
-                    if let heldComp {
-                        guard comp == heldComp else { continue }
-                    } else if !PortSlotSystem.isProvinceCoastal(provinceIndex: tIdx, seaComponent: comp, bridge: bridge, sea: sea) {
-                        continue
-                    }
+                    if let heldComp, comp != heldComp { continue }
+                    guard PortSlotSystem.isProvinceCoastal(provinceIndex: tIdx, seaComponent: comp, bridge: bridge, sea: sea) else { continue }
                     guard let choices = embarkByComp[comp] else { continue }
                     let ports = heldComp == nil ? choices : choices.filter { p in
-                        guard let origin = geo?.provinceFeature[p.provinceId], origin >= 0 else { return false }
+                        guard let origin = geo?.provinceFeature[p.provinceId], origin >= 0,
+                              canEmbark(r, from: p.provinceId, by: nationId, component: comp,
+                                        soa: soa, sea: sea, bridge: bridge) else { return false }
                         return origin != targetFeat && (myFeatures.isEmpty || myFeatures.contains(origin) || pending[targetPid] != nil)
                     }
                     guard !ports.isEmpty else { continue }
@@ -455,33 +473,11 @@ public enum OperationalAI {
                         tf.phase = JS(AmphibiousPhase.staging.rawValue)
                         tf.createdDay = JS(prevCreatedByTarget[targetPid] ?? day)
                         tf.expiresDay = JS(day + 24)
-                        tf.waiting = JS("暂无可用出发港")
+                        tf.waiting = JS(noExit ? "港区与陆地没有相连的出口" : "暂无可用出发港")
                         tf.capturedHarbour = JS(true)
                         tfArray.push(tf)
                     }
                     continue
-                }
-
-                // 向海军队列写入高优先护航/清剿请求（不论目标岛是否有港！）
-                Naval.enqueueEscortRequest(
-                    r,
-                    nation: nationId,
-                    embarkProvId: embarkPort.provinceId,
-                    targetProvId: targetPid,
-                    seaComp: matchedComp,
-                    priority: idx == 0 ? 5 : 4,
-                    capturedHarbour: heldComp != nil
-                )
-
-                // 近现代航空时代：呼叫空军争夺登陆点制空权并执行对海/对地支援
-                let wantsAir = airEnabled && (prof.traits.airSuperiority >= 0.12 || prof.coordinationLevel >= 0.55)
-                if wantsAir {
-                    let req = JS.object()
-                    req.targetProvId = JS(targetPid)
-                    req.seaComp = JS(matchedComp)
-                    req.kind = JS("amphibious_cover")
-                    req.day = JS(day)
-                    airReqArr.push(req)
                 }
 
                 // 依据国家三军协同等级（coordinationLevel）决定是否等待护航与制海权到位
@@ -513,6 +509,32 @@ public enum OperationalAI {
                     let aid = v.army.fieldString("id")
                     return !assignedArmyIds.contains(aid) && v.army.fieldNumber("troops") >= minExpTroops
                 }
+                // A captured harbour is an opportunity, not a convoy. Request escort
+                // only for a live crossing or a deployable, transportable column.
+                let needsCover = heldComp == nil || underway != nil ||
+                    (strongArmy != nil && inUseSea < seaCap && Regimes.rule(r, "seaTransport") > 0)
+                if needsCover {
+                    Naval.enqueueEscortRequest(
+                        r, nation: nationId, embarkProvId: embarkPort.provinceId, targetProvId: targetPid,
+                        seaComp: matchedComp, priority: idx == 0 ? 5 : 4, capturedHarbour: heldComp != nil
+                    )
+                } else if !r.regimes.navalEscortRequests[nationId].isNull {
+                    let old = Naval.activeEscortRequests(r, nation: nationId)
+                    r.regimes.navalEscortRequests[nationId] = .array(old.filter {
+                        !$0.capturedHarbour.isTruthy || $0.targetProvId.optionalString != targetPid
+                    })
+                }
+                // 近现代航空时代：呼叫空军争夺登陆点制空权并执行对海/对地支援
+                let wantsAir = needsCover && airEnabled && (prof.traits.airSuperiority >= 0.12 || prof.coordinationLevel >= 0.55)
+                if wantsAir {
+                    let req = JS.object()
+                    req.targetProvId = JS(targetPid)
+                    req.seaComp = JS(matchedComp)
+                    req.kind = JS("amphibious_cover")
+                    req.day = JS(day)
+                    airReqArr.push(req)
+                }
+
                 var assignedID: String?
                 var waiting: String?
                 if let underway {

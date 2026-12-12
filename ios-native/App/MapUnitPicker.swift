@@ -12,7 +12,10 @@ struct NearbyUnits: Identifiable {
     let world: UUID
     let members: [Member]
 
-    init(world: UUID, sprites: [MapRenderer.ArmySprite]) {
+    let harbour: HarbourAnchor?
+
+    init(world: UUID, sprites: [MapRenderer.ArmySprite], harbour: HarbourAnchor? = nil) {
+        self.harbour = harbour
         self.world = world
         members = sprites.map { Member(key: $0.key, fleet: $0.army < 0) }
     }
@@ -22,13 +25,14 @@ struct MapUnitPicker: View {
     @ObservedObject var model: GameModel
     let controller: MapController
     let group: NearbyUnits
+    let chooseHarbour: (HarbourAnchor) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var unavailable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("此处军旅").font(Theme.serif(22)).foregroundStyle(Theme.ink)
+                Text(group.harbour == nil ? "此处军旅" : "港口与军旅").font(Theme.serif(22)).foregroundStyle(Theme.ink)
                 Text("\(group.members.count) 支").font(Theme.body).foregroundStyle(Theme.ink2)
                 Spacer()
                 Button("收起") { dismiss() }.font(Theme.body).foregroundStyle(Theme.tealInk)
@@ -42,6 +46,25 @@ struct MapUnitPicker: View {
             Divider2()
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let harbour = group.harbour, group.world == model.worldID, let map = model.map,
+                       map.meta.provinces.indices.contains(harbour.province) {
+                        Button {
+                            chooseHarbour(harbour)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                InkIcon(glyph: .anchor, size: 20, weight: 1.8)
+                                    .foregroundStyle(Theme.tealInk).frame(width: 38)
+                                Text(map.meta.provinces[harbour.province].name + "港")
+                                    .font(Theme.section).foregroundStyle(Theme.ink)
+                                Spacer(minLength: 0)
+                                Text("查看港务").font(Theme.body).foregroundStyle(Theme.tealInk)
+                            }
+                            .frame(minHeight: 52).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                        Divider2()
+                    }
                     ForEach(group.members) { member in
                         row(member)
                         Divider2()

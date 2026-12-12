@@ -1618,6 +1618,19 @@ public enum ArmyOrders {
             let garrisonIsTarget = !row.garrisonId.isNull && row.garrisonId.asString == target?.fieldString("id")
             // A new defensive post or a cancelled relief can replace a marching order. Normal
             // attacks retain their route; held, manual and withdrawing armies remain protected.
+            // Finish a valid friendly landing before accepting a routine offensive.
+            // Encounters, relief, withdrawals and a change in access take priority.
+            if originalTargets, ongoing, case .attack = duty, targetOwned,
+               row.fieldString("decision") == "guarding", aStatus == "idle",
+               let dest = targetIdx, let post = g.targetCell(province: dest),
+               hereProvIdx >= 0, hereProvIdx < pCount, Int(soaProvCtrl[hereProvIdx]) == nationIdx,
+               enemyAtIdx(hereProvIdx) == nil, enemyAtIdx(dest) == nil,
+               nationCapProvIdx[nation].map({ enemyAtIdx($0) == nil }) ?? true,
+               MarchProgress.finishingLanding(bridge.travel(here.travel), at: here.cell, post: post, isSea: g.isSea) {
+                row.reason = JS("已上岸，先走完到守地的最后一段，再复核进军令。")
+                row.nextTick = JS(tick + nationRetry)
+                continue
+            }
             let recalled = duty.map { $0.replaces(target: targetIdx, decision: row.fieldString("decision")) } ?? false
             // App worlds: 行军途中若前方目标突然集结重兵（>1.85× 我方合围兵力），及时中止孤军送死，改交军机重算路线或集结
             var trapAbort = false

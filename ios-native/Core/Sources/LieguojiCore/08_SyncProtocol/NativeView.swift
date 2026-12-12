@@ -446,7 +446,7 @@ extension NativeEngine {
     }
 
     /// 界面状态，直接构造结构体（本机推演不经 JSON；字段与 JSON 版一致）。
-    public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false) -> GameState {
+    public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false, refreshPorts: Bool = false) -> GameState {
         let tSoa = Profile.mark()
         let r = run, w = r.world, sc = r.scale.asNumber
         let nations = w.nations.asArray, provinces = w.provinces.asArray
@@ -1518,8 +1518,17 @@ extension NativeEngine {
             wList.sort(); rList.sort()
             wonderProvs = wList.isEmpty ? nil : wList
             ruinProvs = rList.isEmpty ? nil : rList
+        }
+        // Fleets and the harbour ledger must come from the same tick on local steps.
+        // Network delta frames still omit the whole group when requested.
+        if !omitStatic || refreshPorts {
             let portCtrlPorts = r.portControl.isNull ? JS.null : r.portControl.ports
             let blockadedObj = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts : JS.null
+            let trafficIndex: Naval.BerthIndex? = {
+                guard UnitKinds.enabled, r.regimes.enabled.isTruthy, let bridge = Armies.bridge,
+                      let sea = Naval.sea, !sea.ports.isEmpty else { return nil }
+                return Naval.BerthIndex(r, bridge: bridge, sea: sea)
+            }()
             ports = (Naval.sea?.ports ?? []).compactMap { port -> GameState.Port? in
                 guard let q = pi[port.provinceId] else { return nil }
                 let c = portCtrlPorts.isNull ? JS.null : portCtrlPorts[port.provinceId]
@@ -1547,6 +1556,10 @@ extension NativeEngine {
                 var item = GameState.Port(province: q, x: px, y: py, owner: c.isNull ? -1 : ni[c.landOwnerId.asString] ?? -1,
                                       occupier: c.isNull ? -1 : ni[c.occupierId.asString] ?? -1, value: c.isNull ? 100 : c.value.asNumber.rounded(),
                                       blockaded: blk ? true : nil, shipyardLevel: dLvl)
+                if let trafficIndex, let bridge = Armies.bridge, let sea = Naval.sea {
+                    item.id = port.id
+                    item.traffic = Naval.traffic(r, for: port, bridge: bridge, sea: sea, index: trafficIndex)
+                }
                 if item.occupier >= 0, item.occupier != item.owner, let nation = c.occupierId.optionalString {
                     if item.value < 15 {
                         item.landingStatus = "港口控制尚未稳定"

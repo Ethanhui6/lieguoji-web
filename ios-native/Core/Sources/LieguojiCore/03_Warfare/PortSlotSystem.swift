@@ -220,7 +220,7 @@ public enum PortSlotSystem {
 
     /// 为一支舰队确定性地分配一个未冲突的港口停泊/警戒水域槽位：
     /// - `preferOuter == true`（守卫舰/巡逻/封锁警戒）优先落位外环槽位，彻底避免与靠港补给/装船编队抢夺港心；
-    /// - 若所有槽位均被占用，则按舰队 ID 确定性散列落到外圈，绝不退回单点死锁。
+    /// - 空表或满泊返回无效格，调用方按真实需求候泊。不可把同一格再次分配。
     public static func allocateSlot(
         forFleet fleetId: String,
         port: Naval.Port,
@@ -230,33 +230,15 @@ public enum PortSlotSystem {
         sea: Naval.Sea
     ) -> WaterSlot {
         let all = slots(for: port.id, bridge: bridge, sea: sea)
-        guard !all.isEmpty else {
-            let comp = sea.component(port.node)
-            if let direct = bridge.graph.cell(id: port.node * 2 + 1), bridge.graph.isSea(direct) {
-                occupiedCells.insert(direct)
-                return WaterSlot(cell: direct, point: bridge.graph.centers[direct], ring: 0, index: 0)
-            }
-            if comp >= 0, let proj = projectToNearestSeaCell(point: port.center, seaComponent: comp, bridge: bridge, sea: sea) {
-                occupiedCells.insert(proj.cell)
-                return WaterSlot(cell: proj.cell, point: proj.point, ring: 0, index: 0)
-            }
-            return WaterSlot(cell: -1, point: port.center, ring: 0, index: 0)
-        }
-        let primary = preferOuter ? all.filter { $0.ring == 1 } : all.filter { $0.ring == 0 }
-        let secondary = preferOuter ? all.filter { $0.ring == 0 } : all.filter { $0.ring == 1 }
-        let ordered = primary + secondary
-
-        let hash = stableIndex(fleetId, mod: max(1, ordered.count))
-        for offset in 0..<ordered.count {
-            let slot = ordered[(hash + offset) % ordered.count]
-            if !occupiedCells.contains(slot.cell) {
-                occupiedCells.insert(slot.cell)
-                return slot
+        for ring in (preferOuter ? [1, 0] : [0, 1]) {
+            let group = all.filter { $0.ring == ring }
+            let hash = stableIndex(fleetId, mod: group.count)
+            for offset in 0..<group.count {
+                let slot = group[(hash + offset) % group.count]
+                if occupiedCells.insert(slot.cell).inserted { return slot }
             }
         }
-        let fallback = ordered[hash % ordered.count]
-        occupiedCells.insert(fallback.cell)
-        return fallback
+        return WaterSlot(cell: -1, point: port.center, ring: 0, index: -1)
     }
 
     /// 判定舰队当前坐标是否位于目标港口的合法停泊/补给容差范围内（取代 `1e-8` 零容差，彻底修复靠港抽动与无法补粮）。
@@ -271,6 +253,8 @@ public enum PortSlotSystem {
     ) -> Bool {
         let g = bridge.graph
         let face = g.faces.indices.contains(cell) ? Int(g.faces[cell]) : -1
+        guard face >= 0, g.isSea(cell), sea.component(face) >= 0,
+              sea.component(face) == sea.component(port.node) else { return false }
         if face == port.node { return true }
         if let hc = harborCells, face >= 0, hc.contains(face) { return true }
         let ringSlots = slots(for: port.id, bridge: bridge, sea: sea)

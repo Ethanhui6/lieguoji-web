@@ -486,6 +486,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return self.buffer(m.vertices, stride: 6)
     }()
     private var seaLaneKey: [SIMD2<Float>] = []
+    private var harbourAnchors: [HarbourAnchor] = []
+    private var seaLaneRevision: UInt64?
     private var fortKey: [SIMD2<Float>] = []
     private var holyKey: [SIMD2<Float>] = []
     private var cellsByProvince: [[Int]] = []
@@ -1121,6 +1123,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         infraLandmarks = nil
         metalLabels?.landmarkInstances = []
         infraLandmarkPool.reset()
+        harbourAnchors.removeAll(keepingCapacity: false)
         seaLaneKey.removeAll(keepingCapacity: false)
         fortKey.removeAll(keepingCapacity: false)
         holyKey.removeAll(keepingCapacity: false)
@@ -1483,7 +1486,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         incrementalFrontierCache = nil
         if refreshSea {
             coastRefined = !next.coast.isEmpty
-            seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next); uploadSea(); seaLaneKey = []; seaLanes = nil
+            seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next); uploadSea(); seaLaneKey = []; seaLanes = nil; seaLaneRevision = nil
             rebuildInfraLandmarks()
             ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6); fineDetail = buffer(MapLayers.fineDetail(next).vertices, stride: 6)
         }
@@ -1528,12 +1531,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    @discardableResult func setSeaPorts(_ ports: [SIMD2<Float>]) -> Bool {
-        guard ports != seaLaneKey else { return false }
+    @discardableResult func setSeaPorts(_ anchors: [HarbourAnchor], laneVertices: [Float], revision: UInt64) -> Bool {
+        let changed = seaLaneRevision != revision
+        if changed {
+            seaLaneRevision = revision
+            seaLanes = buffer(laneVertices, stride: 6)
+        }
+        guard anchors != harbourAnchors || (seaLaneKey.isEmpty && !anchors.isEmpty) else { return changed }
+        harbourAnchors = anchors
+        let ports = anchors.map(\.point)
+        guard ports != seaLaneKey else { return changed }
         seaLaneKey = ports
-        seaLanes = buffer(MapLayers.seaLanes(map, ports: ports.map { (x: $0.x, y: $0.y) }).vertices, stride: 6)
         rebuildInfraLandmarks()
         return true
+    }
+    func renderedHarbour(at point: CGPoint, overLand: Bool) -> HarbourAnchor? {
+        guard reveal >= 1, !harbourAnchors.isEmpty, lastViewportSize.width > 1, lastViewportSize.height > 1 else { return nil }
+        let detail = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
+        let badge = showArmies && unitTextures["Port"] != nil && detail < 0.98
+        guard badge || detail > 0.02 else { return nil }
+        let vp = SIMD2(Double(lastViewportSize.width), Double(lastViewportSize.height))
+        // 扩大水面点选范围，但不吞掉近岸的小州郡。
+        let symbol = max(Self.iconPoints(camera.scale, iconScale: Double(iconScale)) * 0.35,
+                         Double(HarbourDetail.landmarkScale(Float(camera.scale)) * 2.15 * MapLayers.cityUnit))
+        let radius = overLand ? min(22, max(7, symbol)) : 22
+        return HarbourAnchor.nearest(in: harbourAnchors, tap: SIMD2(Double(point.x), Double(point.y)),
+                                     viewport: vp, radius: radius) { anchor in
+            let p = camera.toScreen(x: Double(anchor.x), y: Double(anchor.y), viewport: (vp.x, vp.y))
+            return SIMD2(p.x, p.y)
+        }
     }
 
     @discardableResult func setExtraRivers(_ paths: [[Float]]) -> Bool {
@@ -2741,6 +2767,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             for s in sprites where !s.key.isEmpty {
                 let target = SIMD2(s.x, s.y)
+                // 岸线重绘后下一帧直接采用新海格，港标不参与军队轨迹插值。
+                if s.unit == "Port" {
+                    nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
+                    from[s.key] = target; to[s.key] = target
+                    continue
+                }
                 let isFleet = (s.unit == "Fleet")
                 let clampedSpeed: Float = isFleet ? min(s.pathSpeed, 20.0) : s.pathSpeed
                 // v16.4.0：路径参数化 120Hz 航位推演更新（同一路径静音期间零回拉，服务端心跳锚点平滑相位校准，换路 C⁰ 无缝接续）
@@ -2841,7 +2873,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let dist = (d.x * d.x + d.y * d.y).squareRoot()
                     if !dist.isFinite {
                         ring = [TrajectorySample(t: now, pos: target)]
-                    } else if dist > 120 && s.unit != "Merchant" && s.unit != "Port" {
+                    } else if dist > 120 && s.unit != "Merchant" {
                         let visible = sampleTrajectory(ring, at: evalTNow).pos
                         ring = [TrajectorySample(t: evalTNow, pos: visible), TrajectorySample(t: now, pos: target)]
                     } else if dist > 120 {

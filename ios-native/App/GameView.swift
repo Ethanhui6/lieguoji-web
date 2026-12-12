@@ -1236,6 +1236,15 @@ private struct GameEntityPanelRouter: View {
                     actions.open(.army(a))
                     actions.locateArmy(a)
                 },
+                openFleet: { id in
+                    guard let live = model.resolveFleet(id: id, fallback: nil), live.fleet.status != "lost" else { return }
+                    controller.selectedFleetId = id
+                    controller.selectedFleet = live.index
+                    actions.open(.fleet(live.index))
+                    if live.fleet.x.isFinite, live.fleet.y.isFinite {
+                        controller.fly(x: Double(live.fleet.x), y: Double(live.fleet.y))
+                    }
+                },
                 lower: actions.lowerSheet
             )
             .id("\(model.worldID)/\(p)")
@@ -1556,6 +1565,20 @@ private struct GameSelectionModifier: ViewModifier {
 
     @State private var closeViewsTask: Task<Void, Never>?
     @State private var panProvinceTask: Task<Void, Never>?
+    @State private var pendingHarbour: (world: UUID, anchor: HarbourAnchor)?
+
+    private func finishPicker() {
+        guard let pending = pendingHarbour else { return }
+        pendingHarbour = nil
+        guard pending.world == model.worldID, !model.replayActive else { return }
+        let anchor = pending.anchor
+        guard controller.seaPorts.contains(where: { $0.key == anchor.key && $0.province == anchor.province }) else {
+            say("港口已经变更，请重新点选")
+            return
+        }
+        controller.onMapTap?(false)
+        controller.selectedProvince = anchor.province
+    }
 
     func body(content: Content) -> some View {
         content
@@ -1565,12 +1588,14 @@ private struct GameSelectionModifier: ViewModifier {
                 panProvinceTask?.cancel()
                 panProvinceTask = nil
             }
-            .sheet(item: $controller.nearbyUnits) { group in
-                MapUnitPicker(model: model, controller: controller, group: group)
+            .sheet(item: $controller.nearbyUnits, onDismiss: finishPicker) { group in
+                MapUnitPicker(model: model, controller: controller, group: group) { anchor in
+                    pendingHarbour = (group.world, anchor)
+                }
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
-            .onChange(of: model.worldID) { _, _ in controller.nearbyUnits = nil }
+            .onChange(of: model.worldID) { _, _ in pendingHarbour = nil; controller.nearbyUnits = nil }
             .onChange(of: controller.groupArmies) { _, _ in model.refreshArmies() }
             .onChange(of: model.notice) { _, n in if let n { say(n); model.notice = nil } }
             .onChange(of: controller.marchingFleet) { _, _ in model.refreshArmies() }

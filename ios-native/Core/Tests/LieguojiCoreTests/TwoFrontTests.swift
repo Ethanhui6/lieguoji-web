@@ -76,6 +76,28 @@ final class TwoFrontTests: XCTestCase {
         XCTAssertTrue(jobs(unavailable, capital: 2).isEmpty)
     }
 
+    func testLandingOnlyProtectsLastDryLinkAfterRealCrossing() {
+        var route = ArmyTravel(origin: .init(x: 0, y: 0), nodes: [1, 2, 3, 4])
+        func finish(_ cell: Int, _ dest: Int = 4, water: [Int] = [1, 2]) -> Bool {
+            MarchProgress.finishingLanding(route, at: cell, post: dest, isSea: water.contains)
+        }
+        route.leg = 1
+        XCTAssertFalse(finish(2))
+        route.crossed = true
+        XCTAssertTrue(finish(3))
+        XCTAssertFalse(finish(3, 1))
+        XCTAssertFalse(finish(3, water: []))
+        XCTAssertFalse(finish(3, water: [1, 2, 4]))
+        route.leg = 2
+        route.crossed = false
+        XCTAssertTrue(finish(3))
+        XCTAssertFalse(finish(4))
+        route.status = .blocked
+        XCTAssertFalse(finish(3))
+        route.status = .arrived
+        XCTAssertFalse(finish(4))
+    }
+
     func testPostRequiresLiveJourneyOrRealPresence() {
         var tr = ArmyTravel(origin: .init(x: 0, y: 0), nodes: [10, 11, 12])
         func posted(_ target: Int, at province: Int) -> Int? {

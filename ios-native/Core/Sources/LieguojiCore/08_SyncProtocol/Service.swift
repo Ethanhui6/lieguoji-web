@@ -572,7 +572,7 @@ public final class EngineService {
         }
 
         func restore(into frame: inout GameState) {
-            frame.ports = ports
+            if frame.ports == nil { frame.ports = ports }
             frame.forts = forts
             frame.holy = holy
             frame.wonders = wonders
@@ -610,7 +610,9 @@ public final class EngineService {
         let revision = e.run.portControl.isNull ? 0 : e.run.portControl.revision.asNumber
         let reuse = localStaticStepCount % 8 != 0 && localFacilities?.revision == revision
         localStaticStepCount &+= 1
-        var frame = e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true, omitStatic: reuse)
+        let livePorts = reuse && UnitKinds.enabled && e.run.regimes.enabled.isTruthy && Naval.sea != nil
+        var frame = e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true,
+                                omitStatic: reuse, refreshPorts: livePorts)
         if reuse, let cached = localFacilities {
             cached.restore(into: &frame)
         } else {

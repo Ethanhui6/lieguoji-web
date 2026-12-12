@@ -110,6 +110,19 @@ public struct GameState: Codable, Equatable, Sendable {
         public var aiTalent: Int? = nil
         public var aiRoleTag: String? = nil
     }
+    /// Unique unavailable water cells include moorings and inbound reservations.
+    /// Only observed stationary fleets appear in berthed. Old frames have no traffic.
+    public struct PortTraffic: Codable, Equatable, Sendable {
+        public var day: Int
+        public var used: Int
+        public var capacity: Int
+        public var queue: [String]
+        public var berthed: [String]
+        public var lastArrivalDay: Int?
+        public var lastDepartureDay: Int?
+        public var blockedReason: String?
+    }
+
     /// A harbour port: its land owner, current occupier and control value.
     public struct Port: Codable, Equatable, Sendable {
         public let province: Int; public let x: Float; public let y: Float; public let owner: Int; public let occupier: Int; public let value: Double
@@ -117,6 +130,8 @@ public struct GameState: Codable, Equatable, Sendable {
         public var shipyardLevel: Int? = nil
         /// 本机及 JSON 帧可携带实际等待原因。旧存档和精简流仍可依据军团位置判断。
         public var landingStatus: String? = nil
+        public var id: String? = nil
+        public var traffic: PortTraffic? = nil
         public init(province: Int, x: Float, y: Float, owner: Int, occupier: Int, value: Double, blockaded: Bool? = nil, shipyardLevel: Int? = nil) {
             self.province = province; self.x = x; self.y = y; self.owner = owner; self.occupier = occupier; self.value = value; self.blockaded = blockaded; self.shipyardLevel = shipyardLevel
         }

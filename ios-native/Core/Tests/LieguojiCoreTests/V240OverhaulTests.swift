@@ -128,11 +128,62 @@ final class V240OverhaulTests: XCTestCase {
             XCTAssertFalse(full.ports?.isEmpty ?? true)
             XCTAssertEqual(frame.ports?.map(\.province), full.ports?.map(\.province), "local day \(i)")
             XCTAssertEqual(frame.ports?.map(\.occupier), full.ports?.map(\.occupier), "port holder on day \(i)")
+            XCTAssertEqual(frame.ports?.map(\.traffic), full.ports?.map(\.traffic), "harbour ledger on day \(i)")
+            XCTAssertEqual(frame.ports?.first?.traffic?.day, frame.day)
             if full.forts?.isEmpty == false { XCTAssertNotNil(frame.forts) }
             if i == 1 || i == 9 || i == 12 { XCTAssertEqual(frame.forts, full.forts) }
         }
         service.releaseEngine()
         XCTAssertNil(service.stepState(days: 1))
+    }
+
+    func testPortRequiresFreeWaterAndPreservesWaitingOrder() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+        var options = NativeCreation.Options(seed: "audit372-jiawu_1894", template: "continents",
+            count: sc.nations.count, cityCount: sc.provinceCount, relations: "historical",
+            naming: "historical-names", cultures: [])
+        options.historicalScenario = sc
+        options.historicalRoute = "historical"
+        let engine = try NativeEngine(created: NativeCreation.generate(options, inputs: inputs,
+            worldId: "audit-jiawu_1894", runId: "run-jiawu_1894"))
+        engine.enableAppRules()
+        let bridge = try XCTUnwrap(Armies.bridge), sea = try XCTUnwrap(Naval.sea)
+        let port = try XCTUnwrap(sea.ports.first { $0.provinceId == "p-1" })
+        let slots = PortSlotSystem.slots(for: port.id, bridge: bridge, sea: sea)
+        var occupied = Set(slots.map(\.cell))
+        let first = try XCTUnwrap(occupied.min())
+        let count = occupied.count
+        func request() -> Int {
+            PortSlotSystem.allocateSlot(forFleet: "new", port: port, preferOuter: false,
+                occupiedCells: &occupied, bridge: bridge, sea: sea).cell
+        }
+        XCTAssertEqual(request(), -1)
+        XCTAssertEqual(occupied.count, count)
+        occupied.remove(first)
+        XCTAssertEqual(request(), first)
+        XCTAssertEqual(request(), -1)
+        let land = try XCTUnwrap(bridge.graph.targetCell(province: 1))
+        XCTAssertFalse(PortSlotSystem.isWithinBerthTolerance(point: port.center, cell: land,
+            port: port, scale: 1, harborCells: nil, bridge: bridge, sea: sea))
+        let rows = JS.object()
+        let fleets = ["new", "late", "early", "later"].map { key -> JS in
+            let fl = JS.object()
+            fl.id = JS(key)
+            rows[key] = .object()
+            if key != "new" {
+                rows[key].queuePortId = JS(port.id)
+                rows[key].queueSinceTick = JS(key == "early" ? 5 : 10)
+            }
+            return fl
+        }
+        XCTAssertEqual(Naval.orderedForBerths(fleets.reversed().map { $0 }, rows: rows).map(\.id.asString),
+                       ["early", "late", "later", "new"])
+        let legacy = try JSONDecoder().decode(GameState.Port.self, from:
+            Data(#"{"province":1,"x":0,"y":1,"owner":1,"occupier":1,"value":38}"#.utf8))
+        XCTAssertNil(legacy.traffic)
+        XCTAssertNil(legacy.id)
     }
 
     func testCapturedHarbourSchedulesOnceAndDropsLostTarget() throws {
@@ -185,6 +236,7 @@ final class V240OverhaulTests: XCTestCase {
         tick()
         XCTAssertTrue(assignments().isEmpty)
         XCTAssertEqual(r.regimes.taskForces[nation].asArray.first { $0.targetProvId.optionalString == pid }?.waiting.optionalString, "等待可派军团")
+        XCTAssertFalse(Naval.activeEscortRequests(r, nation: nation).contains { $0.targetProvId.optionalString == pid })
         r.voyages.manualArmies = manual
         tick()
         XCTAssertEqual(assignments().count, 1)
@@ -192,7 +244,14 @@ final class V240OverhaulTests: XCTestCase {
         tick()
         XCTAssertEqual(assignments(), [aid])
         XCTAssertEqual(Naval.activeEscortRequests(r, nation: nation).filter { $0.targetProvId.optionalString == pid }.count, 1)
-        let restored = try NativeEngine(world: engine.save())
+        let data = engine.save()
+        let from = try XCTUnwrap(Naval.activeEscortRequests(r, nation: nation).first {
+            $0.targetProvId.optionalString == pid
+        }?.embarkProvId.optionalString)
+        r.portControl.ports[from].occupierId = JS(owner)
+        Naval.revise(r)
+        XCTAssertFalse(Naval.activeEscortRequests(r, nation: nation).contains { $0.targetProvId.optionalString == pid })
+        let restored = try NativeEngine(world: data)
         let rr = restored.run
         XCTAssertEqual(rr.regimes.campaignOrders[aid].targetId.optionalString, pid)
         rr.portControl.ports[pid].occupierId = JS(owner)

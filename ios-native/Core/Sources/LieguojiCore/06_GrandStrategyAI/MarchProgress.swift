@@ -1,5 +1,20 @@
 // Short, saved histories on the existing autonomy/watchdog records. No world-global cache.
 enum MarchProgress {
+    /// A guard column that has just stepped ashore still has to cover the last dry link
+    /// to its post. A routine new offensive can wait for that link. Never apply a timer
+    /// or a percentage to an arbitrary long journey.
+    static func finishingLanding(_ route: ArmyTravel, at cell: Int, post: Int,
+                                 isSea: (Int) -> Bool) -> Bool {
+        let path = route.nodes
+        guard route.status == .moving, path.count >= 3, path.last == post,
+              route.leg >= 0, route.leg < path.count - 1,
+              !isSea(post), !isSea(cell) else { return false }
+        let shore = path.count - 2
+        let current = route.leg + (route.crossed ? 1 : 0)
+        guard current >= shore, path[current] == cell else { return false }
+        return !isSea(path[shore]) && isSea(path[shore - 1])
+    }
+
     static let window = 14
     static let maxIdleDays = 30
 

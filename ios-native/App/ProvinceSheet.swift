@@ -11,6 +11,7 @@ struct ProvinceSheet: View {
     let province: Int
     var openNation: (Int) -> Void = { _ in }
     var openArmy: (Int) -> Void = { _ in }
+    var openFleet: (String) -> Void = { _ in }
     var lower: () -> Void = {}
 
     private enum Tab: String, CaseIterable {
@@ -77,6 +78,17 @@ struct ProvinceSheet: View {
             return
         }
         openArmy(live.index)
+    }
+
+    private func revealFleet(_ id: String, world: UUID, port: GameState.Port) {
+        guard world == model.worldID, let state = model.state, !id.isEmpty,
+              let live = state.ports?.first(where: { $0.province == port.province && $0.id == port.id })?.traffic,
+              live.day == state.day, live.berthed.contains(id) || live.queue.contains(id) || HarbourTrafficView.inbound(state, port: port).contains(id),
+              let fleet = model.resolveFleet(id: id, fallback: nil)?.fleet, fleet.status != "lost" else {
+            flash = "港务已变更，请查看最新名册"
+            return
+        }
+        openFleet(id)
     }
 
     /// 核时代查询可向当前州郡实施核打击的敌国/有核大国（v16.0.0：古典/中世纪/火药/一战时代零 RPC 直接返回！）。
@@ -159,6 +171,11 @@ struct ProvinceSheet: View {
 
                     // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
                     if bodyReady {
+                        if tab == .overview, let port, let traffic = port.traffic, let state = model.state {
+                            HarbourTrafficView(port: port, traffic: traffic, state: state, map: map) { id in
+                                revealFleet(id, world: world, port: port)
+                            }
+                        }
                         if tab != .military, let info {
                             provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
                                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -179,7 +196,7 @@ struct ProvinceSheet: View {
                             provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
                                 .padding(.horizontal, Theme.Layout.pageInset)
                         }
-                        if let port, port.blockaded == true {
+                        if let port, port.blockaded == true, tab != .overview || port.traffic == nil {
                             Group2 {
                                 HStack(spacing: 8) {
                                     InkIcon(glyph: .anchor, size: 16, weight: 1.85).foregroundStyle(Theme.seal)
@@ -883,10 +900,12 @@ struct ProvinceSheet: View {
             let isBlocked = port.blockaded == true
             let stateLabel = isEnemyOccupied ? "港陆分治" : (isBlocked ? "海上封锁" : "畅通完好")
             let stateColor = isEnemyOccupied ? Theme.goldDeep : (isBlocked ? Theme.gold : Theme.jade)
-            SectionLabel("海港与船运")
+            SectionLabel(port.traffic == nil ? "海港与船运" : "船运与补给")
             Group2 {
-                AlignedMetaRow(label: "海港状态", value: stateLabel, icon: .anchor, valueColor: stateColor)
-                Divider2()
+                if port.traffic == nil {
+                    AlignedMetaRow(label: "海港状态", value: stateLabel, icon: .anchor, valueColor: stateColor)
+                    Divider2()
+                }
                 if port.occupier >= 0, port.occupier < map.meta.nations.count {
                     AlignedMetaRow(label: "港口实控", value: "\(map.meta.nations[port.occupier].name) · 控制度 \(Int(port.value))%", icon: .nation)
                     Divider2()

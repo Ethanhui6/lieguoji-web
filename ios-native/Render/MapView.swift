@@ -221,7 +221,9 @@ import LieguojiCore
     /// CI 连续帧对比: the state names on screen in this frame and how opaque each is drawn.
     var nameFrame: (() -> [String: Float])?
     /// Harbour points in map units. The sea-route layer is rebuilt when this changes.
-    var seaPorts: [SIMD2<Float>] = [] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    var seaPorts: [HarbourAnchor] = [] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    private(set) var seaLaneRevision: UInt64 = 0
+    var seaLaneVertices: [Float] = [] { didSet { seaLaneRevision &+= 1; scheduleSync() } }
     /// 要塞 marks: the cities of fortified provinces, in map units.
     var forts: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
     /// 圣地 marks: the cities of holy provinces, in map units.
@@ -2153,17 +2155,23 @@ struct MapView: UIViewRepresentable {
             if pressing || controller.replayLocked { return }
             let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
+            var province: Int?
+            var tappedWasteland = false
+            if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell) {
+                if map.province[cell] >= 0 { province = Int(map.province[cell]) }
+                else if map.isLand(cell) { tappedWasteland = true }
+            }
+            let canInspect = controller.pickPrompt == nil && controller.marchingArmy == nil &&
+                controller.groupArmies.isEmpty && !controller.placingArmy && !specialDragMode
+            let harbour = canInspect ? renderer?.renderedHarbour(at: p, overLand: province != nil || tappedWasteland) : nil
             // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
-            if controller.armies != nil, controller.pickPrompt == nil,
-               controller.marchingArmy == nil, controller.marchingFleet == nil,
-               controller.groupArmies.isEmpty, !controller.placingArmy, !specialDragMode,
-               let renderer {
+            if canInspect, controller.armies != nil, controller.marchingFleet == nil, let renderer {
                 let hits = renderer.renderedArmies(at: p)
                 if let hit = hits.first {
                     selection.selectionChanged()
                     showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)
-                    if hits.count > 1 {
-                        controller.nearbyUnits = NearbyUnits(world: controller.activeWorldID, sprites: hits)
+                    if hits.count > 1 || harbour != nil {
+                        controller.nearbyUnits = NearbyUnits(world: controller.activeWorldID, sprites: hits, harbour: harbour)
                     } else if hit.army < 0 {
                         controller.selectedFleetId = hit.key.isEmpty ? nil : hit.key
                         controller.selectedFleet = -hit.army - 1
@@ -2174,11 +2182,17 @@ struct MapView: UIViewRepresentable {
                     return
                 }
             }
-            var province: Int?
-            var tappedWasteland = false
-            if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell) {
-                if map.province[cell] >= 0 { province = Int(map.province[cell]) }
-                else if map.isLand(cell) { tappedWasteland = true }
+            if let harbour, map.meta.provinces.indices.contains(harbour.province) {
+                if controller.marchingFleet != nil {
+                    impact.impactOccurred()
+                    controller.onFleetTarget?(harbour.province)
+                } else {
+                    selection.selectionChanged()
+                    showTapFeedback(worldX: Double(harbour.point.x), worldY: Double(harbour.point.y), isUnit: false)
+                    controller.onMapTap?(false)
+                    controller.selectedProvince = harbour.province
+                }
+                return
             }
             // Tap the visible city to inspect it. Commands and terrain editing always keep
             // their original ground coordinate, even under the eaves of the gatehouse.
@@ -2909,7 +2923,8 @@ struct MapView: UIViewRepresentable {
                 let nLayout = MapLODLayout.NationLabelLayout(rawValue: controller.display.nationLabelLayout ?? "curved") ?? .curved
                 if ml.labelLayout != nLayout { ml.labelLayout = nLayout; dirty = true }
             }
-            if renderer?.setSeaPorts(controller.seaPorts) == true { dirty = true }
+            if renderer?.setSeaPorts(controller.seaPorts, laneVertices: controller.seaLaneVertices,
+                                     revision: controller.seaLaneRevision) == true { dirty = true }
             if renderer?.setForts(controller.forts, holy: controller.holy, wonders: controller.wonders, ruins: controller.ruins) == true { dirty = true }
             if labels?.setCustom(controller.customLabels) == true { dirty = true }
             if labels?.setImages(controller.customImages) == true { dirty = true }

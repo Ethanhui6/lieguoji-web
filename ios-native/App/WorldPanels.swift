@@ -217,8 +217,7 @@ private struct ProvinceFrontDetail: View {
                 ChipPicker(items: [(0, "全部"), (1, leftTitle), (2, rightTitle)], selection: $filter, style: .pill)
                     .id("province-roster")
                 if let war = front.war {
-                    let elapsed = max(0, state.day - war.startDay)
-                    let since = elapsed == 0 ? "今日开战" : "开战已过 \(elapsed) 日"
+                    let since = front.elapsedWarDays.map { $0 == 0 ? "今日开战" : "开战已过 \($0) 日" } ?? "开战日期待核"
                     Text("\(since) · \(name(war.attacker)) 对 \(name(war.defender))")
                         .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                 }

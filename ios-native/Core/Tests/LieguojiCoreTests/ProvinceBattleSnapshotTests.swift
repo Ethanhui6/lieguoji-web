@@ -40,6 +40,24 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertEqual(front.left.engagedTroops, 0)
     }
 
+    func testElapsedDaysBelongToTheSameFrontSnapshotAsTheRoster() throws {
+        let pair = [army("a", 0, 123), army("b", 1, 456)]
+        func read(_ start: Int?) throws -> ProvinceBattleSnapshot.Front {
+            let conflicts = start.map {
+                [GameState.War(id: war.id, attacker: war.attacker, defender: war.defender,
+                               casusBelli: "", goal: "", startDay: $0, participants: war.participants)]
+            } ?? []
+            let snapshot = ProvinceBattleSnapshot(state: fixture(pair, wars: conflicts), province: 0)
+            return try XCTUnwrap(snapshot.fronts.first)
+        }
+        let first = try read(12)
+        XCTAssertEqual(try read(239).elapsedWarDays, 0)
+        XCTAssertNil(try read(240).elapsedWarDays)
+        XCTAssertNil(try read(Int.min).elapsedWarDays)
+        XCTAssertNil(try read(nil).elapsedWarDays)
+        XCTAssertEqual(first.elapsedWarDays, 227)
+    }
+
     func testOnlyPresentUnitsCountAndOnlyConfirmedContactPairsEngage() throws {
         let armies = [army("a", 0, 170), army("b", 1, 260), army("c", 2, 490),
                       army("d", 0, 320, status: "retreating"), army("e", 1, 99, at: 1, destination: 0),

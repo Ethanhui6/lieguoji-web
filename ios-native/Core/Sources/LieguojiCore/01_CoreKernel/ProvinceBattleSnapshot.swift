@@ -32,6 +32,9 @@ public struct ProvinceBattleSnapshot: Sendable {
         public enum Phase: Sendable { case engaged, besieged, standoff, withdrawal, incursion }
         public let id: String
         public let war: GameState.War?
+        /// Measured at the same tick as the roster. Unavailable for an
+        /// informal contact or an inconsistent date from a restored save.
+        public let elapsedWarDays: Int?
         public let defendsProvince: Bool
         public let left: Side
         public let right: Side
@@ -122,7 +125,11 @@ public struct ProvinceBattleSnapshot: Sendable {
             else if home && localSiege != nil { phase = .besieged }
             else if l.present.isEmpty { phase = .incursion }
             else { phase = .standoff }
-            results.append(Front(id: id, war: war, defendsProvince: home, left: l, right: r,
+            let elapsed = war.flatMap { conflict -> Int? in
+                guard conflict.startDay >= 0, conflict.startDay <= state.day else { return nil }
+                return state.day - conflict.startDay
+            }
+            results.append(Front(id: id, war: war, elapsedWarDays: elapsed, defendsProvince: home, left: l, right: r,
                                  phase: phase, contactCount: contactCount))
             for a in home ? visibleLeft.union([controller]) : visibleLeft {
                 for b in visibleRight { covered.insert(Pair(a, b)) }

@@ -263,7 +263,8 @@ struct MenuSheet: View {
                 },
                 inputs: model.previewInputs,
                 previewRevision: model.previewInputsRevision,
-                onTierChanged: { model.refreshPreviewInputsForActiveTier() }
+                onTierChanged: { model.refreshPreviewInputsForActiveTier() },
+                onPacksApplied: { await model.applyCloud() }
             )
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }

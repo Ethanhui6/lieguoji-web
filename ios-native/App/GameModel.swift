@@ -1252,19 +1252,21 @@ import LieguojiCore
     private(set) var previewInputs: PreviewWorld.Inputs?
     @Published private(set) var previewInputsRevision: Int = 0
     private var previewInputsTier: MapResolutionTier = .standard20K
+    private var previewMeshes = WorldSetupMeshSelection()
 
     /// v17.1.1：使「标准架空」预览网格始终与 `NativeHost.selectedResolutionTier`（20K / 60K / 120K）100% 一致，
     /// 彻底修复已装热更包（默认 60K）时预览图用 20K 生成导致进图大陆完全不符的严重错位！
     func refreshPreviewInputsForActiveTier() {
         guard let url = Bundle.main.url(forResource: "World", withExtension: nil) else { return }
         let wanted = NativeHost.selectedResolutionTier
-        if previewInputs != nil && previewInputsTier == wanted { return }
+        guard let request = previewMeshes.request(wanted, loaded: previewInputs == nil ? nil : previewInputsTier) else { return }
         let hotRoot = HotPackManager.rootURL
         Task { [weak self] in
             let loaded = try? await Task.detached(priority: .userInitiated) {
                 try MeshCatalog.loadPreviewInputs(tier: wanted, hotPackRoot: hotRoot, bundleWorldURL: url)
             }.value
-            guard let self, let loaded else { return }
+            guard let self, self.previewMeshes.finish(request, current: NativeHost.selectedResolutionTier,
+                                                       actual: loaded?.actualTier), let loaded else { return }
             self.previewInputs = loaded.inputs
             self.previewInputsTier = loaded.actualTier
             self.previewInputsRevision &+= 1
@@ -1291,11 +1293,12 @@ import LieguojiCore
     func openEditor(_ options: NewWorld) {
         let tier = NativeHost.selectedResolutionTier
         let activeInputs: PreviewWorld.Inputs
-        if tier != .standard20K, let worldURL = Bundle.main.url(forResource: "World", withExtension: nil),
-           let hd = try? MeshCatalog.loadPreviewInputs(tier: tier, hotPackRoot: HotPackManager.rootURL, bundleWorldURL: worldURL) {
-            activeInputs = hd.inputs
-        } else if let fallback = previewInputs {
-            activeInputs = fallback
+        if previewInputsTier == tier, let ready = previewInputs {
+            activeInputs = ready
+        } else if let worldURL = Bundle.main.url(forResource: "World", withExtension: nil),
+                  let loaded = try? MeshCatalog.loadPreviewInputs(tier: tier, hotPackRoot: HotPackManager.rootURL, bundleWorldURL: worldURL),
+                  loaded.actualTier == tier {
+            activeInputs = loaded.inputs
         } else {
             failure = "缺少原作地图网格，无法绘制"
             return
@@ -1652,9 +1655,11 @@ import LieguojiCore
         // 低速设备上，用户可能已越过开屏并选择了另一幅地图。
         guard !Task.isCancelled, map == nil, phase == .splash || phase == .title else { return }
         if let built {
-            previewInputs = built.0
-            previewInputsTier = .standard20K
-            previewInputsRevision &+= 1
+            if previewInputs == nil && NativeHost.selectedResolutionTier == .standard20K {
+                previewInputs = built.0
+                previewInputsTier = .standard20K
+                previewInputsRevision &+= 1
+            }
             NativeHost.seedSharedInputs(base: built.0.base, grid: built.0.grid, document: built.0.document)
             switchWorld(to: built.1)
             // 若已安装 60K/120K 热更精图，后台立即将标准架空预览网格对齐到当前活跃精图档位，保证所见即所得！
@@ -1677,6 +1682,10 @@ import LieguojiCore
     /// 气候: percent of the original's rainfall, degrees of temperature, and the latitude bounds × 100.
     struct ClimateSettings: Equatable {
         var rain = 80, temperature = 0, north = 90, south = -90
+        var previewConfiguration: CreationClimateConfig {
+            CreationClimateConfig(north: Double(north) / 100, south: Double(min(south, north - 10)) / 100,
+                                  precipitationInput: Double(rain), temperatureOffset: Double(temperature))
+        }
         var json: [String: Any] { ["precipitation": rain, "temperatureOffset": temperature, "north": Double(north) / 100, "south": Double(min(south, north - 10)) / 100] }
         func apply() { Climate.precipitationInput = Double(rain); Climate.temperatureOffset = Double(temperature); Climate.north = Double(north) / 100; Climate.south = Double(min(south, north - 10)) / 100 }
     }
@@ -1716,7 +1725,7 @@ import LieguojiCore
         var historicalScenario: HistoricalScenario? = nil
         /// v16.0.0 建世前预览缩略图（同步带入加载页背景，杜绝切屏闪回随机标题地图）。
         var launchPreview: UIImage? = nil
-        /// One city per province; dynamically scales with selected mesh tier (20K=480, 60K=1200, 120K=2400).
+        /// 每州一城，标准架空数量上限取自当前地图网格的统一配置。
         var provinceCount: Int {
             let cap = NativeHost.selectedResolutionTier.maxProvinces
             return max(nations, min(cap, Int(provinces) ?? nations * 10))
@@ -1788,14 +1797,16 @@ import LieguojiCore
             keyFocus: "山川形势",
             highlights: []
         )
-        if options.launchPreview == nil, let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
+        if options.launchPreview == nil, previewInputsTier == NativeHost.selectedResolutionTier,
+           let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
             let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
             let tpl = options.template
             let n = options.nations
             let cities = options.provinceCount
+            let climate = options.climate.previewConfiguration
             Task { @MainActor [weak self] in
                 let res = await Task.detached(priority: .userInitiated) {
-                    terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n, cities: cities, showNations: true)
+                    terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n, cities: cities, showNations: true, climate: climate)
                 }.value
                 guard let self, self.phase == .founding, let img = res?.image else { return }
                 if let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
@@ -2017,6 +2028,7 @@ import LieguojiCore
             MapLayers.clearStaticCaches()
             controller.world = nil
             map = nil
+            previewMeshes.cancel()
             previewInputs = nil
         }
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed

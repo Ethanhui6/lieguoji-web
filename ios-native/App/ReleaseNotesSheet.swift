@@ -4,13 +4,18 @@ import SwiftUI
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {
         let version: String
+        let build: Int?
         let lines: [String]
     }
 
     /// 历代更新记录（最新版本在前）；首次访问时从内置 `Catalog/release_notes.json` 一次性解码缓存。
-    static let notes: [(version: String, lines: [String])] = loadBundledNotes()
+    private static let bundled: [BundledEntry] = loadBundledNotes()
+    static let notes: [(version: String, lines: [String])] = bundled.map { ($0.version, $0.lines) }
+    private static let builds = Dictionary(bundled.compactMap { item in
+        item.build.map { (item.version, $0) }
+    }, uniquingKeysWith: { first, _ in first })
 
-    private static func loadBundledNotes() -> [(version: String, lines: [String])] {
+    private static func loadBundledNotes() -> [BundledEntry] {
         let url = Bundle.main.url(forResource: "release_notes", withExtension: "json", subdirectory: "Catalog")
             ?? Bundle.main.url(forResource: "release_notes", withExtension: "json")
         guard let url,
@@ -18,7 +23,7 @@ enum ReleaseLedger {
               let decoded = try? JSONDecoder().decode([BundledEntry].self, from: data) else {
             return []
         }
-        return decoded.map { ($0.version, $0.lines) }
+        return decoded
     }
 
     /// 语义版本号比较（a > b 返回正数，忽略前导 v）。
@@ -48,7 +53,7 @@ enum ReleaseLedger {
         }
         for item in local where !item.lines.isEmpty {
             let other = byVersion[item.version]
-            byVersion[item.version] = CloudChangelogEntry(version: item.version, build: other?.build, date: other?.date, lines: item.lines)
+            byVersion[item.version] = CloudChangelogEntry(version: item.version, build: builds[item.version] ?? other?.build, date: other?.date, lines: item.lines)
         }
         let ranked = byVersion.values.map { entry in
             (entry, entry.version.split(separator: ".").map { Int($0) ?? 0 })
@@ -110,6 +115,9 @@ struct ReleaseNotesSheet: View {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
                             Text("v" + note.version).font(Theme.kai(19)).foregroundStyle(Theme.tealInk)
+                            if let build = note.build {
+                                Text("构建 \(build)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                            }
                             if Self.compareSemver(note.version, currentVer) > 0 {
                                 PaperTag(text: "云端新版", color: Theme.tealInk, size: 10)
                             } else if note.version == currentVer || (!hasExactCurrent && note.version == Self.notes.first?.version) {

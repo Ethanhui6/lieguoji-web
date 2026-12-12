@@ -339,6 +339,12 @@ func testUpdates() {
     precondition(!PublishedClient.due(last: now, now: now.addingTimeInterval(59), interval: 60))
     precondition(PublishedClient.due(last: now, now: now.addingTimeInterval(60), interval: 60))
     precondition(PublishedClient.due(last: now, now: now.addingTimeInterval(300), interval: 300))
+    let next = read()!
+    precondition(PublishedClient.shouldPrompt(next, dismissed: 362, shown: nil, manual: false))
+    precondition(!PublishedClient.shouldPrompt(next, dismissed: 362, shown: 372, manual: false))
+    precondition(!PublishedClient.shouldPrompt(next, dismissed: 372, shown: nil, manual: false))
+    precondition(PublishedClient.shouldPrompt(next, dismissed: 372, shown: 372, manual: true))
+    precondition(!PublishedClient.shouldPrompt(read(372)!, dismissed: 0, shown: nil, manual: true))
     let local = (63...73).map { (version: "39.\($0 / 10).\($0 % 10)", lines: ["本地"]) }
     let remote = [CloudChangelogEntry(version: "v39.7.3", build: 372, date: nil, lines: ["云端"]),
                   CloudChangelogEntry(version: "39.7.4", build: 373, date: nil, lines: ["新版本"])]

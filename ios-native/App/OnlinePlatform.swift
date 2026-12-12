@@ -177,6 +177,10 @@ struct PublishedClient: Decodable, Sendable {
         return elapsed < 0 || elapsed >= interval
     }
 
+    static func shouldPrompt(_ next: AppUpdateInfo, dismissed: Int, shown: Int?, manual: Bool) -> Bool {
+        next.hasAppUpdate && (manual || next.forceUpdate || (dismissed < next.latestBuild && shown != next.latestBuild))
+    }
+
     static func latest(current: String, build: Int) async -> AppUpdateInfo? {
         guard let url = URL(string: "https://api.github.com/repos/Ethanhui6/lieguoji-web/releases/latest") else { return nil }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
@@ -552,6 +556,7 @@ private final class TokenBox: @unchecked Sendable {
     private var ipaScanID: UUID?
     private var bootstrappedOnce = false
     private var lastVersionAttempt: Date?
+    private var lastPublicAttempt: Date?
     private var promptedBuild: Int?
     private var releaseLookupActive = false
 
@@ -597,7 +602,7 @@ private final class TokenBox: @unchecked Sendable {
         lifecycleBox.startPathMonitor { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.bootstrappedOnce, !self.checkingUpdate else { return }
-                _ = await self.bootstrap(manual: false, autoPrompt: true)
+                _ = await self.bootstrap(manual: false, autoPrompt: false)
             }
         }
     }
@@ -636,7 +641,7 @@ private final class TokenBox: @unchecked Sendable {
     // MARK: - 启动云检测（版本自动检测 + 热更新同步 + 会话续签 + 服务器态势）
 
     @discardableResult
-    func bootstrap(manual: Bool = false, autoPrompt: Bool = true) async -> Bool {
+    func bootstrap(manual: Bool = false, autoPrompt: Bool = false) async -> Bool {
         if !manual && bootstrappedOnce { return false }
         if checkingUpdate { return false }
         checkingUpdate = true
@@ -777,16 +782,28 @@ private final class TokenBox: @unchecked Sendable {
         guard let upd = updateInfo, upd.hasAppUpdate, !ShotTour.on, !showUpdateSheet,
               !downloadingIPA, downloadedIPAURL == nil, IPAStore.sharedURL == nil else { return }
         let dismissed = UserDefaults.standard.integer(forKey: "online.dismissedUpdateBuild")
-        guard manual || upd.forceUpdate || (dismissed < upd.latestBuild && promptedBuild != upd.latestBuild) else { return }
-        promptedBuild = upd.latestBuild
+        guard PublishedClient.shouldPrompt(upd, dismissed: dismissed, shown: promptedBuild, manual: manual) else { return }
         showUpdateSheet = true
+    }
+
+    // 系统实际呈现更新页才记一次，避免资源更新或标题抽屉占用展示位置时吞掉提示。
+    func didShowUpdateSheet() {
+        guard showUpdateSheet, let info = updateInfo, info.hasAppUpdate else { return }
+        promptedBuild = info.latestBuild
     }
 
     /// 返回标题或在标题停留时轻量复查。避免重新引导会话、热更和登录，也不在对局中弹窗。
     func refreshTitleVersion(returned: Bool) async {
         guard !ShotTour.on, !checkingUpdate, !releaseLookupActive, !downloadingIPA, downloadedIPAURL == nil,
               !showUpdateSheet, IPAStore.sharedURL == nil, !Task.isCancelled else { return }
-        if PublishedClient.due(last: lastVersionAttempt, now: Date(), interval: returned ? 60 : 300) {
+        let now = Date()
+        let endpoint = Self.apiBase
+        let custom = UserDefaults.standard.string(forKey: "platform.baseURL")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let publicCheck = custom.isEmpty && updateInfo?.forceUpdate != true &&
+            PublishedClient.due(last: lastPublicAttempt, now: now, interval: returned ? 60 : 300)
+        let current = Self.currentVersionString, build = Self.currentBuildNumber
+        async let publicResult: AppUpdateInfo? = publicCheck ? PublishedClient.latest(current: current, build: build) : nil
+        if PublishedClient.due(last: lastVersionAttempt, now: now, interval: returned ? 60 : 300) {
             let ver = Self.currentVersionString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
             guard let request = makeRequest("/api/v1/version?version=\(ver)&build=\(Self.currentBuildNumber)&patch=\(hotpatchVersion)", timeout: 6) else { return }
             lastVersionAttempt = Date()
@@ -794,11 +811,20 @@ private final class TokenBox: @unchecked Sendable {
             struct Reply: Decodable { let ok: Bool; let update: AppUpdateInfo }
             if let (data, response) = try? await session.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled, previous == lastCheckedAt, !checkingUpdate,
-               let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.ok {
+               endpoint == Self.apiBase, let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.ok {
                 acceptUpdate(reply.update)
             }
         }
-        guard !Task.isCancelled, !HotPackManager.shared.showHotUpdateSheet, !checkingUpdate, !releaseLookupActive else { return }
+        let published = await publicResult
+        guard !Task.isCancelled, endpoint == Self.apiBase, !checkingUpdate, !releaseLookupActive,
+              !downloadingIPA, !HotPackManager.shared.showHotUpdateSheet else { return }
+        if publicCheck {
+            lastPublicAttempt = now
+            if let published, published.hasAppUpdate, updateInfo?.forceUpdate != true,
+               published.latestBuild > (updateInfo?.latestBuild ?? 0) {
+                acceptUpdate(published)
+            }
+        }
         presentAvailableUpdate(manual: false)
     }
 

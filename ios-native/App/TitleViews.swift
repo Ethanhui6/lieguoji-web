@@ -369,7 +369,25 @@ struct TitleView: View {
     @State private var settingsDetent: PresentationDetent = .fraction(0.89)
     @State private var pendingSheetTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var titleScenePhase
     private var anySheetOpen: Bool { activeSheet != nil || importing }
+    private var mayCheckRelease: Bool {
+        titleScenePhase == .active && model.phase == .title && model.failure == nil &&
+            !ShotTour.on && !anySheetOpen && !platform.showUpdateSheet && !platform.showAuthSheet &&
+            !platform.downloadingIPA && !platform.checkingUpdate && !hotPack.showHotUpdateSheet
+    }
+
+    @MainActor private func observeTitleRelease() async {
+        guard mayCheckRelease else { return }
+        // 等待标题或上一个抽屉稳定。任一条件改变时 SwiftUI 取消本轮检查，回到标题再接续。
+        do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+        var returned = true
+        while !Task.isCancelled && mayCheckRelease {
+            await platform.refreshTitleVersion(returned: returned)
+            returned = false
+            do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
+        }
+    }
 
     private static let mottos = ["天下大势，分久必合，合久必分", "兴，百姓苦；亡，百姓苦", "江山如画，一时多少豪杰", "运筹帷幄之中，决胜千里之外", "苟利国家生死以"]
     @State private var motto = (TitleView.mottos + HotPackManager.shared.extraMottos).randomElement() ?? "天下大势，分久必合，合久必分"
@@ -443,6 +461,7 @@ struct TitleView: View {
             pendingSheetTask?.cancel()
             pendingSheetTask = nil
         }
+        .task(id: mayCheckRelease) { await observeTitleRelease() }
         .onChange(of: anySheetOpen) { _, open in
             model.controller.sheetOpen = open
             model.controller.sheetBottomFraction = open ? 0.89 : 0

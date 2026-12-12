@@ -328,6 +328,7 @@ private struct AtlasEngraving: View {
 }
 
 struct TitleView: View {
+    @Environment(\.dynamicTypeSize) private var titleTypeSize
     private enum ActiveSheet: Identifiable {
         case create(NewWorldSheet.LaunchMode)
         case mapChart
@@ -430,7 +431,7 @@ struct TitleView: View {
 
             GeometryReader { geo in
                 ScrollView(.vertical, showsIndicators: false) {
-                    titleContent
+                    titleContent(width: geo.size.width)
                         .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -473,8 +474,12 @@ struct TitleView: View {
         }
     }
 
-    private var titleContent: some View {
-        VStack(spacing: 0) {
+    private func titleContent(width: CGFloat) -> some View {
+        let stackCards = titleTypeSize >= .xxLarge
+        let cards = stackCards ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        let splitTools = titleTypeSize.isAccessibilitySize || (width < 370 && titleTypeSize >= .xLarge)
+        let toolColumns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0), count: splitTools ? 2 : 4)
+        return VStack(spacing: 0) {
             // 新包独立成行，出现或消失时不移动四件的共用中线。
             VStack(alignment: .trailing, spacing: 4) {
                 TitleOnlineHeader(
@@ -560,7 +565,7 @@ struct TitleView: View {
                 }
 
                 // 入口的线稿随外观调整墨色，标题与说明保持相同基线。
-                HStack(spacing: 10) {
+                cards {
                     titleModeCard(
                         plate: .pass,
                         title: "历史剧本",
@@ -586,14 +591,11 @@ struct TitleView: View {
                     }
                 }
 
-                // 底部轻盈悬浮玻璃四联工具胶囊坞
-                HStack(spacing: 0) {
+                // 窄屏按格换行，不用缩小楷体来硬塞四个入口。
+                LazyVGrid(columns: toolColumns, spacing: 0) {
                     titleUtilityItem(title: "导入存档", glyph: .fileArrowDown) { importing = true }
-                    Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
                     titleUtilityItem(title: "世界卷宗", glyph: .books) { activeSheet = .archive }
-                    Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
                     titleUtilityItem(title: "游戏设置", glyph: .settings) { activeSheet = .settings }
-                    Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
                     titleUtilityItem(
                         title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新",
                         glyph: .lightning,
@@ -602,8 +604,8 @@ struct TitleView: View {
                         activeSheet = .hub("update")
                     }
                 }
-                .frame(height: 46)
-                .glass(Capsule())
+                .padding(.vertical, 4)
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
 
                 Button {
                     activeSheet = .hub("update")
@@ -612,10 +614,11 @@ struct TitleView: View {
                     let hpPart = hpVer > 0 ? " · 规则 v\(hpVer)" : ""
                     let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
                     Text("\(AppVersion.text)\(hpPart)\(rttPart)")
-                        .font(GiltTokens.Typography.sans(10.8))
-                        .foregroundStyle(GiltTokens.Palette.tertiary)
+                        .font(GiltTokens.Typography.meta)
+                        .foregroundStyle(GiltTokens.Palette.secondary)
                         .monospacedDigit()
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltSubtle)
             }
@@ -738,26 +741,25 @@ struct TitleView: View {
 
     @ViewBuilder
     private func titleModeCard(plate: AtlasPlate, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 AtlasEngraving(plate: plate)
-                    .frame(height: 39)
+                    .frame(height: 40)
                     .background(LinearGradient(colors: [Theme.gold.opacity(0.025), Theme.gold.opacity(0.12)],
                                                startPoint: .top, endPoint: .bottom))
                 Text(title)
                     .font(Theme.sans(15))
                     .foregroundStyle(Theme.ink)
                     .padding(.top, 5)
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 9)
                 Text(subtitle)
-                    .font(Theme.sans(11.5))
+                    .font(GiltTokens.Typography.label)
                     .foregroundStyle(Theme.ink2)
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 9)
                     .padding(.bottom, 10)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.78)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(GiltTokens.Palette.surfaceRaised.opacity(0.94))
             .clipShape(shape)
@@ -772,16 +774,16 @@ struct TitleView: View {
         Button {
             action()
         } label: {
-            HStack(spacing: 4) {
-                PhosphorIcon(glyph: glyph, size: 13.5, weight: highlight ? .fill : .light)
+            VStack(spacing: 4) {
+                PhosphorIcon(glyph: glyph, size: 18, weight: highlight ? .fill : .light)
                     .foregroundStyle(highlight ? GiltTokens.Palette.amber : GiltTokens.Palette.secondary)
                 Text(title)
-                    .font(GiltTokens.Typography.sans(11.8))
+                    .font(GiltTokens.Typography.label)
                     .foregroundStyle(highlight ? GiltTokens.Palette.amber : GiltTokens.Palette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.dockHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)

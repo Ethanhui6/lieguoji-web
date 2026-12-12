@@ -299,12 +299,18 @@ struct GameTopDateCapsule: View {
                         .contentTransition(.numericText())
                         .animation(GiltMotion.stepperRoll, value: dateShown)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.74)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.88)
+                        .layoutPriority(1)
                     if !dateShown.isEmpty {
-                        GameSeasonBadge(month: clock.month, tight: cramped)
-                        PhosphorIcon(glyph: .chevronDown, size: 9.5, weight: .light)
-                            .foregroundStyle(Theme.teal)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) {
+                                GameSeasonBadge(month: clock.month, tight: cramped)
+                                PhosphorIcon(glyph: .chevronDown, size: 9.5, weight: .light)
+                                    .foregroundStyle(Theme.teal)
+                            }.fixedSize()
+                            GameSeasonBadge(month: clock.month, tight: true).fixedSize()
+                            Color.clear.frame(width: 0, height: 1)
+                        }
                     }
                 }
                 .frame(height: height)
@@ -322,10 +328,13 @@ struct GameTopDateCapsule: View {
                 } label: {
                     WarCount(count: clock.warCount, compact: true)
                         .fixedSize(horizontal: true, vertical: false)
-                        .frame(height: height)
+                        .frame(minWidth: GiltTokens.Space.minTouch, minHeight: height)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
+                .accessibilityLabel(Text("天下正在进行 \(clock.warCount) 场战争"))
+                .accessibilityHint("打开战争列表")
+                .layoutPriority(3)
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
         }

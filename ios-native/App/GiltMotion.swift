@@ -375,9 +375,9 @@ struct BrassGlareSweepModifier: ViewModifier {
                         stops: [
                             .init(color: Color.clear, location: 0.0),
                             .init(color: GiltTokens.Palette.onAccent.opacity(0.08), location: 0.22),
-                            .init(color: GiltTokens.Palette.onAccent.opacity(0.34), location: 0.50),
-                            .init(color: GiltTokens.Palette.onAccent.opacity(0.10), location: 0.72),
-                            .init(color: GiltTokens.Palette.onAccent.opacity(0.16), location: 0.84),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.14), location: 0.50),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.06), location: 0.72),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.045), location: 0.84),
                             .init(color: Color.clear, location: 1.0)
                         ],
                         startPoint: .topLeading,
@@ -385,8 +385,10 @@ struct BrassGlareSweepModifier: ViewModifier {
                     )
                     .frame(width: bandW, height: geo.size.height * 2.2)
                     .rotationEffect(.degrees(18))
-                    .offset(x: sweep * (w + bandW))
+                    .offset(x: sweep * (w + bandW), y: -geo.size.height * 0.6)
                 }
+                // 两个调用点都是胶囊。只裁扫光层，保留按钮外的真实投影。
+                .clipShape(Capsule())
                 .allowsHitTesting(false)
                 .task(id: active) {
                     guard active && !reduceMotion && !ShotTour.on else { return }
@@ -395,7 +397,7 @@ struct BrassGlareSweepModifier: ViewModifier {
                         withAnimation(.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 1.15)) {
                             sweep = 1.25
                         }
-                        let wait = max(1.6, period - 1.15)
+                        let wait = max(1.6, period)
                         try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                     }
                 }

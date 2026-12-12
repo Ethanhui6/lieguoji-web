@@ -430,7 +430,7 @@ struct WarCount: View {
                 .background {
                     Circle().stroke(Theme.seal.opacity(ring ? 0 : 0.6), lineWidth: 1.2).scaleEffect(ring ? 2.2 : 0.6)
                 }
-            Text(compact ? "\(count)战" : "\(count)场战争").font(Theme.kai(13)).monospacedDigit().lineLimit(1).fixedSize()
+            Text(compact ? "战争 \(count)" : "\(count)场战争").font(Theme.kai(13)).monospacedDigit().lineLimit(1).fixedSize()
                 .contentTransition(.numericText()).animation(Motion.tap, value: count)
         }
         .foregroundStyle(Theme.seal)

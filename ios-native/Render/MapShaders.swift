@@ -631,6 +631,17 @@ extension MapRenderer {
         o.slope = float2(0.0);
         return o;
     }
+    // SeaSurface.pack folds 0...104 (sea) and 255...151 (lake) around
+    // the shallowest point. A filtered sample between the two stays still.
+    // x = shore proximity, y = enclosed water weight, in both shader stages.
+    static float2 waterShore(float alpha, float mode) {
+        if (mode > 2.5) {
+            float bank = saturate(min(alpha, 1.0 - alpha) * (255.0 / 104.0));
+            return float2(bank, smoothstep(0.435, 0.565, alpha));
+        }
+        return float2(mode > 1.5 ? alpha : 0.0, 0.0);
+    }
+
     vertex SeaOut waterVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]],
                               constant QuadUniforms& q [[buffer(3)]], constant float4& grid [[buffer(4)]],
                               texture2d<float> chart [[texture(0)]]) {
@@ -639,20 +650,25 @@ extension MapRenderer {
         float2 w = v * q.size;
         float height = 0.0;
         float2 tilt = float2(0.0);
-        if (grid.z >= 1.0) {
+        if (grid.z >= 1.0 && u.fxParams2.z > 1.5) {
             uint cell = id/6u, columns = uint(grid.z);
             float2 lattice = grid.xy + float2(float(cell%columns),float(cell/columns)) + v;
             w = min(lattice * grid.w, q.size);
             constexpr sampler shoreFilter(coord::normalized, address::clamp_to_edge, filter::linear);
             float mask = chart.sample(shoreFilter,w/q.size,level(0.0)).a;
-            float bank = u.fxParams2.z > 2.5 ? saturate(mask*(255.0/104.0)) : mask;
+            float2 shore = waterShore(mask, u.fxParams2.z);
             float2 end = min(w,q.size-w);
-            float strength = (1.0-smoothstep(0.035,0.54,bank))*smoothstep(0.0,2.0,min(end.x,end.y));
+            float strength = (1.0-smoothstep(0.035,0.54,shore.x))*smoothstep(0.0,2.0,min(end.x,end.y));
             strength *= smoothstep(12.0,21.0,u.scale);
-            float2 k = float2(0.49,0.74), crossK = float2(-0.67,0.31);
+            // A sheltered basin carries lower, slower crests. Use the same
+            // frequencies for displacement and its analytic surface slope.
+            float lake = shore.y;
+            strength *= 1.0 - 0.56*lake;
+            float2 k = mix(float2(0.49,0.74),float2(0.55,0.88),lake);
+            float2 crossK = mix(float2(-0.67,0.31),float2(-0.81,0.36),lake);
             float clock = u.fxParams2.w;
-            float a = dot(k,w) - 0.73*clock;
-            float b = dot(crossK,w) - 0.53*clock;
+            float a = dot(k,w) - mix(0.73,0.36,lake)*clock;
+            float b = dot(crossK,w) - mix(0.53,0.27,lake)*clock;
             height = strength * (0.061*sin(a)+0.032*sin(b));
             tilt = strength * (0.061*k*cos(a)+0.032*crossK*cos(b));
         }
@@ -674,10 +690,8 @@ extension MapRenderer {
         float tm = u.fxParams2.w;
         float lum = dot(base, float3(0.299, 0.587, 0.114));
         float shallowMask = smoothstep(0.40, 0.78, lum);
-        // A folded shore channel keeps closed basins separate from the sea.
-        float lake = u.fxParams2.z > 2.5 ? smoothstep(0.435, 0.565, chart.a) : 0.0;
-        float bank = u.fxParams2.z > 2.5 ? clamp(min(chart.a, 1.0 - chart.a) * (255.0 / 104.0), 0.0, 1.0)
-                                        : (u.fxParams2.z > 1.5 ? chart.a : 0.0);
+        float2 shore = waterShore(chart.a, u.fxParams2.z);
+        float bank = shore.x, lake = shore.y;
 
         // v39.2.7 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚淡青，突出海岸线与舰队辨识度
         float3 shallowTint = float3(0.935, 1.046, 1.038);
@@ -727,6 +741,17 @@ extension MapRenderer {
             float streak = smoothstep(0.57,0.81,ripple*0.65+chop*0.35+faceLight);
             float sheen = (chop-0.49)*0.098 + (ripple-0.48)*0.073 + streak*0.145;
             rgb += mix(float3(0.73,0.90,0.98),float3(0.78,0.87,0.68),lake)*nearK*sheen;
+            if (lake > 0.0 && in.scale > 10.0) {
+                // Broken wind lanes follow the water clock and world position.
+                // Reuse the wave field; no extra texture or noise samples.
+                float openWater = 1.0 - smoothstep(0.06,0.76,bank);
+                float reach = lake * nearK * smoothstep(10.0,19.0,in.scale) * openWater;
+                float band = sin(fetch.y*0.48 + 4.2*swell + 1.8*fineSatin - tm*0.13);
+                float breeze = smoothstep(-0.52,0.82,band) * smoothstep(0.24,0.61,driftB);
+                float gleam = smoothstep(0.003,0.037,faceLight + (ripple-0.5)*0.044);
+                rgb = mix(rgb, basin * (0.89 + 0.10*breeze), reach*0.32);
+                rgb += float3(0.74,0.91,0.81) * reach * (faceLight*0.69 + breeze*gleam*0.085);
+            }
             float bed = smoothstep(0.38,0.97,bank)*nearK;
             rgb = mix(rgb,float3(0.69,0.66,0.45)+(chop-0.5)*0.14,bed*mix(0.12,0.38,lake));
         }

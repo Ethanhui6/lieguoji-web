@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.7.4 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】军事学说会在切换成功后再点亮，未能切换时保留原选项。窄屏和大字号下按钮会自动换列，切换对局后也不会再弹出旧提示。
+// 40.7.5 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】拉近湖面时，湖心能看到细小起伏和随风移动的波光，靠近岸边的水面逐渐平缓，深浅过渡更清楚。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

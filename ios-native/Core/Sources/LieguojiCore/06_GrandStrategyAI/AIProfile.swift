@@ -117,6 +117,9 @@ public enum AIProfile {
         let day: Int
         let diffPct: Int
         let aggPct: Int
+        // The political step may appoint a new marshal after the daily profile
+        // has already been read. Loaded worlds have no pre-appointment cache.
+        let offices: Double
     }
 
     private final class WeakWorldBox {
@@ -141,7 +144,8 @@ public enum AIProfile {
         let day = r.world.day.asInt
         let diffScale = Regimes.rule(r, "aiDifficulty")
         let aggScale = Regimes.rule(r, "aiAggression")
-        let key = CacheKey(day: day, diffPct: Int((diffScale * 100.0).rounded()), aggPct: Int((aggScale * 100.0).rounded()))
+        let key = CacheKey(day: day, diffPct: Int((diffScale * 100.0).rounded()), aggPct: Int((aggScale * 100.0).rounded()),
+                           offices: r.offices47.revision.optionalNumber ?? 0)
 
         if let hit = dayCache, hit.world.ref === r, hit.key == key {
             if let existing = hit.map[nationId] {

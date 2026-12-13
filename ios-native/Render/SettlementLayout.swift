@@ -9,6 +9,9 @@ struct SettlementLayout: Sendable {
         let sea: Bool
         let distance: Float
         var lake = false
+        // A second existing street may reach the same landing without
+        // crossing a boundary. The pier itself still faces the river.
+        var streetAxis: SIMD2<Float>?
     }
     // Art families, not a replacement for the world's culture or faith.
     static func style(for culture: String) -> Int {
@@ -81,17 +84,18 @@ struct SettlementLayout: Sendable {
         /// From the nearest public street to the dry end of the pier or
         /// market. Turn along the edge of the district on an oblique shore.
         func quayLane(to edge: Bank) -> (start: SIMD2<Float>, bend: SIMD2<Float>, end: SIMD2<Float>) {
-            let n = edge.outward
+            let n = edge.streetAxis ?? edge.outward
             let eastWest = abs(n.x) > abs(n.y)
             let direction: Float = (eastWest ? n.x : n.y) > 0 ? 1 : -1
             let reach: Float = shape == 3 ? (eastWest ? 4.41 : 4.01) : (medium ? 4.06 : 2.90)
             let start = center + (eastWest ? SIMD2(direction*reach,shape == 3 ? 0.41 : 0)
                                            : SIMD2(0,direction*reach)) * factor
-            let end = edge.point - n * (1.18 * factor)
+            let end = edge.point - edge.outward * (1.18 * factor)
             let bend = eastWest ? SIMD2(start.x,end.y) : SIMD2(end.x,start.y)
             let delta = bend-center
             let room = edge.distance - 0.22 * factor
-            return (start, delta.x*delta.x + delta.y*delta.y < room*room ? bend : start, end)
+            let keepCorner = edge.streetAxis != nil || delta.x*delta.x + delta.y*delta.y < room*room
+            return (start, keepCorner ? bend : start, end)
         }
         /// Trim the turn inside the dry approach triangle. A gate at the
         /// water's edge can have a very short or inward lead: keep it intact.
@@ -247,6 +251,9 @@ struct SettlementLayout: Sendable {
         let largeSeat: Bool
         let localStyle: Int
         var bank: Bank?
+        // The nearest water still limits building size. Only the landing
+        // and its footpath may slide along that same river bank.
+        var riverLanding: (edge: Bank, radius: Float, limit: Float)?
         let variation: UInt32
         var grade: SIMD2<Float>
         var alternateWard = false
@@ -290,7 +297,12 @@ struct SettlementLayout: Sendable {
         }
         func frontage(factor: Float, radius: Float) -> Bank? {
             guard let bank, bank.distance > 0, bank.distance <= factor * (radius + 1.35) else { return nil }
-            if bank.distance + 1.3 * factor <= neighbor { return bank }
+            if bank.distance + 1.3 * factor <= neighbor {
+                if let riverLanding, radius == riverLanding.radius, factor <= riverLanding.limit {
+                    return riverLanding.edge
+                }
+                return bank
+            }
             // A pier facing back towards the original anchor does not extend
             // the inland displacement a second time. Check its actual reach.
             guard reclaimedCoast else { return nil }
@@ -298,6 +310,95 @@ struct SettlementLayout: Sendable {
             let lot = neighbor + hypot(offset.x, offset.y)
             return hypot(pier.x, pier.y) + 1.3 * factor <= lot ? bank : nil
         }
+
+        func fittedScale(_ factor: Float, medium: Bool) -> Float {
+            guard medium, let bank else { return factor }
+            let n = bank.outward
+            let corner: Float = alternateWard ? 5.46 : 4.79
+            let support = min(corner, 4.16 * (abs(n.x) + abs(n.y)))
+            return min(factor, bank.distance / (support + 1.46))
+        }
+    }
+
+    /// The simulation owns the town centre. Where a border cuts the old
+    /// quay path, follow the actual river on its dry side, without moving
+    /// the settlement, widening its lot or granting a new harbour.
+    private static func localLanding(_ plot: Plot, map: WorldMap, picker: CellPicker,
+                                     river: RiverBankIndex, roads: SettlementRoads) -> (Bank,Float,Float)? {
+        typealias P = SIMD2<Float>
+        let size = plot.scaleClass(capital:nil,modern:false)
+        let full = min(size.target,plot.room/size.radius)
+        guard !plot.displayOnly, !plot.reclaimedCoast, full > 0,
+              let bank = plot.frontage(factor:full,radius:size.radius), !bank.sea, !bank.lake else { return nil }
+        let f = plot.fittedScale(full,medium:size.medium)
+        let site = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:plot.center,
+                            factor:f,shape:plot.localStyle,detailed:true,bank:bank,medium:size.medium)
+        func home(_ p: P) -> Bool {
+            guard let cell = picker.cell(atX:p.x,y:p.y), map.isLand(cell) else { return false }
+            return Int(map.province[cell]) == plot.province
+        }
+        let previous = site.quayLane(to:bank)
+        guard home(plot.center), !home(previous.start) || !home(previous.end) else { return nil }
+        let tangent = P(-bank.outward.y,bank.outward.x)
+        func accepts(_ edge: Bank) -> Bool {
+            let n = edge.outward, t = P(-n.y,n.x)
+            let path = site.quayWalk(to:edge)
+            guard home(path.start), home(path.end), roads.drySetback(from:previous.end,to:path.end),
+                  square(site.quayLane(to:edge).bend-plot.center) <= plot.neighbor*plot.neighbor else { return false }
+            // Require a continuous nearby waterfront and a dry connection
+            // between the two platforms, not a jump to the opposite bank.
+            for u: Float in [0.25,0.5,0.75] {
+                let q = bank.point+(edge.point-bank.point)*u
+                if river.nearest(to:q,within:f*1.5) == nil { return false }
+            }
+            for i: Float in [-1,0,1] {
+                let shore = edge.point+t*(1.38*f*i)
+                let lip = shore-n*(0.06*f), back = shore-n*(1.45*f)
+                guard max(square(shore-plot.center),square(back-plot.center)) <= plot.neighbor*plot.neighbor,
+                      home(lip), home(back), roads.drySetback(from:lip,to:back) else { return false }
+            }
+            let points = [path.start,path.near,path.mid,path.far,path.end]
+            for (a,b) in zip(points,points.dropFirst()) where a != b {
+                let d = b-a, side = P(-d.y,d.x)*(0.15*f/hypot(d.x,d.y))
+                for offset in [-side,P.zero,side] {
+                    guard home(a+offset), home(b+offset), home((a+b)*0.5+offset),
+                          roads.drySetback(from:a+offset,to:b+offset) else { return false }
+                }
+            }
+            var moved = site
+            moved.bank = edge
+            let half = P(1.38,0.725)*f
+            for road in roads.links[site.city] ?? [] {
+                if let lane = roads.approach(road,site:moved) {
+                    if lane.overlaps(centre:edge.point-n*half.y,half:half,normal:n) { return false }
+                } else if roads.shoreConnection(road,site:site,avoiding:[site]) != nil &&
+                          roads.shoreConnection(road,site:moved,avoiding:[moved]) == nil { return false }
+            }
+            return true
+        }
+        // Only the handful of affected towns reach this bounded search.
+        // Project from dry land to actual water, never to a guessed line.
+        for step in 0...48 {
+            for side: Float in [-1,1] where step != 0 || side < 0 {
+                let probe = bank.point+tangent*(side*Float(step)*f*0.125)-bank.outward*(f*1.4)
+                guard let foot = step == 0 ? bank.point : river.nearest(to:probe,within:f*2.5) else { continue }
+                let delta = foot-plot.center, offset = foot-probe
+                let distance = hypot(delta.x,delta.y), gap = hypot(offset.x,offset.y)
+                guard gap > f*0.08, distance >= bank.distance-0.001,
+                      distance <= f*(size.radius+3.5), distance <= plot.neighbor else { continue }
+                for n in (step == 0 ? [bank.outward] : [offset/gap,delta/distance]) {
+                    guard n.x*bank.outward.x+n.y*bank.outward.y > 0.62,
+                          n.x*delta.x+n.y*delta.y > distance*0.55 else { continue }
+                    var edge = Bank(point:foot,outward:n,sea:false,distance:distance)
+                    if accepts(edge) { return (edge,size.radius,full) }
+                    let sideStreet = abs(n.x) > abs(n.y) ? P(0,delta.y) : P(delta.x,0)
+                    guard max(abs(sideStreet.x),abs(sideStreet.y)) > distance*0.20 else { continue }
+                    edge.streetAxis = sideStreet
+                    if accepts(edge) { return (edge,size.radius,full) }
+                }
+            }
+        }
+        return nil
     }
 
     /// Some older province centres fall just across a border. Only take a
@@ -1112,6 +1213,9 @@ struct SettlementLayout: Sendable {
                 displayCenters[plot.point] = plot.center
             }
             plot.grade = relief.slope(at:plot.center)
+            if let approaches, plot.bank?.sea == false, !capitals.contains(i) {
+                plot.riverLanding = Self.localLanding(plot,map:map,picker:picker,river:rivers,roads:approaches)
+            }
             if let approaches, !plot.displayOnly, approaches.links[i] != nil {
                 let size = plot.scaleClass(capital:capitals.contains(i) ? false : nil, modern:false)
                 let factor = min(size.target,plot.room/size.radius)
@@ -1242,13 +1346,7 @@ struct SettlementLayout: Sendable {
             // Preserve the lot, area rank, quay selection and LOD hysteresis.
             // Only reduce the displayed assembly if its outer corner would
             // reach the back of the landing. Both meshes share this scale.
-            var fitted = factor
-            if medium, let bank = plot.bank, facing != nil || waterfront != nil {
-                let n = bank.outward
-                let corner: Float = plot.alternateWard ? 5.46 : 4.79
-                let support = min(corner, 4.16 * (abs(n.x) + abs(n.y)))
-                fitted = min(factor, bank.distance / (support + 1.46))
-            }
+            let fitted = plot.fittedScale(factor,medium:medium && (facing != nil || waterfront != nil))
             let instance = Instance(city: plot.index,province: plot.province,
                                     anchor: plot.point,center: center,factor: fitted,
                                     shape: palace ? 3 : (modern ? 2 : plot.localStyle),detailed: high,

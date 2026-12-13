@@ -80,6 +80,9 @@ import LieguojiCore
         var mouths = 0, turnarounds = 0, junctions = 0
         var extended = 0, tapered = 0
         var sample = [String:Int]()
+        var landings = [String](), remaining = 0
+        var bounds = [Int:(P,Float)]()
+        layout.forEachTownFootprint { city,center,radius in bounds[city] = (center,radius) }
         var aligned = 0, restoredHome = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
@@ -105,6 +108,28 @@ import LieguojiCore
                 precondition(inspection.pressProvince(at:p,map:map,picker:picker) == c.province)
             }
             check(site.center)
+            if let bank = site.bank, !bank.sea, !bank.lake {
+                func home(_ p: P) -> Bool {
+                    guard let cell = picker.cell(atX:p.x,y:p.y), map.isLand(cell) else { return false }
+                    return Int(map.province[cell]) == c.province
+                }
+                let path = site.quayWalk(to:bank)
+                if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
+                let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜"]
+                if selected.contains(c.name), home(path.start), home(path.end) {
+                    let (center,radius) = bounds[i]!
+                    precondition(center == site.center && bank.distance + 1.95*site.factor <= radius+0.001)
+                    let walk = [path.start,path.near,path.mid,path.far,path.end]
+                    for p in walk {
+                        let v = p-center
+                        precondition(home(p) && hypot(v.x,v.y) <= radius)
+                    }
+                    for (a,b) in zip(walk,walk.dropFirst()) where a != b {
+                        precondition(roads.drySetback(from:a,to:b))
+                    }
+                    landings.append(c.name)
+                }
+            }
             inspected += 1
             if site.displayOnly { drySeats += 1 }
             if let original = bare.pressProvince(at:site.center,map:map,picker:picker), original != c.province {
@@ -272,6 +297,8 @@ import LieguojiCore
         precondition(eased > 0 && bridges > 0 && shores > 0)
         precondition(foreign > 0 && piers > 0)
         print("Same emblem and street centres",inspected,"offset from original target",aligned,"back on home ground",restoredHome)
+        print("Home river landings",landings,"remaining border paths",remaining)
+        precondition(!landings.isEmpty)
         print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)
         precondition(tails > 0)

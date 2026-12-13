@@ -365,11 +365,15 @@ struct SettlementRoads: Sendable {
 extension SettlementRoads.Lane {
     /// Clip each centreline segment against the occupied lot plus both
     /// shoulders. Endpoints alone miss a street passing through a corner.
-    fileprivate func overlaps(centre: P, half: P) -> Bool {
+    func overlaps(centre: P, half: P, normal: P? = nil) -> Bool {
         let radius = half + P(repeating:halfWidth)
         for (a,b) in zip(points,points.dropFirst()) {
             var lo: Float = 0, hi: Float = 1
-            let p = a-centre, d = b-a
+            var p = a-centre, d = b-a
+            if let n = normal {
+                p = P(p.x*n.y-p.y*n.x, p.x*n.x+p.y*n.y)
+                d = P(d.x*n.y-d.y*n.x, d.x*n.x+d.y*n.y)
+            }
             for axis in 0..<2 {
                 if d[axis] == 0 {
                     if abs(p[axis]) > radius[axis] { hi = -1; break }

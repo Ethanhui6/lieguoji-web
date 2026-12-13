@@ -4,7 +4,7 @@
 
 ## 本批十版 · 40.9.4 至 41.0.3
 
-**本地已提交 10/10 版。** 上版 [40.9.3 已推送](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49146070964)。[已发布的安装包](https://github.com/Ethanhui6/lieguoji-web/releases/latest)。
+**本地已提交 10/10 版，尚未推送。** 上版 [40.9.3 重新打包中](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。[已发布的安装包](https://github.com/Ethanhui6/lieguoji-web/releases/latest)。
 
 | 版本 | 原计划 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@
 
 ## 已推送 · 40.8.4 至 40.9.3
 
-**10/10 版已推送。** [main 提交](https://github.com/Ethanhui6/lieguoji-web/commit/e421dc9e71ec750f5a362aba840e65747167f3b1) · [iOS 构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49146070964)。上一版下载 [40.8.3 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v40.8.3/lieguoji-40.8.3-build482-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.8.3) · [云端构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49139439454)。
+**10/10 版已推送。** [首次归档](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49146070964) 在 45 分钟时超时。已将上限延至 90 分钟，同版补推，游戏内容不变。 [main 提交](https://github.com/Ethanhui6/lieguoji-web/commit/3d0501b0234582bece7c1ad3e8f33ae5e5ecd1b0) · [iOS 构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。上一版下载 [40.8.3 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v40.8.3/lieguoji-40.8.3-build482-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.8.3) · [云端构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49139439454)。
 
 | 版本 | 原计划 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|

@@ -33,7 +33,7 @@ extension MapRenderer {
     struct LandOut { float4 position [[position]]; float4 color; float2 world; float scale; };
     struct FlatOut { float4 position [[position]]; };
     struct QuadOut { float4 position [[position]]; float2 uv; };
-    struct SeaOut { float4 position [[position]]; float2 uv; float2 world; float scale; };
+    struct SeaOut { float4 position [[position]]; float2 uv; float2 world; float scale; float2 slope; };
     struct DeskOut { float4 position [[position]]; float2 uv; float2 screenPx; };
     struct ScrollRingOut { float4 position [[position]]; float2 world; };
 
@@ -99,6 +99,39 @@ extension MapRenderer {
         float4 offset = placements[instance].offset;
         WeatherPalaceOut o;
         float4 a = v[id].site;
+        if (offset.w == 0.5) {
+            float close = smoothstep(8.0,20.0,u.scale);
+            float z = a.z * close * min(1.32,u.fxParams.x);
+            o.position = clip(a.xy,u,float2(0.0,-z*u.cameraBasis.w*u.scale));
+            o.position.z = 0.075 + z*0.041;
+            o.place = float3(a.xy,z);
+            o.color = v[id].paint;
+            o.finish = float3(a.w,close,-1.0);
+            return o;
+        }
+        if (offset.w < -0.5) {
+            // The stored position and separation are shared with the selected unit.
+            // Preserve scale, heading and RGB dye independently as the camera turns.
+            float presence = smoothstep(11.0, 17.0, u.scale);
+            float px = scene.w * u.iconZoom;
+            float factor = px * offset.z / max(u.scale, 0.001);
+            float3 loc = a.xyz * factor;
+            loc.xy = float2(loc.x*turn.x - loc.y*turn.y, loc.x*turn.y + loc.y*turn.x);
+            bool mooring = offset.w < -1.5;
+            float2 anchor = scene.xy + (mooring ? offset.xy * smoothstep(13.0, 23.0, u.scale) : float2(0.0));
+            float2 shift = mooring ? float2(0.0) : offset.xy*px;
+            o.position = clip(anchor + loc.xy, u, shift + float2(0.0,-loc.z*u.cameraBasis.w*u.scale));
+            o.position.z = 0.67 + min(0.29,loc.z*0.051);
+            float4 pigment = v[id].paint;
+            float3 livery = saturate(float3(turn.z,turn.w,scene.z)*0.86+0.135);
+            float3 day = mix(pigment.xyz, livery*(0.57 + pigment.y*0.55), saturate(-pigment.w));
+            float night = saturate(u.landTint.w);
+            float3 lamps = a.w*night*float3(0.96,0.55,0.15);
+            o.color = float4(day * mix(float3(1.0),float3(0.53,0.62,0.77),night) + lamps, presence);
+            o.place = float3(anchor + loc.xy, loc.z);
+            o.finish = float3(a.z,a.w,night);
+            return o;
+        }
         // Quarter turns in the two north courtyards. Rotate roofs, walls,
         // lintels and trim together but leave the shared street in place.
         if (offset.w > 1.5 && a.y < -0.20 && abs(a.x) > 0.20 &&
@@ -139,10 +172,43 @@ extension MapRenderer {
         o.finish = float3(a.z, a.w, scene.z);
         return o;
     }
+    static float fbm2(float2 p);
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]]) {
         float4 weather = localWeather(in.place.xy, u, field);
         float shelter = weatherShadow(in.place.xy, weather, u);
+        if (in.finish.z < -0.5) {
+            // Continuous normals carry the main ridge. Broken bedding follows
+            // its elevation, and snow holds on shelves rather than cliff walls.
+            float3 rawFace = cross(dfdx(in.place),dfdy(in.place));
+            float3 face = rawFace*sign(rawFace.z)*rsqrt(max(1e-18,dot(rawFace,rawFace)));
+            float3 normal = normalize(mix(in.color.xyz,face,0.28) + float3(0.0,0.0,0.0001));
+            float alt = in.finish.x, grade = in.color.w;
+            float2 xy = in.place.xy;
+            float ridge = fbm2(xy*0.58 + normal.xy*0.78);
+            float debris = fbm2(xy*2.22 + ridge*1.78);
+            float zBand = alt*0.17 + ridge*1.6 + debris*0.42;
+            float gouge = 1.0-smoothstep(0.035,0.18,abs(fract(zBand)-0.5));
+            float slope = saturate(length(normal.xy)*1.72 + grade*0.31);
+            float cover = smoothstep(41.0,57.0,alt) * in.finish.y;
+            if (cover < 0.003) discard_fragment();
+            float facet = (ridge-0.5)*0.26 + (debris-0.5)*0.13;
+            float litFace = saturate(dot(normal,float3(-0.65,-0.63,0.426))+facet);
+            float3 woodland = mix(float3(0.22,0.315,0.226),float3(0.52,0.55,0.338),ridge);
+            float3 slate = mix(float3(0.245,0.287,0.316),float3(0.63,0.539,0.404),ridge);
+            float3 rock = mix(woodland,slate,saturate(smoothstep(52.0,73.0,alt)*0.90+slope*0.54));
+            rock *= 0.94+(debris-0.47)*0.35-gouge*slope*0.23;
+            float drift = weather.r*u.fxParams2.y;
+            float snowline = alt + 9.0*ridge + 4.0*debris - slope*8.0 + 19.0*drift;
+            float snow = smoothstep(74.0,88.0,snowline) * smoothstep(0.46,0.91,normal.z);
+            float wind = saturate((ridge-0.5)*1.5 + debris*0.4 + slope*0.9);
+            snow *= 1.0 - 0.81*smoothstep(0.60,0.96,wind);
+            rock = mix(rock,float3(0.931,0.965,1.0),snow);
+            float3 shade = mix(float3(0.32,0.43,0.595),float3(1.25,1.19,1.092),litFace);
+            rock *= mix(float3(1.0),shade,u.lighting)*(1.0-shelter);
+            rock *= u.landTint.rgb;
+            return float4(rock,cover*mix(0.43,0.94,u.pad2));
+        }
         float lit = saturate(in.finish.y * in.finish.z);
         float3 rgb = in.color.rgb * (1.0 - shelter * (1.0 - lit));
         if (u.weatherState.x > 0.5) {
@@ -225,7 +291,25 @@ extension MapRenderer {
     }
     struct ColoredVertex { packed_float2 position; packed_float4 color; };
     vertex ColorOut coloredVertex(uint id [[vertex_id]], const device ColoredVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
-        ColorOut o; o.position = clip(float2(v[id].position), u, float2(0.0)); o.color = float4(v[id].color); o.color.a *= u.alpha; return o;
+        ColorOut o;
+        float2 pos = float2(v[id].position);
+        // Only the dedicated route draws bind six vertices per segment. Recover
+        // its centreline and retract the square caps as well as the stroke.
+        if (u.pad3 < 0.0) {
+            uint slot = id%6u, base = id-slot;
+            bool start = slot == 0u || slot == 1u || slot == 4u;
+            float2 p = float2(v[base + (start ? 0u : 2u)].position);
+            float2 q = float2(v[base + (start ? 1u : 5u)].position);
+            float2 n = (p-q)*0.5;
+            float2 axis = float2(n.y,-n.x);
+            float2 path = (p+q)*0.5 + (start ? axis : -axis);
+            float k = min(1.0,-u.pad3/max(0.001,length(p-q)*u.scale));
+            pos = mix(path,pos,k);
+        }
+        o.position = clip(pos,u,float2(0.0));
+        o.color = float4(v[id].color);
+        o.color.a *= u.alpha;
+        return o;
     }
     fragment float4 colorFragment(ColorOut in [[stage_in]]) { return in.color; }
 
@@ -324,6 +408,18 @@ extension MapRenderer {
                 float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.030, 0.054, u.pad2);
                 rgb *= 1.0 + fineTooth * tactZoom;
 
+                if (in.scale > 6.5) {
+                    // A slow meandering substrate with smaller grains. Both
+                    // remain fixed to the same patch when panning or rotating.
+                    float reliefZoom = smoothstep(6.5,22.0,in.scale)*k;
+                    float2 ground = in.world;
+                    float earth = fbm2(ground*0.63 + fineTooth*6.0);
+                    float fleck = fbm2(ground*float2(2.7,3.45) + earth*1.6);
+                    float vein = 1.0 - smoothstep(0.012,0.11,abs(earth+fleck*0.085-0.43));
+                    float mineral = smoothstep(0.31,0.75,earth+0.24*fleck);
+                    rgb *= 1.0+((earth-0.49)*0.13+(fleck-0.49)*0.106 - 0.031*vein)*reliefZoom;
+                    rgb += (mineral-0.5)*float3(0.044,0.024,-0.022)*reliefZoom;
+                }
                 float stepW = 96.0;
                 float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
                 float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
@@ -473,6 +569,41 @@ extension MapRenderer {
         o.uv = c;
         o.world = w;
         o.scale = u.scale;
+        o.slope = float2(0.0);
+        return o;
+    }
+    vertex SeaOut waterVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]],
+                              constant QuadUniforms& q [[buffer(3)]], constant float4& grid [[buffer(4)]],
+                              texture2d<float> chart [[texture(0)]]) {
+        const float2 corners[6] = {float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
+        float2 v = corners[id%6u];
+        float2 w = v * q.size;
+        float height = 0.0;
+        float2 tilt = float2(0.0);
+        if (grid.z >= 1.0) {
+            uint cell = id/6u, columns = uint(grid.z);
+            float2 lattice = grid.xy + float2(float(cell%columns),float(cell/columns)) + v;
+            w = min(lattice * grid.w, q.size);
+            constexpr sampler shoreFilter(coord::normalized, address::clamp_to_edge, filter::linear);
+            float mask = chart.sample(shoreFilter,w/q.size,level(0.0)).a;
+            float bank = u.fxParams2.z > 2.5 ? saturate(mask*(255.0/104.0)) : mask;
+            float2 end = min(w,q.size-w);
+            float strength = (1.0-smoothstep(0.035,0.54,bank))*smoothstep(0.0,2.0,min(end.x,end.y));
+            strength *= smoothstep(12.0,21.0,u.scale);
+            float2 k = float2(0.49,0.74), crossK = float2(-0.67,0.31);
+            float clock = u.fxParams2.w;
+            float a = dot(k,w) - 0.73*clock;
+            float b = dot(crossK,w) - 0.53*clock;
+            height = strength * (0.061*sin(a)+0.032*sin(b));
+            tilt = strength * (0.061*k*cos(a)+0.032*crossK*cos(b));
+        }
+        SeaOut o;
+        o.position = clip(w,u,float2(0.0,-height*u.cameraBasis.w*u.scale));
+        o.position.z = u.seaDepthBias;
+        o.uv = w/q.size;
+        o.world = w;
+        o.scale = u.scale;
+        o.slope = tilt;
         return o;
     }
     fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]]) {
@@ -521,8 +652,25 @@ extension MapRenderer {
         float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;
         rgb += swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse;
         rgb += float3(0.97, 0.95, 0.89) * softGlint;
+        float faceLight = dot(in.slope,float2(0.64,0.77));
+        rgb += float3(0.61,0.83,0.76)*faceLight
+            + float3(0.075,0.068,0.045)*smoothstep(0.036,0.066,faceLight)*shimmerMask;
         float3 basin = mix(float3(0.21,0.46,0.46), float3(0.59,0.77,0.66), smoothstep(0.02, 0.98, bank));
         rgb = mix(rgb, basin + fineSatin * 0.026 + swell * 0.035, lake * (0.44 + 0.32 * detail));
+
+        // Two wind scales. Offshore facets roll with the displaced surface,
+        // sheltered inland water has short broken reflections and a silt bed.
+        if (in.scale > 7.0 && u.lighting > 0.01) {
+            float nearK = smoothstep(7.0,22.0,in.scale)*u.lighting;
+            float2 fetch = float2(w.x*0.78+w.y*0.63, w.y*0.78-w.x*0.63);
+            float chop = fbm2(fetch*float2(0.56,2.45)+float2(swell*1.8,-tm*0.19));
+            float ripple = fbm2(fetch*float2(1.68,4.17)+float2(tm*0.16,driftB*1.5-tm*0.28));
+            float streak = smoothstep(0.57,0.81,ripple*0.65+chop*0.35+faceLight);
+            float sheen = (chop-0.49)*0.098 + (ripple-0.48)*0.073 + streak*0.145;
+            rgb += mix(float3(0.73,0.90,0.98),float3(0.78,0.87,0.68),lake)*nearK*sheen;
+            float bed = smoothstep(0.38,0.97,bank)*nearK;
+            rgb = mix(rgb,float3(0.69,0.66,0.45)+(chop-0.5)*0.14,bed*mix(0.12,0.38,lake));
+        }
 
         // 水色跟随岸线。远处不叠浪，近岸碎白的浪脊向岸边收拢。
         if (u.fxParams2.z > 0.5 && in.scale > 2.0) {
@@ -626,8 +774,32 @@ extension MapRenderer {
                         (side == 2 ? float2(0,-e) : float2(0,h)));
         float2 extent = side < 2 ? float2(e,h+2*e) : float2(w,e);
         ScrollRingOut out;
-        out.world = origin + corners[id] * extent;
-        out.position = clip(out.world, u, float2(0));
+        // Forty joined strips form a rounded spine and a shallow silk lip.
+        // Both ends meet the desk at zero height, including the corner seam.
+        float2 c = corners[id%6u];
+        uint strip = id / 6u;
+        float t = side < 2 ? (float(strip)+c.x)/120.0 : (float(strip%40u)+c.y)/40.0;
+        float endFade = 1.0;
+        if (side<2) {
+            c.x=t;
+        } else {
+            // Fold the lip down *along* the last handspan at both ends.
+            // Adjacent strips share exactly the same end vertices.
+            float rim = min(0.25, b.x / max(1.0,w));
+            float boundaries[4] = {0.0,rim,1.0-rim,1.0};
+            uint cornerIndex = strip / 40u + uint(c.x);
+            endFade = (cornerIndex == 0u || cornerIndex == 3u) ? 0.0 : 1.0;
+            c.x = boundaries[cornerIndex];
+            c.y=t;
+        }
+        out.world = origin + c * extent;
+        float outward = (side==0 || side==2 ? 1.0-t : t)*e;
+        float uRoll = saturate((b.x-outward)/max(0.001,b.x*0.438));
+        float uSilk = saturate(1.0-outward/max(0.001,b.y));
+        float hRoll = sqrt(max(0.0,4.0*uRoll*(1.0-uRoll))) * b.x * 0.161;
+        float hLip = sin(uSilk*3.14159265)*b.y*0.081;
+        float lift = side<2 ? hRoll : hLip*endFade;
+        out.position = clip(out.world,u,float2(0,-lift*u.scale*u.cameraBasis.w));
         return out;
     }
     static float mountDistance(float2 v, float2 size) {
@@ -667,6 +839,9 @@ extension MapRenderer {
             float oak = 0.74 + 0.30*sin(cylinder*3.141593) + 0.20*spec;
             float fold = 1.0 - 0.21*exp(-abs(strip-0.43)*21.0);
             color *= mix(oak,fold,smoothstep(0.392,0.46,strip));
+            float ends = 1.0 - smoothstep(0.02,0.085,abs(pin-0.66));
+            float collar = ends * (1.0-smoothstep(0.37,0.46,strip)) * (1.0-step(0.99,pin));
+            color = mix(color,float3(0.78,0.58,0.29)*(0.76+0.41*spec),0.82*collar);
             color *= 1.0-0.24*bevel;
             float topRound = (q.y+t+cap)/r - 0.09*pow(abs(cylinder-0.5)*2.0,2.0);
             float mask = smoothstep(-edge*0.4,edge*0.4,min(rim,topRound));
@@ -684,6 +859,8 @@ extension MapRenderer {
             curl -= 0.21*exp(-pow(abs(bar-0.88)*12.0,2.0));
             color *= curl * (p.y < 0.0 ? 1.03 : 0.91);
             color = mix(color,float3(0.97,0.91,0.77),0.78*smoothstep(0.87,0.94,bar));
+            float layers = smoothstep(0.86,0.935,bar)*smoothstep(10.0,21.0,t*u.scale);
+            color *= 1.0-layers*(0.074+0.067*cos(bar*138.0));
             color *= 1.0-0.58*smoothstep(0.965,1.0,bar);
             color *= 1.0-0.32*exp(-q.x/(r*0.31));
             alpha = 1.0;
@@ -779,6 +956,7 @@ extension MapRenderer {
         SpriteOut o;
         o.position = clip(walk, u, (corner + shift) * pixels + extraPx);
         o.uv = baseCorner + 0.5;
+        tint.a *= 1.0 - s.sizePad.z * smoothstep(11.0, 17.0, u.scale);
         o.tint = tint;
         return o;
     }
@@ -1322,7 +1500,8 @@ extension MapRenderer {
         o.position = clip(anchor, u, delta);
         o.uv = corner;
         o.kind = inst.kind;
-        o.color = float4(1.0, 1.0, 1.0, u.alpha);
+        float portFade = inst.kind == 1.0 ? 1.0 - u.pad3 * smoothstep(11.0, 17.0, u.scale) : 1.0;
+        o.color = float4(1.0, 1.0, 1.0, u.alpha * portFade);
         return o;
     }
     fragment float4 gpuLandmarkFragment(GPULandmarkOut in [[stage_in]]) {

@@ -235,6 +235,12 @@ extension MapLayers {
     }
 
     public static func fineDetail(_ map: WorldMap, mouths: RiverMouth) -> ColoredMesh {
+        surveyDetail(map, mouths:mouths).mesh
+    }
+
+    /// Quads from roadStart onwards are survey marks, not passable links.
+    /// Retain the boundary so the renderer can taper only these strokes.
+    public static func surveyDetail(_ map: WorldMap, mouths: RiverMouth) -> (mesh: ColoredMesh, roadStart: Int) {
         var m = ColoredMesh()
         let road = RGB(hex: 0x5A4223)
         let coastIndex = MapEngraving.CoastIndex(map)
@@ -279,6 +285,7 @@ extension MapLayers {
         // 2. 只在真实河带入海的地方铺浅沙，避免低地出现无源的蓝斑。
         mouths.append(to: &m)
 
+        let roadStart = m.vertexCount
         // 3. 城际驿道示意
         var firstCity = [Int: (Float, Float)]()
         for c in map.meta.cities where firstCity[c.province] == nil { firstCity[c.province] = (c.x, c.y) }
@@ -330,6 +337,6 @@ extension MapLayers {
                 }
             }
         }
-        return m
+        return (m, roadStart)
     }
 }

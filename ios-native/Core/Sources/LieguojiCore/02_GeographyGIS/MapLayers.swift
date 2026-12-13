@@ -1446,6 +1446,7 @@ public enum MapLayers {
         public let provinceLines: [Float], relief: [Float], outlines: [Float], icons: [Float]
         public let sdfCoasts: [Float], sdfFrontiers: [Float]
         public let ornaments: [Float], fine: [Float], sea: [UInt8]
+        public let postRoadStart: Int
         public let lakes: [UInt8]
         /// RevealFields.swift.
         public let reveal: [Float]
@@ -1481,6 +1482,7 @@ public enum MapLayers {
         var ico: [Float] = []
         var orn: [Float] = []
         var fin: [Float] = []
+        var roadStart = 0
         var seaMask: [UInt8] = []
         var lakeMask: [UInt8] = []
         var rev: [Float] = []
@@ -1506,8 +1508,8 @@ public enum MapLayers {
                 let l = InlandWater.mask(map, cells: cells)
                 lock.lock(); orn = v; lakeMask = l; lock.unlock()
             case 5:
-                let v = fineDetail(map, mouths: mouths).vertices
-                lock.lock(); fin = v; lock.unlock()
+                let v = surveyDetail(map, mouths: mouths)
+                lock.lock(); fin = v.mesh.vertices; roadStart = v.roadStart; lock.unlock()
             case 6:
                 let v = waterlines(map)
                 lock.lock(); seaMask = v; lock.unlock()
@@ -1526,7 +1528,7 @@ public enum MapLayers {
             }
         }
         try cancelFlag?.throwIfCancelled()
-        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, lakes: lakeMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, postRoadStart: roadStart, lakes: lakeMask, reveal: rev, rivers: riv, scrollFrame: frame)
         #else
         let pLines = sdfProvinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
         let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
@@ -1534,7 +1536,7 @@ public enum MapLayers {
         let coastsSdf = sdfCoastOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
         let frontiersSdf = sdfFrontierOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
         let orn = ornaments(map, lakeCells: cells).vertices; try cancelFlag?.throwIfCancelled()
-        let fin = fineDetail(map, mouths: mouths).vertices; try cancelFlag?.throwIfCancelled()
+        let fin = surveyDetail(map, mouths: mouths); try cancelFlag?.throwIfCancelled()
         let seaMask = waterlines(map); try cancelFlag?.throwIfCancelled()
         let lakeMask = InlandWater.mask(map, cells: cells); try cancelFlag?.throwIfCancelled()
         let rev = revealFields(map); try cancelFlag?.throwIfCancelled()
@@ -1549,8 +1551,9 @@ public enum MapLayers {
             sdfCoasts: coastsSdf,
             sdfFrontiers: frontiersSdf,
             ornaments: orn,
-            fine: fin,
+            fine: fin.mesh.vertices,
             sea: seaMask,
+            postRoadStart: fin.roadStart,
             lakes: lakeMask,
             reveal: rev,
             rivers: riv,

@@ -10,6 +10,7 @@ enum SettlementArchitecture {
         case kura, hanok, delta, souk, basilica, timber, pasture, stepwell
         case andes, terraces, highland, canals, guildhall
         case steam, freight, textile, exchange, turbine, marina
+        case walledMarket, courtyardBlocks
 
         var id: Int { SettlementArt.count + rawValue }
         var core: Bool { rawValue <= Self.hillStation.rawValue }
@@ -47,6 +48,8 @@ enum SettlementArchitecture {
             case .exchange: return "近代都会 · 退台商厦与电报楼"
             case .turbine: return "现代 · 机房、冷却构架与管廊"
             case .marina: return "现代滨水 · 弧面客运厅与遮阳廊"
+            case .walledMarket: return "古代通衢 · 夯土外垣、角楼与沿街铺舍"
+            case .courtyardBlocks: return "近现代内陆 · 沿街商铺与退院住宅"
             }
         }
     }
@@ -124,19 +127,21 @@ enum SettlementArchitecture {
                     }
                 }
                 if era == "modern" || era == "coldwar" {
-                    return Plan(nil, waterfront ? .marina : (trading ? .turbine : nil))
+                    return Plan(nil, waterfront ? .marina : (site.junction ? .turbine : .courtyardBlocks))
                 }
                 let core: Model? = site.upland ? .hillStation :
                     (site.style == 0 && waterfront && alternate ? .arcade : nil)
-                if era == "ww1" && !waterfront { return Plan(core, .steam) }
                 if waterfront { return Plan(core, .freight) }
+                if era == "ww1" && site.junction { return Plan(core, .steam) }
+                if site.upland || (site.populated && !site.junction) { return Plan(core, .courtyardBlocks) }
                 if trading { return Plan(core, alternate ? .textile : .exchange) }
-                return Plan(core, site.reserves ? .granaries : nil)
+                return Plan(core, site.reserves ? .granaries : .courtyardBlocks)
             }
             switch site.style {
             case 0:
                 if waterfront { return Plan(nil, .wares) }
                 if site.reserves { return Plan(nil, .granaries) }
+                if site.junction && !alternate { return Plan(nil, .walledMarket) }
                 if trading && alternate { return Plan(nil, .eastGuild) }
                 return Plan(nil, site.upland ? .craftKilns : nil)
             case 4: return Plan(nil, .kura)
@@ -788,6 +793,68 @@ private final class CityMasonry {
         }
     }
 
+    /// A compact octagonal enceinte. The four breaks line up with the
+    /// existing road mouths. The wide south forecourt is kept clear.
+    private func marketWalls() {
+        let earth = clay * 1.06
+        for side in sides {
+            for end in sides {
+                let gap: Float = end > 0 ? 1.42 : 0.34
+                let span = 2.28 - gap
+                block(side*(gap+span/2),end*4.04,0,span,0.145,0.236,earth,0.94)
+                block(side*4.04,end*1.31,0,0.145,1.94,0.236,earth,0.94)
+                // The bevel stays inside both the dry radius and the side streets.
+                bay(side*3.16,end*3.16)
+                axis = P(side*0.70710677,-end*0.70710677,0)
+                block(0,0,0,2.51,0.143,0.236,earth,0.94)
+                bay(0,0)
+                let x = side*2.196, y = end*3.942
+                block(x,y,0,0.319,0.292,0.37,stone,0.87)
+                block(x,y,0.37,0.228,0.22,0.16,wood)
+                hip(x,y,0.53,0.372,0.346,0.12,slate)
+                if detail {
+                    block(side*4.04,end*0.415,0,0.196,0.164,0.389,stone)
+                    block(side*(gap+0.055),end*4.04,0,0.14,0.207,0.372,stone)
+                    for k in 0..<4 {
+                        block(side*4.04,end*(0.777+Float(k)*0.382),0.235,0.11,0.183,0.066,earth)
+                    }
+                }
+            }
+            shop(side*1.202,-3.531,1.64,0.623,0.34,wall,roof:slate)
+            colonnade(side*1.202,-3.197,1.565,0,0.302,4,beam)
+            for end in sides {
+                bay(side*3.53,end*1.241,turn:side)
+                shop(0,0,1.66,0.666,0.311,end < 0 ? wall : wood,roof:end < 0 ? slate : green)
+                bay(0,0)
+            }
+            shop(side*1.765,3.463,0.687,0.612,0.249,brick,roof:slate)
+        }
+    }
+
+    /// A continuous retail edge on the cross street, an open forecourt and
+    /// staggered residential wings. No rail or harbour is inferred here.
+    private func courtyardBlocks() {
+        for s in sides {
+            let x = s*1.373
+            shop(x,-3.72,1.968,0.552,s < 0 ? 0.727 : 0.538,limestone,floors:3)
+            shop(x+s*0.808,-3.292,0.355,0.348,0.379,brick,floors:2)
+            yard(x,-3.27,1.251,0.342,stone*1.14)
+            if detail {
+                tree(x,-3.258,0.408,evergreen:false)
+                block(x,-3.456,0.256,1.772,0.118,0.024,green)
+            }
+            for end in sides {
+                bay(s*3.541,end*1.357,turn:s)
+                let height: Float = s == end ? 0.812 : 0.596
+                shop(-0.48,0,0.953,0.746,height,wall,floors:3)
+                shop(0.555,-0.107,0.782,0.492,0.424,brick,floors:2)
+                if detail { block(0.554,0.146,0.244,0.761,0.152,0.03,copper) }
+                bay(0,0)
+            }
+            shop(s*1.885,3.543,0.939,0.831,0.382,limestone,floors:2)
+        }
+    }
+
     func outskirts(_ model: Model) {
         let paving = stone*1.163
         let industrial = model == .shikumen || model == .hillside || model.rawValue >= Model.steam.rawValue
@@ -797,11 +864,13 @@ private final class CityMasonry {
             yard(s*2.91,-0.12,0.22,5.40,paving*0.89)
             yard(s*1.58,-2.93,2.85,0.19,paving*0.94,0.005)
             yard(s*2.02,2.94,1.80,0.18,paving*0.92,0.005)
-            if detail && model != .pasture && model != .souk {
+            if detail && model != .pasture && model != .souk && model != .walledMarket {
                 tree(s*3.411,2.748,0.563,evergreen:model == .timber || model == .highland)
                 tree(s*3.542,-2.715,0.489,evergreen:true)
             }
         }
+        if model == .walledMarket { marketWalls(); return }
+        if model == .courtyardBlocks { courtyardBlocks(); return }
         for s in sides {
             bay(s*1.382,-3.543)
             frontage(model,left:s < 0)

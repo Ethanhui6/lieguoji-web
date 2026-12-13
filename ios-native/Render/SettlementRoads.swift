@@ -30,6 +30,44 @@ struct SettlementRoads: Sendable {
         water = RiverCrossings(map.rivers)
     }
 
+    private static func gate(for road: CityRoad) -> CityGate? {
+        let approach = (road.crossing == road.end ? road.start : road.crossing)-road.end
+        guard approach != .zero else { return nil }
+        return abs(approach.x)>abs(approach.y) ? (approach.x>0 ? .east:.west) : (approach.y>0 ? .south:.north)
+    }
+
+    /// Pick a real, usable entrance for the prominent facade, once at world
+    /// setup. A longer graph edge is not necessarily a more important street.
+    /// Prefer a broad approach, a straight run and a gentle climb into town.
+    func mainStreet(at site: SettlementLayout.Instance) -> P? {
+        guard let roads = links[site.city], !site.displayOnly, site.shape != 3 else { return nil }
+        var candidates: [(road: CityRoad, score: Float, tie: UInt32, axis: P)] = []
+        candidates.reserveCapacity(roads.count)
+        for road in roads {
+            guard let gate = Self.gate(for:road) else { continue }
+            let apron = SettlementMarch.Street(gate: gate, palace: false, medium: site.medium).apron
+            let axis = apron / max(abs(apron.x), abs(apron.y))
+            let delta = road.start - site.center
+            let straight = (axis.x * delta.x + axis.y * delta.y) / max(0.001, hypot(delta.x, delta.y))
+            let grade = abs(axis.x * site.grade.x + axis.y * site.grade.y)
+            let tie = (UInt32(gate.rawValue) &+ site.variation) & 3
+            candidates.append((road, straight - grade * 4, tie, axis))
+        }
+        // Try the straightest route first. As soon as a full-width approach
+        // wins, none of the others needs an extra coastline or bridge query.
+        candidates.sort { $0.score == $1.score ? $0.tie > $1.tie : $0.score > $1.score }
+        let full = min(0.16,site.factor*0.36)
+        var best: (score: Float, axis: P)?
+        for candidate in candidates {
+            if let best, best.score >= candidate.score { break }
+            guard let path = lane(candidate.road, site:site) else { continue }
+            let score = candidate.score - (full-path.halfWidth) * 8
+            if let best, best.score >= score { continue }
+            best = (score, candidate.axis)
+        }
+        return best?.axis
+    }
+
     /// Join intervals by chainage before accepting dry abutments. A bend at
     /// the middle of a river splits a single span across two graph segments.
     static func spans(points: [P], water: RiverCrossings, halfWidth: Float = 0.16) -> [Span]? {
@@ -62,9 +100,7 @@ struct SettlementRoads: Sendable {
         guard !site.displayOnly, road.city == site.city, road.province == site.province, site.factor > 0,
               map.meta.cities.indices.contains(site.city), map.meta.cities[site.city].province == site.province,
               abs(road.end.x-site.anchor.x) <= 0.002, abs(road.end.y-site.anchor.y) <= 0.002 else { return nil }
-        let approach = (road.crossing == road.end ? road.start : road.crossing)-road.end
-        guard approach != .zero else { return nil }
-        let side: CityGate = abs(approach.x)>abs(approach.y) ? (approach.x>0 ? .east:.west) : (approach.y>0 ? .south:.north)
+        guard let side = Self.gate(for:road) else { return nil }
         let apron = SettlementMarch.Street(gate:side,palace:site.shape == 3,medium:site.medium).apron * site.factor
         let door = site.center + apron
         // Tight shore plots have a reduced gate as well as a smaller courtyard.

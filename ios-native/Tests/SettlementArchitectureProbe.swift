@@ -66,7 +66,13 @@ import LieguojiCore
                                     if shore { precondition(p.ward == Model.wares.id) }
                                     else if state == 4 { precondition(p.ward == Model.granaries.id) }
                                     else if state == 0 { precondition(p == Arch.Plan()) }
+                                    else if state == 2 { precondition(p.ward == (second ? Model.eastGuild.id : Model.walledMarket.id)) }
                                     else if state == 3 && second { precondition(p.ward == Model.eastGuild.id) }
+                                }
+                                if era != "ancient" { precondition(p.ward != Model.walledMarket.id) }
+                                if era == "ww1" && !shore {
+                                    precondition((p.ward == Model.steam.id) == (state == 2))
+                                    if state == 3 { precondition(p.ward == Model.courtyardBlocks.id) }
                                 }
                             }
                         }
@@ -111,7 +117,7 @@ import LieguojiCore
         }
         let sacred = Set(state.holy?.map(\.province) ?? [])
         var rows = ["id\tcity\tstyle\tera\tshore\tjunction\tpopulated\treserves\tcentre\tward\tfactor\tnear\tgrade\tanchor\tdrawn\tlanes"]
-        var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0
+        var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
         for (id,c) in map.meta.cities.enumerated() {
             func item(_ scale:Double) -> SettlementLayout.Instance? {
                 let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:scale).oriented(heading:0.13,pitch:0.61)
@@ -137,7 +143,15 @@ import LieguojiCore
             if s.shape == 3 { precondition(centre == 3 && ward < 0); capitals += 1 }
             if centre >= SettlementArt.count { faces.insert(centre) }
             if ward >= SettlementArt.count { faces.insert(ward) }
-            let lanes = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }.count
+            let live = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }
+            let lanes = live.count
+            if s.shape != 3, s.frontageDirection == nil, let front = s.mainStreet {
+                precondition(SIMD2(-s.quarterTurn.y,s.quarterTurn.x) == front)
+                let gate = s.center + front * ((s.medium ? 4.16 : 2.96) * s.factor)
+                precondition(live.contains { $0.points.last == gate }, "Unserved front \(c.name)")
+                if let far = item(13) { precondition(far.quarterTurn == s.quarterTurn) }
+                streetFaces += 1
+            }
             if modern, ["上海","香港","南京","广州"].contains(c.name) {
                 let expected: [String:Model] = ["上海":.bund,"香港":.victoria,"南京":.republican,"广州":.arcade]
                 precondition(centre == expected[c.name]?.id)
@@ -168,7 +182,8 @@ import LieguojiCore
             total += 1
         }
         if modern { precondition(matched.count == 4) } else { precondition(capitals > 0) }
-        print("Archive:",era,"total",total,"palaces",capitals,"new meshes",faces.sorted(),"index ms",indexMS)
+        precondition(streetFaces > 0)
+        print("Archive:",era,"total",total,"palaces",capitals,"road-facing",streetFaces,"new meshes",faces.sorted(),"index ms",indexMS)
         let file = out.appendingPathComponent(modern ? "cities-1931.tsv" : "cities-tang.tsv")
         try rows.joined(separator:"\n").write(to:file,atomically:true,encoding:.utf8)
     }

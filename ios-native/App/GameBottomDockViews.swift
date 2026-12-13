@@ -171,6 +171,14 @@ struct GameTacticalMicroDock: View {
         let nation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
         let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
         let fighting = a.status == "fighting"
+        let blocked = !fighting && a.travel == "blocked"
+        let canHalt = a.travel == "moving" || a.travel == "blocked"
+        let blockedNote: String? = blocked ? UnitOrderReading(army: a).note : nil
+        let statusLabel: String = fighting
+            ? "交战中"
+            : (blocked
+                ? (a.status == "retreating" ? "撤退受阻" : (a.manual ? "亲控受阻" : "行程受阻"))
+                : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
         let marchingThis = controller.marchingArmy == armyIndex && !marchRetreat
         let retreatingThis = controller.marchingArmy == armyIndex && marchRetreat
         let sameProvCount = (model.state?.armies ?? []).filter {
@@ -212,11 +220,24 @@ struct GameTacticalMicroDock: View {
                     .background(Theme.folioSurface, in: Capsule())
             }
         }
+        let armyStatusBadge = Group {
+            if blocked {
+                Text(statusLabel)
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.seal)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.folioSurface, in: Capsule())
+            } else {
+                Text(statusLabel)
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(fighting ? Theme.seal : Theme.ink2)
+                    .fixedSize()
+            }
+        }
         let armyPrimaryStatus = HStack(spacing: 5) {
-            Text(fighting ? "交战中" : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
-                .font(Theme.kai(10.5))
-                .foregroundStyle(fighting ? Theme.seal : Theme.ink2)
-                .fixedSize()
+            armyStatusBadge
             if let destName {
                 Text("→ \(destName)")
                     .font(Theme.kai(10.5))
@@ -226,10 +247,7 @@ struct GameTacticalMicroDock: View {
         }
         let armyStatusView = ViewThatFits(in: .horizontal) {
             HStack(spacing: 5) {
-                Text(fighting ? "交战中" : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
-                    .font(Theme.kai(10.5))
-                    .foregroundStyle(fighting ? Theme.seal : Theme.ink2)
-                    .fixedSize()
+                armyStatusBadge
                 if let destName {
                     Text("→ \(destName)")
                         .font(Theme.kai(10.5))
@@ -315,6 +333,22 @@ struct GameTacticalMicroDock: View {
                 armyStatusView
             }
 
+            if let blockedNote {
+                Text(blockedNote)
+                    .font(Theme.kai(11))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            .strokeBorder(Theme.seal.opacity(0.35), lineWidth: 0.7)
+                    )
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     microPill(
@@ -352,7 +386,7 @@ struct GameTacticalMicroDock: View {
                     }
 
                     microPill(
-                        title: a.travel == "moving" ? "止步" : "驻守",
+                        title: canHalt ? "止步" : "驻守",
                         glyph: .fortress,
                         accent: false,
                         disabled: busy
@@ -365,7 +399,7 @@ struct GameTacticalMicroDock: View {
                                 say("军团已变动，请核对去向。")
                                 return
                             }
-                            if a.travel == "moving" {
+                            if active.army.travel == "moving" || active.army.travel == "blocked" {
                                 if let err = await model.order(army: active.index, to: nil) { say(err) }
                                 else { say("\(a.name)已原地止步待命") }
                             } else {

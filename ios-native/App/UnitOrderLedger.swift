@@ -36,6 +36,12 @@ struct UnitOrderReading: Equatable {
         return clean.isEmpty ? nil : clean
     }
 
+    private static func isBlockedRouteNote(_ note: String) -> Bool {
+        note.hasPrefix("前方湖面阻隔")
+            || note.hasPrefix("受阻停步")
+            || note.hasPrefix("前方受阻")
+    }
+
     // Shorten only known engine phrases. A rejected coast doesn't tell us
     // whether any other port exists, or which diplomatic boundary blocks it.
     private static func armyExplanation(_ source: String?) -> String? {
@@ -63,8 +69,22 @@ struct UnitOrderReading: Equatable {
         activity = interrupted ? nil : Self.bounded(a.duty, bytes: 48)
         let priorOrder = interrupted || activity == "converging"
         assignment = priorOrder ? nil : Self.bounded(a.mission, bytes: 48)
-        // 行进中的 routeNote 描述地形和动态 ETA，不是触发改道的原因。
-        note = priorOrder ? nil : Self.armyExplanation(travel == "moving" ? a.dispatchNote : a.routeNote)
+        // 行进中的 routeNote 描述地形和动态 ETA，不是触发改道的原因；
+        // 非交战态下 travel == "blocked" 复用 Core 的实时 routeNote（含手动指挥与撤退受阻），
+        // 非 blocked 状态不沿用旧受阻原因，缺明确原因时置空不猜测。
+        let blocked = travel == "blocked"
+        let rawNote: String?
+        if blocked && state != "fighting" {
+            rawNote = a.routeNote
+        } else if priorOrder {
+            rawNote = nil
+        } else if travel == "moving" {
+            rawNote = a.dispatchNote
+        } else {
+            let candidate = Self.bounded(a.routeNote)
+            rawNote = candidate.flatMap { Self.isBlockedRouteNote($0) ? nil : $0 }
+        }
+        note = Self.armyExplanation(rawNote)
         embarked = a.embarked == true
         escorting = false
         blockading = false

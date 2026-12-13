@@ -90,6 +90,7 @@ public struct ContactMotion {
         /// App land formations use a smaller footprint than naval encounters.
         /// A custom scenario supplying just `reach` keeps that exact setting.
         var landReach: Double?
+        var ownsCity: ((Int, Int) -> Bool)?
         @inline(__always) func contactReach(sea: Bool) -> Double {
             sea ? reach : (landReach ?? reach)
         }
@@ -164,6 +165,19 @@ public struct ContactMotion {
         return ForceContact(a: a, b: b, cellA: idA, cellB: idB, pointA: x.point, pointB: y.point, area: area)
     }
 
+    // An army stationed at its own city does not project a second field
+    // column outside the gate. A departing column regains its full footprint.
+    @inline(__always)
+    private func guardsCity(_ force: MovingForce, _ point: TravelPoint, _ cell: Int, _ rules: Rules) -> Bool {
+        guard let owns = rules.ownsCity, force.kind == .army,
+              force.travel.status == .arrived || force.travel.status == .halted else { return false }
+        let province = Int(graph.provinces[cell])
+        guard graph.targets.indices.contains(province), graph.targetCell(province: province) == cell else { return false }
+        let city = graph.targets[province]
+        // Compact saves round the position to Float.
+        return Float(point.x) == Float(city.x) && Float(point.y) == Float(city.y) && owns(force.nation, province)
+    }
+
     /// contacts(): keep still-valid old pairs, add every hostile pair sharing an area, hold their members.
     /// v14.0.0：UInt64 整型对键去重 + 零内层 JSON 字符串转义拼接 + 预容分区字典，保持 100% 确定性与网页逐字节黄金一致！
     func contacts(_ forces: [MovingForce], _ old: [ForceContact], _ rules: Rules, _ ready: [String: Position]? = nil) -> (contacts: [ForceContact], held: Set<String>, positions: [String: Position]) {
@@ -210,9 +224,15 @@ public struct ContactMotion {
             pairs[k] = c
         }
         @inline(__always)
-        func separatedByLake(_ ai: Int, _ bi: Int) -> Bool {
-            forces[ai].kind == .army && forces[bi].kind == .army &&
-                !graph.isSea(cells[ai]) && !graph.isSea(cells[bi]) && graph.crossesLake(pts[ai], pts[bi])
+        func obstructed(_ ai: Int, _ bi: Int) -> Bool {
+            guard forces[ai].kind == .army, forces[bi].kind == .army,
+                  !graph.isSea(cells[ai]), !graph.isSea(cells[bi]) else { return false }
+            if let reach = rules.landReach,
+               !EncounterGeometry.touching(pts[ai], pts[bi], reach: reach * 0.5 + EncounterGeometry.contactSlack),
+               guardsCity(forces[ai], pts[ai], cells[ai], rules) || guardsCity(forces[bi], pts[bi], cells[bi], rules) {
+                return true
+            }
+            return graph.crossesLake(pts[ai], pts[bi])
         }
         @inline(__always)
         func eligibleIdx(_ ai: Int, _ bi: Int, sea: Bool) -> Bool {
@@ -221,7 +241,7 @@ public struct ContactMotion {
             if physical {
                 let range = sea ? seaReach : landReach
                 let dx = pts[ai].x - pts[bi].x, dy = pts[ai].y - pts[bi].y
-                return dx * dx + dy * dy <= range * range && !separatedByLake(ai, bi)
+                return dx * dx + dy * dy <= range * range && !obstructed(ai, bi)
             }
             return true
         }
@@ -260,7 +280,7 @@ public struct ContactMotion {
                     group: group, pts: pts, nations: nations, withdrawing: withdrawing,
                     sea: sea, reach: range, enemy: rules.enemy
                 )
-                for (ai, bi) in hitPairs where !separatedByLake(ai, bi) {
+                for (ai, bi) in hitPairs where !obstructed(ai, bi) {
                     let resolvedArea = name ?? area(cells[ai], rules)
                     if name == nil { name = resolvedArea }
                     war = true
@@ -279,7 +299,7 @@ public struct ContactMotion {
                         if (!sea || physical) && (wa || withdrawing[bi]) { continue }
                         if physical {
                             let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
-                            if dx * dx + dy * dy > reach2 || separatedByLake(ai, bi) { continue }
+                            if dx * dx + dy * dy > reach2 || obstructed(ai, bi) { continue }
                         }
                         let resolvedArea = name ?? area(cells[ai], rules)
                         if name == nil { name = resolvedArea }
@@ -603,11 +623,14 @@ public struct ContactMotion {
                 // from a moving force and visit two movers once in key order.
                 for ai in group where !forces[ai].withdrawing && vel[ai] != zero {
                     let pa = posArr[ai].point, va = vel[ai]
-                    let reach = rules.contactReach(sea: areaOf[ai] < 0)
+                    let fieldReach = rules.contactReach(sea: areaOf[ai] < 0)
                     for bi in group where bi != ai && !forces[bi].withdrawing {
                         if bi < ai && vel[bi] != zero { continue }
                         if !rules.enemy(forces[min(ai, bi)].nation, forces[max(ai, bi)].nation) { continue }
                         let pb = posArr[bi].point, vb = vel[bi]
+                        let atGate = vb == zero && rules.landReach != nil && forces[ai].kind == .army &&
+                            guardsCity(forces[bi], pb, posArr[bi].cell, rules)
+                        let reach = atGate ? fieldReach * 0.5 : fieldReach
                         var hit = EncounterGeometry.meetingTime(pa, va, pb, vb, limit: dt, reach: reach)
                         if areaOf[ai] >= 0, forces[ai].kind == .army, forces[bi].kind == .army,
                            hit != nil || EncounterGeometry.touching(pa, pb, reach: reach) {

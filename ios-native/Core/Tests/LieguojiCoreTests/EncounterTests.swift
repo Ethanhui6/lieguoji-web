@@ -7,6 +7,61 @@ final class EncounterTests: XCTestCase {
         return try TravelGraph(data: Data(contentsOf: resources.appendingPathComponent("travel.bin")))
     }
 
+    func testStationedGuardStaysInsideWhileAnOutsideColumnFightsAndBesieges() throws {
+        let graph = try encounterGraph(), bridge = ForceBridge(graph: graph)
+        let cell = try XCTUnwrap(graph.targetCell(province: 0))
+        let center = graph.targets[0], motion = ContactMotion(graph: graph)
+        let saved = UnitKinds.enabled, homes = Armies.homeCells
+        defer { UnitKinds.enabled = saved; Armies.homeCells = homes }
+        UnitKinds.enabled = true
+        let r = JS.object(), province = JS.object(), city = JS.object(), owner = JS.object(), invader = JS.object()
+        province.id = JS("p0"); province.controller = JS("a"); city.provinceId = province.id
+        owner.id = JS("a"); invader.id = JS("b")
+        r.regimes = .object(); r.regimes.enabled = JS(true); r.scale = JS(0.625)
+        r.world = .object(); r.world.provinces = .array([province]); r.world.cities = .array([city])
+        r.world.nations = .array([owner, invader])
+        Armies.homeCells["p0"] = Int(graph.ids[cell])
+        var rules = bridge.rules(r)
+        rules.hasAnyWar = true; rules.enemy = { $0 != $1 && $0 < 2 && $1 < 2 }
+        rules.speed = { _, _ in 10 }
+        let scale = r.scale.asNumber
+        func unit(_ id: String, _ nation: Int, _ dx: Double) -> MovingForce {
+            let point = TravelPoint(x: center.x + dx * scale, y: center.y)
+            return MovingForce(kind: .army, id: id, nation: nation, withdrawing: false, travel: .stationed(at: point, cell: cell))
+        }
+        let defender = unit("g", 0, 0), outside = unit("f", 0, 5), attacker = unit("e", 1, 2.5)
+        let order = JS.object()
+        bridge.write(attacker.travel, to: order)
+        XCTAssertTrue(RunWindow.atCity(r, .init(army: .object(), travel: order, province: province, cell: cell), bridge: bridge))
+        province.controller = JS("b")
+        let old = motion.contacts([defender, attacker], [], rules).contacts
+        XCTAssertEqual(old.count, 1)
+        province.controller = JS("a")
+        // Exercise both the linear and spatial searches, including a stale saved contact.
+        for extra in [0, 9] {
+            let units = [defender, outside, attacker] + (0..<extra).map { unit("n\($0)", 2, 10) }
+            let field = motion.contacts(units, old, rules)
+            XCTAssertEqual(field.held, Set([outside.key, attacker.key]))
+            XCTAssertEqual(field.contacts.count, 1)
+        }
+        var units = [defender, attacker]
+        units[1].travel.destination = center; units[1].travel.status = .moving
+        let released = motion.advance(&units, previous: old, seconds: 1, rules: rules, stopAtEvent: true)
+        XCTAssertTrue(released.contacts.isEmpty)
+        XCTAssertEqual(released.elapsed, 0)
+        XCTAssertEqual(units[0], defender)
+        let gate = motion.advance(&units, previous: released.contacts, seconds: released.unused, rules: rules, stopAtEvent: true)
+        XCTAssertEqual(gate.contacts.count, 1)
+        XCTAssertEqual(gate.elapsed, 0.75 * scale / 10, accuracy: 1e-8)
+        XCTAssertEqual(units[0], defender)
+        XCTAssertEqual(graph.location(units[1].travel).point.x - center.x, 1.75 * scale, accuracy: 1e-8)
+        rules.enemy = { _, _ in false }; rules.hasAnyWar = false
+        let peace = motion.advance(&units, previous: gate.contacts, seconds: 0.01, rules: rules, stopAtEvent: false)
+        XCTAssertTrue(peace.contacts.isEmpty)
+        XCTAssertEqual(units[0], defender)
+        XCTAssertEqual(graph.location(units[1].travel).point.x - center.x, 1.75 * scale - 0.1, accuracy: 1e-8)
+    }
+
     func testCityPerimeterAndNavalRangeDoNotStartRemoteMelee() throws {
         let graph = try encounterGraph()
         let bridge = ForceBridge(graph: graph)

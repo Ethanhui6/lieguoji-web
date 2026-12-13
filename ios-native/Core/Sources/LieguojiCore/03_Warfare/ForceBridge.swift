@@ -9,6 +9,9 @@ public final class ForceBridge {
     var staticRegions: [Int: Int]?
     var staticRegionArray: [Int] = []
     var staticProvinceIds = [String]()
+    private var cityProvinces = Set<String>()
+    private weak var cityList: JS?
+    private var cityCount = -1
     public init(graph: TravelGraph) {
         self.graph = graph
         var m = [Int: Int](); for (i, id) in graph.ids.enumerated() { m[Int(id)] = i }; index = m
@@ -220,7 +223,29 @@ public final class ForceBridge {
         )
         rules.physicalContact = r.regimes.enabled.isTruthy
         rules.reach = Self.engageReach(r)
-        if UnitKinds.enabled && rules.physicalContact { rules.landReach = Self.columnReach(r) }
+        if UnitKinds.enabled && rules.physicalContact {
+            rules.landReach = Self.columnReach(r)
+            // City sites belong to the graph. Control can change between two
+            // encounters at the very same site, so never cache the controller.
+            let cities = r.world.cities
+            if cityList !== cities || cityCount != cities.length {
+                cityList = cities
+                cityCount = cities.length
+                cityProvinces = Set(cities.asArray.compactMap { $0.optFieldString("provinceId") })
+            }
+            if !cityProvinces.isEmpty {
+                let sites = cityProvinces
+                rules.ownsCity = { nation, province in
+                    guard nation >= 0, provinceIds.indices.contains(province),
+                          sites.contains(provinceIds[province]) else { return false }
+                    if let soa = existingSoA {
+                        return soa.provController.indices.contains(province) && Int(soa.provController[province]) == nation
+                    }
+                    guard let id = r.world.nations[nation].id.optionalString, !id.isEmpty else { return false }
+                    return r.world.provinces[province].controller.optionalString == id
+                }
+            }
+        }
         rules.hasAnyWar = anyWarNow
         return rules
     }

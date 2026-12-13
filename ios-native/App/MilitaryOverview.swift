@@ -24,7 +24,13 @@ struct MilitaryOverview: View {
 
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
     @State private var groupsByArmy = PanelReading<[GameState.Army], [ArmyGroupRow]>()
-    struct Clash: Identifiable { let id: Int; let first: Int; let second: Int }
+    struct Clash: Identifiable, Equatable {
+        let id: String
+        let first: Int
+        let second: Int
+        let x: Double
+        let y: Double
+    }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
     private var activeGroups: [ArmyGroupRow] {
@@ -43,17 +49,68 @@ struct MilitaryOverview: View {
     }
 
     private func name(_ n: Int) -> String { map.meta.nations.indices.contains(n) ? MapLayers.stateLabel(map.meta.nations[n].name, full: false) : "无主" }
-    private func color(_ n: Int) -> Color { map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
+    private func color(_ n: Int) -> Color {
+        if state.nations.indices.contains(n), let css = state.nations[n].color, !css.isEmpty { return Names.color(css) }
+        return map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2
+    }
     private func place(_ p: Int) -> String { map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].name : "途中" }
+    private func clashPlace(_ a: GameState.Army, _ b: GameState.Army) -> String {
+        if a.province == b.province { return place(a.province) }
+        let leftPlace = place(a.province), rightPlace = place(b.province)
+        return leftPlace == rightPlace ? leftPlace : "\(leftPlace) · \(rightPlace)"
+    }
 
-    private var clashes: [Clash] {
+    static func resolveClashes(in state: GameState, limit: Int? = nil) -> [Clash] {
+        if let limit, limit <= 0 { return [] }
+        guard let contacts = state.contacts, !contacts.isEmpty else { return [] }
+        let armies = state.armies
         var out = [Clash]()
-        for (i, pair) in (state.contacts ?? []).enumerated() where pair.count >= 2 && state.armies.indices.contains(pair[0]) && state.armies.indices.contains(pair[1]) {
-            out.append(Clash(id: i, first: pair[0], second: pair[1]))
-            // Read one beyond the visible page to decide whether to offer more.
-            if out.count > visibleContacts { break }
+        if let limit { out.reserveCapacity(min(contacts.count, limit)) }
+        var seen = Set<String>()
+        for pair in contacts {
+            guard pair.count == 2 else { continue }
+            let i = pair[0], j = pair[1]
+            guard i != j, armies.indices.contains(i), armies.indices.contains(j) else { continue }
+            let rawA = armies[i], rawB = armies[j]
+            guard isActiveClashArmy(rawA), isActiveClashArmy(rawB),
+                  state.nations.indices.contains(rawA.nation),
+                  state.nations.indices.contains(rawB.nation),
+                  rawA.nation != rawB.nation, rawA.id != rawB.id else { continue }
+            let firstIndex = rawA.nation < rawB.nation ? i : j
+            let secondIndex = rawA.nation < rawB.nation ? j : i
+            let left = armies[firstIndex], right = armies[secondIndex]
+            let midX = Double(left.x) * 0.5 + Double(right.x) * 0.5
+            let midY = Double(left.y) * 0.5 + Double(right.y) * 0.5
+            guard midX.isFinite, midY.isFinite else { continue }
+            let id = clashID(left.id, right.id)
+            guard seen.insert(id).inserted else { continue }
+            out.append(Clash(id: id, first: firstIndex, second: secondIndex, x: midX, y: midY))
+            if let limit, out.count >= limit { break }
         }
         return out
+    }
+
+    private static func isActiveClashArmy(_ army: GameState.Army) -> Bool {
+        !army.id.isEmpty
+            && army.nation >= 0
+            && army.troops > 0
+            && army.embarked != true
+            && army.status != "destroyed"
+            && army.status != "retreating"
+            && army.x.isFinite
+            && army.y.isFinite
+    }
+
+    private static func clashID(_ a: String, _ b: String) -> String {
+        if a <= b {
+            return "\(a.utf8.count):\(a)|\(b)"
+        }
+        return "\(b.utf8.count):\(b)|\(a)"
+    }
+
+    private var clashes: [Clash] {
+        // Read one beyond the visible page to decide whether to offer more.
+        Self.resolveClashes(in: state, limit: visibleContacts + 1)
     }
     private var strategicPowers: [Int] {
         state.nations.indices
@@ -230,10 +287,10 @@ struct MilitaryOverview: View {
                     let shown = clashes.prefix(visibleContacts)
                     ForEach(shown) { c in
                         let a = state.armies[c.first], b = state.armies[c.second]
-                        Button { flyTo(Double(a.x), Double(a.y)) } label: {
+                        Button { flyTo(c.x, c.y) } label: {
                             ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
                                      right: b, rightNation: country(b.nation), rightColor: color(b.nation),
-                                     place: a.province == b.province ? place(a.province) : "\(place(a.province)) · \(place(b.province))")
+                                     place: clashPlace(a, b))
                         }
                         .buttonStyle(.giltRow)
                         if c.id != shown.last?.id { Divider2() }
@@ -499,6 +556,7 @@ private struct ClashRow: View {
             HStack(spacing: 8) {
                 InkIcon(glyph: .war, size: 16).foregroundStyle(Theme.goldDeep)
                 Text(place).font(Theme.section).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 InkIcon(glyph: .locate, size: 16, weight: 1.75).foregroundStyle(Theme.tealInk)
             }

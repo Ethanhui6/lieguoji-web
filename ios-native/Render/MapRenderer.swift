@@ -3052,7 +3052,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for wp in waypoints where wp.x.isFinite && wp.y.isFinite {
                 let prev = pts[pts.count - 1]
                 let d = hypot(wp.x - prev.x, wp.y - prev.y)
-                if d > 0.05 {
+                if d > 0.0001 {
                     total += d
                     pts.append(wp)
                     cum.append(total)
@@ -3084,15 +3084,39 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         speedPerSimDay: 1, anchor: target, now: now)
         }
 
-        /// 换路从屏幕位置接入。落后大段距离时先经过最新锚点，再跟随剩余路线。
+        /// The engine can send a fresh window of turns while the flag is
+        /// still behind. Keep bends between its visible and confirmed points.
         static func joined(hash: UInt32, visible: SIMD2<Float>, anchor: SIMD2<Float>, waypoints: [SIMD2<Float>],
-                           speed: Float, now: CFTimeInterval) -> Self? {
+                           speed: Float, now: CFTimeInterval, overland: Bool = false,
+                           previous: Self? = nil) -> Self? {
             let gap = hypot(visible.x - anchor.x, visible.y - anchor.y)
-            let needsBridge = gap > 28 && gap.isFinite
-            let path = needsBridge ? [anchor] + waypoints : waypoints
+            let needsBridge = gap.isFinite && (gap > 28 || (overland && gap > 0.0001))
+            var path = [SIMD2<Float>]()
+            if needsBridge, overland, let old = previous {
+                let from = old.project(point: visible), to = old.project(point: anchor)
+                // A delayed gate update may arrive after the flag crossed it.
+                // Stay on the shared forward leg instead of walking back.
+                if from.dist > to.dist, to.perpErr < 0.02,
+                   var ahead = Self(hash: hash, start: anchor, waypoints: waypoints,
+                                    speedPerSimDay: speed, anchor: anchor, now: now) {
+                    let projected = ahead.project(point: visible)
+                    if projected.perpErr < 0.002 && projected.dist <= gap + 0.01 {
+                        ahead.localDist = projected.dist
+                        return ahead
+                    }
+                }
+                if from.perpErr < 0.02 && to.perpErr < 0.02 && from.dist < to.dist {
+                    for i in old.points.indices where old.cumDist[i] > from.dist && old.cumDist[i] < to.dist {
+                        path.append(old.points[i])
+                    }
+                }
+            }
+            if needsBridge { path.append(anchor) }
+            let prefixCount = path.count
+            path.append(contentsOf: waypoints)
             guard var next = Self(hash: hash, start: visible, waypoints: path,
                                   speedPerSimDay: speed, anchor: anchor, now: now) else { return nil }
-            if needsBridge { next.acknowledge(gap) }
+            if prefixCount > 0 { next.acknowledge(next.project(point: anchor).dist) }
             return next
         }
 
@@ -3720,6 +3744,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     landed = step
                 }
                 let isFleet = (s.unit == "Fleet")
+                let overland = !isFleet && !s.embarked && !s.crossing && landed == nil
                 let clampedSpeed: Float = isFleet ? min(s.pathSpeed, 20.0) : s.pathSpeed
                 // v16.4.0：路径参数化 120Hz 航位推演更新（同一路径静音期间零回拉，服务端心跳锚点平滑相位校准，换路 C⁰ 无缝接续）
                 // v17.1.1：客户端同步对舰队 pathSpeed 设安全上限，即便连接旧版云服也绝不狂飙瞬移；商船不走路径超调。
@@ -3736,7 +3761,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         if tailExtended {
                             let curPos = existing.sample(atDist: existing.localDist).pos
                             if let rebuilt = PathMotionState.joined(hash: s.pathHash, visible: curPos, anchor: target,
-                                                                    waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
+                                                                    waypoints: s.pathPoints, speed: clampedSpeed, now: now,
+                                                                    overland: overland, previous: existing) {
                                 existing = rebuilt
                             }
                         } else if anchorMoved {
@@ -3746,7 +3772,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             if proj.perpErr > perpTol {
                                 let curPos = existing.sample(atDist: existing.localDist).pos
                                 if let rebuilt = PathMotionState.joined(hash: s.pathHash, visible: curPos, anchor: target,
-                                                                        waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
+                                                                        waypoints: s.pathPoints, speed: clampedSpeed, now: now,
+                                                                        overland: overland, previous: existing) {
                                     existing = rebuilt
                                 }
                             } else {
@@ -3773,7 +3800,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         }
                         let points = landed.map { [$0.land, target] + s.pathPoints } ?? s.pathPoints
                         if let pm = PathMotionState.joined(hash: s.pathHash, visible: startPt, anchor: target,
-                                                           waypoints: points, speed: clampedSpeed, now: now) {
+                                                           waypoints: points, speed: clampedSpeed, now: now,
+                                                           overland: overland, previous: pathMotions[s.key]) {
                             nextPaths[s.key] = pm
                         }
                     }

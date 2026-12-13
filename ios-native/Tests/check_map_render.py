@@ -526,6 +526,14 @@ func testRouteHandoff() {
     let old = p.sample(atDist: p.localDist).pos
     let changed = PathMotionState.joined(hash: 3, visible: old, anchor: end, waypoints: [start], speed: 2, now: 2)!
     precondition(changed.sample(atDist: 0).pos == old)
+    let bank: [SIMD2<Float>] = [SIMD2(0, 4), SIMD2(4, 4), SIMD2(4, 0)]
+    let detour = PathMotionState(hash: 4, start: .zero, waypoints: bank, speedPerSimDay: 2, anchor: .zero, now: 0)!
+    let delayed = PathMotionState.joined(hash: 5, visible: .zero, anchor: bank[2], waypoints: [SIMD2(7, 0)],
+                                         speed: 2, now: 1, overland: true, previous: detour)!
+    precondition(delayed.confirmedDist == 12 && delayed.sample(atDist: 6).pos == SIMD2(2, 4))
+    let forward = PathMotionState.joined(hash: 6, visible: SIMD2(1, 4), anchor: bank[0], waypoints: Array(bank.dropFirst()),
+                                         speed: 2, now: 2, overland: true, previous: detour)!
+    precondition(forward.sample(atDist: forward.localDist).pos == SIMD2(1, 4))
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()

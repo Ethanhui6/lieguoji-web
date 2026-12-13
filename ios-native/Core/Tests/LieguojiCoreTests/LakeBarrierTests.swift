@@ -19,6 +19,38 @@ final class LakeBarrierTests: XCTestCase {
         triangle([x,y, x+w,y, x+w,y+h]) + triangle([x,y, x,y+h, x+w,y+h])
     }
 
+    func testBankTurnSurvivesTheRoutePreviewAndCrossedGateIsNotReplayed() throws {
+        let resource = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/World/travel.bin")
+        var g = try TravelGraph(data: Data(contentsOf: resource))
+        for a in g.centers.indices where !g.isSea(a) {
+            for k in g.linkStart[a]..<g.linkStart[a+1] where !g.isSea(g.linkTo[k]) {
+                let gate = g.gates[k]
+                guard gate.x > 5, gate.x < 1590, gate.y > 5, gate.y < 890 else { continue }
+                let start = point(gate.x - 4, gate.y), end = point(gate.x, gate.y + 4)
+                let lake = LakeBarrier(Self.dry, rivers: rect(Float(gate.x)-3, Float(gate.y)+1, 2, 2))
+                XCTAssertTrue(lake.blocks(start, end))
+                XCTAssertFalse(lake.blocks(start, gate))
+                XCTAssertFalse(lake.blocks(gate, end))
+                g.installLakes(lake, scale: 1, source: "test-turn")
+                var trip = ArmyTravel(origin: start, nodes: [a, g.linkTo[k]])
+                trip.destination = end
+                var cache = RouteGeometryCache()
+                let before = cache.contract(.army("bank"), travel: trip, centers: g.centers, safeScale: 1,
+                                            unitsPerDay: 1, smooth: true, land: g)
+                XCTAssertEqual(before.points, [Float(gate.x), Float(gate.y), Float(end.x), Float(end.y)])
+                trip.offset = 5
+                trip.crossed = true
+                let after = cache.contract(.army("bank"), travel: trip, centers: g.centers, safeScale: 1,
+                                           unitsPerDay: 1, smooth: true, land: g)
+                XCTAssertNotEqual(before.hash, after.hash)
+                XCTAssertEqual(after.points, [Float(end.x), Float(end.y)])
+                return
+            }
+        }
+        XCTFail("Expected a dry inland link")
+    }
+
     func testSolidLakeOnlyAndClosedPlacement() {
         let ribbon: [Float] = [1,1, 2,1, 2,2, 2,2, 1,2, 1,1]
         let ignored = ribbon + [Float](repeating: -99_999, count: 12) + triangle([3,3, 4,4, 5,5])

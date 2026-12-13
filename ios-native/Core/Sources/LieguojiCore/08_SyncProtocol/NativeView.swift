@@ -1301,7 +1301,8 @@ extension NativeEngine {
                 let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
                 if unitsPerDay.isFinite && unitsPerDay > 0.02 {
                     let contract = pathContractCache.contract(.army(id), travel: tr, centers: g.centers,
-                        safeScale: safeScale, unitsPerDay: unitsPerDay, smooth: UnitKinds.enabled)
+                        safeScale: safeScale, unitsPerDay: unitsPerDay, smooth: UnitKinds.enabled,
+                        land: physicalLand ? g : nil)
                     x.pathHash = contract.hash
                     x.pathSpeed = contract.speed
                     x.pathPoints = contract.points
@@ -1867,24 +1868,68 @@ struct RouteGeometryCache {
         let scale: Double
         let smooth: Bool
         let leg: Int
+        let origin: TravelPoint
+        let shore: Bool
+        let crossed: Bool
+        let routeHash: UInt32
         let hash: UInt32
         let points: [Float]
     }
     private var records = [Key: Entry]()
     var count: Int { records.count }
 
+    /// A short preview may omit a headland, and a spline can bow into a lake.
+    /// When either happens, send a moving window of real gates and centres.
+    /// Do not append a distant destination across the remaining bends.
+    static func bankTurns(_ preview: [Float], travel: ArmyTravel, graph: TravelGraph,
+                          scale: Double) -> [Float]? {
+        guard graph.lakes != nil, !preview.isEmpty, scale.isFinite, scale > 0,
+              let first = graph.segment(travel), !graph.isSea(first.a), !graph.isSea(first.b) else { return nil }
+        var from = travel.crossed ? first.gate : first.start
+        for i in stride(from: 0, to: preview.count - 1, by: 2) {
+            let to = TravelPoint(x: Double(preview[i]) * scale, y: Double(preview[i + 1]) * scale)
+            if graph.crossesLake(from, to) ||
+                (i == 0 && !travel.crossed && graph.crossesLake(first.gate, to)) {
+                var segment = travel
+                var real = [Float]()
+                real.reserveCapacity(40)
+                var current = graph.location(travel).point
+                func append(_ p: TravelPoint) -> Bool {
+                    guard !graph.crossesLake(current, p) else { return false }
+                    let x = Float(p.x / scale), y = Float(p.y / scale)
+                    guard x.isFinite && y.isFinite else { return false }
+                    real.append(x); real.append(y)
+                    current = p
+                    return true
+                }
+                while real.count <= 36, let leg = graph.segment(segment),
+                      !graph.isSea(leg.a), !graph.isSea(leg.b) {
+                    if !segment.crossed && !append(leg.gate) { break }
+                    guard append(leg.end), !leg.local else { break }
+                    segment.leg += 1
+                    segment.crossed = false
+                }
+                return real
+            }
+            from = to
+        }
+        return nil
+    }
+
     mutating func contract(_ key: Key, travel: ArmyTravel, centers: [TravelPoint], safeScale: Double,
-                           unitsPerDay: Float, smooth: Bool) -> (hash: UInt32, speed: Float, points: [Float]) {
+                           unitsPerDay: Float, smooth: Bool, land: TravelGraph? = nil) -> (hash: UInt32, speed: Float, points: [Float]) {
         let nodes = travel.nodes
         let count = nodes.count
         let speed = unitsPerDay.isFinite ? max(0.02, min(400.0, unitsPerDay)) : 1.0
         guard let lastNode = nodes.last else { return (0, speed, []) }
         let leg = min(count - 1, max(0, travel.leg))
+        let shore = land?.lakes != nil
         let h: UInt32
         if let hit = records[key], hit.scale == safeScale, hit.smooth == smooth,
-           hit.destination == travel.destination, hit.nodes == nodes {
-            if hit.leg == leg { return (hit.hash, speed, hit.points) }
-            h = hit.hash
+           hit.destination == travel.destination, hit.nodes == nodes, hit.shore == shore,
+           !shore || hit.origin == travel.origin {
+            if hit.leg == leg && (!shore || hit.crossed == travel.crossed) { return (hit.hash, speed, hit.points) }
+            h = hit.routeHash
         } else {
             // 同一条路跨段仍使用同一标识。任意中间节点变化都参与计算，使增量同步能下发改道折点。
             var hash: UInt32 = 2166136261
@@ -1932,18 +1977,28 @@ struct RouteGeometryCache {
                 }
             }
         }
-        let finalPts = (smooth && pts.count >= 6)
+        let preview = (smooth && pts.count >= 6)
             ? SplineMovementKernel.smoothPathPoints(pts, subdivisions: 2, maxOutputPoints: 20)
             : pts
+        var finalPts = preview
+        var wireHash = h
+        if shore, let land, let turns = Self.bankTurns(preview, travel: travel, graph: land, scale: safeScale) {
+            finalPts = turns
+            // The binary delta omits the points if the old key is reused.
+            var hash = h ^ 0xa3b19d75
+            for x in turns { hash = (hash ^ x.bitPattern) &* 16777619 }
+            wireHash = turns.isEmpty ? 0 : (hash == 0 || hash == h ? (h == 1 ? 2 : 1) : hash)
+        }
         // 按单条路线和总条数双重限制驻留。超长路线照常下发，但不让缓存持有整张路径。
         if count <= 512 {
             if records.count >= 2048 && records[key] == nil { records.removeAll(keepingCapacity: true) }
             records[key] = Entry(nodes: nodes, destination: travel.destination, scale: safeScale,
-                                 smooth: smooth, leg: leg, hash: h, points: finalPts)
+                                 smooth: smooth, leg: leg, origin: travel.origin, shore: shore,
+                                 crossed: travel.crossed, routeHash: h, hash: wireHash, points: finalPts)
         } else {
             records[key] = nil
         }
-        return (h, speed, finalPts)
+        return (wireHash, speed, finalPts)
     }
 }
 

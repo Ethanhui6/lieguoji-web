@@ -563,6 +563,25 @@ struct ArmySheet: View {
         case service = "履历战绩"
     }
 
+    private struct ArmyScope: Hashable {
+        let world: UUID
+        let epoch: Int
+        let id: String
+        let nation: Int
+        let anonymousIndex: Int?
+    }
+
+    private struct PendingCommand: Equatable {
+        let scope: ArmyScope
+        let token: UUID
+        let removesArmy: Bool
+    }
+
+    private struct CommandResult {
+        let ok: Bool
+        let message: String?
+    }
+
     @State private var tab: Tab = .orders
     @State private var merging = false
     @State private var renaming = false
@@ -571,7 +590,10 @@ struct ArmySheet: View {
     @State private var troopsText = ""
     @State private var unit = ""
     @State private var morale = 100.0
-    @State private var syncedArmyId = ""
+    @State private var syncedScope: ArmyScope?
+    @State private var editorSyncedScope: ArmyScope?
+    @State private var pendingCommand: PendingCommand?
+    @State private var latestToken: UUID?
     @State private var autoRenameBranch = true
 
     static let units = UnitKinds.kinds.map { ($0.key, $0.name) }
@@ -670,176 +692,223 @@ struct ArmySheet: View {
     }
 
     var body: some View {
-        if let map = model.map, let state = model.state, let armyIndex = resolve(in: state.armies),
-           state.armies[armyIndex].troops > 0, state.armies[armyIndex].status != "destroyed" {
-            let armies = state.armies
-            let a = armies[armyIndex]
-            let openingNation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
-            let livePolity = state.nations.indices.contains(a.nation) ? state.nations[a.nation].polity : nil
-            let nationName = LiveNationLookup.name(a.nation, state: state, map: map)
-            let nationCulture = LiveNationLookup.culture(a.nation, state: state, map: map)
-            let tint = LiveNationLookup.color(a.nation, state: state, map: map)
-            let fighting = a.status == "fighting"
-            // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
-            let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", armies: armies)
-            let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) }
-            let canMerge = tab == .orders && !fighting && a.province >= 0
-                && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
+        let resolved: (map: WorldMap, state: GameState, index: Int, army: GameState.Army)? = {
+            guard let map = model.map, let state = model.state, let armyIndex = resolve(in: state.armies),
+                  state.armies[armyIndex].troops > 0, state.armies[armyIndex].status != "destroyed" else {
+                return nil
+            }
+            return (map: map, state: state, index: armyIndex, army: state.armies[armyIndex])
+        }()
+        let currentScope = resolved.map {
+            ArmyScope(
+                world: model.worldID,
+                epoch: model.worldEpoch,
+                id: $0.army.id,
+                nation: $0.army.nation,
+                anonymousIndex: $0.army.id.isEmpty ? $0.index : nil
+            )
+        }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    SheetGrabber()
+        Group {
+            if let resolved, let scope = currentScope {
+                let map = resolved.map
+                let state = resolved.state
+                let armyIndex = resolved.index
+                let armies = state.armies
+                let a = resolved.army
+                let sending = isSending(for: scope)
+                let openingNation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
+                let livePolity = state.nations.indices.contains(a.nation) ? state.nations[a.nation].polity : nil
+                let nationName = LiveNationLookup.name(a.nation, state: state, map: map)
+                let nationCulture = LiveNationLookup.culture(a.nation, state: state, map: map)
+                let tint = LiveNationLookup.color(a.nation, state: state, map: map)
+                let fighting = a.status == "fighting"
+                // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
+                let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", armies: armies)
+                let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) }
+                let canMerge = tab == .orders && !fighting && a.province >= 0
+                    && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
 
-                    // 1. 军牌抬头：国色兵徽 + 史实名将肖像徽章（HotPack v7）+ 军号编制 + 主将徽记 + 定位圆钮
-                    HStack(spacing: 12) {
-                        CommanderBadge(commander: a.commander, unit: a.unit, tint: tint)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(a.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
-                                if a.banner == "ruler" {
-                                    let lexArmy = LocalizationEngine.lexicon(culture: nationCulture, polity: livePolity ?? openingNation?.polity, style: nil)
-                                    PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.goldDeep, size: 11)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        SheetGrabber()
+
+                        // 1. 军牌抬头：国色兵徽 + 史实名将肖像徽章（HotPack v7）+ 军号编制 + 主将徽记 + 定位圆钮
+                        HStack(spacing: 12) {
+                            CommanderBadge(commander: a.commander, unit: a.unit, tint: tint)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(a.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
+                                    if a.banner == "ruler" {
+                                        let lexArmy = LocalizationEngine.lexicon(culture: nationCulture, polity: livePolity ?? openingNation?.polity, style: nil)
+                                        PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.goldDeep, size: 11)
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
+                                    Text(LiveNationLookup.detail(nationName, unitNumber, Names.unit[a.unit] ?? a.unit))
+                                        .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
+                                }
+                                if let c = a.commander {
+                                    let role = a.banner == "ruler" ? "亲征主帅" : (a.commanderRole ?? "主将")
+                                    let bonusStr: String = {
+                                        guard let pct = a.commanderBonusPct else { return "" }
+                                        return pct == 0 ? "" : " · 战力\(pct > 0 ? "+" : "−")\(abs(pct))%"
+                                    }()
+                                    let milStr = a.commanderMilitary.map { " · 武\($0)" } ?? ""
+                                    let tacStr = a.tacticTag.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
+                                    Text("\(role)：\(c)\(milStr)\(bonusStr)\(tacStr)")
+                                        .font(Theme.caption)
+                                        .foregroundStyle((a.commanderBonusPct ?? 0) < 0 ? Theme.seal : (a.banner == "ruler" ? Theme.goldDeep : Theme.ink2))
+                                        .lineLimit(1)
+                                } else if let tactic = a.tacticTag, !tactic.isEmpty {
+                                    Text("战法学说：\(tactic)")
+                                        .font(Theme.caption)
+                                        .foregroundStyle(Theme.jade)
+                                        .lineLimit(1)
                                 }
                             }
-                            HStack(spacing: 6) {
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
-                                Text(LiveNationLookup.detail(nationName, unitNumber, Names.unit[a.unit] ?? a.unit))
-                                    .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Button {
+                                guard resolveLiveArmy(for: a, in: scope) != nil else { return }
+                                locate()
+                            } label: {
+                                InkIcon(glyph: .locate, size: 17, weight: 1.75, accent: Theme.teal.opacity(0.22))
+                                    .foregroundStyle(Theme.tealInk)
+                                    .frame(width: 44, height: 44)
+                                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.9))
+                                    .contentShape(Rectangle())
                             }
-                            if let c = a.commander {
-                                let role = a.banner == "ruler" ? "亲征主帅" : (a.commanderRole ?? "主将")
-                                let bonusStr: String = {
-                                    guard let pct = a.commanderBonusPct else { return "" }
-                                    return pct == 0 ? "" : " · 战力\(pct > 0 ? "+" : "−")\(abs(pct))%"
-                                }()
-                                let milStr = a.commanderMilitary.map { " · 武\($0)" } ?? ""
-                                let tacStr = a.tacticTag.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-                                Text("\(role)：\(c)\(milStr)\(bonusStr)\(tacStr)")
-                                    .font(Theme.caption)
-                                    .foregroundStyle((a.commanderBonusPct ?? 0) < 0 ? Theme.seal : (a.banner == "ruler" ? Theme.goldDeep : Theme.ink2))
-                                    .lineLimit(1)
-                            } else if let tactic = a.tacticTag, !tactic.isEmpty {
-                                Text("战法学说：\(tactic)")
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.jade)
-                                    .lineLimit(1)
+                            .buttonStyle(.giltStandard).accessibilityLabel("定位")
+                            if inSidePanel, !hasBackBar, let close = sidePanelClose {
+                                CardCloseButton(action: close)
                             }
                         }
-                        Spacer(minLength: 4)
-                        Button {
-                            locate()
-                        } label: {
-                            InkIcon(glyph: .locate, size: 17, weight: 1.75, accent: Theme.teal.opacity(0.22))
-                                .foregroundStyle(Theme.tealInk)
-                                .frame(width: 44, height: 44)
-                                .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.9))
-                                .contentShape(Rectangle())
+                        .padding(.horizontal, Theme.Layout.sectionInset).padding(.top, inSidePanel && !hasBackBar ? 12 : 2)
+
+                        // 2. 四格核心指标（严格截断至 0...1，且现代剧本称「补给」而非古代「粮草」）
+                        let isModernEra = ["ww1", "ww2", "modern"].contains(model.state?.historicalEra ?? "")
+                        let moraleClamped = max(0, min(100, a.morale))
+                        let supplyClamped = max(0, min(100, a.supplies))
+                        StatStrip(tiles: [
+                            StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nationCulture ?? "")),
+                            StatTile(label: "兵力", value: Names.wan(a.troops)),
+                            StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
+                            StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
+                        ], showBottomRule: false)
+
+                        if a.troops > 0 {
+                            PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
+                            UnitWatchControl(name: a.name, watched: a.watched == true) { selected in
+                                guard resolveLiveArmy(for: a, in: scope) != nil else {
+                                    return (false, "该军团状态已变动，未能更新关注。")
+                                }
+                                return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
+                            }
+                            .id(scope)
+                            .accessibilityIdentifier("army.watch")
+                            UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
                         }
-                        .buttonStyle(.giltStandard).accessibilityLabel("定位")
-                        if inSidePanel, !hasBackBar, let close = sidePanelClose {
-                            CardCloseButton(action: close)
+
+                        // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
+                        ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: Binding(
+                            get: { tab },
+                            set: { next in
+                                guard next != tab else { return }
+                                if next == .reorganize { syncEditor(for: a, scope: scope) }
+                                tab = next
+                            }
+                        ))
+                            .padding(.horizontal, Theme.Layout.pageInset)
+
+                        switch tab {
+                        case .orders:
+                            ViewBoundary { ordersSection(scope: scope, map: map, a: a, fighting: fighting, canMerge: canMerge) }
+                                .id("army-dispatch")
+                        case .reorganize:
+                            ViewBoundary { reorganizeSection(scope: scope, a: a) }
+                        case .service:
+                            ViewBoundary { serviceSection(a: a) }
                         }
                     }
-                    .padding(.horizontal, Theme.Layout.sectionInset).padding(.top, inSidePanel && !hasBackBar ? 12 : 2)
-
-                    // 2. 四格核心指标（严格截断至 0...1，且现代剧本称「补给」而非古代「粮草」）
-                    let isModernEra = ["ww1", "ww2", "modern"].contains(model.state?.historicalEra ?? "")
-                    let moraleClamped = max(0, min(100, a.morale))
-                    let supplyClamped = max(0, min(100, a.supplies))
-                    StatStrip(tiles: [
-                        StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nationCulture ?? "")),
-                        StatTile(label: "兵力", value: Names.wan(a.troops)),
-                        StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
-                        StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
-                    ], showBottomRule: false)
-
-                    if a.troops > 0 {
-                        PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
-                        UnitWatchControl(name: a.name, watched: a.watched == true) { [epoch = model.worldEpoch] selected in
-                            guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
-                            return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
-                        }
-                        .id(a.id)
-                        .accessibilityIdentifier("army.watch")
-                        UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
+                    .padding(.bottom, 36)
+                }
+                .scrollContentBackground(.hidden)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .modifier(InspectArmyOrders(enabled: ShotTour.on && ShotTour.inspectionArmy == a.id))
+                .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
+                    Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) {
+                        act("disbandArmy", scope: scope, army: a)
                     }
-
-                    // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
-                    ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: Binding(
-                        get: { tab },
-                        set: { next in
-                            guard next != tab else { return }
-                            if next == .reorganize { syncEditor(for: a) }
-                            tab = next
+                    .disabled(sending)
+                }
+                .sheet(isPresented: $merging) {
+                    let peers = armies.filter { Self.canMerge($0, into: a) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
+                        Group2 {
+                            if peers.isEmpty {
+                                Text("当前同州郡无可合编的本国军队")
+                                    .font(Theme.body).foregroundStyle(Theme.ink2)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 16)
+                            } else {
+                                ForEach(peers, id: \.id) { p in
+                                    Button {
+                                        guard !sending else { return }
+                                        merging = false
+                                        act("mergeArmy", scope: scope, army: a, text: p.id, mergeTargetId: p.id)
+                                    } label: {
+                                        HStack {
+                                            Text(p.name).font(Theme.section).foregroundStyle(Theme.ink)
+                                            Spacer()
+                                            Text("\(Names.wan(p.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
+                                        }
+                                        .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.giltRow)
+                                    .disabled(sending)
+                                    if p.id != peers.last?.id { Divider2() }
+                                }
+                            }
                         }
-                    ))
                         .padding(.horizontal, Theme.Layout.pageInset)
-
-                    switch tab {
-                    case .orders:
-                        ViewBoundary { ordersSection(map: map, a: a, fighting: fighting, canMerge: canMerge) }
-                            .id("army-dispatch")
-                    case .reorganize:
-                        ViewBoundary { reorganizeSection(a: a) }
-                    case .service:
-                        ViewBoundary { serviceSection(a: a) }
+                        Spacer(minLength: 0)
                     }
+                    .presentationDetents([.medium]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
                 }
-                .padding(.bottom, 36)
-            }
-            .scrollContentBackground(.hidden)
-            .ignoresSafeArea(.container, edges: .bottom)
-            .modifier(InspectArmyOrders(enabled: ShotTour.on && ShotTour.inspectionArmy == a.id))
-            .onChange(of: a.id) { _, _ in if tab == .reorganize { syncEditor(for: a) } }
-            .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
-                Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) { act("disbandArmy", a) }
-            }
-            .sheet(isPresented: $merging) {
-                let peers = armies.filter { Self.canMerge($0, into: a) }
-                VStack(alignment: .leading, spacing: 12) {
-                    SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
-                    Group2 {
-                        ForEach(peers, id: \.id) { p in
-                            Button { merging = false; act("mergeArmy", a, text: p.id) } label: {
-                                HStack {
-                                    Text(p.name).font(Theme.section).foregroundStyle(Theme.ink)
-                                    Spacer()
-                                    Text("\(Names.wan(p.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
-                                }
-                                .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.giltRow)
-                            if p.id != peers.last?.id { Divider2() }
+                .sheet(isPresented: $renaming) {
+                    let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    VStack(alignment: .leading, spacing: 14) {
+                        SheetHeader(title: "军队更名", subtitle: "现名 \(a.name)", seal: "改")
+                        TextField("", text: $newName).paperField().padding(.horizontal, Theme.Layout.pageInset)
+                        SealButton(title: "颁行", disabled: sending || trimmed.isEmpty || trimmed == a.name) {
+                            guard !sending, !trimmed.isEmpty, trimmed != a.name else { return }
+                            renaming = false
+                            act("renameArmy", scope: scope, army: a, text: trimmed)
                         }
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                    Spacer(minLength: 0)
+                    .padding(.bottom, 16)
+                    .presentationDetents([.height(280)]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
                 }
-                .presentationDetents([.medium]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
+            } else {
+                UnitTransferNotice(model: model, source: armyId ?? "", fleet: false, compact: false, close: onClose)
             }
-            .sheet(isPresented: $renaming) {
-                VStack(alignment: .leading, spacing: 14) {
-                    SheetHeader(title: "军队更名", subtitle: "现名 \(a.name)", seal: "改")
-                    TextField("", text: $newName).paperField().padding(.horizontal, Theme.Layout.pageInset)
-                    SealButton(title: "颁行", disabled: newName.trimmingCharacters(in: .whitespaces).isEmpty) {
-                        renaming = false
-                        act("renameArmy", a, text: newName)
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                }
-                .padding(.bottom, 16)
-                .presentationDetents([.height(280)]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
-            }
-        } else {
-            UnitTransferNotice(model: model, source: armyId ?? "", fleet: false, compact: false, close: onClose)
+        }
+        .onAppear {
+            syncScope(currentScope, army: resolved?.army)
+        }
+        .onChange(of: currentScope) { _, next in
+            syncScope(next, army: resolved?.army)
         }
     }
 
     // MARK: - 页签一：军令调度
 
     @ViewBuilder
-    private func ordersSection(map: WorldMap, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
+    private func ordersSection(scope: ArmyScope, map: WorldMap, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
+        let sending = isSending(for: scope)
         // 状态、行军路线、补给粮道与当令节气综合战备卡
         let curSeason = WorldSeason.of(month: model.state?.date.month ?? 4)
         let supplyState: (text: String, color: Color) = a.supplies <= 15 ? ("断粮危殆（非战斗减员）", Theme.seal)
@@ -971,8 +1040,9 @@ struct ArmySheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         EditorialTactileButton(title: "换将", icon: .crown, accent: pct < 0, compact: true) {
-                            act("appointBestCommander", a)
+                            act("appointBestCommander", scope: scope, army: a)
                         }
+                        .disabled(sending)
                     }
                 }
             }
@@ -982,16 +1052,31 @@ struct ArmySheet: View {
 
         // 深度战术体系：精锐勋阶 + 实时补给线 + 兵种克制 + 五阵型 + 四野战指令
         ArmyTacticsPanel(model: model, army: a, map: map) { msg in
+            guard model.worldID == scope.world,
+                  model.worldEpoch == scope.epoch,
+                  syncedScope == scope else { return }
             say(msg)
         }
+        .id(scope)
 
         // 主行军指令排：调兵 / 撤退 / 停止
         HStack(spacing: 10) {
-            Button(action: onMarch) { PrimaryLabel(title: "调兵", symbol: "arrow.triangle.turn.up.right.diamond") }
-                .disabled(fighting).opacity(fighting ? 0.5 : 1)
-            Button(action: onRetreat) { SecondaryLabel(title: "撤退", symbol: "arrow.uturn.backward") }
+            Button {
+                guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
+                onMarch()
+            } label: { PrimaryLabel(title: "调兵", symbol: "arrow.triangle.turn.up.right.diamond") }
+                .disabled(fighting || sending).opacity(fighting ? 0.5 : 1)
+            Button {
+                guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
+                onRetreat()
+            } label: { SecondaryLabel(title: "撤退", symbol: "arrow.uturn.backward") }
+                .disabled(sending)
             if a.travel == "moving" || a.travel == "blocked" {
-                Button(action: onHalt) { SecondaryLabel(title: "停止", symbol: "stop.fill") }
+                Button {
+                    guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
+                    onHalt()
+                } label: { SecondaryLabel(title: "停止", symbol: "stop.fill") }
+                    .disabled(sending)
                     .transition(.scale.combined(with: .opacity))
             }
         }
@@ -1001,16 +1086,16 @@ struct ArmySheet: View {
 
         // 2×5 军机令格（含急补粮饷与军中演武精锐养成）
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 8) {
-            ArmyChip(title: a.manual ? "交AI" : "亲掌", symbol: a.manual ? "cpu" : "person.fill") { act("armyManual", a, flag: !a.manual) }
-            ArmyChip(title: "驻守", symbol: "flag.fill") { act("holdArmy", a) }
-            ArmyChip(title: "回师", symbol: "house.fill") { act("returnHome", a) }
-            ArmyChip(title: "补员", symbol: "person.3.fill", disabled: fighting) { act("reinforceArmy", a) }
-            ArmyChip(title: "急补粮", symbol: "shippingbox.fill") { act("fieldResupply", a) }
-            ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting) { act("fieldDrill", a) }
-            ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: fighting || a.troops < 400) { act("splitArmy", a) }
-            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge) { merging = true }
-            ArmyChip(title: "改名", symbol: "pencil") { newName = a.name; renaming = true }
-            ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting, danger: true) { disbanding = true }
+            ArmyChip(title: a.manual ? "交AI" : "亲掌", symbol: a.manual ? "cpu" : "person.fill", disabled: sending) { act("armyManual", scope: scope, army: a, flag: !a.manual) }
+            ArmyChip(title: "驻守", symbol: "flag.fill", disabled: sending) { act("holdArmy", scope: scope, army: a) }
+            ArmyChip(title: "回师", symbol: "house.fill", disabled: sending) { act("returnHome", scope: scope, army: a) }
+            ArmyChip(title: "补员", symbol: "person.3.fill", disabled: fighting || sending) { act("reinforceArmy", scope: scope, army: a) }
+            ArmyChip(title: "急补粮", symbol: "shippingbox.fill", disabled: sending) { act("fieldResupply", scope: scope, army: a) }
+            ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting || sending) { act("fieldDrill", scope: scope, army: a) }
+            ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: fighting || a.troops < 400 || sending) { act("splitArmy", scope: scope, army: a) }
+            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge || sending) { merging = true }
+            ArmyChip(title: "改名", symbol: "pencil", disabled: sending) { newName = a.name; renaming = true }
+            ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting || sending, danger: true) { disbanding = true }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -1022,7 +1107,8 @@ struct ArmySheet: View {
     // MARK: - 页签二：整编队伍（置顶标签直达，可视化编辑兵力、兵种与士气）
 
     @ViewBuilder
-    private func reorganizeSection(a: GameState.Army) -> some View {
+    private func reorganizeSection(scope: ArmyScope, a: GameState.Army) -> some View {
+        let sending = isSending(for: scope)
         SectionLabel("职能分部整编（五部军制）")
         Group2 {
             VStack(alignment: .leading, spacing: 8) {
@@ -1030,9 +1116,9 @@ struct ArmySheet: View {
                 ForEach(Regimes.ArmyBranch.allCases, id: \.rawValue) { br in
                     let active = currentBranch == br.rawValue
                     Button {
-                        guard !active else { return }
+                        guard !active, !sending else { return }
                         GameFeel.shared.tap()
-                        act("setArmyBranch", a, text: br.rawValue, flag: autoRenameBranch)
+                        act("setArmyBranch", scope: scope, army: a, text: br.rawValue, flag: autoRenameBranch)
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
                             PaperTag(text: br.label, color: active ? Theme.tealInk : Theme.jade, size: 11)
@@ -1056,6 +1142,7 @@ struct ArmySheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.giltRow)
+                    .disabled(sending)
                 }
                 Divider2().padding(.horizontal, -14)
                 PaperSwitch(title: "改编时同步换授本文化对应番号", on: $autoRenameBranch)
@@ -1115,13 +1202,20 @@ struct ArmySheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        SealButton(title: "颁行整编") {
-            let troops = Int(troopsText)
-            Task {
-                let error = await model.editArmy(a.id, troops: troops, unit: unit == a.unit ? nil : unit, morale: morale)
-                say(error ?? "\(a.name)已整编")
-                GameFeel.shared.notify(error == nil ? .success : .error)
-                if error == nil { troopsText = "" }
+        SealButton(title: "颁行整编", disabled: sending) {
+            let submittedTroopsText = troopsText
+            let troops = Int(submittedTroopsText.trimmingCharacters(in: .whitespacesAndNewlines))
+            let submittedUnit = unit
+            let submittedMorale = morale
+            let nextUnit: String? = (submittedUnit.isEmpty || submittedUnit == a.unit) ? nil : submittedUnit
+            let armyName = a.name
+            runArmyCommand(scope: scope, army: a, onSuccess: {
+                if troopsText == submittedTroopsText {
+                    troopsText = ""
+                }
+            }) { live in
+                let error = await model.editArmy(live.id, troops: troops, unit: nextUnit, morale: submittedMorale)
+                return CommandResult(ok: error == nil, message: error ?? "\(armyName)已整编")
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
@@ -1132,8 +1226,9 @@ struct ArmySheet: View {
                 detail: "\(Names.wan(a.troops)) 名将士复员回乡，番号撤裁",
                 destructive: true
             ) {
-                act("disbandArmy", a)
+                act("disbandArmy", scope: scope, army: a)
             }
+            .disabled(sending)
             .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
@@ -1164,9 +1259,63 @@ struct ArmySheet: View {
             .id(ArmyRecordScope(model, a.id))
     }
 
-    private func syncEditor(for a: GameState.Army) {
-        if syncedArmyId != a.id {
-            syncedArmyId = a.id
+    private func isSending(for scope: ArmyScope) -> Bool {
+        pendingCommand?.scope == scope
+    }
+
+    private func isCurrent(_ scope: ArmyScope, pending: PendingCommand) -> Bool {
+        model.worldID == scope.world
+            && model.worldEpoch == scope.epoch
+            && (syncedScope == nil || syncedScope == scope)
+            && pendingCommand == pending
+    }
+
+    private func resolveLiveArmy(for a: GameState.Army, in scope: ArmyScope) -> GameState.Army? {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              let state = model.state,
+              let idx = resolve(in: state.armies),
+              state.armies.indices.contains(idx) else {
+            return nil
+        }
+        let live = state.armies[idx]
+        guard live.troops > 0, live.status != "destroyed", live.nation == scope.nation else {
+            return nil
+        }
+        if !scope.id.isEmpty {
+            guard live.id == scope.id else { return nil }
+            return live
+        }
+        guard live.id.isEmpty, live.name == a.name else { return nil }
+        return live
+    }
+
+    private func syncScope(_ next: ArmyScope?, army: GameState.Army?) {
+        guard syncedScope != next else { return }
+        let removingPrevious = next == nil
+            && pendingCommand?.removesArmy == true
+            && pendingCommand?.scope == syncedScope
+        syncedScope = next
+        pendingCommand = nil
+        if !removingPrevious {
+            latestToken = nil
+        }
+        merging = false
+        renaming = false
+        disbanding = false
+        newName = ""
+        troopsText = ""
+        unit = ""
+        morale = 100.0
+        editorSyncedScope = nil
+        if tab == .reorganize, let next, let a = army {
+            syncEditor(for: a, scope: next)
+        }
+    }
+
+    private func syncEditor(for a: GameState.Army, scope: ArmyScope) {
+        if editorSyncedScope != scope {
+            editorSyncedScope = scope
             troopsText = ""
             unit = a.unit
             morale = Double(a.morale)
@@ -1176,11 +1325,101 @@ struct ArmySheet: View {
         }
     }
 
+    private func runArmyCommand(
+        scope: ArmyScope,
+        army a: GameState.Army,
+        removesArmy: Bool = false,
+        mergeTargetId: String? = nil,
+        onSuccess: (@MainActor () -> Void)? = nil,
+        action: @escaping @MainActor (GameState.Army) async -> CommandResult
+    ) {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              syncedScope == nil || syncedScope == scope,
+              !isSending(for: scope) else {
+            return
+        }
+        guard let liveNow = resolveLiveArmy(for: a, in: scope) else {
+            say("该军团状态已变动，未能下达军令。")
+            GameFeel.shared.notify(.error)
+            return
+        }
+        if let mergeTargetId {
+            let validPeer = model.state?.armies.contains {
+                $0.id == mergeTargetId && $0.troops > 0 && $0.status != "destroyed" && Self.canMerge($0, into: liveNow)
+            } ?? false
+            guard validPeer else {
+                say("合兵目标已变动，请重新选择。")
+                GameFeel.shared.notify(.error)
+                return
+            }
+        }
+        let token = UUID()
+        let pending = PendingCommand(scope: scope, token: token, removesArmy: removesArmy)
+        pendingCommand = pending
+        latestToken = token
+        Task { @MainActor in
+            defer {
+                if pendingCommand == pending {
+                    pendingCommand = nil
+                }
+            }
+            guard isCurrent(scope, pending: pending) else { return }
+            guard let live = resolveLiveArmy(for: a, in: scope) else {
+                say("该军团状态已变动，未能下达军令。")
+                GameFeel.shared.notify(.error)
+                return
+            }
+            if let mergeTargetId {
+                let validPeer = model.state?.armies.contains {
+                    $0.id == mergeTargetId && $0.troops > 0 && $0.status != "destroyed" && Self.canMerge($0, into: live)
+                } ?? false
+                guard validPeer else {
+                    say("合兵目标已变动，请重新选择。")
+                    GameFeel.shared.notify(.error)
+                    return
+                }
+            }
+            let out = await action(live)
+            let stillCurrent = isCurrent(scope, pending: pending)
+            let removedAsExpected = pending.removesArmy
+                && out.ok
+                && model.worldID == scope.world
+                && model.worldEpoch == scope.epoch
+                && (syncedScope == nil || syncedScope == scope)
+                && latestToken == token
+            guard stillCurrent || removedAsExpected else { return }
+            if latestToken == token {
+                latestToken = nil
+            }
+            if out.ok && pending.removesArmy {
+                merging = false
+                renaming = false
+                disbanding = false
+            }
+            if let message = out.message, !message.isEmpty {
+                say(message)
+            }
+            if out.ok, stillCurrent {
+                onSuccess?()
+            }
+            GameFeel.shared.notify(out.ok ? .success : .error)
+        }
+    }
+
     /// Runs one army order and says what happened.
-    private func act(_ action: String, _ a: GameState.Army, text: String = "", flag: Bool = false) {
-        Task {
-            let out = await model.armyAction(action, armyId: a.id, text: text, flag: flag)
-            say(out.message); GameFeel.shared.notify(out.ok ? .success : .error)
+    private func act(
+        _ action: String,
+        scope: ArmyScope,
+        army a: GameState.Army,
+        text: String = "",
+        flag: Bool = false,
+        mergeTargetId: String? = nil
+    ) {
+        let removesArmy = action == "disbandArmy" || action == "mergeArmy"
+        runArmyCommand(scope: scope, army: a, removesArmy: removesArmy, mergeTargetId: mergeTargetId) { live in
+            let out = await model.armyAction(action, armyId: live.id, text: text, flag: flag)
+            return CommandResult(ok: out.ok, message: out.message)
         }
     }
 

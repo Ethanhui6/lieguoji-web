@@ -1,13 +1,72 @@
 import SwiftUI
 import UIKit
 
-/// 按住选向、松手执行。中心留空透出地图，只有跨扇区才更新视图。
-struct RadialWheelAction: Identifiable {
-    let id: String
-    let title: String
-    var detail: String = ""
-    let glyph: PhosphorGlyph
-    let action: () -> Void
+/// 轮盘上只放双字题签，完整命令由指示条、读屏与确认页提供。
+enum WheelCommand: String {
+    case rally, muster, province, more, nation, defend, found, rebel, fort, focus
+
+    static func choices(owner: Int) -> [Self] {
+        owner < 0 ? [.found, .rebel, .province, .more, .fort, .focus]
+                  : [.rally, .muster, .province, .more, .nation, .defend]
+    }
+
+    var requiresConfirmation: Bool {
+        switch self {
+        case .rally, .defend, .muster, .rebel, .found, .fort: return true
+        case .province, .more, .nation, .focus: return false
+        }
+    }
+}
+
+private extension WheelCommand {
+    var label: (short: String, full: String, glyph: PhosphorGlyph) {
+        switch self {
+        case .rally: return ("来援", "全军来援", .march)
+        case .muster: return ("速募", "速募三军", .military)
+        case .province: return ("州郡", "州郡详览", .region)
+        case .more: return ("天命", "全部天命", .magicWand)
+        case .nation: return ("国政", "所属国政", .nation)
+        case .defend: return ("固守", "全军固守", .fortress)
+        case .found: return ("立国", "和平立国", .flag)
+        case .rebel: return ("举兵", "举兵立国", .military)
+        case .fort: return ("筑塞", "筑修要塞", .shieldStar)
+        case .focus: return ("移近", "移近检视", .compass)
+        }
+    }
+
+    var hint: String { requiresConfirmation ? "松手后确认" : "松手打开" }
+}
+
+/// Only the artwork is clamped. Direction changes and placement always use
+/// the gesture's original screen point and its already unprojected world point.
+struct QuickWheelFrame {
+    let center: CGPoint
+    let caption: CGPoint
+    let captionWidth: CGFloat
+
+    init(anchor: CGPoint, size: CGSize, top: CGFloat, bottom: CGFloat,
+         leading: CGFloat = 0, trailing: CGFloat = 0) {
+        let w = max(1, size.width), h = max(1, size.height)
+        let side = max(0, (w - 248) / 2)
+        let left = max(0, min(leading, side)), right = w - max(0, min(trailing, side))
+        let radius = min(124, (right - left) / 2)
+        let x = min(max(left + radius, anchor.x), right - radius)
+        let t = max(0, min(top, (h - 244) / 2)), b = max(0, min(bottom, (h - 244) / 2))
+        let inset = min(122, (h - t - b) / 2)
+        let y = min(max(t + inset, anchor.y), h - b - inset)
+        center = CGPoint(x: x, y: y)
+        let above = y - t >= h - b - y
+        if max(y - t, h - b - y) >= 174 {
+            captionWidth = max(1, min(276, right - left - 24))
+            let margin = captionWidth / 2 + 12
+            caption = CGPoint(x: min(right - margin, max(left + margin, x)), y: y + (above ? -148 : 148))
+        } else {
+            // A short landscape window has room for a caption beside the wheel.
+            let free = max(x - left, right - x) - 132
+            captionWidth = free >= 116 ? min(232, free - 12) : 0
+            caption = CGPoint(x: x + (x - left > right - x ? -1 : 1) * (132 + captionWidth / 2), y: y)
+        }
+    }
 }
 
 enum WheelSelection {
@@ -26,69 +85,74 @@ enum WheelSelection {
     }
 }
 
+/// A single release can either commit, pin for a tap, or cancel. A late
+/// second release cannot turn a cancelled gesture into a new order.
+struct WheelPress {
+    enum Outcome: Equatable { case execute(Int), pinForTap, cancel, ignore }
+    private(set) var activeIndex: Int?
+    private(set) var pinnedForTap = false
+    private var leftCenter = false
+    private var committed = false
+
+    mutating func update(point: CGPoint, origin: CGPoint, count: Int) {
+        guard !committed, !pinnedForTap else { return }
+        activeIndex = WheelSelection.index(point: point, origin: origin, count: count, previous: activeIndex)
+        if activeIndex != nil { leftCenter = true }
+    }
+    mutating func end(cancelled: Bool) -> Outcome {
+        guard !committed else { return .ignore }
+        if cancelled { committed = true; return .cancel }
+        guard !pinnedForTap else { return .ignore }
+        if let index = activeIndex { committed = true; return .execute(index) }
+        if leftCenter { committed = true; return .cancel }
+        pinnedForTap = true
+        return .pinForTap
+    }
+    mutating func tap() -> Bool {
+        guard !committed else { return false }
+        committed = true
+        return true
+    }
+}
+
 @MainActor
 private final class RadialDragTracker: ObservableObject {
-    @Published var activeIndex: Int? = nil
-    @Published var pinnedForTap: Bool = false
-
-    private(set) var hasLeftDeadZone: Bool = false
-    private var committed: Bool = false
-
+    @Published private(set) var activeIndex: Int?
+    @Published private(set) var pinnedForTap = false
+    private var press = WheelPress()
     private let selectGen = UISelectionFeedbackGenerator()
     private let confirmGen = UIImpactFeedbackGenerator(style: .rigid)
     private let cancelGen = UIImpactFeedbackGenerator(style: .soft)
 
     func begin() {
-        hasLeftDeadZone = false
+        press = WheelPress()
         pinnedForTap = false
-        committed = false
         activeIndex = nil
         selectGen.prepare()
         confirmGen.prepare()
         cancelGen.prepare()
     }
-
     func update(point: CGPoint, origin: CGPoint, count: Int) {
-        guard !committed, count > 0 else { return }
-        let rawIndex = WheelSelection.index(point: point, origin: origin, count: count, previous: activeIndex)
-        if rawIndex != nil { hasLeftDeadZone = true }
-        if activeIndex != rawIndex {
-            activeIndex = rawIndex
+        press.update(point: point, origin: origin, count: count)
+        if activeIndex != press.activeIndex {
+            activeIndex = press.activeIndex
             if GameFeel.shared.haptics { selectGen.selectionChanged() }
         }
     }
-
-    enum ReleaseOutcome {
-        case execute(Int)
-        case pinForTap
-        case cancel
-        case ignore
+    func end(cancelled: Bool) -> WheelPress.Outcome {
+        let result = press.end(cancelled: cancelled)
+        if press.pinnedForTap != pinnedForTap { pinnedForTap = press.pinnedForTap }
+        if GameFeel.shared.haptics {
+            switch result {
+            case .cancel: cancelGen.impactOccurred(intensity: 0.6)
+            case .execute: confirmGen.impactOccurred(intensity: 0.85)
+            default: break
+            }
+        }
+        return result
     }
-
-    func end(cancelled: Bool) -> ReleaseOutcome {
-        guard !committed else { return .ignore }
-        if cancelled {
-            committed = true
-            if GameFeel.shared.haptics { cancelGen.impactOccurred(intensity: 0.65) }
-            return .cancel
-        }
-        if let idx = activeIndex {
-            committed = true
-            if GameFeel.shared.haptics { confirmGen.impactOccurred(intensity: 0.90) }
-            return .execute(idx)
-        }
-        if !hasLeftDeadZone {
-            pinnedForTap = true
-            return .pinForTap
-        }
-        committed = true
-        if GameFeel.shared.haptics { cancelGen.impactOccurred(intensity: 0.6) }
-        return .cancel
-    }
-
     func markCommittedByTap() -> Bool {
-        guard !committed else { return false }
-        committed = true
+        guard press.tap() else { return false }
         if GameFeel.shared.haptics { confirmGen.impactOccurred(intensity: 0.85) }
         return true
     }
@@ -161,7 +225,7 @@ private struct RadialRimArcShape: Shape {
 }
 
 struct RadialActionWheel: View {
-    let actions: [RadialWheelAction]
+    let actions: [WheelCommand]
     @Binding var open: Bool
     var activeIndex: Int? = nil
     var onSelectAction: ((Int) -> Void)? = nil
@@ -169,22 +233,22 @@ struct RadialActionWheel: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var highContrast
-    private let innerRadius: CGFloat = 51
-    private let outerRadius: CGFloat = 111
+    private let innerRadius: CGFloat = 47
+    private let outerRadius: CGFloat = 112
 
     var body: some View {
         let step = 2 * Double.pi / Double(max(1, actions.count))
         ZStack {
             ForEach(actions.indices, id: \.self) { i in
-                let item = actions[i]
+                let item = actions[i].label
                 let angle = -Double.pi / 2 + Double(i) * step
                 let a = Angle.radians(angle - step * 0.5)
                 let b = Angle.radians(angle + step * 0.5)
                 let lit = activeIndex == i
                 let wedge = RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
-                                             outerRadius: outerRadius, gapPoints: 7.2)
+                                             outerRadius: outerRadius, gapPoints: 5.5)
                 let dx = CGFloat(cos(angle)), dy = CGFloat(sin(angle))
-                let lift: CGFloat = reduceMotion ? 0 : (open ? (lit ? 6 : 0) : -12)
+                let lift: CGFloat = reduceMotion ? 0 : (open ? (lit ? 4 : 0) : -12)
                 Button {
                     onSelectAction?(i)
                 } label: {
@@ -194,30 +258,36 @@ struct RadialActionWheel: View {
                         wedge.stroke(lit ? Theme.goldRim : Theme.hairline.opacity(0.6), lineWidth: 0.65)
                         RadialRimArcShape(startAngle: .radians(a.radians + 0.16), endAngle: .radians(b.radians - 0.16), radius: outerRadius - 3)
                             .stroke(Theme.goldDeep.opacity(lit ? 1 : 0.49), style: StrokeStyle(lineWidth: lit ? 1.6 : 0.72, lineCap: .round))
-                        VStack(spacing: 3) {
-                            PhosphorIcon(glyph: item.glyph, size: 16, weight: lit ? .fill : .light)
+                        VStack(spacing: 2) {
+                            PhosphorIcon(glyph: item.glyph, size: 17, weight: lit ? .fill : .light)
                                 .foregroundStyle(lit ? Theme.tealInk : Theme.goldDeep)
-                            Text(item.title).font(Theme.kai(13)).foregroundStyle(Theme.ink)
+                            Text(item.short).font(Theme.kai(15)).foregroundStyle(Theme.ink)
                                 .lineLimit(1).minimumScaleFactor(0.84)
                         }
-                        .frame(width: 56)
-                        .offset(x: dx * 81, y: dy * 81)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .frame(width: 44, height: 46)
+                        .offset(x: dx * 79, y: dy * 79)
                     }
                     .frame(width: outerRadius * 2, height: outerRadius * 2)
                     .contentShape(RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
                                                    outerRadius: outerRadius, gapPoints: 0))
                 }
                 .buttonStyle(.giltSubtle)
+                .contentShape(RadialWedgeShape(startAngle: a, endAngle: b, innerRadius: innerRadius,
+                                               outerRadius: outerRadius, gapPoints: 0))
                 .offset(x: dx * lift, y: dy * lift)
                 .opacity(open ? 1 : 0)
                 .scaleEffect(reduceMotion || open ? 1 : 0.93)
                 .animation(reduceMotion ? nil : .spring(response: 0.21, dampingFraction: 0.86), value: activeIndex)
-                .accessibilityLabel(item.title)
-                .accessibilityHint(item.detail)
+                .accessibilityLabel(item.full)
+                .accessibilityHint(actions[i].hint)
+                .accessibilityIdentifier("quick.wheel." + actions[i].rawValue)
             }
-            Circle().fill(Color.clear).frame(width: 88, height: 88)
-                .contentShape(Circle()).onTapGesture { onCenterAction?() }
-                .accessibilityLabel("收起指令").accessibilityAddTraits(.isButton)
+            Button { onCenterAction?() } label: {
+                Circle().fill(Theme.ink.opacity(0)).frame(width: 88, height: 88).contentShape(Circle())
+            }
+            .buttonStyle(.giltSubtle)
+            .accessibilityLabel("收起指令")
         }
         .frame(width: 242, height: 242)
         .allowsHitTesting(open)
@@ -242,177 +312,189 @@ struct MapRadialQuickOverlay: View {
     @StateObject private var tracker = RadialDragTracker()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var clampedCenter: CGPoint {
-        let margin = min(124, canvasSize.width / 2)
-        let vertical = min(126, canvasSize.height / 2)
-        return CGPoint(x: min(max(margin, anchor.x), canvasSize.width - margin),
-                       y: min(max(vertical, anchor.y), canvasSize.height - vertical))
+    private struct Pending {
+        let command: WheelCommand
+        let target: QuickTarget
+        let roster: QuickRoster?
+        let message: String
     }
+    @State private var pending: Pending?
+    @State private var anchorTarget: QuickTarget?
 
-    private func closeSmoothly(afterExecute: (() -> Void)? = nil) {
-        controller.onLongPressDrag = nil
+    private func closeSmoothly() {
         guard open else { return }
-        withAnimation(.easeOut(duration: reduceMotion ? 0.07 : 0.12)) { open = false }
-        if let afterExecute {
-            afterExecute()
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 145_000_000)
+        controller.onLongPressDrag = nil
+        withAnimation(.easeOut(duration: reduceMotion ? 0.07 : 0.12)) {
+            open = false
             onDismiss()
         }
     }
 
+    private func fail(_ reason: String) {
+        guard open else { return }
+        closeSmoothly()
+        GameFeel.shared.notify(.error)
+        say(reason.isEmpty ? "未能执行，请核对当前州郡。" : reason)
+    }
+
+    private func select(_ command: WheelCommand, target: QuickTarget, name: String) {
+        guard open, pending == nil else { return }
+        guard anchorTarget == target, target.matches(model), let live = model.state else {
+            fail("世界或州郡归属已变化，请重新长按。")
+            return
+        }
+        controller.onLongPressDrag = nil
+        if !command.requiresConfirmation {
+            closeSmoothly()
+            switch command {
+            case .province: onOpenProvince(province)
+            case .more: onOpenQuickSheet(province)
+            case .nation: onOpenNation(target.owner)
+            case .focus: controller.fly(to: province)
+            default: break
+            }
+            return
+        }
+        var roster: QuickRoster?
+        let message: String
+        switch command {
+        case .rally, .defend:
+            guard let orders = QuickRoster(live, owner: target.owner) else {
+                fail("该国没有可调遣的军团。")
+                return
+            }
+            roster = orders
+            message = "将改派 \(orders.ids.count) 支军队前往\(name)，会覆盖原有军令。"
+        case .muster: message = "在\(name)最初按下的地点集结 3 支新军。"
+        case .rebel: message = "在\(name)举兵立国，可能引发战事。"
+        case .found: message = "在\(name)建立一个新国家。"
+        case .fort: message = "在\(name)修筑要塞。"
+        default: return
+        }
+        pending = Pending(command: command, target: target, roster: roster, message: message)
+    }
+
+    private func execute(_ order: Pending) {
+        let target = order.target
+        guard open, anchorTarget == target else { return }
+        closeSmoothly()
+        Task { @MainActor in
+            guard target.matches(model), let live = model.state else {
+                say("世界或州郡归属已变化，指令已取消。")
+                return
+            }
+            let error: String?
+            let success: String
+            switch order.command {
+            case .rally, .defend:
+                guard let indices = order.roster?.resolve(live) else {
+                    say("军团名册已变化，请重新核对。")
+                    return
+                }
+                let defend = order.command == .defend
+                let result = await model.rts(armies: indices, to: target.province, defend: defend)
+                error = result.ok ? nil : result.reason
+                success = "\(indices.count) 支军队" + (defend ? "奉命固守" : "已奉命来援")
+            case .muster:
+                error = await model.addArmy(target.owner, province: target.province, count: 3, at: target.world)
+                success = "已集结 3 支新军"
+                if error == nil && target.matches(model) {
+                    model.playMuster(nation: target.owner, province: target.province, count: 3, at: target.world)
+                }
+            case .found, .rebel:
+                error = await model.foundNation(target.province, war: order.command == .rebel)
+                success = "新国已立"
+            case .fort:
+                error = await model.editProvince(target.province, population: nil, fortress: true)
+                success = "要塞已筑"
+            default: return
+            }
+            guard target.sameWorld(model) else { return }
+            GameFeel.shared.notify(error == nil ? .success : .error)
+            if let error { say(error.isEmpty ? "指令未能执行，请稍后重试。" : error) }
+            else { say(success) }
+        }
+    }
+
+    private func arm(_ actions: [WheelCommand], target: QuickTarget, name: String) {
+        guard !open else { return }
+        anchorTarget = target
+        tracker.begin()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.09) : .spring(response: 0.26, dampingFraction: 0.88)) { open = true }
+        controller.onLongPressDrag = { phase, pt in
+            switch phase {
+            case .began: tracker.begin()
+            case .changed: tracker.update(point: pt, origin: anchor, count: actions.count)
+            case .ended:
+                tracker.update(point: pt, origin: anchor, count: actions.count)
+                switch tracker.end(cancelled: false) {
+                case .execute(let idx):
+                    guard actions.indices.contains(idx) else { closeSmoothly(); return }
+                    select(actions[idx], target: target, name: name)
+                case .pinForTap: break
+                case .cancel: closeSmoothly()
+                case .ignore: break
+                }
+            case .cancelled:
+                _ = tracker.end(cancelled: true)
+                closeSmoothly()
+            }
+        }
+        controller.flushWheelGesture()
+    }
+
     var body: some View {
-        if let map = model.map, let state = model.state, map.meta.provinces.indices.contains(province) {
+        if let map = model.map, let state = model.state,
+           map.meta.provinces.indices.contains(province), state.owners.indices.contains(province) {
             let p = map.meta.provinces[province]
-            let owner = state.owners.indices.contains(province) ? state.owners[province] : p.nation
-            let nation = map.meta.nations.indices.contains(owner) ? map.meta.nations[owner] : nil
-            let ownerColor = nation.map { Names.color($0.color) } ?? Theme.goldDeep
-            let center = clampedCenter
-            let origin = anchor
-
-            let actions: [RadialWheelAction] = {
-                if owner < 0 {
-                    return [
-                        RadialWheelAction(id: "found", title: "和平立国", detail: "在\(p.name)建立全新势力", glyph: .flag) {
-                            Task {
-                                let e = await model.foundNation(province, war: false)
-                                say(e ?? "已在\(p.name)建立新国")
-                            }
-                        },
-                        RadialWheelAction(id: "rebel", title: "举兵立国", detail: "于\(p.name)揭竿起势", glyph: .military) {
-                            Task {
-                                let e = await model.foundNation(province, war: true)
-                                say(e ?? "已在\(p.name)举兵立国")
-                            }
-                        },
-                        RadialWheelAction(id: "prov", title: "州郡详览", detail: "查看\(p.name)地理与物产", glyph: .region) {
-                            onOpenProvince(province)
-                        },
-                        RadialWheelAction(id: "more", title: "全部天命", detail: "展开完整州郡操控台", glyph: .magicWand) {
-                            onOpenQuickSheet(province)
-                        },
-                        RadialWheelAction(id: "fort", title: "筑修要塞", detail: "提前加固\(p.name)险隘城防", glyph: .shieldStar) {
-                            Task {
-                                let e = await model.editProvince(province, population: nil, fortress: true)
-                                say(e ?? "\(p.name)要塞已加筑完备")
-                            }
-                        },
-                        RadialWheelAction(id: "focus", title: "移近检视", detail: "平滑移近聚焦\(p.name)", glyph: .brush) {
-                            controller.fly(to: province)
-                        },
-                    ]
-                }
-                return [
-                    RadialWheelAction(id: "rally", title: "全军来援", detail: "调集本国各军至\(p.name)", glyph: .march) {
-                        Task {
-                            guard let current = model.state, current.owners.indices.contains(province),
-                                  current.owners[province] == owner else { say("州郡归属已改变"); return }
-                            let indices = current.armies.indices.filter { current.armies[$0].nation == owner }
-                            let out = await model.rts(armies: indices, to: province, defend: false)
-                            say(out.ok ? "\(indices.count) 支军队开赴\(p.name)" : out.reason)
+            let owner = state.owners[province]
+            let target = QuickTarget(model: model, province: province, owner: owner, world: world)
+            let color = map.meta.nations.indices.contains(owner) ? Names.color(map.meta.nations[owner].color) : Theme.goldDeep
+            let actions = WheelCommand.choices(owner: owner)
+            let selected = tracker.activeIndex.flatMap { actions.indices.contains($0) ? actions[$0] : nil }
+            let caption = selected.map { "\($0.label.full) · \($0.hint)" }
+                ?? (tracker.pinnedForTap ? "\(p.name) · 轻点指令" : "\(p.name) · 滑回中心取消")
+            GeometryReader { geo in
+                let safe = geo.safeAreaInsets
+                let frame = QuickWheelFrame(anchor: anchor, size: canvasSize, top: safe.top, bottom: safe.bottom,
+                                            leading: safe.leading, trailing: safe.trailing)
+                ZStack {
+                    Rectangle().fill(Theme.ink.opacity(0)).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { closeSmoothly() }
+                    if frame.captionWidth > 0 {
+                        HStack(spacing: 7) {
+                            Circle().fill(color).frame(width: 6, height: 6)
+                            Text(caption).font(Theme.kai(14)).foregroundStyle(Theme.ink)
+                                .lineLimit(2).multilineTextAlignment(.center).contentTransition(.opacity)
                         }
-                    },
-                    RadialWheelAction(id: "muster", title: "速募三军", detail: "在\(p.name)立即整编 3 支新军", glyph: .military) {
-                        Task {
-                            let e = await model.addArmy(owner, province: province, count: 3, at: world)
-                            if e == nil { model.playMuster(nation: owner, province: province, count: 3, at: world) }
-                            say(e ?? "已在\(p.name)集结 3 支新军")
-                        }
-                    },
-                    RadialWheelAction(id: "prov", title: "州郡详览", detail: "\(p.name) · 驻军与物产", glyph: .region) {
-                        onOpenProvince(province)
-                    },
-                    RadialWheelAction(id: "more", title: "全部天命", detail: "打开\(p.name)完整六栏天命台", glyph: .magicWand) {
-                        onOpenQuickSheet(province)
-                    },
-                    RadialWheelAction(id: "nation", title: "所属国政", detail: "检视「\(nation?.name ?? "")」朝政外交", glyph: .nation) {
-                        onOpenNation(owner)
-                    },
-                    RadialWheelAction(id: "defend", title: "全军固守", detail: "调集本国各军固守\(p.name)", glyph: .fortress) {
-                        Task {
-                            guard let current = model.state, current.owners.indices.contains(province),
-                                  current.owners[province] == owner else { say("州郡归属已改变"); return }
-                            let indices = current.armies.indices.filter { current.armies[$0].nation == owner }
-                            let out = await model.rts(armies: indices, to: province, defend: true)
-                            say(out.ok ? "\(indices.count) 支军队固守\(p.name)" : out.reason)
-                        }
-                    },
-                ]
-            }()
-
-            let activeAction = tracker.activeIndex.flatMap { actions.indices.contains($0) ? actions[$0] : nil }
-            let caption = activeAction?.detail ?? (tracker.pinnedForTap ? "\(p.name) · 轻点指令" : "\(p.name) · 滑回中心取消")
-            let below = center.y < 191
-            let captionY = below ? center.y + 142 : center.y - 142
-            let captionWidth = max(1, min(236, canvasSize.width - 24))
-
-            ZStack {
-                Color.clear.ignoresSafeArea().contentShape(Rectangle()).onTapGesture { closeSmoothly() }
-                if captionY > 24 && captionY < canvasSize.height - 24 {
-                    HStack(spacing: 7) {
-                        Circle().fill(ownerColor).frame(width: 5, height: 5)
-                        Text(caption).font(Theme.kai(13.5)).foregroundStyle(Theme.ink)
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                            .contentTransition(.opacity)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .padding(.horizontal, 10).frame(maxWidth: frame.captionWidth, minHeight: 38)
+                        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: caption)
+                        .position(frame.caption).opacity(open ? 1 : 0).allowsHitTesting(false)
                     }
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .frame(maxWidth: captionWidth)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: caption)
-                    .position(x: center.x, y: captionY)
-                    .opacity(open ? 1 : 0)
-                    .allowsHitTesting(false)
+                    RadialActionWheel(actions: actions, open: $open, activeIndex: tracker.activeIndex,
+                        onSelectAction: { idx in
+                            guard actions.indices.contains(idx), tracker.markCommittedByTap() else { return }
+                            select(actions[idx], target: target, name: p.name)
+                        }, onCenterAction: { closeSmoothly() })
+                        .position(frame.center)
                 }
-                RadialActionWheel(
-                    actions: actions,
-                    open: $open,
-                    activeIndex: tracker.activeIndex,
-                    onSelectAction: { idx in
-                        guard actions.indices.contains(idx), tracker.markCommittedByTap() else { return }
-                        closeSmoothly(afterExecute: actions[idx].action)
-                    },
-                    onCenterAction: {
-                        closeSmoothly()
-                    }
-                )
-                .position(center)
+                .allowsHitTesting(pending == nil)
             }
-            .onAppear {
-                tracker.begin()
-                withAnimation(reduceMotion ? .easeOut(duration: 0.09) : .spring(response: 0.24, dampingFraction: 0.88)) { open = true }
-                controller.onLongPressDrag = { phase, pt in
-                    switch phase {
-                    case .began:
-                        tracker.begin()
-                    case .changed:
-                        tracker.update(point: pt, origin: origin, count: actions.count)
-                    case .ended:
-                        tracker.update(point: pt, origin: origin, count: actions.count)
-                        switch tracker.end(cancelled: false) {
-                        case .execute(let idx):
-                            if actions.indices.contains(idx) {
-                                closeSmoothly(afterExecute: actions[idx].action)
-                            } else {
-                                closeSmoothly()
-                            }
-                        case .pinForTap:
-                            break
-                        case .cancel:
-                            closeSmoothly()
-                        case .ignore:
-                            break
-                        }
-                    case .cancelled:
-                        _ = tracker.end(cancelled: true)
-                        closeSmoothly()
-                    }
-                }
-                controller.flushWheelGesture()
+            .onAppear { arm(actions, target: target, name: p.name) }
+            .onChange(of: target) { _, _ in
+                pending = nil
+                fail("世界、落点或归属已变化，请重新长按。")
             }
-            .onDisappear {
-                controller.onLongPressDrag = nil
-            }
+            .alert("确认指令", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                   presenting: pending) { order in
+                Button(order.command.label.full, role: order.command == .rebel ? .destructive : nil) { execute(order) }
+                Button("取消", role: .cancel) { closeSmoothly() }
+            } message: { order in Text(order.message) }
+            .onDisappear { controller.onLongPressDrag = nil }
+        } else {
+            Rectangle().fill(Theme.ink.opacity(0))
+                .onAppear { controller.onLongPressDrag = nil; onDismiss() }
         }
     }
 }

@@ -1,8 +1,79 @@
 import SwiftUI
 import LieguojiCore
 
-/// UI 2.0 州郡天命台 V2（长按快捷面板全面重构）：
-/// 精装州郡状态微仪卡 + 分段选择 + 6 大专业模块 + 全强类型 Phosphor 双态图标，零字符串兜底。
+/// A captured map press is immutable. Selector sheets, rotations and moving
+/// pointers must not replace it with the province capital or the release point.
+struct QuickTarget: Hashable {
+    let worldID: UUID
+    let epoch: Int
+    let province: Int
+    let owner: Int
+    let world: SIMD2<Double>
+
+    func matches(session: UUID, generation: Int, owners: [Int]) -> Bool {
+        worldID == session && epoch == generation && owners.indices.contains(province)
+            && owners[province] == owner && world.x.isFinite && world.y.isFinite
+    }
+}
+
+@MainActor extension QuickTarget {
+    init(model: GameModel, province: Int, owner: Int, world: SIMD2<Double>) {
+        self.init(worldID: model.worldID, epoch: model.worldEpoch, province: province, owner: owner, world: world)
+    }
+    func sameWorld(_ model: GameModel) -> Bool { model.worldID == worldID && model.worldEpoch == epoch }
+    func matches(_ model: GameModel) -> Bool {
+        guard let state = model.state, !model.controller.replayLocked else { return false }
+        return matches(session: model.worldID, generation: model.worldEpoch, owners: state.owners)
+    }
+}
+
+/// Capture identities, never array offsets. Check the entire eligible set
+/// again at dispatch, including newly arrived, lost and duplicate identities.
+struct QuickRoster {
+    let owner: Int
+    let ids: Set<String>
+
+    private static func eligible(_ a: GameState.Army, _ owner: Int) -> Bool {
+        a.nation == owner && a.troops > 0 && a.status != "destroyed" && !a.id.isEmpty
+    }
+    // clearArmies acts on the whole province, including foreign troops. A
+    // confirmation must not accidentally include a newly arrived contingent.
+    static func localForces(_ state: GameState, in province: Int) -> [String: Int]? {
+        var forces: [String: Int] = [:]
+        for a in state.armies where a.province == province && a.troops > 0 && a.status != "destroyed" {
+            guard !a.id.isEmpty, forces.updateValue(a.nation, forKey: a.id) == nil else { return nil }
+        }
+        return forces.isEmpty ? nil : forces
+    }
+    init?(_ state: GameState, owner: Int) {
+        guard state.nations.indices.contains(owner), state.nations[owner].alive else { return nil }
+        var roster = Set<String>()
+        for a in state.armies where Self.eligible(a, owner) {
+            guard roster.insert(a.id).inserted else { return nil }
+        }
+        // The engine receives IDs. A conflicting row (even a dead or enemy
+        // record) makes the recipient ambiguous, regardless of array order.
+        guard !roster.isEmpty, !state.armies.contains(where: {
+            roster.contains($0.id) && !Self.eligible($0, owner)
+        }) else { return nil }
+        self.owner = owner
+        ids = roster
+    }
+    func resolve(_ live: GameState) -> [Int]? {
+        guard live.nations.indices.contains(owner), live.nations[owner].alive else { return nil }
+        var missing = ids, result: [Int] = []
+        for (i, a) in live.armies.enumerated() {
+            guard Self.eligible(a, owner) else {
+                if ids.contains(a.id) { return nil }
+                continue
+            }
+            guard missing.remove(a.id) != nil else { return nil }
+            result.append(i)
+        }
+        return missing.isEmpty ? result : nil
+    }
+}
+
 struct ProvinceQuickSheet: View {
     @ObservedObject var model: GameModel
     let province: Int
@@ -13,13 +84,34 @@ struct ProvinceQuickSheet: View {
     var close: () -> Void = {}
 
     private struct Choice: Identifiable { let id = UUID(); let title: String; let items: [(String, () -> Void)] }
-    private enum NationAction: Identifiable { case army, grant, region, war, restore, annex, vassal, ally, gift; var id: Int { hashValue } }
+    private enum NationAction: String, Identifiable {
+        case army, grant, region, war, restore, annex, vassal, ally, gift
+        var id: String { rawValue }
+        func allows(_ n: Int, alive: Bool, owner: Int) -> Bool {
+            switch self {
+            case .restore: return !alive
+            case .army: return alive
+            default: return alive && n != owner
+            }
+        }
+    }
+    @Environment(\.dynamicTypeSize) private var textSize
+    private struct Selection {
+        let source: QuickTarget
+        let run: () -> Void
+    }
+    @State private var afterPicker: Selection?
+    @State private var pressed: QuickTarget?
+    @State private var busy = false
+    @State private var loading = true
+    @State private var loadID = UUID()
+    @State private var regionSize = 6
 
     @State private var info: ProvinceInfo?
     @State private var flash: String?
     @State private var count = 3
     @State private var size = 6
-    @State private var population = 0.0
+    @State private var population = 10_000.0
     @State private var grain = 0.0
     @State private var armyNation = -1
     @State private var choice: Choice?
@@ -49,37 +141,141 @@ struct ProvinceQuickSheet: View {
     @AppStorage("quick.tab.v2") private var tabRaw = QuickTab.army.rawValue
     private var tab: QuickTab { QuickTab(rawValue: tabRaw) ?? .army }
     /// 不可撤回的一键操作先问一次。
-    private struct Confirm { let title: String; let verb: String; let run: () -> Void }
+    private struct Confirm {
+        let title: String
+        let verb: String
+        let selection: Selection
+    }
     @State private var confirm: Confirm?
 
-    private func report(_ e: String?, _ ok: String) { flash = e ?? ok; GameFeel.shared.notify(e == nil ? .success : .error) }
+    private func report(_ error: String?, _ success: String) {
+        if let error { flash = error.isEmpty ? "指令未执行，请稍后重试。" : error }
+        else { flash = success }
+        GameFeel.shared.notify(error == nil ? .success : .error)
+    }
+
+    private func ask(_ title: String, verb: String, _ run: @escaping () -> Void) {
+        guard !busy, confirm == nil, let source = pressed, source.matches(model) else { return }
+        confirm = Confirm(title: title, verb: verb, selection: Selection(source: source, run: run))
+    }
+
+    // Dismissal and confirmation can arrive after another world or county
+    // became active. Never rebind an older choice to the current touch.
+    private func dispatch(_ selection: Selection) {
+        guard !busy, selection.source == pressed, selection.source.matches(model) else {
+            report("世界、落点或州郡归属已变化，请重新长按。", "")
+            return
+        }
+        selection.run()
+    }
+
     private func reload() async {
-        info = await model.provinceInfo(province)
-        if let info {
-            population = max(10_000, min(20_000_000, Double(info.population)))
-            grain = max(0, min(20_000_000, info.grain))
-            if let defVal = info.defense, defVal.isFinite {
-                defense = max(1, min(10, Int(defVal.rounded())))
+        guard let source = pressed, source.matches(model) else { return }
+        let request = UUID()
+        loadID = request
+        loading = true
+        let next = await model.provinceInfo(province)
+        guard request == loadID else { return }
+        loading = false
+        guard !Task.isCancelled, source == pressed, source.matches(model) else { return }
+        info = next
+        if let next {
+            population = max(10_000, min(20_000_000, Double(next.population)))
+            grain = max(0, min(20_000_000, next.grain))
+            if let level = next.defense, level.isFinite {
+                defense = Int(min(10, max(1, level.rounded())))
+            } else { defense = 1 }
+        }
+    }
+
+    private func act(_ ok: String, _ body: @escaping @MainActor () async -> String?) {
+        guard !busy else { return }
+        guard let source = pressed, source.matches(model) else {
+            report("世界或州郡归属已变化，请重新长按。", "")
+            return
+        }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            guard source == pressed, source.matches(model) else {
+                report("州郡归属已变化，指令已取消。", "")
+                return
+            }
+            let error = await body()
+            guard source.sameWorld(model) else { return }
+            report(error, ok)
+            await reload()
+        }
+    }
+
+    private func option(_ title: String, _ ok: String, _ body: @escaping @MainActor () async -> String?) -> (String, () -> Void) {
+        (title, { act(ok, body) })
+    }
+
+    private func rise(_ kind: String?, label: String) {
+        let n = size
+        ask("发动\(label)？预计波及至多 \(n) 州。", verb: "起事") {
+            act("已发起\(label)") { await model.greatRebellion(province, size: n, kind: kind) }
+        }
+    }
+
+    private func finishPicker() {
+        guard let selection = afterPicker else { return }
+        afterPicker = nil
+        dispatch(selection)
+    }
+
+    private func actionGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let width: CGFloat = textSize.isAccessibilitySize ? 230 : (textSize >= .xxLarge ? 130 : 102)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 8)], spacing: 8) { content() }
+    }
+
+    private func field(_ title: String, value: Binding<Double>, _ range: ClosedRange<Double>,
+                       step: Double = 1, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(title).font(Theme.body).foregroundStyle(Theme.ink2)
+                Spacer(minLength: 0)
+                Text(text).font(Theme.numeral(16)).foregroundStyle(Theme.ink)
+            }
+            PaperTrack(value: value, range: range, step: step, onEditingChanged: nil)
+                .frame(minHeight: GiltTokens.Space.minTouch)
+                .accessibilityLabel(title).accessibilityValue(text)
+                .accessibilityAdjustableAction { direction in
+                    let delta = direction == .increment ? step : -step
+                    value.wrappedValue = min(range.upperBound, max(range.lowerBound, value.wrappedValue + delta))
+                }
+        }
+    }
+
+    private var tabs: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: textSize.isAccessibilitySize ? 2 : 3)
+        return LazyVGrid(columns: columns, spacing: 5) {
+            ForEach(QuickTab.allCases, id: \.rawValue) { section in
+                let active = tab == section
+                Button { tabRaw = section.rawValue } label: {
+                    HStack(spacing: 6) {
+                        PhosphorIcon(glyph: section.glyph, size: 16, weight: active ? .fill : .light)
+                        Text(section.rawValue).font(Theme.kai(15))
+                    }
+                    .foregroundStyle(active ? Theme.tealInk : Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                    .background(active ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow).accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-    }
-    private func act(_ ok: String, _ body: @escaping () async -> String?) {
-        Task { report(await body(), ok); await reload() }
-    }
-    private func option(_ title: String, _ ok: String, _ body: @escaping () async -> String?) -> (String, () -> Void) { (title, { act(ok, body) }) }
-    private func rise(_ kind: String?) {
-        Task {
-            let e = await model.greatRebellion(province, size: size, kind: kind)
-            if let e { report(e, "") } else { GameFeel.shared.notify(.warning); close() }
-        }
+        .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     var body: some View {
         if let map = model.map, let state = model.state, map.meta.provinces.indices.contains(province) {
             let p = map.meta.provinces[province]
-            let owner = state.owners.indices.contains(province) ? state.owners[province] : p.nation
+            let owner = state.owners.indices.contains(province) ? state.owners[province] : -1
             let nation = map.meta.nations.indices.contains(owner) ? map.meta.nations[owner] : nil
-            let here = state.armies.filter { $0.province == province }
+            let source = QuickTarget(model: model, province: province, owner: owner, world: world)
+            let here = state.armies.filter { $0.province == province && $0.troops > 0 && $0.status != "destroyed" }
             let totalTroops = here.reduce(0) { $0 + $1.troops }
             let isCapital = nation.map { map.meta.cities.indices.contains($0.capital) && map.meta.cities[$0.capital].province == province } ?? false
             let isModernEra = ["ww1", "ww2", "modern"].contains(state.historicalEra ?? "")
@@ -93,18 +289,24 @@ struct ProvinceQuickSheet: View {
                         seal: "令"
                     )
 
-                    // 精装州郡实时状态微仪卡（一眼掌握驻军、城防、人口、存粮）
                     FolioCard(accent: nation.map { Names.color($0.color) } ?? Theme.gold, padding: 12) {
                         VStack(spacing: 10) {
-                            HStack(spacing: 8) {
-                                FolioMetricPill(label: "本州驻军", value: here.isEmpty ? "空城" : "\(here.count)军·\(Names.wan(totalTroops))", glyph: .military, tint: here.isEmpty ? Theme.ink2 : Theme.tealInk)
-                                FolioMetricPill(label: "城防等级", value: "Lv.\(defense)", glyph: .fortress, tint: Theme.gold)
+                            let minimum: CGFloat = textSize >= .xxLarge ? 172 : 116
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 8)], spacing: 8) {
+                                FolioMetricPill(label: "本州军团", value: here.isEmpty ? "暂无" : "\(here.count)军·\(Names.wan(totalTroops))", glyph: .military, tint: Theme.tealInk)
+                                FolioMetricPill(label: "城防等级", value: info?.defense == nil ? "—" : "\(defense) 级", glyph: .fortress, tint: Theme.ink)
+                                FolioMetricPill(label: "户籍人口", value: info.map { Names.wan($0.population) } ?? "—", glyph: .users, tint: Theme.ink)
+                                FolioMetricPill(label: "地方存粮", value: info.flatMap { Int(exactly: $0.grain.rounded(.towardZero)) }.map { Names.wan($0) } ?? "—", glyph: .goods, tint: Theme.jade)
                             }
-                            HStack(spacing: 8) {
-                                FolioMetricPill(label: "户籍人口", value: Names.wan(Int(population)), glyph: .users, tint: Theme.ink)
-                                FolioMetricPill(label: "地方存粮", value: Names.wan(Int(grain)), glyph: .goods, tint: Theme.jade)
+                            if info == nil {
+                                if loading {
+                                    Text("正在读取州郡…").font(Theme.body).foregroundStyle(Theme.ink2)
+                                } else {
+                                    Button("读取失败，轻点重试") { Task { await reload() } }
+                                        .buttonStyle(.giltStandard)
+                                }
                             }
-                            HStack(spacing: 8) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 8)], spacing: 8) {
                                 EditorialTactileButton(title: "州郡详览", icon: .region, compact: true, fullWidth: true) { openProvince() }
                                 if owner >= 0 {
                                     EditorialTactileButton(title: "国政朝堂", icon: .nation, accent: true, compact: true, fullWidth: true) { openNation(owner) }
@@ -114,13 +316,7 @@ struct ProvinceQuickSheet: View {
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
 
-                    // UI 2.0 弹性滑块分段器（强类型 Phosphor 图标 + 朱砂流体下划线）
-                    AtlasSegmentBar(
-                        items: QuickTab.allCases.map { AtlasSegmentItem(value: $0, title: $0.rawValue, glyph: $0.glyph) },
-                        selection: Binding(get: { tab }, set: { tabRaw = $0.rawValue }),
-                        style: .ribbonUnderline
-                    )
-                    .padding(.horizontal, Theme.Layout.pageInset)
+                    tabs
 
                     Group {
                         switch tab {
@@ -143,97 +339,174 @@ struct ProvinceQuickSheet: View {
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.hidden)
+            .disabled(busy)
             .paperToast($flash)
-            .confirmationDialog(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-                Button(confirm?.verb ?? "确定", role: .destructive) { let c = confirm; confirm = nil; c?.run() }
-                Button("取消", role: .cancel) { confirm = nil }
-            }
-            .task { await reload() }
-            .sheet(item: $choice) { c in
-                ScrollView {
-                    VStack(spacing: 10) {
-                        SheetHeader(title: c.title, seal: "择")
-                        Group2 {
-                            ForEach(Array(c.items.enumerated()), id: \.offset) { i, item in
-                                if i > 0 { Divider2() }
-                                Button { choice = nil; item.1() } label: {
-                                    HStack { Text(item.0).font(Theme.section).foregroundStyle(Theme.ink); Spacer() }.padding(.horizontal, 16).padding(.vertical, 13).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.giltRow)
-                            }
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-                    .padding(.bottom, 24)
+            .alert("确认操作", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                   presenting: confirm) { request in
+                Button(request.verb, role: .destructive) { dispatch(request.selection) }
+                Button("取消", role: .cancel) {}
+            } message: { request in Text(request.title) }
+            .task(id: source) {
+                if let previous = pressed, previous != source {
+                    choice = nil
+                    picking = nil
+                    afterPicker = nil
+                    confirm = nil
+                    target = -1
+                    armyNation = -1
+                    info = nil
+                    if !previous.sameWorld(model) { close(); return }
+                    if !busy { report("州郡归属已变化，请重新核对。", "") }
                 }
-                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+                pressed = source
+                await reload()
             }
-            .sheet(item: $picking) { action in
-                let pool: [Int] = state.nations.indices.filter { i in
-                    guard i < map.meta.nations.count else { return false }
-                    switch action {
-                    case .restore: return !state.nations[i].alive
-                    case .army: return state.nations[i].alive
-                    default: return state.nations[i].alive && i != owner
-                    }
-                }
+            .sheet(item: $choice, onDismiss: finishPicker) { menu in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        SheetHeader(title: Self.pickTitle(action, size), subtitle: pool.isEmpty ? "没有可选的国家" : nil, seal: "择")
-                        if !pool.isEmpty {
-                            Group2 { NationGrid(map: map, nations: pool, selection: $target) }.padding(.horizontal, Theme.Layout.pageInset)
-                            SealButton(title: "确定", disabled: target < 0) {
-                                let t = target
-                                picking = nil
-                                switch action {
-                                case .army: armyNation = t
-                                case .grant: act("已划入他国") { await model.grant(province: province, to: t) }
-                                case .region: let s = size; act("\(s) 州已划入") { await model.grantRegion(province, size: s, to: t) }
-                                case .annex: act("已被吞并") { await model.annex(owner, by: t) }
-                                case .vassal: act("已归附") { await model.makeVassal(owner, of: t) }
-                                case .ally: act("已结盟") { await model.alliance(owner, with: t) }
-                                case .war: act("战端已开") { await model.declareWar(owner, on: t) }
-                                case .gift: act("已馈赠 3000 金") { await model.gift(owner, to: t, gold: 3000) }
-                                case .restore:
-                                    let s = size
-                                    Task {
-                                        let e = await model.restoreNation(province, nation: t, size: s)
-                                        if let e { report(e, "") } else { GameFeel.shared.notify(.warning); close() }
-                                    }
+                    LazyVStack(spacing: 0) {
+                        SheetHeader(title: menu.title, subtitle: menu.items.isEmpty ? "当前没有可选项" : nil, seal: "择")
+                        ForEach(Array(menu.items.enumerated()), id: \.offset) { i, item in
+                            if i > 0 { Divider2() }
+                            Button {
+                                guard afterPicker == nil else { return }
+                                afterPicker = Selection(source: source, run: item.1)
+                                choice = nil
+                            } label: {
+                                HStack {
+                                    Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
                                 }
+                                .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 12)
+                                .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                             }
-                            .padding(.horizontal, Theme.Layout.pageInset)
+                            .buttonStyle(.giltRow)
                         }
                     }
                     .padding(.bottom, 24)
                 }
-                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+                .safeAreaInset(edge: .bottom) { cancelPicker { choice = nil } }
+                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+            }
+            .sheet(item: $picking, onDismiss: finishPicker) { action in
+                nationPicker(action, map: map, state: state, source: source)
+                    .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet)
+                    .presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
             }
         }
+    }
+
+    private func cancelPicker(_ cancel: @escaping () -> Void) -> some View {
+        Button(action: cancel) {
+            Text("取消").font(Theme.body).foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow).background(Theme.paper)
+    }
+
+    private func nationPicker(_ action: NationAction, map: WorldMap, state: GameState, source: QuickTarget) -> some View {
+        let owner = source.owner
+        let pool = state.nations.indices.filter { i in
+            map.meta.nations.indices.contains(i) && action.allows(i, alive: state.nations[i].alive, owner: owner)
+        }
+        let selected = pool.contains(target) ? target : nil
+        let selectedName = selected.map { map.meta.nations[$0].name }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                SheetHeader(title: Self.pickTitle(action, action == .region ? regionSize : size),
+                            subtitle: pool.isEmpty ? "没有可选的国家" : nil, seal: "择")
+                let minimum: CGFloat = textSize >= .xxLarge ? 166 : 126
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 8)], spacing: 8) {
+                    ForEach(pool, id: \.self) { n in
+                        let nation = map.meta.nations[n]
+                        Button { target = n } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(Names.color(nation.color)).frame(width: 9, height: 9)
+                                Text(nation.name).font(Theme.body).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                            .background(target == n ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow).accessibilityAddTraits(n == target ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 12) {
+                cancelPicker { picking = nil }.frame(width: 84)
+                Button {
+                    guard let n = selected, target == n, let name = selectedName, afterPicker == nil else { return }
+                    afterPicker = Selection(source: source) { choose(action, owner: owner, n: n, name: name) }
+                    picking = nil
+                } label: {
+                    Text(selectedName.map { "选定\($0)" } ?? "请选择国家")
+                        .font(Theme.body).foregroundStyle(selected == nil ? Theme.ink2 : Theme.tealInk)
+                        .lineLimit(2).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltStandard).disabled(selected == nil)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 6).background(Theme.paper)
+        }
+    }
+
+    private func choose(_ action: NationAction, owner: Int, n: Int, name: String) {
+        let apply = {
+            guard let live = model.state, live.nations.indices.contains(n),
+                  action.allows(n, alive: live.nations[n].alive, owner: owner) else {
+                report("该国状态已变化，请重新选择。", "")
+                return
+            }
+            switch action {
+            case .army: armyNation = n
+            case .grant: act("已划入\(name)") { await model.grant(province: province, to: n) }
+            case .region:
+                let count = regionSize
+                act("已向\(name)划拨相连州郡") { await model.grantRegion(province, size: count, to: n) }
+            case .annex: act("已被\(name)吞并") { await model.annex(owner, by: n) }
+            case .vassal: act("已归附\(name)") { await model.makeVassal(owner, of: n) }
+            case .ally: act("已与\(name)结盟") { await model.alliance(owner, with: n) }
+            case .war: act("已向\(name)宣战") { await model.declareWar(owner, on: n) }
+            case .gift: act("已馈赠\(name) 3,000 金") { await model.gift(owner, to: n, gold: 3000) }
+            case .restore:
+                let count = size
+                act("\(name)已复国") { await model.restoreNation(province, nation: n, size: count) }
+            }
+        }
+        let label: String
+        switch action {
+        case .army: apply(); return
+        case .grant: label = "将本州划给\(name)"
+        case .region: label = "将至多 \(regionSize) 个相连州郡划给\(name)"
+        case .annex: label = "让\(name)吞并本国"
+        case .vassal: label = "归附\(name)"
+        case .ally: label = "与\(name)结盟"
+        case .war: label = "向\(name)宣战"
+        case .gift: label = "向\(name)馈赠 3,000 金"
+        case .restore: label = "让\(name)在本州复国"
+        }
+        ask(label + "？", verb: "确认", apply)
     }
 
     // MARK: - 6 大模块内容视图
 
     private func orderRoster(_ snapshot: GameState, owner: Int, name: String, defend: Bool) {
-        let ids = Set(snapshot.armies.lazy.filter {
-            $0.nation == owner && $0.troops > 0 && $0.status != "destroyed" && !$0.id.isEmpty
-        }.map(\.id))
-        guard !ids.isEmpty else { report("该国没有可调遣的军团。", ""); return }
-        Task { [session = model.worldID, epoch = model.worldEpoch] in
-            guard model.worldID == session, model.worldEpoch == epoch, let live = model.state else { return }
-            guard live.owners.indices.contains(province), live.owners[province] == owner else {
-                report("本州归属已变化，请重新核对。", "")
-                return
+        guard let roster = QuickRoster(snapshot, owner: owner) else { report("该国没有可调遣的军团。", ""); return }
+        let verb = defend ? "固守" : "来援"
+        ask("改派 \(roster.ids.count) 支军队前往\(name)？这会覆盖原有军令。", verb: verb) {
+            act("\(roster.ids.count) 支军队已奉命\(verb)") {
+                guard let live = model.state, let current = roster.resolve(live) else { return "军团名册已变化，请重新核对。" }
+                let result = await model.rts(armies: current, to: province, defend: defend)
+                return result.ok ? nil : result.reason
             }
-            let current = live.armies.indices.filter { i in
-                let a = live.armies[i]
-                return ids.contains(a.id) && a.nation == owner && a.troops > 0 && a.status != "destroyed"
-            }
-            guard current.count == ids.count else { report("军团名册已变化，请重新核对。", ""); return }
-            let result = await model.rts(armies: current, to: province, defend: defend)
-            guard model.worldID == session, model.worldEpoch == epoch else { return }
-            report(result.ok ? nil : result.reason, "\(current.count) 支军队" + (defend ? "奉命固守" : "开赴\(name)"))
-            if result.ok { close() }
         }
     }
 
@@ -242,33 +515,67 @@ struct ProvinceQuickSheet: View {
         quickSection("整军布防") {
             FolioCard(padding: 13) {
                 VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        PhosphorIcon(glyph: .flag, size: 15, weight: .light).foregroundStyle(Theme.tealInk)
-                        Text(armyNation >= 0 && map.meta.nations.indices.contains(armyNation) ? map.meta.nations[armyNation].name : nation?.name ?? "—")
-                            .font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                        Spacer()
-                        EditorialTactileButton(title: "换归属国", icon: .swap, compact: true) { target = -1; picking = .army }
+                    let selected = armyNation >= 0 ? armyNation : owner
+                    HStack(spacing: 8) {
+                        PhosphorIcon(glyph: .flag, size: 16, weight: .light).foregroundStyle(Theme.tealInk)
+                        Text(map.meta.nations.indices.contains(selected) ? map.meta.nations[selected].name : "未选归属国")
+                            .font(Theme.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button { target = -1; picking = .army } label: {
+                            Text("换归属国").font(Theme.body).foregroundStyle(Theme.tealInk)
+                                .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow).layoutPriority(1)
                     }
-                    quickSlider("集结规模", value: Binding(get: { Double(count) }, set: { count = Int($0) }), 1...30, text: "\(count) 支")
+                    if selected != owner || owner < 0 {
+                        Text("定点放兵需由本州实控国征募。连续布兵可在所选国家的领地内落子。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    field("集结规模", value: Binding(get: { Double(count) }, set: { count = Int($0) }), 1...30, text: "\(count) 支")
                 }
             }
-            quickGrid {
+            actionGrid {
                 FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.tealInk) {
                     let n = armyNation >= 0 ? armyNation : owner, c = count
-                    Task {
-                        let e = await model.addArmy(n, province: province, count: c, at: world)
-                        if e == nil { model.playMuster(nation: n, province: province, count: c, at: world) }
-                        report(e, "\(c) 支军队已集结")
+                    guard n >= 0, n == owner, state.nations.indices.contains(n), state.nations[n].alive else {
+                        report("请选本州实控国，或使用连续布兵前往所选国领地。", "")
+                        return
+                    }
+                    ask("在\(p.name)最初按下的地点集结 \(c) 支军队？", verb: "集结") {
+                        act("\(c) 支军队已集结") {
+                            guard let at = pressed, at.matches(model), at.owner == n else { return "落点或实控国已变化，请重新长按。" }
+                            let error = await model.addArmy(n, province: at.province, count: c, at: at.world)
+                            if error == nil && at.matches(model) {
+                                model.playMuster(nation: n, province: at.province, count: c, at: at.world)
+                            }
+                            return error
+                        }
                     }
                 }
                 FolioActionTile(title: "连续布兵", glyph: .brush, tint: Theme.jade) {
+                    let n = armyNation >= 0 ? armyNation : owner
+                    guard pressed?.matches(model) == true, state.nations.indices.contains(n), state.nations[n].alive else {
+                        report("请先选择有效的归属国。", "")
+                        return
+                    }
                     model.controller.placeCount = count
                     model.controller.placingArmy = true
-                    model.controller.paintNation = armyNation >= 0 ? armyNation : owner
+                    model.controller.paintNation = n
                     close()
                 }
                 FolioActionTile(title: "遣散本州", glyph: .trash, destructive: true) {
-                    confirm = Confirm(title: "遣散\(p.name)的全部军队？", verb: "遣散") { act("本州军队已遣散") { await model.clearArmies(province) } }
+                    guard let roster = QuickRoster.localForces(state, in: province) else {
+                        report("本州暂无军队或军团身份不明，请核对名册。", "")
+                        return
+                    }
+                    ask("遣散\(p.name)境内各国全部 \(roster.count) 支军队？", verb: "遣散") {
+                        act("本州军队已遣散") {
+                            guard let live = model.state, QuickRoster.localForces(live, in: province) == roster else {
+                                return "驻军已变化，请重新核对遣散名单。"
+                            }
+                            return await model.clearArmies(province)
+                        }
+                    }
                 }
                 FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.tealInk) {
                     orderRoster(state, owner: owner, name: p.name, defend: false)
@@ -278,12 +585,14 @@ struct ProvinceQuickSheet: View {
                 }
                 FolioActionTile(title: "检阅本州", glyph: .shieldStar, tint: Theme.gold) {
                     let list = state.armies.filter { $0.province == province && $0.troops > 0 && $0.status != "destroyed" }
+                    guard !list.isEmpty else { report("本州暂无可检阅的军团。", ""); return }
                     let session = model.worldID, epoch = model.worldEpoch
                     choice = Choice(title: "\(p.name)的驻军", items: list.map { a in
                         ("\(a.name) · \(Names.wan(a.troops))", {
                             guard session == model.worldID, epoch == model.worldEpoch, !a.id.isEmpty,
                                   let current = model.resolveArmy(id: a.id, fallback: nil),
-                                  current.army.nation == a.nation, current.army.province == province else {
+                                  current.army.nation == a.nation, current.army.province == province,
+                                  current.army.troops > 0, current.army.status != "destroyed" else {
                                 report("本州驻军已变动，请核对最新名册。", "")
                                 return
                             }
@@ -295,7 +604,7 @@ struct ProvinceQuickSheet: View {
         }
         if owner >= 0 {
             quickSection("军制与强化") {
-                quickGrid {
+                actionGrid {
                     FolioActionTile(title: "军事学说", glyph: .compass, tint: Theme.gold) {
                         choice = Choice(title: "切换军事学说", items: MilitaryDoctrines.DoctrineId.allCases.map { doc in
                             let def = MilitaryDoctrines.spec(doc)
@@ -304,8 +613,13 @@ struct ProvinceQuickSheet: View {
                     }
                     FolioActionTile(title: "强兵+150%", glyph: .lightning, tint: Theme.tealInk) {
                         act("该国攻守均 +150%") {
+                            guard let at = pressed else { return "请重新长按。" }
                             if let e = await model.setBonus(owner, key: "attack", value: 150) { return e }
-                            return await model.setBonus(owner, key: "defense", value: 150)
+                            guard at.matches(model) else { return "归属已变化，未调整防守。" }
+                            if let e = await model.setBonus(owner, key: "defense", value: 150) {
+                                return "进攻已调整，防守未调整。" + e
+                            }
+                            return nil
                         }
                     }
                     FolioActionTile(title: "敕封名将", glyph: .crown, tint: Theme.gold) {
@@ -319,24 +633,39 @@ struct ProvinceQuickSheet: View {
     @ViewBuilder
     private func landSection(p: WorldMeta.Province, owner: Int) -> some View {
         quickSection("疆域划界与城建") {
-            quickGrid {
+            field("连片划入上限", value: Binding(get: { Double(regionSize) }, set: { regionSize = Int($0) }),
+                  1...80, text: "\(regionSize) 州")
+            actionGrid {
                 FolioActionTile(title: "划入他国", glyph: .brush, tint: Theme.ink) { target = -1; picking = .grant }
                 FolioActionTile(title: "连片划入", glyph: .region, tint: Theme.ink) { target = -1; picking = .region }
-                FolioActionTile(title: "定为都城", glyph: .star, tint: Theme.gold) { act("已迁都\(p.name)") { await model.setCapital(owner, province: province) } }
-                FolioActionTile(title: "和平立国", glyph: .peace, tint: Theme.jade) { act("新国已立") { await model.foundNation(province, war: false) } }
+                if owner >= 0 {
+                    FolioActionTile(title: "定为都城", glyph: .star, tint: Theme.gold) {
+                        ask("迁都至\(p.name)？", verb: "迁都") { act("已迁都\(p.name)") { await model.setCapital(owner, province: province) } }
+                    }
+                }
+                FolioActionTile(title: "和平立国", glyph: .peace, tint: Theme.jade) {
+                    ask("在\(p.name)和平立国？", verb: "立国") { act("新国已立") { await model.foundNation(province, war: false) } }
+                }
                 FolioActionTile(title: "举兵立国", glyph: .war, destructive: true) {
-                    confirm = Confirm(title: "在\(p.name)举兵立国？", verb: "举兵") { act("新国已立") { await model.foundNation(province, war: true) } }
+                    ask("在\(p.name)举兵立国？", verb: "举兵") { act("新国已立") { await model.foundNation(province, war: true) } }
                 }
                 FolioActionTile(title: info?.kinds.contains { $0.0 == "要塞" } == true ? "拆除要塞" : "筑修要塞", glyph: .fortress, tint: Theme.gold) {
-                    let on = info?.kinds.contains { $0.0 == "要塞" } != true
-                    act(on ? "要塞已筑" : "要塞已拆") { await model.editProvince(province, population: nil, fortress: on) }
+                    guard let info else { report("请先读取州郡资料。", ""); return }
+                    if info.kinds.contains(where: { $0.0 == "要塞" }) {
+                        ask("拆除本州要塞？", verb: "拆除") {
+                            act("要塞已拆") { await model.editProvince(province, population: nil, fortress: false) }
+                        }
+                    } else { act("要塞已筑") { await model.editProvince(province, population: nil, fortress: true) } }
                 }
                 FolioActionTile(title: "城防 +1", glyph: .shieldStar, tint: Theme.jade) {
-                    defense = min(10, defense + 1); let d = defense
+                    guard info?.defense != nil, defense < 10 else {
+                        report(defense >= 10 ? "城防已达上限。" : "本州城防数据暂不可用。", "")
+                        return
+                    }
+                    let d = defense + 1
                     act("城防锁定为 Lv.\(d)") { await model.edit("setProvinceDefense", ["province": province, "level": d]) }
                 }
                 FolioActionTile(title: "城防自动", glyph: .refresh, tint: Theme.ink2) {
-                    defense = 1
                     act("城防恢复自动") { await model.edit("setProvinceDefense", ["province": province, "level": NSNull()]) }
                 }
                 FolioActionTile(title: "定为圣地", glyph: .sparkle, tint: Theme.gold) {
@@ -363,19 +692,30 @@ struct ProvinceQuickSheet: View {
     private func diplomacySection(state: GameState, owner: Int, nation: WorldMeta.Nation?) -> some View {
         if owner >= 0, let nation {
             quickSection("外交与战略 · \(nation.name)") {
-                quickGrid {
+                actionGrid {
                     FolioActionTile(title: "对外宣战", glyph: .war, destructive: true) { target = -1; picking = .war }
                     FolioActionTile(title: "全部停战", glyph: .peace, tint: Theme.jade) {
                         let wars = state.wars.filter { $0.attacker == owner || $0.defender == owner }
-                        Task {
-                            var failed: String?
-                            for w in wars { if let e = await model.makePeace(w.attacker, w.defender) { failed = e } }
-                            report(wars.isEmpty ? "该国没有战争" : failed, "已停战 \(wars.count) 场")
+                        guard !wars.isEmpty else { report("该国没有战争。", ""); return }
+                        ask("结束本国参与的 \(wars.count) 场战争？", verb: "全部停战") {
+                            act("已停战 \(wars.count) 场") {
+                                guard let at = pressed else { return "请重新长按。" }
+                                var succeeded = 0
+                                for w in wars {
+                                    guard at.matches(model) else { return "归属已变化，已停止下达后续命令。" }
+                                    guard model.state?.wars.contains(where: {
+                                        $0.attacker == w.attacker && $0.defender == w.defender && $0.startDay == w.startDay
+                                    }) == true else { return "战事已变化，已停战 \(succeeded) 场，请重新核对。" }
+                                    if let error = await model.makePeace(w.attacker, w.defender) { return "已停战 \(succeeded) 场。\(error)" }
+                                    succeeded += 1
+                                }
+                                return nil
+                            }
                         }
                     }
                     FolioActionTile(title: "缔结同盟", glyph: .alliance, tint: Theme.jade) { target = -1; picking = .ally }
                     FolioActionTile(title: "退出同盟", glyph: .close, destructive: true) {
-                        confirm = Confirm(title: "\(nation.name)退出同盟？", verb: "退出") { act("已退出同盟") { await model.leaveAlliance(owner) } }
+                        ask("\(nation.name)退出同盟？", verb: "退出") { act("已退出同盟") { await model.leaveAlliance(owner) } }
                     }
                     FolioActionTile(title: "归附附庸", glyph: .userCheck, tint: Theme.gold) { target = -1; picking = .vassal }
                     FolioActionTile(title: "被他国吞并", glyph: .swap, destructive: true) { target = -1; picking = .annex }
@@ -395,7 +735,7 @@ struct ProvinceQuickSheet: View {
                         })
                     }
                     FolioActionTile(title: "引爆内战", glyph: .fire, destructive: true) {
-                        confirm = Confirm(title: "在\(nation.name)引爆全面内战？", verb: "引爆") { act("内战已爆发") { await model.triggerCivilWar(owner) } }
+                        ask("在\(nation.name)引爆全面内战？", verb: "引爆") { act("内战已爆发") { await model.triggerCivilWar(owner) } }
                     }
                     FolioActionTile(title: "转趋和平", glyph: .peace, tint: Theme.jade) { act("该国转趋和平") { await model.setTemper(owner, 0.6) } }
                     FolioActionTile(title: "穷兵黩武", glyph: .lightning, destructive: true) { act("该国转趋好战") { await model.setTemper(owner, 1.6) } }
@@ -412,19 +752,20 @@ struct ProvinceQuickSheet: View {
     private func revoltSection(nation: WorldMeta.Nation?, owner: Int, isModernEra: Bool) -> some View {
         quickSection(isModernEra ? "起义与独立浪潮" : "叛乱与旧邦复国") {
             FolioCard(padding: 13) {
-                quickSlider("波及州数", value: Binding(get: { Double(size) }, set: { size = Int($0) }), 1...40, text: "\(size) 州")
+                field("波及州数", value: Binding(get: { Double(size) }, set: { size = Int($0) }), 1...40, text: "\(size) 州")
             }
-            quickGrid {
-                FolioActionTile(title: isModernEra ? "民众抗争" : "农民起义", glyph: .fire, destructive: true) { rise("peasant") }
-                FolioActionTile(title: isModernEra ? "军政兵变" : "军阀割据", glyph: .military, destructive: true) { rise("warlord") }
+            actionGrid {
+                FolioActionTile(title: isModernEra ? "民众抗争" : "农民起义", glyph: .fire, destructive: true) { rise("peasant", label: isModernEra ? "民众抗争" : "农民起义") }
+                FolioActionTile(title: isModernEra ? "军政兵变" : "军阀割据", glyph: .military, destructive: true) { rise("warlord", label: isModernEra ? "军政兵变" : "军阀割据") }
                 if !isModernEra {
-                    FolioActionTile(title: "宗教起义", glyph: .religion, destructive: true) { rise("holy") }
+                    FolioActionTile(title: "宗教起义", glyph: .religion, destructive: true) { rise("holy", label: "宗教起义") }
                 }
-                FolioActionTile(title: isModernEra ? "独立运动" : "藩镇独立", glyph: .flag, destructive: true) { rise("secession") }
+                FolioActionTile(title: isModernEra ? "独立运动" : "藩镇独立", glyph: .flag, destructive: true) { rise("secession", label: isModernEra ? "独立运动" : "藩镇独立") }
                 FolioActionTile(title: "旧邦复国", glyph: .refresh, tint: Theme.gold) { target = -1; picking = .restore }
-                FolioActionTile(title: "随机起事", glyph: .magicWand, tint: Theme.ink) { rise(nil) }
+                FolioActionTile(title: "随机起事", glyph: .magicWand, tint: Theme.ink) { rise(nil, label: "随机起事") }
                 FolioActionTile(title: "全国煽动", glyph: .warning, destructive: true) {
-                    confirm = Confirm(title: "在\(nation?.name ?? "该国")全国煽动叛乱？", verb: "煽动") { act("叛乱已煽动") { await model.inciteRebellion(owner) } }
+                    guard owner >= 0 else { report("无主之地没有可选国家。", ""); return }
+                    ask("在\(nation?.name ?? "该国")全国煽动叛乱？", verb: "煽动") { act("叛乱已煽动") { await model.inciteRebellion(owner) } }
                 }
             }
         }
@@ -435,16 +776,27 @@ struct ProvinceQuickSheet: View {
         quickSection("民生、风物与文教") {
             FolioCard(padding: 13) {
                 VStack(spacing: 10) {
-                    quickSlider("人口", value: $population, 10_000...20_000_000, step: 10_000, text: Names.wan(Int(population)))
-                    quickSlider("存粮", value: $grain, 0...20_000_000, step: 10_000, text: Names.wan(Int(grain)))
+                    field("人口", value: $population, 10_000...20_000_000, step: 10_000, text: Names.wan(Int(population)))
+                    field("存粮", value: $grain, 0...20_000_000, step: 10_000, text: Names.wan(Int(grain)))
                 }
             }
-            quickGrid {
+            .disabled(loading || info == nil)
+            actionGrid {
                 FolioActionTile(title: "应用民生", glyph: .sealCheck, tint: Theme.jade) {
+                    guard let info, !loading else { report("尚未取得人口和存粮，请先读取州郡资料。", ""); return }
                     let a = population, b = grain
+                    let setPopulation = a != max(10_000, min(20_000_000, Double(info.population)))
+                    let setGrain = b != max(0, min(20_000_000, info.grain))
+                    guard setPopulation || setGrain else { report("尚未调整民生数值。", ""); return }
                     act("民生已修改") {
-                        if let e = await model.editProvince(province, population: a, fortress: nil) { return e }
-                        return await model.setProvinceGrain(province, grain: b)
+                        guard let at = pressed else { return "请重新长按。" }
+                        if setPopulation, let e = await model.editProvince(province, population: a, fortress: nil) { return e }
+                        guard setGrain else { return nil }
+                        guard at.matches(model) else { return "归属已变化，未修改存粮。" }
+                        if let error = await model.setProvinceGrain(province, grain: b) {
+                            return (setPopulation ? "人口已修改，存粮未修改。" : "") + error
+                        }
+                        return nil
                     }
                 }
                 FolioActionTile(title: "更换特产", glyph: .goods, tint: Theme.gold) {
@@ -481,9 +833,13 @@ struct ProvinceQuickSheet: View {
     @ViewBuilder
     private func destinySection(state: GameState, owner: Int, nation: WorldMeta.Nation?, isModernEra: Bool) -> some View {
         quickSection("天灾气象与政体天命") {
-            quickGrid {
-                FolioActionTile(title: "降下瘟疫", glyph: .warning, destructive: true) { act("瘟疫已降") { await model.provinceDisaster(province, kind: "plague") } }
-                FolioActionTile(title: "降下饥荒", glyph: .cloudRain, destructive: true) { act("饥荒已降") { await model.provinceDisaster(province, kind: "famine") } }
+            actionGrid {
+                FolioActionTile(title: "降下瘟疫", glyph: .warning, destructive: true) {
+                    ask("在本州降下瘟疫？", verb: "确认") { act("瘟疫已降") { await model.provinceDisaster(province, kind: "plague") } }
+                }
+                FolioActionTile(title: "降下饥荒", glyph: .cloudRain, destructive: true) {
+                    ask("在本州降下饥荒？", verb: "确认") { act("饥荒已降") { await model.provinceDisaster(province, kind: "famine") } }
+                }
                 FolioActionTile(title: "平息灾情", glyph: .sparkle, tint: Theme.jade) { act("灾情已平") { await model.provinceDisaster(province, kind: nil) } }
                 if owner >= 0 {
                     FolioActionTile(title: "更改政体", glyph: .polity, tint: Theme.ink) {
@@ -515,7 +871,7 @@ struct ProvinceQuickSheet: View {
         case .restore: return "旧邦复国"
         case .war: return "向谁宣战"
         case .grant: return "划入哪国"
-        case .region: return "连片 \(size) 州划入哪国"
+        case .region: return "至多 \(size) 州划入哪国"
         case .annex: return "被哪国吞并"
         case .vassal: return "归附哪国"
         case .ally: return "与哪国结盟"

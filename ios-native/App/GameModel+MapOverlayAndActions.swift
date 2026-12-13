@@ -345,8 +345,14 @@ extension GameModel {
                 controller.route = [SIMD2(first.x, first.y), SIMD2(dst.x, dst.y)]
             }
         }
+        let epoch = worldEpoch
         let out = await native.rts(rows.map(\.id), nation: nation, province: province, defend: defend)
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+            apply(next)
+        }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
         if !out.ok {
             controller.route = prevRoute
         } else {
@@ -376,8 +382,14 @@ extension GameModel {
                 }
             }
         }
+        let epoch = worldEpoch
         let out = await native.rtsWaypoint(rows.map(\.id), nation: nation, province: province, defend: defend, append: true)
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+            apply(next)
+        }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
         if !out.ok {
             controller.route = prevRoute
         } else {
@@ -390,8 +402,14 @@ extension GameModel {
     func rtsFrontline(armies: [Int], defend: Bool) async -> (ok: Bool, reason: String) {
         let rows = armies.compactMap { army($0) }
         guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let epoch = worldEpoch
         let out = await native.rtsFrontline(rows.map(\.id), nation: nation, defend: defend)
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+            apply(next)
+        }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
         if out.ok {
             recordUndoableMilitaryOrder(summary: "\(rows.count)军\(defend ? "防线" : "前线")展开", armyIds: rows.map(\.id), nation: nation)
         }
@@ -475,8 +493,14 @@ extension GameModel {
     func rtsHalt(armies: [Int]) async -> (ok: Bool, reason: String) {
         let rows = armies.compactMap { army($0) }
         guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let epoch = worldEpoch
         let out = await native.rtsHalt(rows.map(\.id), nation: nation)
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+            apply(next)
+        }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
         return (out.ok, out.reason)
     }
     /// v16.10.0 即时战略一键全选本国现役主力军团（无需反复拉框，一键总指挥整个战区！）。

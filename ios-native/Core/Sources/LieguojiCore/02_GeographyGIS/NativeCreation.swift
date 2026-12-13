@@ -301,6 +301,17 @@ public enum NativeCreation {
         try cancelFlag?.throwIfCancelled()
         progress?("armies")
         stageProgress?(.forces)
+        // The polygon vote does not depend on seat positions. Reuse the
+        // same result for placement, rendering and the saved travel graph.
+        var historicalOwners: [Int]?
+        if let sc = o.historicalScenario, sc.isOfficial, sc.region != .custom, sc.customHeightsBase64 == nil,
+           !hasCustomProvinces, o.layout == nil, r.world.armies.length == 0, let travel = travelOpt {
+            let owners = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray,
+                                                        scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travel)
+            settleLakeSeats(r, map: x.base, heights: effectiveHeights, owners: owners, travel: travel)
+            historicalOwners = owners
+            try cancelFlag?.throwIfCancelled()
+        }
         let rawFaceBiomes = CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface!.ids)
         let preFaceBiomesU8 = rawFaceBiomes.map { UInt8($0) }
         CreationForces.attach(r, doc, elevations: effectiveHeights, sea: seaOpt!, faceBiomes: rawFaceBiomes, method: "capital-neighbor-v2", cancelFlag: cancelFlag)
@@ -331,7 +342,7 @@ public enum NativeCreation {
                 r.offices47 = savedOffices
             }
             if !r.regimes.isNull { r.regimes.replay = .null }
-            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travelOpt)
+            sharedCellProvinces = historicalOwners ?? CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travelOpt)
             do {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
@@ -571,6 +582,74 @@ public enum NativeCreation {
         guard let res = try openingWithNames(o, doc: doc, heights: heights, count: count, cityCount: cityCount, enabled: enabled, worldId: worldId, runId: runId, lastFailure: &ignoredFailure) else { return nil }
         return (res.run, res.travel, res.sea)
     }
+
+    /// Historical seats are centroids of clipped travel faces. Some centroids
+    /// are inside a lake on the Voronoi display mesh. Before forces are placed,
+    /// keep the original legal face, province, links and city ID and look for
+    /// a dry interior point shared by both representations.
+    private static func settleLakeSeats(_ run: JS, map: WorldMap, heights: [Int], owners: [Int],
+                                        travel: CreationGeography.Graph) {
+        guard map.cellCount == heights.count, owners.count == heights.count else { return }
+        var terrain = map
+        terrain.elevation = heights.map { Int16(clamping: $0) }
+        let lakes = Set(InlandWater.lakeCells(terrain))
+        guard !lakes.isEmpty else { return }
+        let picker = CellPicker(map: terrain)
+        let provinces = run.world.provinces.asArray, scale = run.scale.asNumber
+        guard scale > 0 else { return }
+        for (i, city) in run.world.cities.asArray.enumerated() {
+            guard provinces.indices.contains(i), travel.byProvince.indices.contains(i),
+                  city.provinceId.asString == provinces[i].id.asString else { continue }
+            let site = city.position
+            let p = TravelPoint(x: site.x.asNumber, y: site.y.asNumber)
+            guard let cell = picker.cell(atX: Float(p.x / scale), y: Float(p.y / scale)),
+                  lakes.contains(cell),
+                  let face = CreationGeography.locate(travel, p, province: i), face.land,
+                  hypot(face.center.x - p.x, face.center.y - p.y) < 0.0001 else { continue }
+            var chosen: TravelPoint?
+            var best = Double.infinity
+            for v in face.polygon {
+                let dx = v.x - p.x, dy = v.y - p.y
+                let span = hypot(dx, dy)
+                guard span > 0, let dry = picker.cell(atX: Float(v.x / scale), y: Float(v.y / scale)),
+                      terrain.isLand(dry), owners[dry] == i else { continue }
+                // Find the first dry edge along this ray. A second lake,
+                // island or foreign cell between the two is not a valid bank.
+                func at(_ t: Double) -> TravelPoint { TravelPoint(x: p.x + t * dx, y: p.y + t * dy) }
+                func sampleCell(_ t: Double) -> Int? {
+                    let q = at(t)
+                    return picker.cell(atX: Float(q.x / scale), y: Float(q.y / scale))
+                }
+                var lo = 0.0, hi = 1.0
+                for _ in 0..<9 {
+                    let t = (lo + hi) * 0.5
+                    if sampleCell(t) == dry { hi = t } else { lo = t }
+                }
+                guard sampleCell(lo) == cell else { continue }
+                // Stop inside the face, about half a map unit beyond the bank.
+                let t = min(0.92, hi + 0.54 * scale / span)
+                let q = at(t), distance = span * t
+                guard distance < best, sampleCell(t) == dry, CreationGeography.inside(face, q) else { continue }
+                // The compact graph selects the nearest land node. Reject a
+                // crossing of its bisector even within the original polygon.
+                let nearest = travel.byProvince[i].allSatisfy { id in
+                    guard id != face.id, let other = travel.cells[id] else { return true }
+                    return hypot(q.x - other.center.x, q.y - other.center.y) > distance + 0.001
+                }
+                guard nearest else { continue }
+                chosen = q
+                best = distance
+            }
+            if let q = chosen {
+                let province = provinces[i]
+                city.position = Creation.point(q.x, q.y, 1)
+                city.label = Creation.point(q.x, q.y, 1)
+                province.center = Creation.point(q.x, q.y, 1)
+                province.label = Creation.point(q.x, q.y, 1)
+            }
+        }
+    }
+
 
     private static func openingWithNames(
         _ o: Options,

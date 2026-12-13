@@ -129,12 +129,14 @@ struct SettlementLayout: Sendable {
         var alternateWard = false
         var alternateQuay = false
         var displayOnly = false
+        var reclaimedCoast = false
         var adjacentPalace: (city: Int, radius: Float)?
         var room: Float { min(clearance, neighbor) }
         func scaleClass(capital: Bool?, modern: Bool) -> (palace: Bool, medium: Bool, target: Float, radius: Float) {
             let palace = capital == true && !modern
-            let medium = !palace && (capital != nil || largeSeat) && room >= 2.85
-            let target: Float = palace ? 1 : (capital != nil ? 0.96 : (medium ? 0.74 : 0.55))
+            let portTown = modern && reclaimedCoast && isSeat && room >= 2.85
+            let medium = !palace && (capital != nil || largeSeat || portTown) && room >= 2.85
+            let target: Float = portTown ? 1.10 : (palace ? 1 : (capital != nil ? 0.96 : (medium ? 0.74 : 0.55)))
             var radius: Float = palace ? 5.83 : (medium ? 5.92 : 4.22)
             // A diagonal landing needs clearance for both the corner of
             // the last house and the dry platform behind the waterline.
@@ -146,12 +148,20 @@ struct SettlementLayout: Sendable {
             return (palace, medium, target, radius)
         }
         func frontage(factor: Float, radius: Float) -> Bank? {
-            guard let bank, bank.distance > 0, bank.distance <= factor * (radius + 1.35),
-                  bank.distance + 1.3 * factor <= neighbor else { return nil }
-            return bank
+            guard let bank, bank.distance > 0, bank.distance <= factor * (radius + 1.35) else { return nil }
+            if bank.distance + 1.3 * factor <= neighbor { return bank }
+            // A pier facing back towards the original anchor does not extend
+            // the inland displacement a second time. Check its actual reach.
+            guard reclaimedCoast else { return nil }
+            let offset = center - point, pier = bank.point - point
+            let lot = neighbor + hypot(offset.x, offset.y)
+            return hypot(pier.x, pier.y) + 1.3 * factor <= lot ? bank : nil
         }
     }
     let roads: SettlementRoads?
+    /// Display points for shore seats. Logical map anchors remain the keys
+    /// for identity, hit testing, save files and existing road destinations.
+    let lakeCenters: [SIMD2<Float>: SIMD2<Float>]
     private let plots: [Plot]           // west to east, built once per city layout
     // CreationStatics selects the first city in world order, even if its
     // model is culled, too close to the shore or superseded by a capital.
@@ -161,8 +171,9 @@ struct SettlementLayout: Sendable {
         let picker = existing ?? CellPicker(map: map)
         // A legacy or edited map can omit the coast topology. Do not infer
         // dry clearance or index malformed coast edges from local artwork.
+        let count = map.cellCount
         let safeRoads = !map.cityRoads.isEmpty && !map.edges.isEmpty && map.edges.allSatisfy {
-            ($0.a < 0 || Int($0.a) < map.cellCount) && ($0.b < 0 || Int($0.b) < map.cellCount)
+            ($0.a < 0 || Int($0.a) < count) && ($0.b < 0 || Int($0.b) < count)
         }
         let approaches = safeRoads ? SettlementRoads(map: map, picker: picker, roads: map.cityRoads) : nil
         roads = approaches
@@ -191,14 +202,17 @@ struct SettlementLayout: Sendable {
         // falls just offshore on the display mesh. Only consider seats with
         // a real inbound edge to this exact anchor. Index by the containing
         // water cell once, never search the map while the camera moves.
+        let lakes = Set(InlandWater.lakeCells(map))
+        var shorelineCenters = [SIMD2<Float>: SIMD2<Float>]()
         var offshore: [Int: [Int]] = [:]
         var shores: [Int: [(SIMD2<Float>, SIMD2<Float>)]] = [:]
         var dryLots: [Int: (cell: Int, shore: SIMD2<Float>, gap: Float)] = [:]
+        var origins = [Int?](repeating:nil, count:cities.count)
         var order = cities.indices.filter { i in
             let c = cities[i]
             guard map.meta.provinces.indices.contains(c.province), c.x.isFinite, c.y.isFinite,
                   let cell = picker.cell(atX:c.x, y:c.y) else { return false }
-            if map.isLand(cell) { return true }
+            if map.isLand(cell) { origins[i] = cell; return true }
             if safeRoads, destinations[c.province] == i, approaches?.links[i]?.contains(where: {
                 $0.province == c.province && $0.end == SIMD2(c.x,c.y)
             }) == true {
@@ -222,13 +236,15 @@ struct SettlementLayout: Sendable {
                 }
             }
         }
+        // Classify each cell once, not twice per edge in the coastline pass.
+        let land = (0..<count).map { map.isLand($0) }
         // Use the actual land mesh, not province ownership. Unclaimed land is still dry.
         for e in map.edges {
-            guard e.a >= 0, e.b >= 0, Int(e.a) < map.cellCount, Int(e.b) < map.cellCount,
-                  map.isLand(Int(e.a)) != map.isLand(Int(e.b)) else { continue }
+            guard e.a >= 0, e.b >= 0, Int(e.a) < count, Int(e.b) < count,
+                  land[Int(e.a)] != land[Int(e.b)] else { continue }
             add(e.x1,e.y1,e.x2,e.y2)
             if offshore.isEmpty { continue }
-            let (wet,dry) = map.isLand(Int(e.a)) ? (Int(e.b),Int(e.a)) : (Int(e.a),Int(e.b))
+            let (wet,dry) = land[Int(e.a)] ? (Int(e.b),Int(e.a)) : (Int(e.a),Int(e.b))
             guard let nearby = offshore[wet], map.province.indices.contains(dry) else { continue }
             let first = SIMD2(e.x1,e.y1), v = SIMD2(e.x2,e.y2) - first
             let length2 = Self.square(v)
@@ -238,7 +254,10 @@ struct SettlementLayout: Sendable {
                 shores[i,default:[]].append((first, SIMD2(e.x2,e.y2)))
                 let anchor = SIMD2(cities[i].x,cities[i].y)
                 let foot = side.closest(anchor), gap = Self.square(foot-anchor).squareRoot()
-                guard gap > 0.001, gap <= 1.6 else { continue }
+                // A closed basin can span a whole cell between its logical
+                // travel face and the only verified bank. Keep the stricter
+                // limit at sea and never jump over a second water cell.
+                guard gap > 0.001, gap <= (lakes.contains(wet) ? 3.2 : 1.6) else { continue }
                 if let old = dryLots[i], old.gap < gap || (old.gap == gap && old.cell <= dry) { continue }
                 dryLots[i] = (dry, foot, gap)
             }
@@ -248,7 +267,6 @@ struct SettlementLayout: Sendable {
                 add(map.coast[i],map.coast[i+1],map.coast[i+2],map.coast[i+3])
             }
         }
-        let lakes = Set(InlandWater.lakeCells(map))
         let rivers = RiverBankIndex(map.rivers)
         let relief = SettlementGrade(map)
         func clearance(_ p: SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?) {
@@ -294,7 +312,12 @@ struct SettlementLayout: Sendable {
         points.reserveCapacity(order.count)
         for (row,i) in order.enumerated() {
             let city = cities[i], p = SIMD2(city.x,city.y)
-            var nearest2: Float = 169
+            let (d,normal,initial) = clearance(p)
+            let cramped = d > 0.001 && d < 0.68 && initial != nil && dryLots[i] == nil && safeRoads
+                && approaches?.links[i]?.contains(where: { $0.province == city.province && $0.end == p }) == true
+            // A seat almost on the shoreline has to move inland before it
+            // can fit a district. Check its actual neighbours over that reach.
+            var nearest2: Float = cramped ? 26 * 26 : 169
             for sign in [-1,1] {
                 var j = row + sign
                 while order.indices.contains(j) {
@@ -306,14 +329,21 @@ struct SettlementLayout: Sendable {
                 }
             }
             let neighbor = nearest2.squareRoot() * 0.48
-            let (d,normal,initial) = clearance(p)
             var center = p, room = min(d,neighbor), bank = initial
+            var reclaimedCoast = false
             func consider(_ inward: SIMD2<Float>, _ step: Float) {
                 let inland = p + inward * step
                 let (space,_,edge) = clearance(inland)
                 let better = min(space,neighbor-step)
                 if better > room + 0.01, let cell = picker.cell(atX: inland.x, y: inland.y),
-                   map.isLand(cell) { center = inland; room = better; bank = edge }
+                   map.isLand(cell), map.province.indices.contains(cell),
+                   // A legacy dry seat can disagree with a province vote.
+                   // In that case stay inside its existing dry polygon.
+                   Int(map.province[cell]) == city.province || origins[i] == cell {
+                    center = inland
+                    room = better
+                    bank = edge
+                }
             }
             if let lot = dryLots[i] {
                 // The bank must be shared with the original wet cell. Only
@@ -341,6 +371,63 @@ struct SettlementLayout: Sendable {
                     }
                 } else if d > 0.01 {
                     consider(normal,initial.sea ? min(d * 0.9,step) : step)
+                }
+            }
+            // Distance to the shore is a clearance, not a maximum safe
+            // inward stride. Search only cramped, road-backed seats in
+            // their own dry cell. An empty diameter disk excludes river
+            // crossings. Overlapping clearances give the same guarantee.
+            if cramped, room < 1.30,
+               let origin = origins[i],
+               map.province.indices.contains(origin), Int(map.province[origin]) == city.province {
+                let limit = min(5.6, neighbor * 0.5)
+                // Prefer a proven road and the original kind of frontage
+                // to a marginally larger plot hidden behind a river bend.
+                // Keep >= 78% of the best clear radius and a full district.
+                let wantsPier = initial?.sea == true && marks[i] != .city
+                var frontage: [(Float,SIMD2<Float>,Bank)] = []
+                // Tiny riverside slivers can be narrower than half a unit.
+                // Keep one short legal setback before falling back to a dot.
+                for fraction: Float in [1, 0.9, 0.68, 0.4, 0.18, 0.12] {
+                    let step = limit * fraction
+                    let threshold = wantsPier ? min(room, max(2.85,room * 0.78)) : room
+                    guard step + d > threshold + 0.01 else { break }
+                    for angle: Float in [0, 0.11, -0.11, 0.22, -0.22, 0.52, -0.52] {
+                        let dir = normal * cos(angle) + SIMD2(-normal.y, normal.x) * sin(angle)
+                        let q = p + dir * step
+                        let (space,_,edge) = clearance(q)
+                        let capacity = min(space, neighbor - step)
+                        let access = wantsPier && edge?.sea == true && capacity >= max(2.85,room * 0.78)
+                        guard capacity > room + 0.01 || access,
+                              picker.cell(atX:q.x, y:q.y) == origin,
+                              d + space > step + 0.001 ||
+                              rivers.nearest(to: (p + q) * 0.5, within: step * 0.5 + 0.001) == nil else { continue }
+                        if access, let edge { frontage.append((capacity,q,edge)) }
+                        guard capacity > room + 0.01 else { continue }
+                        center = q
+                        room = capacity
+                        bank = edge
+                        reclaimedCoast = initial?.sea == true
+                        if !wantsPier && room >= min(neighbor-step,step+d) * 0.96 { break }
+                    }
+                }
+                if !frontage.isEmpty, let approaches, let links = approaches.links[i] {
+                    // Full road validation includes both shoulders and bridges.
+                    // Check at most five of the widest options, once at setup.
+                    for (space,q,edge) in frontage.sorted(by: { $0.0 > $1.0 }).prefix(5) {
+                        guard space >= room * 0.78 else { break }
+                        let n = edge.outward
+                        let radius = max(5.92, min(4.79,4.16 * (abs(n.x)+abs(n.y))) + 1.46)
+                        let test = Instance(city:i, province:city.province, anchor:p, center:q,
+                                            factor:min(1.10,space / radius), shape:2, detailed:true, medium:true)
+                        if links.contains(where: { approaches.lane($0, site:test) != nil }) {
+                            center = q
+                            room = space
+                            bank = edge
+                            reclaimedCoast = true
+                            break
+                        }
+                    }
                 }
             }
             // At a confluence, walking away from the nearest bank can run
@@ -403,11 +490,15 @@ struct SettlementLayout: Sendable {
                     if lakes.contains(cell) { bank?.lake = true }
                 }
             }
+            if bank?.lake == true { reclaimedCoast = false }
             let large = population[city.province].map { $0 >= median } ?? (room >= 3.3)
+            if center != p && (dryLots[i] != nil || cramped || bank?.lake == true || d == 0) {
+                shorelineCenters[p] = center
+            }
             points.append(Plot(index: i,province: city.province,point: p,center: center,clearance: room,neighbor: free,
                                isSeat: marks[i] != .city,largeSeat: marks[i] != .city && large,
                                localStyle: style,bank: bank,variation: seed,
-                               grade: relief.slope(at: center), displayOnly: dryLots[i] != nil))
+                               grade: relief.slope(at: center), displayOnly: dryLots[i] != nil, reclaimedCoast: reclaimedCoast))
         }
         // Break up repetitions once in world space. A camera pan, change of
         // government or second level of detail must never reshuffle these lots.
@@ -451,6 +542,7 @@ struct SettlementLayout: Sendable {
                 }
             }
         }
+        lakeCenters = shorelineCenters
         plots = points
     }
 
@@ -497,7 +589,9 @@ struct SettlementLayout: Sendable {
                  capitals: [Int: Bool], previous: [Instance]) -> [Instance] {
         guard camera.pitch > 0.02, camera.scale > 8, viewport.width > 0, viewport.height > 0 else { return [] }
         let e = camera.halfExtents(width: viewport.width, height: viewport.height)
-        let lower = Float(camera.centerX - e.x) - 9, upper = Float(camera.centerX + e.x) + 9
+        // A widened shore lot may move up to 5.6 units from its anchor.
+        // The whole lot, including its pier, stays within 26 * 0.48.
+        let lower = Float(camera.centerX - e.x) - 13, upper = Float(camera.centerX + e.x) + 13
         var lo = 0, hi = plots.count
         while lo < hi {
             let mid = (lo + hi) / 2
@@ -514,7 +608,7 @@ struct SettlementLayout: Sendable {
         var candidates: [(rank: Int, item: Instance)] = []
         for plot in plots[lo...] {
             if plot.point.x > upper { break }
-            if abs(Double(plot.point.y) - camera.centerY) > e.y + 9 { continue }
+            if abs(Double(plot.point.y) - camera.centerY) > e.y + 13 { continue }
             let capital = capitals[plot.index]
             let (palace,medium,target,radius) = plot.scaleClass(capital: capital, modern: modern)
             var ceiling = target
@@ -525,11 +619,13 @@ struct SettlementLayout: Sendable {
             if factor*scale < (palace ? 0.82 : 1.9) { continue }
             let center = plot.center
             let p = camera.toScreen(x: Double(center.x),y: Double(center.y),viewport: viewport)
-            let facing = plot.frontage(factor: min(ceiling,plot.room/radius), radius: radius)?.outward
             let waterfront = plot.frontage(factor: factor, radius: radius)
             let reach = waterfront.map { $0.distance + 1.3 * factor } ?? 0
             let extent = Double(max(factor*radius, reach)*scale)
             if p.x < -extent || p.y < -extent || p.x > viewport.width+extent || p.y > viewport.height+extent { continue }
+            // Above the growth band both checks use exactly the same lot.
+            let full = min(ceiling,plot.room/radius)
+            let facing = (full == factor ? waterfront : plot.frontage(factor: full, radius: radius))?.outward
             // The same plot must keep its LOD across a change of era,
             // including while the camera is inside the hysteresis band.
             let detailRoom: Float = capital == true ? 3.20 : radius * target
@@ -554,6 +650,8 @@ struct SettlementLayout: Sendable {
             let rank = palace ? 0 : (capital != nil ? 1 : (plot.isSeat ? 2 : 3))
             candidates.append((rank,instance))
         }
+        if candidates.isEmpty { return [] }
+        if candidates.count == 1 { return [candidates[0].item] }
         candidates.sort { a,b in
             if a.0 != b.0 { return a.0 < b.0 }
             return a.1.city < b.1.city

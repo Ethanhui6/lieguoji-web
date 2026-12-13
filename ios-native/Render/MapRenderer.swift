@@ -471,7 +471,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
-        let light = lampLevel
+        let light = uniforms.landTint.w
         if placedLight != light || placedCities != items {
             prepareCityBatches(items, light:light)
         }
@@ -4068,6 +4068,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             )
         )
         u.cameraBasis = SIMD4<Float>(camera.basis)
+        // One phase for the city, terrain and water. The spare tint lane
+        // keeps the existing Metal layout and the political overview intact.
+        let dusk = Float(min(1, max(0, (camera.scale - 6) / 4)))
+        u.landTint.w = display.tabletop == false || !display.cityIcons
+            ? 0 : lampLevel * dusk * dusk * (3 - 2 * dusk)
         let showSky = display.ambientMapFX != false && display.reducedMapFX != true
         let animatedSky = showSky && gpuWeatherActive && simDaysPerSecond > 0.001 &&
             !UIAccessibility.isReduceMotionEnabled && !Energy.hot

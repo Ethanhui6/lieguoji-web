@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.3.1 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】修正细支流起点反复收窄和两条河岸擦过时的长尖角。保留真实汇流、湖泊及原有地图轮廓。
+// 40.3.2 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】开启城镇夜景预览后，河湖和地面随街灯一起入夜。拉远镜头时恢复白天的地图，城名和军旗保持清楚。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

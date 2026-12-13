@@ -45,6 +45,18 @@ extension MapRenderer {
         float2 s = groundDelta(world - u.center, u) * u.scale + u.viewport * 0.5 + offset;
         return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
     }
+    // landTint.w carries the same eased lamp level as the city instances.
+    // Shade only map materials. Text, standards, selections and the scroll
+    // stay legible. No night pass, additional textures or screen overlay.
+    static float3 inMoonlight(float3 rgb, float dusk, float water) {
+        if (dusk <= 0.0) return rgb;
+        float luma = dot(rgb, float3(0.299, 0.587, 0.114));
+        float3 night = rgb * float3(0.18, 0.26, 0.37)
+                     + luma * float3(0.074, 0.134, 0.205)
+                     + float3(0.012, 0.032, 0.071);
+        night += water * float3(0.005, 0.034, 0.060);
+        return mix(rgb, night, dusk);
+    }
     // All materials sample the same immutable map-space field. Dry pixels
     // do not become rainy when a storm in another province is visible.
     static float4 localWeather(float2 world, constant Uniforms& u, texture2d<float> field) {
@@ -198,6 +210,7 @@ extension MapRenderer {
         float3 p = float3(v[id].position);
         o.position = clip(p.xy, u, float2(0.0, -p.z * u.cameraBasis.w * u.scale));
         o.color = float4(v[id].color);
+        o.color.rgb = inMoonlight(o.color.rgb, u.landTint.w, 0.0);
         o.color.a *= u.alpha;
         return o;
     }
@@ -257,7 +270,7 @@ extension MapRenderer {
         finalRGB *= 1.0 - weatherShadow(in.world, weather, u);
         finalRGB += float3(0.31,0.36,0.37) * rainContact(in.world, weather.b * waterMask, u);
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
-        return float4(finalRGB, finalAlpha);
+        return float4(inMoonlight(finalRGB, u.landTint.w, waterMask), finalAlpha);
     }
     // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]]) {
@@ -365,7 +378,7 @@ extension MapRenderer {
             rgb = mix(rgb, rgb * float3(1.07, 1.03, 0.88) + float3(0.032, 0.024, -0.006), min(0.60, weather.a * 0.40 * strength));
         }
         rgb *= 1.0 - weatherShadow(in.world, weather, u);
-        return float4(clamp(rgb, 0.0, 1.0), in.color.a);
+        return float4(clamp(inMoonlight(rgb, u.landTint.w, 0.0), 0.0, 1.0), in.color.a);
     }
 
     vertex LandOut fadeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
@@ -549,6 +562,7 @@ extension MapRenderer {
         float4 weather = localWeather(w, u, field);
         rgb *= 1.0 - weatherShadow(w, weather, u);
         rgb += float3(0.28,0.33,0.36) * rainContact(w, weather.b, u);
+        rgb = inMoonlight(rgb, u.landTint.w, 1.0);
         return float4(clamp(rgb, 0.0, 1.0), 1.0);
     }
 
@@ -562,7 +576,7 @@ extension MapRenderer {
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, u.lighting * 0.52);
         }
-        return float4(clamp(rgb, 0.0, 1.0), a);
+        return float4(clamp(inMoonlight(rgb, u.landTint.w, 0.0), 0.0, 1.0), a);
     }
 
     // v39.3.7 GPU Compute 3D MDOW 地形晕渲与等高线正片叠底着色器（配合 landOnlyDepthState 零海域溢出）

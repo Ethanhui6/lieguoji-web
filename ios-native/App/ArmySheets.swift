@@ -224,6 +224,7 @@ struct ArmyRecordScope: Hashable {
     private let observed: Observation
     private let receiveDay: Int
     private let receiveDate: String
+    private let summaryTitle: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var rows: [UnitOrderLedger.Change] = []
@@ -236,14 +237,19 @@ struct ArmyRecordScope: Hashable {
         let attempt: Int
     }
 
-    init(model: GameModel, reading: UnitOrderReading) {
+    init(model: GameModel, reading: UnitOrderReading, summaryTitle: String? = nil) {
         self.model = model
+        self.summaryTitle = summaryTitle
         receiveDay = model.state?.day ?? 0
         receiveDate = model.state?.pureDateText ?? ""
         observed = Observation(
             session: .init(world: model.worldID, epoch: model.worldEpoch),
             reading: reading, active: model.phase == .playing && !model.replayActive
         )
+    }
+
+    private var headerText: String {
+        summaryTitle ?? observed.reading.headline
     }
 
     var body: some View {
@@ -254,7 +260,7 @@ struct ArmyRecordScope: Hashable {
             } label: {
                 HStack(spacing: 8) {
                     PhosphorIcon(glyph: .chronicle, size: 17, weight: .light).foregroundStyle(Theme.tealInk)
-                    Text(observed.reading.headline)
+                    Text(headerText)
                         .font(Theme.body).foregroundStyle(Theme.ink)
                         .multilineTextAlignment(.leading)
                         .lineLimit(expanded ? nil : 2)
@@ -266,7 +272,7 @@ struct ArmyRecordScope: Hashable {
                 .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
             }
             .buttonStyle(.giltStandard)
-            .accessibilityLabel(Text("调度说明，" + observed.reading.headline))
+            .accessibilityLabel(Text("调度说明，" + headerText))
             .accessibilityValue(Text(expanded ? "已展开" : "已收起"))
             .accessibilityHint(Text(expanded ? "收起调度记录" : "展开调度记录"))
             .accessibilityIdentifier(observed.reading.key.kind == .army ? "army.orderChanges" : "fleet.orderChanges")
@@ -844,30 +850,60 @@ struct ArmySheet: View {
             if a.morale < 35 || a.supplies < 25 { return ("疲惫低迷", Theme.seal) }
             return ("战备齐整", Theme.ink)
         }()
+        let reading = UnitOrderReading(army: a)
+        let blocked = !fighting && a.embarked != true && a.travel == "blocked"
+        let blockedReason: String? = blocked ? reading.note.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        } : nil
         Group2 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    let statusColor: Color = fighting ? Theme.seal : (a.travel == "moving" ? Theme.jade : Theme.ink2)
-                    PaperTag(text: fighting ? "交战中" : a.travel == "moving" ? "行军中" : Names.status(a.status), color: statusColor, size: 12)
+                    let statusText: String = fighting
+                        ? "交战中"
+                        : blocked
+                            ? (a.status == "retreating" ? "撤退受阻" : "行程受阻")
+                            : (a.travel == "moving" ? "行军中" : Names.status(a.status))
+                    let statusColor: Color = (fighting || blocked) ? Theme.seal : (a.travel == "moving" ? Theme.jade : Theme.ink2)
+                    PaperTag(text: statusText, color: statusColor, size: 12)
                     Text(map.meta.provinces.indices.contains(a.province) ? map.meta.provinces[a.province].name : "途中")
                         .font(Theme.body).foregroundStyle(Theme.ink)
                     if let d = a.destination, d >= 0, d < map.meta.provinces.count {
                         if d != a.province {
                             InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
                             Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.tealInk)
-                        } else if a.travel == "moving" {
+                        } else if a.travel == "moving", !fighting, a.embarked != true {
                             Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
                     }
                     Spacer(minLength: 4)
                     Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
-                OrderExplanation(model: model, reading: UnitOrderReading(army: a))
+                if blocked {
+                    Text(blockedReason ?? (a.status == "retreating" ? "当前撤退受阻，可另选目的地或先停止。" : "当前行程受阻，可另选目的地或先停止。"))
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                .strokeBorder(Theme.seal.opacity(0.35), lineWidth: 0.75)
+                        )
+                        .accessibilityIdentifier("army.blockedReason")
+                }
+                OrderExplanation(model: model, reading: reading, summaryTitle: blocked ? "调度说明与军令记录" : nil)
                     .id(ArmyRecordScope(model, a.id))
-                if a.travel == "moving", let note = a.routeNote, !note.isEmpty {
+                if !fighting, a.embarked != true, a.travel == "moving",
+                   let rawRoute = a.routeNote?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawRoute.isEmpty, rawRoute != reading.headline {
                     HStack(spacing: 5) {
                         InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
-                        Text(note).font(Theme.caption).foregroundStyle(Theme.ink2)
+                        Text(rawRoute).font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Divider2()
@@ -1419,18 +1455,39 @@ struct FleetSheet: View {
     ) -> some View {
         SheetGrabber()
 
+        let missionColor: Color = f.decision == "busy" ? Theme.danger : f.blockading == true ? Theme.seal : Theme.jade
+        let rankTag = PaperTag(text: rank.text, color: rank.color, size: 11).fixedSize()
+        let missionTag = PaperTag(text: FleetText.mission(curMission), color: missionColor, size: 11).fixedSize()
+        let fleetTags = ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                rankTag
+                missionTag
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                rankTag
+                missionTag
+            }
+        }
+
         HStack(spacing: 12) {
             UnitMark(unit: "Fleet", color: tint).frame(width: 48, height: 48)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(f.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-                    PaperTag(text: rank.text, color: rank.color, size: 11)
-                    PaperTag(
-                        text: FleetText.mission(curMission),
-                        color: f.decision == "busy" ? Theme.danger : f.blockading == true ? Theme.seal : Theme.jade,
-                        size: 11
-                    )
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(f.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).fixedSize()
+                        rankTag
+                        missionTag
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(f.name)
+                            .font(Theme.kai(24))
+                            .foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        fleetTags
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 6) {
                     let shipProf = MaritimeWarfare.shipClasses(for: HistoricalEra(rawValue: model.state?.historicalEra ?? "") ?? .medieval)
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
@@ -1438,7 +1495,8 @@ struct FleetSheet: View {
                         .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.76)
                 }
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
             Button { [world = model.worldID, epoch = model.worldEpoch] in
                 guard world == model.worldID, epoch == model.worldEpoch else { return }
                 GameFeel.shared.tap()

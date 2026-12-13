@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.7.5 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】拉近湖面时，湖心能看到细小起伏和随风移动的波光，靠近岸边的水面逐渐平缓，深浅过渡更清楚。
+// 40.7.6 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】港口城名会跟着街区和码头的实际轮廓摆放。旋转或俯看地图时，单侧的长码头不再把另一边的城名推到远处。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

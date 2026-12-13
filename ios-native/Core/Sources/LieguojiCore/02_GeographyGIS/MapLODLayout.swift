@@ -257,6 +257,55 @@ public enum MapLODLayout {
         }
     }
 
+    /// Screen bounds of the dry site and its one-sided landing. The city
+    /// anchor, ownership and the map's picking geometry are not moved.
+    public struct SettlementFootprint: Sendable {
+        public let district: ScreenRect
+        public let waterfront: ScreenRect?
+
+        public init?(center: SIMD2<Float>, half: SIMD2<Float>, turn: SIMD2<Float>,
+                     grade: SIMD2<Float>, height: Float, scale: Float, basis: SIMD4<Float>,
+                     landing: (offset: SIMD2<Float>, outward: SIMD2<Float>, sea: Bool,
+                               factor: Float, start: SIMD2<Float>, bend: SIMD2<Float>)? = nil) {
+            guard scale.isFinite, scale > 0, half.x > 0, half.y > 0, height >= 0 else { return nil }
+            // Match palaceVertex: turn the building, then apply the slope
+            // in world coordinates, yaw, pitch and finally the roof lift.
+            func project(_ v: SIMD2<Float>, slope: SIMD2<Float> = .zero) -> SIMD2<Float> {
+                let z = slope.x * v.x + slope.y * v.y
+                return SIMD2(basis.x * v.x - basis.y * v.y,
+                             (basis.y * v.x + basis.x * v.y) * basis.z - z * basis.w) * scale
+            }
+            func box(_ at: SIMD2<Float>, _ x: SIMD2<Float>, _ y: SIMD2<Float>, _ roof: Float) -> ScreenRect? {
+                let w = abs(x.x) + abs(y.x), h = abs(x.y) + abs(y.y)
+                let top = at.y - h - roof * scale * basis.w
+                guard w > 0, h > 0, (at.x - w).isFinite, (at.x + w).isFinite,
+                      top.isFinite, (at.y + h).isFinite, top <= at.y + h else { return nil }
+                return ScreenRect(minX: at.x - w, maxX: at.x + w, minY: top, maxY: at.y + h)
+            }
+            let x = project(turn * half.x, slope: grade)
+            let y = project(SIMD2(-turn.y, turn.x) * half.y, slope: grade)
+            guard let block = box(center, x, y, height) else { return nil }
+            district = block
+            guard let bank = landing, bank.factor > 0, bank.factor.isFinite else { waterfront = nil; return }
+            // The dry apron extends 1.45 units inland. Only sea/lake piers
+            // continue into the water. The approach can bend outside the lot.
+            let n = bank.outward, k = bank.factor
+            let far: Float = bank.sea ? 1.1 : 0
+            let mid = center + project(bank.offset + n * ((far - 1.45) * 0.5 * k))
+            let quayHalf: Float = bank.sea ? 1.62 : 1.38
+            let reach: Float = quayHalf * k
+            let across = project(SIMD2<Float>(n.y * reach, -n.x * reach))
+            let along = project(n * ((far + 1.45) * 0.5 * k))
+            guard let quay = box(mid, across, along, 1.8 * k) else { waterfront = nil; return }
+            let a = center + project(bank.start), b = center + project(bank.bend)
+            let pad = 0.24 * k * scale
+            waterfront = ScreenRect(minX: min(quay.minX, min(a.x, b.x) - pad),
+                                    maxX: max(quay.maxX, max(a.x, b.x) + pad),
+                                    minY: min(quay.minY, min(a.y, b.y) - pad),
+                                    maxY: max(quay.maxY, max(a.y, b.y) + pad))
+        }
+    }
+
     public struct CityCandidate: Sendable {
         public let id: Int
         public let screenX: Float
@@ -269,6 +318,7 @@ public enum MapLODLayout {
         public let forceShow: Bool
         /// 只在同一城心有地标时供第二圈排字使用，城徽、点击坐标均保持原值。
         public let landmarkBounds: ScreenRect?
+        public let settlement: SettlementFootprint?
 
         public init(
             id: Int,
@@ -280,7 +330,8 @@ public enum MapLODLayout {
             tier: CityTier,
             priority: Float,
             forceShow: Bool = false,
-            landmarkBounds: ScreenRect? = nil
+            landmarkBounds: ScreenRect? = nil,
+            settlement: SettlementFootprint? = nil
         ) {
             self.id = id
             self.screenX = screenX
@@ -292,6 +343,7 @@ public enum MapLODLayout {
             self.priority = priority
             self.forceShow = forceShow
             self.landmarkBounds = landmarkBounds
+            self.settlement = settlement
         }
     }
 
@@ -403,6 +455,41 @@ public enum MapLODLayout {
         return nil
     }
 
+    /// Find the closest clear side of the district, only sliding along an
+    /// edge if a pier, neighbouring site, title or control occupies its middle.
+    private static func nearDistrict(_ c: CityCandidate, bounds: ScreenRect, grid: SpatialGrid,
+                                     width: Float, height: Float, gap: Float, preferred: Int?) -> PlacedLabel? {
+        let w = c.textWidthPx * 0.5 + 4, h = c.textHeightPx * 0.5 + 2.5
+        guard 2 * w + 4 <= width, 2 * h + 4 <= height else { return nil }
+        let shiftX = (bounds.maxX - bounds.minX) * 0.36
+        let shiftY = (bounds.maxY - bounds.minY) * 0.36
+        // Reuse a clear side through small pans/rotations. A long offset
+        // inherited from a different view must not pin the label far away.
+        var best: PlacedLabel?
+        var cost = Float.infinity
+        for idx in 0..<12 {
+            let side = idx % 4
+            let shift: Float = idx < 4 ? 0 : (idx < 8 ? 1 : -1)
+            let x, y: Float
+            if side < 2 {
+                x = max(w + 2, min(width - w - 2, c.screenX + shift * shiftX))
+                y = side == 0 ? bounds.minY - h - gap : bounds.maxY + h + gap
+            } else {
+                x = side == 2 ? bounds.maxX + w + gap : bounds.minX - w - gap
+                y = max(h + 2, min(height - h - 2, c.screenY + shift * shiftY))
+            }
+            guard x - w >= 2, x + w <= width - 2, y - h >= 2, y + h <= height - 2 else { continue }
+            let dx = x - c.screenX, dy = y - c.screenY
+            let score = (dx * dx + dy * dy).squareRoot() - (idx == preferred ? 7 : 0)
+            guard score < cost else { continue }
+            let box = ScreenRect(minX: x - w, maxX: x + w, minY: y - h, maxY: y + h)
+            guard !grid.overlaps(box) else { continue }
+            best = PlacedLabel(id: c.id, offsetX: dx, offsetY: dy, anchorIndex: idx, rect: box)
+            cost = score
+        }
+        return best
+    }
+
     /// 8 方位智能防遮挡排布（v19.0.0 增强稳态锚点记忆与粘性防闪烁）：
     /// - 恒定 4pt 城标呼吸间距（`clearance = 4.0`）；
     /// - 优先复用上一帧稳定方位 `preferredAnchors` 并为已在屏城名 `stickyIds` 提供同级稳态加权，彻底消灭微拖/微缩放闪跳；
@@ -445,7 +532,13 @@ public enum MapLODLayout {
         }
 
         // 先把高优先级帝都城标自身占位写入网格（带 ownerId：避免其他城名压到帝都徽标，同时不误伤帝都自身城名！）
-        for c in ordered where c.tier == .capital || c.forceShow {
+        for c in ordered {
+            if let model = c.settlement {
+                grid.insert(model.district)
+                if let quay = model.waterfront { grid.insert(quay) }
+                continue
+            }
+            guard c.tier == .capital || c.forceShow else { continue }
             let er = c.emblemRadiusPx + 2.0
             grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
         }
@@ -466,6 +559,15 @@ public enum MapLODLayout {
                 if lod == .l2Regional && density == .minimal && c.tier == .county { continue }
             }
 
+            if let model = c.settlement {
+                if let hit = nearDistrict(c, bounds: model.district, grid: grid, width: viewportWidth,
+                                          height: viewportHeight, gap: max(1.5, clearancePx - padY),
+                                          preferred: preferredAnchors[c.id]) {
+                    grid.insert(hit.rect)
+                    placed.append(hit)
+                }
+                continue
+            }
             let halfW = c.textWidthPx * 0.5
             let halfH = c.textHeightPx * 0.5
             let gap = c.emblemRadiusPx + clearancePx

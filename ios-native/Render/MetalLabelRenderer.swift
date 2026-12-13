@@ -297,7 +297,7 @@ final class MetalLabelRenderer {
     private var models: [SettlementLayout.Instance] = []
     // Key by the original city for ownership and selection. Project the
     // name from its actual dry site, including after the camera rotates.
-    private var modelLabels: [SIMD2<Float>:(center: SIMD2<Float>, radius:Float)] = [:]
+    private var modelLabels: [SIMD2<Float>: Int] = [:]
     var lensBounds: CGRect? {
         didSet { if oldValue != lensBounds { cityFrame = nil } }
     }
@@ -311,19 +311,23 @@ final class MetalLabelRenderer {
         models = items
         precinctAnchors = precincts
         modelLabels.removeAll(keepingCapacity: true)
-        for item in items {
-            var radius = max(item.half.x, item.half.y) + item.factor * 0.38
-            if let bank = item.bank {
-                radius = max(radius, bank.distance + 1.3 * item.factor)
-            }
-            if precincts.contains(item.anchor) {
-                // Bound all pitched views of the outer corner and the highest finial.
-                let extent: Float = item.shape == 3 ? 5.3 : 4.25
-                radius = max(radius, item.factor * extent)
-            }
-            modelLabels[item.anchor] = (item.center, radius)
-        }
+        for i in items.indices { modelLabels[items[i].anchor] = i }
         cityFrame = nil
+    }
+    private func footprint(_ item: SettlementLayout.Instance, at center: SIMD2<Float>, scale: Float,
+                           basis: SIMD4<Float>) -> MapLODLayout.SettlementFootprint? {
+        let k = item.factor
+        let rise: Float = item.shape == 3 ? 1 : 0.91 + Float((item.variation >> 3) % 7) * 0.025
+        let roof: Float = precinctAnchors.contains(item.anchor) ? 3.0 : 2.35
+        var half = item.half
+        if item.shape == 3 { half.y = max(half.y, 4 * k) } // outer gate
+        let quay = item.bank.map { bank in
+            let lane = item.quayLane(to: bank)
+            return (offset: bank.point - item.center, outward: bank.outward, sea: bank.sea,
+                    factor: k, start: lane.start - item.center, bend: lane.bend - item.center)
+        }
+        return .init(center: center, half: half, turn: item.quarterTurn, grade: item.grade,
+                     height: roof * rise * k, scale: scale, basis: basis, landing: quay)
     }
     private var cityFrame: CityFrame?
     private var cityVertexCount = 0
@@ -1487,20 +1491,23 @@ final class MetalLabelRenderer {
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
             if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { continue }
             let anchor = SIMD2(c.x,c.y)
-            let model = modelLabels[anchor]
+            let model = modelLabels[anchor].map { models[$0] }
             let origin = model?.center ?? lakeCenters[anchor] ?? anchor
             let projected = project(origin.x - cx, origin.y - cy)
             let sx = projected.x, sy = projected.y
-            let modelRadius = model?.radius
-            let margin = max(24, (modelRadius ?? 0) * scale)
+            // A generous scalar is only a cheap offscreen rejection. Label
+            // spacing and troop obstacles use the projected pieces below.
+            let margin = model.map { max(24, 9 * $0.factor * scale) } ?? 24
             if !isSel && (sx < -margin || sx > vpW + margin || sy < -margin || sy > vpH + margin) { continue }
 
             let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
-            let emblemR = modelRadius.map { $0 * scale } ?? MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
-            if modelRadius != nil {
-                cityTextGrid.insert(.init(minX: sx - emblemR, maxX: sx + emblemR, minY: sy - emblemR, maxY: sy + emblemR))
+            let emblemR = MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
+            let site = model.flatMap { footprint($0, at: projected, scale: scale, basis: b) }
+            if let site {
+                cityTextGrid.insert(site.district)
+                if let quay = site.waterfront { cityTextGrid.insert(quay) }
             }
-            if showIcons && emFade > 0.02 && modelRadius == nil {
+            if showIcons && emFade > 0.02 && model == nil {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
                 emitCityEmblem(worldX: origin.x, worldY: origin.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
@@ -1530,7 +1537,7 @@ final class MetalLabelRenderer {
                     tier: c.tier,
                     priority: Float(c.priority),
                     forceShow: isSel,
-                    landmarkBounds: boundsByCity[SIMD2(c.x, c.y)]
+                    landmarkBounds: boundsByCity[anchor], settlement: site
                 ))
             }
         }
@@ -1608,7 +1615,7 @@ final class MetalLabelRenderer {
                 let g: Float = c.isCapital ? 0.208 : 0.114
                 let b: Float = c.isCapital ? 0.082 : 0.090
                 let anchor = SIMD2(c.x,c.y)
-                let origin = modelLabels[anchor]?.center ?? lakeCenters[anchor] ?? anchor
+                let origin = modelLabels[anchor].map { models[$0].center } ?? lakeCenters[anchor] ?? anchor
                 emitGlyphEntries(
                     entries,
                     totalAdv: cityItems[idx].cachedTotalAdv,

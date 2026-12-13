@@ -701,6 +701,63 @@ func testFlightContinuity() {
     print("PASS 18 air routes, reorder, duplicates, pause, disappearance, resumption and expiry")
 }
 testFlightContinuity()
+func testWaterfrontLabels() {
+    typealias L = MapLODLayout
+    typealias P = SIMD2<Float>
+    let origin = P(195, 420), half = P(2.96, 2.66), slope = P(0.025, -0.04)
+    let rail = L.ScreenRect(minX: 312, maxX: 380, minY: 340, maxY: 510)
+    var count = 0
+    for zoom: Float in [13, 23, 34] {
+        for angle in 0..<8 {
+            let camera = MapCamera(centerX: 0, centerY: 0, scale: Double(zoom))
+                .oriented(heading: Double(angle) * .pi / 4, pitch: MapCamera.tabletopPitch(at: Double(zoom)))
+            let basis = SIMD4<Float>(camera.basis)
+            for n in [P(1,0), P(0,1), P(-1,0), P(0,-1), P(0.8,0.6)] {
+                let turn = abs(n.x) > abs(n.y) ? P(0, n.x > 0 ? -1 : 1) : P(n.y > 0 ? 1 : -1, 0)
+                let bank = (offset: n * 4.9, outward: n, sea: true, factor: Float(1),
+                            start: P(-turn.y, turn.x) * 2.9, bend: n * 3.72)
+                let site = L.SettlementFootprint(center: origin, half: half, turn: turn, grade: slope,
+                                                 height: 2.35, scale: zoom, basis: basis, landing: bank)!
+                let mouth = site.waterfront!
+                for i in 0..<8 {
+                    let dx = i & 1 == 0 ? half.x : -half.x, dy = i & 2 == 0 ? half.y : -half.y
+                    let d = P(turn.x * dx - turn.y * dy, turn.y * dx + turn.x * dy)
+                    let z: Float = slope.x * d.x + slope.y * d.y + (i < 4 ? 0 : 2.35)
+                    let screen = camera.screenDelta(Double(d.x), Double(d.y))
+                    let x = origin.x + Float(screen.x), y = origin.y + Float(screen.y) - z * basis.w * zoom
+                    precondition(x >= site.district.minX - 0.001 && x <= site.district.maxX + 0.001)
+                    precondition(y >= site.district.minY - 0.001 && y <= site.district.maxY + 0.001)
+                }
+                let tip = camera.screenDelta(Double(n.x * 6), Double(n.y * 6))
+                let x = origin.x + Float(tip.x), y = origin.y + Float(tip.y)
+                precondition(x >= mouth.minX - 0.001 && x <= mouth.maxX + 0.001)
+                precondition(y >= mouth.minY - 0.001 && y <= mouth.maxY + 0.001)
+                for selected in [true, false] {
+                    let city = L.CityCandidate(id: 4, screenX: origin.x, screenY: origin.y, textWidthPx: 28,
+                        textHeightPx: 13, emblemRadiusPx: 4, tier: .county, priority: 3,
+                        forceShow: selected, settlement: site)
+                    func place(_ preferred: Int) -> [L.PlacedLabel] {
+                        L.placeLabels(candidates: [city], preoccupied: [rail], viewportWidth: 390, viewportHeight: 844,
+                            lod: .l4Tactical, clearancePx: 6.5, preferredAnchors: [4: preferred])
+                    }
+                    let result = place(3)
+                    precondition(result.count == 1)
+                    let mark = result[0]
+                    precondition(![mouth, site.district, rail].contains { $0.intersects(mark.rect) })
+                    precondition(place(mark.anchorIndex) == result)
+                    if n == P(1,0) && angle == 0 {
+                        precondition(hypot(mark.offsetX, mark.offsetY) < 4.5 * zoom)
+                        if zoom >= 23 { precondition(abs(mark.offsetX) < 0.01 && mark.offsetY > 0) }
+                    }
+                    count += 1
+                }
+            }
+        }
+    }
+    print("PASS nearby harbour labels, rotated lots, pitched roofs, dock and control clearance", count)
+}
+testWaterfrontLabels()
+
 func testHarbours() {
     var prev: Float = 0
     for i in 0...1600 {

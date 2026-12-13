@@ -142,6 +142,102 @@ final class SiegeReliefGarrisonTests: XCTestCase {
         }
     }
 
+    func testReliefNeedsActualContactWithTheDefendingSideAtTheCity() throws {
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        func read(_ path: String) throws -> Data { try Data(contentsOf: resources.appendingPathComponent(path)) }
+        try NativeEngine.loadCatalogs(traits: read("Catalog/traits.json"), nobleCultures: read("Catalog/noble-cultures.json"),
+                                      cultures: read("World/cultures.json"))
+        let saved = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = saved
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: here.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run, bridge = try XCTUnwrap(Armies.bridge), g = bridge.graph
+        let cities = Set(r.world.cities.asArray.map { $0.provinceId.asString })
+        let i = try XCTUnwrap(r.world.provinces.asArray.firstIndex { cities.contains($0.id.asString) })
+        let p = r.world.provinces[i], pid = p.id.asString, owner = p.controller.asString
+        let cell = try XCTUnwrap(g.targetCell(province: i)), city = g.targets[i]
+        let home = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString == owner })
+        var nations: Set<String> = [owner]
+        let other = Array(r.world.armies.asArray.filter { nations.insert($0.nationId.asString).inserted }.prefix(2))
+        guard other.count == 2 else { return XCTFail("Need two other nations") }
+        let attack = other[0], third = other[1], invader = attack.nationId.asString
+        let aid = attack.id.asString, outsider = third.nationId.asString
+        func war(_ a: String, _ b: String) -> JS {
+            let rel = JS.object()
+            rel.a = JS(a); rel.b = JS(b); rel.status = JS("war")
+            return rel
+        }
+        r.world.statecraft.relations = .array([war(owner,invader),war(outsider,invader)])
+        r.navy.fleets = .array()
+        r.vassals.records = .array()
+        r.alliances.records = .array()
+        let siege = JS.object()
+        siege.provinceId = JS(pid); siege.controller = JS(owner); siege.attacker = JS(invader)
+        siege.maximum = JS(1000000); siege.resistance = JS(950000)
+        r.occupation.sieges = .array([siege])
+        let guardUnit = SiegeGarrisonEngine.ensureGarrison(r, province: p, provinceId: pid, day: r.world.day.asInt)
+        guardUnit.troops = JS(900); guardUnit.reliefLoggedDay = JS(-999)
+        func check(_ support: JS, _ x: Double, _ y: Double, contact: Bool, relief: Bool,
+                   allied: Bool = false, retreating: Bool = false) {
+            let run = r.clone()
+            let a = attack.clone(), b = support.clone()
+            if allied {
+                let pact = JS.object()
+                pact.members = .array([JS(owner),JS(outsider)])
+                run.alliances.records.push(pact)
+            } else if b.nationId.asString == outsider {
+                run.world.statecraft.relations.push(war(owner,outsider))
+            }
+            run.world.armies = .array([a,b])
+            for (unit, delta) in [(a,x),(b,y)] {
+                let t = JS.object()
+                t.version = JS(1); t.armyId = unit.id.clone()
+                let at = TravelPoint(x: city.x + delta * run.scale.asNumber, y: city.y)
+                bridge.write(.stationed(at: at, cell: cell), to: t)
+                run.armyPositions.records[unit.id.asString] = t
+                unit.status = JS("idle"); unit.troops = JS(12000)
+            }
+            if retreating { b.status = JS("retreating") }
+            let pairs = ContactMotion(graph: g).contacts(bridge.forces(run), [], bridge.rules(run)).contacts
+            XCTAssertEqual(pairs.count, contact ? 1 : 0)
+            run.forceContacts.pairs = .array(pairs.map(ForceBridge.json))
+            let active = run.occupation.sieges
+            run.occupation.sieges = .array()
+            let plainAtk = CombatReader.inputs(run, a, i).input.politicalAttack
+            let plainDef = CombatReader.inputs(run, b, i).input.politicalDefense
+            run.occupation.sieges = active
+            let atk = CombatReader.inputs(run, a, i).input.politicalAttack
+            let def = CombatReader.inputs(run, b, i).input.politicalDefense
+            if relief {
+                XCTAssertLessThan(atk, plainAtk)
+                XCTAssertGreaterThan(def, plainDef)
+            } else {
+                XCTAssertEqual(atk, plainAtk)
+                XCTAssertEqual(def, plainDef)
+            }
+            RunWindow.occupy(run, now: 1, due: [Daily.key("army", aid)])
+            let current = run.regimes.garrisons[pid]
+            XCTAssertEqual(current.reliefLoggedDay.asInt, relief ? run.world.day.asInt : -999)
+            if x < 18 { XCTAssertLessThan(active[0].resistance.asNumber, 950000) }
+        }
+        check(third, 6, 8, contact: true, relief: false) // Rivals both attacking the city.
+        check(home, 6, 14, contact: false, relief: false)
+        check(home, 2.5, 0, contact: false, relief: false) // Guard behind the wall.
+        check(home, 45, 47, contact: true, relief: false) // Independent field battle.
+        check(home, 6, 8, contact: false, relief: false, retreating: true)
+        check(home, 6, 8, contact: true, relief: true)
+        check(third, 6, 8, contact: true, relief: true, allied: true)
+    }
+
     func testCaptureDetachesOccupationGarrisonAndPreventsInstantFlipBack() {
         let prev = UnitKinds.enabled
         UnitKinds.enabled = true

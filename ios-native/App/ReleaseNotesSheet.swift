@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.4.1 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】修正部分旧档里河城街区落在邻州的问题。隋唐广州的街区和河埠一同回到本州，东西两条进城路都保留下来。
+// 41.4.2 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】守方或友军赶到城下、真正与攻城军交手时才会里应外合。两路敌军争城、隔墙驻守和远处野战都不会误报解围。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

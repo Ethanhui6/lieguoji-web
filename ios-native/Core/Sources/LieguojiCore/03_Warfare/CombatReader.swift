@@ -59,6 +59,11 @@ public enum CombatReader {
     }
     /// v14.0.0 / v20.0.0：支持调用方（`RunWindow.occupy` / `RunWindow.volley`）复用同一份 `WorldSoA` 与 `SupplyContext`，消除重复 BFS、关系表扫描与突出部 JS 遍历！
     public static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?, soa: WorldSoA? = nil) -> MilitaryState.Combat {
+        inputs(r, a, index, supplyCtx: &sharedSupply, soa: soa, relief: nil)
+    }
+
+    static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?,
+                       soa: WorldSoA? = nil, relief: [String: Int]?) -> MilitaryState.Combat {
         let nation = a.nationId.asString, state = r.upperCombat.nations[nation], snapshot = r.combatPersonnel.armies[a.id.asString], base = r.upperCombat.armies[a.id.asString]
         let p: JS? = index.flatMap { ($0 >= 0 && $0 < r.world.provinces.length) ? r.world.provinces[$0] : nil }
         let owner = p.map { r.upperCombat.nations[$0.controller.asString] }, defense = p.map { r.upperCombat.provinces[$0.id.asString] }
@@ -364,7 +369,8 @@ public enum CombatReader {
                     dmgProv = f(dmgProv / f(max(0.45, 1.0 + enemySpirit.garrisonDefensePct / 100.0)))
                 }
             }
-            if let pObj = p {
+            if let pObj = p, let index, r.occupation.sieges.length > 0,
+               (relief ?? SiegeGarrisonEngine.reliefColumns(r, soa: supply.soa))[aid] == index {
                 let reliefMod = SiegeGarrisonEngine.reliefBattleCombatMultiplier(
                     r,
                     provinceId: pObj.fieldString("id"),

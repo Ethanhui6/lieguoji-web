@@ -213,6 +213,44 @@ public enum SiegeGarrisonEngine {
         return garrisonTroops <= 120.0 && defLevel <= 1.25
     }
 
+    /// The current contact list is the source of participants. A siege
+    /// in the same province never implies that two armies have met.
+    static func reliefColumns(_ r: JS, soa existing: WorldSoA? = nil,
+                              space: [Armies.Located]? = nil) -> [String: Int] {
+        guard isEnabled(r), r.forceContacts.pairs.length > 0, let bridge = Armies.bridge else { return [:] }
+        let soa = existing ?? WorldSoA.shared(for: r)
+        let rules = bridge.rules(r, soa: soa), g = bridge.graph
+        let motion = ContactMotion(graph: g)
+        let reach = rules.contactReach(sea: false) + EncounterGeometry.contactSlack
+        var byKey = [String: Armies.Located]()
+        for v in space ?? Armies.space(r) where v.province != nil && v.army.fieldString("status") != "retreating" {
+            let id = v.army.fieldString("id")
+            if !r.regimes.passages[id].loaded.isTruthy { byKey[Daily.key("army", id)] = v }
+        }
+        var engaged = [String: Int]()
+        for pair in r.forceContacts.pairs.asArray {
+            guard let a = byKey[pair.fieldString("a")], let b = byKey[pair.fieldString("b")],
+                  let province = a.province, province === b.province,
+                  let index = soa.provIndex[province.fieldString("id")] else { continue }
+            let x = a.army.fieldString("nationId"), y = b.army.fieldString("nationId")
+            let owner = province.fieldString("controller")
+            guard let u = soa.nationIndex[x], let v = soa.nationIndex[y], soa.isAtWar(u, v) else { continue }
+            let attacks = soa.isAtWar(x, owner)
+            guard attacks != soa.isAtWar(y, owner), RunWindow.access(r, attacks ? y : x, owner),
+                  RunWindow.atCity(r, a, bridge: bridge), RunWindow.atCity(r, b, bridge: bridge) else { continue }
+            let left = bridge.travel(a.travel), right = bridge.travel(b.travel)
+            let p = g.location(left), q = g.location(right)
+            guard EncounterGeometry.touching(p.point, q.point, reach: reach) else { continue }
+            let first = MovingForce(kind: .army, id: a.army.fieldString("id"), nation: u, withdrawing: false, travel: left)
+            let second = MovingForce(kind: .army, id: b.army.fieldString("id"), nation: v, withdrawing: false, travel: right)
+            guard !motion.landObstruction(first, .init(point: p.point, cell: p.cell),
+                                          second, .init(point: q.point, cell: q.cell), rules) else { continue }
+            engaged[first.id] = index
+            engaged[second.id] = index
+        }
+        return engaged
+    }
+
     /// 判定某次攻城脉冲的真实战术形态：空城接管 / 正规围城 / 里应外合解围 / 城破反攻围城。
     public static func classifyEngagement(
         _ r: JS,
@@ -221,7 +259,8 @@ public enum SiegeGarrisonEngine {
         attackerNation: String,
         defendersPresent: Bool,
         day: Int,
-        soa: WorldSoA? = nil
+        soa: WorldSoA? = nil,
+        reliefContact: Bool? = nil
     ) -> SiegeEngagementMode {
         guard isEnabled(r) else {
             return defendersPresent ? .regularSiege : .emptyCityTakeover
@@ -232,7 +271,9 @@ public enum SiegeGarrisonEngine {
         if !defendersPresent && garrisonTroops <= 120.0 && defLevel <= 1.25 {
             return .emptyCityTakeover
         }
-        if defendersPresent && garrisonTroops > 200.0 {
+        // Defenders can deny an empty-city takeover before they make
+        // contact. Only the engaged columns receive the pincer effect.
+        if (reliefContact ?? defendersPresent) && garrisonTroops > 200.0 {
             return .reliefPincer
         }
         let capturedDay = g.capturedDay.safeOptionalInt ?? 0
@@ -289,7 +330,8 @@ public enum SiegeGarrisonEngine {
         rawAssault: Double,
         defendersPresent: Bool,
         day: Int,
-        soa: WorldSoA? = nil
+        soa: WorldSoA? = nil,
+        reliefContact: Bool? = nil
     ) -> (siegeDamageScale: Double, garrisonCounterCasualties: Int, mode: SiegeEngagementMode) {
         guard isEnabled(r) else { return (1.0, 0, defendersPresent ? .regularSiege : .emptyCityTakeover) }
 
@@ -298,7 +340,7 @@ public enum SiegeGarrisonEngine {
             r, province: p, provinceId: pid,
             attackerNation: attackerNation,
             defendersPresent: defendersPresent,
-            day: day, soa: soa
+            day: day, soa: soa, reliefContact: reliefContact
         )
         let curTroops = max(0.0, g.troops.optionalNumber ?? 0.0)
         let maxT = max(1.0, g.maxTroops.optionalNumber ?? 800.0)

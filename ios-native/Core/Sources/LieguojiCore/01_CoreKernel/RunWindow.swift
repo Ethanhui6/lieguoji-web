@@ -71,8 +71,9 @@ public enum RunWindow {
     }
 
     // MARK: Occupation (war47-occupation advanceOwnedTacticsOccupation47)
-    static func provinceCombat(_ r: JS, _ a: JS, _ index: Int, supplyCtx: inout ArmyTactics.SupplyContext?, soa: WorldSoA? = nil) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
-        let c = CombatReader.inputs(r, a, index, supplyCtx: &supplyCtx, soa: soa)
+    static func provinceCombat(_ r: JS, _ a: JS, _ index: Int, supplyCtx: inout ArmyTactics.SupplyContext?,
+                               soa: WorldSoA? = nil, relief: [String: Int]? = nil) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
+        let c = CombatReader.inputs(r, a, index, supplyCtx: &supplyCtx, soa: soa, relief: relief)
         return (Efficiency.compute(c.input), c.damageToProvince, c.multiplier)
     }
     /// occupy(): skipped when there is no siege and no army holds hostile land; otherwise one pass with
@@ -127,6 +128,7 @@ public enum RunWindow {
         let candidates = Set(local.keys).union(siegeOf.keys).compactMap { provinceIds[$0] }.sorted()
         // v25.0.0：惰性构造 SupplyContext（非齐射轮或单敌国围城零开销跳过，仅在真正进入 provinceCombat 时按需建立！）。
         var sharedSupplyCtx: ArmyTactics.SupplyContext? = nil
+        var relief: [String: Int]?
         let unopposedTakeover = r.tactics.unopposed.asString == "takeover"
         for index in candidates where index >= 0 && index < provinces.count {
             let p = provinces[index], pid = p.fieldString("id"), ctrl = p.fieldString("controller")
@@ -147,7 +149,10 @@ public enum RunWindow {
                 if sharedSupplyCtx == nil && regimesOn && UnitKinds.enabled {
                     sharedSupplyCtx = ArmyTactics.SupplyContext(r, soa: anyCaptured ? nil : soa, space: space)
                 }
-                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa); memo[aid] = c; return c
+                if relief == nil { relief = SiegeGarrisonEngine.reliefColumns(r, soa: soa, space: space) }
+                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa, relief: relief)
+                memo[aid] = c
+                return c
             }
             let attacker: String?
             if order.isEmpty {
@@ -204,8 +209,9 @@ public enum RunWindow {
                     // App worlds: a siege falls faster; coastal port blockade collapses 35% faster; unopposed armored/tech breakthrough sweeps rapidly.
                     let appActive = UnitKinds.enabled && !r.regimes.isNull && regimesOn
                     let blockadeCollapse: Double = (appActive && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: ctrl)) ? 1.35 : 1.0
+                    let underRelief = relief?[a.fieldString("id")] == index
                     let unopposedBreakthrough: Double
-                    if appActive && defenders.isEmpty {
+                    if appActive && defenders.isEmpty && !underRelief {
                         let doc = MilitaryDoctrines.doctrine(r, nationId: n)
                         let milT = WorldDepth.techLevel(r, nation: n, branch: .military)
                         let docBoost: Double = (doc.id == .blitzkrieg || doc.id == .deepBattle) ? 1.35 : 1.12
@@ -220,8 +226,8 @@ public enum RunWindow {
                         let pulse = SiegeGarrisonEngine.applySiegePulse(
                             r, province: p, provinceId: pid,
                             attackerArmy: a, attackerNation: n,
-                            rawAssault: rawAssault, defendersPresent: !defenders.isEmpty,
-                            day: curDay, soa: soa
+                            rawAssault: rawAssault, defendersPresent: !defenders.isEmpty || underRelief,
+                            day: curDay, soa: soa, reliefContact: underRelief
                         )
                         assault = rawAssault * pulse.siegeDamageScale
                     } else {
@@ -409,13 +415,21 @@ public enum RunWindow {
         let upperProvsJS = regimesActive && !r.upperCombat.isNull ? r.upperCombat.provinces : JS.null
         let encDaysJS = regimesActive ? r.regimes.encircledDays : JS.null
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
+        var volleyRelief: [String: Int]?
         let hits = Volley.hits(forces: forces, contacts: contacts, due: due, enemy: hostile,
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
                                       army: { force in
                                           guard let armyObj = armies[force.id] else {
                                               return Volley.ArmyInput(efficiency: 0, damageToArmy: 0, multiplier: 1)
                                           }
-                                          let c = CombatReader.inputs(r, armyObj, provinceIndex(bridge, force.travel), supplyCtx: &volleySupplyCtx)
+                                          if volleyRelief == nil, regimesActive, r.occupation.sieges.length > 0 {
+                                              let space = Armies.space(r)
+                                              let supply = ArmyTactics.SupplyContext(r, space: space)
+                                              volleySupplyCtx = supply
+                                              volleyRelief = SiegeGarrisonEngine.reliefColumns(r, soa: supply.soa, space: space)
+                                          }
+                                          let c = CombatReader.inputs(r, armyObj, provinceIndex(bridge, force.travel),
+                                                                      supplyCtx: &volleySupplyCtx, relief: volleyRelief)
                                           return Volley.ArmyInput(efficiency: Efficiency.compute(c.input), damageToArmy: c.damageToArmy, multiplier: Double(c.multiplier))
                                       },
                                       navy: { force in Naval.combatInput(r, nationsArr.indices.contains(force.nation) ? nationsArr[force.nation].id.asString : "") },

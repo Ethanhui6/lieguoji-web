@@ -2913,9 +2913,61 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         private(set) var trails = [String: Trail]()
-        private(set) var blooms = [Mark]()
+        struct Contact: Equatable {
+            let first, second: String
+        }
+        struct Bloom {
+            var point: SIMD2<Float>
+            let time: Double
+            var pair: Contact?
+            var seen = false
+            var released: Double?
+        }
+        private(set) var blooms = [Bloom]()
         private(set) var vertices = [Float]()
         var active: Bool { !trails.isEmpty || !blooms.isEmpty }
+
+        func animating(at now: Double) -> Bool {
+            !trails.isEmpty || blooms.contains { $0.pair == nil || $0.released != nil || now - $0.time < 0.86 }
+        }
+
+        /// A live contact keeps one quiet stain. Resuming a saved fight
+        /// or panning back over it must not replay its first impact.
+        mutating func engage(_ id: String, against other: String, at p: SIMD2<Float>,
+                             now: Double, scale: Float, onset: Bool) {
+            guard !id.isEmpty, !other.isEmpty, id != other, now.isFinite,
+                  p.x.isFinite, p.y.isFinite, scale.isFinite, scale > 0 else { return }
+            let pair = Contact(first: min(id, other), second: max(id, other))
+            if let i = blooms.firstIndex(where: { $0.pair == pair && $0.released == nil }) {
+                blooms[i].point = p
+                blooms[i].seen = true
+                return
+            }
+            // In a close three-way battle, adjacent edges share the ink,
+            // while their separate banners and reports remain untouched.
+            if let i = blooms.firstIndex(where: {
+                $0.pair != nil && $0.released == nil && hypot($0.point.x - p.x, $0.point.y - p.y) * scale < 21
+            }) {
+                if !blooms[i].seen {
+                    blooms[i].point = p
+                    blooms[i].pair = pair
+                }
+                blooms[i].seen = true
+                return
+            }
+            guard blooms.count < 24 else { return }
+            blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, seen: true))
+        }
+
+        /// Refresh membership only on a new set of rendered army positions.
+        /// The map may draw several frames between two such snapshots.
+        mutating func finishContacts(now: Double, paused: Bool) {
+            for i in blooms.indices where blooms[i].pair != nil && blooms[i].released == nil {
+                if !blooms[i].seen { blooms[i].released = now }
+                blooms[i].seen = false
+            }
+            if paused { blooms.removeAll { $0.released != nil } }
+        }
 
         mutating func sample(_ key: String, point: SIMD2<Float>, now: Double, scale: Float,
                              moving: Bool, controlled: Bool, contact: Bool) {
@@ -2929,7 +2981,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 多支部队在同一处交锋，扩散只触发一次，不叠成一团黑斑。
             if !blooms.contains(where: {
                 now - $0.time < 0.6 && hypot($0.point.x - point.x, $0.point.y - point.y) * scale < 21
-            }) { blooms.append(value) }
+            }) { blooms.append(Bloom(point: point, time: now)) }
         }
 
         private mutating func vertex(_ p: SIMD2<Float>, _ rgb: SIMD3<Float>, _ a: Float) {
@@ -2947,7 +2999,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for (key, trail) in trails where (trail.marks.last?.time ?? 0) + 0.92 <= now {
                 trails.removeValue(forKey: key)
             }
-            blooms.removeAll { now - $0.time >= 0.86 }
+            blooms.removeAll { bloom in
+                if let end = bloom.released { return now - end >= 0.38 }
+                return bloom.pair == nil && now - bloom.time >= 0.86
+            }
             let pigment = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
             let rim = atlas ? SIMD3<Float>(0.71, 0.89, 0.81) : SIMD3<Float>(0.96, 0.79, 0.52)
             for trail in trails.values where trail.marks.count >= 2 {
@@ -2976,9 +3031,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
             for bloom in blooms {
-                let t = min(Float(1), max(0, Float(now - bloom.time) / 0.86))
-                let radius = (7 + 27 * (1 - (1 - t) * (1 - t))) / scale
-                let fade = (1 - t) * (1 - t)
+                let t = min(Float(1), max(0, Float((bloom.released ?? now) - bloom.time) / 0.86))
+                let release = bloom.released.map { min(1, max(0, Float(now - $0) / 0.38)) } ?? 0
+                let held: Float = bloom.pair == nil ? 0 : 1
+                let spread = 7 + 27 * (1 - (1 - t) * (1 - t)) - held * 15 * t * t
+                let radius = spread * (1 - release * 0.56) / scale
+                let rest = held * (dark ? Float(0.34) : Float(0.28))
+                let fade = (rest + (1 - rest) * (1 - t) * (1 - t)) * (1 - release) * (1 - release)
                 let seed = bloom.point.x * 0.13 + bloom.point.y * 0.07
                 var last = SIMD2<Float>.zero
                 for i in 0...24 {
@@ -3474,7 +3533,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || (marchInk.active && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || (marchInk.animating(at: combatClock.phase) && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -4016,6 +4075,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         armyFramePending = false
+        defer { marchInk.finishContacts(now: combatClock.phase, paused: simDaysPerSecond <= 0.001) }
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
         // 没有退场动画时直接读取当前精灵数组，不在每一帧逐个复制。
@@ -4247,12 +4307,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     marchInk.sample(a.key, point: at, now: combatClock.phase, scale: inkScale,
                                     moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
                                     contact: bloom && a.facing == nil)
-                    if bloom, let facing = a.facing {
-                        // A clash blooms on the contact edge. The march trace still
-                        // stops at the unit, even for a stationary city defender.
-                        marchInk.sample(a.key, point: facing.midpoint, now: combatClock.phase,
-                                        scale: inkScale, moving: false, controlled: false, contact: true)
-                    }
+                }
+                if drawingInk && engaged && a.army > -100_000, let facing = a.facing {
+                    marchInk.engage(a.key, against: facing.opponent, at: facing.midpoint,
+                                    now: combatClock.phase, scale: inkScale, onset: bloom)
                 }
             }
 
@@ -4905,7 +4963,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 drawLandscapePlots(encoder, uniforms:&u)
             }
 
-            // 3. 经过与接战只留下瞬时墨痕。真实易主仍由 washHandover 驱动。
+            // 3. 接战留淡墨，停战收墨。只有易主才铺国色。
             if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
             if stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()

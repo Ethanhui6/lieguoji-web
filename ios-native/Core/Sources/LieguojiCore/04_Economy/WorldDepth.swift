@@ -523,6 +523,8 @@ public enum WorldDepth {
             row.level = JS(nextLvl)
             row.progress = JS(nextLvl >= 6 ? 100 : (nextP - 100))
             if branch == .economy { ForceMotion.invalidateSpeedContextCache() }
+            // Daily decisions can run before month-end research on this same game day.
+            if branch == .military || branch == .naval { AIProfile.clearCache() }
             let nName = Vassals.name(r, nation)
             let era = HistoricalEra.current(r)
             _ = People.announce(r, kind: "reform",

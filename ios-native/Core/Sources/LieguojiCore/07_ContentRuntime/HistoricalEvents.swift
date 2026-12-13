@@ -1869,6 +1869,9 @@ public enum HistoricalEvents {
                         var lv = max(1, min(6, row.level.safeOptionalInt ?? 1))
                         var pr = (row.progress.safeOptionalInt ?? 0) + max(1, pts)
                         while pr >= 100 && lv < 6 { pr -= 100; lv += 1 }
+                        if (branch == .military || branch == .naval), lv != (row.level.safeOptionalInt ?? 1) {
+                            AIProfile.clearCache()
+                        }
                         row.level = JS(lv)
                         row.progress = JS(lv >= 6 ? 100 : min(99, max(0, pr)))
                     }

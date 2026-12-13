@@ -109,4 +109,30 @@ final class StandingOrderTests: XCTestCase {
         r.regimes.campaignOrders.delete("a")
         XCTAssertFalse(protected())
     }
+
+    func testResearchUpgradeMatchesSameDayReload() throws {
+        let enabled = UnitKinds.enabled
+        UnitKinds.enabled = true
+        defer { UnitKinds.enabled = enabled; AIProfile.clearCache(); Offices.clearCache() }
+        let r = try JS.parse(Data(#"""
+        {
+          "world":{"day":730,"nextEventId":1,"events":[],"nations":[{"id":"a"}],"armies":[],"provinces":[],"statecraft":{"relations":[]}},
+          "people":{"nations":{}},"offices47":{"revision":0},
+          "regimes":{"enabled":true,"world":{},"doctrines":{},"tech":{}},
+          "navy":{"fleets":[]},"finance":{"nations":{}}
+        }
+        """#.utf8))
+        for branch in [WorldDepth.TechBranch.military, .naval] {
+            let first = AIProfile.evaluate(r, nationId: "a")
+            WorldDepth.addTechProgress(r, nation: "a", branch: branch, points: 99)
+            XCTAssertEqual(AIProfile.evaluate(r, nationId: "a").militaryTalent, first.militaryTalent)
+            WorldDepth.addTechProgress(r, nation: "a", branch: branch, points: 1)
+            let changed = AIProfile.evaluate(r, nationId: "a")
+            let resumed = AIProfile.evaluate(try JS.parse(r.jsonData()), nationId: "a")
+            XCTAssertEqual(WorldDepth.techLevel(r, nation: "a", branch: branch), 2)
+            XCTAssertGreaterThan(changed.militaryTalent, first.militaryTalent)
+            XCTAssertEqual(changed.decisionIntervalMult, resumed.decisionIntervalMult)
+            XCTAssertEqual(changed.militaryTalent, resumed.militaryTalent)
+        }
+    }
 }

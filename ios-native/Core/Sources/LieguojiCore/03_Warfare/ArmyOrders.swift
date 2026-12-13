@@ -426,33 +426,36 @@ public enum ArmyOrders {
         guard let here = preHere ?? space.first(where: { $0.army.id.asString == id }) else { return .failure(Refused(reason: "这支军队不存在或已失去战斗力。")) }
         let a = here.army, nation = a.fieldString("nationId")
         if engaged(r, a) { return .failure(Refused(reason: "交锋中请先脱离交锋，不能用停止或改令取消战斗。")) }
-        let enemiesHere: Bool
-        if let presentAtIdx, here.cell >= 0 && here.cell < g.provinces.count {
-            let hpIdx = Int(g.provinces[here.cell])
-            if hpIdx >= 0 && hpIdx < presentAtIdx.count {
-                enemiesHere = presentAtIdx[hpIdx].contains {
-                    $0.fieldString("status") != "retreating"
-                        && (soa?.isAtWar(nation, $0.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.fieldString("nationId")))
-                }
-            } else {
-                enemiesHere = false
-            }
-        } else {
-            enemiesHere = here.province.map { p in
-                let pid = p.fieldString("id")
-                return space.contains {
-                    $0.province?.fieldString("id") == pid && $0.army.fieldString("status") != "retreating"
-                        && (soa?.isAtWar(nation, $0.army.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.army.fieldString("nationId")))
-                }
-            } ?? false
-        }
-        let hostile = here.province.map { p in
-            let ctrl = p.fieldString("controller")
-            return soa?.isAtWar(nation, ctrl) ?? RunWindow.atWar(r, nation, ctrl)
-        } ?? false
         var retreat = false
         if case .move(_, let v) = action { retreat = v }
-        if !r.regimes.enabled.isTruthy && (hostile || enemiesHere) && !retreat { return .failure(Refused(reason: "当前地区尚未安全，只能撤退或等待交锋与占领完成。")) }
+        // The occupation gate applies only to legacy, non-retreat orders.
+        if !r.regimes.enabled.isTruthy && !retreat {
+            let enemiesHere: Bool
+            if let presentAtIdx, here.cell >= 0 && here.cell < g.provinces.count {
+                let hpIdx = Int(g.provinces[here.cell])
+                if hpIdx >= 0 && hpIdx < presentAtIdx.count {
+                    enemiesHere = presentAtIdx[hpIdx].contains {
+                        $0.fieldString("status") != "retreating"
+                            && (soa?.isAtWar(nation, $0.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.fieldString("nationId")))
+                    }
+                } else {
+                    enemiesHere = false
+                }
+            } else {
+                enemiesHere = here.province.map { p in
+                    let pid = p.fieldString("id")
+                    return space.contains {
+                        $0.province?.fieldString("id") == pid && $0.army.fieldString("status") != "retreating"
+                            && (soa?.isAtWar(nation, $0.army.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.army.fieldString("nationId")))
+                    }
+                } ?? false
+            }
+            let hostile = here.province.map { p in
+                let ctrl = p.fieldString("controller")
+                return soa?.isAtWar(nation, ctrl) ?? RunWindow.atWar(r, nation, ctrl)
+            } ?? false
+            if hostile || enemiesHere { return .failure(Refused(reason: "当前地区尚未安全，只能撤退或等待交锋与占领完成。")) }
+        }
         if a.status.asString == "retreating", case .move = action, !retreat, !safeRetreatEnd(r, here, space) { return .failure(Refused(reason: "撤退途中不能改为进攻，请先抵达安全地区。")) }
         let travel = bridge.travel(here.travel)
         switch action {
@@ -508,6 +511,9 @@ public enum ArmyOrders {
                     }, embark: nil, aStar: true, seaRate: 1, terrainCost: true)
                 }
             }
+            // Only reuse a passed preflight across this synchronous graph lookup.
+            // A later army or a later resolve must see the current reservations.
+            var seaPreflight: (capacity: Int, used: Int)? = nil
             if foundPath == nil {
                 let canTrySeaFallback: Bool = {
                     if !allowSea { return !sameLandComp }
@@ -515,7 +521,9 @@ public enum ArmyOrders {
                         if allowedEmbarkPorts.isEmpty { return false }
                         let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus
                         if seaCap <= 0 { return false }
-                        if MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id) >= seaCap { return false }
+                        let used = MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id)
+                        if used >= seaCap { return false }
+                        seaPreflight = (seaCap, used)
                     }
                     return true
                 }()
@@ -533,7 +541,7 @@ public enum ArmyOrders {
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
             if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
                 if let firstWaterIdx = path.nodes.firstIndex(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
-                    let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus
+                    let seaCap = seaPreflight?.capacity ?? (MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus)
                     guard seaCap > 0 else {
                         return .failure(Refused(reason: "本国无沿海海港，陆军无法登船渡海（请先夺取沿海良港）。"))
                     }
@@ -542,7 +550,7 @@ public enum ArmyOrders {
                     if embarkProv < 0 || !allowedEmbarkPorts.contains(embarkProv) {
                         return .failure(Refused(reason: invalidEmbarkReason))
                     }
-                    let inUse = MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id)
+                    let inUse = seaPreflight?.used ?? MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id)
                     if inUse >= seaCap {
                         return .failure(Refused(reason: "跨海海运运力已满（当前 \(inUse)/\(seaCap) 支船队），请扩建船坞、增造战舰或调高跨海运力规则。"))
                     }

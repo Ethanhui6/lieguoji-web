@@ -22,6 +22,32 @@ func jsHypot(_ x: Double, _ y: Double) -> Double {
 public struct TravelPoint: Sendable, Equatable { public var x: Double; public var y: Double
     public init(x: Double, y: Double) { self.x = x; self.y = y } }
 
+/// Shared by the relief renderer and native march planning. Each triangle
+/// contributes one 2-bit band. The median suppresses isolated spikes and the
+/// range distinguishes a ridge from a broad, level plateau at the same height.
+public enum Landform {
+    @inline(__always) public static func grade(_ a: Int, _ b: Int, _ c: Int) -> UInt8 {
+        let low = min(a, b, c)
+        guard low >= 20 else { return 0 }  // a clipped shoreline is not a cliff
+        let relief = max(a, b, c) - low
+        let mid = max(min(a, b), min(max(a, b), c))
+        if mid >= 61 {
+            if relief >= 17 || (mid >= 72 && relief >= 9) { return 3 }
+            return relief >= 6 ? 2 : 1
+        }
+        if mid >= 45 && relief >= 15 { return 2 }
+        return relief >= 8 ? 1 : 0
+    }
+
+    // Relative to the classic biome / province pace. No new hard barriers.
+    fileprivate static let pace: [Double] = [1, 0.94, 0.82, 0.70]
+
+    @inline(__always) fileprivate static func pace(face: Int, bytes: [UInt8]) -> Double {
+        guard face >= 0, face / 4 < bytes.count else { return 1 }
+        return pace[Int((bytes[face / 4] >> ((face & 3) * 2)) & 3)]
+    }
+}
+
 /// The army travel graph of the web engine (army-travel47-graph.ts): land half-faces and sea nodes of
 /// the clipped terrain mesh, linked through the midpoints of shared edges. Coordinates are the web's
 /// normalized units (long side 1000). Cells are kept in ascending id order, so an index order is the
@@ -36,15 +62,68 @@ public struct TravelGraph: Sendable {
     public let mountain: [Bool], plateau: [Bool], targets: [TravelPoint]
     public let faceBiomes: [UInt8]
     /// v13.0.0：每格预计算 App 地形行军阻力倍率与海/陆分域最优 A* 启发率（初始化一次、寻路热循环零分支零除法！）
-    let appCellTerrainMult: [Double]
+    private(set) var appCellTerrainMult: [Double]
     let minLandRate: Double
     let minSeaRate: Double
     let minAnyRate: Double
     /// v14.0.0：预计算陆地州邻接表（供 2-Level 州级走廊 HPA* 亚毫秒级粗规划！）
     public let provinceNeighbors: [[Int]]
     /// v16.6.0：图实例私有流场与路径缓存池（零跨世界全局静态态：含州级反向 Dijkstra 流场 LRU、细粒度路线 LRU 与线程安全工作区池）
-    private let flowStore = FlowFieldStore()
+    private var flowStore = FlowFieldStore()
     public var count: Int { ids.count }
+
+    private static func multipliers(_ provinces: [Int32], _ faces: [Int32], _ mountain: [Bool],
+                                    _ plateau: [Bool], _ biomes: [UInt8], _ bands: [UInt8]) -> [Double] {
+        let appTbl = ForceMotion.appTerrainSpeed
+        var result = [Double](repeating: 1, count: provinces.count)
+        for i in provinces.indices {
+            let q = Int(provinces[i])
+            guard q >= 0 else { continue }
+            let face = Int(faces[i])
+            if mountain.indices.contains(q), mountain[q] {
+                result[i] = 2
+            } else if plateau.indices.contains(q), plateau[q] {
+                result[i] = 1.0 / 0.72
+            } else if biomes.indices.contains(face) {
+                let bi = Int(biomes[face])
+                if appTbl.indices.contains(bi), appTbl[bi] > 0, appTbl[bi] < 1 {
+                    result[i] = 1.0 / appTbl[bi]
+                }
+            }
+            if !bands.isEmpty { result[i] /= Landform.pace(face: face, bytes: bands) }
+        }
+        return result
+    }
+
+    /// Attach immutable face data to this graph copy only. A decoder cache
+    /// may share the original graph with other engines running a different map.
+    @discardableResult
+    mutating func installLandforms(_ encoded: String?) throws -> Bool {
+        guard encoded != flowStore.landformSource else { return false }
+        var bands = [UInt8]()
+        if let encoded {
+            let expected = (faceBiomes.count + 3) / 4
+            guard expected > 0, encoded.utf8.count == ((expected + 2) / 3) * 4,
+                  let data = Data(base64Encoded: encoded), data.count == expected else { throw LoadError.format }
+            bands = Array(data)
+            let tail = faceBiomes.count & 3
+            guard tail == 0 || bands[expected - 1] >> (tail * 2) == 0 else { throw LoadError.format }
+        }
+        appCellTerrainMult = Self.multipliers(provinces, faces, mountain, plateau, faceBiomes, bands)
+        flowStore = FlowFieldStore(landformSource: encoded, landformBands: bands)
+        return true
+    }
+
+    @inline(__always) fileprivate func landformPace(cell: Int) -> Double {
+        if flowStore.landformBands.isEmpty { return 1 }
+        return Landform.pace(face: Int(faces[cell]), bytes: flowStore.landformBands)
+    }
+
+    // A route cached during world assembly uses classic costs until app
+    // rules are enabled. Never reuse that route for the app's terrain table.
+    @inline(__always) private func costFlags(_ terrainCost: Bool) -> UInt8 {
+        terrainCost ? (UnitKinds.enabled ? 33 : 1) : 0
+    }
 
     public enum LoadError: Error { case format }
     public init(data: Data) throws {
@@ -115,27 +194,7 @@ public struct TravelGraph: Sendable {
         for (i, q) in provinces.enumerated() where q >= 0 { byProvince[Int(q)].append(i) }
         self.byProvince = byProvince
         // 预计算 App 地形行军阻力表与海陆分域 A* 下界斜率
-        let appTbl = ForceMotion.appTerrainSpeed
-        var cellMult = [Double](repeating: 1.0, count: n)
-        for i in 0..<n {
-            let qb = Int(provinces[i])
-            guard qb >= 0 else { continue }
-            if qb < mountain.count && mountain[qb] {
-                cellMult[i] = 2.0
-            } else if qb < plateau.count && plateau[qb] {
-                cellMult[i] = 1.0 / 0.72
-            } else {
-                let fi = Int(faces[i])
-                if fi >= 0 && fi < biomes.count {
-                    let bi = Int(biomes[fi])
-                    if bi < appTbl.count {
-                        let sp = appTbl[bi]
-                        if sp > 0 && sp < 1 { cellMult[i] = 1.0 / sp }
-                    }
-                }
-            }
-        }
-        self.appCellTerrainMult = cellMult
+        self.appCellTerrainMult = Self.multipliers(provinces, faces, mountain, plateau, biomes, [])
         var rLand = Double.infinity, rSea = Double.infinity, rAny = Double.infinity
         for a in 0..<n {
             let aSea = provinces[a] < 0
@@ -405,7 +464,7 @@ public struct TravelGraph: Sendable {
         for item in requests {
             let req = item.request
             guard req.start >= 0 && req.start < count && req.end >= 0 && req.end < count else { continue }
-            let rk = FlowFieldStore.RouteKey(start: req.start, end: req.end, policyHash: req.allowHash, flags: req.terrainCost ? 1 : 0)
+            let rk = FlowFieldStore.RouteKey(start: req.start, end: req.end, policyHash: req.allowHash, flags: costFlags(req.terrainCost))
             if dedup[rk] != nil { continue }
             if flowStore.lookupRoute(rk) != nil { continue }
             dedup[rk] = (req, item.allowTable)
@@ -535,7 +594,7 @@ public struct TravelGraph: Sendable {
     ) -> (nodes: [Int], cost: Double)? {
         Profile.measure("p.path") {
             guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
-            let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: allowHash, flags: terrainCost ? 1 : 0)
+            let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: allowHash, flags: costFlags(terrainCost))
             if let hit = flowStore.lookupRoute(routeKey) {
                 return hit.value
             }
@@ -608,7 +667,7 @@ public struct TravelGraph: Sendable {
             guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
             let policy = allowHash ^ (embarkHash &* 1099511628211)
             let seaFlag: UInt8 = seaRate < 0.4 ? 16 : (seaRate < 0.75 ? 8 : 0)
-            let flags: UInt8 = (allowSea ? 2 : 0) | (terrainCost ? 1 : 0) | (aStar ? 4 : 0) | seaFlag
+            let flags: UInt8 = (allowSea ? 2 : 0) | costFlags(terrainCost) | (aStar ? 4 : 0) | seaFlag
             let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: policy, flags: flags)
             if let hit = flowStore.lookupRoute(routeKey) {
                 return hit.value
@@ -673,6 +732,13 @@ public struct TravelGraph: Sendable {
     /// 采用双代有界 LRU 轮换（`current` + `previous` 两代热区，上限 flows≤512 / routes≤4096），彻底根除满载清空引发的长局偶发 A* 卡顿尖刺，
     /// 并按 CPU 核心数扩展并发寻路工作区池以支撑零争抢多核批量预热。
     private final class FlowFieldStore: @unchecked Sendable {
+        let landformSource: String?
+        let landformBands: [UInt8]
+
+        init(landformSource: String? = nil, landformBands: [UInt8] = []) {
+            self.landformSource = landformSource
+            self.landformBands = landformBands
+        }
         struct FlowKey: Hashable {
             let endProv: Int
             let allowHash: UInt64
@@ -1574,6 +1640,9 @@ public enum ForceMotion {
             value = fr(fr(b * sp) * unit)
         }
         let appBoost = UnitKinds.enabled ? appPaceMultiplier : 1.0
+        if q >= 0, UnitKinds.enabled {
+            return value * mapUnitsPerNativeUnit * secondsPerTick * appBoost * g.landformPace(cell: cell)
+        }
         return value * mapUnitsPerNativeUnit * secondsPerTick * appBoost
     }
 }

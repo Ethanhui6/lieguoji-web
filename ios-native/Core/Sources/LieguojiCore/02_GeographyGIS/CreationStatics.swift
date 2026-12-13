@@ -193,6 +193,19 @@ public enum CreationStatics {
         buildWithBinary(r, d, elevations: elevations, sea: sea, travel: g, wastelandCells: wastelandCells, precomputedCellProvinces: precomputedCellProvinces).statics
     }
 
+    /// Four consecutive triangle IDs per byte, low pair first.
+    static func landformBands(triangles: [Int], elevations: [Int]) -> String {
+        let count = triangles.count / 3
+        var bytes = [UInt8](repeating: 0, count: (count + 3) / 4)
+        for face in 0..<count {
+            let offset = face * 3
+            let band = Landform.grade(elevations[triangles[offset]], elevations[triangles[offset + 1]],
+                                      elevations[triangles[offset + 2]])
+            bytes[face / 4] |= band << ((face & 3) * 2)
+        }
+        return Data(bytes).base64EncodedString()
+    }
+
     /// v38.7.5 / v38.9.4 / v39.0.7：同步返回原始 `travelBinary`（`Data`）并复用 `precomputedFaceBiomes` 跳过 24 万项 `JS` 拆箱。
     static func buildWithBinary(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil, precomputedCellProvinces: [Int]? = nil, precomputedFaceBiomes: [UInt8]? = nil, encodeTravelBase64: Bool = true) -> (statics: JS, travelBinary: Data) {
         let w = r.world, provinces = w.provinces.asArray, scale = r.scale.asNumber
@@ -238,6 +251,11 @@ public enum CreationStatics {
         let ports = sites.map { s -> JS in let c = sea.nodes[s.anchor.asInt]!.center; return .array([s.id.clone(), s.provinceId.clone(), s.anchor.clone(), JS(c.x), JS(c.y)]) }
         let seaObject = JS.object(); seaObject.components = .array(components.map { JS($0) }); seaObject.ports = .array(ports)
         o.sea = seaObject
+        // NativeHost requests binary statics. The eager JSON exporter must
+        // keep the web-compatible statics keys, ordering and bytes unchanged.
+        if !encodeTravelBase64, !faces.isEmpty, faces.count == d.triangles.count / 3 {
+            o.landformBandsV1 = JS(landformBands(triangles: d.triangles, elevations: elevations))
+        }
         return (o, bin)
     }
 

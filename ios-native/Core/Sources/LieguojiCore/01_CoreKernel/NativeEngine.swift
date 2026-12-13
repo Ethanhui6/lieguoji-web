@@ -303,18 +303,38 @@ public final class NativeEngine {
     public func reinstallGlobals() throws {
         try install()
     }
+    /// Missing bands identify a legacy map. A present but unreadable value
+    /// cannot safely fall back while keeping the archive's terrain hash.
+    private static func landformSource(_ statics: JS) throws -> String? {
+        let key = statics.landformBandsV1
+        if key.isNull { return nil }
+        guard let source = key.optionalString else {
+            throw NativeEngineError.message("存档的地形行军分级损坏，未切换世界。")
+        }
+        return source
+    }
+
     func install() throws {
-        let graph: TravelGraph
+        var graph: TravelGraph
         if let g = travelGraph {
             graph = g
         } else {
             guard let bytes = Data(base64Encoded: statics.travel.asString) else { throw NativeEngineError.message("行军图数据损坏。") }
             graph = try TravelGraph(data: bytes)
-            self.travelGraph = graph
         }
+        let changed = try graph.installLandforms(Self.landformSource(statics))
         // Finish all fallible decoding before touching the active world's global hooks.
         let diplomacy = Data(statics.diplomacy.json.utf8)
         let decodedDiplomacy = try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy)
+        self.travelGraph = graph
+        if changed {
+            cachedStaticsHash = nil
+            cachedComputeStaticsCompressed = nil
+            cachedFullStaticsRaw = nil
+            cachedFullStaticsCompressed = nil
+            cachedFullStaticsFnv64 = nil
+            cachedStaticsRestJSON = nil
+        }
         if let map = directMap {
             directMap?.cityRoads = graph.cityRoads(for: map, scale: run.scale.asNumber)
         }
@@ -658,6 +678,13 @@ public final class NativeEngine {
                 b += strideB
             }
         }
+        // A single saddle can change the chosen route. Hash every packed
+        // band, not a stride sample. Absent on classic saves, preserving keys.
+        if let bands = statics.landformBandsV1.optionalString {
+            mix(0x4c464231)
+            mix(UInt64(bands.utf8.count))
+            for byte in bands.utf8 { mix(UInt64(byte)) }
+        }
         mix(UInt64(statics.borders.length))
         mix(UInt64(statics.seaPorts.length))
         mix(UInt64(statics.homeCells.objectEntries.count))
@@ -988,8 +1015,9 @@ public final class NativeEngine {
         guard restStart + restLen <= rawStaticsBlob.count else { throw NativeEngineError.message("LGST 元数据截断。") }
         let restJSON = rawStaticsBlob.subdata(in: (bs + restStart)..<(bs + restStart + restLen))
 
-        let graph = try TravelGraph(data: travelBytes)
+        var graph = try TravelGraph(data: travelBytes)
         let staticsObj = try JS.parse(restJSON)
+        try graph.installLandforms(Self.landformSource(staticsObj))
         var labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil
         if lgstVer == 2 || lgstVer == 3 {
             let lgOff = restStart + restLen
@@ -1087,8 +1115,9 @@ public final class NativeEngine {
         guard restStart + restLen <= rawStaticsBlob.count else { throw NativeEngineError.message("LGST 元数据截断。") }
         let restJSON = rawStaticsBlob.subdata(in: (bs + restStart)..<(bs + restStart + restLen))
 
-        let graph = try TravelGraph(data: travelBytes)
+        var graph = try TravelGraph(data: travelBytes)
         let staticsObj = try JS.parse(restJSON)
+        try graph.installLandforms(Self.landformSource(staticsObj))
         var labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil
         if lgstVer == 2 || lgstVer == 3 {
             let lgOff = restStart + restLen

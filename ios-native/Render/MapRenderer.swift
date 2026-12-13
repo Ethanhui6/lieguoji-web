@@ -278,7 +278,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private struct PalaceAssets {
         static let firstLane = SettlementArchitecture.count * 2
         static let laneParts = 4
-        static let slots = firstLane + laneParts * 2
+        static let firstGate = firstLane + laneParts * 2
+        static let slots = firstGate + SettlementRoutes.gateCount
         struct Placement {
             let scene: SIMD4<Float>
             let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
@@ -336,6 +337,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     return device.makeBuffer(bytes: base,length: raw.count,options: .storageModeShared)
                 }) else { return nil }
                 for _ in 0..<Self.laneParts { buffers.append(strip) }
+            }
+            // One optional mesh, one placement batch per side. Even a full
+            // viewport of walled towns stays within Metal's inline byte limit.
+            let gate = SettlementArchitecture.marketGate().withUnsafeBytes { bytes -> MTLBuffer? in
+                guard let start = bytes.baseAddress else { return nil }
+                return device.makeBuffer(bytes:start,length:bytes.count,options:.storageModeShared)
+            }
+            if let gate {
+                for _ in 0..<SettlementRoutes.gateCount { buffers.append(gate) }
             }
             self.depth = depth
             self.baseSeaDepth = sea
@@ -730,6 +740,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     // new uniforms. Keep the previous arrays until geometry, pins or light change.
     private var placedCities: [SettlementLayout.Instance] = []
     private var placedLight: Float = -1
+    private var showsMarketGates = false
     private var activeCityBatches: [Int] = []
 
     private func queueBuilding(_ slot: Int, _ building: PalaceAssets.Placement) {
@@ -826,7 +837,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
         let light = uniforms.landTint.w
-        if placedLight != light || placedCities != items || architectureEra != activeEra {
+        let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachBuffer != nil
+            && assets.meshes.count == PalaceAssets.slots
+        if placedLight != light || placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
+            showsMarketGates = gates
             architectureEra = activeEra
             prepareCityBatches(items, light:light)
         }
@@ -872,6 +886,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if item.medium {
                 let ward = (plan.ward ?? SettlementArt.ward(item.shape, alternate: item.alternateWard)) * 2 + (item.detailed ? 1 : 0)
                 queueBuilding(ward,placement)
+                if showsMarketGates && plan.ward == SettlementArchitecture.Model.walledMarket.id {
+                    visibleRoutes?.marketEntrances(at:item) { side,axis in
+                        queueBuilding(PalaceAssets.firstGate+side,
+                                      .init(scene:placement.scene,basis:SIMD4(axis.x,axis.y,mirror,rise),
+                                            offset:placement.offset))
+                    }
+                }
             }
             if let bank = item.bank {
                 let quay = SettlementArt.quay(item.shape, sea: bank.sea, lake: bank.lake, alternate: item.alternateQuay)

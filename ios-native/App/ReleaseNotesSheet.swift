@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.1.0 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】查看航次时，日期推进后仍能打开同一航次的军团和舰队。若已经换船会提醒你，切换部队或对局会收起旧记录。
+// 41.1.1 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】放大地图，古代商镇有进城路的街口会出现门楼和石铺门道，沿着路更容易找准城门。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

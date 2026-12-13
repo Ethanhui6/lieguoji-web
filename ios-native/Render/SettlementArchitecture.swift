@@ -202,6 +202,13 @@ enum SettlementArchitecture {
         }
     }
 
+    /// Shared by all four sides. Its local +Y faces the verified road.
+    static func marketGate() -> [PalaceMesh.Vertex] {
+        let kit = CityMasonry(true)
+        kit.marketGate()
+        return kit.vertices
+    }
+
     /// Reports a single replaceable span of triangle-list vertices for a supported
     /// close-up. The returned mesh is complete even if no replacement is available.
     static func mesh(_ id: Int, detail: Bool, marking: ((Range<Int>) -> Void)? = nil) -> [PalaceMesh.Vertex] {
@@ -968,6 +975,24 @@ private final class CityMasonry {
             }
         default: preconditionFailure("Expected an outer district")
         }
+    }
+
+    /// The stone sill reaches the end of the street. Both piers sit beyond
+    /// the widest road shoulder; only the lookout spans the open passage.
+    func marketGate() {
+        yard(0,3.927,0.724,0.466,stone*1.18,0.014)
+        for side in sides {
+            let x = side*0.496
+            block(x,4.007,0,0.229,0.252,0.397,stone,0.91)
+            block(x,4.007,0.397,0.174,0.195,0.175,beam)
+            block(x,4.007,0.534,0.237,0.262,0.066,wood)
+            block(side*0.314,4.086,0.456,0.063,0.057,0.106,gold)
+        }
+        block(0,3.995,0.562,1.304,0.292,0.083,wood)
+        block(0,3.963,0.645,1.115,0.248,0.236,clay)
+        windows(0,4.087,0.645,0.982,0.236,5)
+        windows(0,3.839,0.645,0.982,0.236,5,back:true)
+        hip(0,3.883,0.881,1.487,0.544,0.212,slate,curve:true)
     }
 
     /// A compact octagonal enceinte. The four breaks line up with the

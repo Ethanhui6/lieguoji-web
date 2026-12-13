@@ -412,10 +412,12 @@ extension SettlementRoads.Lane {
 struct SettlementRoutes {
     typealias P = SIMD2<Float>
     typealias Lane = SettlementRoads.Lane
+    static let gateCount = 4
     private struct Entry {
         let site: SettlementLayout.Instance
         let lanes: [Lane]
         let vertices: [Float]
+        let drawnGates: UInt8
         let checksNeighbours: Bool
     }
     private var byCity: [Int:Entry] = [:]
@@ -439,8 +441,26 @@ struct SettlementRoutes {
             }
             var data = [Float]()
             data.reserveCapacity(lanes.count*504)
-            for lane in lanes { lane.appendMesh(to:&data) }
-            byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,checksNeighbours:checksNeighbours)
+            var gates: UInt8 = 0
+            for lane in lanes {
+                let count = data.count
+                lane.appendMesh(to:&data)
+                if data.count > count { gates |= 1 << (lane.gate.rawValue-1) }
+            }
+            byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,drawnGates:gates,
+                                      checksNeighbours:checksNeighbours)
+        }
+    }
+
+    /// The apron is already in map axes. Do not rotate it a second time
+    /// with the local shop fronts. Multiple roads can meet the same gate.
+    func marketEntrances(at site: SettlementLayout.Instance, visit: (Int,P) -> Void) {
+        guard site.shape == 0, site.medium, !site.displayOnly, site.bank == nil, site.frontageDirection == nil,
+              let entry = byCity[site.city], entry.site == site, entry.drawnGates != 0 else { return }
+        for slot in 0..<Self.gateCount where entry.drawnGates & (1 << slot) != 0 {
+            guard let gate = CityGate(rawValue:UInt8(slot+1)) else { continue }
+            let apron = SettlementMarch.Street(gate:gate,palace:false,medium:true).apron
+            visit(slot,P(apron.y,-apron.x) / max(abs(apron.x),abs(apron.y)))
         }
     }
 

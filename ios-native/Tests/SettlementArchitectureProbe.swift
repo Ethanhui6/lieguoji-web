@@ -177,6 +177,9 @@ import LieguojiCore
         var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
         var smallTowns = [Int: Int]()
         var samples = [Town]()
+        let gatehouse = Arch.marketGate()
+        var walls = 0, entrances = 0, roadsAtWalls = 0, served = 0
+        var directions = Set<Int>()
         for (id,c) in map.meta.cities.enumerated() {
             func item(_ scale:Double) -> SettlementLayout.Instance? {
                 let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:scale).oriented(heading:0.13,pitch:0.61)
@@ -213,6 +216,38 @@ import LieguojiCore
             }
             let live = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }
             let lanes = live.count
+            if ward == Model.walledMarket.id, let roads = layout.roads {
+                walls += 1
+                let drawn = SettlementRoutes([s],roads:roads)
+                var expected = Set<Int>(), found = Set<Int>()
+                for lane in live {
+                    var data = [Float]()
+                    lane.appendMesh(to:&data)
+                    if !data.isEmpty {
+                        expected.insert(Int(lane.gate.rawValue)-1)
+                        roadsAtWalls += 1
+                    }
+                }
+                drawn.marketEntrances(at:s) { side,axis in
+                    precondition(found.insert(side).inserted)
+                    let end = s.center + SIMD2(-axis.y,axis.x) * (4.16*s.factor)
+                    precondition(live.contains { Int($0.gate.rawValue) == side+1 && $0.points.last == end })
+                    let mirror: Float = s.variation & 4 == 0 ? 1 : -1
+                    for v in gatehouse {
+                        let x = v.site.x*mirror, y = v.site.y
+                        let at = s.center + SIMD2(x*axis.x-y*axis.y,x*axis.y+y*axis.x)*s.factor
+                        let cell = pick.cell(atX:at.x,y:at.y)!
+                        precondition(map.isLand(cell), "Wet gate \(c.name)")
+                    }
+                }
+                precondition(found == expected)
+                if !found.isEmpty { served += 1 }
+                entrances += found.count
+                directions.formUnion(found)
+                var stale = s
+                stale.displayOnly = true
+                drawn.marketEntrances(at:stale) { _,_ in preconditionFailure("Obsolete gate") }
+            }
             if s.shape != 3, s.frontageDirection == nil, let front = s.mainStreet {
                 precondition(SIMD2(-s.quarterTurn.y,s.quarterTurn.x) == front)
                 let gate = s.center + front * ((s.medium ? 4.16 : 2.96) * s.factor)
@@ -250,6 +285,8 @@ import LieguojiCore
             total += 1
         }
         if modern { precondition(matched.count == 4) } else { precondition(capitals > 0) }
+        precondition(modern ? walls == 0 : (served > 0 && directions.count == 4))
+        print("Market walls",walls,"served",served,"drawn roads",roadsAtWalls,"distinct gatehouses",entrances)
         precondition(streetFaces > 0)
         precondition(!smallTowns.isEmpty)
         compare(samples)
@@ -261,6 +298,16 @@ import LieguojiCore
 
     static func main() throws {
         selectors()
+        let gate = Arch.marketGate()
+        precondition(!gate.isEmpty && gate.count <= 540 && gate.count.isMultiple(of:3))
+        for i in stride(from:0,to:gate.count,by:3) {
+            let tri = gate[i...i+2]
+            precondition(tri.allSatisfy { abs($0.site.x) <= 0.75 && (3.60...4.161).contains($0.site.y) })
+            if tri.first!.paint.w == 0, tri.contains(where: { $0.site.z < 0.45 }) {
+                precondition(tri.allSatisfy { $0.site.x > 0.36 } || tri.allSatisfy { $0.site.x < -0.36 })
+            }
+        }
+        print("Shared gate triangles",gate.count/3,"bytes",gate.count*MemoryLayout<V>.stride)
         var rows = ["shape\tscene\tmiddleTri\tnearTri\tbytes"]
         var profiles = Set<[UInt8]>(), count = 0
         for model in Model.allCases {

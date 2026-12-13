@@ -1,0 +1,214 @@
+import Foundation
+import LieguojiCore
+
+/// Link with the renderer's Swift-only settlement sources and LieguojiCore.
+/// Optional inputs: Resources, a china_1931 opening, a Sui/Tang save, output dir.
+@main enum SettlementArchitectureProbe {
+    typealias Arch = SettlementArchitecture
+    typealias Model = Arch.Model
+    typealias V = PalaceMesh.Vertex
+    typealias P = SIMD3<Float>
+
+    static func inspect(_ model: Model, _ vertices: [V]) -> [UInt8] {
+        precondition(!vertices.isEmpty && vertices.count%3 == 0)
+        var profile = [UInt8](repeating: 0, count: 96*96)
+        for i in stride(from:0, to:vertices.count, by:3) {
+            func pos(_ j: Int) -> P {
+                let v = vertices[i+j], x = v.site.x, y = v.site.y, z = v.site.z
+                precondition(v.paint.x.isFinite && v.paint.y.isFinite && v.paint.z.isFinite)
+                precondition(z >= 0 && z < 2.5 && (0...1.1).contains(v.site.w))
+                precondition(max(abs(x),abs(y)) <= (model.core ? 2.961 : 4.161))
+                if v.paint.w == 0 {
+                    precondition(abs(x) > 0.195 && abs(y) > 0.15, "Street obstruction \(model) at \(v.site)")
+                    if !model.core {
+                        precondition(max(abs(x),abs(y)) > 3.07 && hypot(x,y) < 4.78, "Ward extent \(model) \(v.site)")
+                        if y > 3 { precondition(abs(x)>1.35, "Landing obstruction \(model)") }
+                    }
+                    let key = Int(48+x*10)+96*Int(48+y*10)
+                    profile[key] = max(profile[key],UInt8(z*80))
+                }
+                return P(x,y,z)
+            }
+            let a = pos(0), b = pos(1), c = pos(2)
+            let u = b-a, v = c-a
+            let cross = P(u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x)
+            precondition(abs(cross.x)+abs(cross.y)+abs(cross.z)>0.0000005, "Zero area \(model) triangle \(i/3)")
+            if vertices[i].paint.w == 0 {
+                precondition(a.x*b.x > 0 && a.x*c.x > 0 && a.y*b.y > 0 && a.y*c.y > 0)
+            }
+        }
+        return profile
+    }
+
+    static func selectors() {
+        var index = Arch.Index()
+        var selected = Set<Int>()
+        for style in [0,1]+Array(4...15) {
+            for place: Arch.Place in [.ordinary,.shanghai,.hongKong,.nanjing,.canton] {
+                for state in 0...4 {
+                    index.sites = [.init(style:style,place:place,upland:state==1,junction:state==2,
+                                        populated:state==3,reserves:state==4)]
+                    for era in ["ancient","ww1","ww2","modern","coldwar"] {
+                        for shore in [false,true] {
+                            for second in [false,true] {
+                                let p = index.plan(city:0,era:era,modern:era != "ancient",capital:false,
+                                                   waterfront:shore,alternate:second)
+                                if let core = p.centre {
+                                    precondition(era == "ww1" || era == "ww2")
+                                    precondition(Model(rawValue:core-SettlementArt.count)?.core == true)
+                                    selected.insert(core)
+                                }
+                                if let ward = p.ward {
+                                    precondition(Model(rawValue:ward-SettlementArt.count)?.core == false)
+                                    selected.insert(ward)
+                                }
+                                if era == "ancient", style == 0 {
+                                    if shore { precondition(p.ward == Model.wares.id) }
+                                    else if state == 4 { precondition(p.ward == Model.granaries.id) }
+                                    else if state == 0 { precondition(p == Arch.Plan()) }
+                                    else if state == 3 && second { precondition(p.ward == Model.eastGuild.id) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for id in [-1,0,1] {
+            let safe = index.plan(city:id,era:"ww2",modern:true,capital:id == 0,waterfront:true,alternate:true)
+            precondition(safe == Arch.Plan())
+        }
+        precondition(selected == Set(Model.allCases.map(\.id)))
+        print("Reachable models:", selected.count)
+    }
+
+    static func archive(_ path:String, modern:Bool, out:URL) throws {
+        let engine = try NativeEngine(world:Data(contentsOf:URL(fileURLWithPath:path)),requirePlayableMap:true)
+        engine.enableAppRules()
+        let map = engine.directMap!, state = engine.gameState(includeLabels:false)
+        let era = state.historicalEra ?? ""
+        if modern { precondition(era == "ww2") }
+        let styles = SettlementLayout.openingStyles(map)
+        let t = Date()
+        let arch = Arch.Index(map:map,styles:styles)
+        let indexMS = Date().timeIntervalSince(t)*1000
+        let pick = CellPicker(map:map)
+        let layout = SettlementLayout(map,picker:pick,openingStyles:styles)
+        // Round-trip the actual archive. Geometry and the placement selector
+        // must rebuild from authoritative inputs without new save fields.
+        let restored = try NativeEngine(world:engine.save(),requirePlayableMap:true)
+        restored.enableAppRules()
+        let secondMap = restored.directMap!
+        precondition(restored.gameState(includeLabels:false).historicalEra == state.historicalEra)
+        let secondStyles = SettlementLayout.openingStyles(secondMap)
+        let secondArch = Arch.Index(map:secondMap,styles:secondStyles)
+        precondition(secondArch.sites.count == arch.sites.count && secondStyles == styles)
+        let secondLayout = SettlementLayout(secondMap,picker:CellPicker(map:secondMap),openingStyles:secondStyles)
+        var caps = [Int:Bool]()
+        for n in map.meta.nations where map.meta.cities.indices.contains(n.capital) {
+            let p = map.meta.cities[n.capital].province
+            caps[n.capital] = styles.indices.contains(p) && styles[p] == 0
+        }
+        let sacred = Set(state.holy?.map(\.province) ?? [])
+        var rows = ["id\tcity\tstyle\tera\tshore\tjunction\tpopulated\treserves\tcentre\tward\tfactor\tnear\tgrade\tanchor\tdrawn\tlanes"]
+        var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0
+        for (id,c) in map.meta.cities.enumerated() {
+            func item(_ scale:Double) -> SettlementLayout.Instance? {
+                let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:scale).oriented(heading:0.13,pitch:0.61)
+                let s = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:caps,previous:[])
+                return s.first { $0.city == id }
+            }
+            guard let s = item(34) else { continue }
+            let site = arch.sites[id]
+            func plan(_ s:SettlementLayout.Instance) -> Arch.Plan {
+                arch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
+                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard)
+            }
+            let p = plan(s)
+            let after = secondMap.meta.cities[id]
+            precondition(after.id == c.id && after.name == c.name && after.province == c.province)
+            precondition(secondArch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
+                                         waterfront:s.frontageDirection != nil,alternate:s.alternateWard) == p)
+            let hasSite = sacred.contains(c.province) && layout.firstCity[c.province] == id
+            let original = SettlementArt.centre(s.shape,alternate:s.alternateWard)
+            let centre = hasSite ? original : (p.centre ?? original)
+            let ward = s.medium ? (p.ward ?? SettlementArt.ward(s.shape,alternate:s.alternateWard)) : -1
+            precondition(s.anchor == SIMD2(c.x,c.y) && s.contains(s.center))
+            if s.shape == 3 { precondition(centre == 3 && ward < 0); capitals += 1 }
+            if centre >= SettlementArt.count { faces.insert(centre) }
+            if ward >= SettlementArt.count { faces.insert(ward) }
+            let lanes = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }.count
+            if modern, ["上海","香港","南京","广州"].contains(c.name) {
+                let expected: [String:Model] = ["上海":.bund,"香港":.victoria,"南京":.republican,"广州":.arcade]
+                precondition(centre == expected[c.name]?.id)
+                if c.name == "上海" || c.name == "香港" {
+                    precondition(ward == (c.name == "上海" ? Model.shikumen.id : Model.hillside.id))
+                    precondition(s.detailed && s.factor > 0.45 && s.medium)
+                    precondition(state.ports?.contains(where: { $0.province == c.province }) == true)
+                    let mid = item(13)!
+                    precondition(plan(mid) == p && !mid.detailed && mid.center == s.center && mid.anchor == s.anchor)
+                    let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0.13,pitch:0.61)
+                    let second = secondLayout.visible(camera:lens,viewport:(428,926),modern:true,capitals:caps,previous:[])
+                    precondition(second.first(where: { $0.city == id }) == s)
+                    let q = s.quarterTurn, mirror: Float = (s.variation & 4) == 0 ? 1 : -1
+                    for face in [centre,ward] {
+                        for v in Arch.mesh(face,detail:true) where v.paint.w == 0 {
+                            let x = v.site.x*mirror, y = v.site.y
+                            let location = s.center+SIMD2(x*q.x-y*q.y,x*q.y+y*q.x)*s.factor
+                            precondition(s.contains(location), "Model outside hit area \(c.name)")
+                            let cell = pick.cell(atX:location.x,y:location.y)!
+                            precondition(map.isLand(cell) && map.province[cell] == c.province, "Wet building \(c.name)")
+                        }
+                    }
+                }
+                matched.insert(c.name)
+                print(c.name,c.id,"centre",centre,"ward",ward,"scale",s.factor,"bank",s.bank != nil,"lanes",lanes)
+            }
+            rows.append("\(c.id)\t\(c.name)\t\(site.style)\t\(era)\t\(s.bank != nil)\t\(site.junction)\t\(site.populated)\t\(site.reserves)\t\(centre)\t\(ward)\t\(s.factor)\t\(s.detailed)\t\(s.grade)\t\(s.anchor)\t\(s.center)\t\(lanes)")
+            total += 1
+        }
+        if modern { precondition(matched.count == 4) } else { precondition(capitals > 0) }
+        print("Archive:",era,"total",total,"palaces",capitals,"new meshes",faces.sorted(),"index ms",indexMS)
+        let file = out.appendingPathComponent(modern ? "cities-1931.tsv" : "cities-tang.tsv")
+        try rows.joined(separator:"\n").write(to:file,atomically:true,encoding:.utf8)
+    }
+
+    static func main() throws {
+        selectors()
+        var rows = ["shape\tscene\tmiddleTri\tnearTri\tbytes"]
+        var profiles = Set<[UInt8]>(), count = 0
+        for model in Model.allCases {
+            let mid = Arch.mesh(model.id,detail:false), near = Arch.mesh(model.id,detail:true)
+            let middleProfile = inspect(model,mid), nearProfile = inspect(model,near)
+            precondition(profiles.insert(middleProfile).inserted, "Duplicate silhouette \(model)")
+            precondition(near.count > mid.count && nearProfile.contains(where:{$0>0}))
+            let bytes = (mid.count+near.count)*MemoryLayout<V>.stride
+            rows.append("\(model.id)\t\(model.caption)\t\(mid.count/3)\t\(near.count/3)\t\(bytes)")
+            count += bytes
+        }
+        print("Distinct roof profiles:",profiles.count,"raw vertex bytes (both levels):",count)
+        for high in [false,true] {
+            for id in 0..<SettlementArt.count {
+                let original = SettlementArt.mesh(id,detail:high)
+                let amended = Arch.mesh(id,detail:high)
+                precondition(amended.count == original.count || (id == 3 && amended.count > original.count))
+                precondition(zip(original,amended).allSatisfy { $0.site == $1.site && $0.paint == $1.paint })
+            }
+        }
+        print("Preserved all",SettlementArt.count,"old meshes and added palace tread details")
+        let args = CommandLine.arguments
+        guard args.count == 5 else { return }
+        let base = URL(fileURLWithPath:args[1]), out = URL(fileURLWithPath:args[4])
+        try rows.joined(separator:"\n").write(to:out.appendingPathComponent("model-catalog.tsv"),atomically:true,encoding:.utf8)
+        func read(_ file:String) throws -> Data { try Data(contentsOf:base.appendingPathComponent(file)) }
+        try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),nobleCultures:read("Catalog/noble-cultures.json"),cultures:read("World/cultures.json"))
+        let opening = try WorldMap.load(directory:base.appendingPathComponent("World"))
+        let real = Arch.Index(map:opening,styles:SettlementLayout.openingStyles(opening))
+        let urban = real.sites.filter { $0.populated }.count
+        let reserve = real.sites.filter { $0.reserves }.count
+        precondition(urban > 0 && reserve > 0 && urban < real.sites.count && reserve < real.sites.count)
+        print("Bundled economic map:",real.sites.count,"population group",urban,"grain group",reserve)
+        try archive(args[2],modern:true,out:out)
+        try archive(args[3],modern:false,out:out)
+    }
+}

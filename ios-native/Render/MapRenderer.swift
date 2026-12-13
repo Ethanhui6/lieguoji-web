@@ -2948,32 +2948,47 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         private(set) var trails = [String: Trail]()
-        struct Contact: Equatable {
+        struct Contact: Hashable {
             let first, second: String
         }
         struct Bloom {
             var point: SIMD2<Float>
-            let time: Double
+            var time: Double
             var pair: Contact?
+            var impact: SIMD2<Float>?
             var seen = false
             var released: Double?
         }
         private(set) var blooms = [Bloom]()
         private(set) var vertices = [Float]()
         private struct Engagement {
-            let id, opponent: String
+            let pair: Contact
             let point: SIMD2<Float>
             var onset: Bool
         }
         private var engagements = [Engagement]()
+        private var slots = [Contact: Int]()
+        private var previousSlots = [Contact: Int]()
         var active: Bool { !trails.isEmpty || !blooms.isEmpty || !engagements.isEmpty }
 
         mutating func beginContacts() {
+            swap(&slots, &previousSlots)
+            slots.removeAll(keepingCapacity: true)
             engagements.removeAll(keepingCapacity: true)
         }
 
         mutating func track(_ id: String, against other: String, at point: SIMD2<Float>, onset: Bool) {
-            engagements.append(Engagement(id: id, opponent: other, point: point, onset: onset))
+            guard !id.isEmpty, !other.isEmpty, id != other, point.x.isFinite, point.y.isFinite else { return }
+            let pair = Contact(first: min(id, other), second: max(id, other))
+            // Both armies report the same midpoint. Either one may have just
+            // arrived, or both may have been fighting different opponents.
+            if let i = slots[pair] {
+                if onset { engagements[i].onset = true }
+                return
+            }
+            let joining = !previousSlots.isEmpty && previousSlots[pair] == nil
+            slots[pair] = engagements.count
+            engagements.append(Engagement(pair: pair, point: point, onset: onset || joining))
         }
 
         // Snapshot membership is independent of sprite culling. Only visible
@@ -2982,11 +2997,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func projectContacts(now: Double, scale: Float, paused: Bool,
                                       visible: (SIMD2<Float>) -> Bool) {
             blooms.removeAll { !visible($0.point) }
+            // Retire old pairs at their own last point before assigning any
+            // nearby newcomer, even when the entire visible budget was full.
+            for i in blooms.indices where blooms[i].released == nil {
+                if let pair = blooms[i].pair, slots[pair] == nil { blooms[i].released = now }
+            }
             for i in engagements.indices {
                 let e = engagements[i]
                 if e.onset { engagements[i].onset = false }
                 guard visible(e.point) else { continue }
-                engage(e.id, against: e.opponent, at: e.point, now: now, scale: scale, onset: e.onset)
+                engage(e.pair.first, against: e.pair.second, at: e.point, now: now, scale: scale, onset: e.onset && !paused)
             }
             finishContacts(now: now, paused: paused)
         }
@@ -3003,27 +3023,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                   p.x.isFinite, p.y.isFinite, scale.isFinite, scale > 0 else { return }
             let pair = Contact(first: min(id, other), second: max(id, other))
             if let i = blooms.firstIndex(where: { $0.pair == pair && $0.released == nil }) {
+                // A moving front leaves its first splash behind. The quiet
+                // live stain follows the pair, without dragging that splash.
+                if let first = blooms[i].impact, hypot(first.x - p.x, first.y - p.y) * scale > 4 {
+                    let start = blooms[i].time
+                    blooms[i].impact = nil
+                    blooms[i].time = now - 1
+                    if now - start < 0.86 && blooms.count < 24 {
+                        blooms.append(Bloom(point: first, time: start))
+                    }
+                }
                 blooms[i].point = p
                 blooms[i].seen = true
                 return
             }
-            // In a close three-way battle, adjacent edges share the ink,
-            // while their separate banners and reports remain untouched.
-            if let i = blooms.firstIndex(where: {
-                $0.pair != nil && $0.released == nil && hypot($0.point.x - p.x, $0.point.y - p.y) * scale < 21
-            }) {
-                if !blooms[i].seen {
-                    blooms[i].point = p
-                    blooms[i].pair = pair
-                }
-                blooms[i].seen = true
-                return
+            // Share only with another live pair. Look up its current point
+            // so a roster reorder cannot transfer or duplicate its mark.
+            for mark in blooms where mark.released == nil {
+                guard let owner = mark.pair else { continue }
+                let point: SIMD2<Float>
+                if mark.seen { point = mark.point }
+                else if let j = slots[owner] { point = engagements[j].point }
+                else { continue }
+                if hypot(point.x - p.x, point.y - p.y) * scale < 21 { return }
             }
-            if blooms.count >= 24, let fading = blooms.firstIndex(where: { $0.released != nil }) {
+            if blooms.count >= 24, let fading = blooms.firstIndex(where: { $0.released != nil || $0.pair == nil }) {
                 blooms.remove(at: fading)
             }
             guard blooms.count < 24 else { return }
-            blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, seen: true))
+            blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, impact: onset ? p : nil, seen: true))
         }
 
         /// Release only the contacts absent from the latest projection.
@@ -3098,12 +3126,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             for bloom in blooms {
                 let t = min(Float(1), max(0, Float((bloom.released ?? now) - bloom.time) / 0.86))
-                let release = bloom.released.map { min(1, max(0, Float(now - $0) / 0.38)) } ?? 0
+                // Hold the last confirmed spot briefly, then ease into and
+                // out of the fade. No new pulse or movement on disengagement.
+                let u = bloom.released.map { min(1, max(0, Float(now - $0 - 0.06) / 0.32)) } ?? 0
+                let release = u * u * (3 - 2 * u)
                 let held: Float = bloom.pair == nil ? 0 : 1
                 let spread = 7 + 27 * (1 - (1 - t) * (1 - t)) - held * 15 * t * t
                 let radius = spread * (1 - release * 0.56) / scale
                 let rest = held * (dark ? Float(0.34) : Float(0.28))
-                let fade = (rest + (1 - rest) * (1 - t) * (1 - t)) * (1 - release) * (1 - release)
+                let fade = (rest + (1 - rest) * (1 - t) * (1 - t)) * (1 - release)
                 let seed = bloom.point.x * 0.13 + bloom.point.y * 0.07
                 var last = SIMD2<Float>.zero
                 for i in 0...24 {
@@ -4364,8 +4395,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let opponent = engaged ? ready?.opponent : nil
             if prior != opponent { combatOpponent[a.key] = opponent }
             let bloom = engaged && awaitingContact.remove(a.key) != nil
-            if drawingInk && engaged && a.army > -100_000, let ready {
-                marchInk.track(a.key, against: ready.opponent, at: ready.midpoint, onset: bloom)
+            if drawingInk && engaged && a.army > -100_000, let facing = a.facing {
+                facing.forEachReady(excluding: { arriving[$0] != nil }) { contact in
+                    marchInk.track(a.key, against: contact.opponent, at: contact.midpoint, onset: bloom)
+                }
             }
             let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
             let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)

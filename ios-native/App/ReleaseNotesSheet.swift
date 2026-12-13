@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.0.1 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】近看小城，能看到双厢院、横巷井亭和近代连排砖楼。相邻小城的街巷有了更多区别。
+// 41.0.2 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】两军接战时，第一笔墨迹会留在相遇处。战线移动时墨迹不再跟着拖走，停战后在原地渐渐淡去。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

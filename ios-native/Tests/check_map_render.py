@@ -587,6 +587,9 @@ func testArrivalAndOffscreenContact() {
         precondition(ready?.midpoint == SIMD2(4, 5))
         precondition(facing.ready { _ in true } == nil)
         precondition(facing.ready { _ in false }?.opponent == "B")
+        var arrived = [String]()
+        facing.forEachReady(excluding: { $0 == "B" }) { arrived.append($0.opponent) }
+        precondition(arrived.sorted() == (pairs.count == 2 ? ["C"] : ["C", "D"]))
         let held = facing.ready(preferred: ready?.opponent) { _ in false }
         precondition(held?.opponent == "C" && held?.direction == SIMD2(-1, 0))
         precondition(facing.ready(preferred: "C") { $0 == "C" }?.opponent == "B")
@@ -630,6 +633,42 @@ func testArrivalAndOffscreenContact() {
     print("PASS arriving rival fallback, visible contact budget and quiet camera return")
 }
 testArrivalAndOffscreenContact()
+
+func testContactImprint() {
+    var ink = MarchInk()
+    let first = SIMD2<Float>(5, 8), last = SIMD2<Float>(9, 8), nearby = SIMD2<Float>(9.5, 8)
+    ink.beginContacts()
+    ink.track("A", against: "B", at: first, onset: false)
+    ink.track("B", against: "A", at: first, onset: true)
+    ink.projectContacts(now: 1, scale: 14, paused: false) { _ in true }
+    precondition(ink.blooms.count == 1 && ink.blooms[0].time == 1)
+    ink.beginContacts()
+    ink.track("B", against: "A", at: last, onset: false)
+    ink.projectContacts(now: 1.1, scale: 14, paused: false) { _ in true }
+    precondition(ink.blooms.contains { $0.point == first && $0.time == 1 && $0.pair == nil })
+    precondition(ink.blooms.contains { $0.point == last && $0.pair != nil })
+    ink.beginContacts()
+    ink.track("A", against: "C", at: nearby, onset: false)
+    ink.projectContacts(now: 1.2, scale: 14, paused: false) { _ in true }
+    precondition(ink.blooms.contains { $0.point == last && $0.released == 1.2 })
+    precondition(ink.blooms.contains { $0.point == nearby && $0.time == 1.2 && $0.released == nil })
+    func strength(_ time: Double) -> Float {
+        ink.compose(now: time, scale: 14, atlas: false, dark: false)
+        precondition(ink.vertices[0] == last.x && ink.vertices[1] == last.y)
+        return ink.vertices[5]
+    }
+    let end = strength(1.2)
+    precondition(end > 0 && strength(1.25) == end && strength(1.42) < end)
+    ink.compose(now: 1.6, scale: 14, atlas: false, dark: false)
+    precondition(!ink.blooms.contains { $0.point == last })
+    ink.beginContacts()
+    ink.track("A", against: "D", at: first, onset: true)
+    ink.projectContacts(now: 2.1, scale: 14, paused: true) { _ in true }
+    ink.compose(now: 2.1, scale: 14, atlas: false, dark: false)
+    precondition(ink.blooms.count == 1 && !ink.animating(at: 2.1))
+    print("PASS simultaneous contact onset, fixed impact, nearby handoff, release hold and paused restore")
+}
+testContactImprint()
 
 func testMarchInk() {
     var front = MarchInk()

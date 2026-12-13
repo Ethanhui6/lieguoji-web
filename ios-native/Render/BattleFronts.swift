@@ -29,6 +29,13 @@ struct BattleFronts {
             primary.opponent == id ? primary : others.first { $0.opponent == id }
         }
 
+        // A flag faces one enemy. The ink belongs to every actual encounter,
+        // including a contact that neither side picked as its main bearing.
+        func forEachReady(excluding approaching: (String) -> Bool, _ visit: (Target) -> Void) {
+            if !approaching(primary.opponent) { visit(primary) }
+            for item in others where !approaching(item.opponent) { visit(item) }
+        }
+
         func ready(preferred: String? = nil, excluding approaching: (String) -> Bool) -> Target? {
             // The last opponent actually on screen may be a secondary contact.
             // A newcomer finishing its approach must not steal that facing.

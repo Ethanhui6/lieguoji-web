@@ -13,6 +13,19 @@ public enum AIWatchdog {
         public var replannedNations: Int = 0
     }
 
+    /// 只保护未过期、军令和航次双向一致的岸上候船。港权、运力和接管仍由接驳流程逐日复核。
+    static func waitingForCarrier(_ r: JS, id: String, nation: String, day: Int) -> Bool {
+        guard CarrierTransit.inService(r, id) else { return false }
+        let p = r.regimes.passages[id]
+        guard !p.loaded.isTruthy, p.armyId.optionalString == id, p.nation.optionalString == nation,
+              let stage = p.stage.optionalString, stage == "waiting" || stage == "meeting",
+              let ticket = p.id.optionalString, !ticket.isEmpty,
+              let target = p.targetProvId.optionalString, !target.isEmpty,
+              let until = r.regimes.campaignOrders[id].untilDay.safeOptionalInt,
+              until >= day, until - day <= 24 else { return false }
+        return OperationalAI.validPassage(r, nation, id, ticket, target)
+    }
+
     @discardableResult
     public static func dailyTick(_ r: JS, soa: WorldSoA, space: [Armies.Located]) -> RecoveryReport {
         var report = RecoveryReport()
@@ -97,6 +110,10 @@ public enum AIWatchdog {
                     || (isAtSea && a.troops.asNumber < AIConfig.current.autoMerge.seaTinyTransportTroops && stuckDays >= 4)
 
                 if triggerArmyReset {
+                    if standing && waitingForCarrier(r, id: id, nation: nid, day: day) {
+                        rec.stuckDays = JS(0)
+                        continue
+                    }
                     // 解除僵死撤退/战役锁/冷却，并标记需要碎团合编
                     if isAtSea && st == "retreating" { a.status = JS.str("idle") }
                     UnifiedMilitaryDirector.clearCommitment(r, armyId: id)

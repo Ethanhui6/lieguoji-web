@@ -504,9 +504,13 @@ enum CarrierTransit {
             let source = p.fieldString("embarkProvId")
             guard OperationalAI.heldHarbour(r,target,by:nation,soa:soa),
                   OperationalAI.canEmbark(r,from:source,by:nation,component:p.fieldInt("seaComp"),soa:soa,sea:sea,bridge:b),
-                  r.regimes.campaignOrders[aid].passage.id.optionalString == p.id.optionalString,
                   Regimes.rule(r,"seaTransport") > 0 else {
-                abandon(r,p,b,"出发地或目的港条件变化，撤销接驳。")
+                abandon(r,p,b,"出发地、目的港或海运条件变化，撤销接驳。")
+                continue
+            }
+            guard let ticket = p.id.optionalString, !ticket.isEmpty,
+                  r.regimes.campaignOrders[aid].passage.id.optionalString == ticket else {
+                abandon(r,p,b,"原接驳军令已失效，撤销本次接驳。")
                 continue
             }
             let clock = r.clock.tick.asInt
@@ -678,20 +682,27 @@ enum CarrierTransit {
                                               canEnterProvince:{ $0 == pi },aStar:true,terrainCost:true) else { continue }
                 let ship = (point:v.point,cell:v.cell)
                 let atPier = v.cell == pier.wet && b.travel(r.fleetPositions.records[fid]).status != .moving
-                if atPier && pos.cell == pier.dry {
-                    guard let required = departureFood(r,p,v.fleet,ship,army.fieldInt("troops"),b,sea,soa) else {
+                // 候选泊位确定后先核算空驶与载军往返。只试算现粮，不提前支取港仓。
+                // 途中已有船位不重复全程寻路，实靠及登船时仍用实余粮复核。
+                if atPier || p.carrierFleetId.isNull {
+                    let crew = Double(Naval.ration(v.fleet.fieldInt("crew")))
+                    var remaining = v.fleet.fieldNumber("food")
+                    let dock = atPier ? ship : (point: pier.point, cell: pier.wet)
+                    if !atPier {
+                        guard let days = Naval.passageDays(r,b,from:ship,to:dock),
+                              remaining >= (days + 3) * crew else {
+                            waitReason = "接驳舰队余粮不足以抵达，留岸等候。"
+                            continue
+                        }
+                        remaining -= days * crew
+                    }
+                    guard let required = departureFood(r,p,v.fleet,dock,army.fieldInt("troops"),b,sea,soa) else {
                         waitReason = "目标港或返程航路暂不可用，留岸复查。"
                         break
                     }
-                    guard v.fleet.fieldNumber("food") >= required else {
+                    guard remaining >= required else {
                         waitReason = "舰粮不足以载军往返及候泊，留岸等候补粮。"
                         break
-                    }
-                } else if !atPier && p.carrierFleetId.isNull {
-                    guard let days = Naval.passageDays(r,b,from:ship,to:(pier.point,pier.wet)),
-                          v.fleet.fieldNumber("food") >= (days+3) * Double(Naval.ration(v.fleet.fieldInt("crew"))) else {
-                        waitReason = "接驳舰队余粮不足以抵达，留岸等候。"
-                        continue
                     }
                 }
                 guard dispatch(r,pier,fid,b) else { continue }

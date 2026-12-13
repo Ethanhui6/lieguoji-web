@@ -68,4 +68,45 @@ final class StandingOrderTests: XCTestCase {
         XCTAssertTrue(row.campaignId.isNull)
         XCTAssertEqual(row.issuedTick.safeOptionalInt, 240)
     }
+
+    func testWaitingForCarrierNeedsLiveMatchingOrder() throws {
+        let r = try JS.parse(Data(#"""
+        {
+          "regimes":{
+            "passages":{"a":{"id":"trip","stage":"waiting","nation":"n","armyId":"a","targetProvId":"p"}},
+            "campaignOrders":{"a":{"untilDay":22,"issuedBy":"n","capturedHarbour":true,"targetId":"p",
+              "passage":{"id":"trip","armyId":"a","targetProvId":"p"}}}
+          }
+        }
+        """#.utf8))
+        let p = r.regimes.passages["a"]
+        let order = r.regimes.campaignOrders["a"]
+        func protected(_ day: Int = 12) -> Bool {
+            AIWatchdog.waitingForCarrier(r, id: "a", nation: "n", day: day)
+        }
+        XCTAssertTrue(protected())
+        XCTAssertTrue(protected(22))
+        XCTAssertFalse(protected(23))
+        XCTAssertFalse(AIWatchdog.waitingForCarrier(r, id: "a", nation: "other", day: 12))
+        p.stage = JS("meeting")
+        XCTAssertTrue(protected())
+        p.loaded = JS(true)
+        XCTAssertFalse(protected())
+        p.loaded = JS(false)
+        order.passage.id = JS("replacement")
+        XCTAssertFalse(protected())
+        order.passage.id = JS("trip")
+        order.untilDay = JS(99999)
+        XCTAssertFalse(protected())
+        order.untilDay = JS(22)
+        for stage in ["requested", "gather", "boarding", "paused", "missing"] {
+            p.stage = JS(stage)
+            XCTAssertFalse(protected(), stage)
+        }
+        p.stage = JS("waiting")
+        order.targetId = JS("other")
+        XCTAssertFalse(protected())
+        r.regimes.campaignOrders.delete("a")
+        XCTAssertFalse(protected())
+    }
 }

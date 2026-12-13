@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.8.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】沿海、沿河城镇背向水面的道路也能缓缓转入城门。桥头、码头和狭窄岸边仍保留原来的通路。
+// 40.8.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】军情页跟随最新国名和国色。推演中有军团加入或离开时，点选仍会找到原来的军团，已离场会给出提示。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

@@ -50,6 +50,7 @@ struct HarbourActivity {
 
 struct ArmyRow: View {
     let map: WorldMap; let army: GameState.Army
+    var liveTint: Color? = nil
     static let duties = ["attacking": "主攻", "supporting": "回援", "guarding": "把守", "staging": "集结", "converging": "汇合"]
     static func dest(_ map: WorldMap, _ a: GameState.Army) -> String {
         guard let d = a.destination, d >= 0, d < map.meta.provinces.count else { return "" }
@@ -63,7 +64,7 @@ struct ArmyRow: View {
         return "AI 自主调度"
     }
     var body: some View {
-        let tint = army.nation >= 0 && army.nation < map.meta.nations.count ? Names.color(map.meta.nations[army.nation].color) : Theme.ink2
+        let tint = liveTint ?? (map.meta.nations.indices.contains(army.nation) ? Names.color(map.meta.nations[army.nation].color) : Theme.ink2)
         HStack(spacing: 10) {
             UnitMark(unit: army.embarked == true ? "Transport" : army.unit, color: tint)
                 .frame(width: 36, height: 36)

@@ -71,6 +71,12 @@ struct MilitaryOverview: View {
         let manualOnly: Bool
         let armies: [BlockedArmy]
     }
+    struct ArmyListItem: Identifiable, Equatable {
+        let id: String
+        let armyID: String
+        let index: Int
+        let nation: Int
+    }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
     private var activeGroups: [ArmyGroupRow] {
@@ -88,11 +94,81 @@ struct MilitaryOverview: View {
             .sorted { $0.troops != $1.troops ? $0.troops > $1.troops : $0.id < $1.id }.prefix(6))
     }
 
-    private func name(_ n: Int) -> String { map.meta.nations.indices.contains(n) ? MapLayers.stateLabel(map.meta.nations[n].name, full: false) : "无主" }
-    private func color(_ n: Int) -> Color {
-        if state.nations.indices.contains(n), let css = state.nations[n].color, !css.isEmpty { return Names.color(css) }
-        return map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2
+    static func resolvedNationName(_ n: Int, state: GameState, map: WorldMap) -> String? {
+        if state.nations.indices.contains(n),
+           let live = state.nations[n].name?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !live.isEmpty {
+            return live
+        }
+        if map.meta.nations.indices.contains(n) {
+            let fallback = map.meta.nations[n].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallback.isEmpty { return fallback }
+        }
+        return nil
     }
+
+    static func resolvedNationShortName(_ n: Int, state: GameState, map: WorldMap) -> String {
+        guard let full = resolvedNationName(n, state: state, map: map) else { return "无主" }
+        let short = MapLayers.stateLabel(full, full: false).trimmingCharacters(in: .whitespacesAndNewlines)
+        return short.isEmpty ? full : short
+    }
+
+    static func resolvedNationColor(_ n: Int, state: GameState, map: WorldMap) -> Color {
+        if state.nations.indices.contains(n),
+           let css = state.nations[n].color?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !css.isEmpty {
+            return Names.color(css)
+        }
+        if map.meta.nations.indices.contains(n) {
+            let css = map.meta.nations[n].color.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !css.isEmpty { return Names.color(css) }
+        }
+        return Theme.ink2
+    }
+
+    static func resolveArmyItems(indices: [Int], in armies: [GameState.Army]) -> [ArmyListItem] {
+        var out = [ArmyListItem]()
+        out.reserveCapacity(indices.count)
+        var seen = Set<String>()
+        var anonCounter = 0
+        for index in indices {
+            guard armies.indices.contains(index) else { continue }
+            let army = armies[index]
+            let trimmed = army.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key: String
+            if !trimmed.isEmpty {
+                guard seen.insert(trimmed).inserted else { continue }
+                key = trimmed
+            } else {
+                key = "anon:\(army.nation):\(army.name)#\(anonCounter)"
+                anonCounter += 1
+            }
+            out.append(ArmyListItem(id: key, armyID: trimmed, index: index, nation: army.nation))
+        }
+        return out
+    }
+
+    static func resolveLiveArmyIndex(
+        id armyID: String,
+        nation: Int,
+        fallbackIndex: Int,
+        in armies: [GameState.Army]
+    ) -> Int? {
+        let trimmed = armyID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return armies.firstIndex(where: {
+                $0.id == trimmed && $0.nation == nation && $0.troops > 0 && $0.status != "destroyed"
+            })
+        }
+        guard armies.indices.contains(fallbackIndex) else { return nil }
+        let candidate = armies[fallbackIndex]
+        guard candidate.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              candidate.nation == nation, candidate.troops > 0, candidate.status != "destroyed" else { return nil }
+        return fallbackIndex
+    }
+
+    private func name(_ n: Int) -> String { Self.resolvedNationShortName(n, state: state, map: map) }
+    private func color(_ n: Int) -> Color { Self.resolvedNationColor(n, state: state, map: map) }
     private func place(_ p: Int) -> String { map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].name : "途中" }
     private func destinationPlace(_ destination: Int?) -> String? {
         guard let destination, map.meta.provinces.indices.contains(destination) else { return nil }
@@ -276,7 +352,9 @@ struct MilitaryOverview: View {
     }
     private var strategicPowers: [Int] {
         state.nations.indices
-            .filter { state.nations[$0].alive && $0 < map.meta.nations.count }
+            .filter { idx in
+                state.nations[idx].alive && Self.resolvedNationName(idx, state: state, map: map) != nil
+            }
             .sorted {
                 let sa = state.nations[$0].compositePower ?? Double(state.nations[$0].troops + state.nations[$0].provinces * 600)
                 let sb = state.nations[$1].compositePower ?? Double(state.nations[$1].troops + state.nations[$1].provinces * 600)
@@ -307,7 +385,7 @@ struct MilitaryOverview: View {
                         HStack(spacing: 6) {
                             ForEach(stratList, id: \.self) { nid in
                                 let on = nid == chosen
-                                let shortName = MapLayers.stateLabel(country(nid), full: false)
+                                let shortName = name(nid)
                                 Button {
                                     GameFeel.shared.tap()
                                     withAnimation(Motion.tap) { strategicNation = nid }
@@ -530,8 +608,8 @@ struct MilitaryOverview: View {
                                 manual: item.manual,
                                 retreating: item.retreating,
                                 note: item.note,
-                                onLocate: { flyTo(item.x, item.y) },
-                                onOpenDetail: { select(item.index) }
+                                onLocate: { locateBlockedArmy(item) },
+                                onOpenDetail: { selectArmy(id: item.id, nation: item.nation, fallbackIndex: item.index) }
                             )
                             if item.id != shown.last?.id { Divider2() }
                         }
@@ -564,7 +642,8 @@ struct MilitaryOverview: View {
                             let live = (g.active ?? !g.fallen) && !g.fallen
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack(spacing: 7) {
-                                    let gCul = map.meta.nations.indices.contains(g.nation) ? map.meta.nations[g.nation].culture : nil
+                                    let gCul = (state.nations.indices.contains(g.nation) ? state.nations[g.nation].culture : nil)
+                                        ?? (map.meta.nations.indices.contains(g.nation) ? map.meta.nations[g.nation].culture : nil)
                                     let gArt: UIImage? = g.fallen ? BundleArt.fallenBanner(for: gCul) : (live && (g.rank == "军神" || g.rank == "上将军") ? BundleArt.warCrest(for: gCul) : BundleArt.victoryBanner(for: gCul))
                                     ArtEmblem(image: gArt, size: 30, fallback: .military)
                                         .opacity(g.fallen ? 0.65 : 1.0)
@@ -818,8 +897,7 @@ struct MilitaryOverview: View {
     }
 
     private func country(_ n: Int) -> String {
-        if state.nations.indices.contains(n), let label = state.nations[n].name, !label.isEmpty { return label }
-        return map.meta.nations.indices.contains(n) ? map.meta.nations[n].name : "归属未明"
+        Self.resolvedNationName(n, state: state, map: map) ?? "归属未明"
     }
     private func listControl(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -832,11 +910,53 @@ struct MilitaryOverview: View {
         guard map.meta.provinces.indices.contains(province) else { return }
         flyTo(Double(map.meta.provinces[province].x), Double(map.meta.provinces[province].y))
     }
+    private func locateBlockedArmy(_ item: BlockedArmy) {
+        if let model, !item.id.isEmpty,
+           let live = model.resolveArmy(id: item.id, fallback: nil),
+           live.army.nation == item.nation,
+           live.army.x.isFinite, live.army.y.isFinite {
+            flyTo(Double(live.army.x), Double(live.army.y))
+            return
+        }
+        flyTo(item.x, item.y)
+    }
+    private func selectArmy(id armyID: String, nation: Int, fallbackIndex: Int) {
+        let trimmed = armyID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let model {
+            if !trimmed.isEmpty {
+                guard let live = model.resolveArmy(id: trimmed, fallback: nil),
+                      live.army.nation == nation else {
+                    onToast?("这支军团已变动或离场，名单正在更新")
+                    return
+                }
+                select(live.index)
+                return
+            }
+            guard let liveArmies = model.state?.armies, state.armies.indices.contains(fallbackIndex),
+                  let idx = Self.resolveLiveArmyIndex(id: "", nation: nation, fallbackIndex: fallbackIndex, in: liveArmies),
+                  liveArmies[idx].name == state.armies[fallbackIndex].name else {
+                onToast?("这支军团已变动或离场，名单正在更新")
+                return
+            }
+            select(idx)
+            return
+        }
+        guard let idx = Self.resolveLiveArmyIndex(id: trimmed, nation: nation, fallbackIndex: fallbackIndex, in: state.armies) else {
+            return
+        }
+        select(idx)
+    }
     private func armyList(_ rows: [Int]) -> some View {
-        Group2 {
-            ForEach(rows, id: \.self) { i in
-                Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.giltRow)
-                if i != rows.last { Divider2() }
+        let items = Self.resolveArmyItems(indices: rows, in: state.armies)
+        return Group2 {
+            ForEach(items) { item in
+                Button {
+                    selectArmy(id: item.armyID, nation: item.nation, fallbackIndex: item.index)
+                } label: {
+                    ArmyRow(map: map, army: state.armies[item.index], liveTint: color(item.nation))
+                }
+                .buttonStyle(.giltRow)
+                if item.id != items.last?.id { Divider2() }
             }
         }
         .padding(.horizontal, 16)

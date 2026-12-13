@@ -166,6 +166,9 @@ extension MapEngraving {
             let depth = min(1, 0.14 + (h - 48) * 0.016 + min(drop+gain,22) * 0.012)
             let bright = RGB(hex: h >= 75 ? 0xF8F1DE : 0xECDCBB)
             let dark = RGB(hex: 0x38433E)
+            // Both shoulders start at one stone colour. Warm and cool
+            // pigment build away from it, then fade into the local soil.
+            let stone = h >= 75 ? RGB(hex:0xB8B8A4) : RGB(hex:0xA49E80)
             // 脊线从高处引向坡脚，沿切向弯入支谷。交会处笔锋渐止，不以格心为公共端点。
             func crest(_ start: Point, _ end: Point, bend: Float, width: Float, opacity: Float, steps: Int) {
                 let v = end - start
@@ -183,9 +186,9 @@ extension MapEngraving {
                     let extent = width * (0.17 + profile * (1.27 - f * 0.49))
                     let lit = center + sun * (extent * 0.84)
                     let lee = center - sun * extent
-                    let alpha = profile * strength
-                    m.slope(last, center, lit, day, bright, prev * 0.53, alpha * 0.53)
-                    m.slope(last, center, lee, night, dark, prev * 0.49, alpha * 0.49)
+                    let alpha = profile * strength * 0.43
+                    m.slope(last, center, lit, day, bright, prev, alpha, crest:stone)
+                    m.slope(last, center, lee, night, dark, prev, alpha, crest:stone)
                     last = center
                     day = lit
                     night = lee

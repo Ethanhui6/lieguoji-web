@@ -222,7 +222,11 @@ extension MapRenderer {
             // its elevation, and snow holds on shelves rather than cliff walls.
             float3 rawFace = cross(dfdx(in.place),dfdy(in.place));
             float3 face = rawFace*sign(rawFace.z)*rsqrt(max(1e-18,dot(rawFace,rawFace)));
-            float3 normal = normalize(mix(in.color.xyz,face,0.28) + float3(0.0,0.0,0.0001));
+            // The shared normals carry broad hillsides. Expose a small
+            // amount of face detail only on steep, rocky ground, so a low
+            // slope cannot reveal the edges of its rendering triangles.
+            float crag = smoothstep(0.19,0.57,length(in.color.xy));
+            float3 normal = normalize(mix(in.color.xyz,face,crag*0.16) + float3(0.0,0.0,0.0001));
             float alt = in.finish.x, grade = in.color.w;
             float2 xy = in.place.xy;
             float ridge = fbm2(xy*0.58 + normal.xy*0.78);

@@ -24,10 +24,17 @@ public struct ColoredMesh: Sendable {
     /// 三点颜色与透明度由 GPU 插值，起伏、叶缘无需为柔边另叠实心多边形。
     mutating func slope(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>,
                         _ color: RGB, _ first: Float, _ last: Float) {
-        vertex(a.x, a.y, color, first)
-        vertex(b.x, b.y, color, last)
+        slope(a,b,c,d,color,first,last,crest:color)
+    }
+
+    mutating func slope(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>,
+                        _ color: RGB, _ first: Float, _ last: Float, crest spine: RGB) {
+        // Straight alpha interpolates the shoulder pigment separately from
+        // the fade. Neighbouring slopes meet at the same colour and opacity.
+        vertex(a.x, a.y, spine, first)
+        vertex(b.x, b.y, spine, last)
         vertex(c.x, c.y, color, 0)
-        vertex(a.x, a.y, color, first)
+        vertex(a.x, a.y, spine, first)
         vertex(c.x, c.y, color, 0)
         vertex(d.x, d.y, color, 0)
     }

@@ -151,6 +151,26 @@ final class CoastGeometryTests: XCTestCase {
         XCTAssertTrue(mixed.allSatisfy(\.isFinite))
     }
 
+    func testRidgeShouldersShareTheirSpine() throws {
+        var map = try world()
+        // Isolate exactly the two slope strips emitted by each ridge span.
+        map.biome = [UInt8](repeating:0,count:map.cellCount)
+        let v = MapLayers.relief(map).vertices
+        XCTAssertFalse(v.isEmpty)
+        XCTAssertTrue(v.count.isMultiple(of:72))
+        guard v.count.isMultiple(of:72) else { return }
+        var lit = 0
+        for i in stride(from:0,to:v.count,by:72) {
+            // Start and end of the spine must agree in XY, RGB and alpha.
+            guard v[i..<(i+12)].elementsEqual(v[(i+36)..<(i+48)]),
+                  v[i+17] == 0, v[i+53] == 0 else {
+                return XCTFail("Discontinuous ridge at float \(i)")
+            }
+            if v[i+11] > 0.01 && v[i+14] > v[i+50] { lit += 1 }
+        }
+        XCTAssertGreaterThan(lit,0)
+    }
+
     func testEngravingIsDeterministicAndRoadsRespectWater() throws {
         let map = try world()
         let coast = MapEngraving.CoastIndex(map)

@@ -1,6 +1,13 @@
 import Foundation
 
 public extension GameState.Siege {
+    static func active(in state: GameState, province: Int) -> GameState.Siege? {
+        for record in state.sieges where record.province == province {
+            if let valid = record.current(in: state) { return valid }
+        }
+        return nil
+    }
+
     /// Reject obsolete fortifications when the city has already changed hands.
     func current(in state: GameState) -> GameState.Siege? {
         guard progress.isFinite, state.owners.indices.contains(province) else { return nil }
@@ -104,7 +111,8 @@ public struct ProvinceBattleSnapshot: Sendable {
         public let defendsProvince: Bool
         public let left: Side
         public let right: Side
-        public let phase: Phase
+        public fileprivate(set) var phase: Phase
+        public fileprivate(set) var isSiege = false
         public let contactCount: Int
         /// Only the opposing units on this particular front, ordered by stable ID.
         public let opponents: [String: [Opponent]]
@@ -133,7 +141,7 @@ public struct ProvinceBattleSnapshot: Sendable {
         init(_ first: Int, _ second: Int) { a = min(first, second); b = max(first, second) }
     }
 
-    public init(state: GameState, province: Int, focusNation: Int = -1) {
+    public init(state: GameState, province: Int, focusNation: Int = -1, reportedAttacker: Int? = nil) {
         self.province = province
         day = state.day
         guard state.owners.indices.contains(province) else {
@@ -141,7 +149,11 @@ public struct ProvinceBattleSnapshot: Sendable {
             return
         }
         let controller = state.owners[province]
-        let localSiege = state.sieges.first { $0.province == province }
+        var localSiege = GameState.Siege.active(in: state, province: province)
+        if localSiege?.attacker == nil, let attacker = reportedAttacker,
+           attacker != controller, state.nations.indices.contains(attacker) {
+            localSiege?.attacker = attacker
+        }
         siege = localSiege
         // The event stream is a rolling window. Only show records actually tied
         // to this place. Events lack a war ID, so do not assign them to a side.
@@ -199,7 +211,6 @@ public struct ProvinceBattleSnapshot: Sendable {
             let phase: Front.Phase
             if contactCount > 0 { phase = .engaged }
             else if r.present.isEmpty || (l.present.isEmpty && !l.withdrawing.isEmpty) { phase = .withdrawal }
-            else if home && localSiege != nil { phase = .besieged }
             else if l.present.isEmpty { phase = .incursion }
             else { phase = .standoff }
             let elapsed = war.flatMap { conflict -> Int? in
@@ -235,6 +246,22 @@ public struct ProvinceBattleSnapshot: Sendable {
                 let left = pair.b == controller ? pair.b : pair.a
                 let right = left == pair.a ? pair.b : pair.a
                 append(id: "pair-\(pair.a)-\(pair.b)", war: nil, left: [left], right: [right], first: left, second: right)
+            }
+        }
+        // Local snapshots identify the attacking nation. Compact or old frames
+        // may have only the city owner. Do not mark every war as a siege.
+        if let siege = localSiege {
+            let candidates = results.indices.filter { index in
+                let line = results[index]
+                guard line.defendsProvince, !line.right.present.isEmpty else { return false }
+                if let attacker = siege.attacker {
+                    return line.right.present.contains { $0.nation == attacker }
+                }
+                return true
+            }
+            if candidates.count == 1, let index = candidates.first {
+                results[index].isSiege = true
+                if results[index].phase != .engaged { results[index].phase = .besieged }
             }
         }
         if focusNation >= 0, let i = results.firstIndex(where: { front in

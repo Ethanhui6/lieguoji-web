@@ -75,8 +75,7 @@ enum ProvinceBattleFocus: Equatable {
         case .siege(let holder):
             guard snapshot.siege != nil, state.owners.indices.contains(snapshot.province),
                   state.owners[snapshot.province] == holder else { return nil }
-            return snapshot.fronts.first(where: { $0.defendsProvince && $0.phase == .besieged })
-                ?? snapshot.fronts.first(where: { $0.defendsProvince })
+            return snapshot.fronts.first(where: { $0.isSiege })
         case .contact(let a, let b):
             guard let contacts = state.contacts, contacts.contains(where: { pair in
                 guard pair.count == 2, state.armies.indices.contains(pair[0]),
@@ -86,8 +85,7 @@ enum ProvinceBattleFocus: Equatable {
                     && ((x.id == a && y.id == b) || (x.id == b && y.id == a))
             }) else { return nil }
             return snapshot.fronts.first { f in
-                (f.left.engagedIDs.contains(a) && f.right.engagedIDs.contains(b))
-                    || (f.left.engagedIDs.contains(b) && f.right.engagedIDs.contains(a))
+                f.opponents[a]?.contains(where: { $0.id == b }) == true
             }
         }
     }
@@ -113,8 +111,7 @@ struct BattleBoard: View {
     }
 
     private func tint(_ nation: Int) -> Color {
-        if state.nations.indices.contains(nation), let css = state.nations[nation].color { return Names.color(css) }
-        return map.meta.nations.indices.contains(nation) ? Names.color(map.meta.nations[nation].color) : Theme.ink2
+        MilitaryOverview.resolvedNationColor(nation, state: state, map: map)
     }
 
     private func heading(_ front: ProvinceBattleSnapshot.Front) -> String {
@@ -181,6 +178,11 @@ struct BattleBoard: View {
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+            .onChange(of: province) { _, _ in selectedID = nil }
+            .onChange(of: battleFocus) { _, _ in selectedID = nil }
+            .onChange(of: fronts.map(\.id)) { _, ids in
+                if let chosen = selectedID, !ids.contains(chosen) { selectedID = nil }
+            }
         } else if showEmpty {
             Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
                 .font(Theme.body).foregroundStyle(Theme.ink2)
@@ -191,7 +193,7 @@ struct BattleBoard: View {
 
     private func phase(_ front: ProvinceBattleSnapshot.Front) -> String {
         switch front.phase {
-        case .engaged: return "交战中"
+        case .engaged: return front.isSiege ? "围城交战中" : "交战中"
         case .besieged: return "城防受压"
         case .standoff:
             let engaged: (GameState.Army) -> Bool = { $0.status == "fighting" }
@@ -675,6 +677,34 @@ struct ProvinceBattleRecords: View {
     }
 }
 
+/// The current frame owns the siege and its remaining defence. Only matching
+/// details from today may supply an attacker missing from a compact frame.
+struct ProvinceSiegeReport {
+    let siege: GameState.Siege
+    let detail: ProvinceInfo.SiegeInfo?
+
+    init?(state: GameState, province: Int, info: ProvinceInfo?) {
+        guard var active = GameState.Siege.active(in: state, province: province) else { return nil }
+        var confirmed: ProvinceInfo.SiegeInfo?
+        if let info, info.controller == active.nation, info.reportDay == state.day {
+            let matches = (info.sieges ?? []).filter { row in
+                guard row.maximum.isFinite, row.maximum > 0, row.resistance.isFinite,
+                      row.resistance >= 0, row.resistance <= row.maximum,
+                      state.nations.indices.contains(row.nation), row.nation != active.nation,
+                      active.attacker == nil || row.nation == active.attacker else { return false }
+                // The compact frame rounds a fraction to ten-thousandths.
+                return abs(row.resistance / row.maximum - active.progress) <= 0.00011
+            }
+            if matches.count == 1, let hit = matches.first {
+                active.attacker = hit.nation
+                confirmed = hit
+            }
+        }
+        siege = active
+        detail = confirmed
+    }
+}
+
 /// 战争状态, 城市防御力 / 占领进度 and 生物群系分布 of a province.
 struct ProvinceWarView: View {
     let info: ProvinceInfo
@@ -682,11 +712,6 @@ struct ProvinceWarView: View {
     let state: GameState?
     let map: WorldMap
     let province: Int
-    private var currentSieges: [ProvinceInfo.SiegeInfo] {
-        guard let state, state.sieges.contains(where: { $0.province == province }),
-              info.controller == owner, info.reportDay == state.day else { return [] }
-        return info.sieges ?? []
-    }
     static let biomeNames = ["海滨", "炎热荒漠", "寒冷荒漠", "稀树草原", "草原", "热带季雨林", "温带森林", "热带雨林", "温带雨林", "针叶林", "苔原", "冰川", "沼泽"]
     var body: some View {
         let enemies = state.flatMap { $0.nations.indices.contains(owner) ? $0.nations[owner].enemies : nil } ?? []
@@ -704,10 +729,11 @@ struct ProvinceWarView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             }
-            ForEach(Array(currentSieges.enumerated()), id: \.offset) { _, s in
+            if let state, let report = ProvinceSiegeReport(state: state, province: province, info: info),
+               report.siege.nation == owner {
                 Divider2()
-                let who = s.nation >= 0 && s.nation < map.meta.nations.count ? map.meta.nations[s.nation].name : "敌军"
-                let done = s.maximum > 0 ? max(0, min(1, 1 - s.resistance / s.maximum)) : 0
+                let who = report.siege.attacker.flatMap { MilitaryOverview.resolvedNationName($0, state: state, map: map) } ?? "敌军"
+                let done = 1 - report.siege.progress
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("\(who)围城 · 占领进度").font(Theme.body).foregroundStyle(Theme.ink2)
@@ -721,7 +747,13 @@ struct ProvinceWarView: View {
                         }
                     }
                     .frame(height: 5)
-                    Text("城防余 \(Int(s.resistance.rounded()))／\(Int(s.maximum.rounded()))").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    if let s = report.detail, let remaining = Int(exactly: s.resistance.rounded()),
+                       let capacity = Int(exactly: s.maximum.rounded()) {
+                        Text("城防余 \(remaining)／\(capacity)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    } else {
+                        Text("城防剩余 \(Int((report.siege.progress * 100).rounded()))%")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 9)
             }

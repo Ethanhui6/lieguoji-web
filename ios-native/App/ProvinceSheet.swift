@@ -318,9 +318,10 @@ struct ProvinceSheet: View {
             let owner = model.state.flatMap { $0.owners.indices.contains(province) ? $0.owners[province] : nil } ?? p.nation
             let nation = owner >= 0 && owner < map.meta.nations.count ? map.meta.nations[owner] : nil
             let world = model.worldID
-            let reading = bodyReady ? model.state.map { state in
-                battleReading.read(ProvinceReadingKey(world: world, province: province, state: state)) {
-                    ProvinceBattleSnapshot(state: state, province: province)
+            let reading: ProvinceBattleSnapshot? = bodyReady ? model.state.map { state in
+                let attacker = ProvinceSiegeReport(state: state, province: province, info: info)?.siege.attacker
+                return battleReading.read(ProvinceReadingKey(world: world, province: province, state: state, siegeAttacker: attacker)) {
+                    ProvinceBattleSnapshot(state: state, province: province, reportedAttacker: attacker)
                 }
             } : nil
             let armies = reading?.local ?? []
@@ -411,7 +412,7 @@ struct ProvinceSheet: View {
                                         .foregroundStyle(Theme.seal)
                                     Text("城防剩余").font(Theme.body).foregroundStyle(Theme.ink)
                                     Spacer()
-                                    if owner >= 0 { NationChip(map: map, nation: owner) }
+                                    if owner >= 0 { NationChip(map: map, nation: owner, state: model.state) }
                                     let pct = Int((min(1.0, max(0.0, siege.progress)) * 100).rounded())
                                     Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
                                 }

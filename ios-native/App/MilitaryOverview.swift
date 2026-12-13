@@ -205,15 +205,10 @@ struct MilitaryOverview: View {
         var seen = Set<Int>(), all = [SiegeItem]()
         var counts = [Int: Int]()
         for siege in state.sieges {
-            let p = siege.province
-            guard p >= 0, p < provinceCount, state.owners.indices.contains(p),
-                  siege.progress.isFinite else { continue }
-            let holder = state.owners[p]
-            guard state.nations.indices.contains(holder),
-                  siege.nation == holder || siege.nation == -1, seen.insert(p).inserted else { continue }
-            let share = siege.progress > 1 ? siege.progress / 100 : siege.progress
-            all.append(SiegeItem(province: p, holder: holder, remaining: min(1, max(0, share))))
-            counts[holder, default: 0] += 1
+            guard let live = siege.current(in: state), live.province < provinceCount,
+                  seen.insert(live.province).inserted else { continue }
+            all.append(SiegeItem(province: live.province, holder: live.nation, remaining: live.progress))
+            counts[live.nation, default: 0] += 1
         }
         let active = nation.flatMap { counts[$0] == nil ? nil : $0 }
         let items = all.filter { active == nil || $0.holder == active }.sorted { a, b in
@@ -227,11 +222,7 @@ struct MilitaryOverview: View {
     }
 
     static func stillUnderSiege(_ item: SiegeItem, in state: GameState) -> Bool {
-        guard state.owners.indices.contains(item.province), state.owners[item.province] == item.holder,
-              state.nations.indices.contains(item.holder) else { return false }
-        return state.sieges.contains {
-            $0.province == item.province && ($0.nation == item.holder || $0.nation == -1) && $0.progress.isFinite
-        }
+        GameState.Siege.active(in: state, province: item.province)?.nation == item.holder
     }
 
     private func clashPlace(_ a: GameState.Army, _ b: GameState.Army) -> String {

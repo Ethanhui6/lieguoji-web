@@ -23,12 +23,14 @@ struct ProvinceReadingKey: Equatable {
     let nations: [GameState.Nation]
     let wars: [GameState.War]
     let sieges: [GameState.Siege]
+    let siegeAttacker: Int?
     let contacts: [[Int]]?
     let events: [GameState.Event]
     let removals: [GameState.ArmyRemoval]?
     let armies: [GameState.Army]
 
-    init(world: UUID, province: Int, state: GameState) {
+    init(world: UUID, province: Int, state: GameState, siegeAttacker: Int? = nil) {
+        self.siegeAttacker = siegeAttacker
         self.world = world
         self.province = province
         day = state.day

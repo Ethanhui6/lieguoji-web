@@ -157,6 +157,32 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertEqual(legacy.current(in: frame)?.progress, 0.6)
     }
 
+    func testContestedCityUsesTheCurrentAttackerAndDoesNotLabelEveryWar() throws {
+        let second = GameState.War(id: 4, attacker: 3, defender: 0, casusBelli: "", goal: "", startDay: 8, participants: [])
+        let armies = [army("defender", 0, 150), army("visitor", 1, 80), army("besieger", 3, 270)]
+        let records: [GameState.Siege] = [
+            .init(province: 0, nation: 1, progress: 0.03, attacker: 0),
+            .init(province: 0, nation: 0, progress: .nan, attacker: 1),
+            .init(province: 0, nation: 0, progress: 64, attacker: 3)
+        ]
+        let frame = fixture(armies, wars: [war, second], sieges: records, contacts: [[0, 2]])
+        let view = ProvinceBattleSnapshot(state: frame, province: 0)
+        XCTAssertEqual(view.siege?.progress, 0.64)
+        XCTAssertEqual(view.fronts.filter(\.isSiege).count, 1)
+        XCTAssertEqual(view.fronts.first(where: \.isSiege)?.war?.id, second.id)
+        XCTAssertEqual(view.fronts.first(where: \.isSiege)?.phase, .engaged)
+        XCTAssertEqual(view.fronts.first(where: { $0.war?.id == war.id })?.phase, .standoff)
+        let captured = fixture(armies, owner: 2, wars: [war, second], sieges: records)
+        XCTAssertNil(ProvinceBattleSnapshot(state: captured, province: 0).siege)
+        let compact = fixture(armies, wars: [war, second], sieges: [.init(province: 0, nation: -1, progress: 0.8)])
+        XCTAssertFalse(ProvinceBattleSnapshot(state: compact, province: 0).fronts.contains(where: \.isSiege))
+        let restored = ProvinceBattleSnapshot(state: compact, province: 0, reportedAttacker: 3)
+        XCTAssertEqual(restored.fronts.first(where: \.isSiege)?.war?.id, second.id)
+        XCTAssertEqual(restored.fronts.first(where: \.isSiege)?.phase, .besieged)
+        let lifted = fixture(armies, wars: [war, second])
+        XCTAssertNil(ProvinceBattleSnapshot(state: lifted, province: 0, reportedAttacker: 3).siege)
+    }
+
     func testSiegeRetreatNoBattleAndRecordScoping() throws {
         let onlyEnemy = [army("a", 1, 12)]
         let siege = GameState.Siege(province: 0, nation: 0, progress: 0.81)

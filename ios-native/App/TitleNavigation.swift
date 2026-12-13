@@ -69,7 +69,7 @@ enum TitleMapMiniature {
     }
 }
 
-private struct TitleRecentWorld: Identifiable {
+struct TitleRecentWorld: Identifiable {
     let id: String
     let title: String
     let dateText: String
@@ -79,12 +79,12 @@ private struct TitleRecentWorld: Identifiable {
     let archive: ArchivedWorld?
 }
 
-private struct TitleWorldList {
+struct TitleWorldList {
     var rows: [TitleRecentWorld] = []
     var needsRecovery = false
 
     // 先列出卷宗索引，再限量核验；列表消失时不继续读下一份大存档。
-    static func read(primary: URL, backup: URL, index: URL, folder: URL) -> Self {
+    static func read(primary: URL, backup: URL, index: URL, folder: URL, limit: Int = 3) -> Self {
         var list = Self()
         func entry(_ url: URL, id: String, fallback: String, archive: ArchivedWorld? = nil) -> TitleRecentWorld? {
             guard !Task.isCancelled, let bytes = try? WorldSaveStore.data(url),
@@ -92,6 +92,7 @@ private struct TitleWorldList {
             let fingerprint = WorldSaveStore.fingerprint(bytes)
             var card = archive
             if let expected = card?.payloadID, expected != fingerprint { return nil }
+            if card?.payloadID == nil { card?.visit = nil }
             card?.payloadID = fingerprint
             let current = id == "primary" ? LocalWorldArchive.readCard(at: index, matching: bytes) : nil
             let metadata = card ?? (current?.payloadID == fingerprint ? current : nil)
@@ -111,9 +112,9 @@ private struct TitleWorldList {
         } else if WorldSaveStore.regular(primary) || WorldSaveStore.regular(backup) {
             list.needsRecovery = true
         }
-        guard !Task.isCancelled else { return list }
+        guard !Task.isCancelled, list.rows.count < limit else { return list }
         for card in LocalWorldArchive.cards(folder).prefix(3) {
-            guard !Task.isCancelled, list.rows.count < 3 else { break }
+            guard !Task.isCancelled, list.rows.count < limit else { break }
             let url = folder.appendingPathComponent(card.id + ".lgj")
             guard card.recovered != true, let row = entry(url, id: "archive-" + card.id, fallback: "本机卷宗", archive: card) else {
                 list.needsRecovery = true

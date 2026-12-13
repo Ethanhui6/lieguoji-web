@@ -3,7 +3,7 @@ import Combine
 import UIKit
 import LieguojiCore
 
-// MARK: - 「史官行宫」100% 极简 4.3 宣纸风网游云端中心（行宫 / 云档 / 更新 / 驿报 / 史榜 / 司礼监）
+// MARK: - 史官行宫 · 续玩、同步、下载与恢复
 
 struct OnlineHubSheet: View {
     @ObservedObject var platform: OnlinePlatform
@@ -11,6 +11,7 @@ struct OnlineHubSheet: View {
     @ObservedObject var model: GameModel
     var initialTab: String
     var onOpenArchive: (() -> Void)?
+    let onResume: (TitleRecentWorld?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var tab: String
@@ -27,13 +28,15 @@ struct OnlineHubSheet: View {
         hotPack: HotPackManager = HotPackManager.shared,
         model: GameModel,
         initialTab: String = "profile",
-        onOpenArchive: (() -> Void)? = nil
+        onOpenArchive: (() -> Void)? = nil,
+        onResume: @escaping (TitleRecentWorld?) -> Void
     ) {
         self.platform = platform
         self.hotPack = hotPack
         self.model = model
         self.initialTab = initialTab
         self.onOpenArchive = onOpenArchive
+        self.onResume = onResume
         _tab = State(initialValue: initialTab)
     }
 
@@ -67,11 +70,14 @@ struct OnlineHubSheet: View {
     }
 
     private var headerSubtitle: String {
-        if let srv = platform.server {
-            let rtt = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
-            return "\(srv.name) · \(srv.onlineCount) 人在线\(rtt)"
+        switch tab {
+        case "saves": return "本机留卷 · 跨设备同步"
+        case "update": return "版本下载 · 选装街区 · 资源管理"
+        case "notices": return "公告与来信"
+        case "rank": return "历代功业"
+        case "admin": return "管理与维护"
+        default: return "续阅山河 · 存档与恢复"
         }
-        return "云端账号 · 云档同步 · 极速更新中心"
     }
 
     var body: some View {
@@ -85,6 +91,7 @@ struct OnlineHubSheet: View {
                     )
 
                     ChipPicker(items: tabItems, selection: $tab)
+                        .disabled(model.palaceRecovery.busy)
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                     if let toast {
@@ -114,9 +121,10 @@ struct OnlineHubSheet: View {
                                 dismiss()
                                 onOpenArchive?()
                             },
-                            onDismiss: { dismiss() },
+                            onDismiss: { onResume(nil) },
                             onToast: showToast
                         )
+                        .id(platform.archiveSession)
                     case "update":
                         HubUpdateTabView(
                             platform: platform,
@@ -151,11 +159,9 @@ struct OnlineHubSheet: View {
                             model: model,
                             onOpenAuth: { showAuth = true },
                             onOpenBind: { showBind = true },
-                            onOpenAdmin: { tab = "admin" },
                             onOpenSavesTab: { tab = "saves" },
-                            onOpenAppUpdate: { showAppUpdate = true },
-                            onOpenHotUpdate: { showHotUpdate = true },
-                            onShowNotes: { showReleaseNotes = true },
+                            onOpenDownloads: { tab = "update" },
+                            onResume: onResume,
                             onOpenArchive: {
                                 dismiss()
                                 onOpenArchive?()
@@ -168,9 +174,9 @@ struct OnlineHubSheet: View {
             }
             .scrollIndicators(.hidden)
             .background(MemorialPaper().ignoresSafeArea())
-            .task {
+            .interactiveDismissDisabled(model.palaceRecovery.busy)
+            .task(id: platform.archiveSession) {
                 if platform.isLoggedIn { await platform.refreshInbox() }
-                await platform.refreshLeaderboard()
             }
             .task(id: toastSerial) {
                 guard toastSerial > 0, toast != nil else { return }
@@ -329,11 +335,9 @@ private struct HubProfileTabView: View {
     @ObservedObject var model: GameModel
     let onOpenAuth: () -> Void
     let onOpenBind: () -> Void
-    let onOpenAdmin: () -> Void
     let onOpenSavesTab: () -> Void
-    let onOpenAppUpdate: () -> Void
-    let onOpenHotUpdate: () -> Void
-    let onShowNotes: () -> Void
+    let onOpenDownloads: () -> Void
+    let onResume: (TitleRecentWorld?) -> Void
     let onOpenArchive: () -> Void
     let onToast: (String) -> Void
 
@@ -344,9 +348,6 @@ private struct HubProfileTabView: View {
     @State private var editSealStyle = "cinnabar"
     @State private var savingProfile = false
     @State private var checkinBusy = false
-    @State private var syncBusy = false
-    @State private var probeBusy = false
-    @State private var checkBusy = false
     @State private var linkBusy = false
     @State private var confirmLogout = false
 
@@ -383,33 +384,30 @@ private struct HubProfileTabView: View {
         return ("九州云服 v20 待命中", "已锁定当前进度不回退 · 点下方一键重连最快云服专线", 1, Theme.gold, false)
     }
 
-    private var bestMirrorHint: String {
-        if probeBusy || platform.probingMirrors { return "正在测速全网节点…" }
-        if let best = platform.mirrorResults.first(where: { $0.ok }) {
-            let lat = best.latencyMs.map { "\($0)ms" } ?? ""
-            return "\(best.name) · \(best.speedText)" + (lat.isEmpty ? "" : " (\(lat))")
-        }
-        return "一键检测最快下载源"
-    }
-
-    private var updateTileHint: String {
-        if checkBusy || platform.checkingUpdate { return "正在检测云端版本…" }
-        if let upd = platform.updateInfo, upd.hasAppUpdate {
-            return "发现 v\(upd.latestVersion) · 点击更新"
-        }
-        if hotPack.hasPendingUpdate {
-            return "热更包 \(HotPackManager.formatBytes(hotPack.pendingBytes))"
-        }
-        return "当前 v\(OnlinePlatform.currentVersionString) · 点击检测"
-    }
-
     var body: some View {
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
+                PalaceDesk(model: model, platform: platform, hotPack: hotPack,
+                           onResume: onResume, onSync: onOpenSavesTab, onDownloads: onOpenDownloads,
+                           onArchive: onOpenArchive)
+                SectionLabel("史官名帖")
                 profileCard
-                quickActionGrid
-                computeControlCard
-                bottomBar
+                DisclosureGroup {
+                    computeControlCard
+                } label: {
+                    Text("连接详情与推演线路")
+                        .font(Theme.body).foregroundStyle(Theme.ink)
+                        .frame(minHeight: 44)
+                        .padding(.leading, Theme.Layout.pageInset)
+                }
+                .tint(Theme.tealInk)
+                .padding(.trailing, Theme.Layout.pageInset)
+                if platform.isLoggedIn {
+                    EditorialTactileButton(title: "退出账号", icon: .close, compact: true, fullWidth: true) {
+                        confirmLogout = true
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
             }
             .confirmationDialog("退出当前云端账号？本地存档不受影响。", isPresented: $confirmLogout, titleVisibility: .visible) {
                 Button("退出登临", role: .destructive) {
@@ -422,48 +420,22 @@ private struct HubProfileTabView: View {
 
     @ViewBuilder private var profileCard: some View {
         if let user = platform.user, platform.isLoggedIn {
-            // 史官名刺 · 宋版双线宣纸书法主卡
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 13) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(Theme.wash.opacity(0.62))
-                            .frame(width: 58, height: 58)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(Theme.line, lineWidth: 0.75)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                    .strokeBorder(SealInkPalette.color(for: user.sealStyle).opacity(0.24), lineWidth: 0.5)
-                                    .padding(2.5)
-                            )
-                        PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 42, filled: true)
-                    }
-
-                    VStack(alignment: .leading, spacing: 3.5) {
-                        HStack(spacing: 6) {
-                            Text(user.nickname)
-                                .font(Theme.serif(20))
-                                .tracking(0.8)
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(nil)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 44, filled: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(user.nickname)
+                            .font(Theme.serif(20)).foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(user.isAdminAccount ? "御前司礼" : (user.isGuest ? "游方史官" : user.id))
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .textSelection(.enabled)
+                        if !user.bio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(user.bio).font(Theme.label).foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
-                            PaperTag(
-                                text: user.isAdminAccount ? "御前司礼" : (user.isGuest ? "游方史官" : user.id),
-                                color: (user.isAdminAccount || user.isGuest) ? Theme.seal : Theme.ink2,
-                                size: 10
-                            )
                         }
-                        Text(user.bio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "笔削春秋，记述万邦兴衰" : user.bio)
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                        Text("\(user.rank.grade) · \(user.rank.title)")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
                     }
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         GameFeel.shared.tap()
                         editNick = user.nickname
@@ -472,85 +444,31 @@ private struct HubProfileTabView: View {
                         editSealStyle = user.sealStyle
                         withAnimation(Motion.panel) { editing.toggle() }
                     } label: {
-                        PhosphorIcon(glyph: editing ? .close : .edit, size: 15, weight: .light)
-                            .foregroundStyle(editing ? Theme.seal : Theme.ink2)
-                            .frame(width: 32, height: 32)
-                            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
+                        PhosphorIcon(glyph: editing ? .close : .edit, size: 18, weight: .light)
+                            .foregroundStyle(Theme.tealInk)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltSubtle)
+                    .accessibilityLabel(editing ? "收起编辑" : "修缮名帖与御印")
                 }
 
-                // 书法品秩晋升刻度仪
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(user.rank.nextTitle.isEmpty ? "一代史圣 · 满秩" : "晋升「\(user.rank.nextTitle)」")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.ink2)
-                        Spacer()
-                        Text(user.rank.nextTitle.isEmpty ? "功勋 \(user.exp)" : "\(user.exp) / \(user.rank.nextExp) 功勋")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
-                            .monospacedDigit()
-                    }
-                    InkBar(fraction: user.rank.progress, color: Theme.seal, track: Theme.wash, height: 4, gradient: true)
-                    HStack {
-                        Text(user.rank.title)
-                            .font(Theme.sans(10.5))
-                            .foregroundStyle(Theme.ink2.opacity(0.85))
-                        Spacer()
-                        Text("\(Int((user.rank.progress * 100).rounded()))%")
-                            .font(Theme.sans(10.5))
-                            .foregroundStyle(Theme.ink2.opacity(0.75))
-                            .monospacedDigit()
-                        Spacer()
-                        Text(user.rank.nextTitle.isEmpty ? "满秩" : user.rank.nextTitle)
-                            .font(Theme.sans(10.5))
-                            .foregroundStyle(user.rank.nextTitle.isEmpty ? Theme.seal : Theme.ink2.opacity(0.85))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(user.rank.grade) · \(user.rank.title) · \(user.exp) 功勋")
+                        .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                    if !user.rank.nextTitle.isEmpty {
+                        InkBar(fraction: user.rank.progress, color: Theme.tealInk, track: Theme.wash, height: 2)
+                        Text("\(user.rank.nextExp) 功勋可晋升「\(user.rank.nextTitle)」")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                 }
-
-                // 三列清雅数据栏（品秩 / 签到连胜 / 云端卷宗）
-                VStack(spacing: 0) {
-                    Rectangle().fill(Theme.hairline).frame(height: 0.75)
-                    HStack(spacing: 0) {
-                        heroStatColumn(
-                            label: "史官品秩",
-                            value: user.rank.grade,
-                            sub: "功勋 \(user.exp)",
-                            accent: true
-                        )
-                        Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 38)
-                        heroStatColumn(
-                            label: "签到连胜",
-                            value: "\(user.checkinStreak) 日",
-                            sub: "累计 \(user.totalCheckins) 日",
-                            accent: false
-                        )
-                        Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 38)
-                        Button {
-                            GameFeel.shared.tap()
-                            onOpenSavesTab()
-                        } label: {
-                            heroStatColumn(
-                                label: "云端卷宗",
-                                value: "\(user.cloudSaveCount)/\(user.cloudSaveQuota)",
-                                sub: "专属云库 ›",
-                                accent: false
-                            )
-                        }
-                        .buttonStyle(.giltRow)
-                    }
-                    .padding(.vertical, 10)
-                    Rectangle().fill(Theme.hairline).frame(height: 0.75)
-                }
-
+                Divider2()
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(user.checkedInToday ? "今日已临朝落印" : "每日临朝签到")
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
-                        Text(user.checkedInToday ? "明日再来续写连签佳绩" : "落印即获 +15 功勋与连胜记录")
+                        Text("连签 \(user.checkinStreak) 日 · 累计 \(user.totalCheckins) 日")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                     }
@@ -573,26 +491,9 @@ private struct HubProfileTabView: View {
                     }
                 }
             }
-            .padding(15)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                    .strokeBorder(Theme.line, lineWidth: 0.8)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                    .strokeBorder(Theme.seal.opacity(0.18), lineWidth: 0.5)
-                    .padding(2.5)
-                    .allowsHitTesting(false)
-            )
+            .padding(16)
+            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
-
-            if user.isAdminAccount {
-                EditorialTactileButton(title: "进入御前司礼监 · 管理员控制台", icon: .crown, solid: true, fullWidth: true) {
-                    onOpenAdmin()
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-            }
 
             if user.isGuest {
                 Group2 {
@@ -639,186 +540,16 @@ private struct HubProfileTabView: View {
                 HStack(spacing: 12) {
                     PlayerSealBadge(char: "宫", style: "cinnabar", size: 42, filled: true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("登临云端行宫").font(Theme.serif(18)).foregroundStyle(Theme.ink)
-                        Text("解锁 20 卷高速云档、每日签到、定制御印与天下史榜").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        Text("登录史官账号").font(Theme.serif(18)).foregroundStyle(Theme.ink)
+                        Text("在其他设备接续游戏，或定制自己的御印。").font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                 }
-                SealButton(title: "前往列国登临阁（登录 / 注册）") { onOpenAuth() }
+                SealButton(title: "登录或注册") { onOpenAuth() }
             }
-            .padding(15)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                    .padding(2.5)
-                    .allowsHitTesting(false)
-            )
+            .padding(16)
+            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
-    }
-
-    private func heroStatColumn(label: String, value: String, sub: String, accent: Bool) -> some View {
-        VStack(spacing: 3) {
-            Text(label)
-                .font(Theme.sans(11))
-                .foregroundStyle(Theme.ink2)
-            Text(value)
-                .font(Theme.serif(16.5))
-                .foregroundStyle(accent ? Theme.seal : Theme.ink)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(sub)
-                .font(Theme.sans(10.5))
-                .foregroundStyle(Theme.ink2.opacity(0.82))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-    }
-
-    private var quickActionGrid: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("行宫快捷指令")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                quickTile(
-                    title: syncBusy ? "正在同步…" : "立即同步云档",
-                    detail: (model.state == nil && !model.hasSave) ? "前往查看已有云档" : "压缩上传当前世界",
-                    icon: .save,
-                    highlight: false,
-                    disabled: syncBusy
-                ) {
-                    if model.state == nil && !model.hasSave {
-                        onOpenSavesTab()
-                        return
-                    }
-                    Task {
-                        syncBusy = true
-                        let res = await model.uploadCurrentToCloud()
-                        syncBusy = false
-                        switch res {
-                        case .success(let card):
-                            await platform.refreshUserProfile()
-                            GameFeel.shared.notify(.success)
-                            onToast("已同步云档「\(card.title)」（\(card.sizeText)）")
-                        case .failure(let err):
-                            GameFeel.shared.notify(.error)
-                            onToast(err.localizedDescription)
-                        }
-                    }
-                }
-
-                quickTile(
-                    title: (probeBusy || platform.probingMirrors) ? "全网测速中…" : "全网节点测速",
-                    detail: bestMirrorHint,
-                    icon: .speed,
-                    highlight: false,
-                    disabled: probeBusy || platform.probingMirrors
-                ) {
-                    Task {
-                        probeBusy = true
-                        let ms = await platform.pingServer()
-                        await platform.probeDownloadMirrors()
-                        probeBusy = false
-                        let pingStr = ms.map { "平台 \($0)ms" } ?? "平台测速超时"
-                        if let best = platform.mirrorResults.first(where: { $0.ok }) {
-                            let lat = best.latencyMs.map { "\($0)ms" } ?? ""
-                            let spd = best.speedMBs.map { String(format: " · %.1f MB/s", $0) } ?? ""
-                            GameFeel.shared.notify(.success)
-                            onToast("\(pingStr) · 最快下载源：\(best.name)（\(lat)\(spd)）")
-                        } else {
-                            onToast("\(pingStr) · 节点测速完成")
-                        }
-                    }
-                }
-
-                quickTile(
-                    title: checkBusy ? "检测更新中…" : "检查版本更新",
-                    detail: updateTileHint,
-                    icon: .refresh,
-                    highlight: platform.updateInfo?.hasAppUpdate == true || hotPack.hasPendingUpdate,
-                    disabled: checkBusy || platform.checkingUpdate || hotPack.checking
-                ) {
-                    Task {
-                        checkBusy = true
-                        let check = await platform.checkClientRelease()
-                        if check.applied { await model.applyCloud() }
-                        let hasPack = await hotPack.checkManifest(autoPrompt: false)
-                        checkBusy = false
-                        if platform.updateInfo?.hasAppUpdate == true {
-                            onOpenAppUpdate()
-                        } else if hasPack {
-                            onOpenHotUpdate()
-                        } else if !check.checked {
-                            onToast("未能核实客户端版本，请检查网络后重试")
-                        } else if hotPack.errorMessage != nil {
-                            onToast("客户端已是最新，资源版本暂时无法确认")
-                        } else {
-                            GameFeel.shared.notify(.success)
-                            onToast("客户端 v\(OnlinePlatform.currentVersionString) 与热更资源均已是最新")
-                        }
-                    }
-                }
-
-                quickTile(
-                    title: "历代更新志",
-                    detail: "查看 v\(OnlinePlatform.currentVersionString) 及全量历史",
-                    icon: .chronicle,
-                    highlight: false,
-                    disabled: false
-                ) {
-                    onShowNotes()
-                }
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-        }
-    }
-
-    private func quickTile(title: String, detail: String, icon: PhosphorGlyph, highlight: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            GameFeel.shared.tap()
-            action()
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    PhosphorIcon(glyph: icon, size: 17, weight: highlight ? .fill : .light)
-                        .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
-                    Spacer()
-                    if highlight {
-                        Circle().fill(Theme.seal).frame(width: 6, height: 6)
-                    } else {
-                        PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
-                            .foregroundStyle(Theme.ink2.opacity(0.6))
-                    }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(Theme.serif(15))
-                        .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
-                    Text(detail)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .monospacedDigit()
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(highlight ? Theme.tealInk.opacity(0.055) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .stroke(highlight ? Theme.tealInk.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
-            )
-            .opacity(disabled ? 0.5 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        }
-        .buttonStyle(PressStyle())
-        .disabled(disabled)
     }
 
     private var computeControlCard: some View {
@@ -986,22 +717,6 @@ private struct HubProfileTabView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 10) {
-            EditorialTactileButton(title: "管理云端卷宗", icon: .archive, compact: true, fullWidth: true) {
-                onOpenSavesTab()
-            }
-            EditorialTactileButton(title: "本机卷宗", icon: .chronicle, compact: true, fullWidth: true) {
-                onOpenArchive()
-            }
-            if platform.isLoggedIn {
-                EditorialTactileButton(title: "退出", icon: .close, accent: true, compact: true) {
-                    confirmLogout = true
-                }
-            }
-        }
-        .padding(.horizontal, Theme.Layout.pageInset)
-    }
 }
 
 // MARK: - 页签二：行宫内置「云档」云端卷宗库（配额 / 一键上传 / 展卷载入 / 删除）
@@ -1020,6 +735,7 @@ private struct HubSavesTabView: View {
     @State private var busyCardId: String?
     @State private var errorMessage: String?
     @State private var deletingCard: CloudSaveCard?
+    @State private var openingCloud: CloudSaveCard?
     @State private var loadedOnce = false
 
     @MainActor private static let timestampFormatter: DateFormatter = {
@@ -1045,12 +761,16 @@ private struct HubSavesTabView: View {
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
                 quotaHeaderCard
+                if model.palaceRecovery != .idle {
+                    PalaceRecoveryLine(recovery: model.palaceRecovery)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                }
 
                 if !platform.isLoggedIn {
                     Group2 {
                         HStack(spacing: 10) {
                             PhosphorIcon(glyph: .person, size: 16, weight: .light).foregroundStyle(Theme.seal)
-                            Text("登临云端账号即可开启 20 卷专属国内专线云档库；当前暂用房间码 \(NativeHost.activeRoomCode) 云库。")
+                            Text("当前使用本机或房间云库。登录后可用同一账号在其他设备读取云档。")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1103,13 +823,13 @@ private struct HubSavesTabView: View {
                         .padding(.vertical, 16)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
-                } else if saves.isEmpty {
+                } else if saves.isEmpty && errorMessage == nil {
                     Group2 {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("云端架上尚空")
                                 .font(Theme.serif(16))
                                 .foregroundStyle(Theme.ink)
-                            Text("点击上方「上传当前世界至云端」，即可将当前山河以 zlib 压缩秒存云端，更换设备或重装后随时一键展卷续推。")
+                            Text("上传本机进度后，可在另一台设备登录同一账号，或通过原房间找回。")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1118,20 +838,18 @@ private struct HubSavesTabView: View {
                         .padding(.vertical, 14)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
-                } else {
-                    Group2 {
-                        ForEach(Array(saves.enumerated()), id: \.element.id) { idx, card in
-                            if idx > 0 { Divider2() }
-                            saveRow(card)
-                        }
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
+                } else if !saves.isEmpty {
+                    PalaceDatedRows(items: saves, date: \.savedDate) { saveRow($0) }
                 }
 
                 EditorialTactileButton(title: "查看本机历史卷宗", icon: .archive, compact: true, fullWidth: true) {
                     onOpenArchive()
                 }
+                .disabled(busyCardId != nil || uploading)
                 .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .palaceRestoreConfirmation(card: $openingCloud, model: model) { card in
+                Task { await openCard(card) }
             }
             .task {
                 if !loadedOnce {
@@ -1183,8 +901,8 @@ private struct HubSavesTabView: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
                 Rectangle()
-                    .fill(Theme.seal)
-                    .frame(width: 2.5, height: 40)
+                    .fill(Theme.goldRim)
+                    .frame(width: 1, height: 40)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -1206,8 +924,8 @@ private struct HubSavesTabView: View {
                         .monospacedDigit()
                     Text(saveDeviceLine(card))
                         .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2.opacity(0.82))
-                        .lineLimit(1)
+                        .foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .monospacedDigit()
                 }
             }
@@ -1221,7 +939,7 @@ private struct HubSavesTabView: View {
                     fullWidth: true,
                     disabled: uploading || busyCardId != nil
                 ) {
-                    Task { await openCard(card) }
+                    openingCloud = card
                 }
                 EditorialTactileButton(
                     title: "删除",
@@ -1258,7 +976,10 @@ private struct HubSavesTabView: View {
         loading = true
         errorMessage = nil
         do {
-            saves = try await CloudSaveClient.list()
+            let source = CloudSaveClient.Source()
+            let items = try await CloudSaveClient.list(using: source)
+            guard !Task.isCancelled, source.current else { loading = false; return }
+            saves = items
             loadedOnce = true
             if showResultToast {
                 onToast("已刷新云端卷宗（共 \(saves.count) 卷）")
@@ -1311,7 +1032,9 @@ private struct HubSavesTabView: View {
         busyCardId = card.id
         errorMessage = nil
         do {
-            try await CloudSaveClient.delete(id: card.id)
+            let source = CloudSaveClient.Source()
+            try await CloudSaveClient.delete(card, using: source)
+            guard source.current else { busyCardId = nil; return }
             withAnimation(Motion.fade) { saves.removeAll { $0.id == card.id } }
             await platform.refreshUserProfile()
             GameFeel.shared.notify(.success)
@@ -1339,14 +1062,33 @@ private struct HubUpdateTabView: View {
 
     @State private var checkingAll = false
     @State private var openingHot = false
+    @State private var showSettlementPacks = false
 
     var body: some View {
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
                 clientVersionCard
+                SectionLabel("城市与街区")
+                EditorialTactileButton(title: "选装高清街区与管理空间", icon: .fortress, fullWidth: true) {
+                    showSettlementPacks = true
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
                 hotPackCard
-                mirrorProbeCard
-                loreAndTuningCards
+                DisclosureGroup {
+                    mirrorProbeCard
+                    loreAndTuningCards
+                } label: {
+                    Text("下载线路与资源详情").font(Theme.body).foregroundStyle(Theme.ink)
+                        .frame(minHeight: 44)
+                        .padding(.leading, Theme.Layout.pageInset)
+                }
+                .tint(Theme.tealInk)
+                .padding(.trailing, Theme.Layout.pageInset)
+            }
+            .sheet(isPresented: $showSettlementPacks) {
+                SettlementPackView()
+                    .presentationDetents([.large])
+                    .presentationCornerRadius(Theme.Control.cornerSheet)
             }
         }
     }
@@ -1461,9 +1203,9 @@ private struct HubUpdateTabView: View {
 
     // Card 2: 游戏内免换包热更新（实时读取清单总体积）
     private var hotPackCard: some View {
-        let totalLabel = hotPack.manifest.map { HotPackManager.formatBytes($0.totalBytes) } ?? "2.06 GB"
+        let totalLabel = hotPack.manifest.map { HotPackManager.formatBytes($0.totalBytes) } ?? "待核实"
         return VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("游戏内免换包热更新（\(totalLabel) 典藏包）")
+            SectionLabel("典藏资源 · \(totalLabel)")
             Group2 {
                 Row(
                     label: "资源热更状态",
@@ -1892,8 +1634,8 @@ private struct HubLeaderboardTabView: View {
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
-                .onChange(of: category) { _, next in
-                    Task { await platform.refreshLeaderboard(category: next) }
+                .task(id: category) {
+                    await platform.refreshLeaderboard(category: category)
                 }
 
                 Group2 {

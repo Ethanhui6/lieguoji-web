@@ -314,6 +314,9 @@ struct MenuSheet: View {
                     try? await Task.sleep(nanoseconds: 240_000_000)
                     archive = true
                 }
+            }, onResume: { _ in
+                hubOpen = false
+                close()
             })
             .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }

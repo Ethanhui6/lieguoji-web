@@ -466,6 +466,8 @@ struct TitleView: View {
             case "settings": activeSheet = .settings
             case "new-world": activeSheet = .create(.standard)
             case "archive": activeSheet = .archive
+            case "palace": activeSheet = .hub("profile")
+            case "download": activeSheet = .hub("update")
             case "worlds": activeSheet = .worlds
             case "region": activeSheet = .region
             default: activeSheet = nil
@@ -704,6 +706,10 @@ struct TitleView: View {
             ViewBoundary {
                 OnlineHubSheet(platform: platform, model: model, initialTab: tab, onOpenArchive: {
                     switchSheet(to: .archive)
+                }, onResume: { row in
+                    if let row, row.archive == nil { pendingContinue = row.fingerprint }
+                    activeSheet = nil
+                    if let archive = row?.archive { model.openArchivedAfterSheetDismiss(archive) }
                 })
             }
             .presentationDetents([.fraction(0.89)])

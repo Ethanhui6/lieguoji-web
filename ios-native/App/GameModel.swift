@@ -2355,6 +2355,15 @@ import LieguojiCore
         return data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8))
     }
 
+    @Published var palaceRecovery = PalaceRecovery.initial {
+        didSet {
+            if oldValue.busy != palaceRecovery.busy {
+                UserDefaults.standard.set(palaceRecovery.busy, forKey: PalaceRecovery.key)
+            }
+        }
+    }
+    var palaceUploadInFlight = false
+
     static var backupSaveURL: URL {
         saveURL.deletingLastPathComponent().appendingPathComponent("current.lgj.bak")
     }
@@ -2419,6 +2428,7 @@ import LieguojiCore
             }.value
             try checkWorld(epoch)
             let data = loadedSlot.0
+            var visit = loadedSlot.1?.visit ?? PalaceVisit.embedded(in: data)
             let world: WorldMap
             if Self.isNativeSwiftSave(data) {
                 let opened: (map: WorldMap?, state: Data, revision: UInt64)
@@ -2440,6 +2450,7 @@ import LieguojiCore
                     guard let backup = fallback, Self.isNativeSwiftSave(backup) else { throw firstError }
                     opened = try await native.open(backup, world: epoch)
                     fromBackup = true
+                    visit = PalaceVisit.embedded(in: backup)
                 }
                 try checkWorld(epoch)
                 nativeRevision = opened.revision
@@ -2491,7 +2502,7 @@ import LieguojiCore
                 try await handOver()
             }
             try checkWorld(epoch)
-            try await reveal(world, mountBefore: mountBefore)
+            try await reveal(world, mountBefore: mountBefore, visit: visit)
             try checkWorld(epoch)
             generationNote = ""
             launchingBackdrop = nil
@@ -2638,13 +2649,14 @@ import LieguojiCore
     }
 
     /// 继续存档也沿用新地图的首帧门槛和辅助功能设置。
-    private func reveal(_ world: WorldMap, mountBefore: Int) async throws {
+    private func reveal(_ world: WorldMap, mountBefore: Int, visit: PalaceVisit?) async throws {
         let epoch = worldEpoch
         controller.interactive = false
         controller.reveal = openingReveal
         try await waitForMapMount(after: mountBefore)
         try checkWorld(epoch)
         try Task.checkCancellation()
+        restoreVisit(visit, in: world)
         await rise(epoch)
         try checkWorld(epoch)
         try Task.checkCancellation()
@@ -2683,7 +2695,7 @@ import LieguojiCore
         routeTask?.cancel()
         routeTask = nil
         lastRouteQueryKey = ""
-        pause(saving: remoteAddress == nil, fetchFullState: false); dismissHerald()
+        pause(saving: false, fetchFullState: false); dismissHerald()
         if remoteAddress == nil {
             save()
         } else {
@@ -4236,11 +4248,18 @@ import LieguojiCore
 
     func save() {
         guard state != nil else { return }
-        Task { [weak self] in await self?.saveNow(isAutosave: true, embedStatics: false) }
+        // Leaving the map clears the controls synchronously. Freeze the
+        // inspection before yielding, and never pair it with a later world.
+        let pose = captureVisit(), epoch = worldEpoch
+        Task { [weak self] in
+            guard let self, self.worldEpoch == epoch else { return }
+            await self.saveNow(isAutosave: true, embedStatics: false, visit: pose)
+        }
     }
     /// Saves and waits for the file (export needs a self-contained single-file archive on disk).
-    @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false) async -> Bool {
-        guard let st = state, let info = currentCard(), !replayActive else { return false }
+    @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false, visit: PalaceVisit? = nil) async -> Bool {
+        guard let st = state, var info = currentCard(), !replayActive else { return false }
+        info.visit = visit ?? captureVisit()
         let epoch = worldEpoch, ticket = WorldSaveStore.nextTicket()
         guard let data = await native.save(isAutosave: isAutosave, embedStatics: embedStatics,
                                            title: info.title, dateText: st.dateText,

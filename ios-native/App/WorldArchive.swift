@@ -15,6 +15,7 @@ struct ArchivedWorld: Codable, Identifiable, Equatable {
     var recovered: Bool? = nil
     var sourceDay: Int? = nil
     var sourceBranch: UUID? = nil
+    var visit: PalaceVisit? = nil
 }
 
 enum LocalWorldArchive {
@@ -23,7 +24,7 @@ enum LocalWorldArchive {
         else { return nil }
         if let expected = card.payloadID {
             guard WorldSaveStore.fingerprint(bytes) == expected else { return nil }
-        } else { card.branchID = nil }
+        } else { card.branchID = nil; card.visit = nil }
         return card
     }
 
@@ -77,6 +78,13 @@ struct CloudSaveCard: Codable, Identifiable, Equatable {
     let updatedAt: Double
     let device: String
     let encoding: String
+    var library: String? = nil
+
+    func scoped(to library: String) -> Self {
+        var copy = self
+        copy.library = library
+        return copy
+    }
 
     var savedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000.0) }
     var sizeText: String {
@@ -88,6 +96,38 @@ struct CloudSaveCard: Codable, Identifiable, Equatable {
 /// 云端存档服务：已登录账号时直连列国纪专属腾讯云服务器（按账号安全隔离，国内 0.3s 极速同步）；
 /// 未登录时平滑兼容房间码 Cloudflare 云库。
 enum CloudSaveClient {
+    /// An async transfer must never start on one library and finish on another.
+    /// This value lives only for the duration of a request, never in a save.
+    struct Source: Sendable {
+        let generation: UUID
+        fileprivate let token: String?
+        fileprivate let base: String
+        fileprivate let room: String
+        var key: String {
+            generation.uuidString + "-" + WorldSaveStore.fingerprint(Data((base + "|" + room).utf8))
+        }
+
+        @MainActor init() {
+            generation = OnlinePlatform.shared.archiveSession
+            token = OnlinePlatform.currentToken
+            base = OnlinePlatform.apiBase
+            room = token == nil ? CloudSaveClient.anonymousRoomCode : ""
+        }
+        @MainActor var current: Bool {
+            generation == OnlinePlatform.shared.archiveSession && base == OnlinePlatform.apiBase
+                && (token != nil || room == CloudSaveClient.anonymousRoomCode)
+        }
+        fileprivate func platformURL(_ path: String) throws -> URL {
+            guard let url = URL(string: base + "/api/v1/" + path) else {
+                throw EngineError.message("账号云库地址不可用。")
+            }
+            return url
+        }
+        fileprivate func roomURL(_ host: String, path: String) -> URL? {
+            let name = room.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? room
+            return URL(string: host + "/room/\(name)/\(path)")
+        }
+    }
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 45
@@ -97,10 +137,6 @@ enum CloudSaveClient {
 
     private static func encodedSaveID(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-    }
-
-    private static func platformURL(_ path: String) -> URL? {
-        URL(string: OnlinePlatform.apiBase + "/api/v1/" + path)
     }
 
     /// 匿名未登录玩家的本机随机隔离云库码（彻底禁用旧版所有人共享 `ECZV5UL3UV` 公共房间导致的跨玩家串档泄露）。
@@ -118,14 +154,10 @@ enum CloudSaveClient {
         return generated
     }
 
-    private static func roomURL(_ base: String, path: String) -> URL? {
-        let safeRoom = anonymousRoomCode.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? anonymousRoomCode
-        return URL(string: base + "/room/\(safeRoom)/\(path)")
-    }
-
-    static func list() async throws -> [CloudSaveCard] {
+    static func list(using source: Source) async throws -> [CloudSaveCard] {
         struct ListResp: Decodable { let ok: Bool; let saves: [CloudSaveCard]? }
-        if let token = OnlinePlatform.currentToken, let url = platformURL("saves") {
+        if let token = source.token {
+            let url = try source.platformURL("saves")
             var req = URLRequest(url: url); req.timeoutInterval = 10
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, resp) = try await session.data(for: req)
@@ -133,23 +165,23 @@ enum CloudSaveClient {
             guard code == 200, let decoded = try? JSONDecoder().decode(ListResp.self, from: data), decoded.ok else {
                 throw EngineError.message(code == 401 ? "登录会话已过期，请重新登录后同步云端存档" : "暂无法读取专属云档服务器（\(code)）")
             }
-            return decoded.saves ?? []
+            return (decoded.saves ?? []).map { $0.scoped(to: source.key) }
         }
         var lastError: Error = EngineError.message("连不上云端存档服务器")
         for base in RelayLink.bases {
-            guard let url = roomURL(base, path: "saves") else { continue }
+            guard let url = source.roomURL(base, path: "saves") else { continue }
             var req = URLRequest(url: url); req.timeoutInterval = 12
             do {
                 let (data, resp) = try await session.data(for: req)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else { continue }
                 let decoded = try JSONDecoder().decode(ListResp.self, from: data)
-                return decoded.saves ?? []
+                return (decoded.saves ?? []).map { $0.scoped(to: source.key) }
             } catch { lastError = error }
         }
         throw lastError
     }
 
-    static func upload(id: String, rawSave: Data, title: String, date: String, nations: Int, provinces: Int, day: Int) async throws -> CloudSaveCard {
+    static func upload(using source: Source, id: String, rawSave: Data, title: String, date: String, nations: Int, provinces: Int, day: Int) async throws -> CloudSaveCard {
         struct PutResp: Decodable { let ok: Bool; let save: CloudSaveCard?; let reason: String? }
         let compressed = (try? (rawSave as NSData).compressed(using: .zlib) as Data)
         let payload = compressed ?? rawSave
@@ -171,7 +203,8 @@ enum CloudSaveClient {
         }
 
         let safeId = encodedSaveID(id)
-        if let token = OnlinePlatform.currentToken, let url = platformURL("saves/\(safeId)") {
+        if let token = source.token {
+            let url = try source.platformURL("saves/\(safeId)")
             var req = URLRequest(url: url)
             applySaveHeaders(&req)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -179,7 +212,7 @@ enum CloudSaveClient {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 200, let parsed = try? JSONDecoder().decode(PutResp.self, from: data), parsed.ok, let card = parsed.save {
                 Task { @MainActor in await OnlinePlatform.shared.refreshUserProfile() }
-                return card
+                return card.scoped(to: source.key)
             }
             if let parsed = try? JSONDecoder().decode(PutResp.self, from: data), let reason = parsed.reason, !reason.isEmpty {
                 throw EngineError.message(reason)
@@ -189,14 +222,14 @@ enum CloudSaveClient {
 
         var lastError: Error = EngineError.message("上传云端存档失败，请检查网络")
         for base in RelayLink.bases {
-            guard let url = roomURL(base, path: "saves/\(safeId)") else { continue }
+            guard let url = source.roomURL(base, path: "saves/\(safeId)") else { continue }
             var req = URLRequest(url: url)
             applySaveHeaders(&req)
             do {
                 let (data, resp) = try await session.upload(for: req, from: payload)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if code == 200, let parsed = try? JSONDecoder().decode(PutResp.self, from: data), parsed.ok, let card = parsed.save {
-                    return card
+                    return card.scoped(to: source.key)
                 }
                 if let parsed = try? JSONDecoder().decode(PutResp.self, from: data), let reason = parsed.reason, !reason.isEmpty {
                     lastError = EngineError.message(reason)
@@ -208,9 +241,10 @@ enum CloudSaveClient {
         throw lastError
     }
 
-    static func download(id: String) async throws -> Data {
+    static func download(using source: Source, id: String) async throws -> Data {
         let safeId = encodedSaveID(id)
-        if let token = OnlinePlatform.currentToken, let url = platformURL("saves/\(safeId)") {
+        if let token = source.token {
+            let url = try source.platformURL("saves/\(safeId)")
             var req = URLRequest(url: url); req.timeoutInterval = 120
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, resp) = try await session.data(for: req)
@@ -225,7 +259,7 @@ enum CloudSaveClient {
         }
         var lastError: Error = EngineError.message("下载云端存档失败")
         for base in RelayLink.bases {
-            guard let url = roomURL(base, path: "saves/\(safeId)") else { continue }
+            guard let url = source.roomURL(base, path: "saves/\(safeId)") else { continue }
             var req = URLRequest(url: url); req.timeoutInterval = 90
             do {
                 let (data, resp) = try await session.data(for: req)
@@ -241,9 +275,11 @@ enum CloudSaveClient {
         throw lastError
     }
 
-    static func delete(id: String) async throws {
-        let safeId = encodedSaveID(id)
-        if let token = OnlinePlatform.currentToken, let url = platformURL("saves/\(safeId)") {
+    static func delete(_ card: CloudSaveCard, using source: Source) async throws {
+        guard card.library == source.key else { throw WorldSaveStore.Failure.outdated }
+        let safeId = encodedSaveID(card.id)
+        if let token = source.token {
+            let url = try source.platformURL("saves/\(safeId)")
             var req = URLRequest(url: url); req.httpMethod = "DELETE"; req.timeoutInterval = 15
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (_, resp) = try await session.data(for: req)
@@ -256,7 +292,7 @@ enum CloudSaveClient {
         }
         var lastError: Error = EngineError.message("删除云端存档失败")
         for base in RelayLink.bases {
-            guard let url = roomURL(base, path: "saves/\(safeId)") else { continue }
+            guard let url = source.roomURL(base, path: "saves/\(safeId)") else { continue }
             var req = URLRequest(url: url); req.httpMethod = "DELETE"; req.timeoutInterval = 15
             do {
                 let (_, resp) = try await session.data(for: req)
@@ -268,6 +304,79 @@ enum CloudSaveClient {
 }
 
 extension GameModel {
+    func captureVisit() -> PalaceVisit? {
+        let c = controller
+        guard phase == .playing, !replayActive, c.activeWorldID == worldID,
+              let current = state, let world = map else { return nil }
+        let camera: MapCamera?
+        if let pending = c.replayCameraReturn, pending.world == worldID {
+            camera = pending.camera
+        } else {
+            camera = c.renderer?()?.camera
+        }
+        guard let camera, camera.isValid else { return nil }
+        if let id = c.selectedArmyId ?? army(c.selectedArmy)?.id {
+            return PalaceVisit(camera: camera, subject: .army, target: id)
+        }
+        if let id = c.selectedFleetId ?? fleet(c.selectedFleet)?.id {
+            return PalaceVisit(camera: camera, subject: .fleet, target: id)
+        }
+        if let p = c.selectedProvince, current.owners.indices.contains(p), world.meta.provinces.indices.contains(p) {
+            return PalaceVisit(camera: camera, subject: .province, target: world.meta.provinces[p].id)
+        }
+        return PalaceVisit(camera: camera)
+    }
+
+    /// Called with the newly mounted world and its verified sidecar, before
+    /// the reveal starts. A continued inspection never arms a map command.
+    func restoreVisit(_ visit: PalaceVisit?, in world: WorldMap) {
+        let c = controller
+        guard c.activeWorldID == worldID, let state else { return }
+        c.marchingArmy = nil
+        c.marchingFleet = nil
+        c.clearGroupSelection()
+        c.boxSelecting = false
+        c.nearbyUnits = nil
+        c.selectedArmy = nil
+        c.selectedArmyId = nil
+        c.selectedFleet = nil
+        c.selectedFleetId = nil
+        c.selectedProvince = nil
+        replayRestoredProvince = nil
+        guard let visit, let pose = visit.camera(width: Double(world.width), height: Double(world.height)) else { return }
+        if let id = visit.target, let subject = visit.subject {
+            if subject == .province {
+                if let p = PalaceVisit.uniqueIndex(id, in: world.meta.provinces, key: { $0.id }), state.owners.indices.contains(p) {
+                    replayRestoredProvince = p
+                    c.selectedProvince = p
+                }
+            } else {
+                let naval = subject == .fleet
+                let path = UnitTransferPath.trace(state, source: id, fleet: naval)
+                let resolved = path.steps.isEmpty ? id : path.destination?.id
+                if let key = resolved, naval,
+                   let index = PalaceVisit.uniqueIndex(key, in: state.fleets ?? [], key: { $0.id }),
+                   resolveFleet(id: key, fallback: index) != nil {
+                    c.selectedFleetId = key
+                    c.selectedFleet = index
+                } else if let key = resolved, !naval,
+                          let index = PalaceVisit.uniqueIndex(key, in: state.armies, key: { $0.id }),
+                          resolveArmy(id: key, fallback: index) != nil {
+                    c.selectedArmyId = key
+                    c.selectedArmy = index
+                }
+                if let replacement = path.destination {
+                    notice = "原部队已整编，现归入「\(replacement.name)」。"
+                } else if !path.steps.isEmpty {
+                    notice = path.unavailable
+                }
+            }
+        }
+        c.replayCameraReturn = (worldID, pose)
+        refreshArmies()
+        c.flushSync()
+    }
+
     static var currentCardURL: URL { saveURL.deletingPathExtension().appendingPathExtension("json") }
     static var archiveFolder: URL {
         let dir = saveURL.deletingLastPathComponent().appendingPathComponent("卷宗", isDirectory: true)
@@ -287,17 +396,34 @@ extension GameModel {
 
     /// 上传当前世界（或磁盘最新主存档）至云端卷宗。
     func uploadCurrentToCloud() async -> Result<CloudSaveCard, Error> {
+        guard !palaceUploadInFlight, !palaceRecovery.busy else {
+            return .failure(EngineError.message("另一份卷宗仍在处理。"))
+        }
+        palaceUploadInFlight = true
+        defer { palaceUploadInFlight = false }
+        let source = CloudSaveClient.Source()
+        let epoch = worldEpoch
+        var visit = captureVisit()
         let saveData: Data?
         let title: String, date: String, nations: Int, provinces: Int, day: Int
-        if let card = currentCard(), let live = await native.save() {
+        if phase == .playing, let card = currentCard() {
+            guard !replayActive, let live = await native.save(title: card.title, dateText: card.date) else {
+                return .failure(EngineError.message("未能保存当前进度，请回到实时世界后再试。"))
+            }
             saveData = live
             title = card.title; date = card.date; nations = card.nations
             provinces = map?.meta.provinces.count ?? state?.owners.count ?? 0; day = card.day
-        } else if hasSave, let disk = try? Data(contentsOf: Self.saveURL) {
-            guard let full = await Task.detached(priority: .utility, operation: { try? WorldSaveCodec.portable(disk) }).value
+        } else if hasSave {
+            let primary = Self.saveURL, index = Self.currentCardURL
+            let found = await Task.detached(priority: .utility) { () -> (Data, ArchivedWorld?)? in
+                guard let disk = try? WorldSaveStore.data(primary),
+                      let full = try? WorldSaveCodec.portable(disk) else { return nil }
+                return (full, LocalWorldArchive.readCard(at: index, matching: disk))
+            }.value
+            guard let (full, known) = found
             else { return .failure(EngineError.message("该存档的地形不完整，无法上传。")) }
             saveData = full
-            let known = (try? Data(contentsOf: Self.currentCardURL)).flatMap { try? JSONDecoder().decode(ArchivedWorld.self, from: $0) }
+            visit = known?.visit
             title = known?.title ?? "当前世界"; date = known?.date ?? ""
             nations = known?.nations ?? 0; provinces = 0; day = known?.day ?? 0
         } else {
@@ -306,9 +432,23 @@ extension GameModel {
         guard let raw = saveData, !raw.isEmpty else {
             return .failure(EngineError.message("读取世界存档失败"))
         }
-        let slotId = "world-\(Int(Date().timeIntervalSince1970))"
+        let frozen = visit
+        let (bytes, slotId) = await Task.detached(priority: .utility) {
+            let bytes = PalaceVisit.attached(frozen, to: raw)
+            return (bytes, PalaceVisit.slotID(for: bytes))
+        }.value
+        guard source.current, epoch == worldEpoch, !Task.isCancelled else { return .failure(WorldSaveStore.Failure.outdated) }
         do {
-            let card = try await CloudSaveClient.upload(id: slotId, rawSave: raw, title: title, date: date, nations: nations, provinces: provinces, day: day)
+            // The original reply may have been lost after the server committed.
+            // Reuse the receipt instead of consuming bandwidth or another slot.
+            if let cloud = try? await CloudSaveClient.list(using: source),
+               let existing = cloud.first(where: { $0.id == slotId }) {
+                guard source.current, epoch == worldEpoch else { return .failure(WorldSaveStore.Failure.outdated) }
+                return .success(existing)
+            }
+            guard source.current, epoch == worldEpoch, !Task.isCancelled else { return .failure(WorldSaveStore.Failure.outdated) }
+            let card = try await CloudSaveClient.upload(using: source, id: slotId, rawSave: bytes, title: title, date: date, nations: nations, provinces: provinces, day: day)
+            guard source.current, card.id == slotId else { return .failure(WorldSaveStore.Failure.outdated) }
             return .success(card)
         } catch {
             return .failure(error)
@@ -317,15 +457,35 @@ extension GameModel {
 
     /// 下载云端存档并立即展卷载入（先下载校验成功后再归档覆盖本地世界，避免断网污染本地卷宗）。
     func openCloudSave(_ card: CloudSaveCard) async -> String? {
-        let data: Data
+        let source = CloudSaveClient.Source()
+        let epoch = worldEpoch
+        guard !palaceRecovery.busy, !palaceUploadInFlight, !launchStore.launchInFlight else { return "另一次读写尚未结束。" }
+        guard card.library == source.key else { return "云库已切换，请重新选择存档。" }
+        palaceRecovery = .checking
+        defer { if palaceRecovery.busy { palaceRecovery = .failed } }
         do {
-            data = try await CloudSaveClient.download(id: card.id)
+            let available = try await CloudSaveClient.list(using: source)
+            guard source.current, epoch == worldEpoch, !Task.isCancelled, available.contains(card) else {
+                return "云端卷宗或当前世界已变化，请刷新后重新选择。"
+            }
+            palaceRecovery = .downloading
+            let data = try await CloudSaveClient.download(using: source, id: card.id)
+            guard source.current, epoch == worldEpoch, !Task.isCancelled else { return "云库或世界已切换，取消恢复。" }
+            palaceRecovery = .validating
+            if card.id.hasPrefix("visit-"), card.id.utf8.count == 46 {
+                let fetched = await Task.detached(priority: .utility) { PalaceVisit.slotID(for: data) }.value
+                guard fetched == card.id else { return "云档内容与所选版本不一致，请刷新列表。" }
+            }
+            guard source.current, epoch == worldEpoch else { return "云库或世界已切换，取消恢复。" }
+            let info = ArchivedWorld(id: UUID().uuidString, title: card.title, date: card.date, nations: card.nations,
+                                     day: card.day, saved: card.savedDate, branchID: UUID(), visit: PalaceVisit.embedded(in: data))
+            if let error = await activateLocalCopy(data, card: info, source: source) { return error }
+            guard phase == .playing, state != nil, worldEpoch != epoch else { return "未能核实展卷结果，请检查本机卷宗。" }
+            palaceRecovery = .opened
+            return nil
         } catch {
             return error.localizedDescription
         }
-        let info = ArchivedWorld(id: UUID().uuidString, title: card.title, date: card.date, nations: card.nations,
-                                 day: card.day, saved: card.savedDate, branchID: UUID())
-        return await activateLocalCopy(data, card: info)
     }
 
     /// 先把原世界和索引完整归档。归档失败时禁止继续覆盖当前槽位。
@@ -337,10 +497,10 @@ extension GameModel {
                     guard FileManager.default.fileExists(atPath: save.path) else { return }
                     let bytes = try WorldSaveStore.data(save)
                     let fingerprint = WorldSaveStore.fingerprint(bytes)
-                    if let prior = LocalWorldArchive.cards(folder).first(where: { $0.payloadID == fingerprint }),
+                    var info = LocalWorldArchive.readCard(at: card, matching: bytes) ?? LocalWorldArchive.recoveredCard(at: save)
+                    if let prior = LocalWorldArchive.cards(folder).first(where: { $0.payloadID == fingerprint && $0.visit == info.visit }),
                        let duplicate = try? WorldSaveStore.data(folder.appendingPathComponent(prior.id + ".lgj")),
                        duplicate == bytes { return }
-                    var info = LocalWorldArchive.readCard(at: card, matching: bytes) ?? LocalWorldArchive.recoveredCard(at: save)
                     info.id = UUID().uuidString
                     if info.recovered == true { info.title = "旧日世界 · " + info.date }
                     _ = try LocalWorldArchive.write(bytes, to: folder.appendingPathComponent(info.id + ".lgj"), card: info)
@@ -358,12 +518,15 @@ extension GameModel {
         return await Task.detached(priority: .userInitiated) { LocalWorldArchive.cards(folder) }.value
     }
 
-    func activateLocalCopy(_ data: Data, card: ArchivedWorld) async -> String? {
+    func activateLocalCopy(_ data: Data, card: ArchivedWorld, source: CloudSaveClient.Source? = nil) async -> String? {
         let epoch = worldEpoch
+        if source == nil && palaceRecovery.busy { return "云档正在恢复，请稍候。" }
         do {
             try await Task.detached(priority: .utility) { try WorldSaveCodec.validate(data) }.value
             try Task.checkCancellation()
             try checkWorld(epoch)
+            guard source?.current != false else { return "云库已切换，请重新选择存档。" }
+            if source != nil { palaceRecovery = .preserving }
             if replayActive { exitReplay() }
             pause(saving: false, fetchFullState: false)
             if state != nil && phase == .playing {
@@ -374,6 +537,8 @@ extension GameModel {
             guard await archiveCurrent() else { return failure ?? "当前世界无法归档。" }
             try Task.checkCancellation()
             try checkWorld(epoch)
+            guard source?.current != false else { return "云库已切换，已保留本机进度。" }
+            if source != nil { palaceRecovery = .opening }
             let save = Self.saveURL, backup = Self.backupSaveURL, ticket = WorldSaveStore.nextTicket()
             let selected = try await Task.detached(priority: .utility) {
                 return try LocalWorldArchive.write(data, to: save, card: card, backup: backup, ticket: ticket)
@@ -398,6 +563,7 @@ extension GameModel {
             guard fingerprint == expected else { failure = "卷宗主体与索引不一致，已保留原件。"; return }
         }
         var copy = world
+        if copy.payloadID == nil { copy.visit = nil }
         copy.id = UUID().uuidString
         copy.sourceBranch = world.branchID
         copy.sourceDay = world.day
@@ -455,6 +621,7 @@ struct WorldArchiveSheet: View {
     @State private var cloudError: String?
     @State private var cloudBanner: String?
     @State private var deletingCloud: CloudSaveCard?
+    @State private var openingCloud: CloudSaveCard?
 
     private static let stamp: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy.MM.dd HH:mm"; return f }()
 
@@ -465,12 +632,17 @@ struct WorldArchiveSheet: View {
                     title: "世界卷宗",
                     subtitle: platform.isLoggedIn
                         ? "账号专属云库 · \(platform.user?.nickname ?? "")（国内高速直传）"
-                        : "本地卷宗与云端存档同步管理（房间 \(NativeHost.activeRoomCode)）",
+                        : "本机卷宗 · 房间云档",
                     seal: "卷"
                 )
                 ChipPicker(items: [("local", "本地卷宗"), ("cloud", "云端存档")], selection: $tab)
+                    .disabled(cloudBusy || model.palaceRecovery.busy)
                     .padding(.horizontal, Theme.Layout.pageInset)
 
+                if model.palaceRecovery != .idle, tab == "cloud" {
+                    PalaceRecoveryLine(recovery: model.palaceRecovery)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                }
                 if tab == "local" {
                     localContent
                 } else {
@@ -483,6 +655,30 @@ struct WorldArchiveSheet: View {
         .task {
             worlds = await model.archivedWorlds()
             loaded = true
+        }
+        .interactiveDismissDisabled(model.palaceRecovery.busy)
+        .palaceRestoreConfirmation(card: $openingCloud, model: model) { card in
+            guard !cloudBusy else { return }
+            cloudBusy = true
+            cloudError = nil
+            Task {
+                if let err = await model.openCloudSave(card) {
+                    cloudError = err
+                    GameFeel.shared.notify(.error)
+                } else {
+                    GameFeel.shared.notify(.success)
+                    onCloudOpened?()
+                }
+                cloudBusy = false
+            }
+        }
+        .onChange(of: platform.archiveSession) { _, _ in
+            deletingCloud = nil
+            openingCloud = nil
+            cloudError = nil
+            cloudBanner = nil
+            cloudSaves = []
+            if tab == "cloud" { Task { await refreshCloud() } }
         }
         .onChange(of: tab) { _, next in
             if next == "cloud", cloudSaves.isEmpty, !cloudLoading {
@@ -506,7 +702,9 @@ struct WorldArchiveSheet: View {
                 Task {
                     cloudBusy = true
                     do {
-                        try await CloudSaveClient.delete(id: c.id)
+                        let source = CloudSaveClient.Source()
+                        try await CloudSaveClient.delete(c, using: source)
+                        guard source.current else { cloudBusy = false; return }
                         withAnimation(Motion.fade) { cloudSaves.removeAll { $0.id == c.id } }
                         cloudBanner = "已从云端删除「\(c.title)」"
                     } catch {
@@ -518,9 +716,7 @@ struct WorldArchiveSheet: View {
             Button("留着", role: .cancel) { deletingCloud = nil }
         }
         .sheet(isPresented: $authOpen) {
-            AuthPortalSheet(platform: platform, onAuthenticated: {
-                Task { await refreshCloud() }
-            })
+            AuthPortalSheet(platform: platform)
             .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
@@ -551,13 +747,7 @@ struct WorldArchiveSheet: View {
 
             switch layoutMode {
             case .list:
-                Group2 {
-                    ForEach(Array(worlds.enumerated()), id: \.element.id) { i, w in
-                        if i > 0 { Divider2() }
-                        localRow(w)
-                    }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                PalaceDatedRows(items: worlds, date: \.saved) { localRow($0) }
             case .grid:
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(worlds) { w in
@@ -583,7 +773,7 @@ struct WorldArchiveSheet: View {
             if !platform.isLoggedIn {
                 HStack(spacing: 10) {
                     PhosphorIcon(glyph: .person, size: 16, weight: .light).foregroundStyle(Theme.seal)
-                    Text("登录云端账号即可开启腾讯云专属极速存档库（支持 20 卷，国内直传 < 1 秒）")
+                    Text("登录后可用同一账号在其他设备读取专属云档。")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
@@ -637,8 +827,8 @@ struct WorldArchiveSheet: View {
                     Text("正在读取云端存档卷宗…").font(Theme.label).foregroundStyle(Theme.ink2)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 8)
-            } else if cloudSaves.isEmpty {
-                Text("云端尚无存档。轻点上方「上传当前世界」即可将进度 zlib 压缩存入云端（无需电脑开机，最多保留 20 卷）。")
+            } else if cloudSaves.isEmpty && cloudError == nil {
+                Text("云端尚无存档。选择「上传当前世界」可保留一份进度。")
                     .font(Theme.body).foregroundStyle(Theme.ink2)
                     .padding(.horizontal, Theme.Layout.pageInset).padding(.top, 4)
             } else {
@@ -663,13 +853,7 @@ struct WorldArchiveSheet: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                     .padding(.bottom, 12)
                 case .list:
-                    Group2 {
-                        ForEach(Array(cloudSaves.enumerated()), id: \.element.id) { i, c in
-                            if i > 0 { Divider2() }
-                            cloudRow(c)
-                        }
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
+                    PalaceDatedRows(items: cloudSaves, date: \.savedDate) { cloudRow($0) }
                 }
             }
         }
@@ -678,7 +862,10 @@ struct WorldArchiveSheet: View {
     private func refreshCloud() async {
         cloudLoading = true; cloudError = nil
         do {
-            cloudSaves = try await CloudSaveClient.list()
+            let source = CloudSaveClient.Source()
+            let items = try await CloudSaveClient.list(using: source)
+            guard !Task.isCancelled, source.current else { cloudLoading = false; return }
+            cloudSaves = items
         } catch {
             cloudError = error.localizedDescription
         }
@@ -832,17 +1019,7 @@ struct WorldArchiveSheet: View {
                 .disabled(cloudBusy)
                 EditorialTactileButton(title: "下载", solid: true, compact: true, fullWidth: true) {
                     guard !cloudBusy else { return }
-                    Task {
-                        cloudBusy = true; cloudError = nil
-                        if let err = await model.openCloudSave(c) {
-                            cloudError = err
-                            GameFeel.shared.notify(.error)
-                        } else {
-                            GameFeel.shared.notify(.success)
-                            onCloudOpened?()
-                        }
-                        cloudBusy = false
-                    }
+                    openingCloud = c
                 }
                 .disabled(cloudBusy)
             }
@@ -871,17 +1048,7 @@ struct WorldArchiveSheet: View {
             Spacer(minLength: 6)
             EditorialTactileButton(title: "下载", solid: index == 0, compact: true) {
                 guard !cloudBusy else { return }
-                Task {
-                    cloudBusy = true; cloudError = nil
-                    if let err = await model.openCloudSave(c) {
-                        cloudError = err
-                        GameFeel.shared.notify(.error)
-                    } else {
-                        GameFeel.shared.notify(.success)
-                        onCloudOpened?()
-                    }
-                    cloudBusy = false
-                }
+                openingCloud = c
             }
             .disabled(cloudBusy)
         }
@@ -952,17 +1119,7 @@ struct WorldArchiveSheet: View {
 
                 EditorialTactileButton(title: "下载展卷", solid: true, compact: true) {
                     guard !cloudBusy else { return }
-                    Task {
-                        cloudBusy = true; cloudError = nil
-                        if let err = await model.openCloudSave(c) {
-                            cloudError = err
-                            GameFeel.shared.notify(.error)
-                        } else {
-                            GameFeel.shared.notify(.success)
-                            onCloudOpened?()
-                        }
-                        cloudBusy = false
-                    }
+                    openingCloud = c
                 }
                 .disabled(cloudBusy)
             }

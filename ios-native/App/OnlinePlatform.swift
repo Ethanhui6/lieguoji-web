@@ -507,6 +507,7 @@ private final class TokenBox: @unchecked Sendable {
     }
 
     @Published private(set) var user: OnlineUser?
+    @Published private(set) var archiveSession = UUID()
     @Published private(set) var server: ServerSnapshot?
     @Published private(set) var apiRTTMs: Int?
     @Published private(set) var updateInfo: AppUpdateInfo?
@@ -613,6 +614,10 @@ private final class TokenBox: @unchecked Sendable {
     }
 
     private func persistSession(token: String?, user: OnlineUser?) {
+        if self.token != token || self.user?.id != user?.id {
+            archiveSession = UUID()
+            inbox = []
+        }
         self.token = token
         Self.syncCachedToken(token)
         TokenVault.save(token)
@@ -650,6 +655,7 @@ private final class TokenBox: @unchecked Sendable {
 
         let ver = Self.currentVersionString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "11.0.0"
         let build = Self.currentBuildNumber
+        let library = archiveSession
         let path = "/api/v1/bootstrap?version=\(ver)&build=\(build)&patch=\(hotpatchVersion)"
         guard let req = makeRequest(path, method: "GET", timeout: 8) else { return false }
 
@@ -692,11 +698,11 @@ private final class TokenBox: @unchecked Sendable {
                 self.cloudChangelog = entries
             }
 
-            if let userObj = root["user"], !(userObj is NSNull),
+            if library == archiveSession, let userObj = root["user"], !(userObj is NSNull),
                let uData = try? JSONSerialization.data(withJSONObject: userObj),
                let u = try? dec.decode(OnlineUser.self, from: uData) {
                 persistSession(token: self.token, user: u)
-            } else if self.token != nil && (root["authExpired"] as? Bool) == true {
+            } else if library == archiveSession && self.token != nil && (root["authExpired"] as? Bool) == true {
                 // 仅当服务端明确返回 authExpired == true 时才清理过期令牌；游客账号自动静默续签
                 let wasGuest = (self.user?.isGuest == true)
                 persistSession(token: nil, user: nil)
@@ -1045,11 +1051,12 @@ private final class TokenBox: @unchecked Sendable {
 
     func refreshInbox() async {
         struct InboxResp: Decodable { let ok: Bool; let messages: [InboxMail]? }
+        let library = archiveSession
         guard isLoggedIn, let req = makeRequest("/api/v1/inbox", method: "GET", timeout: 8) else { return }
         if let (data, resp) = try? await session.data(for: req),
            (resp as? HTTPURLResponse)?.statusCode == 200,
            let res = try? JSONDecoder().decode(InboxResp.self, from: data),
-           let msgs = res.messages {
+           let msgs = res.messages, library == archiveSession {
             self.inbox = msgs
         }
     }
@@ -1064,11 +1071,12 @@ private final class TokenBox: @unchecked Sendable {
     }
 
     func refreshUserProfile() async {
+        let library = archiveSession
         guard isLoggedIn, let req = makeRequest("/api/v1/auth/me", method: "GET", timeout: 8) else { return }
         if let (data, resp) = try? await session.data(for: req),
            (resp as? HTTPURLResponse)?.statusCode == 200,
            let res = try? JSONDecoder().decode(AuthResponse.self, from: data),
-           res.ok, let u = res.user {
+           res.ok, let u = res.user, library == archiveSession, u.id == user?.id {
             persistSession(token: self.token, user: u)
         }
     }

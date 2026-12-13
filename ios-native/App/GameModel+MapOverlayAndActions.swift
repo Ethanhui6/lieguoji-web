@@ -185,7 +185,12 @@ extension GameModel {
             guard result.ok else { throw EngineError.message(result.reason) }
         }
     }
-    func editFleet(_ id: String, ships: Int?, name: String?) async -> String? { await finish(native.editFleet(id, ships: ships, name: name)) }
+    func editFleet(_ id: String, ships: Int?, name: String?) async -> String? {
+        let epoch = worldEpoch
+        let result = await native.editFleet(id, ships: ships, name: name)
+        guard worldEpoch == epoch else { return "已切换对局。" }
+        return await finish(result)
+    }
     func worldSettings() async -> WorldSettings? {
         guard let data = await native.worldSettings() else { return nil }
         return await Self.decode(WorldSettings.self, from: data)

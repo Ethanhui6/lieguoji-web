@@ -63,12 +63,17 @@ enum ShotTour {
         _ = await requestShot(name)
     }
 
-    @MainActor private static func requestShot(_ name: String) async -> Bool {
+    @MainActor private static func requestShot(_ name: String, deadline: Date? = nil) async -> Bool {
         let marker = dir.appendingPathComponent("shot-\(name).ready")
         do { try Data(name.utf8).write(to: marker, options: .atomic) }
         catch { return false }
         let start = Date()
         while FileManager.default.fileExists(atPath: marker.path), Date().timeIntervalSince(start) < 60 {
+            if let deadline, Date() >= deadline || Task.isCancelled {
+                // An optional marker must not capture the next camera position.
+                try? FileManager.default.removeItem(at: marker)
+                return false
+            }
             if Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
@@ -795,6 +800,69 @@ enum ShotTour {
         }
     }
 
+    /// Optional details of the paused 1931 world. A label or a position in the
+    /// simulation cannot certify a model. Check the submitted mesh at the
+    /// settled lens, then hold that view until simctl consumes its marker.
+    @MainActor private static func inspect918Models(_ model: GameModel) async {
+        let c = model.controller
+        guard let map = model.map, let prior = c.renderer?()?.camera, prior.scale > 0 else { return }
+        let world = c.activeWorldID, old = c.display
+        let deadline = Date().addingTimeInterval(21)
+        @MainActor func live() -> Bool {
+            !Task.isCancelled && scenarioStage == 1 && c.activeWorldID == world && Date() < deadline
+        }
+        guard live() else { return }
+        defer {
+            if c.activeWorldID == world {
+                c.display = old
+                c.replayCameraReturn = (world, prior)
+            }
+        }
+        c.display.tabletop = true
+        c.display.cityIcons = true
+        c.display.palaceNight = false
+        c.zoom(34 / prior.scale)
+        await wait(0.65)
+
+        @MainActor func capture(_ name: String, at point: SIMD2<Float>?,
+                                submitted: @MainActor (MapRenderer) -> Bool) async {
+            guard live(), let point, point.x.isFinite, point.y.isFinite else { return }
+            c.fly(x: Double(point.x), y: Double(point.y))
+            let settle = Date().addingTimeInterval(1.9)
+            await wait(0.6)
+            while live(), Date() < settle {
+                if let renderer = c.renderer?() {
+                    let lens = renderer.camera
+                    if abs(lens.scale - 34) < 0.25, lens.pitch > 0.02,
+                       hypot(lens.centerX - Double(point.x), lens.centerY - Double(point.y)) < 0.65,
+                       submitted(renderer) {
+                        _ = await requestShot(name, deadline: deadline)
+                        return
+                    }
+                }
+                await wait(0.12)
+            }
+        }
+
+        for (place, name) in [("上海","52a-shanghai"), ("香港","52b-hong-kong")] {
+            guard live(), let index = map.meta.cities.firstIndex(where: { $0.name == place }) else { continue }
+            let city = map.meta.cities[index], anchor = SIMD2(city.x,city.y)
+            let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
+            await capture(name, at: center) { renderer in
+                guard renderer.submittedTown(index),
+                      let site = renderer.drawnSettlements.first(where: { $0.city == index }) else { return false }
+                return site.anchor == anchor && site.center == center && site.shape == 2 &&
+                    site.detailed && site.medium && site.bank?.sea == true && site.bank?.lake == false
+            }
+        }
+        await capture("52c-summit", at: c.renderer?()?.summitFocus()) { $0.submittedSummit() }
+        for water in [false, true] {
+            await capture(water ? "52e-fleet" : "52d-army", at: c.renderer?()?.fieldFocus(water:water)) {
+                $0.submittedFigures(water:water)
+            }
+        }
+    }
+
     @MainActor private static func runScenario918Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
         await waitReveal(model)
         await shoot("50-scenario-918")
@@ -813,6 +881,8 @@ enum ShotTour {
                 await shoot("52-scenario-918-closeup")
             }
         }
+        await inspect918Models(model)
+        guard scenarioStage == 1, !Task.isCancelled else { return }
         show(.nation(0)); await wait(1.5); await shoot("53-scenario-918-nation")
         show(nil); await wait(0.5)
         if let scWW2 = HistoricalScenarios.scenario(id: "ww2_europe_1939") {

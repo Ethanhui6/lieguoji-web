@@ -232,7 +232,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
             for slot in ranges.indices {
                 let id = slot / 2
-                guard id < 16 || id >= SettlementArt.centres else { continue }
+                guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) else { continue }
                 let buffer = cores[slot]
                 let count = buffer.length / MemoryLayout<PalaceMesh.Vertex>.stride
                 let source = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
@@ -267,7 +267,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     private struct PalaceAssets {
-        static let firstLane = SettlementArt.count * 2
+        static let firstLane = SettlementArchitecture.count * 2
         static let slots = firstLane + 2
         struct Placement {
             let scene: SIMD4<Float>
@@ -292,7 +292,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var buffers: [MTLBuffer] = []
             for shape in 0..<(Self.firstLane / 2) {
                 for detail in [false,true] {
-                    let vertices = SettlementArt.mesh(shape, detail: detail)
+                    let vertices = SettlementArchitecture.mesh(shape, detail: detail)
                     let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                         guard let p = bytes.baseAddress else { return nil }
                         return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
@@ -321,6 +321,180 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    // One buffer for all families. A failed upload always keeps the sprite fallback.
+    // Build on first approach, not when opening a menu or creating a distant world.
+    private struct FieldAtlas {
+        let buffer, indices: MTLBuffer
+        let ranges: [FieldMiniatures.Key: Range<Int>]
+        init?(_ device: MTLDevice) {
+            let packed = FieldGeometry()
+            func upload<T>(_ elements: [T]) -> MTLBuffer? {
+                elements.withUnsafeBytes { raw -> MTLBuffer? in
+                    guard let start = raw.baseAddress else { return nil }
+                    return device.makeBuffer(bytes:start,length:raw.count,options:.storageModeShared)
+                }
+            }
+            guard let v = upload(packed.vertices), let i = upload(packed.indices) else { return nil }
+            buffer = v
+            indices = i
+            ranges = packed.ranges
+        }
+    }
+    private var fieldAtlas: FieldAtlas?
+    private var requestedFields = false
+    private var drawFigures = false
+    private var fieldEra = ""
+    private var fieldBatches: [FieldMiniatures.Key:[PalaceAssets.Placement]] = [:]
+    private var fieldOrder: [FieldMiniatures.Key] = []
+    private func updateFieldDetail(enabled: Bool) {
+        if enabled && !requestedFields {
+            requestedFields = true
+            let gpu = device
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let atlas = FieldAtlas(gpu)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.released else { return }
+                    self.fieldAtlas = atlas
+                    self.armyFramePending = true
+                    self.onOutlines?()
+                }
+            }
+        }
+        let next = enabled && fieldAtlas != nil
+        if next != drawFigures || fieldEra != activeEra {
+            drawFigures = next
+            fieldEra = activeEra
+            armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
+    }
+    private func drawMiniatures(_ encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        guard drawFigures, !fieldOrder.isEmpty, let assets = palaceAssets, let atlas = fieldAtlas else { return }
+        encoder.setDepthStencilState(assets.depth)
+        encoder.setRenderPipelineState(assets.pipeline)
+        encoder.setVertexBuffer(atlas.buffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        for key in fieldOrder {
+            guard let range = atlas.ranges[key], let placements = fieldBatches[key] else { continue }
+            placements.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                let stride = MemoryLayout<PalaceAssets.Placement>.stride
+                var start = 0
+                while start < placements.count {
+                    let count = min(64, placements.count - start)
+                    encoder.setVertexBytes(base.advanced(by: start*stride), length: count*stride, index: 3)
+                    encoder.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,
+                        indexBuffer:atlas.indices,indexBufferOffset:range.lowerBound*MemoryLayout<UInt32>.stride,
+                        instanceCount:count)
+                    start += count
+                }
+            }
+        }
+        if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+    }
+
+    private var architecture = SettlementArchitecture.Index()
+    private struct RidgeAtlas {
+        let vertices, indices: MTLBuffer
+        let tiles: [MountainRelief.Tile]
+        let focus: SIMD2<Float>
+        init?(map: WorldMap, device: MTLDevice) {
+            let mesh = MountainRelief(map)
+            guard let point = mesh.summit, !mesh.tiles.isEmpty else { return nil }
+            func upload<T>(_ elements: [T]) -> MTLBuffer? {
+                elements.withUnsafeBytes { data -> MTLBuffer? in
+                    guard let start = data.baseAddress else { return nil }
+                    return device.makeBuffer(bytes:start, length:data.count, options:.storageModeShared)
+                }
+            }
+            guard let v = upload(mesh.vertices), let i = upload(mesh.indices) else { return nil }
+            vertices = v
+            indices = i
+            tiles = mesh.tiles
+            focus = point
+        }
+    }
+    private var ridges: RidgeAtlas?
+    private var ridgeBusy = false
+    private var ridgeAttempt: UInt?
+    private var drewSummit = false
+
+    private func prepareRidges() {
+        guard !released, !ridgeBusy, ridges == nil, ridgeAttempt != layoutGeneration else { return }
+        ridgeBusy = true
+        let generation = layoutGeneration, source = map, gpu = device
+        ridgeAttempt = generation
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let scene = RidgeAtlas(map:source,device:gpu)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released else { return }
+                self.ridgeBusy = false
+                if self.layoutGeneration == generation { self.ridges = scene }
+                self.onOutlines?()
+            }
+        }
+    }
+    private func drawRidges(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
+        guard let atlas = ridges, let assets = palaceAssets, let restore = noDepthState else { return }
+        let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
+        let bounds = CGRect(x:camera.centerX-half.x, y:camera.centerY-half.y, width:half.x*2, height:half.y*2)
+        var piece = PalaceAssets.Placement(scene:.zero,basis:.zero,offset:SIMD4(0,0,1,0.5))
+        encoder.setDepthStencilState(assets.depth)
+        encoder.setRenderPipelineState(assets.pipeline)
+        encoder.setVertexBuffer(atlas.vertices,offset:0,index:0)
+        encoder.setVertexBytes(&piece,length:MemoryLayout<PalaceAssets.Placement>.stride,index:3)
+        encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+        encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+        for tile in atlas.tiles where tile.bounds.intersects(bounds) {
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:tile.range.count,indexType:.uint32,
+                indexBuffer:atlas.indices,indexBufferOffset:tile.range.lowerBound*MemoryLayout<UInt32>.stride)
+            drewSummit = true
+        }
+        encoder.setDepthStencilState(restore)
+    }
+
+    func summitFocus() -> SIMD2<Float>? { ridges?.focus }
+    func submittedSummit() -> Bool { drewSummit }
+    func submittedTown(_ index: Int) -> Bool {
+        guard let item = drawnSettlements.first(where: { $0.city == index }),
+              architecture.sites.indices.contains(index) else { return false }
+        let model: SettlementArchitecture.Model
+        switch architecture.sites[index].place {
+        case .shanghai: model = .bund
+        case .hongKong: model = .victoria
+        default: return false
+        }
+        let slot = model.id*2 + (item.detailed ? 1 : 0)
+        return activeCityBatches.contains(slot) && settlementBatches[slot].contains {
+            $0.scene.x == item.center.x && $0.scene.y == item.center.y
+        }
+    }
+    private var tourTarget: SIMD2<Float>?
+    func fieldFocus(water: Bool) -> SIMD2<Float>? {
+        tourTarget = nil
+        for item in placedSprites() where item.sprite.army > -100_000 {
+            let role = UnitArt.role(item.sprite.unit)
+            if role == "Port" || role == "Merchant" { continue }
+            let sailing = item.sprite.embarked || role == "Fleet" || role == "Transport"
+            if sailing == water && item.x.isFinite && item.y.isFinite {
+                tourTarget = SIMD2(item.x,item.y)
+                break
+            }
+        }
+        return tourTarget
+    }
+    func submittedFigures(water: Bool) -> Bool {
+        guard drawFigures, let point = tourTarget,
+              abs(camera.centerX-Double(point.x)) < 0.65, abs(camera.centerY-Double(point.y)) < 0.65 else { return false }
+        return fieldOrder.contains { key in
+            let kind = key.kind
+            guard kind != .pier, kind != .beacon, kind != .merchant, kind.water == water,
+                  let batch = fieldBatches[key] else { return false }
+            return batch.contains { abs($0.scene.x-point.x) < 0.5 && abs($0.scene.y-point.y) < 0.5 }
+        }
+    }
+
+    private var architectureEra = ""
     private var settlementLayout: SettlementLayout?
     private var openingStyles: [Int]
     private let settlementPicker: CellPicker?
@@ -335,21 +509,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         layoutBuilding = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let layout = SettlementLayout(target, picker: picker, openingStyles: styles)
+            let index = SettlementArchitecture.Index(map: target, styles: styles)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released else { return }
                 self.layoutBuilding = false
                 guard generation == self.layoutGeneration else { self.prepareSettlementLayout(); return }
                 self.settlementLayout = layout
+                self.architecture = index
+                self.metalLabels?.lakeCenters = layout.lakeCenters
                 self.settlementFrame = nil
-                if self.camera.scale > 8 { self.onOutlines?() }
+                if self.camera.scale > 8 || !layout.lakeCenters.isEmpty { self.onOutlines?() }
             }
         }
     }
 
     private func invalidateSettlements() {
         layoutGeneration &+= 1
+        ridges = nil
+        drewSummit = false
         pierPinsDirty = true
         settlementLayout = nil
+        architecture = SettlementArchitecture.Index()
+        metalLabels?.lakeCenters = [:]
         placedCities.removeAll()
         precinctDirty = true
         approachBuffer = nil
@@ -473,7 +654,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
         let light = uniforms.landTint.w
-        if placedLight != light || placedCities != items {
+        if placedLight != light || placedCities != items || architectureEra != activeEra {
+            architectureEra = activeEra
             prepareCityBatches(items, light:light)
         }
         encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
@@ -487,7 +669,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         for i in activePrecinctBatches { precinctBatches[i].removeAll(keepingCapacity: true) }
         activePrecinctBatches.removeAll(keepingCapacity: true)
         for item in items {
-            let centre = SettlementArt.centre(item.shape, alternate: item.alternateWard)
+            let original = SettlementArt.centre(item.shape, alternate: item.alternateWard)
+            let hasSite = precinctIndex[item.anchor] != nil && settlementLayout?.firstCity[item.province] == item.city
+            let plan = architecture.plan(city: item.city, era: architectureEra, modern: item.shape == 2,
+                                         capital: item.shape == 3, waterfront: item.frontageDirection != nil,
+                                         alternate: item.alternateWard)
+            let centre = hasSite ? original : (plan.centre ?? original)
             let slot = centre * 2 + (item.detailed ? 1 : 0)
             let rotation = item.quarterTurn
             let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1
@@ -511,7 +698,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 queueBuilding(slot,centrePlacement)
             }
             if item.medium {
-                let ward = SettlementArt.ward(item.shape, alternate: item.alternateWard) * 2 + (item.detailed ? 1 : 0)
+                let ward = (plan.ward ?? SettlementArt.ward(item.shape, alternate: item.alternateWard)) * 2 + (item.detailed ? 1 : 0)
                 queueBuilding(ward,placement)
             }
             if let bank = item.bank {
@@ -813,6 +1000,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var icons: (buffer: MTLBuffer, count: Int)?
     private var ornaments: (buffer: MTLBuffer, count: Int)?
     private var fineDetail: (buffer: MTLBuffer, count: Int)?
+    private var postRoadStart = 0
     private var seaLanes: (buffer: MTLBuffer, count: Int)?
     private var gangwayRequests: [String: ShoreTransfer] = [:]
     private var gangways: [String: ShoreTransfer] = [:]
@@ -1211,7 +1399,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     mountPipeline: try pipeline("mountVertex", "mountFragment", .alpha),
                     mountTextures: ScrollTextures(device: device),
-                    seaPipeline: try pipeline("seaVertex", "seaFragment", .none),
+                    seaPipeline: try pipeline("waterVertex", "seaFragment", .none),
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
                     proceduralReliefPipeline: try pipeline("seaVertex", "proceduralReliefFragment", .multiply),
                     terrainCompute: TerrainComputePipeline(device: device),
@@ -1335,10 +1523,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if let ready {
             rivers = buffer(ready.rivers, stride: 4)
             fineDetail = buffer(ready.fine, stride: 6)
+            postRoadStart = ready.postRoadStart
         } else {
             let mouths = RiverMouth.find(map, lakes: Set(InlandWater.lakeCells(map)))
             rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4)
-            fineDetail = buffer(MapLayers.fineDetail(map, mouths: mouths).vertices, stride: 6)
+            let survey = MapLayers.surveyDetail(map, mouths:mouths)
+            fineDetail = buffer(survey.mesh.vertices, stride:6)
+            postRoadStart = survey.roadStart
         }
         relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
         coastOutlines = buffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8)
@@ -1580,6 +1771,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         smoothMoveBlend.removeAll(keepingCapacity: false)
         spread.removeAll(keepingCapacity: false)
         fresh.removeAll(keepingCapacity: false)
+        fieldOrder.removeAll()
+        fieldBatches.removeAll()
+        drawFigures = false
+        fieldAtlas = nil
+        requestedFields = false
         lastEvaluatedSprites.removeAll(keepingCapacity: false)
         troopBadgeTexts.removeAll(keepingCapacity: false)
         troopBadgeRatios.removeAll(keepingCapacity: false)
@@ -1901,9 +2097,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if refreshSea || next.rivers != map.rivers {
             let mouths = RiverMouth.find(next, lakes: Set(InlandWater.lakeCells(next)))
             rivers = buffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4)
-            fineDetail = buffer(MapLayers.fineDetail(next, mouths: mouths).vertices, stride: 6)
+            let survey = MapLayers.surveyDetail(next, mouths:mouths)
+            fineDetail = buffer(survey.mesh.vertices, stride:6)
+            postRoadStart = survey.roadStart
         }
         map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
+        prepareSettlementLayout()
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
         let mesh = CellMesh(map: next)
         if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
@@ -2082,6 +2281,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         settlementFrame = nil
         settlementCapitals = nil
         map = next
+        prepareSettlementLayout()
         if !coastRefined && !next.coast.isEmpty {
             // 同一格网由预览切到完整世界。浅滩与湖色均来自原边，
             // 无须异步重做，更不能让旧任务覆盖编辑过的地形。
@@ -2357,6 +2557,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         let recolour = d.colorDensity != display.colorDensity
         let seaChanged = d.ocean != display.ocean, detailChanged = d.mapDetail != display.mapDetail
+        if d.cityIcons != display.cityIcons && !armySprites.isEmpty { armyFramePending = true }
         display = d
         prepareLandscapeIfNeeded()
         if seaChanged || detailChanged { uploadSea() }
@@ -3564,13 +3765,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         nextCityMarches.removeAll(keepingCapacity: true)
         gateAnimating = false
         for (i, a) in sprites.enumerated() where a.army >= 0 && !a.key.isEmpty &&
-            !a.fighting && !a.retreating && !a.embarked && !a.crossing && !a.reorganizing && !scratchGhosts.contains(a.key) {
+            !a.retreating && !a.embarked && !a.crossing && !a.reorganizing && !scratchGhosts.contains(a.key) {
             let prior = cityMarches[a.key]
             guard a.cityGate != nil || prior != nil,
                   var walk = SettlementMarch.project(previous: prior, sites: marchSites, nation: a.nation,
                     province: a.cityProvince, gate: a.cityGate, travel: a.travel, raw: scratchEvalPos[i],
                     waypoints: a.pathPoints, closingTail: arriving[a.key] != nil, now: now, playing: playing,
-                    reduced: reduced || (!playing && a.travel == "arrived" && prior?.pending != true))
+                    reduced: reduced || (!playing && a.travel == "arrived" && prior?.pending != true), fighting: a.fighting)
             else { continue }
             if let routes = visibleRoutes, a.travel == "moving", !walk.exiting,
                let gate = a.cityGate, a.cityProvince == walk.province {
@@ -3634,13 +3835,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
+        for key in fieldOrder { fieldBatches[key]?.removeAll(keepingCapacity: true) }
+        fieldOrder.removeAll(keepingCapacity: true)
+        var modelWeight: Float = 0
         armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
-                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, 0, 0)
+                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, modelWeight, 0)
             )
             armyRoleBuffers.append(inst, role: role)
         }
@@ -3821,6 +4025,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let resolvedRole: String = (a.embarked || a.unit == "Transport") ? "Transport" : role
             let isNavalPiece = (resolvedRole == "Fleet" || resolvedRole == "Transport")
 
+            modelWeight = 0
             if a.banner > 0 {
                 let k: Float = 0.62
                 quad("banner", at, a.banner == 2 ? RGB(0.95, 0.76, 0.24) : RGB(0.78, 0.20, 0.14), fade, size * k, dir, (0.52 + o.x) / k, (-0.42 + o.y) / k, moveBlend, seed)
@@ -3829,6 +4034,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 speed > 0.05 && moveBlend > 0.015 {
                 let k: Float = 1.35
                 quad("0stern", at, RGB(0.90, 0.98, 0.95), 1, size * k, vel / speed, o.x / k, o.y / k, moveBlend, seed)
+            }
+            var figurine: FieldMiniatures.Key?
+            if drawFigures && !isGhost && (role != "Port" || display.cityIcons) {
+                let province = role == "Port" ? -100_000 - a.army : -1
+                let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
+                let style = openingStyles.indices.contains(province) ? openingStyles[province]
+                    : SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
+                let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : resolvedRole
+                let key = FieldMiniatures.choose(style:style, era:fieldEra, role:modelRole,
+                                                 unit:a.unit, landing:pierOffsets[at] != nil)
+                if fieldAtlas?.ranges[key] != nil {
+                    figurine = key
+                    modelWeight = 1
+                    if fieldBatches[key]?.isEmpty != false { fieldOrder.append(key) }
+                }
             }
             if isNavalPiece, unitTextures["0fleetwake"] != nil {
                 quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed)
@@ -3858,6 +4078,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     : [(-0.28, -0.16, 0.70), (0.28, -0.16, 0.70), (0, -0.04, 1)]
             }()
             for (i, (dx, dy, k)) in layout.enumerated() {
+                if let key = figurine {
+                    let port = role == "Port"
+                    let shift = port ? (pierOffsets[at] ?? .zero) : SIMD2(dx + o.x,dy + o.y)
+                    let axis: SIMD2<Float>
+                    if port, hypot(shift.x, shift.y) > 0.0001 { axis = shift / hypot(shift.x, shift.y) }
+                    else { axis = dir }
+                    // The same evaluated position and screen separation used by tap and box selection.
+                    // A port uses the verified wet-leg offset instead of displacing its route anchor.
+                    let extra: Float = port ? 1.54 : (key.kind.water ? 0.88 : 1.18)
+                    let model = PalaceAssets.Placement(scene: SIMD4(at.x,at.y,c.b,size),
+                        basis: SIMD4(axis.x,axis.y,c.r,c.g), offset: SIMD4(shift.x,shift.y,k*extra,port ? -2 : -1))
+                    fieldBatches[key, default: []].append(model)
+                }
                 let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1
                 quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
             }
@@ -4157,10 +4390,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             roadSites.removeAll(keepingCapacity: true)
             armyFramePending = !armySprites.isEmpty || armyFramePending
         }
+        let showRidges = (display.mapDetail ?? true) && display.tabletop != false && camera.scale > 8
+            && canDrawLand && palaceAssets != nil && landDepthState != nil && seaDepthState != nil
+        if showRidges { prepareRidges() }
+        drewSummit = false
+        updateFieldDetail(enabled: showArmies && !armySprites.isEmpty && display.tabletop != false &&
+            canDrawLand && reveal >= 1 && camera.pitch > 0.02 && camera.scale > 10 &&
+            palaceAssets != nil && landDepthState != nil && seaDepthState != nil && noDepthState != nil)
         let closeToPier = camera.scale >= 13
         if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
             pierMagnified = closeToPier
             alignPierPins(closeToPier ? cities : [])
+            if drawFigures { armyFramePending = true }
         }
         if precinctDirty || cities != drawnSettlements || lastPrecinctScale != camera.scale {
             lastPrecinctScale = camera.scale
@@ -4214,7 +4455,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
 
-        func quad(_ texture: MTLTexture?, _ pipeline: MTLRenderPipelineState, x: Float, y: Float, width: Float, height: Float) {
+        func quad(_ texture: MTLTexture?, _ pipeline: MTLRenderPipelineState, x: Float, y: Float, width: Float, height: Float, seaPass: Bool = false) {
             guard let texture else { return }
             var q = QuadUniforms(origin: SIMD2(x, y), size: SIMD2(width, height))
             encoder.setRenderPipelineState(pipeline)
@@ -4223,7 +4464,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             encoder.setFragmentTexture(texture, index: 0)
             encoder.setFragmentSamplerState(sampler, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            var cells = 1
+            if seaPass {
+                let patch = waterDetail && shorePacked && reveal >= 1 && display.tabletop != false
+                    ? OceanPatch.visible(camera, width: vpW, height: vpH, mapWidth: width, mapHeight: height) : nil
+                cells = patch?.cells ?? 1
+                var grid = patch?.descriptor ?? .zero
+                encoder.setVertexBytes(&grid, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
+                encoder.setVertexTexture(texture, index: 0)
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6*cells)
         }
         func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
             guard let layer, layer.count > 0, alpha > 0 else { return }
@@ -4233,6 +4483,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
             u.alpha = 1
+        }
+        func cartographicStrokes(_ layer: (buffer: MTLBuffer, count: Int)?, start: Int = 0,
+                                  alpha: Float, cap: Float) {
+            guard let layer, start >= 0, start < layer.count, (layer.count-start).isMultiple(of:6),
+                  alpha > 0 else { return }
+            var strokes = u
+            strokes.alpha = alpha
+            strokes.pad3 = -cap
+            encoder.setRenderPipelineState(coloredPipeline)
+            encoder.setVertexBuffer(layer.buffer,offset:start*6*MemoryLayout<Float>.stride,index:0)
+            encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
         }
         func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
             guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
@@ -4296,13 +4558,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // Land is 0. Only the map sea writes 1/32, leaving the desk at 1.
                 // Buildings can now project eaves over water without punching through the scroll.
                 // Restore read-only comparison before maritime borders and relief.
-                if let assets = palaceAssets, !cities.isEmpty {
+                if let assets = palaceAssets, !cities.isEmpty || drawFigures {
                     u.seaDepthBias = 1.0 / 32.0
                     encoder.setDepthStencilState(assets.baseSeaDepth)
                 } else {
                     encoder.setDepthStencilState(seaDepthState)
                 }
-                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height)
+                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height, seaPass: true)
                 u.seaDepthBias = 0
                 encoder.setDepthStencilState(seaDepthState)
                 // v38.0.7 真实海上领土图层（严格复用 Early-Z 海域深度测试，仅画在海面上零压盖陆地）
@@ -4316,7 +4578,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 if let noDepthState { encoder.setDepthStencilState(noDepthState) }
             } else {
-                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height)
+                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height, seaPass: true)
                 if let mFill = maritimeOverlay, mFill.count > 0 {
                     let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
                     colored(mFill, alpha: fillAlpha)
@@ -4377,6 +4639,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
                 if let noDepthState { encoder.setDepthStencilState(noDepthState) }
                 u.alpha = 1
+            }
+
+            // Let the new slope cover the ink wash continuously rather than
+            // cutting a hard hole in the old vegetation layer with its depth.
+            if display.vegetation { colored(relief, alpha:ramp(0.44)*0.94) }
+            // Relief precedes roads, rivers, borders and flags so even at a steep
+            // pass their domain coordinates and the corresponding taps stay legible.
+            if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
+                drawRidges(encoder, uniforms:&u)
             }
 
             // 3. 经过与接战只留下瞬时墨痕。真实易主仍由 washHandover 驱动。
@@ -4444,7 +4715,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 u.alpha = 1
             }
             if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
-            if display.seaRoutes { colored(seaLanes, alpha: ramp(0.7)) }
+            if display.seaRoutes {
+                cartographicStrokes(seaLanes,alpha:ramp(0.7)*0.74,cap:2.0)
+            }
             if let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
                 let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42
                 borderSdf(sFlow, alpha: flowAlpha)
@@ -4466,8 +4739,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let chart = display.mapDetail ?? true
             if chart { colored(ornaments, alpha: ramp(0.44)) }
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
-            if chart && fineFade > 0.01 { colored(fineDetail, alpha: ramp(0.44) * fineFade) }
-            if display.vegetation { colored(relief, alpha: ramp(0.44) * 0.94) }
+            if chart && fineFade > 0.01, let fine = fineDetail {
+                let strength = ramp(0.44)*fineFade
+                colored((fine.buffer,min(postRoadStart,fine.count)), alpha:strength)
+                let focus = display.tabletop == false ? 0 : max(0,min(1,(u.scale-8)/6))
+                cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45)
+            }
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
             borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
             if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
@@ -4485,6 +4762,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             drawSettlements(cities, encoder: encoder, uniforms: &u)
+            if showArmies && !armySprites.isEmpty && camera.scale > 11 {
+                drawMiniatures(encoder, uniforms: &u)
+            }
             // Rain and snow coat the physical world. Draw labels, standards
             // and bars afterwards, so even a storm cannot cover them.
             if stage >= 0.98, drawsWeather, animatedSky {
@@ -4511,7 +4791,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     u.alpha = ramp(0.85) * infraFade
                     encoder.setRenderPipelineState(gpuLandmarkPipeline)
                     encoder.setVertexBuffer(lm.buffer, offset: 0, index: 0)
-                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    var landmarkUniforms = u
+                    landmarkUniforms.pad3 = drawFigures && fieldOrder.contains(where: { $0.kind == .pier || $0.kind == .beacon }) ? 1 : 0
+                    encoder.setVertexBytes(&landmarkUniforms, length: uniformLength, index: 2)
                     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: lm.count)
                     infraLandmarkPool.recordRead(in: buffer)
                     u.alpha = 1
@@ -4654,7 +4936,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentTexture(art.roller, index: 1)
                 encoder.setFragmentTexture(art.corner, index: 2)
                 encoder.setFragmentSamplerState(sampler, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6 * 120, instanceCount: 4)
                 u.alpha = 1
             } else {
                 colored(scrollFrameMesh)

@@ -2623,11 +2623,13 @@ struct MapView: UIViewRepresentable {
                 dirty = true
             }
             if let renderer {
-                if !controller.activeHistoricalEra.isEmpty && UnitArt.activeEra != controller.activeHistoricalEra {
-                    UnitArt.activeEra = controller.activeHistoricalEra
+                let resolvedEra = controller.activeHistoricalEra.isEmpty ? "medieval" : controller.activeHistoricalEra
+                if UnitArt.activeEra != resolvedEra {
+                    UnitArt.activeEra = resolvedEra
                 }
                 if renderer.activeEra != controller.activeHistoricalEra {
                     renderer.activeEra = controller.activeHistoricalEra
+                    dirty = true
                 }
                 if renderer.reloadUnitTexturesIfNeeded() {
                     dirty = true
@@ -2944,7 +2946,7 @@ struct MapView: UIViewRepresentable {
                 dirty = true
             }
             if let ml = renderer?.metalLabels {
-                let modernEra = (controller.activeHistoricalEra == "ww1" || controller.activeHistoricalEra == "ww2" || controller.activeHistoricalEra == "modern")
+                let modernEra = (controller.activeHistoricalEra == "ww1" || controller.activeHistoricalEra == "ww2" || controller.activeHistoricalEra == "modern" || controller.activeHistoricalEra == "coldwar")
                 if ml.isModernEra != modernEra {
                     ml.isModernEra = modernEra
                     if let renderer { updateLens(for: renderer, viewport: viewport) }

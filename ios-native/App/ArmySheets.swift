@@ -1343,15 +1343,41 @@ struct FleetSheet: View {
         case ports = "制海态势"
     }
 
+    private struct FleetScope: Hashable {
+        let world: UUID
+        let epoch: Int
+        let id: String
+    }
+
+    private struct PendingCommand: Equatable {
+        let scope: FleetScope
+        let token: UUID
+        let isBreakBlockade: Bool
+    }
+
+    private struct CommandResult {
+        let ok: Bool
+        let message: String?
+    }
+
     private struct EnemyPortItem {
         let port: GameState.Port
         let distance: Double
         let reclaim: Bool
+        let provincePortCount: Int
     }
 
     private struct FriendlyPortItem {
         let port: GameState.Port
         let distance: Double
+        let provincePortCount: Int
+    }
+
+    private struct PortStatusRowItem: Identifiable {
+        let id: String
+        let port: GameState.Port
+        let provinceOrdinal: Int
+        let provinceTotal: Int
     }
 
     @State private var tab: Tab = .orders
@@ -1360,8 +1386,8 @@ struct FleetSheet: View {
     @State private var draftLight = 1
     @State private var draftGunboats = 1
     @State private var newName = ""
-    @State private var syncedFleetId = ""
-    @State private var sending = false
+    @State private var syncedScope: FleetScope?
+    @State private var pendingCommand: PendingCommand?
     @State private var feedback = ""
     @State private var allFriendlyPorts = false
     @State private var allEnemyPorts = false
@@ -1378,74 +1404,120 @@ struct FleetSheet: View {
     @Environment(\.sidePanelClose) private var sidePanelClose
 
     var body: some View {
-        if let map = model.map, let resolved = model.resolveFleet(id: fleetId, fallback: fleetId?.isEmpty == false ? nil : fleet) {
-            let f = resolved.fleet
-            let nationName = LiveNationLookup.name(f.nation, state: model.state, map: map)
-            let tint = LiveNationLookup.color(f.nation, state: model.state, map: map)
-            let busy = f.decision == "busy" || f.status == "lost"
-            let enemies = Set(model.state?.nations.indices.contains(f.nation) == true ? model.state!.nations[f.nation].enemies : [])
-            let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
-            let enemyPorts: [EnemyPortItem] = allMapPorts.compactMap { p in
-                let isReclaim = p.owner == f.nation && p.occupier != f.nation
-                let isEnemyHeld = enemies.contains(p.occupier) || enemies.contains(p.owner)
-                guard isReclaim || isEnemyHeld else { return nil }
-                guard p.occupier != f.nation || p.value < 99.5 else { return nil }
-                return EnemyPortItem(port: p, distance: hypot(Double(p.x - f.x), Double(p.y - f.y)), reclaim: isReclaim)
-            }.sorted { a, b in
-                if a.reclaim != b.reclaim { return a.reclaim && !b.reclaim }
-                return a.distance < b.distance
-            }
-            let friendlyPorts: [FriendlyPortItem] = allMapPorts.filter { $0.occupier == f.nation }
-                .map { FriendlyPortItem(port: $0, distance: hypot(Double($0.x - f.x), Double($0.y - f.y))) }
-                .sorted { $0.distance < $1.distance }
-            let shownEnemy = allEnemyPorts ? enemyPorts : Array(enemyPorts.prefix(5))
-            let shownFriendly = allFriendlyPorts ? friendlyPorts : Array(friendlyPorts.prefix(6))
-            let targetIsEnemy = enemyPorts.contains { $0.port.province == target }
-            let rank = FleetText.rankBadge(xp: f.experience, ships: f.ships)
-            let cls = FleetText.classes(f)
-            let curMission = f.mission ?? "patrol"
+        let resolved: (map: WorldMap, fleet: GameState.Fleet)? = model.map.flatMap { map in
+            model.resolveFleet(id: fleetId, fallback: fleetId?.isEmpty == false ? nil : fleet)
+                .map { (map: map, fleet: $0.fleet) }
+        }
+        let currentScope = resolved.map { FleetScope(world: model.worldID, epoch: model.worldEpoch, id: $0.fleet.id) }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ViewBoundary { fleetTopSummary(f: f, nationName: nationName, tint: tint, rank: rank, cls: cls, curMission: curMission) }
-
-                    switch tab {
-                    case .orders:
-                        ViewBoundary {
-                            fleetOrdersSection(
-                                map: map,
-                                f: f,
-                                busy: busy,
-                                curMission: curMission,
-                                enemyPortsCount: enemyPorts.count,
-                                shownEnemy: shownEnemy,
-                                friendlyPortsCount: friendlyPorts.count,
-                                shownFriendly: shownFriendly,
-                                targetIsEnemy: targetIsEnemy
-                            )
-                        }
-                    case .reorganize:
-                        ViewBoundary { fleetReorganizeSection(f: f, cls: cls) }
-                    case .ports:
-                        ViewBoundary { fleetPortsSection(map: map, f: f, tint: tint, enemies: enemies, allMapPorts: allMapPorts) }
-                    }
+        Group {
+            if let resolved, let scope = currentScope {
+                let map = resolved.map
+                let f = resolved.fleet
+                let nationName = LiveNationLookup.name(f.nation, state: model.state, map: map)
+                let tint = LiveNationLookup.color(f.nation, state: model.state, map: map)
+                let busy = f.decision == "busy" || f.status == "lost"
+                let enemies = Set(model.state?.nations.indices.contains(f.nation) == true ? model.state!.nations[f.nation].enemies : [])
+                let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
+                let rawEnemyCandidates: [(port: GameState.Port, distance: Double, reclaim: Bool)] = allMapPorts.compactMap { p in
+                    let isReclaim = p.owner == f.nation && p.occupier != f.nation
+                    let isEnemyHeld = enemies.contains(p.occupier) || enemies.contains(p.owner)
+                    guard isReclaim || isEnemyHeld else { return nil }
+                    guard p.occupier != f.nation || p.value < 99.5 else { return nil }
+                    return (port: p, distance: hypot(Double(p.x - f.x), Double(p.y - f.y)), reclaim: isReclaim)
+                }.sorted { a, b in
+                    if a.reclaim != b.reclaim { return a.reclaim && !b.reclaim }
+                    if a.distance != b.distance { return a.distance < b.distance }
+                    return ProvinceHarbours.key(a.port) < ProvinceHarbours.key(b.port)
                 }
-                .padding(.bottom, 24)
-                .animation(Motion.fade, value: feedback)
+                let enemyProvinceCounts = Dictionary(grouping: rawEnemyCandidates, by: { $0.port.province }).mapValues(\.count)
+                let enemyPorts: [EnemyPortItem] = {
+                    var seen = Set<Int>()
+                    return rawEnemyCandidates.compactMap { item in
+                        guard seen.insert(item.port.province).inserted else { return nil }
+                        return EnemyPortItem(
+                            port: item.port,
+                            distance: item.distance,
+                            reclaim: item.reclaim,
+                            provincePortCount: enemyProvinceCounts[item.port.province] ?? 1
+                        )
+                    }
+                }()
+                let rawFriendlyCandidates: [(port: GameState.Port, distance: Double)] = allMapPorts
+                    .filter { $0.occupier == f.nation }
+                    .map { (port: $0, distance: hypot(Double($0.x - f.x), Double($0.y - f.y))) }
+                    .sorted { a, b in
+                        if a.distance != b.distance { return a.distance < b.distance }
+                        return ProvinceHarbours.key(a.port) < ProvinceHarbours.key(b.port)
+                    }
+                let friendlyProvinceCounts = Dictionary(grouping: rawFriendlyCandidates, by: { $0.port.province }).mapValues(\.count)
+                let friendlyPorts: [FriendlyPortItem] = {
+                    var seen = Set<Int>()
+                    return rawFriendlyCandidates.compactMap { item in
+                        guard seen.insert(item.port.province).inserted else { return nil }
+                        return FriendlyPortItem(
+                            port: item.port,
+                            distance: item.distance,
+                            provincePortCount: friendlyProvinceCounts[item.port.province] ?? 1
+                        )
+                    }
+                }()
+                let shownEnemy = allEnemyPorts ? enemyPorts : Array(enemyPorts.prefix(5))
+                let shownFriendly = allFriendlyPorts ? friendlyPorts : Array(friendlyPorts.prefix(6))
+                let targetIsEnemy = target >= 0 && enemyPorts.contains { $0.port.province == target }
+                let targetIsFriendly = target >= 0 && friendlyPorts.contains { $0.port.province == target }
+                let canSailTarget = targetIsEnemy || targetIsFriendly
+                let rank = FleetText.rankBadge(xp: f.experience, ships: f.ships)
+                let cls = FleetText.classes(f)
+                let curMission = f.mission ?? "patrol"
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ViewBoundary { fleetTopSummary(scope: scope, f: f, nationName: nationName, tint: tint, rank: rank, cls: cls, curMission: curMission) }
+
+                        switch tab {
+                        case .orders:
+                            ViewBoundary {
+                                fleetOrdersSection(
+                                    scope: scope,
+                                    map: map,
+                                    f: f,
+                                    busy: busy,
+                                    curMission: curMission,
+                                    enemyPortsCount: enemyPorts.count,
+                                    rawEnemyPortsCount: rawEnemyCandidates.count,
+                                    shownEnemy: shownEnemy,
+                                    friendlyPortsCount: friendlyPorts.count,
+                                    rawFriendlyPortsCount: rawFriendlyCandidates.count,
+                                    shownFriendly: shownFriendly,
+                                    targetIsEnemy: targetIsEnemy,
+                                    canSailTarget: canSailTarget
+                                )
+                            }
+                        case .reorganize:
+                            ViewBoundary { fleetReorganizeSection(scope: scope, f: f, cls: cls) }
+                        case .ports:
+                            ViewBoundary { fleetPortsSection(map: map, f: f, tint: tint, enemies: enemies, allMapPorts: allMapPorts) }
+                        }
+                    }
+                    .padding(.bottom, 24)
+                    .animation(Motion.fade, value: feedback)
+                }
+            } else {
+                UnitTransferNotice(model: model, source: fleetId ?? "", fleet: true, compact: false, close: onClose)
             }
-            .onAppear {
-                syncDraft(f)
-            }
-            .onChange(of: f.id) { _, _ in
-                syncDraft(f)
-            }
-        } else {
-            UnitTransferNotice(model: model, source: fleetId ?? "", fleet: true, compact: false, close: onClose)
+        }
+        .onAppear {
+            syncScope(currentScope, fleet: resolved?.fleet)
+        }
+        .onChange(of: currentScope) { _, next in
+            syncScope(next, fleet: resolved?.fleet)
         }
     }
 
     @ViewBuilder
     private func fleetTopSummary(
+        scope: FleetScope,
         f: GameState.Fleet,
         nationName: String?,
         tint: Color,
@@ -1453,6 +1525,7 @@ struct FleetSheet: View {
         cls: (h: Int, l: Int, g: Int),
         curMission: String
     ) -> some View {
+        let sending = isSending(for: scope)
         SheetGrabber()
 
         let missionColor: Color = f.decision == "busy" ? Theme.danger : f.blockading == true ? Theme.seal : Theme.jade
@@ -1545,10 +1618,9 @@ struct FleetSheet: View {
                 Spacer(minLength: 4)
                 Button {
                     GameFeel.shared.tap()
-                    Task {
-                        let out = await model.armyAction("fleetAdmiral", armyId: f.id)
-                        feedback = out.message
-                        GameFeel.shared.notify(out.ok ? .success : .error)
+                    runFleetCommand(scope: scope, fleet: f) { id in
+                        let out = await model.armyAction("fleetAdmiral", armyId: id)
+                        return CommandResult(ok: out.ok, message: out.message)
                     }
                 } label: {
                     Text(f.admiral == nil ? "委任提督" : "易帅").font(Theme.caption).foregroundStyle(Theme.tealInk)
@@ -1556,7 +1628,7 @@ struct FleetSheet: View {
                         .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                 }
-                .buttonStyle(.giltStandard).disabled(f.status == "lost")
+                .buttonStyle(.giltStandard).disabled(f.status == "lost" || sending)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             Divider2()
@@ -1571,11 +1643,15 @@ struct FleetSheet: View {
                 FleetRationLine(slip: slip)
             }
             PassageLedger(model: model, scope: .fleet(f.id), openArmy: openPassenger)
-            UnitWatchControl(name: f.name, watched: f.watched == true) { [epoch = model.worldEpoch] selected in
-                guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
-                return await model.armyAction("watchFleet", armyId: f.id, flag: selected)
+            UnitWatchControl(name: f.name, watched: f.watched == true) { [world = scope.world, epoch = scope.epoch, id = scope.id, nation = f.nation] selected in
+                guard model.worldID == world, model.worldEpoch == epoch,
+                      let live = model.resolveFleet(id: id, fallback: nil),
+                      live.fleet.nation == nation, live.fleet.status != "lost" else {
+                    return (false, "该舰队状态已变动，未能更新关注。")
+                }
+                return await model.armyAction("watchFleet", armyId: id, flag: selected)
             }
-            .id(f.id)
+            .id(scope)
             .accessibilityIdentifier("fleet.watch")
             if let state = model.state {
                 UnitTransferReceipts(state: state, id: f.id, nation: f.nation, fleet: true)
@@ -1597,28 +1673,32 @@ struct FleetSheet: View {
 
     @ViewBuilder
     private func fleetOrdersSection(
+        scope: FleetScope,
         map: WorldMap,
         f: GameState.Fleet,
         busy: Bool,
         curMission: String,
         enemyPortsCount: Int,
+        rawEnemyPortsCount: Int,
         shownEnemy: [EnemyPortItem],
         friendlyPortsCount: Int,
+        rawFriendlyPortsCount: Int,
         shownFriendly: [FriendlyPortItem],
-        targetIsEnemy: Bool
+        targetIsEnemy: Bool,
+        canSailTarget: Bool
     ) -> some View {
+        let sending = isSending(for: scope)
+        let breakingBlockade = sending && pendingCommand?.isBreakBlockade == true
+
         SectionLabel("水师战略任务指令（五略）")
         Button {
             GameFeel.shared.tap()
-            sending = true
-            Task {
-                let out = await model.fleetBreakBlockade(id: f.id)
-                feedback = out.reason
-                GameFeel.shared.notify(out.ok ? .success : .error)
-                sending = false
+            runFleetCommand(scope: scope, fleet: f, breakBlockade: true) { id in
+                let out = await model.fleetBreakBlockade(id: id)
+                return CommandResult(ok: out.ok, message: out.reason)
             }
         } label: {
-            PrimaryLabel(title: sending ? "正在下达驰援军令…" : "一键驰援破封锁 · 解围孤岛", symbol: "bolt.shield.fill")
+            PrimaryLabel(title: breakingBlockade ? "正在下达驰援军令…" : "一键驰援破封锁 · 解围孤岛", symbol: "bolt.shield.fill")
         }
         .buttonStyle(PressStyle())
         .disabled(busy || sending)
@@ -1627,7 +1707,7 @@ struct FleetSheet: View {
         Group2 {
             VStack(spacing: 7) {
                 ForEach(MaritimeWarfare.FleetMission.allCases, id: \.rawValue) { m in
-                    fleetMissionRow(f: f, mission: m, active: curMission == m.rawValue, busy: busy)
+                    fleetMissionRow(scope: scope, f: f, mission: m, active: curMission == m.rawValue, busy: busy, sending: sending)
                 }
             }
             .padding(12)
@@ -1636,8 +1716,12 @@ struct FleetSheet: View {
 
         // 船坞扩建（1-3级）与船台自建舰队面板
         FleetShipyardPanel(model: model, fleet: f, map: map) { msg in
+            guard model.worldID == scope.world,
+                  model.worldEpoch == scope.epoch,
+                  syncedScope == scope else { return }
             feedback = msg
         }
+        .id(scope)
 
         Text("本国安全港每日可抢修一次，实际修补或补给后扣 100 金。港外下令会先安排返航。")
             .font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -1647,27 +1731,27 @@ struct FleetSheet: View {
         HStack(spacing: 10) {
             Button {
                 GameFeel.shared.tap()
-                Task {
-                    let out = await model.armyAction("fleetRepair", armyId: f.id)
-                    feedback = out.message
-                    GameFeel.shared.notify(out.ok ? .success : .error)
+                runFleetCommand(scope: scope, fleet: f) { id in
+                    let out = await model.armyAction("fleetRepair", armyId: id)
+                    return CommandResult(ok: out.ok, message: out.message)
                 }
             } label: {
                 SecondaryLabel(title: "申请抢修", symbol: "wrench.and.screwdriver")
             }
-            .disabled(busy)
+            .disabled(busy || sending)
 
             if f.status != "lost" {
                 let mine = f.manual || !f.patrol
                 Button {
-                    Task {
-                        let out = await model.armyAction("fleetManual", armyId: f.id, flag: !mine)
-                        feedback = out.message
-                        GameFeel.shared.tap()
+                    GameFeel.shared.tap()
+                    runFleetCommand(scope: scope, fleet: f) { id in
+                        let out = await model.armyAction("fleetManual", armyId: id, flag: !mine)
+                        return CommandResult(ok: out.ok, message: out.message)
                     }
                 } label: {
                     SecondaryLabel(title: mine ? "交还都督巡防" : "亲自统帅航向", symbol: mine ? "cpu" : "person.fill")
                 }
+                .disabled(sending)
             }
         }
         .buttonStyle(.giltStandard).padding(.horizontal, Theme.Layout.pageInset)
@@ -1676,7 +1760,13 @@ struct FleetSheet: View {
             HStack {
                 SectionLabel("敌港封锁 · 跨海夺港", inset: false)
                 Spacer()
-                PaperTag(text: "交战目标 \(enemyPortsCount) 港", color: Theme.danger, size: 10)
+                PaperTag(
+                    text: rawEnemyPortsCount > enemyPortsCount
+                        ? "交战目标 \(enemyPortsCount) 处（\(rawEnemyPortsCount) 港）"
+                        : "交战目标 \(enemyPortsCount) 港",
+                    color: Theme.danger,
+                    size: 10
+                )
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
             Group2 {
@@ -1687,7 +1777,11 @@ struct FleetSheet: View {
                 if enemyPortsCount > 5 {
                     Divider2()
                     Button { withAnimation(Motion.panel) { allEnemyPorts.toggle() } } label: {
-                        Text(allEnemyPorts ? "收起敌方海港" : "展开全部 \(enemyPortsCount) 处交战海港")
+                        Text(allEnemyPorts
+                             ? "收起敌方海港"
+                             : (rawEnemyPortsCount > enemyPortsCount
+                                ? "展开全部 \(enemyPortsCount) 处交战目标（\(rawEnemyPortsCount) 港）"
+                                : "展开全部 \(enemyPortsCount) 处交战海港"))
                             .font(Theme.body).foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
                     .buttonStyle(.giltRow)
@@ -1702,7 +1796,7 @@ struct FleetSheet: View {
             Button(action: pickOnMap) {
                 GameActionLabel(title: "地图选港", symbol: "hand.tap").font(Theme.label).foregroundStyle(Theme.tealInk)
             }
-            .buttonStyle(PressStyle()).disabled(busy)
+            .buttonStyle(PressStyle()).disabled(busy || sending)
         }
         .padding(.horizontal, Theme.Layout.sectionInset)
         Group2 {
@@ -1716,7 +1810,11 @@ struct FleetSheet: View {
             if friendlyPortsCount > 6 {
                 Divider2()
                 Button { withAnimation(Motion.panel) { allFriendlyPorts.toggle() } } label: {
-                    Text(allFriendlyPorts ? "收起" : "展开全部 \(friendlyPortsCount) 港")
+                    Text(allFriendlyPorts
+                         ? "收起"
+                         : (rawFriendlyPortsCount > friendlyPortsCount
+                            ? "展开全部 \(friendlyPortsCount) 处（\(rawFriendlyPortsCount) 港）"
+                            : "展开全部 \(friendlyPortsCount) 港"))
                         .font(Theme.body).foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity).padding(.vertical, 10)
                 }
                 .buttonStyle(.giltRow)
@@ -1726,22 +1824,28 @@ struct FleetSheet: View {
 
         HStack(spacing: 10) {
             Button {
-                sending = true
-                Task {
-                    let pName = map.meta.provinces.indices.contains(target) ? map.meta.provinces[target].name : ""
-                    let err = await model.fleetOrder(id: f.id, province: target)
-                    feedback = err ?? (targetIsEnemy ? "战舰起航，跨海夺取\(pName)港" : "起航，驶往\(pName)港")
-                    sending = false
-                    if err == nil { target = -1; GameFeel.shared.notify(.success) } else { GameFeel.shared.notify(.error) }
+                guard canSailTarget else { return }
+                let chosenTarget = target
+                let isEnemy = targetIsEnemy
+                let pName = map.meta.provinces.indices.contains(chosenTarget) ? map.meta.provinces[chosenTarget].name : ""
+                GameFeel.shared.tap()
+                runFleetCommand(scope: scope, fleet: f, onSuccess: {
+                    if target == chosenTarget { target = -1 }
+                }) { id in
+                    let err = await model.fleetOrder(id: id, province: chosenTarget)
+                    return CommandResult(
+                        ok: err == nil,
+                        message: err ?? (isEnemy ? "战舰起航，跨海夺取\(pName)港" : "起航，驶往\(pName)港")
+                    )
                 }
             } label: { PrimaryLabel(title: targetIsEnemy ? "起航夺港" : "拔锚起航", symbol: targetIsEnemy ? "flame.fill" : "sailboat") }
-            .disabled(sending || target < 0 || busy).opacity(target < 0 || busy ? 0.5 : 1)
+            .disabled(sending || !canSailTarget || busy).opacity(!canSailTarget || busy ? 0.5 : 1)
 
             Button {
-                sending = true
-                Task {
-                    feedback = await model.fleetOrder(id: f.id, province: nil) ?? "舰队已在当前海面下锚"
-                    sending = false
+                GameFeel.shared.tap()
+                runFleetCommand(scope: scope, fleet: f) { id in
+                    let err = await model.fleetOrder(id: id, province: nil)
+                    return CommandResult(ok: err == nil, message: err ?? "舰队已在当前海面下锚")
                 }
             } label: { SecondaryLabel(title: "下锚待命", symbol: "stop.fill") }
             .disabled(sending || busy).opacity(busy ? 0.5 : 1)
@@ -1751,13 +1855,19 @@ struct FleetSheet: View {
     }
 
     @ViewBuilder
-    private func fleetMissionRow(f: GameState.Fleet, mission: MaritimeWarfare.FleetMission, active: Bool, busy: Bool) -> some View {
+    private func fleetMissionRow(
+        scope: FleetScope,
+        f: GameState.Fleet,
+        mission: MaritimeWarfare.FleetMission,
+        active: Bool,
+        busy: Bool,
+        sending: Bool
+    ) -> some View {
         Button {
             GameFeel.shared.tap()
-            Task {
-                let out = await model.armyAction("fleetMission", armyId: f.id, text: mission.rawValue)
-                feedback = out.message
-                GameFeel.shared.notify(out.ok ? .success : .error)
+            runFleetCommand(scope: scope, fleet: f) { id in
+                let out = await model.armyAction("fleetMission", armyId: id, text: mission.rawValue)
+                return CommandResult(ok: out.ok, message: out.message)
             }
         } label: {
             HStack(spacing: 10) {
@@ -1779,7 +1889,7 @@ struct FleetSheet: View {
             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.giltRow).disabled(busy)
+        .buttonStyle(.giltRow).disabled(busy || sending)
     }
 
     @ViewBuilder
@@ -1801,7 +1911,8 @@ struct FleetSheet: View {
                         Text(pName).font(Theme.section).foregroundStyle(Theme.ink)
                         PaperTag(text: tagLabel, color: tagColor, size: 10)
                     }
-                    Text("现由\(holderName)把持 · 港控 \(Int(item.port.value.rounded()))%")
+                    Text("现由\(holderName)把持 · 港控 \(Int(item.port.value.rounded()))%"
+                         + (item.provincePortCount > 1 ? " · 同州 \(item.provincePortCount) 港按州派航" : ""))
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 Spacer()
@@ -1824,12 +1935,20 @@ struct FleetSheet: View {
                 InkIcon(glyph: .anchor, size: 15, weight: 1.7)
                     .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                     .frame(width: Theme.Layout.iconGutter)
-                Text(map.meta.provinces[item.port.province].name + "港").font(Theme.section).foregroundStyle(Theme.ink)
-                if item.port.province == f.port {
-                    PaperTag(text: "现泊", color: Theme.jade, size: 10)
-                }
-                if item.port.owner != f.nation {
-                    PaperTag(text: "占领港", color: Theme.gold, size: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(map.meta.provinces[item.port.province].name + "港").font(Theme.section).foregroundStyle(Theme.ink)
+                        if item.port.province == f.port {
+                            PaperTag(text: "现泊", color: Theme.jade, size: 10)
+                        }
+                        if item.port.owner != f.nation {
+                            PaperTag(text: "占领港", color: Theme.gold, size: 10)
+                        }
+                    }
+                    if item.provincePortCount > 1 {
+                        Text("同州 \(item.provincePortCount) 港 · 按州派航")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
                 }
                 Spacer()
                 Text("\(Int(item.distance)) 里").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
@@ -1842,7 +1961,8 @@ struct FleetSheet: View {
     }
 
     @ViewBuilder
-    private func fleetReorganizeSection(f: GameState.Fleet, cls: (h: Int, l: Int, g: Int)) -> some View {
+    private func fleetReorganizeSection(scope: FleetScope, f: GameState.Fleet, cls: (h: Int, l: Int, g: Int)) -> some View {
+        let sending = isSending(for: scope)
         let draftCount = draftHeavy + draftLight + draftGunboats
         let draftTotal = max(1, draftCount)
         let hShare = Int((Double(draftHeavy) / Double(draftTotal) * 100).rounded())
@@ -1918,13 +2038,12 @@ struct FleetSheet: View {
 
                 SealButton(
                     title: "确认整编（共 \(draftCount) 艘）",
-                    disabled: f.status == "lost" || draftCount == 0 || (draftHeavy == cls.h && draftLight == cls.l && draftGunboats == cls.g && draftTotal == f.ships)
+                    disabled: sending || f.status == "lost" || draftCount == 0 || (draftHeavy == cls.h && draftLight == cls.l && draftGunboats == cls.g && draftTotal == f.ships)
                 ) {
                     let spec = "\(draftHeavy),\(draftLight),\(draftGunboats)"
-                    Task {
-                        let out = await model.armyAction("fleetComposition", armyId: f.id, text: spec)
-                        feedback = out.message
-                        GameFeel.shared.notify(out.ok ? .success : .error)
+                    runFleetCommand(scope: scope, fleet: f) { id in
+                        let out = await model.armyAction("fleetComposition", armyId: id, text: spec)
+                        return CommandResult(ok: out.ok, message: out.message)
                     }
                 }
             }
@@ -1935,16 +2054,21 @@ struct FleetSheet: View {
         SectionLabel("水师舰号更定")
         Group2 {
             VStack(alignment: .leading, spacing: 10) {
+                let trimmedName = newName.trimmingCharacters(in: .whitespaces)
                 TextField("输入新舰号", text: $newName).paperField()
                 SealButton(
                     title: "更定舰号",
-                    disabled: f.status == "lost" || newName.trimmingCharacters(in: .whitespaces).isEmpty || newName == f.name
+                    disabled: sending || f.status == "lost" || trimmedName.isEmpty || trimmedName == f.name
                 ) {
                     let trimmed = newName.trimmingCharacters(in: .whitespaces)
-                    Task {
-                        let err = await model.editFleet(f.id, ships: nil, name: trimmed)
-                        feedback = err ?? "舰队已更名为「\(trimmed)」"
-                        GameFeel.shared.notify(err == nil ? .success : .error)
+                    guard !trimmed.isEmpty, trimmed != f.name else { return }
+                    runFleetCommand(scope: scope, fleet: f, onSuccess: {
+                        if newName.trimmingCharacters(in: .whitespaces) == trimmed {
+                            newName = trimmed
+                        }
+                    }) { id in
+                        let err = await model.editFleet(id, ships: nil, name: trimmed)
+                        return CommandResult(ok: err == nil, message: err ?? "舰队已更名为「\(trimmed)」")
                     }
                 }
             }
@@ -1964,7 +2088,27 @@ struct FleetSheet: View {
         let allFleets = (model.state?.fleets ?? []).filter { $0.status != "lost" }
         let myShips = allFleets.filter { $0.nation == f.nation }.reduce(0) { $0 + $1.ships }
         let enemyShips = allFleets.filter { enemies.contains($0.nation) }.reduce(0) { $0 + $1.ships }
-        let myPorts = allMapPorts.filter { $0.owner == f.nation || $0.occupier == f.nation }
+        let provincePortTotals = Dictionary(grouping: allMapPorts, by: \.province).mapValues(\.count)
+        let myPortRows: [PortStatusRowItem] = {
+            var provinceOrdinals: [Int: Int] = [:]
+            var seenKeys: [String: Int] = [:]
+            return allMapPorts.compactMap { p in
+                let ord = (provinceOrdinals[p.province] ?? 0) + 1
+                provinceOrdinals[p.province] = ord
+                guard p.owner == f.nation || p.occupier == f.nation else { return nil }
+                let baseKey = ProvinceHarbours.key(p)
+                let dup = (seenKeys[baseKey] ?? 0) + 1
+                seenKeys[baseKey] = dup
+                let rowId = dup == 1 ? baseKey : "\(baseKey)#\(dup)"
+                return PortStatusRowItem(
+                    id: rowId,
+                    port: p,
+                    provinceOrdinal: ord,
+                    provinceTotal: provincePortTotals[p.province] ?? 1
+                )
+            }
+        }()
+        let myPorts = myPortRows.map(\.port)
         let blockedMyPorts = myPorts.filter { $0.owner == f.nation && ($0.blockaded == true || $0.occupier != f.nation) }.count
         let heldCount = myPorts.filter { $0.occupier == f.nation }.count
         let activity = HarbourActivity(model.state)
@@ -1988,12 +2132,12 @@ struct FleetSheet: View {
 
         SectionLabel("本国海港与封锁态势（\(myPorts.count) 港）")
         Group2 {
-            if myPorts.isEmpty {
+            if myPortRows.isEmpty {
                 Text("本国当前无沿海港口").font(Theme.body).foregroundStyle(Theme.ink2).frame(maxWidth: .infinity).padding(.vertical, 16)
             }
-            ForEach(Array(myPorts.enumerated()), id: \.element.province) { idx, p in
-                myPortStatusRow(map: map, f: f, tint: tint, p: p, activity: activity)
-                if idx < myPorts.count - 1 { Divider2() }
+            ForEach(Array(myPortRows.enumerated()), id: \.element.id) { idx, row in
+                myPortStatusRow(map: map, f: f, tint: tint, item: row, activity: activity)
+                if idx < myPortRows.count - 1 { Divider2() }
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
@@ -2018,8 +2162,10 @@ struct FleetSheet: View {
     }
 
     @ViewBuilder
-    private func myPortStatusRow(map: WorldMap, f: GameState.Fleet, tint: Color, p: GameState.Port, activity: HarbourActivity) -> some View {
-        let pName = map.meta.provinces.indices.contains(p.province) ? map.meta.provinces[p.province].name + "港" : "海港"
+    private func myPortStatusRow(map: WorldMap, f: GameState.Fleet, tint: Color, item: PortStatusRowItem, activity: HarbourActivity) -> some View {
+        let p = item.port
+        let baseName = map.meta.provinces.indices.contains(p.province) ? map.meta.provinces[p.province].name + "港" : "海港"
+        let pName = item.provinceTotal > 1 ? "\(baseName) · 第\(item.provinceOrdinal)港" : baseName
         let occupiedEnemy = p.owner != f.nation && p.occupier == f.nation
         let blockaded = !occupiedEnemy && (p.blockaded == true || (p.owner == f.nation && p.occupier != f.nation))
         let contested = p.value < 99.5
@@ -2051,7 +2197,8 @@ struct FleetSheet: View {
                 }
             }
             Spacer()
-            Button {
+            Button { [world = model.worldID, epoch = model.worldEpoch] in
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
                 GameFeel.shared.tap()
                 model.controller.fly(x: Double(p.x), y: Double(p.y))
             } label: {
@@ -2106,14 +2253,90 @@ struct FleetSheet: View {
         }
     }
 
-    private func syncDraft(_ f: GameState.Fleet) {
-        guard syncedFleetId != f.id else { return }
-        syncedFleetId = f.id
-        let cls = FleetText.classes(f)
-        draftHeavy = cls.h
-        draftLight = cls.l
-        draftGunboats = cls.g
-        newName = f.name
+    private func isSending(for scope: FleetScope) -> Bool {
+        pendingCommand?.scope == scope
+    }
+
+    private func isCurrent(_ scope: FleetScope, pending: PendingCommand) -> Bool {
+        model.worldID == scope.world
+            && model.worldEpoch == scope.epoch
+            && (syncedScope == nil || syncedScope == scope)
+            && pendingCommand == pending
+    }
+
+    private func liveFleetMatches(_ f: GameState.Fleet, in scope: FleetScope) -> Bool {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              let live = model.resolveFleet(id: scope.id, fallback: nil) else {
+            return false
+        }
+        return live.fleet.nation == f.nation && live.fleet.status != "lost"
+    }
+
+    private func runFleetCommand(
+        scope: FleetScope,
+        fleet f: GameState.Fleet,
+        breakBlockade: Bool = false,
+        onSuccess: (@MainActor () -> Void)? = nil,
+        action: @escaping @MainActor (String) async -> CommandResult
+    ) {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              syncedScope == nil || syncedScope == scope,
+              !isSending(for: scope) else {
+            return
+        }
+        guard liveFleetMatches(f, in: scope) else {
+            feedback = "该舰队状态已变动，未能下达军令。"
+            GameFeel.shared.notify(.error)
+            return
+        }
+        let pending = PendingCommand(scope: scope, token: UUID(), isBreakBlockade: breakBlockade)
+        pendingCommand = pending
+        Task { @MainActor in
+            defer {
+                if pendingCommand == pending {
+                    pendingCommand = nil
+                }
+            }
+            guard isCurrent(scope, pending: pending) else { return }
+            guard liveFleetMatches(f, in: scope) else {
+                feedback = "该舰队状态已变动，未能下达军令。"
+                GameFeel.shared.notify(.error)
+                return
+            }
+            let out = await action(scope.id)
+            guard isCurrent(scope, pending: pending) else { return }
+            if let message = out.message, !message.isEmpty {
+                feedback = message
+            }
+            if out.ok {
+                onSuccess?()
+            }
+            GameFeel.shared.notify(out.ok ? .success : .error)
+        }
+    }
+
+    private func syncScope(_ next: FleetScope?, fleet: GameState.Fleet?) {
+        guard syncedScope != next else { return }
+        syncedScope = next
+        pendingCommand = nil
+        target = -1
+        feedback = ""
+        allFriendlyPorts = false
+        allEnemyPorts = false
+        if let next, let f = model.resolveFleet(id: next.id, fallback: nil)?.fleet ?? fleet {
+            let cls = FleetText.classes(f)
+            draftHeavy = cls.h
+            draftLight = cls.l
+            draftGunboats = cls.g
+            newName = f.name
+        } else {
+            draftHeavy = 1
+            draftLight = 1
+            draftGunboats = 1
+            newName = ""
+        }
     }
 }
 

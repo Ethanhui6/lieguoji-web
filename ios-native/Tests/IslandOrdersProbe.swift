@@ -31,6 +31,26 @@ import Foundation
         let result = travel.run.jsonData(reserveCapacity: 2_000_000)
         try result.write(to: URL(fileURLWithPath: args[4]), options: .withoutOverwriting)
 
+        // An AI preview is held for the very next issue. It must not make
+        // an otherwise legal manual move require a second tap.
+        if !legacy {
+            let preview = try load(Data(contentsOf: URL(fileURLWithPath: args[2])))
+            preview.advance(days: 1)
+            let r = preview.run
+            let action = ArmyOrders.Action.move(province: 15, retreat: false)
+            for id in ["force-183","force-185","force-186","force-187","force-191","force-199"] {
+                let refusal = ArmyOrders.reason(r, id, action)
+                precondition(refusal?.contains("护航") == true)
+                guard case .success(let first) = ArmyOrders.resolve(r, id, action, player: true),
+                      case .success(let again) = ArmyOrders.resolve(r, id, action, player: true) else {
+                    preconditionFailure("Manual order inherited AI refusal for \\(id)")
+                }
+                precondition(first.travel.nodes.length > 1 && first.travel.nodes.json == again.travel.nodes.json)
+                precondition(ArmyOrders.reason(r, id, action) == refusal)
+            }
+            print("Six immediate manual route checks passed, autonomous escort policy unchanged")
+        }
+
         // Loading the second world must not carry permissions from the first.
         let landing = try load(Data(contentsOf: URL(fileURLWithPath: args[3])))
         precondition(landing.run.world.day.asInt == 645)

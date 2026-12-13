@@ -232,7 +232,12 @@ public enum ArmyOrders {
                 return .failure(Refused(reason: "军团已登船，请指挥承运舰队靠岸后再行军。"))
             }
         }
-        if let memo, memo.weakRun.ref === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
+        // reason() only previews autonomous orders. A human issuing the
+        // same move must go through the player rules on the first attempt.
+        if !player, let memo, memo.weakRun.ref === r, memo.id == id, memo.action == action,
+           memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber {
+            return memo.value
+        }
         return Profile.measure("o.resolve") { resolve0(r, id, action, player: player, space: space, here: here, soa: soa, presentAtIdx: presentAtIdx) }
     }
     nonisolated(unsafe) static var lastResolve: (weakRun: WeakRun, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?

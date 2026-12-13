@@ -52,7 +52,10 @@ import LieguojiCore
         for file in CommandLine.arguments.dropFirst(2) {
             let game = try NativeEngine(world: Data(contentsOf:URL(fileURLWithPath:file)),requirePlayableMap:true)
             let map = game.directMap!
-            let plots = LandscapePlots.prepare(map), again = LandscapePlots.prepare(map)
+            let relief = MountainRelief(map)
+            let plots = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0) }
+            let again = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0) }
+            precondition(plots.supports == again.supports)
             let sites = plots.trees
             precondition(sites == again.trees && plots.ground == again.ground)
             precondition(plots.ground.reduce(sites.count) { $0 + $1.count } <= 2048)
@@ -69,6 +72,11 @@ import LieguojiCore
                     lastX = site.x
                     precondition(map.isLand(cell) && GroundPatch(biome:map.biome[cell]) == kind)
                     precondition(water.nearest(to:p,within:kind.radius*site.z) == nil)
+                    if map.elevation[cell] >= 44 {
+                        let support = plots.supports[p]!
+                        precondition(support.z > 0 && support.w == Float(map.elevation[cell]))
+                        precondition(p == P(map.sites[cell*2],map.sites[cell*2+1]))
+                    }
                     precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
                     let dx = SIMD2(cos(site.w),sin(site.w))*site.z, dy = SIMD2(-dx.y,dx.x)
                     for vertex in mesh {
@@ -85,7 +93,7 @@ import LieguojiCore
                 precondition(water.nearest(to:p,within:1) == nil)
                 precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
             }
-            print(file,"groves",sites.count,"cells",map.cellCount)
+            print(file,"groves",sites.count,"raised",plots.supports.count,"cells",map.cellCount)
         }
     }
 }

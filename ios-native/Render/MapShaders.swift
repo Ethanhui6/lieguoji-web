@@ -91,6 +91,18 @@ extension MapRenderer {
         float3 finish;
     };
     struct PalacePlacement { float4 scene; float4 basis; float4 offset; };
+    static float ridgeHeight(float4 a, float close, constant Uniforms& u) {
+        float z = a.z * close * min(1.32,u.fxParams.x);
+        if (u.fxParams2.z > 0.5 && u.scale > 13.0) {
+            // Shared vertices get the same lift whichever tile draws them.
+            // Leave the foot of the slope and the lowest passes in place.
+            float ledge = smoothstep(13.0, 27.0, u.scale) * smoothstep(0.7, 2.8, a.z);
+            float spine = sin(dot(a.xy, float2(0.71, 1.26)) + a.w * 0.12);
+            float ribs = sin(dot(a.xy, float2(2.45, -0.81)) + spine * 1.4);
+            z *= 1.0 + (spine * 0.042 + ribs * 0.024) * ledge;
+        }
+        return z;
+    }
     vertex WeatherPalaceOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
                               constant Uniforms& u [[buffer(2)]], constant PalacePlacement* placements [[buffer(3)]],
                                     uint instance [[instance_id]]) {
@@ -101,15 +113,7 @@ extension MapRenderer {
         float4 a = v[id].site;
         if (offset.w == 0.5) {
             float close = smoothstep(8.0,20.0,u.scale);
-            float z = a.z * close * min(1.32,u.fxParams.x);
-            if (u.fxParams2.z > 0.5 && u.scale > 13.0) {
-                // Shared vertices get the same lift whichever tile draws them.
-                // Leave the foot of the slope and the lowest passes in place.
-                float ledge = smoothstep(13.0, 27.0, u.scale) * smoothstep(0.7, 2.8, a.z);
-                float spine = sin(dot(a.xy, float2(0.71, 1.26)) + a.w * 0.12);
-                float ribs = sin(dot(a.xy, float2(2.45, -0.81)) + spine * 1.4);
-                z *= 1.0 + (spine * 0.042 + ribs * 0.024) * ledge;
-            }
+            float z = ridgeHeight(a,close,u);
             o.position = clip(a.xy,u,float2(0.0,-z*u.cameraBasis.w*u.scale));
             o.position.z = 0.075 + z*0.041;
             o.place = float3(a.xy,z);
@@ -152,20 +156,28 @@ extension MapRenderer {
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
         point.x *= turn.z;
-        point.y *= offset.z;
+        bool onRidge = offset.w == -0.375;
+        point.y *= onRidge ? 1.0 : offset.z;
         point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
-        point.z *= turn.w;
+        if (onRidge) {
+            // Attach to the same world vertex at every zoom and relief setting.
+            // Sink the lower rim just below the tangent to bury the base seam.
+            float lift = ridgeHeight(float4(scene.xy,offset.z,turn.w),smoothstep(8.0,20.0,u.scale),u);
+            point.z += lift + dot(offset.xy,point.xy)*(lift/max(0.001,offset.z)) - 0.025*scene.w;
+        } else {
+            point.z *= turn.w;
+        }
         if (offset.w >= 1.0) {
             // Apply the ground slope in map space after the building is rotated.
             point.z += dot(offset.xy, point.xy);
-        } else {
+        } else if (!onRidge) {
             point.xy += offset.xy;
         }
         o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
         // Along a single orthographic ray, view depth increases with elevation
         // (pitch is always below 90 degrees). Use the same origin for every
         // city so neighbouring roofs can overlap without reversing the depth.
-        o.position.z = 0.45 + point.z * 0.055;
+        o.position.z = onRidge ? 0.075 + point.z*0.041 : 0.45 + point.z * 0.055;
         // In the optional night preview each district lights in order.
         // Keep a stable lag relative to the city, not the camera or owner.
         float district = fract(dot(scene.xy, float2(0.037,0.079)));

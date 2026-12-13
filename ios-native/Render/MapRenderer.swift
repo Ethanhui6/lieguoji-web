@@ -467,11 +467,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
-        guard !released, groveAttempt != layoutGeneration else { return }
-        let generation = layoutGeneration, source = map
+        guard !released, !ridgeBusy, groveAttempt != layoutGeneration else { return }
+        let generation = layoutGeneration, source = map, relief = ridges?.vertices
         groveAttempt = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let sites = LandscapePlots.prepare(source)
+            let sites: LandscapePlots
+            if let relief {
+                sites = withExtendedLifetime(relief) {
+                    let bytes = UnsafeRawBufferPointer(start:relief.contents(),count:relief.length)
+                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self))
+                }
+            } else {
+                sites = LandscapePlots.prepare(source)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.layoutGeneration == generation,
                       self.groveAttempt == generation else { return }
@@ -492,7 +500,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let growth = close * close * (3 - 2*close)
         var bound = false
         @discardableResult
-        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false) -> Int {
+        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false, terrain: Bool = false) -> Int {
             guard limit > 0, !sites.isEmpty, !mesh.isEmpty else { return 0 }
             groveBatch.removeAll(keepingCapacity:true)
             var lo = 0, hi = sites.count
@@ -504,10 +512,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if site.x > x+w || groveBatch.count == limit { break }
                 guard abs(site.y-y) <= h else { continue }
                 let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x*0.17 + site.y*0.32)) : 1
+                let foot = terrain ? landscapePlots.supports[SIMD2(site.x,site.y)] : nil
+                let offset: SIMD4<Float>
+                if let foot {
+                    offset = SIMD4(foot.x,foot.y,foot.z,-0.375)
+                } else {
+                    offset = SIMD4(0,0,width,field ? -0.25 : 0)
+                }
                 groveBatch.append(PalaceAssets.Placement(
                     scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),
-                    basis:SIMD4(cos(site.w),sin(site.w),1,1),
-                    offset:SIMD4(0,0,width,field ? -0.25 : 0)))
+                    basis:SIMD4(cos(site.w),sin(site.w),1,foot?.w ?? 1),offset:offset))
             }
             guard !groveBatch.isEmpty else { return 0 }
             // Both inline arguments must fit under Metal's 4 KiB limit.
@@ -530,7 +544,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
         for i in Self.groundMeshes.indices where remaining > 0 {
-            let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining)
+            let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)
             remaining -= used
         }
         draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)

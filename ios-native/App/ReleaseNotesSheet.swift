@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.8.8 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】军情页跟随最新国名和国色。推演中有军团加入或离开时，点选仍会找到原来的军团，已离场会给出提示。
+// 40.8.9 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】拉近荒漠，热沙地能看到弯月形沙脊，冷荒漠会散布棱角分明的砾石。高处的草丛也会贴着山坡生长。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

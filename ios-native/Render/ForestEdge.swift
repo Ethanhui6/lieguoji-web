@@ -148,10 +148,12 @@ struct LandscapePlots {
     typealias Site = SIMD4<Float>   // centre, scale, bearing
     var trees = [Site]()
     var ground = [[Site]](repeating:[],count:GroundPatch.allCases.count)
+    // Grade xy, unexaggerated lift and altitude from the actual ridge vertex.
+    var supports = [P:SIMD4<Float>]()
     var banks = [Site]()
     var fields = [Site]()
 
-    static func prepare(_ map: WorldMap) -> Self {
+    static func prepare(_ map: WorldMap, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil) -> Self {
         let n = map.cellCount
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
@@ -182,12 +184,14 @@ struct LandscapePlots {
         }
         var grades = [P](repeating:.zero,count:n)
         var unsuitable = Set<Int>()
+        var cliff = [Bool](repeating:false,count:n)
         for edge in map.edges {
             let a = Int(edge.a), b = Int(edge.b)
             guard a >= 0, a < n, b >= 0, b < n else { continue }
             if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable.insert(b) }
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
             let rise = Float(map.elevation[b]) - Float(map.elevation[a])
+            if abs(rise) > 12 { cliff[a] = true; cliff[b] = true }
             guard rise != 0 && (plain(a) || plain(b)) else { continue }
             let d = P(map.sites[b*2]-map.sites[a*2],map.sites[b*2+1]-map.sites[a*2+1])
             let slope = d * (rise / max(1,d.x*d.x+d.y*d.y))
@@ -215,7 +219,11 @@ struct LandscapePlots {
         // Reuse one order for all cell-based layers. Expensive polygon and
         // shoreline checks stop as soon as each layer has filled its budget.
         let cells = LandscapeOrder(width:map.width,height:map.height,seed:seed,count:n) { i in
-            guard map.province[i] >= 0, (20...37).contains(map.elevation[i]) else { return nil }
+            guard map.province[i] >= 0 else { return nil }
+            if !(20...37).contains(map.elevation[i]) {
+                guard relief != nil, map.elevation[i] >= 44, !cliff[i],
+                      GroundPatch(biome:map.biome[i]) != nil else { return nil }
+            }
             return P(map.sites[i*2],map.sites[i*2+1])
         }
         func hash(_ i: Int) -> UInt32 {
@@ -224,19 +232,25 @@ struct LandscapePlots {
             return h ^ (h >> 13)
         }
         let phase = Float(seed & 1023) * (2 * Float.pi / 1024)
+        var high = Set<P>()
         cells.take(2048) { i in
-            guard !unsuitable.contains(i) else { return false }
+            let onRidge = map.elevation[i] >= 44
+            guard onRidge || !unsuitable.contains(i) else { return false }
             if let kind = GroundPatch(biome:map.biome[i]) {
                 // Keep the settled plots already earmarked for crop beds.
                 guard map.elevation[i] >= 21 else { return false }
                 let center = P(map.sites[i*2],map.sites[i*2+1])
                 if plain(i) && hash(i) & 3 != 0 && !blocked.contains(center) { return false }
-                guard let site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),phase:phase)
+                guard var site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),phase:phase)
                 else { return false }
+                // Every ridge site is an existing vertex. Keep its exact
+                // coordinate, even when the flatland kit uses lateral jitter.
+                if onRidge { site.x = center.x; site.y = center.y }
                 let p = P(site.x,site.y), radius = kind.radius*site.z
                 guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
                       !(bankReserve?.contains(p) ?? blocked.contains(p)), inside(p,i,radius:radius),
                       water.nearest(to:p,within:radius+0.12) == nil else { return false }
+                if onRidge { high.insert(p) }
                 result.ground[kind.rawValue].append(site)
                 return true
             }
@@ -253,6 +267,21 @@ struct LandscapePlots {
             return true
         }
         func ordered(_ a: Site, _ b: Site) -> Bool { a.x == b.x ? a.y < b.y : a.x < b.x }
+        // Scan the already uploaded, CPU-readable mesh once off the main
+        // thread. Store only chosen supports, never a second terrain mesh.
+        if let relief, !high.isEmpty {
+            for vertex in relief where vertex.site.w >= 44 && vertex.paint.z > 0.94 {
+                let p = P(vertex.site.x,vertex.site.y)
+                guard high.remove(p) != nil else { continue }
+                let grade = -P(vertex.paint.x,vertex.paint.y) / vertex.paint.z
+                result.supports[p] = SIMD4(grade.x,grade.y,vertex.site.z,vertex.site.w)
+                if high.isEmpty { break }
+            }
+            // No underlying triangle or a steep normal: leave the pass clear.
+            if !high.isEmpty {
+                for i in result.ground.indices { result.ground[i].removeAll { high.contains(P($0.x,$0.y)) } }
+            }
+        }
         result.trees.sort(by:ordered)
         // Discard the neighbourhood of an existing cluster. A two-unit bin
         // and its neighbours leave ample room for both meshes at full scale.
@@ -374,16 +403,18 @@ struct LandscapePlots {
 enum GroundPatch: Int, CaseIterable {
     typealias V = SIMD3<Float>
     typealias P = SIMD2<Float>
-    case grass
+    case grass, dune, gravel
 
     init?(biome: UInt8) {
         switch biome {
+        case 1: self = .dune
+        case 2: self = .gravel
         case 3, 4: self = .grass
         default: return nil
         }
     }
 
-    var radius: Float { 0.85 }
+    var radius: Float { self == .dune ? 1.22 : 0.85 }
 
     func placement(_ center: P, biome: UInt8, roll: UInt32, phase: Float) -> SIMD4<Float>? {
         // Continuous changes in density break up the original site lattice.
@@ -399,6 +430,14 @@ enum GroundPatch: Int, CaseIterable {
             guard chance < (dry ? 0.36 : 0.62) + band * 0.24 else { return nil }
             let scale = (dry ? 0.68 : 0.82) + size * 0.27
             return SIMD4(spot.x,spot.y,scale,bearing + band*0.45)
+        case .dune:
+            guard chance < 0.52 + band*0.23 else { return nil }
+            // A shared regional wind, with broken alignment at each dune.
+            let wind = phase + 0.41*band + 0.16*sin(bearing)
+            return SIMD4(spot.x,spot.y,0.77 + size*0.33,wind)
+        case .gravel:
+            guard chance < 0.41 - band*0.17 else { return nil }
+            return SIMD4(spot.x,spot.y,0.72 + size*0.42,bearing)
         }
     }
 
@@ -429,6 +468,45 @@ enum GroundPatch: Int, CaseIterable {
             tuft(V(-0.27,0.11,0),0.87,0.63,V(0.40,0.51,0.22))
             tuft(V(0.07,-0.23,0),1.0,0.96,V(0.58,0.59,0.27))
             tuft(V(0.38,0.19,0),0.65,1.72,V(0.48,0.56,0.25))
+        case .dune:
+            // A broad windward face, steep slip face and a second low tail.
+            // Both horns curve down to the ground instead of ending in a wall.
+            func dune(_ base: V, _ scale: Float) {
+                let crest = [V(-1.10,0.27,0),V(-0.62,-0.04,0.21),V(-0.14,-0.16,0.33),
+                             V(0.51,-0.065,0.25),V(1.09,0.35,0)]
+                for i in 0..<(crest.count-1) {
+                    let a = base + crest[i]*scale, b = base + crest[i+1]*scale
+                    let windA = V(a.x,a.y-a.z*1.62,0), windB = V(b.x,b.y-b.z*1.62,0)
+                    let leeA = V(a.x,a.y+a.z*0.71,0), leeB = V(b.x,b.y+b.z*0.71,0)
+                    let light = V(0.88,0.73,0.47) * (0.92+0.037*Float(i))
+                    let lee = V(0.66,0.48,0.28) * (1.07-0.047*Float(i))
+                    if a.z > 0 {
+                        face(windA,b,a,light)
+                        face(leeA,a,b,lee)
+                    }
+                    if b.z > 0 {
+                        face(windA,windB,b,light*1.04)
+                        face(leeA,b,leeB,lee*0.92)
+                    }
+                }
+            }
+            dune(.zero,1)
+            dune(V(0.29,0.52,0),0.46)
+        case .gravel:
+            // Isolated flints on a colder, grey ochre desert floor.
+            func flint(_ base: V, _ scale: Float, _ dye: V) {
+                let rim = [V(-0.23,-0.03,0),V(-0.09,-0.16,0),V(0.16,-0.11,0),
+                           V(0.24,0.04,0),V(0.04,0.14,0),V(-0.18,0.08,0)]
+                let shade: [Float] = [1.09,1.24,1.02,0.78,0.66,0.83]
+                let peak = base + V(-0.045,-0.052,0.23)*scale
+                for i in rim.indices {
+                    face(base+rim[i]*scale,base+rim[(i+1)%rim.count]*scale,peak,dye*shade[i])
+                }
+            }
+            flint(V(-0.36,0.12,0),1.12,V(0.48,0.42,0.35))
+            flint(V(0.08,-0.22,0),0.74,V(0.61,0.53,0.42))
+            flint(V(0.41,0.03,0),0.94,V(0.43,0.40,0.36))
+            flint(V(0.18,0.36,0),0.48,V(0.69,0.56,0.40))
         }
         return out
     }

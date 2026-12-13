@@ -12,9 +12,10 @@ enum SettlementArchitecture {
         case steam, freight, textile, exchange, turbine, marina
         case walledMarket, courtyardBlocks
         case hillFort, riverFair, promenade
+        case courtLane, marketLane, modernMews
 
         var id: Int { SettlementArt.count + rawValue }
-        var localTown: Bool { self == .hillFort || self == .riverFair || self == .promenade }
+        var localTown: Bool { rawValue >= Self.hillFort.rawValue }
         var core: Bool { rawValue <= Self.hillStation.rawValue || localTown }
         /// Catalog captions describe the authored scene, not construction
         /// records, historical landmark claims or a new production bonus.
@@ -55,6 +56,9 @@ enum SettlementArchitecture {
             case .hillFort: return "山地小城 · 石台阶、短垣与坡顶望楼"
             case .riverFair: return "滨水小城 · 夹街铺面、木廊与棚市"
             case .promenade: return "近现代河埠 · 骑楼、临街阳台与滨水小广场"
+            case .courtLane: return "东亚小城 · 短垣、双厢院与树下小径"
+            case .marketLane: return "东亚小城 · 错落铺舍、横巷与井亭"
+            case .modernMews: return "近现代小城 · 连排砖楼、里巷与转角阳台"
             }
         }
     }
@@ -88,6 +92,7 @@ enum SettlementArchitecture {
         let junction: Bool
         let populated: Bool
         let reserves: Bool
+        var pattern: Int = 0
     }
     struct Index: Sendable {
         var sites = [Site]()
@@ -105,19 +110,40 @@ enum SettlementArchitecture {
             let grain = byProvince.values.map(\.grain).filter { $0 > 0 }.sorted()
             let urban = people.isEmpty ? Int.max : people[people.count * 2 / 3]
             let reserve = grain.isEmpty ? Int.max : grain[grain.count * 3 / 4]
+            // One prior town per square and style. Nine bounded lookups at
+            // map load keep adjacent streets varied without a per-frame scan.
+            var nearby = [SIMD3<Int>: Int]()
             sites.reserveCapacity(map.meta.cities.count)
             for (i, city) in map.meta.cities.enumerated() {
                 let p = city.province, trade = byProvince[p]
                 let terrain = map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].terrain : ""
                 let mountain = terrain == "mountain" || terrain == "highland" || terrain == "hills"
-                sites.append(Site(style: styles.indices.contains(p) ? styles[p] : 1,
+                let style = styles.indices.contains(p) ? styles[p] : 1
+                let seed = city.id.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
+                var pattern = Int((seed >> 12) % 3)
+                if !mountain, abs(city.x) < 1e7, abs(city.y) < 1e7 {
+                    let x = Int(floor(city.x / 24)), y = Int(floor(city.y / 24))
+                    var closest: Float = 24 * 24, previous = -1
+                    for a in (x-1)...(x+1) {
+                        for b in (y-1)...(y+1) {
+                            guard let j = nearby[SIMD3(a,b,style)] else { continue }
+                            let other = map.meta.cities[j], dx = other.x-city.x, dy = other.y-city.y
+                            let distance = dx*dx + dy*dy
+                            if distance < closest { closest = distance; previous = sites[j].pattern }
+                        }
+                    }
+                    if previous == pattern { pattern = (pattern + 1) % 3 }
+                    nearby[SIMD3(x,y,style)] = i
+                }
+                sites.append(Site(style: style,
                                   place: Place(city.name), upland: mountain, junction: roads[i] >= 3,
                                   populated: (trade?.population ?? 0) >= urban,
-                                  reserves: (trade?.grain ?? 0) >= reserve))
+                                  reserves: (trade?.grain ?? 0) >= reserve, pattern: pattern))
             }
         }
 
-        func plan(city: Int, era: String, modern: Bool, capital: Bool, waterfront: Bool, alternate: Bool) -> Plan {
+        func plan(city: Int, era: String, modern: Bool, capital: Bool, waterfront: Bool, alternate: Bool,
+                  small: Bool = false) -> Plan {
             guard !capital, sites.indices.contains(city) else { return Plan() }
             let site = sites[city]
             let trading = site.populated || site.junction
@@ -130,6 +156,9 @@ enum SettlementArchitecture {
                     case .canton: return Plan(.arcade, .freight)
                     case .ordinary: break
                     }
+                }
+                if small && !waterfront && !site.upland && alternate && site.pattern != 0 {
+                    return Plan(.modernMews)
                 }
                 let promenade = waterfront && !site.upland && !alternate && !site.populated
                 if era == "modern" || era == "coldwar" {
@@ -148,6 +177,9 @@ enum SettlementArchitecture {
             switch site.style {
             case 0:
                 if waterfront { return Plan(alternate && site.junction ? nil : .riverFair, .wares) }
+                if small && !site.upland && site.pattern != 0 {
+                    return Plan(site.pattern == 1 ? .courtLane : .marketLane)
+                }
                 if site.reserves { return Plan(nil, .granaries) }
                 let centre: Model? = site.upland && !site.populated ? .hillFort : nil
                 if site.junction && !alternate { return Plan(centre, .walledMarket) }
@@ -425,12 +457,74 @@ private final class CityMasonry {
     /// the four existing outer-ward roads without needing a larger lot.
     /// Northern courts stay inside the two independently turning 2.8 lots.
     private func localTown(_ model: Model) {
-        let road = model == .promenade ? limestone : stone * 1.09
+        let road = model == .promenade || model == .modernMews ? limestone : stone * 1.09
         yard(0,0,0.39,5.92,road,0.011)
         yard(0,0,5.92,0.30,road*0.93,0.009)
         for s in sides {
             let x = s*1.403
             switch model {
+            case .courtLane:
+                // Open the two side wings towards an inner yard. The low
+                // walls stop on either side of the walking path.
+                yard(x,-1.383,2.173,2.189,clay*1.18)
+                shop(x,-2.077,2.07,0.71,0.397,wall,roof:slate)
+                for side in sides {
+                    bay(x+side*0.779,-1.067,turn:side)
+                    shop(0,0,1.089,0.494,0.267,limestone,roof:beam)
+                    bay(0,0)
+                    block(x+side*0.662,-0.39,0,0.782,0.094,0.162,clay)
+                }
+                tree(x-s*0.227,-1.264,0.68,evergreen:false)
+                yard(x,1.377,0.278,2.52,stone)
+                for side in sides {
+                    let u = x+side*0.672
+                    shop(u,0.818,0.839,0.876,side == s ? 0.464 : 0.321,wall,roof:slate)
+                    shop(u,1.89,0.904,0.952,0.272,wood,roof:beam)
+                    if detail { block(u,2.493,0,0.912,0.105,0.18,clay) }
+                }
+            case .marketLane:
+                // A staggered shop row faces a transverse lane. Leave the
+                // centre of the southern market square free around its well.
+                for k in 0..<3 {
+                    let u = x + Float(k-1)*0.734
+                    let setback: Float = k == 1 ? 0.297 : 0
+                    shop(u,-1.944-setback,0.686,0.613,0.337+setback*0.59,wall,roof:k == 1 ? green : slate)
+                }
+                yard(x,-1.45,2.294,0.225,stone)
+                shop(x-s*0.385,-0.788,1.35,0.736,0.316,wood,roof:slate)
+                shop(x+s*0.723,-0.929,0.676,0.581,0.244,limestone,roof:beam)
+                yard(x,1.307,2.236,2.088,clay*1.21)
+                bay(s*2.13,1.37,turn:s)
+                shop(0,0,2.082,0.71,0.384,wall,roof:slate)
+                bay(0,0)
+                shop(s*0.99,0.64,1.303,0.573,0.296,wood,roof:green)
+                let u = s*1.034
+                drum(u,1.686,0,0.233,0.22,0.144,stone,facets:8)
+                for side in sides { block(u+side*0.258,1.686,0,0.062,0.081,0.469,beam) }
+                hip(u,1.686,0.469,0.769,0.641,0.194,slate)
+                if detail { drum(u,1.686,0.144,0.169,0.169,0.006,glass,facets:8) }
+            case .modernMews:
+                // Narrow brick terraces and a long back lane, with a break
+                // at the corner for a stepped entrance and projecting balcony.
+                yard(x,-1.4,2.235,2.156,stone)
+                for k in 0..<3 {
+                    let u = x + Float(k-1)*0.724
+                    let h: Float = k == (s < 0 ? 0 : 2) ? 0.843 : 0.57
+                    shop(u,-1.916,0.701,0.915,h,k == 1 ? wall : brick,floors:h > 0.6 ? 3 : 2)
+                    if detail { block(u,-1.506,0.286,0.609,0.175,0.039,limestone) }
+                }
+                shop(x-s*0.278,-0.735,1.604,0.658,0.368,limestone)
+                tree(x+s*0.81,-0.747,0.699,evergreen:false)
+                yard(x,1.193,2.151,0.295,limestone)
+                shop(x,0.679,2.04,0.687,0.519,brick,floors:2)
+                shop(s*1.871,1.939,1.149,1.064,0.741,wall,floors:3)
+                shop(s*0.763,2.066,0.795,0.707,0.419,brick,floors:2)
+                block(s*1.871,2.433,0.49,1.14,0.176,0.047,limestone)
+                if detail {
+                    block(s*1.871,2.433,0.24,1.14,0.176,0.047,limestone)
+                    staircase(s*0.766,1.528,0.55,0.337,0.116,steps:4)
+                    block(s*2.163,1.908,0.784,0.317,0.359,0.141,stone)
+                }
             case .hillFort:
                 // Two stepped plots rather than a tall structure on a flat plinth.
                 let upper: Float = s < 0 ? 0.412 : 0.286

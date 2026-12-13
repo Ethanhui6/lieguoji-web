@@ -94,8 +94,55 @@ import LieguojiCore
             let safe = index.plan(city:id,era:"ww2",modern:true,capital:id == 0,waterfront:true,alternate:true)
             precondition(safe == Arch.Plan())
         }
+        for pattern in 1...2 {
+            index.sites = [.init(style:0,place:.ordinary,upland:false,junction:false,
+                                 populated:false,reserves:false,pattern:pattern)]
+            for modern in [false,true] {
+                let era = modern ? "ww2" : "ancient"
+                let town = index.plan(city:0,era:era,modern:modern,capital:false,waterfront:false,
+                                      alternate:modern,small:true)
+                let expected: Model = modern ? .modernMews : (pattern == 1 ? .courtLane : .marketLane)
+                precondition(town == Arch.Plan(expected))
+                selected.insert(expected.id)
+                for shore in [false,true] {
+                    let full = index.plan(city:0,era:era,modern:modern,capital:false,
+                                          waterfront:shore,alternate:modern)
+                    precondition(full.centre != expected.id)
+                    if shore {
+                        precondition(full == index.plan(city:0,era:era,modern:modern,capital:false,
+                                                        waterfront:true,alternate:modern,small:true))
+                    }
+                }
+            }
+        }
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)
+    }
+
+    // Unique nearest-neighbour pairs of the same style and size. Compare
+    // actual mesh IDs only. A recolour, a turn or an LOD change never counts.
+    struct Town {
+        let style: Int
+        let at: SIMD2<Float>
+        let before, after: Int
+    }
+    static func compare(_ towns: [Town]) {
+        var pairs = Set<Int>(), before = 0, after = 0
+        for (a,town) in towns.enumerated() {
+            var nearest = -1, best = Float.infinity
+            for (b,other) in towns.enumerated() where town.style == other.style && a != b {
+                let d = town.at-other.at, squared = d.x*d.x + d.y*d.y
+                if squared < best { nearest = b; best = squared }
+            }
+            guard nearest >= 0 else { continue }
+            let key = min(a,nearest)*towns.count + max(a,nearest)
+            guard pairs.insert(key).inserted else { continue }
+            if town.before == towns[nearest].before { before += 1 }
+            if town.after == towns[nearest].after { after += 1 }
+        }
+        print("Small towns",towns.count,"changed",towns.filter { $0.before != $0.after }.count,
+              "same-style pairs",pairs.count,"identical centres",before,"->",after)
+        precondition(after < before, "Repeated centres \(before) -> \(after) among \(pairs.count) pairs")
     }
 
     static func archive(_ path:String, modern:Bool, out:URL) throws {
@@ -129,6 +176,7 @@ import LieguojiCore
         var rows = ["id\tcity\tstyle\tera\tshore\tjunction\tpopulated\treserves\tcentre\tward\tfactor\tnear\tgrade\tanchor\tdrawn\tlanes"]
         var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
         var smallTowns = [Int: Int]()
+        var samples = [Town]()
         for (id,c) in map.meta.cities.enumerated() {
             func item(_ scale:Double) -> SettlementLayout.Instance? {
                 let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:scale).oriented(heading:0.13,pitch:0.61)
@@ -139,16 +187,21 @@ import LieguojiCore
             let site = arch.sites[id]
             func plan(_ s:SettlementLayout.Instance) -> Arch.Plan {
                 arch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
-                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard)
+                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium)
             }
             let p = plan(s)
             let after = secondMap.meta.cities[id]
             precondition(after.id == c.id && after.name == c.name && after.province == c.province)
             precondition(secondArch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
-                                         waterfront:s.frontageDirection != nil,alternate:s.alternateWard) == p)
+                                         waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium) == p)
             let hasSite = sacred.contains(c.province) && layout.firstCity[c.province] == id
             let original = SettlementArt.centre(s.shape,alternate:s.alternateWard)
             let centre = hasSite ? original : (p.centre ?? original)
+            if !s.medium && !hasSite && s.shape != 3 {
+                let old = arch.plan(city:id,era:era,modern:s.shape == 2,capital:false,
+                                    waterfront:s.frontageDirection != nil,alternate:s.alternateWard)
+                samples.append(Town(style:site.style,at:s.anchor,before:old.centre ?? original,after:centre))
+            }
             let ward = s.medium ? (p.ward ?? SettlementArt.ward(s.shape,alternate:s.alternateWard)) : -1
             precondition(s.anchor == SIMD2(c.x,c.y) && s.contains(s.center))
             if s.shape == 3 { precondition(centre == 3 && ward < 0); capitals += 1 }
@@ -199,6 +252,7 @@ import LieguojiCore
         if modern { precondition(matched.count == 4) } else { precondition(capitals > 0) }
         precondition(streetFaces > 0)
         precondition(!smallTowns.isEmpty)
+        compare(samples)
         print("Small towns without an outer ward:",smallTowns)
         print("Archive:",era,"total",total,"palaces",capitals,"road-facing",streetFaces,"new meshes",faces.sorted(),"index ms",indexMS)
         let file = out.appendingPathComponent(modern ? "cities-1931.tsv" : "cities-tang.tsv")
@@ -215,6 +269,9 @@ import LieguojiCore
             precondition(profiles.insert(middleProfile).inserted, "Duplicate silhouette \(model)")
             precondition(near.count > mid.count && nearProfile.contains(where:{$0>0}))
             let bytes = (mid.count+near.count)*MemoryLayout<V>.stride
+            if model == .courtLane || model == .marketLane || model == .modernMews {
+                precondition(mid.count/3 <= 500 && near.count/3 <= 1250)
+            }
             rows.append("\(model.id)\t\(model.caption)\t\(mid.count/3)\t\(near.count/3)\t\(bytes)")
             count += bytes
         }

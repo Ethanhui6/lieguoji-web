@@ -732,6 +732,14 @@ struct ProvinceSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
+
+        PlaceLedgerCard(model:model, world:world, province:province, name:p.name, owner:nation?.name,
+                        landmark:info?.landmark?.title, religion:holyOf?.religion, visiting:battleVisit != nil) {
+            visitBattle(world, model.worldEpoch)
+        }
+        .id("\(world)-\(province)")
+        .padding(.horizontal, Theme.Layout.pageInset)
+
         if !nukeAttackers.isEmpty {
             let totalWarheads = nukeAttackers.reduce(0) { $0 + $1.nukes }
             Group2 {

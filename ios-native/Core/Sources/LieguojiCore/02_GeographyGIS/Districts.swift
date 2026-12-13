@@ -98,6 +98,36 @@ extension NativeEngine {
     public func chronicle(_ category: String, limit: Int = 400) -> Data {
         let r = run
         var at = [String: Int](); for (i, n) in r.world.nations.asArray.enumerated() where at[n.id.asString] == nil { at[n.id.asString] = i }
+        // Local records must be filtered by the recorded place ID before
+        // taking a suffix. A busy distant theatre must not erase this city.
+        if category.hasPrefix("place:") {
+            let provinces = r.world.provinces.asArray
+            guard let index = Int(category.dropFirst(6)), provinces.indices.contains(index),
+                  let target = provinces[index].id.optionalString, !target.isEmpty else { return Data("[]".utf8) }
+            var result = Data("[".utf8)
+            let maxItems = min(64, max(0, limit))
+            var count = 0
+            for e in r.chronicle.entries.asArray.reversed() {
+                if count >= maxItems { break }
+                guard e.place.id.optionalString == target else { continue }
+                let o = JS.object()
+                o.day = e.day
+                o.text = e.text
+                o.kind = e.kind
+                o.reason = JS(e.reason.optionalString ?? "")
+                o.province = JS(index)
+                o.nations = .array((e.nationIds.optionalArray ?? []).compactMap { at[$0.asString].map { JS($0) } })
+                let item = Data(o.json.utf8)
+                // Do not truncate a multi-byte name or partially encode a record.
+                guard item.count + 2 <= 32768 else { continue }
+                if result.count + item.count + 2 > 32768 { break }
+                if count != 0 { result.append(44) }
+                result.append(item)
+                count += 1
+            }
+            result.append(93)
+            return result
+        }
         let kinds: [String: Set<String>] = [
             "war": ["war", "battle", "uprising", "emergency", "regular", "civilWar", "rebellion"],
             "territory": ["occupation", "siege"],

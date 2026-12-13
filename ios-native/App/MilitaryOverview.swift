@@ -21,6 +21,7 @@ struct MilitaryOverview: View {
     @State private var expandedPowerId: Int? = nil
     @State private var visibleSieges = 6
     @State private var visibleContacts = 5
+    @State private var clashNation: Int? = nil
 
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
     @State private var groupsByArmy = PanelReading<[GameState.Army], [ArmyGroupRow]>()
@@ -30,6 +31,20 @@ struct MilitaryOverview: View {
         let second: Int
         let x: Double
         let y: Double
+    }
+    struct ClashParticipant: Identifiable, Equatable {
+        let id: Int
+        let clashes: Int
+        let armies: Int
+        let troops: Int
+    }
+    struct ClashSummary: Equatable {
+        let activeNation: Int?
+        let participants: [ClashParticipant]
+        let clashes: [Clash]
+        let totalClashes: Int
+        let armyCount: Int
+        let troops: Int
     }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
@@ -108,9 +123,70 @@ struct MilitaryOverview: View {
         return "\(b.utf8.count):\(b)|\(a)"
     }
 
-    private var clashes: [Clash] {
-        // Read one beyond the visible page to decide whether to offer more.
-        Self.resolveClashes(in: state, limit: visibleContacts + 1)
+    static func summarizeClashes(in state: GameState, nation selectedNation: Int? = nil) -> ClashSummary {
+        let allClashes = resolveClashes(in: state)
+        guard !allClashes.isEmpty else {
+            return ClashSummary(activeNation: nil, participants: [], clashes: [], totalClashes: 0, armyCount: 0, troops: 0)
+        }
+        let armies = state.armies
+        var byNation = [Int: (clashes: Int, seenIDs: Set<String>, troops: Int)]()
+        for clash in allClashes {
+            let left = armies[clash.first], right = armies[clash.second]
+            var leftEntry = byNation[left.nation] ?? (clashes: 0, seenIDs: Set<String>(), troops: 0)
+            leftEntry.clashes += 1
+            if leftEntry.seenIDs.insert(left.id).inserted {
+                leftEntry.troops += left.troops
+            }
+            byNation[left.nation] = leftEntry
+
+            var rightEntry = byNation[right.nation] ?? (clashes: 0, seenIDs: Set<String>(), troops: 0)
+            rightEntry.clashes += 1
+            if rightEntry.seenIDs.insert(right.id).inserted {
+                rightEntry.troops += right.troops
+            }
+            byNation[right.nation] = rightEntry
+        }
+
+        let participants = byNation.map { nation, stat in
+            ClashParticipant(id: nation, clashes: stat.clashes, armies: stat.seenIDs.count, troops: stat.troops)
+        }
+        .sorted { a, b in
+            if a.troops != b.troops { return a.troops > b.troops }
+            if a.armies != b.armies { return a.armies > b.armies }
+            return a.id < b.id
+        }
+
+        let activeNation: Int? = selectedNation.flatMap { byNation[$0] != nil ? $0 : nil }
+        let filtered: [Clash]
+        let armyCount: Int
+        let troops: Int
+        if let activeNation, let stat = byNation[activeNation] {
+            filtered = allClashes.filter {
+                armies[$0.first].nation == activeNation || armies[$0.second].nation == activeNation
+            }
+            armyCount = stat.seenIDs.count
+            troops = stat.troops
+        } else {
+            filtered = allClashes
+            var seenAll = Set<String>()
+            var totalTroops = 0
+            for clash in allClashes {
+                let left = armies[clash.first], right = armies[clash.second]
+                if seenAll.insert(left.id).inserted { totalTroops += left.troops }
+                if seenAll.insert(right.id).inserted { totalTroops += right.troops }
+            }
+            armyCount = seenAll.count
+            troops = totalTroops
+        }
+
+        return ClashSummary(
+            activeNation: activeNation,
+            participants: participants,
+            clashes: filtered,
+            totalClashes: allClashes.count,
+            armyCount: armyCount,
+            troops: troops
+        )
     }
     private var strategicPowers: [Int] {
         state.nations.indices
@@ -126,7 +202,8 @@ struct MilitaryOverview: View {
 
     var body: some View {
         let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
-        let powers = board.powers, kinds = board.kinds, clashes = self.clashes
+        let powers = board.powers, kinds = board.kinds
+        let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
         let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
@@ -281,10 +358,13 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if !clashes.isEmpty {
+            if !clashSummary.clashes.isEmpty {
                 SectionLabel("两军交锋")
                 Group2 {
-                    let shown = clashes.prefix(visibleContacts)
+                    clashControls(clashSummary)
+                    Divider2()
+                    let pageLimit = (clashNation != nil && clashSummary.activeNation == nil) ? 5 : visibleContacts
+                    let shown = clashSummary.clashes.prefix(pageLimit)
                     ForEach(shown) { c in
                         let a = state.armies[c.first], b = state.armies[c.second]
                         Button { flyTo(c.x, c.y) } label: {
@@ -295,10 +375,10 @@ struct MilitaryOverview: View {
                         .buttonStyle(.giltRow)
                         if c.id != shown.last?.id { Divider2() }
                     }
-                    if clashes.count > 5 {
-                        let more = clashes.count > visibleContacts
-                        listControl(more ? "再看交锋 · 已列 \(shown.count) 组" : "收起交锋名单") {
-                            visibleContacts = more ? visibleContacts + 5 : 5
+                    if clashSummary.clashes.count > 5 {
+                        let more = clashSummary.clashes.count > pageLimit
+                        listControl(more ? "再看交锋 · 已列 \(shown.count) / \(clashSummary.clashes.count) 组" : "收起交锋名单") {
+                            visibleContacts = more ? pageLimit + 5 : 5
                         }
                     }
                 }
@@ -388,6 +468,129 @@ struct MilitaryOverview: View {
                 Text("天下无兵").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 22)
             }
         }
+        .onChange(of: clashSummary.activeNation) { _, live in
+            if live == nil, clashNation != nil {
+                clashNation = nil
+                visibleContacts = 5
+            }
+        }
+    }
+
+    private func clashControls(_ summary: ClashSummary) -> some View {
+        let allSelected = summary.activeNation == nil
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    clashNation = nil
+                    visibleContacts = 5
+                } label: {
+                    Text("全部")
+                        .font(Theme.label)
+                        .foregroundStyle(allSelected ? Theme.tealInk : Theme.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(
+                            allSelected ? Theme.mark : Theme.folioSurface,
+                            in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                .stroke(allSelected ? Theme.goldRim : Theme.hairline, lineWidth: allSelected ? 0.95 : 0.7)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                .accessibilityAddTraits(allSelected ? .isSelected : [])
+
+                Menu {
+                    Button("全部交锋 · \(summary.totalClashes) 组") {
+                        clashNation = nil
+                        visibleContacts = 5
+                    }
+                    ForEach(summary.participants) { p in
+                        Button("\(country(p.id)) · \(p.clashes) 组 · \(p.armies) 军 · \(p.troops.formatted()) 人") {
+                            clashNation = p.id
+                            visibleContacts = 5
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if let nid = summary.activeNation {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(color(nid))
+                                .frame(width: 7, height: 12)
+                            Text(country(nid))
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.tealInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        } else {
+                            Text("参战国 · \(summary.participants.count) 国")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        Spacer(minLength: 4)
+                        InkIcon(glyph: .chevronDown, size: 13, weight: 1.8)
+                            .foregroundStyle(allSelected ? Theme.ink2 : Theme.tealInk)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(
+                        allSelected ? Theme.folioSurface : Theme.mark,
+                        in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                            .stroke(allSelected ? Theme.hairline : Theme.goldRim, lineWidth: allSelected ? 0.7 : 0.95)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                .accessibilityLabel("按参战国筛选两军交锋")
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if let nid = summary.activeNation {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(color(nid))
+                            .frame(width: 5, height: 14)
+                    }
+                    Text(clashSummaryHeadline(summary))
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(clashSummaryDetail(summary))
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func clashSummaryHeadline(_ summary: ClashSummary) -> String {
+        if let nid = summary.activeNation {
+            return "\(country(nid))本方 · \(summary.armyCount) 军 · \(summary.troops.formatted()) 人"
+        }
+        return "实际参战 \(summary.armyCount) 军 · \(summary.troops.formatted()) 人"
+    }
+
+    private func clashSummaryDetail(_ summary: ClashSummary) -> String {
+        if summary.activeNation != nil {
+            return "参与 \(summary.clashes.count) 组交锋 · 仅计所选国本方"
+        }
+        return "全部 \(summary.clashes.count) 组交锋 · 共 \(summary.participants.count) 国参战"
     }
 
     private func country(_ n: Int) -> String {

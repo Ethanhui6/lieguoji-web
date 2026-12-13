@@ -11,9 +11,11 @@ enum SettlementArchitecture {
         case andes, terraces, highland, canals, guildhall
         case steam, freight, textile, exchange, turbine, marina
         case walledMarket, courtyardBlocks
+        case hillFort, riverFair, promenade
 
         var id: Int { SettlementArt.count + rawValue }
-        var core: Bool { rawValue <= Self.hillStation.rawValue }
+        var localTown: Bool { self == .hillFort || self == .riverFair || self == .promenade }
+        var core: Bool { rawValue <= Self.hillStation.rawValue || localTown }
         /// Catalog captions describe the authored scene, not construction
         /// records, historical landmark claims or a new production bonus.
         var caption: String {
@@ -50,6 +52,9 @@ enum SettlementArchitecture {
             case .marina: return "现代滨水 · 弧面客运厅与遮阳廊"
             case .walledMarket: return "古代通衢 · 夯土外垣、角楼与沿街铺舍"
             case .courtyardBlocks: return "近现代内陆 · 沿街商铺与退院住宅"
+            case .hillFort: return "山地小城 · 石台阶、短垣与坡顶望楼"
+            case .riverFair: return "滨水小城 · 夹街铺面、木廊与棚市"
+            case .promenade: return "近现代河埠 · 骑楼、临街阳台与滨水小广场"
             }
         }
     }
@@ -126,9 +131,12 @@ enum SettlementArchitecture {
                     case .ordinary: break
                     }
                 }
+                let promenade = waterfront && !site.upland && !alternate && !site.populated
                 if era == "modern" || era == "coldwar" {
-                    return Plan(nil, waterfront ? .marina : (site.junction ? .turbine : .courtyardBlocks))
+                    return Plan(promenade ? .promenade : nil,
+                                waterfront ? .marina : (site.junction ? .turbine : .courtyardBlocks))
                 }
+                if promenade { return Plan(.promenade, .freight) }
                 let core: Model? = site.upland ? .hillStation :
                     (site.style == 0 && waterfront && alternate ? .arcade : nil)
                 if waterfront { return Plan(core, .freight) }
@@ -139,11 +147,12 @@ enum SettlementArchitecture {
             }
             switch site.style {
             case 0:
-                if waterfront { return Plan(nil, .wares) }
+                if waterfront { return Plan(alternate && site.junction ? nil : .riverFair, .wares) }
                 if site.reserves { return Plan(nil, .granaries) }
-                if site.junction && !alternate { return Plan(nil, .walledMarket) }
-                if trading && alternate { return Plan(nil, .eastGuild) }
-                return Plan(nil, site.upland ? .craftKilns : nil)
+                let centre: Model? = site.upland && !site.populated ? .hillFort : nil
+                if site.junction && !alternate { return Plan(centre, .walledMarket) }
+                if trading && alternate { return Plan(centre, .eastGuild) }
+                return Plan(centre, site.upland ? .craftKilns : nil)
             case 4: return Plan(nil, .kura)
             case 5: return Plan(nil, .souk)
             case 6: return Plan(nil, .basilica)
@@ -412,7 +421,81 @@ private final class CityMasonry {
         colonnade(0,y+0.281,width-0.056,0,0.253,n,limestone)
     }
 
+    /// These streets stand on their own at village scale. They also meet
+    /// the four existing outer-ward roads without needing a larger lot.
+    /// Northern courts stay inside the two independently turning 2.8 lots.
+    private func localTown(_ model: Model) {
+        let road = model == .promenade ? limestone : stone * 1.09
+        yard(0,0,0.39,5.92,road,0.011)
+        yard(0,0,5.92,0.30,road*0.93,0.009)
+        for s in sides {
+            let x = s*1.403
+            switch model {
+            case .hillFort:
+                // Two stepped plots rather than a tall structure on a flat plinth.
+                let upper: Float = s < 0 ? 0.412 : 0.286
+                block(x,-1.833,0,1.91,0.989,upper,stone,0.955)
+                shop(x,-1.853,1.701,0.811,s < 0 ? 0.489 : 0.355,wall,roof:slate,z:upper)
+                staircase(s*0.653,-0.866,0.346,0.921,upper)
+                shop(s*1.719,-0.83,1.173,0.714,0.283,wood,roof:beam)
+                block(x,-2.456,0,2.144,0.128,0.263,clay,0.96)
+                block(s*2.465,-1.357,0,0.133,2.089,0.256,clay,0.91)
+                block(s*2.497,1.33,0,0.148,2.032,0.257,clay,0.91)
+                block(s*1.355,2.303,0,2.018,0.179,0.298,stone,0.93)
+                block(s*2.282,2.242,0,0.424,0.415,0.442,stone,0.86)
+                block(s*2.282,2.242,0.442,0.318,0.307,0.243,beam)
+                hip(s*2.282,2.242,0.685,0.534,0.497,0.174,slate)
+                shop(s*1.416,0.767,1.772,0.683,0.358,wall,roof:green)
+                shop(s*1.544,1.639,1.178,0.669,0.251,wood,roof:slate)
+                if detail {
+                    for i in 0..<4 { block(s*(0.531+Float(i)*0.416),2.303,0.298,0.169,0.127,0.077,stone) }
+                    tree(s*0.624,1.643,0.61,evergreen:true)
+                }
+            case .riverFair:
+                // Deep shop fronts and shallow roadside stalls. All of this
+                // is on the dry side. The existing shoreline owns the pier.
+                shop(x,-1.991,2.044,0.756,0.394,wall,roof:slate)
+                for k in 0..<2 {
+                    let u = x + (Float(k)-0.5)*1.039
+                    shop(u,-0.861,0.883,0.782,k == 0 ? 0.33 : 0.472,wood,roof:k == 0 ? green : slate)
+                }
+                yard(x,1.341,2.062,1.9,clay*1.17)
+                shop(x,0.807,2.01,0.793,0.398,limestone,roof:slate)
+                colonnade(x,1.337,1.921,0,0.313,5,beam)
+                hip(x,1.27,0.367,2.12,0.444,0.119,slate)
+                for i in 0..<3 {
+                    let u = x+Float(i-1)*0.672
+                    block(u,2.083,0,0.521,0.312,0.106,wood)
+                    for end in sides { block(u+end*0.221,2.013,0.106,0.038,0.039,0.24,beam) }
+                    hip(u,2.053,0.346,0.607,0.501,0.127,i == 1 ? green : brick)
+                    if detail { block(u,2.133,0.106,0.326,0.089,0.057,gold) }
+                }
+            case .promenade:
+                // Low arcades face the water. Set the deeper residential
+                // blocks behind the cross street, with a lane between them.
+                let rise: Float = s < 0 ? 0.823 : 0.647
+                shop(x,-1.956,2.058,0.804,rise,limestone,floors:3)
+                shop(s*0.884,-0.871,0.924,0.848,0.58,brick,floors:2)
+                shop(s*2.011,-0.901,0.812,1.016,0.378,wall,floors:2)
+                yard(x,1.501,2.182,2.196,limestone)
+                bay(x,0.891)
+                arcade(2.021,0,3)
+                bay(0,0)
+                block(x,1.342,0.376,2.072,0.142,0.039,wall)
+                staircase(x,1.691,1.81,0.398,0.104,steps:4)
+                tree(s*2.271,2.164,0.746,evergreen:false)
+                if detail {
+                    for row: Float in [0.32,0.54] { block(x,-1.571,row,1.946,0.182,0.037,copper) }
+                    for end in sides { block(s*1.283,end*0.211,0,1.831,0.069,0.038,stone) }
+                    block(s*1.327,2.298,0,0.941,0.113,0.112,wood)
+                }
+            default: preconditionFailure("Expected a local town centre")
+            }
+        }
+    }
+
     func centre(_ model: Model, marking: ((Range<Int>) -> Void)?) {
+        if model.localTown { localTown(model); return }
         let paving = stone*1.19
         yard(0,0,0.39,5.92,paving,0.011)
         yard(0,0,5.92,0.30,paving*0.96,0.009)

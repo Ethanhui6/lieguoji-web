@@ -20,6 +20,10 @@ import LieguojiCore
                 precondition(max(abs(x),abs(y)) <= (model.core ? 2.961 : 4.161))
                 if v.paint.w == 0 {
                     precondition(abs(x) > 0.195 && abs(y) > 0.15, "Street obstruction \(model) at \(v.site)")
+                    if model.localTown && model != .promenade && y < 0 {
+                        // A northern courtyard can turn into the adjacent lot.
+                        precondition(y < -0.2 && abs(x) > 0.2 && abs(x) < 2.6, "Turn cuts through \(model) at \(v.site)")
+                    }
                     if !model.core {
                         precondition(max(abs(x),abs(y)) > 3.07 && hypot(x,y) < 4.78, "Ward extent \(model) \(v.site)")
                         if y > 3 { precondition(abs(x)>1.35, "Landing obstruction \(model)") }
@@ -54,8 +58,14 @@ import LieguojiCore
                                 let p = index.plan(city:0,era:era,modern:era != "ancient",capital:false,
                                                    waterfront:shore,alternate:second)
                                 if let core = p.centre {
-                                    precondition(era == "ww1" || era == "ww2")
-                                    precondition(Model(rawValue:core-SettlementArt.count)?.core == true)
+                                    let model = Model(rawValue:core-SettlementArt.count)!
+                                    precondition(model.core)
+                                    switch model {
+                                    case .hillFort: precondition(style == 0 && era == "ancient" && !shore && state == 1)
+                                    case .riverFair: precondition(style == 0 && era == "ancient" && shore)
+                                    case .promenade: precondition(era != "ancient" && shore && !second && state != 1 && state != 3)
+                                    default: precondition(era == "ww1" || era == "ww2")
+                                    }
                                     selected.insert(core)
                                 }
                                 if let ward = p.ward {
@@ -118,6 +128,7 @@ import LieguojiCore
         let sacred = Set(state.holy?.map(\.province) ?? [])
         var rows = ["id\tcity\tstyle\tera\tshore\tjunction\tpopulated\treserves\tcentre\tward\tfactor\tnear\tgrade\tanchor\tdrawn\tlanes"]
         var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
+        var smallTowns = [Int: Int]()
         for (id,c) in map.meta.cities.enumerated() {
             func item(_ scale:Double) -> SettlementLayout.Instance? {
                 let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:scale).oriented(heading:0.13,pitch:0.61)
@@ -143,6 +154,10 @@ import LieguojiCore
             if s.shape == 3 { precondition(centre == 3 && ward < 0); capitals += 1 }
             if centre >= SettlementArt.count { faces.insert(centre) }
             if ward >= SettlementArt.count { faces.insert(ward) }
+            if let model = Model(rawValue:centre-SettlementArt.count), model.localTown {
+                if !s.medium { smallTowns[centre,default:0] += 1 }
+                if let mid = item(13) { precondition(plan(mid) == p && mid.center == s.center) }
+            }
             let live = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }
             let lanes = live.count
             if s.shape != 3, s.frontageDirection == nil, let front = s.mainStreet {
@@ -183,6 +198,8 @@ import LieguojiCore
         }
         if modern { precondition(matched.count == 4) } else { precondition(capitals > 0) }
         precondition(streetFaces > 0)
+        precondition(!smallTowns.isEmpty)
+        print("Small towns without an outer ward:",smallTowns)
         print("Archive:",era,"total",total,"palaces",capitals,"road-facing",streetFaces,"new meshes",faces.sorted(),"index ms",indexMS)
         let file = out.appendingPathComponent(modern ? "cities-1931.tsv" : "cities-tang.tsv")
         try rows.joined(separator:"\n").write(to:file,atomically:true,encoding:.utf8)

@@ -390,6 +390,12 @@ private struct HubProfileTabView: View {
                 PalaceDesk(model: model, platform: platform, hotPack: hotPack,
                            onResume: onResume, onSync: onOpenSavesTab, onDownloads: onOpenDownloads,
                            onArchive: onOpenArchive)
+                    .background {
+                        if ShotTour.on {
+                            ShotTour.HubAnchor(page: .palace, onDownloads: onOpenDownloads)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 SectionLabel("史官名帖")
                 profileCard
                 DisclosureGroup {
@@ -1068,6 +1074,12 @@ private struct HubUpdateTabView: View {
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
                 clientVersionCard
+                    .background {
+                        if ShotTour.on {
+                            ShotTour.HubAnchor(page: .download)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 SectionLabel("城市与街区")
                 EditorialTactileButton(title: "选装高清街区与管理空间", icon: .fortress, fullWidth: true) {
                     showSettlementPacks = true

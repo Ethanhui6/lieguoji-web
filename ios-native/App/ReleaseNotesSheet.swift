@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.2.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】对阵先显示完整地名，再显示交战状态和日期。窄屏下日期另起一行，定位入口保留在侧。
+// 40.2.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】从首页直接进入版本下载时，按本次入口打开相应页签。行宫内仍可点版本下载，查看更新与街区精绘。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

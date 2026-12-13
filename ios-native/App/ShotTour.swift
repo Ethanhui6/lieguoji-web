@@ -60,12 +60,19 @@ enum ShotTour {
 
     /// Waits until the workflow has taken the screenshot `name` (or a minute has passed).
     @MainActor static func shoot(_ name: String) async {
+        _ = await requestShot(name)
+    }
+
+    @MainActor private static func requestShot(_ name: String) async -> Bool {
         let marker = dir.appendingPathComponent("shot-\(name).ready")
-        try? Data(name.utf8).write(to: marker)
+        do { try Data(name.utf8).write(to: marker, options: .atomic) }
+        catch { return false }
         let start = Date()
         while FileManager.default.fileExists(atPath: marker.path), Date().timeIntervalSince(start) < 60 {
+            if Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
+        return !FileManager.default.fileExists(atPath: marker.path)
     }
     static func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
@@ -324,19 +331,102 @@ enum ShotTour {
         }
     }
 
+    @MainActor static var titleDismissals = 0
+
+    @MainActor private static func closeTitleSheet(_ model: GameModel) async {
+        let before = titleDismissals
+        model.tourTitle = nil
+        let deadline = Date().addingTimeInterval(6)
+        while titleDismissals == before, Date() < deadline, !Task.isCancelled { await wait(0.05) }
+    }
+
+    /// These markers live on the actual desk and version card, never on the common sheet header.
+    /// Keeping weak references lets SwiftUI release the previous tab and its actions normally.
+    @MainActor struct HubAnchor: UIViewRepresentable {
+        enum Page: String { case palace, download }
+        let page: Page
+        var onDownloads: (() -> Void)? = nil
+
+        final class Marker: UIView {
+            var onDownloads: (() -> Void)?
+
+            var visible: Bool {
+                guard let window, window.windowScene?.activationState == .foregroundActive,
+                      let sheet = window.rootViewController?.presentedViewController,
+                      sheet.presentedViewController == nil, sheet.transitionCoordinator == nil,
+                      !sheet.isBeingDismissed, isDescendant(of: sheet.view) else { return false }
+                var frame = convert(bounds, to: window).intersection(window.bounds)
+                var current: UIView? = self
+                while let view = current {
+                    if view.isHidden || view.alpha < 0.95 { return false }
+                    if view.clipsToBounds { frame = frame.intersection(view.convert(view.bounds, to: window)) }
+                    current = view.superview
+                }
+                return !frame.isNull && frame.width >= 44 && frame.height >= 44
+            }
+        }
+        static weak var desk: Marker?
+        static weak var version: Marker?
+
+        func makeUIView(context: Context) -> Marker {
+            let marker = Marker()
+            marker.isUserInteractionEnabled = false
+            return marker
+        }
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView: Marker, context: Context) -> CGSize? {
+            // Match the card's actual bounds. A plain UIView has no intrinsic size.
+            guard let width = proposal.width, let height = proposal.height,
+                  width.isFinite, height.isFinite else { return nil }
+            return CGSize(width: width, height: height)
+        }
+        func updateUIView(_ marker: Marker, context: Context) {
+            marker.onDownloads = onDownloads
+            switch page {
+            case .palace: Self.desk = marker
+            case .download: Self.version = marker
+            }
+        }
+        static func dismantleUIView(_ marker: Marker, coordinator: Void) {
+            marker.onDownloads = nil
+            if desk === marker { desk = nil }
+            if version === marker { version = nil }
+        }
+    }
+
+    @MainActor private static func captureHub() async {
+        for page in [HubAnchor.Page.palace, .download] {
+            let name = "01g-" + page.rawValue
+            let deadline = Date().addingTimeInterval(8)
+            func target() -> HubAnchor.Marker? { page == .palace ? HubAnchor.desk : HubAnchor.version }
+            while target()?.visible != true, Date() < deadline, !Task.isCancelled { await wait(0.05) }
+            guard let marker = target(), marker.visible, !Task.isCancelled,
+                  await requestShot(name), marker.visible else {
+                // Keep diagnostic frames separate. A missing required shot must fail the tour gate.
+                if !Task.isCancelled { await shoot(name + "-failed") }
+                return
+            }
+            if page == .palace {
+                // The same action as the player's “版本下载” tile, inside the same live sheet.
+                marker.onDownloads?()
+            }
+        }
+    }
+
     /// Title, then a new world; the founding is shot while it rises.
     @MainActor static func start(_ model: GameModel) async {
         installCrashTrace()
         await wait(4)
         await shoot("01-title")
         captureHeaderLayouts()
-        for name in ["worlds", "region", "palace", "download"] {
+        for name in ["worlds", "region"] {
             model.tourTitle = name
             await wait(0.85)
             await shoot("01g-" + name)
-            model.tourTitle = nil
-            await wait(0.52)
+            await closeTitleSheet(model)
         }
+        model.tourTitle = "palace"
+        await captureHub()
+        await closeTitleSheet(model)
         model.tourTitle = "settings"
         await wait(0.8)
         await shoot("01b-settings")

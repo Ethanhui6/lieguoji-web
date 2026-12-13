@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -12,7 +12,7 @@ export const requiredShots = [
   '16-statistics','17-edicts','18-menu','18b-war-rules','19-province',
   '20a-ridge-far','20b-ridge-mid','20c-ridge-near','20d-shore','20d-shore-political','20e-city',
   '21a-battle','21b-roster','30-landscape','31-landscape-nation',
-  '41e-herald-house','41f-herald-marriage','01g-worlds','01g-region',
+  '41e-herald-house','41f-herald-marriage','01g-worlds','01g-region','01g-palace','01g-download',
   '55a-capital-gates','55b-capital-south','55b-capital-west','55b-capital-north',
   '55b-capital-east','55b-capital-day','55c-capital-night',
 ];
@@ -29,6 +29,9 @@ export function checkNativeTour(directory) {
      visual.day !== visual.endDay || !levels.every(x => x && Number.isFinite(x.scale) && x.scale > 0) ||
      !(levels[0].scale < levels[1].scale && levels[1].scale < levels[2].scale)) {
     throw Error('地图巡览缺少同日有效世界或三档不同缩放。');
+  }
+  for (const step of ['palace','download']) {
+    if(existsSync(join(directory,'01g-'+step+'-failed.png'))) throw Error('行宫巡览未确认目标页面或未收到截图回执。');
   }
   const shots = [...requiredShots];
   if(![visual.fronts,visual.activeArmies,visual.fleets].every(n => Number.isInteger(n) && n >= 0)

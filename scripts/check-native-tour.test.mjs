@@ -185,3 +185,13 @@ test('the atlas tour rejects a repeated scale or changed battle total',t => {
   writeFileSync(path,JSON.stringify(sample));
   assert.throws(()=>checkNativeTour(d),/三档不同缩放/);
 });
+
+test('hub rejects a lost acknowledgement even if both target screenshots exist',t=>{
+  const dir=fixture(t);
+  for(const stage of ['palace','download']){
+    const f=join(dir,'01g-'+stage+'-failed.png');
+    writeFileSync(f,'rejected');
+    try { assert.throws(()=>checkNativeTour(dir),/截图回执/); }
+    finally { unlinkSync(f); }
+  }
+});

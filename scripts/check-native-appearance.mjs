@@ -12,7 +12,7 @@ function paeth(left,above,diagonal) {
   return a<=b && a<=c ? left : b<=c ? above : diagonal;
 }
 
-export function sampleSheet(data) {
+export function sampleSheet(data, swatches=null) {
   if(data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a' || data.toString('ascii',12,16)!=='IHDR')
     throw Error('设置截图不是 PNG。');
   const width=data.readUInt32BE(16), height=data.readUInt32BE(20), channels=data[25]===6 ? 4 : data[25]===2 ? 3 : 0;
@@ -44,6 +44,7 @@ export function sampleSheet(data) {
     for(let x=Math.floor(width*0.06);x<width*0.94;x+=7) {
       const k=x*channels;
       if(channels===4 && row[k+3]<230) continue;
+      if(swatches) swatches.push(row[k],row[k+1],row[k+2]);
       total++;
       if(Math.min(row[k],row[k+1],row[k+2])<174) continue;
       paper++; r+=row[k]; g+=row[k+1]; b+=row[k+2];
@@ -51,6 +52,25 @@ export function sampleSheet(data) {
   }
   if(!total) throw Error('设置截图没有可见内容。');
   return {light:paper/total,redMinusBlue:(r-b)/Math.max(1,paper),greenMinusRed:(g-r)/Math.max(1,paper)};
+}
+
+// Ignore the changing status bar, map and tab underline. The content
+// inside the sheet itself must change after choosing the download action.
+export function validateHubContent(first,second) {
+  if(first.length<300 || first.length!==second.length) throw Error('行宫两张截图的内容区域无法比较。');
+  let delta=0;
+  for(let k=0;k<first.length;k+=3) {
+    if(Math.max(Math.abs(first[k]-second[k]),Math.abs(first[k+1]-second[k+1]),Math.abs(first[k+2]-second[k+2]))>=28) delta++;
+  }
+  if(delta * 300 < first.length) throw Error('行宫与版本下载内容重复，未观察到实际切页。');
+}
+export function checkHubScreenshots(directory) {
+  const colors=['palace','download'].map(key=>{
+    const rgb=[];
+    sampleSheet(readFileSync(join(directory,'01g-'+key+'.png')),rgb);
+    return rgb;
+  });
+  validateHubContent(...colors);
 }
 
 export function validateSheets(dark,warm,jade) {
@@ -63,5 +83,5 @@ export function validateSheets(dark,warm,jade) {
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const colors=['settings','vellum','atlas'].map(key=>sampleSheet(readFileSync(join(process.argv[2],'01b-'+key+'.png'))));
   console.log('设置面板取样',JSON.stringify(colors));
-  try {validateSheets(...colors)} catch(error) {console.error(error.message);process.exitCode=1}
+  try {validateSheets(...colors);checkHubScreenshots(process.argv[2])} catch(error) {console.error(error.message);process.exitCode=1}
 }

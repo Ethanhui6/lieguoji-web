@@ -467,7 +467,6 @@ struct TitleView: View {
             case "new-world": activeSheet = .create(.standard)
             case "archive": activeSheet = .archive
             case "palace": activeSheet = .hub("profile")
-            case "download": activeSheet = .hub("update")
             case "worlds": activeSheet = .worlds
             case "region": activeSheet = .region
             default: activeSheet = nil
@@ -479,6 +478,7 @@ struct TitleView: View {
         // v39.3.9：合并旧版 10 连链 `.sheet(isPresented:)` 为单一 `.sheet(item:)` + `ViewBoundary`，
         // 并在触发开局时先关闭弹窗等待 UIKit 退场完成再切换 `RootView.phase`，根治点击开始游戏闪退。
         .sheet(item: $activeSheet, onDismiss: {
+            if ShotTour.on { ShotTour.titleDismissals &+= 1 }
             guard let fingerprint = pendingContinue else { return }
             pendingContinue = nil
             Task { await model.continueGame(expectedFingerprint: fingerprint) }
@@ -711,6 +711,9 @@ struct TitleView: View {
                     activeSheet = nil
                     if let archive = row?.archive { model.openArchivedAfterSheetDismiss(archive) }
                 })
+                // 按标题入口区分抽屉身份，避免快速重开时沿用上一次的 @State 页签。
+                // 这里的 tab 是入口参数，行宫内部切页不重建抽屉。
+                .id(tab)
             }
             .presentationDetents([.fraction(0.89)])
         case .worlds:

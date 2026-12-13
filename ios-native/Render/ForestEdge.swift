@@ -403,13 +403,15 @@ struct LandscapePlots {
 enum GroundPatch: Int, CaseIterable {
     typealias V = SIMD3<Float>
     typealias P = SIMD2<Float>
-    case grass, dune, gravel
+    case grass, dune, gravel, tundra, snowfield
 
     init?(biome: UInt8) {
         switch biome {
         case 1: self = .dune
         case 2: self = .gravel
         case 3, 4: self = .grass
+        case 10: self = .tundra
+        case 11: self = .snowfield
         default: return nil
         }
     }
@@ -438,6 +440,11 @@ enum GroundPatch: Int, CaseIterable {
         case .gravel:
             guard chance < 0.41 - band*0.17 else { return nil }
             return SIMD4(spot.x,spot.y,0.72 + size*0.42,bearing)
+        case .tundra, .snowfield:
+            let ice = self == .snowfield
+            guard chance < (ice ? 0.24 : 0.36) + band*0.16 else { return nil }
+            let scale = (ice ? 0.82 : 0.71) + size*0.33
+            return SIMD4(spot.x,spot.y,scale,bearing + band*0.37)
         }
     }
 
@@ -507,6 +514,34 @@ enum GroundPatch: Int, CaseIterable {
             flint(V(0.08,-0.22,0),0.74,V(0.61,0.53,0.42))
             flint(V(0.41,0.03,0),0.94,V(0.43,0.40,0.36))
             flint(V(0.18,0.36,0),0.48,V(0.69,0.56,0.40))
+        case .tundra, .snowfield:
+            // The cap wraps down one shoulder of each glacial stone. In the
+            // tundra, the same wind direction leaves more dark rock exposed.
+            let ice = self == .snowfield
+            let rock = ice ? V(0.48,0.57,0.64) : V(0.37,0.39,0.38)
+            let snow = ice ? V(0.89,0.94,0.97) : V(0.77,0.84,0.85)
+            func block(_ base: V, _ scale: Float, _ turn: Float) {
+                func place(_ v: V) -> V {
+                    let x = v.x*cos(turn) - v.y*sin(turn)
+                    let y = v.x*sin(turn) + v.y*cos(turn)
+                    return base + V(x,y,v.z)*scale
+                }
+                let foot = [V(-0.34,-0.13,0),V(0.14,-0.23,0),V(0.32,0.12,0),V(-0.13,0.26,0)].map(place)
+                let rim = ice
+                    ? [V(-0.30,-0.12,0.13),V(0.13,-0.21,0.08),V(0.30,0.10,0.12),V(-0.12,0.23,0.17)]
+                    : [V(-0.25,-0.10,0.24),V(0.11,-0.14,0.20),V(0.21,0.07,0.18),V(-0.09,0.19,0.29)]
+                let shoulder = rim.map(place)
+                let top = place(V(-0.09,-0.04,ice ? 0.31 : 0.38))
+                let shade: [Float] = [1.07,0.93,0.73,0.86]
+                for i in foot.indices {
+                    let j = (i+1)%4
+                    face(foot[i],foot[j],shoulder[j],rock*shade[i])
+                    face(foot[i],shoulder[j],shoulder[i],rock*(shade[i]+0.08))
+                    face(shoulder[i],shoulder[j],top,snow*(0.23+0.72*shade[i]))
+                }
+            }
+            block(V(-0.25,-0.09,0),1.10,-0.13)
+            block(V(0.33,0.16,0),ice ? 0.86 : 0.63,0.76)
         }
         return out
     }

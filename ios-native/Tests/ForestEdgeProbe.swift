@@ -65,6 +65,10 @@ import LieguojiCore
                 precondition(!mesh.isEmpty && mesh.count <= 72 && mesh.count.isMultiple(of:3))
                 precondition(mesh.allSatisfy { hypot($0.site.x,$0.site.y) <= kind.radius && $0.site.z >= 0 })
                 precondition(mesh.contains { $0.site.z >= 0.16 })
+                if kind == .tundra || kind == .snowfield {
+                    precondition(mesh.contains { $0.site.z > 0.18 && $0.paint.z > 0.8 })
+                    precondition(mesh.contains { $0.site.z == 0 && $0.paint.z < 0.7 })
+                }
                 var lastX = -Float.infinity
                 for site in plots.ground[kind.rawValue] {
                     let p = SIMD2(site.x,site.y), cell = picker.cell(atX:site.x,y:site.y)!

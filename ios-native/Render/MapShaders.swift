@@ -1484,12 +1484,13 @@ extension MapRenderer {
     // MARK: - v37.0.0 Stage C1：GPU 解析抗锯齿国界与海岸线 SDF 着色器（0.25×–180× 全焦段纤毫毕现）
     struct BorderSdfVertex {
         packed_float2 position;
-        packed_float2 param; // x = across (stroke: -1..+1, ribbon: 0..1), y = mode (0=stroke, 1=innerRibbon)
+        packed_float2 param; // x = across (stroke: -1..+1, ribbon: 0..1), y = mode (0=stroke, 1=innerRibbon, 2=lake stroke)
         packed_float4 color;
     };
     struct BorderSdfOut {
         float4 position [[position]];
         float2 param;
+        float3 corner;
         float4 color;
     };
     vertex BorderSdfOut borderSdfVertex(uint id [[vertex_id]], const device BorderSdfVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
@@ -1499,17 +1500,31 @@ extension MapRenderer {
         // 单侧内晕绕原边限宽。远景保持原大小，放大后平滑趋于 2.6 倍笔宽。
         float2 pos = float2(bv.position);
         o.param = float2(bv.param);
+        o.corner = float3(0.0);
         if (u.scale > 1.0) {
             uint slot = id % 6u;
             uint base = id - slot;
             bool atA = slot == 0u || slot == 1u || slot == 4u;
             float2 anchor = float2(v[base + (atA ? 0u : 2u)].position);
-            if (o.param.y < 0.5) {
+            bool lake = o.param.y > 1.5;
+            if (o.param.y < 0.5 || lake) {
                 float2 opposite = float2(v[base + (atA ? 1u : 5u)].position);
                 anchor = 0.5 * (anchor + opposite);
             }
             float extra = u.scale - 1.0;
             float widthScale = 1.0 + extra * rsqrt(1.0 + extra * extra / 2.56);
+            if (lake && u.fxParams2.z > 2.5 && u.scale > 5.0) {
+                // Project the shared mitre onto the edge pointing away from
+                // this corner. Both incident strips obtain the same signed turn.
+                float2 other = 0.5 * (float2(v[base + (atA ? 2u : 0u)].position)
+                                    + float2(v[base + (atA ? 5u : 1u)].position));
+                float2 edge = other - anchor;
+                float2 mitre = float2(v[base + (atA ? 0u : 2u)].position) - anchor;
+                float angle = dot(edge,mitre) * rsqrt(max(1e-12,dot(edge,edge)*dot(mitre,mitre)));
+                float turn = clamp(angle * 0.53, -0.35, 0.35);
+                o.corner = atA ? float3(turn,0.0,0.0) : float3(0.0,turn,1.0);
+                widthScale *= 1.0 + 0.76*smoothstep(5.0,18.0,u.scale);
+            }
             o.position = clip(anchor, u, groundDelta(pos - anchor, u) * widthScale);
         } else {
             o.position = clip(pos, u, float2(0.0));
@@ -1520,12 +1535,27 @@ extension MapRenderer {
     }
     fragment float4 borderSdfFragment(BorderSdfOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
         float alpha = in.color.a;
-        if (in.param.y < 0.5) {
+        if (in.param.y < 0.5 || in.param.y > 1.5) {
             float wScale = clamp(u.fxParams.w, 0.6, 1.6);
             // 先对带符号距离求导，避免细线两边落在同一像素组时导数抵消。
             float across = in.param.x * (0.92 / 0.52);
             float fw = max(fwidth(across), 0.025);
-            float cov = min(clamp((wScale - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * wScale / fw);
+            float nib = wScale;
+            if (in.param.y > 1.5 && u.fxParams2.z > 2.5 && u.scale > 5.0) {
+                // Round only the ink peak, never the coastline. Ease back
+                // to the surveyed edge within a few screen pixels. Even a
+                // minimum-width stroke keeps the original join under its core.
+                float focus = smoothstep(5.0,18.0,u.scale);
+                float t = in.corner.z;
+                float reach = max(0.0001,8.0*fwidth(t));
+                float2 weight = 1.0 - smoothstep(float2(0.0),float2(reach),float2(t,1.0-t));
+                float bend = dot(in.corner.xy,weight) * min(1.0,wScale);
+                across += bend * focus * (0.92/0.52);
+                nib *= 1.0 - 0.28*focus;
+                fw += 0.29*focus;
+                alpha *= 1.0 - 0.25*focus;
+            }
+            float cov = min(clamp((nib - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * nib / fw);
             alpha *= cov * clamp(0.72 + 0.28 * wScale, 0.72, 1.22);
         } else {
             float haloK = clamp(u.fxParams2.x, 0.0, 1.6);

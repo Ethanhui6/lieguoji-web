@@ -169,7 +169,8 @@ final class V370StageCMetalLayersTests: XCTestCase {
 
     func testBorderRibbonMeshLayoutAndInvariants() {
         let map = Self.baseMap
-        for verts in [MapLayers.sdfCoastOutlines(map).vertices, MapLayers.sdfFrontierOutlines(map, wide: [0]).vertices] {
+        for (layer, verts) in [MapLayers.sdfCoastOutlines(map).vertices,
+                               MapLayers.sdfFrontierOutlines(map, wide: [0]).vertices].enumerated() {
             XCTAssertEqual(verts.count % 48, 0, "BorderRibbonMesh 每段应为 6 顶点 × 8 Float = 48 Float")
             for v in stride(from: 0, to: verts.count, by: 8) {
                 let x = verts[v], y = verts[v + 1]
@@ -177,8 +178,8 @@ final class V370StageCMetalLayersTests: XCTestCase {
                 let r = verts[v + 4], g = verts[v + 5], b = verts[v + 6], a = verts[v + 7]
                 XCTAssertTrue(x.isFinite && y.isFinite && across.isFinite && mode.isFinite)
                 XCTAssertTrue(r.isFinite && g.isFinite && b.isFinite && a.isFinite)
-                XCTAssertTrue(mode == 0 || mode == 1, "mode 必须为 0(描边) 或 1(内晕带)")
-                if mode == 0 {
+                XCTAssertTrue(mode == 0 || mode == 1 || (layer == 0 && mode == 2), "只有湖岸使用独立的描边标记")
+                if mode != 1 {
                     XCTAssertTrue(across == -1 || across == 1, "描边 across 必须为 ±1")
                 } else {
                     XCTAssertTrue(across == 0 || across == 1, "内晕带 across 必须为 0 或 1")

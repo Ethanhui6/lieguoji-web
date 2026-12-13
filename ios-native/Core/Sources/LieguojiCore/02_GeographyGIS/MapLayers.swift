@@ -927,17 +927,26 @@ public enum MapLayers {
 
         /// 两个方法均按 A左、A右、B左、B左、A右、B右写入。Metal 依此恢复锚点，限宽时不偏移中心线。
         public mutating func strokePolyline(_ points: [Float], width: Float, _ color: RGB, alpha: Float) {
+            strokePolyline(points, width:width, color, alpha:alpha, lakeEdges:[])
+        }
+
+        /// Mode 2 adds lake-specific ink within the same six-vertex strip.
+        /// Keep the raw centre and both shared endpoints, including at islands.
+        fileprivate mutating func strokePolyline(_ points: [Float], width: Float, _ color: RGB, alpha: Float,
+                                                 lakeEdges: Set<SIMD4<Float>>) {
             guard alpha.isFinite, let (pts, offsets) = Self.strip(points, radius: width * 0.92) else { return }
             if vertices.isEmpty { vertices.reserveCapacity((pts.count - 1) * 48) }
             for i in 0..<(pts.count - 1) {
-                let l0 = pts[i] + offsets[i], r0 = pts[i] - offsets[i]
+                let a = pts[i], b = pts[i+1]
+                let mode: Float = !lakeEdges.isEmpty && lakeEdges.contains(SIMD4(a.x,a.y,b.x,b.y)) ? 2 : 0
+                let l0 = a + offsets[i], r0 = a - offsets[i]
                 let l1 = pts[i + 1] + offsets[i + 1], r1 = pts[i + 1] - offsets[i + 1]
-                vertex(l0.x, l0.y, -1, 0, color, alpha)
-                vertex(r0.x, r0.y,  1, 0, color, alpha)
-                vertex(l1.x, l1.y, -1, 0, color, alpha)
-                vertex(l1.x, l1.y, -1, 0, color, alpha)
-                vertex(r0.x, r0.y,  1, 0, color, alpha)
-                vertex(r1.x, r1.y,  1, 0, color, alpha)
+                vertex(l0.x, l0.y, -1, mode, color, alpha)
+                vertex(r0.x, r0.y,  1, mode, color, alpha)
+                vertex(l1.x, l1.y, -1, mode, color, alpha)
+                vertex(l1.x, l1.y, -1, mode, color, alpha)
+                vertex(r0.x, r0.y,  1, mode, color, alpha)
+                vertex(r1.x, r1.y,  1, mode, color, alpha)
             }
         }
 
@@ -961,19 +970,36 @@ public enum MapLayers {
 
     /// v37.0.0 Stage C1：纯地形静态海岸线解析 SDF 缓冲（全对局仅建一次，领土易手/选中列国 0 成本永不重建）。
     public static func sdfCoastOutlines(_ map: WorldMap) -> BorderRibbonMesh {
+        sdfCoastOutlines(map, lakeCells:InlandWater.lakeCells(map))
+    }
+
+    private static func sdfCoastOutlines(_ map: WorldMap, lakeCells: [Int]) -> BorderRibbonMesh {
+        // Reuse the basin classification from the water fill. Exact directed
+        // segments avoid identifying an adjacent sea or a fork as inland water.
+        let lakes = Set(lakeCells)
+        var lakeEdges = Set<SIMD4<Float>>()
+        if !lakes.isEmpty {
+            for edge in map.edges {
+                let a = Int(edge.a), b = Int(edge.b)
+                guard a >= 0, b >= 0, a < map.cellCount, b < map.cellCount,
+                      map.isLand(a) != map.isLand(b), lakes.contains(map.isLand(a) ? b : a) else { continue }
+                let side = BorderCurve.facing(edge,firstIsA:map.isLand(a),map:map)
+                lakeEdges.insert(SIMD4(side.x1,side.y1,side.x2,side.y2))
+            }
+        }
         let coastShadow = RGB(hex: 0x3A5E68)
         let mainlandInk = RGB(hex: 0x3B2F22)
         let isletInk = RGB(hex: 0x6D5F4C)
         var m = BorderRibbonMesh()
         let coasts = cachedCoasts(map)
         for loop in coasts.main {
-            m.strokePolyline(loop, width: lineWidth * 1.03, coastShadow, alpha: 0.16)
+            m.strokePolyline(loop, width: lineWidth * 1.03, coastShadow, alpha: 0.16, lakeEdges:lakeEdges)
         }
         for loop in coasts.main {
-            m.strokePolyline(loop, width: lineWidth * 0.59, mainlandInk, alpha: 0.68)
+            m.strokePolyline(loop, width: lineWidth * 0.59, mainlandInk, alpha: 0.68, lakeEdges:lakeEdges)
         }
         for loop in coasts.islets {
-            m.strokePolyline(loop, width: lineWidth * 0.42, isletInk, alpha: 0.46)
+            m.strokePolyline(loop, width: lineWidth * 0.42, isletInk, alpha: 0.46, lakeEdges:lakeEdges)
         }
         return m
     }
@@ -1498,7 +1524,7 @@ public enum MapLayers {
                 let v = relief(map).vertices
                 lock.lock(); rel = v; lock.unlock()
             case 2:
-                let v = sdfCoastOutlines(map).vertices
+                let v = sdfCoastOutlines(map, lakeCells:cells).vertices
                 lock.lock(); coastsSdf = v; lock.unlock()
             case 3:
                 let v = cityIcons(map).vertices
@@ -1533,7 +1559,7 @@ public enum MapLayers {
         let pLines = sdfProvinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
         let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
         let ico = cityIcons(map).vertices; try cancelFlag?.throwIfCancelled()
-        let coastsSdf = sdfCoastOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
+        let coastsSdf = sdfCoastOutlines(map, lakeCells:cells).vertices; try cancelFlag?.throwIfCancelled()
         let frontiersSdf = sdfFrontierOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
         let orn = ornaments(map, lakeCells: cells).vertices; try cancelFlag?.throwIfCancelled()
         let fin = surveyDetail(map, mouths: mouths); try cancelFlag?.throwIfCancelled()

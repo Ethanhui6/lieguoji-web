@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.9.4 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】军令履历用日期和同日顺序标明先后。能看出还有多少较早记录，遇到读取失败可以直接重试。
+// 40.9.5 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】拉近湖面时，岸线转角的墨色变柔。岸边填色、点选和行军边界保持在原处。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

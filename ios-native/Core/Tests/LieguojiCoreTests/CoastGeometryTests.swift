@@ -83,6 +83,32 @@ final class CoastGeometryTests: XCTestCase {
         let provinces = MapLayers.sdfProvinceLines(map).vertices
         let mask = MapLayers.waterlines(map)
         check(coasts)
+        // Match lake metadata to real directed shores, never to a cell
+        // centroid or the nearest sea. Every quad retains both raw anchors.
+        let lakes = Set(InlandWater.lakeCells(map))
+        typealias Point = SIMD2<Float>
+        var rawLakeEdges = [Int:[(id:Int,a:Point,b:Point)]]()
+        for (id,e) in map.edges.enumerated() where e.a >= 0 && e.b >= 0 {
+            let a = Int(e.a), b = Int(e.b)
+            guard map.isLand(a) != map.isLand(b), lakes.contains(map.isLand(a) ? b : a),
+                  abs(e.x1-e.x2) >= 0.0001 || abs(e.y1-e.y2) >= 0.0001 else { continue }
+            let side = BorderCurve.facing(e,firstIsA:map.isLand(a),map:map)
+            let start = Point(side.x1,side.y1), end = Point(side.x2,side.y2)
+            rawLakeEdges[Int(start.x),default:[]].append((id,start,end))
+        }
+        var marked = Set<Int>()
+        for i in stride(from:0,to:coasts.count,by:48) where coasts[i+3] == 2 {
+            func point(_ index: Int) -> Point { Point(coasts[i+8*index],coasts[i+8*index+1]) }
+            let a = (point(0)+point(1))*0.5, b = (point(2)+point(5))*0.5
+            let bin = Int(a.x)
+            let nearby = ((bin-1)...(bin+1)).flatMap { rawLakeEdges[$0] ?? [] }
+            let edge = try XCTUnwrap(nearby.first {
+                hypot($0.a.x-a.x,$0.a.y-a.y) < 0.001 && hypot($0.b.x-b.x,$0.b.y-b.y) < 0.001
+            })
+            marked.insert(edge.id)
+            XCTAssertTrue((0..<6).allSatisfy { coasts[i+$0*8+3] == 2 })
+        }
+        XCTAssertEqual(marked.count, rawLakeEdges.values.reduce(0) { $0+$1.count })
         check(frontier)
         check(provinces)
         XCTAssertEqual(mask.count, 2 * map.seaWidth * map.seaHeight)

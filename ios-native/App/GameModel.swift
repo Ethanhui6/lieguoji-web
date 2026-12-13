@@ -999,6 +999,7 @@ import LieguojiCore
     @Published private(set) var worldID = UUID() {
         didSet {
             discardReplaySession()
+            battleFronts = BattleFronts()
             unitOrderLedger.reset()
             dismissHerald()
             routeTask?.cancel()
@@ -3826,7 +3827,9 @@ import LieguojiCore
         controller.effects = e
         controller.onHits?([(x: at.x, y: at.y, text: "+\(count) 军", naval: false)])
     }
-    /// Battles (fighting armies, grouped by province), sieges and fresh captures on the map.
+    /// One front per pair of nations at a location, even when a third joins.
+    private var battleFronts = BattleFronts()
+
     private func refreshEffects(previous: GameState?, newEvents: [GameState.Event]) {
         guard let state, let map else { return }
         func rgb(_ n: Int) -> (Double, Double, Double) {
@@ -3844,33 +3847,27 @@ import LieguojiCore
         var sides = [String: (Int, Int)](), ends = [String: (Double, Double, Double, Double)]()
         var fighters = [String: [Int: Int]]()
         var navalStrengths = [String: (left: Int, right: Int)]()
-        for pair in state.contacts ?? [] where pair.count == 2 && state.armies.indices.contains(pair[0]) && state.armies.indices.contains(pair[1]) {
-            let a = state.armies[pair[0]], b = state.armies[pair[1]]
-            guard a.troops > 0, b.troops > 0, a.status != "destroyed", b.status != "destroyed" else { continue }
+        for pair in battleFronts.contacts {
+            let a = state.armies[pair.left], b = state.armies[pair.right]
             let x = (Double(a.x) + Double(b.x)) / 2, y = (Double(a.y) + Double(b.y)) / 2
-            guard let tileX = Int(exactly: (x / 6).rounded(.towardZero)),
-                  let tileY = Int(exactly: (y / 6).rounded(.towardZero)) else { continue }
-            let key = "\(tileX):\(tileY)"
+            let key = pair.key
             let old = spots[key] ?? (0, 0, 0)
             spots[key] = (old.x + x, old.y + y, old.n + 1)
-            // 统一按较小国号居左排序，防止接触对顺序波动导致战斗兵力条左右翻转跳变。
             if sides[key] == nil {
-                if a.nation <= b.nation {
-                    sides[key] = (a.nation, b.nation); ends[key] = (Double(a.x), Double(a.y), Double(b.x), Double(b.y))
-                } else {
-                    sides[key] = (b.nation, a.nation); ends[key] = (Double(b.x), Double(b.y), Double(a.x), Double(a.y))
-                }
+                sides[key] = (a.nation, b.nation)
+                ends[key] = (Double(a.x), Double(a.y), Double(b.x), Double(b.y))
             }
-            fighters[key, default: [:]][pair[0]] = a.nation; fighters[key, default: [:]][pair[1]] = b.nation
+            fighters[key, default: [:]][pair.left] = a.nation
+            fighters[key, default: [:]][pair.right] = b.nation
         }
         for p in state.seaBattles ?? [] where p.count >= 2 {
             guard let tileX = Int(exactly: (p[0] / 6).rounded(.towardZero)),
                   let tileY = Int(exactly: (p[1] / 6).rounded(.towardZero)) else { continue }
-            let key = "s\(tileX):\(tileY)", old = spots[key] ?? (0, 0, 0)
-            spots[key] = (old.x + p[0], old.y + p[1], old.n + 1)
+            var key = "s\(tileX):\(tileY)"
             if p.count >= 10, let na = Int(exactly: p[2]), let nb = Int(exactly: p[3]),
                let first = Int(exactly: p[4]), let second = Int(exactly: p[5]),
                p[6...9].allSatisfy(\.isFinite) {
+                key += ":\(min(na, nb)):\(max(na, nb))"
                 let sa = max(1, first), sb = max(1, second)
                 if sides[key] == nil {
                     if na <= nb {
@@ -3886,6 +3883,8 @@ import LieguojiCore
                     navalStrengths[key] = (cur.left + sb, cur.right + sa)
                 }
             }
+            let old = spots[key] ?? (0, 0, 0)
+            spots[key] = (old.x + p[0], old.y + p[1], old.n + 1)
         }
         func side(_ n: Int) -> MapEffects.Side? {
             guard n >= 0, n < map.meta.nations.count else { return nil }
@@ -4393,6 +4392,7 @@ import LieguojiCore
         guard !replayActive else { return }
         guard let state else {
             controller.armies = []
+            battleFronts = BattleFronts()
             if laneKey != nil || !controller.seaPorts.isEmpty { clearLanes() }
             armyRoutes = VisibleRouteCache()
             fleetRoutes = VisibleRouteCache()
@@ -4422,6 +4422,13 @@ import LieguojiCore
         let selected = resolveArmy(id: controller.selectedArmyId,
                                    fallback: controller.marchingArmy ?? controller.selectedArmy)?.index
         let manifest = PassageManifest(state)
+        battleFronts = BattleFronts(pairs: state.contacts, previous: battleFronts.facing) { index in
+            guard state.armies.indices.contains(index) else { return nil }
+            let army = state.armies[index]
+            guard army.troops > 0, army.status != "destroyed", army.status != "retreating",
+                  manifest.carrier(for: army.id) == nil else { return nil }
+            return .init(id: army.id, nation: army.nation, point: SIMD2(army.x, army.y))
+        }
         let selectedShip = selected.flatMap { manifest.carrier(for: state.armies[$0].id) }
         var groupShips = Set<String>()
         for i in groupSet where state.armies.indices.contains(i) {
@@ -4437,7 +4444,8 @@ import LieguojiCore
                                           tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
                                           banner: a.banner == "ruler" ? 2 : a.banner == "general" ? 1 : 0,
                                           reorganizing: a.reorganizing ?? false,
-                                          fighting: a.status == "fighting",
+                                          fighting: a.status == "fighting" || battleFronts.facing[a.id] != nil,
+                                          facing: battleFronts.facing[a.id],
                                           retreating: a.status == "retreating",
                                           culture: cult,
                                           embarked: manifest.transportIcon(for: a),

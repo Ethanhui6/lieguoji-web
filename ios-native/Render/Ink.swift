@@ -78,7 +78,9 @@ struct InkPipelines {
         // 争夺与行军不借用进攻方的国色。中性水墨只提示压力，真实换色仅由归属缓冲触发。
         const float3 pigment = float3(0.16, 0.145, 0.125);
         float3 col = mix(in.terrain, pigment, 0.68) * in.shade;
-        outAlpha *= 0.24;
+        // Deepen only established pressure. Preserve the thin wet rim
+        // and let withdrawing ink return to the old, lighter density.
+        outAlpha *= mix(0.24, 0.36, reached * show * fade);
         // 与 revealFragment 一致的初湿墨沉 + 湿锋蓄墨深环（front = reached * (1 - reached) * 4.0）
         float fresh = clamp(1.0 - max(0.0, level - thresh) * 4.2, 0.0, 1.0) * reached * (1.0 - show * 0.45) * fade;
         float front = reached * (1.0 - reached) * 4.0;

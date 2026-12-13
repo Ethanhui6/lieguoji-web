@@ -85,6 +85,7 @@ def source(root):
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
         symbol(read("Render/PassageManifest.swift"), "struct ShoreTransfer:"),
+        read("Render/BattleFronts.swift"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
         symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
@@ -107,6 +108,41 @@ def source(root):
 
 
 TESTS = r'''
+func testBattleFronts() {
+    typealias Unit = BattleFronts.Unit
+    let units = [Unit(id: "A", nation: 2, point: SIMD2(3, 3)),
+                 Unit(id: "B", nation: 0, point: SIMD2(4, 3)),
+                 Unit(id: "C", nation: 1, point: SIMD2(2, 3)),
+                 Unit(id: "D", nation: 1, point: SIMD2(3, 3))]
+    func unit(_ i: Int) -> Unit? { units.indices.contains(i) ? units[i] : nil }
+    let pairs = [[2,0],[1,0],[0,1],[0,8],[0,0],[2,3],[]]
+    let initial = BattleFronts(pairs: pairs, previous: [:], unit: unit)
+    precondition(initial.contacts.count == 2 && Set(initial.contacts.map(\.key)).count == 2)
+    precondition(initial.contacts.allSatisfy { $0.right == 0 })
+    precondition(initial.facing["A"]?.opponent == "B")
+    let held = BattleFronts(pairs: [[0,3],[0,1]], previous: initial.facing, unit: unit)
+    precondition(held.facing["A"]?.opponent == "B")
+    let changed = BattleFronts(pairs: [[2,0]], previous: held.facing, unit: unit)
+    precondition(changed.facing["A"]?.direction == SIMD2(-1,0))
+    precondition(changed.facing["A"]?.midpoint == SIMD2(2.5,3) && changed.facing["B"] == nil)
+    let together = BattleFronts(pairs: [[3,0]], previous: [:], unit: unit)
+    precondition(together.facing["A"]!.direction == -together.facing["D"]!.direction)
+    let turn = BattleFronts.turn(from: SIMD2(1,0), to: SIMD2(-1,0), step: 0.5)
+    precondition(abs(turn.x) < 0.001 && abs(turn.y - 1) < 0.001)
+    precondition(BattleFronts(pairs: [], previous: held.facing, unit: unit).facing.isEmpty)
+    let p = CGPoint(x: 160, y: 90), screen = CGSize(width: 320, height: 640)
+    var occupied = [p]
+    precondition(BattleFronts.badge(p, scale: 1, detail: false, occupied: occupied, viewport: screen) == nil)
+    for _ in 0..<2 {
+        let extra = BattleFronts.badge(p, scale: 1, detail: true, occupied: occupied, viewport: screen)!
+        precondition(!occupied.contains(extra))
+        occupied.append(extra)
+    }
+    precondition(BattleFronts.badge(p, scale: 1, detail: true, occupied: occupied, viewport: screen) == nil)
+    print("PASS multi-party fronts, stable opponent selection, changing target and ceasefire")
+}
+testBattleFronts()
+
 func testSeaSurface() {
     var time = SeaSurface()
     time.tick(10, animate: true)

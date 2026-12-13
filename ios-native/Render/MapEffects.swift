@@ -1486,11 +1486,12 @@ final class EffectsView: UIView {
                         visibility(v.layer, visible: false)
                         continue
                     }
-                    let crowded = scratchMarks.contains { hypot($0.x - p.x, $0.y - p.y) < 28 * k }
-                    visibility(v.layer, visible: !crowded)
-                    guard !crowded else { continue }
-                    scratchMarks.append(p)
-                    v.layer.position = p
+                    let badge = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
+                                                   occupied: scratchMarks, viewport: viewport)
+                    visibility(v.layer, visible: badge != nil)
+                    guard let badge else { continue }
+                    scratchMarks.append(badge)
+                    v.layer.position = badge
                 }
             }
             for v in clashLayers.values {
@@ -1571,8 +1572,7 @@ final class EffectsView: UIView {
             }
         }
         let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
-        // The swords hang just above the armies they belong to (the figures stay visible beneath),
-        // and battles that would overlap on screen share one mark.
+        // The same slots as the pan path keep neighbouring fronts apart at close zoom.
         scratchMarks.removeAll(keepingCapacity: true)
         for key in battleOrder {
             guard let v = battleLayers[key] else { continue }
@@ -1582,11 +1582,12 @@ final class EffectsView: UIView {
                 visibility(v.layer, visible: false)
                 continue
             }
-            let crowded = scratchMarks.contains { hypot($0.x - p.x, $0.y - p.y) < 28 * k }
-            visibility(v.layer, visible: !crowded)
-            guard !crowded else { continue }
-            scratchMarks.append(p)
-            v.layer.position = p
+            let slot = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
+                                          occupied: scratchMarks, viewport: viewport)
+            visibility(v.layer, visible: slot != nil)
+            guard let slot else { continue }
+            scratchMarks.append(slot)
+            v.layer.position = slot
             if let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
                 let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
                 badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 2.4)

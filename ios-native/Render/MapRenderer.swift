@@ -1832,6 +1832,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scrollFrameMesh = nil
         route = nil
         simDaysPerSecond = 0
+        combatClock = WeatherClock()
         smoothedSimDaysPerSecond = 0
         scratchSprites.removeAll(keepingCapacity: false)
         scratchGhosts.removeAll(keepingCapacity: false)
@@ -2907,6 +2908,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
 
     private var marchInk = MarchInk()
+    private var combatClock = WeatherClock()
     private var awaitingContact = Set<String>()
     private let marchInkPool = MapBufferPool()
     private var allowsMarchInk: Bool {
@@ -2922,6 +2924,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     struct ArmySprite: Equatable {
         var army: Int; var x: Float; var y: Float; var unit: String; var nation: Int; var selected: Bool; var key = ""; var tier = 1; var banner = 0; var reorganizing = false
         var fighting = false
+        var facing: BattleFronts.Facing?
         var retreating = false
         var culture: String = ""
         var embarked: Bool = false
@@ -3156,6 +3159,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 暂停期间即使没有绘制帧，恢复时也不能补走这段墙钟时间。
             let instant = CACurrentMediaTime()
             weatherClock.suspend()
+            combatClock.suspend()
             for key in Array(cityMarches.keys) { cityMarches[key]?.resetClock(instant) }
             for key in Array(arriving.keys) { arriving[key]?.lastFrame = instant }
             for key in Array(pathMotions.keys) { pathMotions[key]?.lastUpdateTime = instant }
@@ -3348,7 +3352,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || (marchInk.active && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -3584,7 +3588,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if deferArmyFrame {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
-                        next.fighting == s.fighting && next.reorganizing == s.reorganizing &&
+                        next.fighting == s.fighting && next.facing == s.facing && next.reorganizing == s.reorganizing &&
                         next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
                         next.passenger == s.passenger && next.crossing == s.crossing && next.transfer == s.transfer
                 }
@@ -4073,14 +4077,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
         lastEvaluatedSprites.reserveCapacity(sprites.count)
         let drawingInk = allowsMarchInk
+        let calmCombat = display.reducedMapFX == true || UIAccessibility.isReduceMotionEnabled
         let inkScale = Float(max(0.001, camera.scale))
 
         for (idx, a) in sprites.enumerated() {
             let isGhost = ghosts.contains(a.key)
-            let engaged = a.fighting && arriving[a.key] == nil
+            let opponentArriving = a.facing.map { arriving[$0.opponent] != nil } ?? false
+            let engaged = a.fighting && arriving[a.key] == nil && !opponentArriving
             // 离屏接触也要消费，避免数日后镜头移回重放旧相遇。
             let bloom = engaged && !isGhost && awaitingContact.remove(a.key) != nil
-            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
+            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
             let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
             let role = UnitArt.role(a.unit)
             let at = evaluatedPos[idx]
@@ -4091,7 +4097,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let vel = evaluatedVel[idx]
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
             var dir = smoothHeading[a.key] ?? SIMD2(1, 0)
-            if speed > 0.15 {
+            if engaged, let facing = a.facing {
+                let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.55)
+                dir = BattleFronts.turn(from: smoothHeading[a.key], to: facing.direction, step: step)
+                smoothHeading[a.key] = dir
+            } else if speed > 0.15 {
                 let targetDir = vel / speed
                 let mixed = dir + (targetDir - dir) * min(1.0, dampFactor * 1.15)
                 let ml = (mixed.x * mixed.x + mixed.y * mixed.y).squareRoot()
@@ -4108,9 +4118,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 lastEvaluatedSprites.append((idx, a, at, o))
                 if drawingInk && a.army > -100_000 && (a.selected || a.manual || bloom || arriving[a.key] != nil) {
                     let tail = arriving[a.key] != nil && marchInk.trails[a.key] != nil
-                    marchInk.sample(a.key, point: at, now: frameNow, scale: inkScale,
+                    marchInk.sample(a.key, point: at, now: combatClock.phase, scale: inkScale,
                                     moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
-                                    contact: bloom)
+                                    contact: bloom && a.facing == nil)
+                    if bloom, let facing = a.facing {
+                        // A clash blooms on the contact edge. The march trace still
+                        // stops at the unit, even for a stationary city defender.
+                        marchInk.sample(a.key, point: facing.midpoint, now: combatClock.phase,
+                                        scale: inkScale, moving: false, controlled: false, contact: true)
+                    }
                 }
             }
 
@@ -4389,6 +4405,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             frameTime = now
         }
         pinnedFrameTime = nil
+        combatClock.tick(frameTime, moving: simDaysPerSecond > 0.001)
         if gpuAirCount > 0 { flights.tick(frameTime, playing: simDaysPerSecond > 0.001) }
         let probe = Self.frameProbe
         var spriteProgress: Float = advanceChase(at: frameTime)
@@ -4763,7 +4780,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if marchInk.active {
                     let traits = view.traitCollection
                     let appearance = traits[GameAppearanceTrait.self]
-                    marchInk.compose(now: frameTime, scale: Float(max(0.001, camera.scale)),
+                    marchInk.compose(now: combatClock.phase, scale: Float(max(0.001, camera.scale)),
                                      atlas: appearance == .atlas,
                                      dark: appearance.resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark))
                     let length = marchInk.vertices.count * MemoryLayout<Float>.stride
@@ -4913,7 +4930,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 colored(route)
                 if aiDebugMesh != nil { colored(aiDebugMesh, alpha: 0.92) }
                 if showArmies && !units.isEmpty {
-                    var clock = Float(frameTime.truncatingRemainder(dividingBy: 600))
+                    var clock = Float(combatClock.phase.truncatingRemainder(dividingBy: 3600))
                     encoder.setRenderPipelineState(spritePipeline)
                     var spriteUniforms = u
                     // 和近景栈桥徽共享同一条曲线，避免两个锚标在同位置同时满亮。

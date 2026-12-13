@@ -925,10 +925,11 @@ extension MapRenderer {
             corner = right * baseCorner.x + aft * (baseCorner.y + 0.64);
             tint.a *= moveBlend;
         } else if (fighting) {
-            float beat = sin(time * 8.4 + seed);
+            float beat = sin(time * 5.2 + seed);
             float lunge = pow(max(0.0, beat), 3.0) - 0.25 * max(0.0, -beat);
-            float2 thrustDir = (moveBlend > 0.15) ? dir : float2((fract(seed * 1.7) > 0.5) ? 1.0 : -1.0, (fract(seed * 3.1) - 0.5) * 0.45);
-            extraPx += thrustDir * (lunge * pixels * 0.12) + float2(0.0, -abs(lunge) * pixels * 0.05);
+            float2 projected = groundDelta(dir, u);
+            float2 thrustDir = projected / max(0.001, length(projected));
+            extraPx += thrustDir * (lunge * pixels * 0.055) + float2(0.0, -abs(lunge) * pixels * 0.022);
             float squash = 1.0 + lunge * 0.055;
             corner = float2(corner.x * squash, corner.y / squash);
             float ang = clamp(thrustDir.x * lunge * 0.11, -0.16, 0.16);

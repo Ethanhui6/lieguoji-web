@@ -154,8 +154,34 @@ enum ArmyLedger {
 
     /// A shared province is not a contact. Keep both directions so an army
     /// joining later can also appear in the first participant's final report.
-    private static func directOpponents(_ space: [Armies.Located], contacts: [ForceContact]) -> [String: Set<String>] {
-        guard !contacts.isEmpty, let graph = Armies.bridge?.graph else { return [:] }
+    private struct GateFront {
+        let first, second: JS
+        var armies = [String: JS]()
+        var links = [String: Set<String>]()
+
+        mutating func add(_ a: JS, _ b: JS) {
+            let lhs = a.fieldString("id"), rhs = b.fieldString("id")
+            armies[lhs] = a
+            armies[rhs] = b
+            links[lhs, default: []].insert(rhs)
+            links[rhs, default: []].insert(lhs)
+        }
+    }
+
+    private static func directOpponents(_ r: JS, _ space: [Armies.Located], contacts: [ForceContact],
+                                        gates: inout [String: GateFront]) -> [String: Set<String>] {
+        guard !contacts.isEmpty, let bridge = Armies.bridge else { return [:] }
+        let graph = bridge.graph
+        // A reciprocal crossing stops on the shared gate before either
+        // column changes province. Verify the two actual legs, never infer
+        // participants from adjacency, a nearby province or a screen badge.
+        func atGate(_ side: Armies.Located, towards other: Int, point: TravelPoint) -> Bool {
+            let travel = bridge.travel(side.travel)
+            guard !travel.crossed, travel.status == .moving, let leg = graph.segment(travel),
+                  !leg.local, leg.a == side.cell, leg.b == other else { return false }
+            return Float(travel.offset) == Float(leg.toGate) &&
+                Float(point.x) == Float(leg.gate.x) && Float(point.y) == Float(leg.gate.y)
+        }
         var live = [String: Int]()
         for (i, v) in space.enumerated() where v.army.fieldString("status") == "fighting" && v.army.fieldNumber("troops") > 0 {
             let id = v.army.fieldString("id")
@@ -167,11 +193,24 @@ enum ArmyLedger {
         for pair in contacts {
             guard let i = live[pair.a], let j = live[pair.b], i >= 0, j >= 0, i != j else { continue }
             let a = space[i], b = space[j]
-            guard let pid = a.province?.id.optionalString, !pid.isEmpty, pid == b.province?.id.optionalString,
-                  pair.area == "land/" + pid, graph.ids.indices.contains(a.cell), graph.ids.indices.contains(b.cell),
+            guard let pa = a.province, let pb = b.province,
+                  let pid = pa.id.optionalString, let other = pb.id.optionalString, !pid.isEmpty, !other.isEmpty,
+                  graph.ids.indices.contains(a.cell), graph.ids.indices.contains(b.cell),
                   pair.cellA == Int(graph.ids[a.cell]), pair.cellB == Int(graph.ids[b.cell]),
                   let n = a.army.nationId.optionalString, let m = b.army.nationId.optionalString,
                   !n.isEmpty, !m.isEmpty, n != m else { continue }
+            if pair.area.hasPrefix("gate/") {
+                let first = pair.cellA < pair.cellB
+                guard UnitKinds.enabled, r.regimes.enabled.isTruthy, pid != other,
+                      !graph.isSea(a.cell), !graph.isSea(b.cell),
+                      pair.area == "gate/\(min(pair.cellA, pair.cellB))/\(max(pair.cellA, pair.cellB))",
+                      atGate(a, towards: b.cell, point: pair.pointA),
+                      atGate(b, towards: a.cell, point: pair.pointB),
+                      RunWindow.atWar(r, n, m) else { continue }
+                gates[pair.area, default: GateFront(first: first ? pa : pb, second: first ? pb : pa)].add(a.army, b.army)
+                continue
+            }
+            guard pid == other, pair.area == "land/" + pid else { continue }
             let lhs = a.army.fieldString("id"), rhs = b.army.fieldString("id")
             links[lhs, default: []].insert(rhs)
             links[rhs, default: []].insert(lhs)
@@ -201,7 +240,8 @@ enum ArmyLedger {
         let book = r.regimes.campaigns
         guard count > 0, let i = book.active[province].safeOptionalInt, i >= 0, i < book.list.length else { return }
         let campaign = book.list[i]
-        guard campaign.pairedReports.isTruthy, campaign.end.isNull, campaign.province.optionalString == province else { return }
+        guard campaign.pairedReports.isTruthy, campaign.end.isNull,
+              (campaign.gateArea.optionalString ?? campaign.province.optionalString) == province else { return }
         let struck = campaign.participants[attacker].duels[victim]
         let lost = campaign.participants[victim].duels[attacker]
         if !struck.isNull { struck.inflicted = JS(struck.inflicted.asNumber + Double(count)) }
@@ -225,12 +265,16 @@ enum ArmyLedger {
         let book = r.regimes.campaigns, day = r.world.day.asNumber
         // The live motion phase always supplies a frame, including an empty
         // frame at disengagement. Legacy callers can supply a roster alone.
-        let links = contacts.map { directOpponents(space, contacts: $0) }
+        var gates = [String: GateFront]()
+        let links = contacts.map { directOpponents(r, space, contacts: $0, gates: &gates) }
         var fighting = [String: (province: JS, armies: [JS])]()
         for v in space where v.army.fieldString("status") == "fighting" {
             guard let p = v.province, v.army.fieldNumber("troops") > 0 else { continue }
             if let links, links[v.army.fieldString("id")] == nil { continue }
             fighting[p.fieldString("id"), default: (p, [])].armies.append(v.army)
+        }
+        for (area, gate) in gates {
+            fighting[area] = (gate.first, gate.armies.keys.sorted().compactMap { gate.armies[$0] })
         }
         if fighting.isEmpty && book.active.objectCount == 0 { return }
         // v30.0.0：彻底消除每步 O(N×C) 全城扫描（27国×528城=14,256次查表/步！），仅在确需判定都城保卫战播报时 O(C+N) 惰性构建。
@@ -253,15 +297,22 @@ enum ArmyLedger {
             return caps.contains(pid)
         }
         var admitted = [String: JS]()
+        var gateAdmitted = [String: JS](), gateOpponents = [String: Set<String>]()
         for pid in fighting.keys.sorted() {
             let (p, armies) = fighting[pid]!
+            let gate = gates[pid]
             let c: JS
             if let i = book.active[pid].optionalNumber { c = book.list[Int(i)] } else {
                 let n = (book.count[pid].optionalNumber ?? 0) + 1
                 book.count[pid] = JS(n)
                 let x = JS.object()
-                let title = Int(n) <= 1 ? "\(p.name.asString)之战" : "第\(Int(n))次\(p.name.asString)之战"
-                x.name = JS(title); x.province = JS(pid); x.start = JS(day); x.end = .null
+                let place = gate.map { "\(p.name.asString)与\($0.second.name.asString)交界" } ?? p.name.asString
+                let title = Int(n) <= 1 ? "\(place)之战" : "第\(Int(n))次\(place)之战"
+                x.name = JS(title); x.province = p.id.clone(); x.start = JS(day); x.end = .null
+                if let gate {
+                    x.gateArea = JS(pid)
+                    x.otherProvince = gate.second.id.clone()
+                }
                 x.armies = .array(); x.states = .array(); x.peak = JS(0); x.announced = JS(false)
                 if links != nil { x.pairedReports = JS(true) }
                 // Match the province report window. Older campaigns retain their
@@ -289,15 +340,23 @@ enum ArmyLedger {
                         if r.regimes.enabled.isTruthy { atEntry.journey = .array() }
                         c.participants[a.fieldString("id")] = atEntry
                         if r.regimes.enabled.isTruthy {
-                            admitted[Daily.key("army", a.fieldString("id"))] = atEntry
+                            let aid = a.fieldString("id"), key = Daily.key("army", aid)
+                            if let gate {
+                                gateAdmitted[key] = atEntry
+                                gateOpponents[key] = Set((gate.links[aid] ?? []).compactMap { gate.armies[$0]?.nationId.optionalString })
+                            } else {
+                                admitted[key] = atEntry
+                            }
                         }
                     }
                 }
                 if states.insert(a.fieldString("nationId")).inserted { c.states.push(a.nationId.clone()) }
             }
-            if let links { recordOpponents(c, armies: armies, links: links) }
+            if let links { recordOpponents(c, armies: armies, links: gate?.links ?? links) }
             let troops = armies.reduce(0.0) { $0 + $1.fieldNumber("troops") }
             if troops > c.peak.asNumber { c.peak = JS(troops) }
+            // A border engagement must not announce a battle inside either city.
+            if gate != nil { continue }
             // 仅真正的大规模会战或都城保卫战记入史册播报，且全局冷却 ≥ 120 日，彻底消除「第1次某某战役」低质刷屏。
             let lastDay = book.lastAnnouncedDay.optionalNumber ?? -999
             if !c.announced.isTruthy && (day - lastDay) >= 120 && (c.peak.asNumber >= 24_000 || c.armies.length >= 4 || (c.peak.asNumber >= 12_000 && isCapitalProv(pid))) {
@@ -325,6 +384,7 @@ enum ArmyLedger {
             }
         }
         if !admitted.isEmpty { recordFirstContacts(r, space, members: admitted) }
+        if !gateAdmitted.isEmpty { recordFirstContacts(r, space, members: gateAdmitted, verified: gateOpponents) }
         if r.regimes.enabled.isTruthy { observeJourneys(r, book: book, space: space) }
         for pid in book.active.objectKeys where fighting[pid] == nil {
             let c = book.list[book.active[pid].asInt]
@@ -341,21 +401,9 @@ enum ArmyLedger {
         return value
     }
 
-    private static func recordFirstContacts(_ r: JS, _ space: [Armies.Located], members: [String: JS]) {
-        var names = [String: JS](), duplicate = Set<String>()
-        for n in r.world.nations.asArray {
-            guard let id = n.id.optionalString, !id.isEmpty else { continue }
-            if names.updateValue(n.name, forKey: id) != nil { duplicate.insert(id) }
-        }
-        func title(_ id: String) -> String? {
-            guard !duplicate.contains(id), let name = names[id] else { return nil }
-            return reportNationName(name)
-        }
-        for item in members.values {
-            if let name = title(item.fieldString("nationId")) { item.nationAtEntry = JS(name) }
-        }
+    private static func firstLandOpponents(_ r: JS, _ space: [Armies.Located], members: [String: JS]) -> [String: Set<String>] {
         guard let graph = Armies.bridge?.graph, let contacts = r.forceContacts.pairs.optionalArray,
-              !contacts.isEmpty else { return }
+              !contacts.isEmpty else { return [:] }
         var positions = [String: Int](), uncertain = Set<String>()
         for i in space.indices {
             let id = space[i].army.fieldString("id")
@@ -364,7 +412,7 @@ enum ArmyLedger {
             }
         }
         var opponents = [String: Set<String>]()
-        for pair in contacts {
+        for pair in contacts where !pair.fieldString("area").hasPrefix("gate/") {
             let a = pair.fieldString("a"), b = pair.fieldString("b")
             guard members[a] != nil || members[b] != nil else { continue }
             guard a != b, let i = positions[a], let j = positions[b],
@@ -377,7 +425,7 @@ enum ArmyLedger {
                   pair.cellB.safeOptionalInt == Int(graph.ids[space[j].cell]),
                   let n = space[i].army.nationId.optionalString, let m = space[j].army.nationId.optionalString,
                   n != m, !n.isEmpty, !m.isEmpty else {
-                // Do not attach a gate encounter, stale cell or fleet to a land front.
+                // Do not attach a stale cell or fleet to a land front.
                 if members[a] != nil { members[a]?.contactIncomplete = JS(true) }
                 if members[b] != nil { members[b]?.contactIncomplete = JS(true) }
                 continue
@@ -385,6 +433,24 @@ enum ArmyLedger {
             if members[a] != nil { opponents[a, default: []].insert(m) }
             if members[b] != nil { opponents[b, default: []].insert(n) }
         }
+        return opponents
+    }
+
+    private static func recordFirstContacts(_ r: JS, _ space: [Armies.Located], members: [String: JS],
+                                            verified: [String: Set<String>]? = nil) {
+        var names = [String: JS](), duplicate = Set<String>()
+        for n in r.world.nations.asArray {
+            guard let id = n.id.optionalString, !id.isEmpty else { continue }
+            if names.updateValue(n.name, forKey: id) != nil { duplicate.insert(id) }
+        }
+        func title(_ id: String) -> String? {
+            guard !duplicate.contains(id), let name = names[id] else { return nil }
+            return reportNationName(name)
+        }
+        for item in members.values {
+            if let name = title(item.fieldString("nationId")) { item.nationAtEntry = JS(name) }
+        }
+        let opponents = verified ?? firstLandOpponents(r, space, members: members)
         guard !opponents.isEmpty else { return }
         // Resolve only at first admission, never from live diplomacy on report open.
         let registry = r.nativeWars
@@ -506,7 +572,8 @@ enum ArmyLedger {
                       let state = action(v, id: id) else { continue }
                 let points = member.journey
                 if points.length == 0 {
-                    guard first == day, state == .fighting, v.province?.id.optionalString == campaign.province.optionalString else { continue }
+                    guard first == day, state == .fighting, let province = v.province?.id.optionalString,
+                          province == campaign.province.optionalString || province == campaign.otherProvince.optionalString else { continue }
                 } else {
                     let last = points[points.length - 1]
                     guard last.length == 5, last[0].asInt <= day, last[1].asInt <= tick,

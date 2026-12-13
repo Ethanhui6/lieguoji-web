@@ -223,6 +223,106 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertEqual(ArmyLedger.shares(5, by: ["b": 1, "c": 1]).map { $0.count }, [3, 2])
     }
 
+    func testGateAndProvinceDuelsRemainSeparateAcrossSave() throws {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        try NativeEngine.loadCatalogs(traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
+                                      nobleCultures: Data(contentsOf: resources.appendingPathComponent("Catalog/noble-cultures.json")),
+                                      cultures: Data(contentsOf: resources.appendingPathComponent("World/cultures.json")))
+        let oldUnits = UnitKinds.enabled, oldTemper = DeclarationEngine.temper, oldPact = DeclarationEngine.pact
+        let oldStance = DeclarationEngine.stance, oldAutonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = oldUnits
+            DeclarationEngine.temper = oldTemper
+            DeclarationEngine.pact = oldPact
+            DeclarationEngine.stance = oldStance
+            ArmyAutonomy.temper = oldAutonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: tests.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run, bridge = try XCTUnwrap(Armies.bridge)
+        let g = bridge.graph
+        func boundary() -> (Int, Int)? {
+            for a in g.ids.indices where !g.isSea(a) {
+                for edge in g.linkStart[a]..<g.linkStart[a + 1] {
+                    let b = g.linkTo[edge]
+                    if !g.isSea(b), g.provinces[a] != g.provinces[b],
+                       let back = g.link(from: b, to: a), g.gates[back] == g.gates[edge] { return (a, b) }
+                }
+            }
+            return nil
+        }
+        let (a, b) = try XCTUnwrap(boundary())
+        let ia = Int(g.provinces[a]), ib = Int(g.provinces[b])
+        let ca = Int(g.ids[a]), cb = Int(g.ids[b])
+        let gate = "gate/\(min(ca, cb))/\(max(ca, cb))", local = r.world.provinces[ia].id.asString
+        let point = g.gates[try XCTUnwrap(g.link(from: a, to: b))]
+        var seen = Set<String>()
+        let armies = Array(r.world.armies.asArray.filter { seen.insert($0.nationId.asString).inserted }.prefix(4))
+        guard armies.count == 4 else { return XCTFail("Need four distinct armies") }
+        let ids = armies.map { $0.id.asString }, keys = ids.map { Daily.key("army", $0) }
+        for (i, army) in armies.enumerated() {
+            army.troops = JS(4500); army.morale = JS(95); army.status = JS("fighting")
+            let cell = i.isMultiple(of: 2) ? a : b
+            var travel = ArmyTravel.stationed(at: point, cell: cell)
+            if i < 2 {
+                travel = ArmyTravel(origin: g.centers[cell], nodes: [cell, cell == a ? b : a])
+                travel.offset = try XCTUnwrap(g.segment(travel)).toGate
+            }
+            let record = JS.object()
+            record.version = JS(1); record.armyId = army.id.clone()
+            bridge.write(travel, to: record); r.armyPositions.records[ids[i]] = record
+            if i > 0 {
+                let n = armies[0].nationId.asString, m = army.nationId.asString
+                if let rel = Wars.relation(r, n, m) { rel.status = JS("war") }
+                else {
+                    let rel = JS.object(); rel.a = JS(n); rel.b = JS(m); rel.status = JS("war")
+                    r.world.statecraft.relations.push(rel)
+                }
+            }
+        }
+        bridge.invalidateForcesCache()
+        func frame(_ pairs: [ForceContact]) {
+            r.forceContacts.pairs = .array(pairs.map(ForceBridge.json))
+            ArmyLedger.campaigns(r, Armies.space(r), contacts: pairs)
+        }
+        let crossing = ForceContact(a: keys[1], b: keys[0], cellA: cb, cellB: ca, pointA: point, pointB: point, area: gate)
+        let ashore = ForceContact(a: keys[0], b: keys[2], cellA: ca, cellB: ca, pointA: point, pointB: point, area: "land/" + local)
+        let stale = ForceContact(a: keys[0], b: keys[3], cellA: ca, cellB: cb, pointA: point, pointB: point, area: gate)
+        frame([stale])
+        let book = r.regimes.campaigns
+        XCTAssertTrue(book.active[gate].isNull)
+        frame([crossing, ashore])
+        let pass = book.list[try XCTUnwrap(book.active[gate].safeOptionalInt)]
+        let field = book.list[try XCTUnwrap(book.active[local].safeOptionalInt)]
+        XCTAssertEqual(Set(pass.armies.asArray.map(\.asString)), Set([ids[0], ids[1]]))
+        XCTAssertEqual(Set(field.armies.asArray.map(\.asString)), Set([ids[0], ids[2]]))
+        XCTAssertEqual(pass.peak.asInt, 9000)
+        let volley = RunWindow.volley(r, due: Array(keys.prefix(3)))
+        XCTAssertEqual(volley.hits, 4)
+        let x = pass.participants[ids[0]].duels[ids[1]], y = field.participants[ids[0]].duels[ids[2]]
+        XCTAssertGreaterThan(x.losses.asInt, 0)
+        XCTAssertGreaterThan(x.inflicted.asInt, 0)
+        XCTAssertEqual(x.losses.asInt, pass.participants[ids[1]].duels[ids[0]].inflicted.asInt)
+        XCTAssertEqual(x.losses.asInt + x.inflicted.asInt + y.losses.asInt + y.inflicted.asInt, volley.losses)
+        r.world.day = JS(r.world.day.asInt + 3)
+        frame([])
+        XCTAssertFalse(pass.end.isNull)
+        let restored = try NativeEngine(world: engine.save())
+        for province in [ia, ib] {
+            let result = try JS.parse(XCTUnwrap(restored.province(province))).recentCampaigns.asArray
+            let reports = result.filter { $0.title.optionalString == pass.name.asString }
+            XCTAssertEqual(reports.count, 1)
+            let rows = try XCTUnwrap(reports.first).participants.asArray
+            XCTAssertEqual(Set(rows.map(\.id.asString)), Set([ids[0], ids[1]]))
+            XCTAssertEqual(Set(rows.compactMap { $0.journey[0].province.safeOptionalInt }), Set([ia, ib]))
+            let lhs = try XCTUnwrap(rows.first { $0.id.asString == ids[0] })
+            XCTAssertEqual(lhs.duels[0].losses.asInt, x.losses.asInt)
+            XCTAssertEqual(lhs.duels[0].inflicted.asInt, x.inflicted.asInt)
+        }
+    }
+
     func testArchivedCampaignComesFromSaveNotLivingUnits() throws {
         let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")

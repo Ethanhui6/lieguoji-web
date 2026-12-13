@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.1.1 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】放大地图，古代商镇有进城路的街口会出现门楼和石铺门道，沿着路更容易找准城门。
+// 41.1.2 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】两军在州界迎面交手，双方战损记在同一份战报，两州都能查看。附近同时发生的州内交战单独记账。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

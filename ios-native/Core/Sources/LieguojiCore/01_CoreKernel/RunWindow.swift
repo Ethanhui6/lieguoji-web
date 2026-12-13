@@ -391,7 +391,8 @@ public enum RunWindow {
         let upperProvsJS = regimesActive && !r.upperCombat.isNull ? r.upperCombat.provinces : JS.null
         let encDaysJS = regimesActive ? r.regimes.encircledDays : JS.null
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
-        let hits = Volley.hits(forces: forces, contacts: bridge.contacts(r), due: due, enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b] },
+        let contacts = bridge.contacts(r)
+        let hits = Volley.hits(forces: forces, contacts: contacts, due: due, enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b] },
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
                                       army: { force in
                                           guard let armyObj = armies[force.id] else {
@@ -603,6 +604,15 @@ public enum RunWindow {
             if h.damage > 0 && !(attackers[h.victim] ?? []).contains(a) { attackers[h.victim, default: []].append(a) }
         }
         let byKey = regimesActive ? Dictionary(uniqueKeysWithValues: forces.map { ($0.key, $0) }) : [:]
+        // Report both directions at the same crossing. A force can also be
+        // fighting a third party on its own bank during this very volley.
+        var border = [String: [String: String]]()
+        if regimesActive {
+            for pair in contacts where pair.area.hasPrefix("gate/") {
+                border[pair.a, default: [:]][pair.b] = pair.area
+                border[pair.b, default: [:]][pair.a] = pair.area
+            }
+        }
         for c in casualties {
             guard let nat = nationOf[c.key] else { continue }
             if regimesActive, !c.fleet, let victim = armyKeys[c.key], let sources = contributors[c.key] {
@@ -619,8 +629,8 @@ public enum RunWindow {
                         let kills = r.originalArmy47.kills
                         kills[attacker] = JS((kills[attacker].optionalNumber ?? 0) + Double(share.count))
                     }
-                    if let province {
-                        ArmyLedger.recordDuelLoss(r, province: province, attacker: attacker, victim: victim, count: share.count)
+                    if let front = border[c.key]?[share.key] ?? province {
+                        ArmyLedger.recordDuelLoss(r, province: front, attacker: attacker, victim: victim, count: share.count)
                     }
                 }
                 if !shares.isEmpty { continue }

@@ -149,7 +149,8 @@ extension NativeEngine {
         let book = r.regimes.campaigns
         if !book.list.isNull {
             var reports = [JS]()
-            for c in book.list.asArray.suffix(128).reversed() where c.province.optionalString == id {
+            for c in book.list.asArray.suffix(128).reversed() where c.province.optionalString == id ||
+                (c.gateArea.optionalString?.hasPrefix("gate/") == true && c.otherProvince.optionalString == id) {
                 guard let end = c.end.safeOptionalInt, let start = c.start.safeOptionalInt,
                       start <= end, end <= w.day.asInt, let title = c.name.optionalString,
                       let peak = c.peak.safeOptionalInt, peak >= 0, !c.armies.isNull else { continue }

@@ -27,6 +27,7 @@ enum StorageInventory {
         let documents: URL
         let caches: URL
         let hot: URL
+        var settlements: URL? = nil
         var available: Int64? {
             #if canImport(Darwin)
             return (try? documents.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
@@ -239,6 +240,9 @@ enum StorageInventory {
         var snapshot = Snapshot(available: roots.available)
         var all = enumerate(roots.documents, prefix: "文档", warnings: &snapshot.warnings)
         all += enumerate(roots.hot, prefix: "资源", warnings: &snapshot.warnings)
+        if let shared = roots.settlements {
+            all += enumerate(shared, prefix: "精绘", warnings: &snapshot.warnings)
+        }
         for dir in ["ScenarioSnapshots", "ScenarioThumbs", "EventArtHD", "Updates"] {
             let root = roots.caches.appendingPathComponent(dir, isDirectory: true)
             all += enumerate(root, prefix: "缓存/" + dir, warnings: &snapshot.warnings)
@@ -304,6 +308,11 @@ enum StorageInventory {
                 entry = Entry(id: path, section: .cache, name: label + " " + stem,
                               note: canRemove ? "可重建，允许单独移除" : "文件状态或来源未确认，已保护")
                 entry.removable = canRemove
+            } else if path.hasPrefix("精绘/"), name.hasSuffix(".mesh") || name.hasSuffix(".chunk") {
+                let partial = name.hasSuffix(".chunk")
+                entry = Entry(id: partial ? "trim:parts" : "trim:mesh", section:.maps,
+                              name:partial ? "街区精绘 · 已下载分片" : "街区精绘 · 共享建筑",
+                              note:"在街区精绘中按地区管理。基础城镇与存档不受影响。")
             } else if path.hasPrefix("资源/") {
                 let rel = String(path.dropFirst("资源/".count))
                 let folder = rel.split(separator: "/").first.map(String.init) ?? name

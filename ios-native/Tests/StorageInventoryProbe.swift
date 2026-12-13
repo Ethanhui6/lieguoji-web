@@ -4,7 +4,8 @@ import Foundation
         let fm=FileManager.default, base=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("inventory-"+UUID().uuidString)
         defer { try? fm.removeItem(at: base) }
         let docs=base.appendingPathComponent("Documents"), cache=base.appendingPathComponent("Caches"), hot=base.appendingPathComponent("Support/LieguojiHotPack")
-        let roots=StorageInventory.Roots(documents:docs,caches:cache,hot:hot)
+        let art=base.appendingPathComponent("Support/SettlementDetail-v1")
+        let roots=StorageInventory.Roots(documents:docs,caches:cache,hot:hot,settlements:art)
         @discardableResult func put(_ prefix:URL,_ suffix:String,_ data:Data) throws -> URL {
             let u=prefix.appendingPathComponent(suffix)
             try fm.createDirectory(at:u.deletingLastPathComponent(),withIntermediateDirectories:true)
@@ -30,10 +31,13 @@ import Foundation
         let current=try put(docs,"列国纪/当前世界.lgj",hdr)
         try put(docs,"列国纪/当前世界.json",Data(#"{"title":"春秋"}"#.utf8))
         let geo=try put(docs,"WorldStatics/static_feed.lgc4",Data("map".utf8))
+        try put(art,"a.mesh",Data("mesh".utf8))
+        try put(art,"b.chunk",Data("chunk".utf8))
         let log=StorageInventory.scan(roots)
         print("ITEMS",log.entries.count, log.total,log.warnings)
         for item in log.entries { print(item.id, item.bytes, item.files.count, item.references, item.removable) }
-        precondition(log.entries.filter { $0.section == .maps }.count == 3)
+        precondition(log.entries.filter { $0.section == .maps }.count == 5)
+        precondition(log.entries.filter { $0.id.hasPrefix("trim:") && !$0.removable }.count == 2)
         precondition(log.entries.filter { $0.section == .cache && $0.removable }.count == 3)
         precondition(log.entries.first { $0.section == .scenarios }?.files.count == 2)
         precondition(log.entries.first { $0.section == .scenarios }?.references.count == 1)

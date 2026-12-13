@@ -1,0 +1,126 @@
+[
+  {
+    "id": "east",
+    "name": "东亚坊市",
+    "subtitle": "宫阙、城町、庭院与水乡",
+    "parts": [
+      {
+        "shape": 0,
+        "quads": 872
+      },
+      {
+        "shape": 3,
+        "quads": 2662
+      },
+      {
+        "shape": 4,
+        "quads": 336
+      },
+      {
+        "shape": 13,
+        "quads": 160
+      },
+      {
+        "shape": 15,
+        "quads": 224
+      }
+    ],
+    "sha256": "060147eb0ef469041dc206cef3350b5385fefe531964116a2dd09cf265c885fe",
+    "pieces": [
+      "78207605a2a061d5ee9c58525703c44400b36ca8f340ab28594aa6681886eba7",
+      "79a3ac3e5cb039a8d96cabb88932ed314b53ada0b9ed6173e15bec7a25f4d4c5",
+      "e4339e588f8eec5ab88ffbd73df493023240f8e113d8eae0adfd0250c7102a1f",
+      "5c0d7fb2dfb0ad7467ba36357f4db8dc1f6ab2c7c175c61abcaf82f968831719"
+    ]
+  },
+  {
+    "id": "west",
+    "name": "市镇与商馆",
+    "subtitle": "山墙、木构集市与沿海仓楼",
+    "parts": [
+      {
+        "shape": 1,
+        "quads": 352
+      },
+      {
+        "shape": 7,
+        "quads": 160
+      },
+      {
+        "shape": 14,
+        "quads": 192
+      },
+      {
+        "shape": 60,
+        "quads": 160
+      },
+      {
+        "shape": 62,
+        "quads": 168
+      }
+    ],
+    "sha256": "dc4a3faae10c43edee660e1249f185be289e8e0362c4ed61cd9f5e18f0a7bd3c",
+    "pieces": [
+      "dc4a3faae10c43edee660e1249f185be289e8e0362c4ed61cd9f5e18f0a7bd3c"
+    ]
+  },
+  {
+    "id": "courts",
+    "name": "庭院与台地",
+    "subtitle": "拱廊、驿站、石台与高地市集",
+    "parts": [
+      {
+        "shape": 5,
+        "quads": 176
+      },
+      {
+        "shape": 6,
+        "quads": 152
+      },
+      {
+        "shape": 8,
+        "quads": 414
+      },
+      {
+        "shape": 9,
+        "quads": 124
+      },
+      {
+        "shape": 10,
+        "quads": 260
+      },
+      {
+        "shape": 11,
+        "quads": 348
+      },
+      {
+        "shape": 12,
+        "quads": 148
+      }
+    ],
+    "sha256": "7c90126bd2abe5595979282be84b77328b79ed099cbf0b9cd5e8f29c53494fdf",
+    "pieces": [
+      "985fc8b39f2a5cd63ebc06ea378a9bee9bd465056f27277aa2ef03e275c6be8f",
+      "e82ca1152f07c1dfeaab437fc0d77e9b527af851f1509eea8f11277dbce57ff6"
+    ]
+  },
+  {
+    "id": "modern",
+    "name": "近现代街区",
+    "subtitle": "城市楼群与拱顶车站",
+    "parts": [
+      {
+        "shape": 2,
+        "quads": 144
+      },
+      {
+        "shape": 61,
+        "quads": 40
+      }
+    ],
+    "sha256": "ad58497e039022b837d38822b6c3d38f4689ff3fd11706192f38410bd33c015f",
+    "pieces": [
+      "ad58497e039022b837d38822b6c3d38f4689ff3fd11706192f38410bd33c015f"
+    ]
+  }
+]

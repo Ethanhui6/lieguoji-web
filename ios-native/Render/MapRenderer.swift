@@ -209,6 +209,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let borderSdfPipeline: MTLRenderPipelineState
     private let gpuLandmarkPipeline: MTLRenderPipelineState
     private let palaceAssets: PalaceAssets?
+    private let settlementTrim = SettlementTrim()
     private var lampFrom: Float = 0
     private var lampTo: Float = 0
     private var lampStart: CFTimeInterval = -10
@@ -518,6 +519,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0,
                                        vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride,
                                        instanceCount: bytes.count / MemoryLayout<PalaceAssets.Placement>.stride)
+                if let trim = settlementTrim.detail(slot, device:device) {
+                    encoder.setVertexBuffer(trim, offset:0, index:0)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,
+                                           vertexCount:trim.length / MemoryLayout<PalaceMesh.Vertex>.stride,
+                                           instanceCount:bytes.count / MemoryLayout<PalaceAssets.Placement>.stride)
+                }
             }
         }
         if let courts = assets.precincts {
@@ -1266,6 +1273,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         sea = device.makeTexture(descriptor: seaDescriptor)
         seaSource = map.seaRGBA
         super.init()
+        settlementTrim.onReady = { [weak self] in self?.onOutlines?() }
 
         let ready = Self.prepared.flatMap { $0.matches(map) ? $0 : nil }
         Self.prepared = nil
@@ -1357,6 +1365,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
+        settlementTrim.invalidate()
         ink = nil
         sweep = nil
         washTopology = nil

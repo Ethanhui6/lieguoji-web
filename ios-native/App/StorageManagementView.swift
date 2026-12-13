@@ -13,6 +13,7 @@ struct StorageManagementView: View {
     @State private var changes = [StorageInventory.Change]()
     @State private var showAllChanges = false
     @State private var selected: StorageInventory.Entry?
+    @State private var managingTrim = false
     @State private var confirming = false
     @State private var busy = true
     @State private var removing = false
@@ -25,7 +26,7 @@ struct StorageManagementView: View {
         let fm = FileManager.default
         guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
               let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        return StorageInventory.Roots(documents: documents, caches: caches, hot: HotPackManager.rootURL)
+        return StorageInventory.Roots(documents: documents, caches: caches, hot: HotPackManager.rootURL, settlements: SettlementArchive.live.root)
     }
 
     var body: some View {
@@ -42,6 +43,10 @@ struct StorageManagementView: View {
         }
         .foregroundStyle(Theme.ink)
         .interactiveDismissDisabled(removing)
+        .sheet(isPresented:$managingTrim, onDismiss:{ refresh() }) { SettlementPackView() }
+        .onReceive(NotificationCenter.default.publisher(for:.settlementDetailChanged)) { _ in
+            if !removing { refresh() }
+        }
         .task(id: generation) { await reload() }
         .onChange(of: hotPack.updating) { wasUpdating, isUpdating in
             if wasUpdating && !isUpdating && !removing {
@@ -72,6 +77,10 @@ struct StorageManagementView: View {
                 Text(section.explanation).font(Theme.caption).foregroundStyle(Theme.ink2)
                 if section == .updates {
                     IPAStorageControls(onChanged: { refresh() })
+                }
+                if section == .maps {
+                    Button("管理街区精绘与暂停分片") { managingTrim = true }
+                        .buttonStyle(.giltStandard).frame(minHeight:44)
                 }
                 if section == .hot || section == .maps {
                     resourceControls

@@ -154,6 +154,7 @@ struct RootView: View {
             guard !Task.isCancelled, !platform.downloadingIPA, platform.downloadedIPAURL == nil,
                   IPAStore.sharedURL == nil else { return }
             await IPAStore.cleanAfterLaunch()
+            _ = await SettlementLibrary.shared.inspect(expire:true)
             if !Task.isCancelled { checkedUpdateStorage = true }
         }
         // v10.1.0 移除冷启动局域网 UDP 广播与多路空连探测，杜绝开机弹窗与后台抢占带宽；玩家打开算力线路面板时再按需测速。

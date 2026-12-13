@@ -201,6 +201,11 @@ struct ProvinceInfo: Decodable {
             let day, tick, cell, province: Int
             let activity: String
         }
+        struct Duel: Decodable {
+            let id: String
+            let name, nation: String?
+            let losses, inflicted: Int
+        }
         struct Participant: Decodable {
             let id: String
             let name: String?
@@ -209,6 +214,8 @@ struct ProvinceInfo: Decodable {
             let nationId: String?
             var nationAtEntry: String? = nil
             var contactsAtEntry: [String]? = nil
+            var duels: [Duel]? = nil
+            var duelsTrimmed: Bool? = nil
             var contactIncomplete: Bool? = nil
             var initialWarId: Int? = nil
             var initialWarRole: String? = nil

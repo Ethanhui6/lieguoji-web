@@ -128,19 +128,108 @@ enum ArmyLedger {
         let a = entry(r, attacker); a.kills = JS((a.kills.optionalNumber ?? 0) + troops)
         let v = entry(r, victim); v.losses = JS((v.losses.optionalNumber ?? 0) + troops)
     }
+    /// Allocate whole casualties once, after overkill, fractional carry and pursuit.
+    /// Stable keys break equal remainders independently of dictionary order.
+    static func shares(_ casualties: Int, by weights: [String: Double]) -> [(key: String, count: Int)] {
+        guard casualties > 0 else { return [] }
+        let keys = weights.keys.sorted().filter { weights[$0]!.isFinite && weights[$0]! > 0 }
+        guard let first = keys.first else { return [] }
+        if keys.count == 1 { return [(first, casualties)] }
+        let total = keys.reduce(0.0) { $0 + weights[$1]! }
+        guard total.isFinite else { return [] }
+        var left = casualties
+        var rows = [(key: String, count: Int, fraction: Double)]()
+        for key in keys {
+            let exact = Double(casualties) * (weights[key]! / total)
+            let whole = min(left, Int(exact.rounded(.down)))
+            rows.append((key, whole, exact - Double(whole)))
+            left -= whole
+        }
+        rows.sort { $0.fraction == $1.fraction ? $0.key < $1.key : $0.fraction > $1.fraction }
+        for i in 0..<min(left, rows.count) { rows[i].count += 1 }
+        return rows.compactMap { $0.count > 0 ? ($0.key, $0.count) : nil }
+    }
+
+    static let duelLimit = 12
+
+    /// A shared province is not a contact. Keep both directions so an army
+    /// joining later can also appear in the first participant's final report.
+    private static func directOpponents(_ space: [Armies.Located], contacts: [ForceContact]) -> [String: Set<String>] {
+        guard !contacts.isEmpty, let graph = Armies.bridge?.graph else { return [:] }
+        var live = [String: Int]()
+        for (i, v) in space.enumerated() where v.army.fieldString("status") == "fighting" && v.army.fieldNumber("troops") > 0 {
+            let id = v.army.fieldString("id")
+            guard !id.isEmpty else { continue }
+            let key = Daily.key("army", id)
+            if live.updateValue(i, forKey: key) != nil { live[key] = -1 }
+        }
+        var links = [String: Set<String>]()
+        for pair in contacts {
+            guard let i = live[pair.a], let j = live[pair.b], i >= 0, j >= 0, i != j else { continue }
+            let a = space[i], b = space[j]
+            guard let pid = a.province?.id.optionalString, !pid.isEmpty, pid == b.province?.id.optionalString,
+                  pair.area == "land/" + pid, graph.ids.indices.contains(a.cell), graph.ids.indices.contains(b.cell),
+                  pair.cellA == Int(graph.ids[a.cell]), pair.cellB == Int(graph.ids[b.cell]),
+                  let n = a.army.nationId.optionalString, let m = b.army.nationId.optionalString,
+                  !n.isEmpty, !m.isEmpty, n != m else { continue }
+            let lhs = a.army.fieldString("id"), rhs = b.army.fieldString("id")
+            links[lhs, default: []].insert(rhs)
+            links[rhs, default: []].insert(lhs)
+        }
+        return links
+    }
+
+    private static func recordOpponents(_ campaign: JS, armies: [JS], links: [String: Set<String>]) {
+        guard campaign.pairedReports.isTruthy else { return }
+        for army in armies {
+            let id = army.fieldString("id"), member = campaign.participants[id]
+            guard !member.isNull, let rivals = links[id] else { continue }
+            if member.duels.isNull { member.duels = .object() }
+            for foe in rivals.sorted() where member.duels[foe].isNull {
+                guard member.duels.objectCount < duelLimit, !campaign.participants[foe].isNull else {
+                    member.duelsTrimmed = JS(true)
+                    continue
+                }
+                let row = JS.object()
+                row.losses = JS(0); row.inflicted = JS(0)
+                member.duels[foe] = row
+            }
+        }
+    }
+
+    static func recordDuelLoss(_ r: JS, province: String, attacker: String, victim: String, count: Int) {
+        let book = r.regimes.campaigns
+        guard count > 0, let i = book.active[province].safeOptionalInt, i >= 0, i < book.list.length else { return }
+        let campaign = book.list[i]
+        guard campaign.pairedReports.isTruthy, campaign.end.isNull, campaign.province.optionalString == province else { return }
+        let struck = campaign.participants[attacker].duels[victim]
+        let lost = campaign.participants[victim].duels[attacker]
+        if !struck.isNull { struck.inflicted = JS(struck.inflicted.asNumber + Double(count)) }
+        if !lost.isNull { lost.losses = JS(lost.losses.asNumber + Double(count)) }
+    }
+
     /// 战役 (the original's CampaignManager): the first battle in a province opens a campaign named after
     /// it, 第N次某地战役 (N counts that province's campaigns); every army that fights there joins it, and
     /// it ends after three days without fighting. Kept in regimes.campaigns (list, per-province count,
     /// the active one by province).
     static func campaigns(_ r: JS, _ space: [Armies.Located]) {
+        let contacts = r.forceContacts.pairs.length > 0 ? Armies.bridge?.contacts(r) : nil
+        campaigns(r, space, contacts: contacts)
+    }
+
+    static func campaigns(_ r: JS, _ space: [Armies.Located], contacts: [ForceContact]?) {
         guard on, !r.regimes.isNull else { return }
         if r.regimes.campaigns.isNull {
             let b = JS.object(); b.list = .array(); b.count = JS.object(); b.active = JS.object(); r.regimes.campaigns = b
         }
         let book = r.regimes.campaigns, day = r.world.day.asNumber
+        // The live motion phase always supplies a frame, including an empty
+        // frame at disengagement. Legacy callers can supply a roster alone.
+        let links = contacts.map { directOpponents(space, contacts: $0) }
         var fighting = [String: (province: JS, armies: [JS])]()
         for v in space where v.army.fieldString("status") == "fighting" {
-            guard let p = v.province else { continue }
+            guard let p = v.province, v.army.fieldNumber("troops") > 0 else { continue }
+            if let links, links[v.army.fieldString("id")] == nil { continue }
             fighting[p.fieldString("id"), default: (p, [])].armies.append(v.army)
         }
         if fighting.isEmpty && book.active.objectCount == 0 { return }
@@ -174,6 +263,7 @@ enum ArmyLedger {
                 let title = Int(n) <= 1 ? "\(p.name.asString)之战" : "第\(Int(n))次\(p.name.asString)之战"
                 x.name = JS(title); x.province = JS(pid); x.start = JS(day); x.end = .null
                 x.armies = .array(); x.states = .array(); x.peak = JS(0); x.announced = JS(false)
+                if links != nil { x.pairedReports = JS(true) }
                 // Match the province report window. Older campaigns retain their
                 // original IDs and statistics without accumulating names forever.
                 if book.list.length >= 128 {
@@ -205,6 +295,7 @@ enum ArmyLedger {
                 }
                 if states.insert(a.fieldString("nationId")).inserted { c.states.push(a.nationId.clone()) }
             }
+            if let links { recordOpponents(c, armies: armies, links: links) }
             let troops = armies.reduce(0.0) { $0 + $1.fieldNumber("troops") }
             if troops > c.peak.asNumber { c.peak = JS(troops) }
             // 仅真正的大规模会战或都城保卫战记入史册播报，且全局冷却 ≥ 120 日，彻底消除「第1次某某战役」低质刷屏。

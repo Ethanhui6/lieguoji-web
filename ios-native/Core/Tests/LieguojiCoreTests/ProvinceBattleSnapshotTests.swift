@@ -119,6 +119,92 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertTrue(ProvinceBattleSnapshot(state: frame, province: -1).fronts.isEmpty)
     }
 
+    func testDirectOpponentsAndActualPursuitLossesSurviveCampaignSave() throws {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        try NativeEngine.loadCatalogs(traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
+                                      nobleCultures: Data(contentsOf: resources.appendingPathComponent("Catalog/noble-cultures.json")),
+                                      cultures: Data(contentsOf: resources.appendingPathComponent("World/cultures.json")))
+        let oldUnits = UnitKinds.enabled, oldTemper = DeclarationEngine.temper, oldPact = DeclarationEngine.pact
+        let oldStance = DeclarationEngine.stance, oldAutonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = oldUnits
+            DeclarationEngine.temper = oldTemper
+            DeclarationEngine.pact = oldPact
+            DeclarationEngine.stance = oldStance
+            ArmyAutonomy.temper = oldAutonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: tests.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run, bridge = try XCTUnwrap(Armies.bridge), p = r.world.provinces[0]
+        let cell = try XCTUnwrap(bridge.graph.targetCell(province: 0))
+        let point = bridge.graph.targets[0], cellID = Int(bridge.graph.ids[cell])
+        var nations = Set<String>()
+        let roster = Array(r.world.armies.asArray.filter { nations.insert($0.nationId.asString).inserted }.prefix(4))
+        guard roster.count == 4 else { return XCTFail("Need four distinct armies") }
+        for (i, army) in roster.enumerated() {
+            army.name = JS(["甲军", "乙军", "丙军", "未到军"][i])
+            army.troops = JS(2000); army.status = JS("fighting")
+            let record = JS.object()
+            record.version = JS(1); record.armyId = army.id.clone()
+            bridge.write(.stationed(at: point, cell: cell), to: record)
+            r.armyPositions.records[army.id.asString] = record
+        }
+        roster[0].morale = JS(5)
+        bridge.invalidateForcesCache()
+        let ids = roster.map { $0.id.asString }, keys = ids.map { Daily.key("army", $0) }
+        func contact(_ i: Int) -> ForceContact {
+            ForceContact(a: keys[0], b: keys[i], cellA: cellID, cellB: cellID,
+                         pointA: point, pointB: point, area: "land/" + p.id.asString)
+        }
+        for i in 1...2 {
+            let a = roster[0].nationId.asString, b = roster[i].nationId.asString
+            if let relation = Wars.relation(r, a, b) { relation.status = JS("war") }
+            else {
+                let relation = JS.object(); relation.a = JS(a); relation.b = JS(b); relation.status = JS("war")
+                r.world.statecraft.relations.push(relation)
+            }
+        }
+        func frame(_ pairs: [ForceContact]) {
+            r.forceContacts.pairs = .array(pairs.map(ForceBridge.json))
+            ArmyLedger.campaigns(r, Armies.space(r), contacts: pairs)
+        }
+        frame([contact(1)])
+        let campaign = try XCTUnwrap(r.regimes.campaigns.list.asArray.last)
+        XCTAssertEqual(campaign.armies.length, 2)
+        roster[3].status = JS("retreating")
+        frame([contact(2), contact(1), contact(3), contact(2)])
+        XCTAssertEqual(campaign.armies.length, 3)
+        XCTAssertEqual(campaign.peak.asInt, 6000)
+        frame([contact(2), contact(1)])
+        let before = r.regimes.record[ids[0]].losses.optionalNumber ?? 0
+        let result = RunWindow.volley(r, due: [keys[1], keys[2]])
+        let actual = 2000 - roster[0].troops.asInt
+        XCTAssertEqual(result.hits, 2)
+        XCTAssertGreaterThan(actual, 0)
+        XCTAssertEqual(result.losses, actual)
+        XCTAssertEqual(r.regimes.record[ids[0]].losses.asNumber - before, Double(actual))
+        r.world.day = JS(r.world.day.asInt + 3)
+        frame([])
+        XCTAssertFalse(campaign.end.isNull)
+        roster[0].name = JS("现役改名")
+        let restored = try NativeEngine(world: engine.save())
+        let report = try JS.parse(XCTUnwrap(restored.province(0))).recentCampaigns[0]
+        let rows = report.participants.asArray
+        func row(_ i: Int) throws -> JS { try XCTUnwrap(rows.first { $0.id.asString == ids[i] }) }
+        let a = try row(0), b = try row(1), c = try row(2)
+        XCTAssertEqual(a.name.asString, "甲军")
+        XCTAssertEqual(Set(a.duels.asArray.map { $0.id.asString }), Set([ids[1], ids[2]]))
+        XCTAssertEqual(b.duels.asArray.map { $0.id.asString }, [ids[0]])
+        XCTAssertEqual(c.duels.asArray.map { $0.id.asString }, [ids[0]])
+        XCTAssertEqual(b.duels[0].name.asString, "甲军")
+        XCTAssertEqual(a.duels.asArray.reduce(0) { $0 + $1.losses.asInt }, actual)
+        XCTAssertEqual(b.duels[0].inflicted.asInt + c.duels[0].inflicted.asInt, actual)
+        XCTAssertEqual(ArmyLedger.shares(5, by: ["c": 1, "b": 1]).first?.key, "b")
+        XCTAssertEqual(ArmyLedger.shares(5, by: ["b": 1, "c": 1]).map { $0.count }, [3, 2])
+    }
+
     func testArchivedCampaignComesFromSaveNotLivingUnits() throws {
         let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")

@@ -474,14 +474,20 @@ public enum RunWindow {
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
         // creditArmyKills47.
-        if !r.originalArmy47.isNull && !r.originalArmy47.kills.isNull {
+        if !regimesActive && !r.originalArmy47.isNull && !r.originalArmy47.kills.isNull {
             let kills = r.originalArmy47.kills
             for h in hits { guard let id = armyKeys[h.attacker], armyKeys[h.victim] != nil else { continue }; kills[id] = JS((kills[id].optionalNumber ?? 0) + h.damage * 10) }
         }
         var incoming = [String: Double]()
-        for h in hits { incoming[h.victim, default: 0] += h.damage }
-        // 军团战史 (app rules): troops each army struck down and lost.
-        if ArmyLedger.on { for h in hits { if let a = armyKeys[h.attacker], let v = armyKeys[h.victim] { ArmyLedger.hit(r, attacker: a, victim: v, troops: h.damage * 10) } } }
+        var contributors = [String: [String: Double]]()
+        for h in hits {
+            incoming[h.victim, default: 0] += h.damage
+            if regimesActive, armyKeys[h.victim] != nil, h.damage > 0 {
+                contributors[h.victim, default: [:]][h.attacker, default: 0] += h.damage
+            } else if !regimesActive && ArmyLedger.on, let a = armyKeys[h.attacker], let v = armyKeys[h.victim] {
+                ArmyLedger.hit(r, attacker: a, victim: v, troops: h.damage * 10)
+            }
+        }
         let state = r.forceDamage, carryBefore = Dictionary(uniqueKeysWithValues: state.carry.objectEntries.map { ($0.0, $0.1.asNumber) })
         var casualties = [(key: String, strength: Int, crew: Int, ships: Int, fleet: Bool)]()
         var anyForceRemovedOrMoved = false
@@ -525,7 +531,7 @@ public enum RunWindow {
                 if volleySupplyCtx == nil { volleySupplyCtx = ArmyTactics.SupplyContext(r) }
                 let isEnc = ArmyTactics.isEncircled(r, army: a, provinceIndex: victimProv, ctx: &volleySupplyCtx!)
                 if moraleNow < 16.0 || (lossFrac >= 0.28 && moraleNow < 42.0) {
-                    let hitterIds = Array(Set(hits.filter { $0.victim == k }.compactMap { armyKeys[$0.attacker] }))
+                    let hitterIds = (contributors[k] ?? [:]).keys.sorted().compactMap { armyKeys[$0] }
                     var cavPursuit = false
                     for hid in hitterIds {
                         let role = UnitKinds.byKey[r.units[hid].optionalString ?? "Infantry"]?.role
@@ -541,7 +547,6 @@ public enum RunWindow {
                             if let victor = armies[hid], victor.troops.asInt > 0 {
                                 victor.morale = JS(min(100, (victor.morale.optionalNumber ?? 70) + 10))
                                 victor.supplies = JS(min(100, (victor.supplies.optionalNumber ?? 60) + 12))
-                                if ArmyLedger.on { ArmyLedger.hit(r, attacker: hid, victim: force.id, troops: Double(extra)) }
                             }
                         }
                         if before >= 2200 && (a.troops.asInt == 0 || extra >= 600),
@@ -597,8 +602,29 @@ public enum RunWindow {
             if armyKeys[h.attacker] != nil && armyKeys[h.victim] != nil { Wars.recordDamage(r, killer: a, victim: b, amount: h.damage) }
             if h.damage > 0 && !(attackers[h.victim] ?? []).contains(a) { attackers[h.victim, default: []].append(a) }
         }
+        let byKey = regimesActive ? Dictionary(uniqueKeysWithValues: forces.map { ($0.key, $0) }) : [:]
         for c in casualties {
             guard let nat = nationOf[c.key] else { continue }
+            if regimesActive, !c.fleet, let victim = armyKeys[c.key], let sources = contributors[c.key] {
+                let shares = ArmyLedger.shares(c.strength, by: sources)
+                let province = byKey[c.key].flatMap { provinceIndex(bridge, $0.travel) }.flatMap {
+                    provsArr.indices.contains($0) ? provsArr[$0].id.optionalString : nil
+                }
+                for share in shares {
+                    let enemies = nationOf[share.key].map { [$0] } ?? []
+                    Wars.recordLoss(r, nat, "combat", share.count, enemies: enemies)
+                    guard let attacker = armyKeys[share.key] else { continue }
+                    ArmyLedger.hit(r, attacker: attacker, victim: victim, troops: Double(share.count))
+                    if !r.originalArmy47.kills.isNull {
+                        let kills = r.originalArmy47.kills
+                        kills[attacker] = JS((kills[attacker].optionalNumber ?? 0) + Double(share.count))
+                    }
+                    if let province {
+                        ArmyLedger.recordDuelLoss(r, province: province, attacker: attacker, victim: victim, count: share.count)
+                    }
+                }
+                if !shares.isEmpty { continue }
+            }
             let enemies = (carryBefore[c.key] ?? 0) > 0 ? [] : attackers[c.key] ?? []
             Wars.recordLoss(r, nat, c.fleet ? "hull" : "combat", c.strength, enemies: enemies)
             Wars.recordLoss(r, nat, "crew", c.crew, enemies: enemies); Wars.recordLoss(r, nat, "ships", c.ships, enemies: enemies)
@@ -824,7 +850,7 @@ public enum RunWindow {
             }
             if ArmyLedger.on && was != "fighting" && next == "fighting" { ArmyLedger.battle(r, id) }
         }
-        if needCampaigns, let space { ArmyLedger.campaigns(r, space) }
+        if needCampaigns, let space { ArmyLedger.campaigns(r, space, contacts: out.contacts) }
         Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions)
         Profile.since("m.post", tPost)
         if let p = out.positions { Profile.measure("m.seed") { Daily.seedFrame(r, moving.count, (out.contacts, out.held, p), soa: soa) } }

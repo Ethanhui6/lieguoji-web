@@ -486,6 +486,17 @@ struct CampaignTransferRoster: View {
         return details.isEmpty ? nil : details.joined(separator: " · ")
     }
 
+    private func finalDuels(_ item: Participant) -> String? {
+        guard (chosenDay ?? record.end) == record.end, let duels = item.duels, !duels.isEmpty else { return nil }
+        var lines = duels.map { duel in
+            let opponent = [duel.nation, duel.name].compactMap { $0 }.joined(separator: " · ")
+            let title = opponent.isEmpty ? "未记名对手" : opponent
+            return "对阵 \(title) · 本军损失 \(duel.losses.formatted()) 人 · 对方损失 \(duel.inflicted.formatted()) 人"
+        }
+        if item.duelsTrimmed == true { lines.append("仅列部分交手记录") }
+        return lines.joined(separator: "\n")
+    }
+
     private func row(_ item: Participant, index: Int, dated: Bool) -> some View {
         let name = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? "原名未记载"
         let date = dated ? item.day.map { "第 \($0) 日初战" } ?? "日期未记载" : "日期未记载"
@@ -501,6 +512,9 @@ struct CampaignTransferRoster: View {
                         Text(date + " · " + count).font(Theme.caption).foregroundStyle(Theme.ink2)
                         if dated, let contact = firstContact(item) {
                             Text(contact).font(Theme.label).foregroundStyle(Theme.ink2)
+                        }
+                        if dated, let duels = finalDuels(item) {
+                            Text(duels).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                         }
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -594,7 +608,11 @@ struct CampaignTransferRoster: View {
         Text("截至此日已记 \(point.rows.count) 支。人数取各军初战时，不能相加作当日在场兵力。")
             .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         if point.rows.contains(where: { $0.contactsAtEntry?.isEmpty == false }) {
-            Text("仅列各军初战时直接交手的国家。宣战、应战指当时战争归属，不代表本地攻守、结盟或战损。")
+            Text("初战记录列出当时交手的国家。宣战、应战指战争归属。")
+                .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+        if point.day == record.end, point.rows.contains(where: { $0.duels?.isEmpty == false }) {
+            Text("结案按交手双方列出整场损失。多军合击时按各军造成的伤害分摊，同一人只记一次。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
         ForEach(0..<min(shown, point.rows.count), id: \.self) { i in

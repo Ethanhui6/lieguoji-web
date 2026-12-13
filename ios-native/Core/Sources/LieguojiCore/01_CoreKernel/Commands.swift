@@ -182,6 +182,25 @@ extension NativeEngine {
                                 }
                             }
                         }
+                        if c.pairedReports.isTruthy, saved.duels.objectCount > 0 {
+                            var duels = [JS]()
+                            for foe in saved.duels.objectKeys.prefix(ArmyLedger.duelLimit).sorted() {
+                                let row = saved.duels[foe], other = c.participants[foe]
+                                guard foe != key, !foe.isEmpty,
+                                      let joined = other.day.safeOptionalInt, (start...end).contains(joined),
+                                      let nation = other.nationId.optionalString, !nation.isEmpty,
+                                      let mine = saved.nationId.optionalString, !mine.isEmpty, nation != mine,
+                                      let losses = row.losses.safeOptionalInt, losses >= 0,
+                                      let inflicted = row.inflicted.safeOptionalInt, inflicted >= 0 else { continue }
+                                let duel = JS.object()
+                                duel.id = JS(foe); duel.losses = JS(losses); duel.inflicted = JS(inflicted)
+                                if let name = other.name.optionalString, !name.isEmpty, name.utf8.count <= 160 { duel.name = JS(name) }
+                                if let title = ArmyLedger.reportNationName(other.nationAtEntry) { duel.nation = JS(title) }
+                                duels.append(duel)
+                            }
+                            if !duels.isEmpty { part.duels = .array(duels) }
+                            if saved.duelsTrimmed.isTruthy || duels.count < saved.duels.objectCount { part.duelsTrimmed = JS(true) }
+                        }
                         if let path = saved.journey.optionalArray, !path.isEmpty {
                             var points = [JS]()
                             var lastDay = day, lastTick = 0, missing = saved.journeyTrimmed.isTruthy

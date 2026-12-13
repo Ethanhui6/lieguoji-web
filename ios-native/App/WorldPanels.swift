@@ -105,9 +105,22 @@ struct BattleBoard: View {
                     HStack(spacing: 8) {
                         InkIcon(glyph: .war, size: 18, weight: 1.75).foregroundStyle(Theme.goldDeep)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(place) · \(phase(front))").font(Theme.kai(18)).foregroundStyle(Theme.ink)
-                            Text(snapshot.day == state.day ? state.pureDateText : "第 \(snapshot.day) 日")
-                                .font(Theme.label).foregroundStyle(Theme.ink2)
+                            Text(place)
+                                .font(Theme.kai(18)).foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            let date = snapshot.day == state.day ? state.pureDateText : "第 \(snapshot.day) 日"
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) {
+                                    Text(phase(front)).foregroundStyle(Theme.ink)
+                                    Text(date).foregroundStyle(Theme.ink2)
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(phase(front)).foregroundStyle(Theme.ink)
+                                    Text(date).foregroundStyle(Theme.ink2)
+                                }
+                            }
+                            .font(Theme.label)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

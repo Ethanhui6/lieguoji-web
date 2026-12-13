@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.2.6 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】城门前距离短或路肩紧贴河岸时，尝试缩短门前引道或改走窄道。两侧仍需有落脚处，缺桥和隔海的路不会凭空连通。
+// 40.2.7 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】对阵先显示完整地名，再显示交战状态和日期。窄屏下日期另起一行，定位入口保留在侧。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

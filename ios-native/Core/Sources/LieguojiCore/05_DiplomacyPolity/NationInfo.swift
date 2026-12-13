@@ -707,16 +707,21 @@ extension NativeEngine {
         let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
                                      uniquingKeysWith: { first, _ in first })
         // Truces still blocking a declaration (truce46), years left; for the 外交 section.
+        // 一次只读查询共用一份省份归属索引，避免每个对手都重新同步整图。
         let dw = DiplomacyBridge.world(r)
+        let territory = WorldSoA.shared(for: r)
         o.truces = .array(nations.indices.compactMap { j -> JS? in
-            guard j != index, Vassals.alive(r, nations[j].id.asString), !dw.atWar(index, j) else { return nil }
-            let rel = dw.relations.first { $0.a == index && $0.b == j || $0.a == j && $0.b == index } ?? DiplomacyWorld.Relation(a: index, b: j, lastWar: -200, warCount: 0)
-            let t = dw.truce(rel)
+            guard j != index else { return nil }
+            let key = nations[j].id.asString
+            let alive = territory.nationIndex[key].map { territory.isNationAliveIndex($0) } ?? Vassals.alive(r, key)
+            guard alive, !dw.atWar(index, j) else { return nil }
+            let t = dw.truce(dw.relation(index, j))
             guard t.blocked else { return nil }
             let e = JS.object(); e.nation = JS(j); e.years = JS(t.elapsed.map { t.required - $0 } ?? 0); e.required = JS(t.required)
             return e
         })
-        let peaceWorld = PeaceBridge.world(r)
+        // 没有参战的国家不需要建和谈评分用的州郡与兵力索引；多战同用一份。
+        lazy var peaceWorld = PeaceBridge.world(r)
         o.wars = .array(r.nativeWars.campaigns.asArray.filter { $0.endedTick.isNull }.compactMap { c -> JS? in
             let all = c.participants.asArray + (c.destroyedParticipants.isNull ? [] : c.destroyedParticipants.asArray)
             guard all.contains(where: { stateNation[$0.stateId.asInt] == id }) else { return nil }

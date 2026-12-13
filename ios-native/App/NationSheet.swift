@@ -44,8 +44,26 @@ struct NationSheet: View {
     @State private var giftText = "500"
     @State private var cedeProvince = -1
     @State private var religionChoice = ""
-    @State private var info: NationInfo?
-    @State private var spiritsSnapshot: NationalSpirits.NationSpiritsSnapshot? = nil
+    private struct ReadingOwner: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+    }
+    // 只替换不可变快照；各行捕获抽屉时不一并复制整份国家卷宗。
+    private final class Reading {
+        let owner: ReadingOwner
+        let info: NationInfo
+        let spirits: NationalSpirits.NationSpiritsSnapshot?
+
+        init(owner: ReadingOwner, info: NationInfo, spirits: NationalSpirits.NationSpiritsSnapshot?) {
+            self.owner = owner
+            self.info = info
+            self.spirits = spirits
+        }
+    }
+    @State private var reading: Reading?
+    private var readingOwner: ReadingOwner { .init(world: model.worldID, epoch: model.worldEpoch, nation: nation) }
+    private var info: NationInfo? { reading?.owner == readingOwner ? reading?.info : nil }
     @State private var showSpiritBreakdown = false
     @State private var failed = false
     /// 分类：精简为五页（概览 / 朝政 / 军事 / 外交 / 治理），免横滑翻找；重型子模块收进极简二级菜单秒开不卡顿。
@@ -106,9 +124,6 @@ struct NationSheet: View {
     @State private var transitionConfirm: NationInfo.PolityDetail.Transition?
     @State private var ultimatumDemand = "tribute"
     @State private var covertKind = "fundRebels"
-    @State private var bodyReady = false
-    @State private var secondaryReady = false
-    @State private var bodyReadyTask: Task<Void, Never>? = nil
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var nationReadSerial: UInt64 = 0
@@ -157,7 +172,7 @@ struct NationSheet: View {
                         ViewBoundary { focusPage(focus, info: shownInfo, map: map, state: state, meta: meta) }
                     } else {
                     let lex = LocalizationEngine.lexicon(culture: shownInfo?.culture ?? s.culture ?? meta?.culture, polity: shownInfo?.polity ?? s.polity ?? meta?.polity, style: shownInfo?.style)
-                    SheetHeader(title: meta?.name ?? shownInfo?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: meta.map { Names.color($0.color) }, seal: "龙")
+                    SheetHeader(title: s.name ?? shownInfo?.name ?? meta?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: meta.map { Names.color($0.color) }, seal: "龙")
                     // 第 0 帧即以实时同步态渲染核心四格数字与主签，配合州郡页预取缓存，切换瞬间绝不出现空白或数字跳闪。
                     StatStrip(tiles: [
                         StatTile(label: "疆域", value: "\(s.provinces)\(lex.adminUnit)", edit: s.alive ? { paint(nation) } : nil),
@@ -175,9 +190,7 @@ struct NationSheet: View {
                     ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
                     if let shownInfo {
-                        if bodyReady {
-                            ViewBoundary { tabContent(shownInfo, map, state) }
-                        }
+                        tabContent(shownInfo, map, state)
                     } else {
                         PanelPending(failed: failed, busy: true) { Task { await reload() } }
                     }
@@ -189,12 +202,12 @@ struct NationSheet: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
-            .task(id: "\(model.worldID)-\(nation)-\(state.day)-\(refreshNonce)") {
+            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(nation)-\(state.day)-\(refreshNonce)") {
                 let exactCachedInfo = (refreshNonce == 0) ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil
                 let exactCachedSpirits = (refreshNonce == 0) ? model.cachedNationalSpirits(nation, maxAgeDays: 0) : nil
-                if let exactCachedInfo { info = exactCachedInfo }
-                if let exactCachedSpirits { spiritsSnapshot = exactCachedSpirits }
-                if exactCachedInfo != nil && exactCachedSpirits != nil {
+                if let exactCachedInfo, let exactCachedSpirits {
+                    nationReadSerial &+= 1
+                    reading = Reading(owner: readingOwner, info: exactCachedInfo, spirits: exactCachedSpirits)
                     failed = false
                     if overviewSub == .profile || (tab == .govern && governSub == "history") {
                         await ensureHistoryAndRegimeLoaded(force: false)
@@ -240,22 +253,6 @@ struct NationSheet: View {
                     confirmNukeProvince = pending.province
                 }
                 syncSubPageBar(overviewSub)
-                // v39.1.0：第 0 帧仅渲染轻量页头与核心四格数字（<15ms 瞬开零掉帧），下一帧立刻无感挂载正文详情
-                if !bodyReady || !secondaryReady {
-                    bodyReadyTask?.cancel()
-                    bodyReadyTask = Task { @MainActor in
-                        if !bodyReady {
-                            await Task.yield()
-                            guard !Task.isCancelled else { return }
-                            bodyReady = true
-                        }
-                        if !secondaryReady {
-                            try? await Task.sleep(nanoseconds: 24_000_000)
-                            guard !Task.isCancelled else { return }
-                            secondaryReady = true
-                        }
-                    }
-                }
                 // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
                 appearWorkTask?.cancel()
                 appearWorkTask = Task { @MainActor in
@@ -281,8 +278,6 @@ struct NationSheet: View {
             // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
             .onDisappear {
                 panelSubPage?.clear()
-                bodyReadyTask?.cancel()
-                bodyReadyTask = nil
                 appearWorkTask?.cancel()
                 appearWorkTask = nil
                 let closingNation = nation
@@ -546,7 +541,7 @@ struct NationSheet: View {
                 .buttonStyle(PressStyle())
 
                 if showSpiritBreakdown {
-                    VStack(spacing: 6) {
+                    LazyVStack(spacing: 6) {
                         ForEach(breakdownRows) { row in
                             let rc = row.positive ? Theme.jade : Theme.seal
                             VStack(alignment: .leading, spacing: 4) {
@@ -589,7 +584,7 @@ struct NationSheet: View {
                 }
             }
 
-            VStack(spacing: 8) {
+            LazyVStack(spacing: 8) {
                 ForEach(snap.spirits) { sp in
                     let accent = sp.isNegative ? Theme.seal : Theme.jade
                     VStack(alignment: .leading, spacing: 5) {
@@ -619,8 +614,9 @@ struct NationSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                         if !sp.tags.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 5) {
-                                    ForEach(Array(sp.tags.enumerated()), id: \.offset) { _, tg in
+                                LazyHStack(spacing: 5) {
+                                    ForEach(sp.tags.indices, id: \.self) { index in
+                                        let tg = sp.tags[index]
                                         let tc = tg.positive ? Theme.jade : Theme.seal
                                         Text(tg.text)
                                             .font(Theme.sans(10.5, weight: .medium))
@@ -645,7 +641,38 @@ struct NationSheet: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
     }
 
+    // 各节直连外层 LazyVStack；ViewBoundary 在该节进入可视区时才执行构建。
+    // 不把整份概览套在同一个 VStack 中，也不靠定时插入下半页分摊开销。
     @ViewBuilder private func overviewTab(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
+        if let sub = overviewSub {
+            let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
+            if !(hasBackBar && panelSubPage != nil) {
+                EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
+                    withAnimation(Motion.tap) { overviewSub = nil }
+                }
+            }
+            ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
+        } else {
+            ViewBoundary { overviewLead(info, map, state) }
+            if info.alive, reading?.owner == readingOwner, let snap = reading?.spirits, !snap.spirits.isEmpty {
+                ViewBoundary { nationalSpiritsOverviewCard(snap) }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            if info.alive {
+                ViewBoundary { overviewBrief(info, map, state) }
+            }
+            ViewBoundary { overviewAssessment(info) }
+            if let parties = info.parties, !parties.isEmpty {
+                ViewBoundary { overviewParliament(parties) }
+            }
+            SectionLabel("治国方略与大工程")
+            ViewBoundary { overviewWorks(info) }
+            SectionLabel("国情卷宗 · 二级详览")
+            ViewBoundary { overviewDossier(info) }
+        }
+    }
+
+    @ViewBuilder private func overviewLead(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
         let sNat = state.nations[nation]
         let capName: String = {
@@ -653,7 +680,7 @@ struct NationSheet: View {
             let capIdx = map.meta.nations[nation].capital
             return map.meta.cities.indices.contains(capIdx) ? map.meta.cities[capIdx].name : "王畿"
         }()
-        let myFleets = (state.fleets ?? []).filter { $0.nation == nation && $0.status != "lost" }
+        let myFleets = (state.fleets ?? []).lazy.filter { $0.nation == nation && $0.status != "lost" }
         let rulerSummary: String = {
             var base = "中枢摄理"
             if let r = info.ruler {
@@ -673,355 +700,343 @@ struct NationSheet: View {
             }
             return "四境承平 · 拥兵 \(Names.wan(sNat.troops))\(navy)"
         }()
-
-        VStack(alignment: .leading, spacing: 12) {
-            if let sub = overviewSub {
-                if !(hasBackBar && panelSubPage != nil) {
-                    EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
-                        withAnimation(Motion.tap) { overviewSub = nil }
-                    }
-                }
-                ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
+        VStack(alignment: .leading, spacing: 14) {
+            let pendingAgenda: NationInfo.CourtAgenda? = (info.agenda != nil && (info.agenda?.cooldownDays ?? 0) == 0) ? info.agenda : nil
+            let gaLeft = info.grand?.goldenAgeLeft ?? 0
+            if !info.wars.isEmpty {
+                EditorialFocusLead(
+                    eyebrow: "战事告急 · \(info.wars.count) 场交锋" + (gaLeft > 0 ? " · 黄金盛世余\(gaLeft)月" : ""),
+                    headline: "\(info.name)正值战时",
+                    detail: "都城 \(capName) · \(rulerSummary) · \(postureSummary)",
+                    urgent: true,
+                    actionTitle: "查看战况与军事",
+                    onAction: { withAnimation(Motion.tap) { tab = .military } }
+                )
+            } else if let ag = pendingAgenda {
+                EditorialFocusLead(
+                    eyebrow: "待决议案 · \(ag.tag ?? ovLex.agendaTag)" + (gaLeft > 0 ? " · 黄金盛世余\(gaLeft)月" : ""),
+                    headline: ag.title,
+                    detail: ag.desc,
+                    urgent: true,
+                    actionTitle: "前往\(ovLex.courtTabTitle)表决",
+                    onAction: { withAnimation(Motion.tap) { tab = .court } }
+                )
+            } else if gaLeft > 0 {
+                EditorialFocusLead(
+                    eyebrow: "黄金盛世 · 尚余 \(gaLeft) 个月 · 岁入+25% 攻+16%",
+                    headline: "\(rulerSummary)",
+                    detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
+                    urgent: true
+                )
             } else {
-                // 页顶唯一核心焦点（4.3 极简宣纸渐进式披露，首屏零重组件卡顿）
-                VStack(alignment: .leading, spacing: 14) {
-                    let pendingAgenda: NationInfo.CourtAgenda? = (info.agenda != nil && (info.agenda?.cooldownDays ?? 0) == 0) ? info.agenda : nil
-                    let gaLeft = info.grand?.goldenAgeLeft ?? 0
-                    if !info.wars.isEmpty {
-                        EditorialFocusLead(
-                            eyebrow: "战事告急 · \(info.wars.count) 场交锋" + (gaLeft > 0 ? " · 黄金盛世余\(gaLeft)月" : ""),
-                            headline: "\(info.name)正值战时",
-                            detail: "都城 \(capName) · \(rulerSummary) · \(postureSummary)",
-                            urgent: true,
-                            actionTitle: "查看战况与军事",
-                            onAction: { withAnimation(Motion.tap) { tab = .military } }
-                        )
-                    } else if let ag = pendingAgenda {
-                        EditorialFocusLead(
-                            eyebrow: "待决议案 · \(ag.tag ?? ovLex.agendaTag)" + (gaLeft > 0 ? " · 黄金盛世余\(gaLeft)月" : ""),
-                            headline: ag.title,
-                            detail: ag.desc,
-                            urgent: true,
-                            actionTitle: "前往\(ovLex.courtTabTitle)表决",
-                            onAction: { withAnimation(Motion.tap) { tab = .court } }
-                        )
-                    } else if gaLeft > 0 {
-                        EditorialFocusLead(
-                            eyebrow: "黄金盛世 · 尚余 \(gaLeft) 个月 · 岁入+25% 攻+16%",
-                            headline: "\(rulerSummary)",
-                            detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
-                            urgent: true
-                        )
-                    } else {
-                        EditorialFocusLead(
-                            eyebrow: "\(info.styleLabel ?? Names.polity[info.polity] ?? info.polity) · \(Names.culture[info.culture] ?? info.culture)",
-                            headline: "\(rulerSummary)",
-                            detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
-                            urgent: false
-                        )
-                    }
+                EditorialFocusLead(
+                    eyebrow: "\(info.styleLabel ?? Names.polity[info.polity] ?? info.polity) · \(Names.culture[info.culture] ?? info.culture)",
+                    headline: "\(rulerSummary)",
+                    detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
+                    urgent: false
+                )
+            }
 
-                    // 4.3 扁平宣纸快捷指令条（零重影零折字）
-                    HStack(spacing: 8) {
-                        EditorialTactileButton(title: "国力", icon: .info, compact: true, fullWidth: true) {
-                            showingBreakdown = true
-                        }
-                        if info.alive {
-                            EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
-                                if nation < map.meta.nations.count, map.meta.cities.indices.contains(map.meta.nations[nation].capital) {
-                                    let c = map.meta.cities[map.meta.nations[nation].capital]
-                                    lower(); model.controller.showPlace(x: Double(c.x), y: Double(c.y))
-                                }
-                            }
-                            EditorialTactileButton(title: "划疆", icon: .brush, compact: true, fullWidth: true) {
-                                paint(nation)
-                            }
-                            EditorialTactileButton(title: "放兵", icon: .military, accent: true, compact: true, fullWidth: true) {
-                                placeArmy(nation)
-                            }
-                        }
-                    }
-
-                    // v18.1.0/v38.8.6 国家精神与综合修正面板（次帧错峰挂载，打散首开单帧布局峰值）
-                    if secondaryReady, info.alive, let snap = spiritsSnapshot, !snap.spirits.isEmpty {
-                        nationalSpiritsOverviewCard(snap)
-                    }
-
-                    // 国政核心四维简报（极简宣纸平铺，零额外卡片与性能负担）
-                    if info.alive {
-                        let stab = info.polityDetail?.stability ?? 60
-                        let rep = info.reputation?.score ?? 50
-                        let seaStr: String = {
-                            if let sc = info.seaTransport?.controlScore, (info.seaTransport?.totalPorts ?? 0) > 0 || !myFleets.isEmpty {
-                                return "\(sc)%"
-                            }
-                            return "内陆"
-                        }()
-                        let heir = info.people?.first(where: { $0.role == "继承人" })
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 0) {
-                                miniBriefCell(title: "国运", value: "\(Int(info.destiny))", warn: info.destiny < 35)
-                                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
-                                miniBriefCell(title: "安定", value: "\(stab)%", warn: stab < 40)
-                                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
-                                miniBriefCell(title: "信誉", value: "\(rep)", warn: rep < 35)
-                                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
-                                miniBriefCell(title: "制海", value: seaStr, warn: (info.seaTransport?.blockadedPorts ?? 0) > 0)
-                            }
-                            .padding(.vertical, 6)
-                            .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .top)
-
-                            HStack(spacing: 8) {
-                                let nMeta = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
-                                let nId = nMeta?.id ?? "n-\(nation)"
-                                let nTitle = nMeta?.name ?? info.name
-                                let pinned = model.dossierDock.tabs.contains(where: { $0.id == "nation:\(nId)" })
-                                Button {
-                                    GameFeel.shared.tap()
-                                    if pinned {
-                                        model.dossierDock.remove("nation:\(nId)")
-                                        say("已从左侧竖签取下「\(nTitle)」")
-                                    } else {
-                                        model.dossierDock.pin(DossierTabItem(
-                                            id: "nation:\(nId)",
-                                            kind: .nation,
-                                            entityId: "\(nation)",
-                                            title: MapLayers.stateLabel(nTitle, full: false),
-                                            subtitle: "\(sNat.provinces)\(ovLex.adminUnit) · \(Names.wan(sNat.troops))兵",
-                                            accentHex: nMeta?.color,
-                                            summaryLines: [
-                                                "人口 \(Names.wan(sNat.population)) · 兵力 \(Names.wan(sNat.troops))",
-                                                "国运 \(Int(info.destiny)) · 安定 \(stab)% · 信誉 \(rep)"
-                                            ],
-                                            customLore: nil
-                                        ), expand: false)
-                                        say("已钉入左侧竖签：收起抽屉可随时对比查看")
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        PhosphorIcon(glyph: pinned ? .check : .plus, size: 12, weight: .light)
-                                        Text(pinned ? "已钉入竖签" : "钉入左侧竖签对比")
-                                            .font(Theme.caption)
-                                    }
-                                    .foregroundStyle(pinned ? Theme.tealInk : Theme.ink2)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(pinned ? Theme.tealInk.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
-                                    .frame(minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(PressStyle())
-                                Spacer(minLength: 0)
-                            }
-
-                            if let h = heir {
-                                let mil = h.skills.count > 1 ? Int(h.skills[1]) : 50
-                                let adm = h.skills.count > 3 ? Int(h.skills[3]) : 50
-                                HStack(spacing: 6) {
-                                    Text(ovLex.isRepublican ? "候任" : "储君").font(Theme.caption).foregroundStyle(Theme.goldDeep)
-                                    Text("\(h.name)（\(Int(h.age))岁）").font(Theme.caption).foregroundStyle(Theme.ink)
-                                    Spacer(minLength: 4)
-                                    Text("武\(mil) · 政\(adm)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-                                }
-                            }
-                        }
-                    }
-
-                    // 君主治乱与疆域负荷实时脉象（遇昏君庸主直接弹劾废立，随次帧挂载避免阻塞入场动画）
-                    if secondaryReady && (info.rulerEval != nil || info.realmStrain != nil) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            if let re = info.rulerEval, !re.summary.isEmpty {
-                                HStack(alignment: .center, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(re.label)
-                                            .font(Theme.label)
-                                            .foregroundStyle(re.tier < 0 ? Theme.seal : Theme.ink)
-                                        Text(re.summary.replacingOccurrences(of: "\(re.label) · ", with: ""))
-                                            .font(Theme.caption)
-                                            .foregroundStyle(re.tier < 0 ? Theme.seal.opacity(0.88) : Theme.ink2)
-                                            .lineLimit(2)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if info.alive && re.tier <= -1 {
-                                        EditorialTactileButton(
-                                            title: ovLex.isRepublican ? "弹劾免职" : "废立更君",
-                                            icon: .gavel,
-                                            accent: true,
-                                            solid: true,
-                                            compact: true
-                                        ) {
-                                            Task { await run { await model.nationDecree(nation, kind: "deposeMonarch") } }
-                                        }
-                                    }
-                                }
-                            }
-                            if let st = info.realmStrain, !st.summary.isEmpty {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(st.label)
-                                        .font(Theme.label)
-                                        .foregroundStyle(st.level > 0 ? Theme.seal : Theme.ink)
-                                    Text(st.summary.replacingOccurrences(of: "\(st.label) · ", with: ""))
-                                        .font(Theme.caption)
-                                        .foregroundStyle(st.level > 0 ? Theme.seal.opacity(0.88) : Theme.ink2)
-                                        .lineLimit(2)
-                                }
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-
-                    // 三档赋税直控条（一触即效）
-                    if info.alive {
-                        let curTax = info.taxPolicy ?? "normal"
-                        let taxNote = curTax == "light" ? "轻徭薄赋 · 岁入 −20% · 国运与人丁稳增 · 压低腐化"
-                            : curTax == "heavy" ? "战时重敛 · 岁入 +30% · 国运与人丁折损 · 腐化抬升"
-                            : "常平正税 · 财政与民生均衡稳态"
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 7) {
-                                ForEach([("light", "轻徭薄赋"), ("normal", "常平正税"), ("heavy", "战时重敛")], id: \.0) { key, title in
-                                    let on = curTax == key
-                                    EditorialTactileButton(title: title, accent: key == "heavy", solid: on, compact: true, fullWidth: true) {
-                                        guard !on else { return }
-                                        Task { await run(success: "税制已改为「\(title)」") { await model.setTax(nation, key) } }
-                                    }
-                                }
-                            }
-                            Text(taxNote)
-                                .font(Theme.caption)
-                                .foregroundStyle(curTax == "heavy" ? Theme.seal : Theme.ink2)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                    }
-                    EditorialDivider()
+            // 4.3 扁平宣纸快捷指令条（零重影零折字）
+            HStack(spacing: 8) {
+                EditorialTactileButton(title: "国力", icon: .info, compact: true, fullWidth: true) {
+                    showingBreakdown = true
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
-
-                // 共和/立宪议会格局（精简一行展示）
-                if let parties = info.parties, !parties.isEmpty {
-                    let sortedP = parties.sorted { $0.seats > $1.seats }
-                    let rulingP = sortedP.first
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            PhosphorIcon(glyph: .polity, size: 15, weight: .light).foregroundStyle(Theme.ink2)
-                            Text("议会席位").font(Theme.serif(15.5)).tracking(1.4).foregroundStyle(Theme.ink)
-                            if let r = rulingP {
-                                Text("执政 · \(r.name) \(r.seats)席").font(Theme.sans(12.5)).foregroundStyle(Theme.tealInk).monospacedDigit()
-                            }
-                            Spacer()
-                            Button {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.tap) { tab = .court }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text("议政").font(Theme.sans(12.5))
-                                    PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
-                                }
-                                .foregroundStyle(Theme.ink2)
-                            }
-                            .buttonStyle(.giltRow)
+                if info.alive {
+                    EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
+                        if nation < map.meta.nations.count, map.meta.cities.indices.contains(map.meta.nations[nation].capital) {
+                            let c = map.meta.cities[map.meta.nations[nation].capital]
+                            lower(); model.controller.showPlace(x: Double(c.x), y: Double(c.y))
                         }
-                        GeometryReader { g in
-                            HStack(spacing: 1.5) {
-                                ForEach(Array(sortedP.enumerated()), id: \.offset) { i, p in
-                                    let shade: Color = i == 0 ? Theme.seal : i == 1 ? Theme.ink : i == 2 ? Theme.ink2 : Theme.ink.opacity(0.24)
-                                    Rectangle().fill(shade).frame(width: max(3, g.size.width * CGFloat(p.seats) / 100))
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-                        }
-                        .frame(height: 5)
                     }
-                    .padding(.horizontal, Theme.Layout.pageInset)
+                    EditorialTactileButton(title: "划疆", icon: .brush, compact: true, fullWidth: true) {
+                        paint(nation)
+                    }
+                    EditorialTactileButton(title: "放兵", icon: .military, accent: true, compact: true, fullWidth: true) {
+                        placeArmy(nation)
+                    }
                 }
-
-                // 4.3 极简宣纸二级菜单目录（将全部重型子系统拆入独立二级子页，秒开不卡顿且留白疏朗！）
-                let gs = info.grand
-                let wonderSub = (gs?.wonderBuilding.isEmpty == false)
-                    ? "兴建中：\(gs!.wonderBuilding)（余 \(gs!.wonderMonthsLeft) 月）"
-                    : ((gs?.wondersOwned ?? 0) > 0 ? "本国实控 \(gs!.wondersOwned) 座传世奇观" : "12 座传世奇观可动工兴建，享全局光环")
-                let wonderBadge: String? = (gs?.wonderBuilding.isEmpty == false) ? "在建中"
-                    : ((gs?.wondersOwned ?? 0) > 0 ? "\(gs!.wondersOwned) 座" : "新玩法")
-                let missionClaimable = gs?.missionsClaimable ?? 0
-                let missionSub = (gs?.goldenAgeLeft ?? 0) > 0
-                    ? "黄金盛世生效中（余 \(gs!.goldenAgeLeft) 月）· 霸业 \(gs?.missionsClaimed ?? 0)/\(gs?.missionsTotal ?? 8)"
-                    : "已完成 \(gs?.missionsClaimed ?? 0)/\(gs?.missionsTotal ?? 8) 项历史霸业，达标即可领赏与启盛世"
-                let missionBadge: String? = missionClaimable > 0 ? "可领赏 \(missionClaimable)"
-                    : ((gs?.goldenAgeCanStart ?? false) ? "可启盛世" : ((gs?.goldenAgeLeft ?? 0) > 0 ? "盛世中" : nil))
-                let techLvlSum = (info.tech ?? []).reduce(0) { $0 + $1.level }
-                let hasChain = info.activeChain != nil
-
-                SectionLabel("治国方略与大工程")
-                let expActive = gs?.expeditionActive ?? ""
-                let expDone = gs?.expeditionsDone ?? 0
-                let expTotal = gs?.expeditionsTotal ?? 10
-                let expSub = !expActive.isEmpty
-                    ? "远征勘探中：\(expActive) · 已发掘 \(expDone)/\(expTotal) 处古迹"
-                    : (expDone > 0 ? "本国已发掘 \(expDone)/\(expTotal) 处传世秘境古迹，享永久加成" : "10 处传世秘境古迹待探索，发掘可得宝藏、科技与永久加成")
-                let expBadge: String? = !expActive.isEmpty ? "探索中" : (expDone > 0 ? "\(expDone)/\(expTotal)" : "远征")
-                Group2 {
-                    EditorialSubMenuRow(
-                        title: "天下奇观与大工程",
-                        subtitle: wonderSub,
-                        badge: wonderBadge,
-                        accentBadge: (gs?.wonderBuilding.isEmpty == false) || (gs?.wondersOwned ?? 0) > 0,
-                        icon: .sparkle
-                    ) { withAnimation(Motion.tap) { overviewSub = .wonders } }
-                    Divider2()
-                    EditorialSubMenuRow(
-                        title: "四海探索与古迹远征",
-                        subtitle: expSub,
-                        badge: expBadge,
-                        accentBadge: !expActive.isEmpty || expDone > 0,
-                        icon: .compass
-                    ) { withAnimation(Motion.tap) { overviewSub = .exploration } }
-                    Divider2()
-                    EditorialSubMenuRow(
-                        title: "霸业使命与黄金盛世",
-                        subtitle: missionSub,
-                        badge: missionBadge,
-                        accentBadge: missionClaimable > 0 || (gs?.goldenAgeCanStart ?? false) || (gs?.goldenAgeLeft ?? 0) > 0,
-                        icon: .medal
-                    ) { withAnimation(Motion.tap) { overviewSub = .ambitions } }
-                    Divider2()
-                    EditorialSubMenuRow(
-                        title: "天下雇佣兵团",
-                        subtitle: "6 支百战精锐佣兵，重金直募都城即刻投入实战",
-                        badge: "应急精兵",
-                        accentBadge: !info.wars.isEmpty,
-                        icon: .shieldStar
-                    ) { withAnimation(Motion.tap) { overviewSub = .mercenaries } }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-
-                SectionLabel("国情卷宗 · 二级详览")
-                Group2 {
-                    EditorialSubMenuRow(
-                        title: "科技、信誉与文化学说",
-                        subtitle: [info.cultureDoctrine?.title, Names.religion[info.religion], techLvlSum > 0 ? "四科总级 \(techLvlSum)" : nil].compactMap { $0 }.joined(separator: " · "),
-                        badge: hasChain ? "待决事件" : (info.reputation.map { "信誉 \($0.score)" }),
-                        accentBadge: hasChain,
-                        icon: .culture
-                    ) { withAnimation(Motion.tap) { overviewSub = .techCulture } }
-                    Divider2()
-                    EditorialSubMenuRow(
-                        title: "财政账本与特产商贸",
-                        subtitle: "月净入 \(Int(info.goldPerMonth).formatted()) 金 · 国库 \(Names.wan(Int(info.gold))) · 商路与国债",
-                        badge: info.goldPerMonth < 0 ? "赤字" : nil,
-                        accentBadge: info.goldPerMonth < 0,
-                        icon: .economy
-                    ) { withAnimation(Motion.tap) { overviewSub = .financeTrade } }
-                    Divider2()
-                    EditorialSubMenuRow(
-                        title: "国势五维、档案与国史",
-                        subtitle: "点改君主/都城/政体/国运/生计 · 国力走势 · 历代国史",
-                        badge: history.isEmpty ? nil : "\(history.count) 条史记",
-                        accentBadge: false,
-                        icon: .chronicle
-                    ) { withAnimation(Motion.tap) { overviewSub = .profile } }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
             }
         }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder private func overviewBrief(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
+        let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
+        let sNat = state.nations[nation]
+        let stab = info.polityDetail?.stability ?? 60
+        let rep = info.reputation?.score ?? 50
+        let seaStr: String = {
+            if let sc = info.seaTransport?.controlScore, (info.seaTransport?.totalPorts ?? 0) > 0 || (state.fleets ?? []).contains(where: { $0.nation == nation && $0.status != "lost" }) {
+                return "\(sc)%"
+            }
+            return "内陆"
+        }()
+        let heir = info.people?.first(where: { $0.role == "继承人" })
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                miniBriefCell(title: "国运", value: "\(Int(info.destiny))", warn: info.destiny < 35)
+                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
+                miniBriefCell(title: "安定", value: "\(stab)%", warn: stab < 40)
+                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
+                miniBriefCell(title: "信誉", value: "\(rep)", warn: rep < 35)
+                Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 22)
+                miniBriefCell(title: "制海", value: seaStr, warn: (info.seaTransport?.blockadedPorts ?? 0) > 0)
+            }
+            .padding(.vertical, 6)
+            .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .top)
+
+            HStack(spacing: 8) {
+                let nMeta = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
+                let nId = nMeta?.id ?? "n-\(nation)"
+                let nTitle = sNat.name ?? info.name
+                let pinned = model.dossierDock.tabs.contains(where: { $0.id == "nation:\(nId)" })
+                Button {
+                    GameFeel.shared.tap()
+                    if pinned {
+                        model.dossierDock.remove("nation:\(nId)")
+                        say("已从左侧竖签取下「\(nTitle)」")
+                    } else {
+                        model.dossierDock.pin(DossierTabItem(
+                            id: "nation:\(nId)",
+                            kind: .nation,
+                            entityId: "\(nation)",
+                            title: MapLayers.stateLabel(nTitle, full: false),
+                            subtitle: "\(sNat.provinces)\(ovLex.adminUnit) · \(Names.wan(sNat.troops))兵",
+                            accentHex: nMeta?.color,
+                            summaryLines: [
+                                "人口 \(Names.wan(sNat.population)) · 兵力 \(Names.wan(sNat.troops))",
+                                "国运 \(Int(info.destiny)) · 安定 \(stab)% · 信誉 \(rep)"
+                            ],
+                            customLore: nil
+                        ), expand: false)
+                        say("已钉入左侧竖签：收起抽屉可随时对比查看")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        PhosphorIcon(glyph: pinned ? .check : .plus, size: 12, weight: .light)
+                        Text(pinned ? "已钉入竖签" : "钉入左侧竖签对比")
+                            .font(Theme.caption)
+                    }
+                    .foregroundStyle(pinned ? Theme.tealInk : Theme.ink2)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(pinned ? Theme.tealInk.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                Spacer(minLength: 0)
+            }
+
+            if let h = heir {
+                let mil = h.skills.count > 1 ? Int(h.skills[1]) : 50
+                let adm = h.skills.count > 3 ? Int(h.skills[3]) : 50
+                HStack(spacing: 6) {
+                    Text(ovLex.isRepublican ? "候任" : "储君").font(Theme.caption).foregroundStyle(Theme.goldDeep)
+                    Text("\(h.name)（\(Int(h.age))岁）").font(Theme.caption).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 4)
+                    Text("武\(mil) · 政\(adm)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder private func overviewAssessment(_ info: NationInfo) -> some View {
+        let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
+        VStack(alignment: .leading, spacing: 14) {
+            if info.rulerEval != nil || info.realmStrain != nil {
+                VStack(alignment: .leading, spacing: 7) {
+                    if let re = info.rulerEval, !re.summary.isEmpty {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(re.label)
+                                    .font(Theme.label)
+                                    .foregroundStyle(re.tier < 0 ? Theme.seal : Theme.ink)
+                                Text(re.summary.replacingOccurrences(of: "\(re.label) · ", with: ""))
+                                    .font(Theme.caption)
+                                    .foregroundStyle(re.tier < 0 ? Theme.seal.opacity(0.88) : Theme.ink2)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: 4)
+                            if info.alive && re.tier <= -1 {
+                                EditorialTactileButton(
+                                    title: ovLex.isRepublican ? "弹劾免职" : "废立更君",
+                                    icon: .gavel,
+                                    accent: true,
+                                    solid: true,
+                                    compact: true
+                                ) {
+                                    Task { await run { await model.nationDecree(nation, kind: "deposeMonarch") } }
+                                }
+                            }
+                        }
+                    }
+                    if let st = info.realmStrain, !st.summary.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(st.label)
+                                .font(Theme.label)
+                                .foregroundStyle(st.level > 0 ? Theme.seal : Theme.ink)
+                            Text(st.summary.replacingOccurrences(of: "\(st.label) · ", with: ""))
+                                .font(Theme.caption)
+                                .foregroundStyle(st.level > 0 ? Theme.seal.opacity(0.88) : Theme.ink2)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            // 三档赋税直控条（一触即效）
+            if info.alive {
+                let curTax = info.taxPolicy ?? "normal"
+                let taxNote = curTax == "light" ? "轻徭薄赋 · 岁入 −20% · 国运与人丁稳增 · 压低腐化"
+                    : curTax == "heavy" ? "战时重敛 · 岁入 +30% · 国运与人丁折损 · 腐化抬升"
+                    : "常平正税 · 财政与民生均衡稳态"
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        ForEach([("light", "轻徭薄赋"), ("normal", "常平正税"), ("heavy", "战时重敛")], id: \.0) { key, title in
+                            let on = curTax == key
+                            EditorialTactileButton(title: title, accent: key == "heavy", solid: on, compact: true, fullWidth: true) {
+                                guard !on else { return }
+                                Task { await run(success: "税制已改为「\(title)」") { await model.setTax(nation, key) } }
+                            }
+                        }
+                    }
+                    Text(taxNote)
+                        .font(Theme.caption)
+                        .foregroundStyle(curTax == "heavy" ? Theme.seal : Theme.ink2)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }
+            EditorialDivider()
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder private func overviewParliament(_ parties: [NationInfo.Party]) -> some View {
+        let sortedP = parties.sorted { $0.seats > $1.seats }
+        let rulingP = sortedP.first
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                PhosphorIcon(glyph: .polity, size: 15, weight: .light).foregroundStyle(Theme.ink2)
+                Text("议会席位").font(Theme.serif(15.5)).tracking(1.4).foregroundStyle(Theme.ink)
+                if let r = rulingP {
+                    Text("执政 · \(r.name) \(r.seats)席").font(Theme.sans(12.5)).foregroundStyle(Theme.tealInk).monospacedDigit()
+                }
+                Spacer()
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.tap) { tab = .court }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("议政").font(Theme.sans(12.5))
+                        PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
+                    }
+                    .foregroundStyle(Theme.ink2)
+                }
+                .buttonStyle(.giltRow)
+            }
+            GeometryReader { g in
+                HStack(spacing: 1.5) {
+                    ForEach(Array(sortedP.enumerated()), id: \.offset) { i, p in
+                        let shade: Color = i == 0 ? Theme.seal : i == 1 ? Theme.ink : i == 2 ? Theme.ink2 : Theme.ink.opacity(0.24)
+                        Rectangle().fill(shade).frame(width: max(3, g.size.width * CGFloat(p.seats) / 100))
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+            }
+            .frame(height: 5)
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder private func overviewWorks(_ info: NationInfo) -> some View {
+        let gs = info.grand
+        let wonderSub = (gs?.wonderBuilding.isEmpty == false)
+            ? "兴建中：\(gs!.wonderBuilding)（余 \(gs!.wonderMonthsLeft) 月）"
+            : ((gs?.wondersOwned ?? 0) > 0 ? "本国实控 \(gs!.wondersOwned) 座传世奇观" : "12 座传世奇观可动工兴建，享全局光环")
+        let wonderBadge: String? = (gs?.wonderBuilding.isEmpty == false) ? "在建中"
+            : ((gs?.wondersOwned ?? 0) > 0 ? "\(gs!.wondersOwned) 座" : "新玩法")
+        let missionClaimable = gs?.missionsClaimable ?? 0
+        let missionSub = (gs?.goldenAgeLeft ?? 0) > 0
+            ? "黄金盛世生效中（余 \(gs!.goldenAgeLeft) 月）· 霸业 \(gs?.missionsClaimed ?? 0)/\(gs?.missionsTotal ?? 8)"
+            : "已完成 \(gs?.missionsClaimed ?? 0)/\(gs?.missionsTotal ?? 8) 项历史霸业，达标即可领赏与启盛世"
+        let missionBadge: String? = missionClaimable > 0 ? "可领赏 \(missionClaimable)"
+            : ((gs?.goldenAgeCanStart ?? false) ? "可启盛世" : ((gs?.goldenAgeLeft ?? 0) > 0 ? "盛世中" : nil))
+        let expActive = gs?.expeditionActive ?? ""
+        let expDone = gs?.expeditionsDone ?? 0
+        let expTotal = gs?.expeditionsTotal ?? 10
+        let expSub = !expActive.isEmpty
+            ? "远征勘探中：\(expActive) · 已发掘 \(expDone)/\(expTotal) 处古迹"
+            : (expDone > 0 ? "本国已发掘 \(expDone)/\(expTotal) 处传世秘境古迹，享永久加成" : "10 处传世秘境古迹待探索，发掘可得宝藏、科技与永久加成")
+        let expBadge: String? = !expActive.isEmpty ? "探索中" : (expDone > 0 ? "\(expDone)/\(expTotal)" : "远征")
+        Group2 {
+            EditorialSubMenuRow(
+                title: "天下奇观与大工程",
+                subtitle: wonderSub,
+                badge: wonderBadge,
+                accentBadge: (gs?.wonderBuilding.isEmpty == false) || (gs?.wondersOwned ?? 0) > 0,
+                icon: .sparkle
+            ) { withAnimation(Motion.tap) { overviewSub = .wonders } }
+            Divider2()
+            EditorialSubMenuRow(
+                title: "四海探索与古迹远征",
+                subtitle: expSub,
+                badge: expBadge,
+                accentBadge: !expActive.isEmpty || expDone > 0,
+                icon: .compass
+            ) { withAnimation(Motion.tap) { overviewSub = .exploration } }
+            Divider2()
+            EditorialSubMenuRow(
+                title: "霸业使命与黄金盛世",
+                subtitle: missionSub,
+                badge: missionBadge,
+                accentBadge: missionClaimable > 0 || (gs?.goldenAgeCanStart ?? false) || (gs?.goldenAgeLeft ?? 0) > 0,
+                icon: .medal
+            ) { withAnimation(Motion.tap) { overviewSub = .ambitions } }
+            Divider2()
+            EditorialSubMenuRow(
+                title: "天下雇佣兵团",
+                subtitle: "6 支百战精锐佣兵，重金直募都城即刻投入实战",
+                badge: "应急精兵",
+                accentBadge: !info.wars.isEmpty,
+                icon: .shieldStar
+            ) { withAnimation(Motion.tap) { overviewSub = .mercenaries } }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder private func overviewDossier(_ info: NationInfo) -> some View {
+        let techLvlSum = (info.tech ?? []).reduce(0) { $0 + $1.level }
+        let hasChain = info.activeChain != nil
+        Group2 {
+            EditorialSubMenuRow(
+                title: "科技、信誉与文化学说",
+                subtitle: [info.cultureDoctrine?.title, Names.religion[info.religion], techLvlSum > 0 ? "四科总级 \(techLvlSum)" : nil].compactMap { $0 }.joined(separator: " · "),
+                badge: hasChain ? "待决事件" : (info.reputation.map { "信誉 \($0.score)" }),
+                accentBadge: hasChain,
+                icon: .culture
+            ) { withAnimation(Motion.tap) { overviewSub = .techCulture } }
+            Divider2()
+            EditorialSubMenuRow(
+                title: "财政账本与特产商贸",
+                subtitle: "月净入 \(Int(info.goldPerMonth).formatted()) 金 · 国库 \(Names.wan(Int(info.gold))) · 商路与国债",
+                badge: info.goldPerMonth < 0 ? "赤字" : nil,
+                accentBadge: info.goldPerMonth < 0,
+                icon: .economy
+            ) { withAnimation(Motion.tap) { overviewSub = .financeTrade } }
+            Divider2()
+            EditorialSubMenuRow(
+                title: "国势五维、档案与国史",
+                subtitle: "点改君主/都城/政体/国运/生计 · 国力走势 · 历代国史",
+                badge: history.isEmpty ? nil : "\(history.count) 条史记",
+                accentBadge: false,
+                icon: .chronicle
+            ) { withAnimation(Motion.tap) { overviewSub = .profile } }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     @ViewBuilder
@@ -2727,20 +2742,19 @@ struct NationSheet: View {
                         cachedSpirits: NationalSpirits.NationSpiritsSnapshot? = nil) async {
         nationReadSerial &+= 1
         let request = nationReadSerial
-        let requestedWorld = model.worldID
-        let requestedNation = nation
+        let owner = readingOwner
         async let loadedInfoTask: NationInfo? = cachedInfo == nil ? model.nationInfo(nation) : cachedInfo
         async let loadedSpiritsTask: NationalSpirits.NationSpiritsSnapshot? = cachedSpirits == nil ? model.nationalSpirits(nation) : cachedSpirits
-        let loadedInfo = await loadedInfoTask
-        guard !Task.isCancelled, request == nationReadSerial, requestedWorld == model.worldID, requestedNation == nation else { return }
-        if let loadedInfo { info = loadedInfo }
+        let (loadedInfo, loadedSpirits) = await (loadedInfoTask, loadedSpiritsTask)
+        guard !Task.isCancelled, request == nationReadSerial, owner == readingOwner else { return }
+        // 正文和国家精神在同一轮发布，避免每到一份数据就重新布局整张抽屉。
+        if let fresh = loadedInfo ?? info {
+            reading = Reading(owner: owner, info: fresh, spirits: loadedSpirits)
+        }
         failed = info == nil
-        let loadedSpirits = await loadedSpiritsTask
-        guard !Task.isCancelled, request == nationReadSerial, requestedWorld == model.worldID, requestedNation == nation else { return }
-        spiritsSnapshot = loadedSpirits
-        let nextRel = relationColors()
-        if model.controller.relationsNation == nation && model.controller.relations != nextRel {
-            model.controller.relations = nextRel
+        if model.controller.relationsNation == nation {
+            let nextRel = relationColors()
+            if model.controller.relations != nextRel { model.controller.relations = nextRel }
         }
         if overviewSub == .profile || (tab == .govern && governSub == "history") {
             await Task.yield()
@@ -2841,78 +2855,79 @@ struct NationSheet: View {
         switch tab {
         case .overview:
             ViewBoundary {
-                VStack(alignment: .leading, spacing: 12) {
-                    NationCommandDeckView(
-                        model: model,
-                        nationIndex: nation,
-                        day: state.day,
-                        warCount: info.wars.count,
-                        allianceName: info.alliance?.name,
-                        onSwitchTab: { target in
-                            switch target {
-                            case "military": tab = .military
-                            case "diplomacy": tab = .diplomacy
-                            case "govern": tab = .govern
-                            case "financeTrade": overviewSub = .financeTrade
-                            default: break
-                            }
-                        },
-                        onSay: { msg in say(msg) }
-                    )
-                    overviewTab(info, map, state)
-                }
+                NationCommandDeckView(
+                    model: model,
+                    nationIndex: nation,
+                    day: state.day,
+                    warCount: info.wars.count,
+                    allianceName: info.alliance?.name,
+                    onSwitchTab: { target in
+                        switch target {
+                        case "military": tab = .military
+                        case "diplomacy": tab = .diplomacy
+                        case "govern": tab = .govern
+                        case "financeTrade": overviewSub = .financeTrade
+                        default: break
+                        }
+                    },
+                    onSay: { msg in say(msg) }
+                )
             }
+            overviewTab(info, map, state)
         case .court: ViewBoundary { courtTab(info, map, state) }
         case .military: ViewBoundary { militaryTab(info, map, state) }
         case .diplomacy: ViewBoundary { diplomacyTab(info, map, state) }
-        case .govern:
-            VStack(alignment: .leading, spacing: 12) {
-                ChipPicker(items: [
-                    ("decrees", "政令"),
-                    ("territory", "疆土"),
-                    ("history", "史册"),
-                    ("custom", "定制"),
-                ], selection: $governSub, style: .pill)
-                .padding(.horizontal, Theme.Layout.pageInset)
-                switch governSub {
-                case "territory":
-                    NationTerritoryTab(
-                        model: model,
-                        nation: nation,
-                        alive: info.alive,
-                        day: state.day,
-                        culture: info.culture,
-                        polity: info.polity,
-                        style: info.style,
-                        onFly: { p in lower(); fly(p) },
-                        onAppointGovernor: { p in appointing = AppointTarget(office: "Governor:\(p)") },
-                        onToast: { flash = $0 },
-                        onReload: { await reload() },
-                        onPresentMenu: { pressMenu = $0 }
-                    )
-                case "history":
-                    NationHistoryTab(
-                        model: model,
-                        nation: nation,
-                        map: map,
-                        history: history,
-                        fly: fly,
-                        lower: lower,
-                        onOpenReplay: openReplay
-                    )
-                case "custom":
-                    if info.alive { ViewBoundary { customView(info, map, state) } }
-                    else { Text("此国已亡，无可设定。").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 20) }
-                default:
-                    NationDecreesTab(
-                        model: model,
-                        nation: nation,
-                        info: info,
-                        onToast: { flash = $0 },
-                        onReload: { await reload() },
-                        onEnthrone: { enthroning = true }
-                    )
-                }
+        case .govern: ViewBoundary { governTab(info, map, state) }
+        }
+    }
+
+    @ViewBuilder private func governTab(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ChipPicker(items: [
+                ("decrees", "政令"),
+                ("territory", "疆土"),
+                ("history", "史册"),
+                ("custom", "定制"),
+            ], selection: $governSub, style: .pill)
+            .padding(.horizontal, Theme.Layout.pageInset)
+            switch governSub {
+            case "territory":
+                NationTerritoryTab(
+                    model: model,
+                    nation: nation,
+                    alive: info.alive,
+                    day: state.day,
+                    culture: info.culture,
+                    polity: info.polity,
+                    style: info.style,
+                    onFly: { p in lower(); fly(p) },
+                    onAppointGovernor: { p in appointing = AppointTarget(office: "Governor:\(p)") },
+                    onToast: { flash = $0 },
+                    onReload: { await reload() },
+                    onPresentMenu: { pressMenu = $0 }
+                )
+            case "history":
+                NationHistoryTab(
+                    model: model,
+                    nation: nation,
+                    map: map,
+                    history: history,
+                    fly: fly,
+                    lower: lower,
+                    onOpenReplay: openReplay
+                )
+            case "custom":
+                if info.alive { ViewBoundary { customView(info, map, state) } }
+                else { Text("此国已亡，无可设定。").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 20) }
+            default:
+                NationDecreesTab(
+                    model: model,
+                    nation: nation,
+                    info: info,
+                    onToast: { flash = $0 },
+                    onReload: { await reload() },
+                    onEnthrone: { enthroning = true }
+                )
             }
         }
     }

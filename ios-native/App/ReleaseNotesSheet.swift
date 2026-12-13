@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.2.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【流畅与不卡顿】切换国力、经济与战役榜时减少重复查找，长榜先排出屏幕内的条目。搜索保留原始名次。
+// 40.3.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【流畅与不卡顿】进入国家详情时按需准备外交和战争信息，减少未参战国家的额外计算和长页面的首次排版。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

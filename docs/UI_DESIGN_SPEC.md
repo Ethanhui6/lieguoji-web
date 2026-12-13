@@ -10,12 +10,13 @@
    - **烟墨金（`obsidian` · 全新安装默认暗色）**：`#0D0E10` 玄石画布 / `#121315` 栏底 / `#18191C` 浮卡 / `#212226` 凹槽 / `#F4F2EE` 暖象牙主墨 / `#A9A8A6` 次墨 / `#2F3136` 1pt 细线 / `#DDB45E` 香槟锻金主行动色（配 `#1A1205` 深墨字）/ `#EA7460` 战火朱锈 / `#5DBCB1` 天青玉。
    - **白纸金线（`vellum` · 暖宣日间明调）**：`#F6F1E8` 暖宣画布 / `#FBF8F2` 栏底 / `#FFFFFF` 浮卡 / `#EDE6DA` 凹槽 / `#1A1612` 松烟主墨 / `#6B6358` 次墨 / `#DDD5C7` 1pt 细线 / `#C98C22` 暖金主行动色 / `#9E3629` 暗朱砂 / `#266664` 青玉。
    - **青碧舆图（`atlas` · 淡青舆图明调）**：`#F7FBFA` 淡青纸面 / `#E8F3F0` 栏底 / `#FFFFFF` 浮卡 / `#D9EEE8` 凹槽 / `#153735` 黛青主墨 / `#3F615C` 次墨 / `#BBD4CE` 1pt 细线 / `#7ADAC1` 碧色主行动色 / `#1D645D` 碧玉。
-   - 另支持 **跟随系统（`system`）**，通过窗口级 `GameAppearanceTrait` 驱动 SwiftUI 与 UIKit 离线渲染器同步切换，切肤时激活约 420ms 墨滴展开过渡（尊重 `accessibilityReduceMotion`）。
-2. **四类实底文字对比铁律（三套主题全线 ≥ 4.5:1，绝不白压白或黑压黑）**：
-   - 恒深底面（`Theme.commandSurface`、`GiltTokens.Palette.mapScrim`、史画暗角）→ 一律用 **`Theme.onAccent`**（恒暖象牙 `#FBF8F2`，6.98–17.5:1）。
-   - 锻金/碧金主按钮（`Theme.amber`、`goldMetallicGradient`）→ 一律用 **`Theme.amberInk`**（恒深墨 `#1A1205`，6.40–11.14:1，永不用白字压金色）。
-   - 主题自适应实心语义底（`Theme.seal` / `Theme.danger` / `Theme.jade` / `Theme.tealInk`）→ 一律用 **`Theme.onSemanticFill`**（浅色/青碧为 `#FBF8F2`，深色烟墨金自动切 `#1A1205`，5.30–11.28:1）。
-   - 玩家自选任意色（如国色调色板）→ 一律用 **`Theme.contrastInk(on:)`** 按 sRGB 相对亮度 0.19 拐点自动切换。
+   - 另支持 **跟随系统（`system`）**，通过窗口级 `GameAppearanceTrait` 驱动 SwiftUI 与 UIKit 离线渲染器同步切换；常规切肤由触点激活 **1.0 秒** 墨滴扩散过渡，开启减弱动态效果时为 **0.14 秒** 短淡出（实值以 `AppearanceTransition.swift` 为准）。
+2. **四类实底文字对比铁律与验算口径（三套主题常规文字合成 ≥ 4.5∶1，大字 ≥ 3∶1）**：
+   - **纯色恒深底**（`Theme.commandSurface`、`GiltTokens.Palette.mapScrim`、史画暗角与无图兜底）→ 一律用 **`Theme.onAccent`**（恒暖象牙 `#FBF8F2`，6.98–17.5∶1）。图片文字须分别验收亮图、暗图与无图兜底三态。
+   - **纯色主金与金属渐变底**（`Theme.amber`、`goldMetallicGradient`）→ 一律用 **`Theme.amberInk`**（恒深墨 `#1A1205`，永不用白字压金色）：纯 `amber` 为 6.40–11.14∶1；渐变按钮须核查字下**最亮与最暗两端**，`goldMetallicGradient` 专用高光/暗部端色在三主题全区间均为 5.47–13.20∶1（烟墨金 6.86–12.17∶1、白纸金线 5.47–9.28∶1、青碧舆图 8.47–13.20∶1）。
+   - **主题自适应实心语义底**（`Theme.seal` / `Theme.danger` / `Theme.jade` / `Theme.tealInk`）→ 一律用 **`Theme.onSemanticFill`**（浅色/青碧 `#FBF8F2`，深色烟墨金自动切 `#1A1205`，九组不透明底 5.30–11.28∶1；`cinnabarGradient` 92% 末段合成亦 ≥ 5.54∶1）。
+   - **半透明底与禁用态**：半透明层必须按其下方真实底色（`surfaceRaised` / `canvas`）做 Alpha 合成后再核对比度，禁止通过压低彩色按钮透明度（如 `seal.opacity(0.36/0.72)`）表达进行中或禁用态；**进行中**应保持清晰进度条与高对比文字，**禁用态**统一用中性凹槽底 `Theme.wash` + 次墨 `Theme.ink2` + `Theme.hairline` 轮廓（三主题 4.77–6.67∶1）。
+   - **自选任意色**（如国色调色板）：按实际 WCAG 相对亮度对比度择墨（`GiltTokens.Palette.contrastInk(on:)`）；当 `#737373`–`#7C7C7C` 等中灰段两种墨色均不足 4.5∶1 时，必须通过 `GiltTokens.Palette.contrastBadge(on:)` 加恒深底衬 `mapScrim(0.88)` 或将原色作为独立色样（配中性底与 `Theme.ink`，三主题 10.64–14.51∶1），同时完整保留原始写入色值。
    - **严禁**拿会随暗色反黑的 `Theme.paper2` / `Theme.paperLight` 做按钮文字，也**严禁**拿会随暗色反白的 `Theme.ink` 做阴影、弹窗压暗幕布或图片暗角。
 3. **统一连续圆角体系（`GiltTokens.Radius`，全站 `style: .continuous`）**：
    - 轻标签 / 分段芯片：`10pt`（`Radius.chip`）；
@@ -26,6 +27,7 @@
    - 底部抽屉与侧栏外缘：`24pt`（`Radius.sheet`）；严禁卡片嵌套卡片。
 4. **全站 60fps 物理弹簧与自动触觉（`GiltMotion` + `GiltSpringButtonStyle`）**：
    - 全站按钮统一使用 `.giltStandard` / `.giltPrimary` / `.giltRow` / `.giltSubtle`（`PressStyle` 已桥接至此），彻底清除无手感的 `.buttonStyle(.plain)`；
+   - 页内前后推进统一采用 `GiltTransitions.pageSlide(backward:)` + `GiltMotion.pagePush`，抽屉切档位自动触发 `GiltHaptics.shared.detent()`；
    - 高危确认动作优先使用 `GiltHoldConfirmButton`（长按蓄力防误触），档案列表支持 `GiltSwipeRow` 弹性侧滑操作。
 
 ---
@@ -65,7 +67,7 @@
 
 沿用卷首、舆图、原字库、章印、军标与面板中的操作。网页动效样例仅用于比较手势，视觉验收请对照同一设备、场景和缩放下的 iOS 实机或模拟器画面。不要用网页样例替换原生视图。
 
-- 界面设烟墨金、白纸金线、青碧舆图与跟随系统。切换保留原有深浅色选择、当前世界与页面位置。采用 [Stringers 墨滴展开](https://stringers.io/motion/?m=ink-drop-circular-theme-flip) 的局部扩散思路，约 420 毫秒，连续选择以最后一次为准。开启减弱动态效果时短淡化。地图可独立切换彩色势力和青绿山水，保持镜头不动。
+- 界面设烟墨金、白纸金线、青碧舆图与跟随系统。切换保留原有深浅色选择、当前世界与页面位置。采用 [Stringers 墨滴展开](https://stringers.io/motion/?m=ink-drop-circular-theme-flip) 的局部扩散思路，原生实现常规约 1.0 秒（连续选择以最后一次为准），开启减弱动态效果时为 0.14 秒短淡出（见 `AppearanceTransition.swift`）。地图可独立切换彩色势力和青绿山水，保持镜头不动。
 - 保留原有可调大小的军标。同国近邻可以在远景聚合显示，放大后展开，渲染层不可修改兵力或部队归属。
 - 国家、军务、外交使用底部抽屉。参考 [多档拖动](https://stringers.io/motion/?m=multi-detent-spring-sheet) 和 [弹性接续](https://stringers.io/motion/?m=split-screen-elastic-sheet)，检查分档、下钻、返回、旋转和连续点击。不得牺牲查看地图、国家详情、外交关系和调度部队的能力。
 - 储存管理应能列出存档、地图档位和剧本用量。清理时要说明受保护内容。真实历史和架空演义从剧本开局选择，是否亲自抉择单独设置。

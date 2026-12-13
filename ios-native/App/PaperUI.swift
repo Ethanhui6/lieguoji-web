@@ -1316,7 +1316,7 @@ struct InkBusy: View {
     }
 }
 
-/// 核心主确认钮（Brass Fretlight 琥珀亮金胶囊：`#F2B03D` + 恒定 `#1A1205` 深琥珀墨字；破坏性动作保持战火朱锈 + 暖象牙字）。
+/// 核心主确认钮（锻打古金/碧金胶囊配 `#1A1205` 深墨字；破坏性朱锈底配 `Theme.onSemanticFill`；禁用态用中性凹槽底、次墨与发丝轮廓）。
 struct SealButton: View {
     let title: String
     var busy = false
@@ -1324,7 +1324,7 @@ struct SealButton: View {
     var destructive = false
     let action: () -> Void
     var body: some View {
-        let fg: Color = disabled ? GiltTokens.Palette.tertiary : (destructive ? Theme.onAccent : GiltTokens.Palette.amberInk)
+        let fg: Color = disabled ? GiltTokens.Palette.secondary : (destructive ? Theme.onSemanticFill : GiltTokens.Palette.amberInk)
         Button(action: action) {
             HStack(spacing: 8) {
                 if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
@@ -1344,7 +1344,7 @@ struct SealButton: View {
             .brassGlareSweep(active: !disabled && !busy && !destructive)
             .overlay(
                 Capsule().strokeBorder(
-                    disabled ? GiltTokens.Palette.hairline : (destructive ? GiltTokens.Palette.onAccent.opacity(0.18) : GiltTokens.Palette.onAccent.opacity(0.38)),
+                    disabled ? GiltTokens.Palette.hairline : (destructive ? Theme.onSemanticFill.opacity(0.22) : GiltTokens.Palette.onAccent.opacity(0.38)),
                     lineWidth: 0.85
                 )
             )
@@ -2554,6 +2554,7 @@ struct StrategicNuclearCard: View {
                                             pickingTargetSheet = true
                                         }
                                     } label: {
+                                        let canStrike = alive && !busy && data.nukes > 0
                                         HStack(spacing: 5) {
                                             InkIcon(glyph: .fire, size: 13, weight: 1.85, filled: true)
                                             Text("选州实施核打击")
@@ -2561,11 +2562,13 @@ struct StrategicNuclearCard: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.78)
                                         }
-                                        .foregroundStyle(Theme.onSemanticFill)
+                                        .foregroundStyle(canStrike ? Theme.onSemanticFill : Theme.ink2)
                                         .frame(maxWidth: .infinity)
-                                        .frame(height: 38)
+                                        .frame(minHeight: 44)
                                         .padding(.horizontal, 8)
-                                        .background(Theme.seal.opacity((alive && data.nukes > 0) ? 1.0 : 0.36), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .background(canStrike ? Theme.seal : Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(canStrike ? Color.clear : Theme.hairline, lineWidth: 0.85))
+                                        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     }
                                     .buttonStyle(PressStyle())
                                     .disabled(!alive || busy || data.nukes <= 0)

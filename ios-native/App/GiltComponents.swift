@@ -307,16 +307,21 @@ struct GiltHoldConfirmButton: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
         let accent: Color = destructive ? GiltTokens.Palette.cinnabar : GiltTokens.Palette.tealInk
-        let fillWash: Color = destructive ? GiltTokens.Palette.cinnabarWash : GiltTokens.Palette.tealWash
 
         ZStack(alignment: .leading) {
-            fillWash
+            GiltTokens.Palette.surfaceRaised
 
             if reduceMotion {
                 GeometryReader { geo in
-                    accent.opacity(0.22)
-                        .frame(width: geo.size.width * holdProgress)
+                    let w = geo.size.width * holdProgress
+                    ZStack(alignment: .bottomLeading) {
+                        accent.opacity(0.12)
+                            .frame(width: w, height: geo.size.height)
+                        accent
+                            .frame(width: w, height: 3)
+                    }
                 }
+                .allowsHitTesting(false)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: !pressing)) { ctx in
                     let raw = pressing
@@ -327,7 +332,9 @@ struct GiltHoldConfirmButton: View {
                         guard p > 0.004 else { return }
                         let frontX = size.width * p
                         let rect = CGRect(x: 0, y: 0, width: frontX, height: size.height)
-                        gc.fill(Path(rect), with: .color(accent.opacity(0.20)))
+                        gc.fill(Path(rect), with: .color(accent.opacity(0.12)))
+                        let rail = CGRect(x: 0, y: max(0, size.height - 3), width: frontX, height: 3)
+                        gc.fill(Path(rail), with: .color(accent))
                         // 1.5pt 推进淡金/朱砂火线（零模糊，纯矢量 120Hz）
                         var edge = Path()
                         edge.move(to: CGPoint(x: frontX, y: 0))
@@ -358,11 +365,11 @@ struct GiltHoldConfirmButton: View {
                 Spacer(minLength: 6)
                 Text(pressing ? "蓄力中" : "长按确认")
                     .font(GiltTokens.Typography.sans(11.5))
-                    .foregroundStyle(pressing ? GiltTokens.Palette.onAccent : accent)
+                    .foregroundStyle(pressing ? GiltTokens.Palette.onSemanticFill : accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(
-                        pressing ? accent : GiltTokens.Palette.canvas.opacity(0.85),
+                        pressing ? accent : GiltTokens.Palette.surfaceRaised,
                         in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                     )
                     .overlay(
@@ -465,7 +472,7 @@ struct GiltSwipeRow<Content: View>: View {
                             .font(GiltTokens.Typography.sans(11.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(GiltTokens.Palette.onAccent)
+                    .foregroundStyle(GiltTokens.Palette.onSemanticFill)
                     .frame(width: max(revealWidth, -offsetX))
                     .frame(maxHeight: .infinity)
                     .background(tint)

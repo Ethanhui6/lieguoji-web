@@ -3112,7 +3112,23 @@ struct NationSheet: View {
                     Button {
                         let hex = Self.hex(customColor)
                         Task { await run(success: "国色已更改") { await model.editIdentity(nation, name: nil, color: hex) } }
-                    } label: { Text("用此色").font(Theme.label).foregroundStyle(Theme.contrastInk(on: customColor)).padding(.horizontal, 12).frame(height: 32).background(customColor, in: Capsule()).overlay(Capsule().stroke(Theme.ink.opacity(0.25))) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(customColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(Theme.ink.opacity(0.28), lineWidth: 0.85))
+                            Text("用此色")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(Theme.wash, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.9))
+                        .contentShape(Capsule())
+                    }
                     .buttonStyle(PressStyle())
                 }
                 Divider2()

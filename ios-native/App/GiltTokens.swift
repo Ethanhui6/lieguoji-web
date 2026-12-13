@@ -117,9 +117,20 @@ enum GiltTokens {
         static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30), atlas: (1.0, 1.0, 1.0))
         static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10), atlas: (0.098, 0.4118, 0.3333))
 
-        /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，呈现克制立体的金属光泽）
+        /// 锻打金属主按钮专用高光/暗部端色（保证三套主题全渐变区间配 `amberInk` 均 ≥ 5.47:1）
+        private static let metallicHighlight = adaptive(
+            light: (0.886, 0.690, 0.255, 1.0),
+            dark: (0.929, 0.808, 0.537, 1.0),
+            atlas: (0.620, 0.910, 0.835)
+        )
+        private static let metallicShadow = adaptive(
+            light: (0.730, 0.502, 0.118, 1.0),
+            dark: (0.741, 0.596, 0.322, 1.0),
+            atlas: (0.355, 0.755, 0.665)
+        )
+        /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，三主题亮暗两端配 `amberInk` 全线 5.47–13.20:1）
         static let goldMetallicGradient = LinearGradient(
-            colors: [goldDeep, amber, gold],
+            colors: [metallicHighlight, amber, metallicShadow],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -144,18 +155,48 @@ enum GiltTokens {
         static let inkUIColor = adaptiveUI(light: (0.102, 0.086, 0.071, 0.95), dark: (0.961, 0.941, 0.906, 0.95), atlas: (0.0824, 0.2157, 0.2078))
         static let paperOutlineUIColor = adaptiveUI(light: (0.965, 0.945, 0.910, 0.94), dark: (0.043, 0.039, 0.031, 0.94), atlas: (0.9686, 0.9843, 0.9804))
 
-        /// 任意自选国色底面上的高对比前景色（按 sRGB 相对亮度 0.19 拐点自动切换暖象牙或深墨）
-        static func contrastInk(on color: SwiftUI.Color) -> SwiftUI.Color {
+        /// 按 WCAG 2.1 sRGB 相对亮度计算实际对比度（无 `pow` 重载歧义，兼容 P3 广色域夹紧）。
+        private static func relativeLuminance(of color: SwiftUI.Color) -> Double? {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else {
-                return onAccent
+                return nil
             }
             func lin(_ v: CGFloat) -> Double {
                 let c = min(1.0, max(0.0, Double(v)))
-                return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+                return c <= 0.03928 ? c / 12.92 : c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
             }
-            let lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-            return lum > 0.19 ? amberInk : onAccent
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
+
+        private static func contrastRatio(_ l1: Double, _ l2: Double) -> Double {
+            (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
+
+        private static let onAccentLuminance: Double = 0.9462
+        private static let amberInkLuminance: Double = 0.00795
+
+        /// 任意自选国色底面上的高对比前景色与中灰稳底方案：
+        /// 先按实际 WCAG 对比度择优；若两种墨色均低于 4.5:1（如 `#737373`–`#7C7C7C` 中灰段），返回恒深底衬 `mapScrim(0.88)` 配 `onAccent`（合成 ≥ 12.5:1）。
+        static func contrastBadge(on color: SwiftUI.Color, minimumRatio: Double = 4.5) -> (ink: SwiftUI.Color, plate: SwiftUI.Color?) {
+            guard let lum = relativeLuminance(of: color) else {
+                return (onAccent, mapScrim.opacity(0.88))
+            }
+            let lightCR = contrastRatio(onAccentLuminance, lum)
+            let darkCR = contrastRatio(amberInkLuminance, lum)
+            if max(lightCR, darkCR) >= minimumRatio {
+                return (lightCR >= darkCR ? onAccent : amberInk, nil)
+            }
+            return (onAccent, mapScrim.opacity(0.88))
+        }
+
+        /// 任意自选国色底面上的高对比前景色（按实际对比度选择暖象牙或深墨；需覆盖中灰段时配合 `contrastBadge(on:)` 或独立色样）
+        static func contrastInk(on color: SwiftUI.Color) -> SwiftUI.Color {
+            guard let lum = relativeLuminance(of: color) else {
+                return onAccent
+            }
+            let lightCR = contrastRatio(onAccentLuminance, lum)
+            let darkCR = contrastRatio(amberInkLuminance, lum)
+            return lightCR >= darkCR ? onAccent : amberInk
         }
 
         static func uiColor(_ rgb: RGB, alpha: CGFloat = 1.0) -> UIColor {

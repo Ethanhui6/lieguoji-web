@@ -823,7 +823,9 @@ struct AppearanceModeSection: View {
                         Text(current.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                     HStack(spacing: 5) {
+                        let cardShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         ForEach([AppAppearanceMode.obsidian, .vellum, .atlas]) { item in
+                            let selected = (current == item)
                             Button {
                                 select(item)
                             } label: {
@@ -835,17 +837,29 @@ struct AppearanceModeSection: View {
                                     }
                                     .frame(height: 11)
                                     .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                    Text(item.title).font(Theme.label).lineLimit(1).minimumScaleFactor(0.82)
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                                    Text(item.title).font(Theme.label).lineLimit(1).minimumScaleFactor(0.78)
+                                    HStack(spacing: 3) {
+                                        if selected {
+                                            PhosphorIcon(glyph: .check, size: 9, weight: .fill)
+                                            Capsule().frame(width: 14, height: 2.5)
+                                        } else {
+                                            Color.clear.frame(width: 14, height: 2.5)
+                                        }
+                                    }
+                                    .frame(height: 10)
+                                    .foregroundStyle(GiltTokens.Palette.tealInk)
                                 }
-                                .foregroundStyle(current == item ? GiltTokens.Palette.tealInk : Theme.ink)
+                                .foregroundStyle(selected ? GiltTokens.Palette.tealInk : Theme.ink)
                                 .padding(.horizontal, 6)
-                                .frame(maxWidth: .infinity, minHeight: 56)
-                                .background(current == item ? GiltTokens.Palette.mark : Theme.wash,
-                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, minHeight: 60)
+                                .background(selected ? GiltTokens.Palette.mark : Theme.wash, in: cardShape)
+                                .overlay(cardShape.strokeBorder(selected ? GiltTokens.Palette.tealInk : Theme.hairline, lineWidth: selected ? 1.4 : 0.75))
                                 .background(AppearanceButtonBridge(anchor: source, key: item.rawValue))
                             }
                             .buttonStyle(.giltStandard)
-                            .accessibilityAddTraits(current == item ? .isSelected : [])
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                     Toggle("跟随系统昼夜", isOn: Binding(

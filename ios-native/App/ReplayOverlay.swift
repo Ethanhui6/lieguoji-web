@@ -1436,7 +1436,7 @@ struct ReplayOverlay: View {
                     .accessibilityLabel("下一帧")
 
                     let revActive = model.replayPlaying && model.replayReversing
-                    dockButton(active: revActive, tint: Theme.jade, enabled: multiFrame) {
+                    dockButton(active: revActive, tint: Theme.jade, activeForeground: Theme.onSemanticFill, enabled: multiFrame) {
                         model.toggleReplayPlay(reverse: true)
                     } content: {
                         InkIcon(glyph: revActive ? .pause : .rewind, size: 14, weight: 1.8)
@@ -1526,7 +1526,7 @@ struct ReplayOverlay: View {
             HStack(spacing: 4) {
                 Text(model.replayComparingOpening ? "还原当帧" : "按住比初年")
                     .font(Theme.caption)
-                    .foregroundStyle(model.replayComparingOpening ? Theme.onAccent : Theme.jade)
+                    .foregroundStyle(model.replayComparingOpening ? Theme.onSemanticFill : Theme.jade)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(model.replayComparingOpening ? Theme.jade : Theme.folioSurface, in: barInner)
@@ -1673,12 +1673,12 @@ struct ReplayOverlay: View {
         .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
-    private func dockButton(active: Bool, tint: Color = Theme.commandSurface, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
+    private func dockButton(active: Bool, tint: Color = Theme.commandSurface, activeForeground: Color = Theme.onAccent, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
         Button {
             action()
         } label: {
             content()
-                .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                .foregroundStyle(active ? activeForeground : Theme.ink)
                 .frame(width: 36, height: 36)
                 .background(active ? tint : Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(active ? Color.clear : Theme.hairline, lineWidth: 0.8))

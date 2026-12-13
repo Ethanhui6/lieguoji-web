@@ -1184,6 +1184,7 @@ public enum Daily {
         } else {
             Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions)
         }
+        if appFast { CarrierTransit.releaseInvalidApproaches(r) }
         r.dailyEconomy.lastDay = r.world.day.clone()
     }
 }

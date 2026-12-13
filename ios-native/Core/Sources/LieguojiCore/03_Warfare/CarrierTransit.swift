@@ -202,6 +202,33 @@ enum CarrierTransit {
         p.delete("carrierFleetId")
     }
 
+    /// Fleet loss and army replenishment can occur after the last military review.
+    /// Drop only an invalid unboarded pair. A crossing or a missing passenger still
+    /// belongs to review(), including the one-time loss ledger for a sunken ship.
+    static func releaseInvalidApproaches(_ r: JS) {
+        guard r.regimes.passages.objectCount > 0, let b = Armies.bridge else { return }
+        let ships = Naval.fleets(r)
+        for (aid, p) in r.regimes.passages.objectEntries.sorted(by: { $0.0 < $1.0 }) {
+            guard !p.loaded.isTruthy, p.boardedTick.isNull,
+                  p.stage.optionalString == "meeting" || p.stage.optionalString == "waiting",
+                  let fid = p.carrierFleetId.optionalString, !fid.isEmpty,
+                  let f = ships.first(where: { $0.id.optionalString == fid }), bound(p, aid, f),
+                  let army = r.world.armies.asArray.first(where: { $0.id.optionalString == aid }),
+                  army.nationId.optionalString == p.nation.optionalString,
+                  army.fieldString("status") != "destroyed", army.fieldInt("troops") > capacity(f)
+            else { continue }
+            let travel = b.travel(r.armyPositions.records[aid])
+            guard !travel.nodes.isEmpty, !b.graph.isSea(b.graph.location(travel).cell) else { continue }
+            let lost = f.fieldString("status") == "lost"
+            releaseShip(r, p)
+            let sign = r.regimes.campaignOrders[aid].passage
+            if sign.id.optionalString == p.id.optionalString && sign.carrierFleetId.optionalString == fid {
+                sign.delete("carrierFleetId")
+            }
+            note(r, p, "waiting", lost ? "接驳舰队已损失，军团仍在岸上，等待重新派船。" : "现有船位已不足，保留军团编制，等待重新派船。")
+        }
+    }
+
     static let archiveLimit = 32
 
     // Append by replacement. A closed voyage survives roster removal, but never holds a

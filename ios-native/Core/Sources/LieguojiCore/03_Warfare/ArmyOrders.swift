@@ -1822,18 +1822,26 @@ public enum ArmyOrders {
             // Reuse council strength policy, counting only troops actually holding
             // the city or travelling to it. A mere order or a stale roster is insufficient.
             func localPostCovered() -> Bool {
-                guard ongoing, !urgentRelief, case .attack = duty,
-                      row.fieldString("decision") == "attacking",
-                      Int(soaProvCtrl[hereProvIdx]) == nationIdx,
-                      nationCapProvIdx[nation] != hereProvIdx, !urgentSieges.contains(hereProvIdx),
-                      let goal = targetIdx, let owner = controller(soaProvIds[goal]), enemySet.contains(owner),
-                      let destination = g.targetCell(province: goal), bridge.travel(here.travel).nodes.last == destination,
+                guard !urgentRelief, case .attack = duty,
+                      Int(soaProvCtrl[hereProvIdx]) == nationIdx, !urgentSieges.contains(hereProvIdx),
                       let city = g.targetCell(province: hereProvIdx) else { return false }
+                let capital = nationCapProvIdx[nation] == hereProvIdx
+                if ongoing {
+                    guard row.fieldString("decision") == "attacking",
+                          let goal = targetIdx, let owner = controller(soaProvIds[goal]), enemySet.contains(owner),
+                          let destination = g.targetCell(province: goal),
+                          bridge.travel(here.travel).nodes.last == destination else { return false }
+                } else if !capital || !RunWindow.atCity(r, here, bridge: bridge) {
+                    return false
+                }
                 var foes = 0.0, defenders = 0.0
                 for unit in presentAtIdx[hereProvIdx] {
                     let code = unit.fieldString("id"), side = unit.fieldString("nationId")
                     guard code != id, unit.fieldString("status") != "retreating" else { continue }
                     if enemySet.contains(side) {
+                        if capital {
+                            guard let invader = spaceById[code], !RunWindow.atCity(r, invader, bridge: bridge) else { return false }
+                        }
                         foes += unit.fieldNumber("troops")
                         continue
                     }
@@ -1841,15 +1849,35 @@ public enum ArmyOrders {
                           r.reorganization.active[code].isNull, !CarrierTransit.inService(r, code) else { continue }
                     let live = r.armyPositions.records[code]
                     if live.fieldString("status") == "moving" {
-                        guard stateArmiesObj[code].targetId.optionalString == soaProvIds[hereProvIdx],
+                        // A marching reinforcement cannot replace a standing capital guard.
+                        guard !capital, stateArmiesObj[code].targetId.optionalString == soaProvIds[hereProvIdx],
                               bridge.travel(live).nodes.last == city else { continue }
                     } else if !RunWindow.atCity(r, post, bridge: bridge) { continue }
                     defenders += unit.fieldNumber("troops")
                 }
                 return foes > 0 && defenders >= foes * 1.25
             }
+            // Check the same garrison before dispatch and on the way out. Otherwise
+            // an ordinary sortie can be issued and recalled by the same distant sighting.
+            var leavingCapital = false
             if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
-               hereProvIdx != targetIdx, let foe = enemyAtIdx(hereProvIdx),
+               hereProvIdx == targetIdx, nationCapProvIdx[nation] == hereProvIdx,
+               Int(soaProvCtrl[hereProvIdx]) == nationIdx, enemyAtIdx(hereProvIdx) != nil {
+                switch duty {
+                case .attack, .hold, .stage:
+                    if ongoing, let city = g.targetCell(province: hereProvIdx),
+                       bridge.travel(here.travel).nodes.last == city {
+                        // Finish an accepted relief march before considering a routine
+                        // border assignment. New defence orders are handled separately.
+                        row.nextTick = JS(tick + nationRetry)
+                        continue
+                    }
+                    leavingCapital = !ongoing && RunWindow.atCity(r, here, bridge: bridge)
+                default: break
+                }
+            }
+            if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
+               hereProvIdx != targetIdx || leavingCapital, let foe = enemyAtIdx(hereProvIdx),
                relief == nil || relief == hereProvIdx || nationCapProvIdx[nation] == hereProvIdx,
                !localPostCovered() {
                 // Already at the meeting point: do not install a one-node "move" every scan.

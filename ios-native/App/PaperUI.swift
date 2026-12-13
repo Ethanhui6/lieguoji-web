@@ -573,12 +573,16 @@ struct LedgerSearch: View {
     }
 }
 
-struct StatisticsRow: Decodable, Identifiable, Equatable {
+struct StatisticsRow: Decodable, Identifiable, Equatable, Sendable {
     var metrics: (primary: String, detail: String?) {
         guard let split = text.range(of: " · ") else { return (text, nil) }
         return (String(text[..<split.lowerBound]), String(text[split.upperBound...]))
     }
 
+    /// 搜索保留原始名次。当前战争、战役始终从第一条显示，其他榜单前三单列。
+    static func podiumCount(category: String, count: Int, searching: Bool) -> Int {
+        !searching && count >= 3 && category != "wars" && category != "campaigns" ? 3 : 0
+    }
     /// 保留总榜下标，搜出同名战役时也不会合并、重排名次或跳错国。
     static func matches(_ rows: [StatisticsRow], query: String) -> [Int]? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -599,14 +603,26 @@ struct StatisticsSheet: View {
     static let categoryIcon = ["power": "chart.bar.fill", "population": "person.3", "economy": "banknote", "wars": "flag.2.crossed", "campaigns": "scope", "war": "chart.xyaxis.line", "religion": "book.closed"]
     static let categories: [(id: String, title: String)] = [("power", "国力排行"), ("population", "人口排名"), ("economy", "经济排行"), ("wars", "当前战争"), ("campaigns", "战役"), ("war", "战争统计"), ("religion", "宗教信息")]
     /// 当前战争: attacker against defender, the cause and how long it has lasted (longest first).
-    static func currentWars(_ state: GameState?, _ map: WorldMap?) -> [StatisticsRow] {
-        guard let state, let map else { return [] }
-        func name(_ n: Int) -> String { n >= 0 && n < map.meta.nations.count ? map.meta.nations[n].name : "?" }
+    nonisolated static func currentWars(_ state: GameState?, _ map: WorldMap?) -> [StatisticsRow] {
+        guard let state else { return [] }
+        // 读档时静态图例可能还保留开局国号。优先使用同一战况快照的国名和国色。
+        func meta(_ n: Int) -> WorldMeta.Nation? {
+            guard let map, map.meta.nations.indices.contains(n) else { return nil }
+            return map.meta.nations[n]
+        }
+        func name(_ n: Int) -> String {
+            let current = state.nations.indices.contains(n) ? state.nations[n].name : nil
+            return current ?? meta(n)?.name ?? "?"
+        }
+        func color(_ n: Int) -> String? {
+            let current = state.nations.indices.contains(n) ? state.nations[n].color : nil
+            return current ?? meta(n)?.color
+        }
         return state.wars.map { w in
             let days = max(0, state.day - w.startDay), y = days / 360, m = days % 360 / 30
             let span = y > 0 ? "\(y)年\(m)个月" : "\(m)个月"
             return StatisticsRow(name: "\(name(w.attacker)) 攻 \(name(w.defender))", nation: w.attacker, value: Double(days), text: "\(w.casusBelli) · \(span)",
-                                 color: w.attacker >= 0 && w.attacker < map.meta.nations.count ? map.meta.nations[w.attacker].color : nil)
+                                 color: color(w.attacker))
         }
         .sorted { $0.value > $1.value }
     }
@@ -617,9 +633,10 @@ struct StatisticsSheet: View {
         let rows: [StatisticsRow]
     }
     @State private var filtered = PanelReading<RankSearch, [Int]?>()
-    private struct Result {
+    private struct Result: Sendable {
         let category: String
         let world: UUID
+        let epoch: Int
         let date: String?
         let alive: Int
         let wars: Int
@@ -630,195 +647,223 @@ struct StatisticsSheet: View {
         let top: Double
     }
     @State private var result: Result?
-    private var entered: Bool { result?.category == category && result?.world == model.worldID }
     @Namespace private var catPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let rows = entered ? (result?.rows ?? []) : []
-        let top = result?.top ?? 1
+        let current = result.flatMap { $0.world == model.worldID && $0.epoch == model.worldEpoch && $0.category == category ? $0 : nil }
+        let rows = current?.rows ?? []
+        let top = current?.top ?? 1
         let matches = search.isEmpty ? nil : filtered.read(RankSearch(query: search, rows: rows)) {
             StatisticsRow.matches(rows, query: search)
         }
-        let positions = matches ?? (entered ? (result?.positions ?? []) : [])
+        let positions = matches ?? current?.positions ?? []
+        let podiumCount = StatisticsRow.podiumCount(category: category, count: rows.count, searching: matches != nil)
+        let shownRows = positions.dropFirst(podiumCount)
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: entered ? result?.date : model.state?.dateText, seal: "奏折")
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(Self.categories, id: \.id) { c in
-                                    let on = category == c.id
-                                    Button {
-                                        GameFeel.shared.tap()
-                                        withAnimation(reduceMotion ? nil : Motion.tap) { category = c.id }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14, weight: on ? 1.85 : 1.5, filled: on)
-                                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.tealInk : Theme.ink2).lineLimit(1)
-                                        }
-                                        .padding(.horizontal, 10).frame(height: 36)
-                                        .background {
-                                            let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                            if on {
-                                                shape.fill(Theme.mark)
-                                                    .overlay(shape.stroke(Theme.goldRim, lineWidth: 0.95))
-                                                    .matchedGeometryEffect(id: "stat-cat", in: catPill)
-                                            } else {
-                                                shape.fill(Theme.folioSurface)
-                                                    .overlay(shape.stroke(Theme.hairline, lineWidth: 0.75))
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(PressStyle())
-                                    .id(c.id)
-                                }
-                            }
-                            .padding(.leading, Theme.Layout.pageInset)
-                            .padding(.trailing, Theme.Layout.pageInset + 18)
-                        }
-                        .mask(
-                            HStack(spacing: 0) {
-                                Theme.ink
-                                LinearGradient(colors: [Theme.ink, Theme.ink.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 24)
-                            }
-                        )
-                        .onChange(of: category) { _, next in withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "",
+                               subtitle: current?.date ?? model.state?.dateText, seal: "奏折")
+                    .padding(.bottom, 14)
+                categoryPicker
+                    .padding(.bottom, 14)
+                if let st = model.state {
+                    let aliveNations = current?.alive ?? st.nations.lazy.filter(\.alive).count
+                    let wars = current?.wars ?? st.wars.count
+                    let armies = current?.armies ?? st.armies.count
+                    GiltStatTrio(items: [
+                        .init(id: "alive", value: "\(aliveNations)国", caption: "存世列国"),
+                        .init(id: "wars", value: "\(wars)战", caption: "当世战火", warn: wars > 0),
+                        .init(id: "armies", value: "\(armies)军", caption: "在编军团")
+                    ])
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.bottom, 14)
+                }
+                LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count)
+                    .padding(.bottom, 14)
+                if current == nil {
+                    ProgressView().controlSize(.small)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .accessibilityLabel("正在读取排行")
+                } else if podiumCount > 0 {
+                    GiltBarChart(items: current?.chart ?? [], chartHeight: 84) { picked in
+                        guard let rank = Int(picked.id.prefix { $0 != "-" }), rows.indices.contains(rank) else { return }
+                        let nation = rows[rank].nation
+                        if nation >= 0 { openNation(nation) }
                     }
-                    if let st = model.state {
-                        let current = entered ? result : nil
-                        let aliveNations = current?.alive ?? st.nations.lazy.filter(\.alive).count
-                        let wars = current?.wars ?? st.wars.count
-                        let armies = current?.armies ?? st.armies.count
-                        GiltStatTrio(items: [
-                            .init(id: "alive", value: "\(aliveNations)国", caption: "存世列国"),
-                            .init(id: "wars", value: "\(wars)战", caption: "当世战火", warn: wars > 0),
-                            .init(id: "armies", value: "\(armies)军", caption: "在编军团")
-                        ])
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.bottom, 14)
+                    podiumStrip(rows: rows, top: top)
                         .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-                    if !entered {
-                        ProgressView().controlSize(.small)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .accessibilityLabel("正在读取排行")
-                    }
-                    LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count)
-                    let showPodium = matches == nil && rows.count >= 3 && category != "wars" && category != "campaigns"
-                    if showPodium {
-                        GiltBarChart(items: result?.chart ?? [], chartHeight: 84) { picked in
-                            guard let rank = Int(picked.id.prefix { $0 != "-" }), rows.indices.contains(rank) else { return }
-                            let nation = rows[rank].nation
-                            if nation >= 0 { openNation(nation) }
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-                    // 天下前三甲颁台（魁首 / 榜眼 / 探花）：三阶递升弹簧入场，切换榜单丝滑过渡零闪白
-                    if showPodium {
-                        podiumStrip(rows: Array(rows.prefix(3)), top: top)
-                            .padding(.horizontal, Theme.Layout.pageInset)
-                            .transition(.opacity)
-                    }
-                    let restOffset = showPodium ? 3 : 0
-                    // 以名次定位槽位，战役重名也能独立显示。切片保留原下标，无需再复制或枚举整榜。
-                    let shownRows = positions.dropFirst(restOffset)
+                        .padding(.bottom, 14)
+                        .transition(.opacity)
+                }
+                // 让滚动容器直接管理每一行，避免把整榜当成一个需要一次测量、裁切和入场的卡片。
+                ForEach(shownRows, id: \.self) { i in
+                    rankEntry(rows[i], rank: i, top: top, first: i == shownRows.first, last: i == shownRows.last)
+                }
+                if current != nil && positions.isEmpty {
                     Group2 {
-                        LazyVStack(spacing: 0) {
-                            ForEach(shownRows, id: \.self) { i in
-                                let row = rows[i]
-                                let frac = entered ? abs(row.value) / top : 0
-                                Button {
-                                    if row.nation >= 0 {
-                                        GameFeel.shared.tap()
-                                        openNation(row.nation)
-                                    }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Text(ChineseNumeral.of(i + 1))
-                                            .font(Theme.kai(i < 3 ? 20 : 16))
-                                            .foregroundStyle(i < 3 ? Theme.goldDeep : Theme.ink2)
-                                            .lineLimit(1).minimumScaleFactor(0.7).frame(width: 42)
-                                        let metrics = row.metrics
-                                        let primaryMetric = metrics.primary
-                                        let subMetric = metrics.detail
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            HStack(spacing: 6) {
-                                                if let c = row.color {
-                                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                        .fill(Names.color(c))
-                                                        .frame(width: 10, height: 10)
-                                                }
-                                                Text(row.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.82)
-                                                Spacer(minLength: 6)
-                                                Text(primaryMetric)
-                                                    .font(Theme.label)
-                                                    .foregroundStyle(row.value < 0 ? Theme.seal : Theme.ink)
-                                                    .monospacedDigit()
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.85)
-                                            }
-                                            if let subMetric {
-                                                Text(subMetric)
-                                                    .font(Theme.sans(10.5))
-                                                    .foregroundStyle(Theme.ink2)
-                                                    .monospacedDigit()
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.8)
-                                            }
-                                            InkBar(fraction: frac, color: row.color.map { Names.color($0) } ?? Theme.tealInk, height: 5, gradient: true)
-                                        }
-                                    }
-                                    .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
-                                }
-                                .buttonStyle(PressStyle())
-                                // 每个排名只交给 LazyVStack 一个子视图，避免为统计子项数量展开整榜。
-                                .padding(.bottom, i != shownRows.last ? 0.75 : 0)
-                                .overlay(alignment: .bottom) {
-                                    if i != shownRows.last { Divider2() }
-                                }
-                            }
-                            if entered && positions.isEmpty {
-                                let empty = category == "war" || category == "wars" || category == "campaigns" ? "天下无战事" : "暂无记录"
-                                Text(matches == nil ? empty : "未找到相关条目，试试更短的关键词")
-                                    .font(Theme.section).foregroundStyle(Theme.ink2)
-                                    .frame(maxWidth: .infinity).padding(30)
-                            }
-                        }
+                        let empty = category == "war" || category == "wars" || category == "campaigns" ? "天下无战事" : "暂无记录"
+                        Text(matches == nil ? empty : "未找到相关条目，试试更短的关键词")
+                            .font(Theme.section).foregroundStyle(Theme.ink2)
+                            .frame(maxWidth: .infinity).padding(30)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.bottom, 28)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.worldID) { _, _ in search = "" }
-            .task(id: "\(model.worldID)-\(category)-\(model.state?.day ?? 0)") {
-                let requested = category
-                let world = model.worldID
-                let state = model.state
-                let next = requested == "wars" ? Self.currentWars(state, model.map) : await model.statistics(requested)
-                guard !Task.isCancelled, category == requested, model.worldID == world else { return }
-                let chart = next.prefix(7).enumerated().map { idx, row in
-                    let metric = row.metrics.primary
-                    let compact = metric.split(separator: " ").last.map(String.init) ?? metric
-                    return GiltBarChartItem(id: "\(idx)-\(row.nation)", label: String(row.name.prefix(3)),
-                                            value: abs(row.value), displayValue: String(compact.prefix(6)), highlighted: idx == 0)
+            .padding(.bottom, 28)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: model.worldID) { _, _ in search = "" }
+        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\(model.state?.day ?? 0)") {
+            let requested = category
+            let world = model.worldID
+            let epoch = model.worldEpoch
+            let state = model.state
+            let map = requested == "wars" ? model.map : nil
+            let rows: [StatisticsRow] = requested == "wars" ? [] : await model.statistics(requested)
+            guard !Task.isCancelled else { return }
+            let next = await Self.prepare(requested, world: world, epoch: epoch, state: state, map: map, rows: rows)
+            guard !Task.isCancelled, category == requested, model.worldID == world, model.worldEpoch == epoch else { return }
+            result = next
+        }
+    }
+
+    /// 各项来自同一份读取。战争排序、图表文字和汇总离开主线程，只向抽屉发布一次。
+    nonisolated private static func prepare(_ requested: String, world: UUID, epoch: Int, state: GameState?,
+                                             map: WorldMap?, rows: [StatisticsRow]) async -> Result {
+        let next = requested == "wars" ? currentWars(state, map) : rows
+        let displayed = StatisticsRow.podiumCount(category: requested, count: next.count, searching: false)
+        let chart = next.prefix(displayed == 0 ? 0 : 7).enumerated().map { idx, row in
+            let metric = row.metrics.primary
+            let compact = metric.split(separator: " ").last.map(String.init) ?? metric
+            return GiltBarChartItem(id: "\(idx)-\(row.nation)", label: String(row.name.prefix(3)),
+                                    value: abs(row.value), displayValue: String(compact.prefix(6)), highlighted: idx == 0)
+        }
+        return Result(category: requested, world: world, epoch: epoch, date: state?.dateText,
+                      alive: state?.nations.lazy.filter(\.alive).count ?? 0,
+                      wars: state?.wars.count ?? 0, armies: state?.armies.count ?? 0,
+                      positions: Array(next.indices), chart: chart, rows: next,
+                      top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
+    }
+
+    private var categoryPicker: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Self.categories, id: \.id) { c in
+                        let on = category == c.id
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(reduceMotion ? nil : Motion.tap) { category = c.id }
+                        } label: {
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14, weight: on ? 1.85 : 1.5, filled: on)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.tealInk : Theme.ink2).lineLimit(1)
+                            }
+                            .padding(.horizontal, 10).frame(height: 36)
+                            .background {
+                                let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                if on {
+                                    shape.fill(Theme.mark)
+                                        .overlay(shape.stroke(Theme.goldRim, lineWidth: 0.95))
+                                        .matchedGeometryEffect(id: "stat-cat", in: catPill)
+                                } else {
+                                    shape.fill(Theme.folioSurface)
+                                        .overlay(shape.stroke(Theme.hairline, lineWidth: 0.75))
+                                }
+                            }
+                        }
+                        .buttonStyle(PressStyle())
+                        .id(c.id)
+                    }
                 }
-                // 首次发布时不要让每一条榜单记录参与同一次 SwiftUI 布局动画。
-                // 名次、页头日期和摘要同时切换，避免把上月的榜单套上今天的日期。
-                result = Result(category: requested, world: world, date: state?.dateText,
-                                alive: state?.nations.lazy.filter(\.alive).count ?? 0,
-                                wars: state?.wars.count ?? 0, armies: state?.armies.count ?? 0,
-                                positions: Array(next.indices), chart: chart, rows: next,
-                                top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
+                .padding(.leading, Theme.Layout.pageInset)
+                .padding(.trailing, Theme.Layout.pageInset + 18)
             }
+            .mask(
+                HStack(spacing: 0) {
+                    Theme.ink
+                    LinearGradient(colors: [Theme.ink, Theme.ink.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 24)
+                }
+            )
+            .onChange(of: category) { _, next in withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
+        }
+    }
+
+    private func rankEntry(_ row: StatisticsRow, rank i: Int, top: Double, first: Bool, last: Bool) -> some View {
+        let frac = abs(row.value) / top
+        let radius = GiltTokens.Radius.card
+        let shape = UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
+                                           bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0,
+                                           style: .continuous)
+        return Button {
+            if row.nation >= 0 {
+                GameFeel.shared.tap()
+                openNation(row.nation)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Text(ChineseNumeral.of(i + 1))
+                    .font(Theme.kai(i < 3 ? 20 : 16))
+                    .foregroundStyle(i < 3 ? Theme.goldDeep : Theme.ink2)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(width: 42)
+                let metrics = row.metrics
+                let primaryMetric = metrics.primary
+                let subMetric = metrics.detail
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if let c = row.color {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Names.color(c))
+                                .frame(width: 10, height: 10)
+                        }
+                        Text(row.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.82)
+                        Spacer(minLength: 6)
+                        Text(primaryMetric)
+                            .font(Theme.label)
+                            .foregroundStyle(row.value < 0 ? Theme.seal : Theme.ink)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    if let subMetric {
+                        Text(subMetric)
+                            .font(Theme.sans(10.5))
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    InkBar(fraction: frac, color: row.color.map { Names.color($0) } ?? Theme.tealInk, height: 5, gradient: true)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .padding(.bottom, last ? 0 : 0.75)
+        .overlay(alignment: .bottom) {
+            if !last { Divider2() }
+        }
+        .background(GiltTokens.Palette.surfaceRaised, in: shape)
+        .overlay {
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95)
+                .padding(.top, first ? 0 : -1)
+                .padding(.bottom, last ? 0 : -1)
+                .clipped()
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     @ViewBuilder
     private func podiumStrip(rows: [StatisticsRow], top: Double) -> some View {
-        let medals: [(rank: Int, label: String, color: Color, lift: CGFloat, delay: Double)] = [
-            (1, "榜眼", Theme.tealInk, 0, 0.06),
-            (0, "魁首", Theme.goldDeep, 10, 0.0),
-            (2, "探花", Theme.ink2, 0, 0.11),
+        let medals: [(rank: Int, label: String, color: Color, lift: CGFloat)] = [
+            (1, "榜眼", Theme.tealInk, 0),
+            (0, "魁首", Theme.goldDeep, 10),
+            (2, "探花", Theme.ink2, 0),
         ]
         HStack(alignment: .bottom, spacing: 9) {
             ForEach(medals, id: \.rank) { m in
@@ -869,18 +914,14 @@ struct StatisticsSheet: View {
                                 .foregroundStyle(Theme.ink2)
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
                         }
-                        InkBar(fraction: entered ? share : 0, color: tint, height: 2.0, gradient: false)
+                        InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
                             .padding(.top, 2)
-                            .animation(reduceMotion ? nil : Motion.drift.delay(m.delay + 0.06), value: entered)
                             .animation(reduceMotion ? nil : Motion.panel, value: share)
                     }
                     .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 13 : 11)
                     .frame(maxWidth: .infinity)
                     .paperCard(tint: m.rank == 0 ? Theme.goldRim : nil)
                     .padding(.bottom, m.lift)
-                    .opacity(entered ? 1 : 0)
-                    .offset(y: entered ? 0 : 18)
-                    .animation(reduceMotion ? nil : Motion.panel.delay(m.delay), value: entered)
                 }
                 .buttonStyle(PressStyle())
             }

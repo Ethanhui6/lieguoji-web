@@ -184,7 +184,21 @@ extension NativeEngine {
             for p in w.provinces.asArray { population[p.controller.asString, default: 0] += stock[p.id.asString] ?? 0 }
             return (population, total)
         }
-        let living = nations.enumerated().lazy.filter { Vassals.alive(r, $0.element.id.asString) }
+        // 一次榜单读取内没有推演写入。逐国调用 Vassals.alive 会重复执行整图 sync。
+        // 战役和战争统计不需要存亡判定，不触发这份索引的同步。
+        lazy var territory = WorldSoA.shared(for: r)
+        let living = nations.enumerated().lazy.filter { entry in
+            let id = entry.element.id.asString
+            guard let i = territory.nationIndex[id] else { return Vassals.alive(r, id) }
+            return territory.isNationAliveIndex(i)
+        }
+        // 仅在需要参战方时建立索引，保留旧版 firstIndex 对同 ID 的首条匹配。
+        lazy var participants = Dictionary(nations.enumerated().map { ($0.element.id.asString, $0.offset) },
+                                           uniquingKeysWith: { first, _ in first })
+        func participantName(_ id: String) -> String {
+            guard let i = participants[id] else { return "?" }
+            return nations[i].name.asString
+        }
         func fmt(_ v: Double) -> String {
             // Thousands separators (Linux Foundation has no formatted()).
             let n = Int(v.rounded()), digits = Array(String(abs(n)))
@@ -215,14 +229,14 @@ extension NativeEngine {
             let list = r.regimes.isNull || r.regimes.campaigns.isNull ? [] : r.regimes.campaigns.list.asArray.suffix(100)
             for c in list {
                 let start = c.start.asNumber, end = c.end.optionalNumber ?? w.day.asNumber, days = Int(max(1, end - start))
-                let sides = c.states.asArray.map { Vassals.name(r, $0.asString) }.joined(separator: "、")
-                let lead = c.states.length > 0 ? nations.firstIndex { $0.id.asString == c.states[0].asString } ?? -1 : -1
+                let sides = c.states.asArray.map { participantName($0.asString) }.joined(separator: "、")
+                let lead = c.states.length > 0 ? participants[c.states[0].asString] ?? -1 : -1
                 rows.append((c.name.asString, lead, start, (c.end.isNull ? "进行中 · " : "") + "\(days)天 · \(c.armies.length)军 · " + sides, lead >= 0 ? nations[lead].color.optionalString : nil))
             }
         case "war":
             for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
                 let days = max(0, w.day.asNumber - rel.sinceDay.asNumber)
-                rows.append(("\(Vassals.name(r, rel.a.asString)) — \(Vassals.name(r, rel.b.asString))", -1, days, "第 \(Int(days)) 天", nil))
+                rows.append(("\(participantName(rel.a.asString)) — \(participantName(rel.b.asString))", -1, days, "第 \(Int(days)) 天", nil))
             }
         default:
             let (population, total) = census()

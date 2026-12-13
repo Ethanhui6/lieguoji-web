@@ -78,8 +78,9 @@ struct SettlementRoads: Sendable {
                 if touches(site.center,hypot(site.half.x,site.half.y)) { return false }
                 if let edge = site.bank {
                     let lane = site.quayLane(to:edge), u = lane.start-lane.end
-                    if touches(edge.point,2.15*site.factor) ||
-                       touches((lane.start+lane.end)*0.5,hypot(u.x,u.y)*0.5+0.23*site.factor) { return false }
+                    let quay = site.factor*edge.quayScale
+                    if touches(edge.point,2.15*quay) ||
+                       touches((lane.start+lane.end)*0.5,hypot(u.x,u.y)*0.5+0.23*quay) { return false }
                 }
             } else if touches(lot.center,lot.radius) { return false }
         }
@@ -294,7 +295,7 @@ struct SettlementRoads: Sendable {
                 if let edge = other.bank {
                     let n = edge.outward
                     let extent = P(abs(n.x)*1.45+abs(n.y)*1.62,abs(n.y)*1.45+abs(n.x)*1.62)
-                    if lane.overlaps(centre:edge.point,half:extent*other.factor) { return nil }
+                    if lane.overlaps(centre:edge.point,half:extent*(other.factor*edge.quayScale)) { return nil }
                 }
             }
             return lane
@@ -351,9 +352,10 @@ struct SettlementRoads: Sendable {
             if abs(delta.x) <= half.x+r && abs(delta.y) <= half.y+r { return false }
             guard let bank = site.bank else { continue }
             let offset = bank.point-p
-            let padding = 2.2*site.factor+r
+            let quay = site.factor*bank.quayScale
+            let padding = 2.2*quay+r
             if abs(offset.x) <= padding && abs(offset.y) <= padding { return false }
-            let lane = site.quayLane(to:bank), margin = site.factor*0.22+r
+            let lane = site.quayLane(to:bank), margin = quay*0.22+r
             if abs(delta.x) <= max(abs(lane.start.x-site.center.x),abs(lane.end.x-site.center.x))+margin &&
                abs(delta.y) <= max(abs(lane.start.y-site.center.y),abs(lane.end.y-site.center.y))+margin { return false }
         }

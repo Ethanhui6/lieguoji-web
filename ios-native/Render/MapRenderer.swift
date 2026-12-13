@@ -907,17 +907,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let shore = quay * 2 + (item.detailed ? 1 : 0)
                 let n = bank.outward
                 let delta = bank.point - item.center
-                queueBuilding(shore,.init(scene: placement.scene, basis: SIMD4(n.y,-n.x,mirror,1),
+                var shoreScene = placement.scene
+                shoreScene.w *= bank.quayScale
+                queueBuilding(shore,.init(scene: shoreScene, basis: SIMD4(n.y,-n.x,mirror,1),
                                                       offset: SIMD4(delta.x,delta.y,1,0)))
                 let lane = item.quayWalk(to: bank)
                 let laneBase = PalaceAssets.firstLane + (item.shape == 2 ? PalaceAssets.laneParts : 0)
                 func pave(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ part: Int) {
                     let vector = b-a, length = hypot(vector.x,vector.y)
                     guard length > 0.001 else { return }
-                    let along = vector / length, start = a-item.center-along*(item.factor*0.09)
-                    queueBuilding(laneBase+part,.init(scene: placement.scene,
+                    let along = vector / length, start = a-item.center-along*(shoreScene.w*0.09)
+                    queueBuilding(laneBase+part,.init(scene: shoreScene,
                         basis: SIMD4(along.y,-along.x,1,1),
-                        offset: SIMD4(start.x,start.y,length/item.factor+0.18,0)))
+                        offset: SIMD4(start.x,start.y,length/shoreScene.w+0.18,0)))
                 }
                 pave(lane.start,lane.near,0)
                 pave(lane.near,lane.mid,1)

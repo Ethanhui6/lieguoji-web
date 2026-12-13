@@ -13,8 +13,10 @@ import LieguojiCore
     static func verifyBank(_ item: Item, map: WorldMap, picker: CellPicker, river: RiverBankIndex) -> Int {
         guard let bank = item.bank else { return 0 }
         let n = bank.outward, t = Point(n.y, -n.x)
-        let delta = bank.point - item.center - n * bank.distance
-        precondition(abs(hypot(n.x, n.y) - 1) < 0.001 && hypot(delta.x, delta.y) < 0.001)
+        let delta = bank.point - item.center
+        precondition(abs(hypot(n.x, n.y) - 1) < 0.001 && abs(hypot(delta.x,delta.y)-bank.distance) < 0.001)
+        let quay = item.factor * bank.quayScale
+        precondition(quay > 0 && quay <= item.factor && (!bank.sea || quay == item.factor))
         if item.shape != 3 {
             let turn = item.quarterTurn
             let facing = Point(-turn.y, turn.x)
@@ -25,7 +27,7 @@ import LieguojiCore
             return map.isLand(cell) && river.nearest(to: p, within: 0) == nil
         }
         for x: Float in [-1, -0.5, 0, 0.5, 1] {
-            let dock = bank.point + (t * x - n * 0.2) * item.factor
+            let dock = bank.point + (t * x - n * 0.2) * quay
             precondition(dry(dock) && item.contains(dock), "Quay \(item.city) at \(dock)")
         }
         let outer = bank.point + n * 0.04
@@ -44,7 +46,7 @@ import LieguojiCore
         precondition(item.contains(lane.start) && item.contains(lane.end))
         let arrival = bank.point - lane.end
         precondition(abs(arrival.x * t.x + arrival.y * t.y) < 0.001)
-        precondition(arrival.x * n.x + arrival.y * n.y > 0)
+        precondition(abs(arrival.x * n.x + arrival.y * n.y - 1.18*quay) < 0.001)
         var tested = 0
         let walk = item.quayWalk(to: bank)
         precondition(walk.start == lane.start && walk.end == lane.end)

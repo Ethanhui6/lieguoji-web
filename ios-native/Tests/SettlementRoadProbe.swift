@@ -80,7 +80,7 @@ import LieguojiCore
         var mouths = 0, turnarounds = 0, junctions = 0
         var extended = 0, tapered = 0
         var sample = [String:Int]()
-        var landings = [String](), remaining = 0
+        var landings = [String](), compact = [String](), remaining = 0
         var bounds = [Int:(P,Float)]()
         layout.forEachTownFootprint { city,center,radius in bounds[city] = (center,radius) }
         var aligned = 0, restoredHome = 0
@@ -116,9 +116,20 @@ import LieguojiCore
                 let path = site.quayWalk(to:bank)
                 if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
                 let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜"]
-                if selected.contains(c.name), home(path.start), home(path.end) {
+                if bank.quayScale < 1 || selected.contains(c.name), home(path.start), home(path.end) {
                     let (center,radius) = bounds[i]!
-                    precondition(center == site.center && bank.distance + 1.95*site.factor <= radius+0.001)
+                    let scale = site.factor*bank.quayScale
+                    precondition(center == site.center && bank.distance + 1.95*scale <= radius+0.001)
+                    if bank.quayScale < 1 {
+                        let t = P(-bank.outward.y,bank.outward.x)
+                        let platform = bank.point-bank.outward*(scale*0.70)
+                        check(platform)
+                        precondition(site.containsWaterfront(platform+t*(1.32*scale)))
+                        precondition(!site.containsWaterfront(platform+t*(1.45*scale)))
+                        let v = bank.point-path.end
+                        precondition(abs(hypot(v.x,v.y)-1.18*scale) < 0.001)
+                        compact.append(c.name)
+                    }
                     let walk = [path.start,path.near,path.mid,path.far,path.end]
                     for p in walk {
                         let v = p-center
@@ -297,7 +308,7 @@ import LieguojiCore
         precondition(eased > 0 && bridges > 0 && shores > 0)
         precondition(foreign > 0 && piers > 0)
         print("Same emblem and street centres",inspected,"offset from original target",aligned,"back on home ground",restoredHome)
-        print("Home river landings",landings,"remaining border paths",remaining)
+        print("Home river landings",landings,"compact",compact,"remaining border paths",remaining)
         precondition(!landings.isEmpty)
         print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)

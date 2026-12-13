@@ -324,7 +324,7 @@ final class MetalLabelRenderer {
         let quay = item.bank.map { bank in
             let lane = item.quayLane(to: bank)
             return (offset: bank.point - item.center, outward: bank.outward, sea: bank.sea,
-                    factor: k, start: lane.start - item.center, bend: lane.bend - item.center)
+                    factor: k*bank.quayScale, start: lane.start - item.center, bend: lane.bend - item.center)
         }
         return .init(center: center, half: half, turn: item.quarterTurn, grade: item.grade,
                      height: roof * rise * k, scale: scale, basis: basis, landing: quay)

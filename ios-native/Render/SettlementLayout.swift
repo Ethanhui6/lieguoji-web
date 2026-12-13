@@ -12,6 +12,9 @@ struct SettlementLayout: Sendable {
         // A second existing street may reach the same landing without
         // crossing a boundary. The pier itself still faces the river.
         var streetAxis: SIMD2<Float>?
+        // Only the quay and its approach narrow. The rest of the town,
+        // including the public street where the walk starts, stays put.
+        var quayScale: Float = 1
     }
     // Art families, not a replacement for the world's culture or faith.
     static func style(for culture: String) -> Int {
@@ -79,7 +82,7 @@ struct SettlementLayout: Sendable {
             let building = max(half.x + abs(center.x - anchor.x), half.y + abs(center.y - anchor.y)) + factor * 0.3
             guard let bank else { return building }
             let offset = bank.point - anchor
-            return max(building, max(abs(offset.x),abs(offset.y)) + 1.3 * factor)
+            return max(building, max(abs(offset.x),abs(offset.y)) + 1.3 * factor * bank.quayScale)
         }
         /// From the nearest public street to the dry end of the pier or
         /// market. Turn along the edge of the district on an oblique shore.
@@ -90,10 +93,11 @@ struct SettlementLayout: Sendable {
             let reach: Float = shape == 3 ? (eastWest ? 4.41 : 4.01) : (medium ? 4.06 : 2.90)
             let start = center + (eastWest ? SIMD2(direction*reach,shape == 3 ? 0.41 : 0)
                                            : SIMD2(0,direction*reach)) * factor
-            let end = edge.point - edge.outward * (1.18 * factor)
+            let quay = factor * edge.quayScale
+            let end = edge.point - edge.outward * (1.18 * quay)
             let bend = eastWest ? SIMD2(start.x,end.y) : SIMD2(end.x,start.y)
             let delta = bend-center
-            let room = edge.distance - 0.22 * factor
+            let room = edge.distance - 0.22 * quay
             let keepCorner = edge.streetAxis != nil || delta.x*delta.x + delta.y*delta.y < room*room
             return (start, keepCorner ? bend : start, end)
         }
@@ -106,8 +110,9 @@ struct SettlementLayout: Sendable {
             let u = corner - lane.start, v = lane.end - corner
             let before = hypot(u.x,u.y), after = hypot(v.x,v.y)
             let advance = v.x * edge.outward.x + v.y * edge.outward.y
-            let cut = min(factor * 0.60, min(before,after) * 0.48)
-            guard factor > 0, cut > factor * 0.18, advance > 0 else {
+            let quay = factor * edge.quayScale
+            let cut = min(quay * 0.60, min(before,after) * 0.48)
+            guard quay > 0, cut > quay * 0.18, advance > 0 else {
                 return (lane.start,corner,corner,corner,lane.end)
             }
             let a = corner - u * (cut/before)
@@ -128,7 +133,7 @@ struct SettlementLayout: Sendable {
         }
         func containsWaterfront(_ p: SIMD2<Float>) -> Bool {
             guard let bank else { return false }
-            let v = (p - bank.point) / factor, n = bank.outward
+            let v = (p - bank.point) / (factor * bank.quayScale), n = bank.outward
             let x = v.x*n.y - v.y*n.x, y = v.x*n.x + v.y*n.y
             if bank.sea && abs(x) < 0.35 && y >= 0 && y <= 1.1 { return true }
             if bank.sea && !bank.lake && alternateQuay && shape != 3 && shape != 2 && y > 0 && y <= 0.33 {
@@ -271,7 +276,7 @@ struct SettlementLayout: Sendable {
                 let factor = min(size.target,room/size.radius)
                 extent = max(extent, factor*size.radius)
                 if let edge = frontage(factor:factor,radius:size.radius) {
-                    extent = max(extent,edge.distance+1.95*factor)
+                    extent = max(extent,edge.distance+1.95*factor*edge.quayScale)
                 }
             }
             include(capital:nil,modern:false)
@@ -342,6 +347,7 @@ struct SettlementLayout: Sendable {
         let tangent = P(-bank.outward.y,bank.outward.x)
         func accepts(_ edge: Bank) -> Bool {
             let n = edge.outward, t = P(-n.y,n.x)
+            let quay = f*edge.quayScale
             let path = site.quayWalk(to:edge)
             guard home(path.start), home(path.end), roads.drySetback(from:previous.end,to:path.end),
                   square(site.quayLane(to:edge).bend-plot.center) <= plot.neighbor*plot.neighbor else { return false }
@@ -352,14 +358,14 @@ struct SettlementLayout: Sendable {
                 if river.nearest(to:q,within:f*1.5) == nil { return false }
             }
             for i: Float in [-1,0,1] {
-                let shore = edge.point+t*(1.38*f*i)
-                let lip = shore-n*(0.06*f), back = shore-n*(1.45*f)
+                let shore = edge.point+t*(1.38*quay*i)
+                let lip = shore-n*(0.06*quay), back = shore-n*(1.45*quay)
                 guard max(square(shore-plot.center),square(back-plot.center)) <= plot.neighbor*plot.neighbor,
                       home(lip), home(back), roads.drySetback(from:lip,to:back) else { return false }
             }
             let points = [path.start,path.near,path.mid,path.far,path.end]
             for (a,b) in zip(points,points.dropFirst()) where a != b {
-                let d = b-a, side = P(-d.y,d.x)*(0.15*f/hypot(d.x,d.y))
+                let d = b-a, side = P(-d.y,d.x)*(0.15*quay/hypot(d.x,d.y))
                 for offset in [-side,P.zero,side] {
                     guard home(a+offset), home(b+offset), home((a+b)*0.5+offset),
                           roads.drySetback(from:a+offset,to:b+offset) else { return false }
@@ -367,7 +373,7 @@ struct SettlementLayout: Sendable {
             }
             var moved = site
             moved.bank = edge
-            let half = P(1.38,0.725)*f
+            let half = P(1.38,0.725)*quay
             for road in roads.links[site.city] ?? [] {
                 if let lane = roads.approach(road,site:moved) {
                     if lane.overlaps(centre:edge.point-n*half.y,half:half,normal:n) { return false }
@@ -378,6 +384,7 @@ struct SettlementLayout: Sendable {
         }
         // Only the handful of affected towns reach this bounded search.
         // Project from dry land to actual water, never to a guessed line.
+        var alternatives = [Bank]()
         for step in 0...48 {
             for side: Float in [-1,1] where step != 0 || side < 0 {
                 let probe = bank.point+tangent*(side*Float(step)*f*0.125)-bank.outward*(f*1.4)
@@ -391,11 +398,21 @@ struct SettlementLayout: Sendable {
                           n.x*delta.x+n.y*delta.y > distance*0.55 else { continue }
                     var edge = Bank(point:foot,outward:n,sea:false,distance:distance)
                     if accepts(edge) { return (edge,size.radius,full) }
+                    alternatives.append(edge)
                     let sideStreet = abs(n.x) > abs(n.y) ? P(0,delta.y) : P(delta.x,0)
                     guard max(abs(sideStreet.x),abs(sideStreet.y)) > distance*0.20 else { continue }
                     edge.streetAxis = sideStreet
                     if accepts(edge) { return (edge,size.radius,full) }
+                    alternatives.append(edge)
                 }
+            }
+        }
+        // Keep every existing full-size solution. Reuse the projected
+        // shoreline positions instead of searching the river index again.
+        for scale: Float in [0.85,0.70] {
+            for var edge in alternatives {
+                edge.quayScale = scale
+                if accepts(edge) { return (edge,size.radius,full) }
             }
         }
         return nil
@@ -1332,7 +1349,7 @@ struct SettlementLayout: Sendable {
             let center = plot.center
             let p = camera.toScreen(x: Double(center.x),y: Double(center.y),viewport: viewport)
             let waterfront = plot.frontage(factor: factor, radius: radius)
-            let reach = waterfront.map { $0.distance + 1.3 * factor } ?? 0
+            let reach = waterfront.map { $0.distance + 1.3 * factor * $0.quayScale } ?? 0
             let extent = Double(max(factor*radius, reach)*scale)
             if p.x < -extent || p.y < -extent || p.x > viewport.width+extent || p.y > viewport.height+extent { continue }
             // Above the growth band both checks use exactly the same lot.

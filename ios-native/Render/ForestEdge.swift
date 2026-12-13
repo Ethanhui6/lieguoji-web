@@ -146,6 +146,8 @@ struct LandscapeOrder {
 struct LandscapePlots {
     typealias P = SIMD2<Float>
     typealias Site = SIMD4<Float>   // centre, scale, bearing
+    // Flat conifers retain the original batch. Broad crowns and all
+    // mountain groves share the terrain batches and their exact supports.
     var trees = [Site]()
     var ground = [[Site]](repeating:[],count:GroundPatch.allCases.count)
     // Grade xy, unexaggerated lift and altitude from the actual ridge vertex.
@@ -185,9 +187,24 @@ struct LandscapePlots {
         var grades = [P](repeating:.zero,count:n)
         var unsuitable = Set<Int>()
         var cliff = [Bool](repeating:false,count:n)
+        // Count forest and total neighbours in the existing edge pass.
+        // Lakes, meadows and clearings thin the canopy on their actual side.
+        var cover = [SIMD2<UInt8>](repeating:.zero,count:n)
+        func wooded(_ i: Int) -> Bool {
+            map.province[i] >= 0 && map.isLand(i) && (5...9).contains(map.biome[i])
+        }
         for edge in map.edges {
             let a = Int(edge.a), b = Int(edge.b)
             guard a >= 0, a < n, b >= 0, b < n else { continue }
+            let treeA = wooded(a), treeB = wooded(b)
+            if treeA && cover[a].y < 255 {
+                cover[a].y += 1
+                if treeB { cover[a].x += 1 }
+            }
+            if treeB && cover[b].y < 255 {
+                cover[b].y += 1
+                if treeA { cover[b].x += 1 }
+            }
             if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable.insert(b) }
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
             let rise = Float(map.elevation[b]) - Float(map.elevation[a])
@@ -236,34 +253,27 @@ struct LandscapePlots {
         cells.take(2048) { i in
             let onRidge = map.elevation[i] >= 44
             guard onRidge || !unsuitable.contains(i) else { return false }
-            if let kind = GroundPatch(biome:map.biome[i]) {
-                // Keep the settled plots already earmarked for crop beds.
-                guard map.elevation[i] >= 21 else { return false }
-                let center = P(map.sites[i*2],map.sites[i*2+1])
-                if plain(i) && hash(i) & 3 != 0 && !blocked.contains(center) { return false }
-                guard var site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),phase:phase)
+            guard let kind = GroundPatch(map,cell:i), map.elevation[i] >= 21 else { return false }
+            if kind.forest {
+                guard !cliff[i], onRidge ? map.elevation[i] <= 73 : (22...36).contains(map.elevation[i])
                 else { return false }
-                // Every ridge site is an existing vertex. Keep its exact
-                // coordinate, even when the flatland kit uses lateral jitter.
-                if onRidge { site.x = center.x; site.y = center.y }
-                let p = P(site.x,site.y), radius = kind.radius*site.z
-                guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                      !(bankReserve?.contains(p) ?? blocked.contains(p)), inside(p,i,radius:radius),
-                      water.nearest(to:p,within:radius+0.12) == nil else { return false }
-                if onRidge { high.insert(p) }
-                result.ground[kind.rawValue].append(site)
-                return true
             }
-            guard (5...9).contains(map.biome[i]), (22...36).contains(map.elevation[i]) else { return false }
-            var h = seed ^ (UInt32(i) &* 2_654_435_761)
-            h = (h ^ (h >> 16)) &* 2_246_822_519
-            guard h & 3 == 0 else { return false }
-            let angle = Float((h >> 2) & 255) * (2 * Float.pi / 256)
-            let p = P(map.sites[i*2],map.sites[i*2+1]) + P(cos(angle),sin(angle)) * 1.3
-            guard p.x > 1, p.y > 1, p.x < map.width-1, p.y < map.height-1,
-                  !blocked.contains(p), inside(p,i),
-                  water.nearest(to:p,within:1.1) == nil else { return false }
-            result.trees.append(Site(p.x,p.y,0.68 + Float((h >> 10) & 63)*0.005,angle))
+            // Keep the settled plots already earmarked for crop beds.
+            let center = P(map.sites[i*2],map.sites[i*2+1])
+            if plain(i) && hash(i) & 3 != 0 && !blocked.contains(center) { return false }
+            guard var site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),
+                                            phase:phase,cover:cover[i],onRidge:onRidge)
+            else { return false }
+            // Every ridge site is an existing vertex. Keep its exact
+            // coordinate, even when the flatland kit uses lateral jitter.
+            if onRidge { site.x = center.x; site.y = center.y }
+            let p = P(site.x,site.y), radius = max(kind.forest ? 1 : 0,kind.radius*site.z)
+            guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
+                  !(bankReserve?.contains(p) ?? blocked.contains(p)), inside(p,i,radius:radius),
+                  water.nearest(to:p,within:radius+0.12) == nil else { return false }
+            if onRidge { high.insert(p) }
+            if kind == .pine && !onRidge { result.trees.append(site) }
+            else { result.ground[kind.rawValue].append(site) }
             return true
         }
         func ordered(_ a: Site, _ b: Site) -> Bool { a.x == b.x ? a.y < b.y : a.x < b.x }
@@ -403,22 +413,40 @@ struct LandscapePlots {
 enum GroundPatch: Int, CaseIterable {
     typealias V = SIMD3<Float>
     typealias P = SIMD2<Float>
-    case grass, dune, gravel, tundra, snowfield
+    case grass, dune, gravel, tundra, snowfield, broadleaf, pine
+
+    var forest: Bool { self == .broadleaf || self == .pine }
 
     init?(biome: UInt8) {
         switch biome {
         case 1: self = .dune
         case 2: self = .gravel
         case 3, 4: self = .grass
+        case 5...8: self = .broadleaf
+        case 9: self = .pine
         case 10: self = .tundra
         case 11: self = .snowfield
         default: return nil
         }
     }
 
+    init?(_ map: WorldMap, cell i: Int) {
+        self.init(biome:map.biome[i])
+        guard self == .broadleaf else { return }
+        // Match the northern mixed forest in MapLayers.grove. Above its
+        // upper bound, temperate woods gain conifers toward the snowline.
+        let pick = (UInt32(truncatingIfNeeded:i &* 2_654_435_761) >> 16) % 100
+        let north = map.sites[2*i+1] < map.height*0.26 && pick < 55
+        let temperate = map.biome[i] == 6 || map.biome[i] == 8
+        let high = temperate && (48...73).contains(map.elevation[i])
+            && Int(pick) < (Int(map.elevation[i])-47)*3
+        if north || high { self = .pine }
+    }
+
     var radius: Float { self == .dune ? 1.22 : 0.85 }
 
-    func placement(_ center: P, biome: UInt8, roll: UInt32, phase: Float) -> SIMD4<Float>? {
+    func placement(_ center: P, biome: UInt8, roll: UInt32, phase: Float,
+                   cover: SIMD2<UInt8>, onRidge: Bool) -> SIMD4<Float>? {
         // Continuous changes in density break up the original site lattice.
         let band = sin(center.x*0.074 + center.y*0.052 + phase)
                  * cos(center.y*0.101 - center.x*0.036)
@@ -427,6 +455,15 @@ enum GroundPatch: Int, CaseIterable {
         let bearing = Float(roll & 255) * (2 * Float.pi / 256)
         let spot = center + P(cos(bearing),sin(bearing)) * (0.32 + 0.57*size)
         switch self {
+        case .broadleaf, .pine:
+            // Climate 7 and 8 are wetter forest types. Feather both height
+            // and density at a clearing, keeping exposed slopes more open.
+            let woods = Float(cover.x)/Float(max(1,cover.y))
+            let damp: Float = biome == 7 || biome == 8 ? 1 : 0
+            let density = 0.11 + 0.42*woods + 0.09*damp + 0.12*band
+            guard chance < density * (onRidge ? 0.68 : 1) else { return nil }
+            let scale = 0.63 + 0.23*woods + 0.19*size + 0.055*damp
+            return SIMD4(spot.x,spot.y,scale*(onRidge ? 0.88 : 1),bearing)
         case .grass:
             let dry = biome == 3
             guard chance < (dry ? 0.36 : 0.62) + band * 0.24 else { return nil }
@@ -456,6 +493,34 @@ enum GroundPatch: Int, CaseIterable {
             }
         }
         switch self {
+        case .pine:
+            return ForestEdge.mesh()
+        case .broadleaf:
+            // Two uneven, overhanging crowns. The shaded underside wraps
+            // down to the trunk, leaving a broad shoulder above the gap.
+            func tree(_ root: V, _ scale: Float, _ leaves: V, _ sides: Int) {
+                func point(_ i: Int, _ n: Int, _ r: Float, _ z: Float) -> V {
+                    let angle = Float(i)*(2 * Float.pi / Float(n)) + 0.35
+                    return root + V(cos(angle)*r,sin(angle)*r*0.90,z)*scale
+                }
+                for i in 0..<3 {
+                    let wood = V(0.38,0.27,0.17) * (0.78 + 0.17*Float(i))
+                    face(point(i,3,0.09,0),point(i+1,3,0.09,0),root+V(0.03,0,0.50)*scale,wood)
+                }
+                let rim = (0..<sides).map { i in
+                    point(i,sides,i.isMultiple(of:2) ? 0.39 : 0.34,0.54+Float(i%3)*0.042)
+                }
+                let peak = root + V(-0.068,0.034,0.81)*scale
+                let base = root + V(0,0,0.18)*scale
+                for i in rim.indices {
+                    let a = rim[i], b = rim[(i+1)%sides]
+                    let sun = 1 - (a.x+b.x-2*root.x+a.y+b.y-2*root.y)*0.21
+                    face(b,a,base,leaves*(0.63*sun))
+                    face(a,b,peak,leaves*(1.12*sun))
+                }
+            }
+            tree(V(-0.27,0.09,0),1.13,V(0.31,0.48,0.22),5)
+            tree(V(0.27,-0.15,0),0.81,V(0.43,0.55,0.26),4)
         case .grass:
             // Three asymmetric tussocks. Each leaf bends away from the root
             // along its own crease, exposing the lighter side at the tip.
@@ -552,7 +617,12 @@ enum GroundPatch: Int, CaseIterable {
 enum ForestEdge {
     typealias V = SIMD3<Float>
     typealias Site = LandscapePlots.Site
-    static func sites(_ map: WorldMap) -> [Site] { LandscapePlots.prepare(map).trees }
+    static func sites(_ map: WorldMap) -> [Site] {
+        let plots = LandscapePlots.prepare(map)
+        return (plots.trees + plots.ground[GroundPatch.broadleaf.rawValue]).sorted {
+            $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x
+        }
+    }
 
     static func mesh() -> [PalaceMesh.Vertex] {
         var out = [PalaceMesh.Vertex]()

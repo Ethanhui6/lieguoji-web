@@ -49,6 +49,18 @@ import LieguojiCore
             nobleCultures:read("Catalog/noble-cultures.json"),cultures:read("World/cultures.json"))
         let mesh = ForestEdge.mesh()
         precondition(mesh.count == 72 && mesh.allSatisfy { hypot($0.site.x,$0.site.y) < 0.65 && $0.site.z <= 1 })
+        let crowns = GroundPatch.broadleaf.mesh()
+        precondition(crowns.map(\.site) != mesh.map(\.site))
+        func density(_ biome: UInt8, _ neighbours: UInt8, ridge: Bool = false) -> Int {
+            (0..<256).compactMap { i in
+                GroundPatch(biome:biome)!.placement(.zero,biome:biome,roll:UInt32(i)<<8,
+                    phase:0,cover:SIMD2(neighbours,6),onRidge:ridge)
+            }.count
+        }
+        precondition(density(6,1) < density(6,3) && density(6,3) < density(6,6))
+        precondition(density(6,6) < density(8,6) && density(9,6,ridge:true) < density(9,6))
+        print("dry edge/half/inside, wet inside, high pine",density(6,1),density(6,3),density(6,6),
+              density(8,6),density(9,6,ridge:true))
         for file in CommandLine.arguments.dropFirst(2) {
             let game = try NativeEngine(world: Data(contentsOf:URL(fileURLWithPath:file)),requirePlayableMap:true)
             let map = game.directMap!
@@ -60,6 +72,18 @@ import LieguojiCore
             precondition(sites == again.trees && plots.ground == again.ground)
             precondition(plots.ground.reduce(sites.count) { $0 + $1.count } <= 2048)
             let picker = CellPicker(map: map), water = RiverBankIndex(map.rivers)
+            var highTrees = 0
+            func clearRoads(_ p: P) -> Bool {
+                for road in map.cityRoads {
+                    for (a,b) in [(road.start,road.crossing),(road.crossing,road.end)] {
+                        let d = b-a, u = p-a
+                        let t = min(1,max(0,(u.x*d.x+u.y*d.y)/max(1e-7,d.x*d.x+d.y*d.y)))
+                        let r = u-d*t
+                        if r.x*r.x+r.y*r.y <= 4 { return false }
+                    }
+                }
+                return true
+            }
             for kind in GroundPatch.allCases {
                 let mesh = kind.mesh()
                 precondition(!mesh.isEmpty && mesh.count <= 72 && mesh.count.isMultiple(of:3))
@@ -74,9 +98,11 @@ import LieguojiCore
                     let p = SIMD2(site.x,site.y), cell = picker.cell(atX:site.x,y:site.y)!
                     precondition(site.x >= lastX && site.w.isFinite && site.z > 0)
                     lastX = site.x
-                    precondition(map.isLand(cell) && GroundPatch(biome:map.biome[cell]) == kind)
+                    precondition(map.isLand(cell) && GroundPatch(map,cell:cell) == kind)
                     precondition(water.nearest(to:p,within:kind.radius*site.z) == nil)
+                    if kind.forest { precondition(clearRoads(p)) }
                     if map.elevation[cell] >= 44 {
+                        if kind.forest { highTrees += 1 }
                         let support = plots.supports[p]!
                         precondition(support.z > 0 && support.w == Float(map.elevation[cell]))
                         precondition(p == P(map.sites[cell*2],map.sites[cell*2+1]))
@@ -93,11 +119,12 @@ import LieguojiCore
             for site in sites {
                 let p = SIMD2(site.x,site.y)
                 let cell = picker.cell(atX:site.x,y:site.y)!
-                precondition(map.isLand(cell) && (5...9).contains(map.biome[cell]))
+                precondition(map.isLand(cell) && GroundPatch(map,cell:cell) == .pine && clearRoads(p))
                 precondition(water.nearest(to:p,within:1) == nil)
                 precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
             }
-            print(file,"groves",sites.count,"raised",plots.supports.count,"cells",map.cellCount)
+            print(file,"flat pine",sites.count,"slope groves",highTrees,"raised",plots.supports.count,
+                  "total",plots.ground.reduce(sites.count) { $0 + $1.count },"cells",map.cellCount)
         }
     }
 }

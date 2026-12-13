@@ -447,8 +447,8 @@ struct ArmyTacticsPanel: View {
                             }
                         } label: {
                             VStack(spacing: 2) {
-                                Text(f.label).font(Theme.label).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
-                                Text(f.short).font(Theme.kai(10)).foregroundStyle(on ? Theme.paper2.opacity(0.92) : Theme.ink2).lineLimit(1)
+                                Text(f.label).font(Theme.label).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+                                Text(f.short).font(Theme.kai(10)).foregroundStyle(on ? Theme.onAccent.opacity(0.88) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 4)
                             .background(on ? Theme.commandSurface : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -482,8 +482,8 @@ struct ArmyTacticsPanel: View {
                     } label: {
                         HStack(spacing: 6) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(ord.label).font(Theme.label).foregroundStyle(on ? Theme.paper2 : Theme.ink)
-                                Text(ord.note).font(Theme.kai(10)).foregroundStyle(on ? Theme.paper2.opacity(0.9) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
+                                Text(ord.label).font(Theme.label).foregroundStyle(on ? Theme.onSemanticFill : Theme.ink)
+                                Text(ord.note).font(Theme.kai(10)).foregroundStyle(on ? Theme.onSemanticFill.opacity(0.86) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
                             }
                             Spacer(minLength: 0)
                         }

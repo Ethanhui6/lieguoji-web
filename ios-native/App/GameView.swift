@@ -929,7 +929,13 @@ private struct GameWallpaperOverlay: View {
         Color.clear.contentShape(Rectangle()).ignoresSafeArea()
             .onTapGesture { onDismiss() }
             .overlay(alignment: .bottom) {
-                Text("轻点返回").font(Theme.label).foregroundStyle(Theme.paper2.opacity(0.7)).padding(.bottom, 30)
+                Text("轻点返回")
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.onAccent.opacity(0.92))
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(GiltTokens.Palette.mapScrim.opacity(0.68), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.goldRim.opacity(0.35), lineWidth: 0.7))
+                    .padding(.bottom, 30)
             }
     }
 }

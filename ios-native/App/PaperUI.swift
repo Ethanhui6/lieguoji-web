@@ -1096,7 +1096,7 @@ struct ScrollRod: View {
             RoundedRectangle(cornerRadius: 5, style: .continuous).fill(LinearGradient(colors: [Color(red: 0.42, green: 0.22, blue: 0.12), Color(red: 0.22, green: 0.1, blue: 0.05), Color(red: 0.36, green: 0.18, blue: 0.09)], startPoint: .top, endPoint: .bottom)).frame(height: 14)
             Capsule().fill(LinearGradient(colors: [Color(red: 0.72, green: 0.56, blue: 0.25), Color(red: 0.45, green: 0.32, blue: 0.12)], startPoint: .top, endPoint: .bottom)).frame(width: 14, height: 20)
         }
-        .shadow(color: Theme.ink.opacity(0.25), radius: 3, y: 2)
+        .shadow(color: Theme.shadowLift, radius: 3, y: 2)
     }
 }
 
@@ -1156,7 +1156,7 @@ struct PaperMenu<T: Hashable>: View {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
-                .shadow(color: Theme.ink.opacity(0.06), radius: 0, y: 1)
+                .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
             }
             .padding(.horizontal, 4).frame(minHeight: 48).contentShape(Rectangle())
         }
@@ -1316,7 +1316,7 @@ struct InkBusy: View {
     }
 }
 
-/// 核心主确认钮（Brass Fretlight 琥珀亮金胶囊：`#F2B03D` + 恒定 `#1A1205` 深琥珀墨字；破坏性动作保持战火朱锈 + 暖象牙字）。
+/// 核心主确认钮（锻打古金/碧金胶囊配 `#1A1205` 深墨字；破坏性朱锈底配 `Theme.onSemanticFill`；禁用态用中性凹槽底、次墨与发丝轮廓）。
 struct SealButton: View {
     let title: String
     var busy = false
@@ -1324,7 +1324,7 @@ struct SealButton: View {
     var destructive = false
     let action: () -> Void
     var body: some View {
-        let fg: Color = disabled ? GiltTokens.Palette.tertiary : (destructive ? Theme.onAccent : GiltTokens.Palette.amberInk)
+        let fg: Color = disabled ? GiltTokens.Palette.secondary : (destructive ? Theme.onSemanticFill : GiltTokens.Palette.amberInk)
         Button(action: action) {
             HStack(spacing: 8) {
                 if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
@@ -1344,7 +1344,7 @@ struct SealButton: View {
             .brassGlareSweep(active: !disabled && !busy && !destructive)
             .overlay(
                 Capsule().strokeBorder(
-                    disabled ? GiltTokens.Palette.hairline : (destructive ? GiltTokens.Palette.onAccent.opacity(0.18) : GiltTokens.Palette.onAccent.opacity(0.38)),
+                    disabled ? GiltTokens.Palette.hairline : (destructive ? Theme.onSemanticFill.opacity(0.22) : GiltTokens.Palette.onAccent.opacity(0.38)),
                     lineWidth: 0.85
                 )
             )
@@ -1678,7 +1678,7 @@ private struct PressMenuCard: View {
         .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.ink.opacity(0.2), lineWidth: 1))
         .overlay(alignment: .top) { Capsule().fill(Theme.seal.opacity(0.7)).frame(width: 40, height: 4).padding(.top, 7) }
-        .shadow(color: Theme.ink.opacity(0.24), radius: 22, y: 10)
+        .shadow(color: Theme.shadowLift, radius: 22, y: 10)
         .padding(.horizontal, 32)
         // 手势物理（Emil Kowalski /gestures）：下滑 1:1 跟手关闭，上拉橡皮筋阻尼回弹
         .offset(y: dragY)
@@ -1717,7 +1717,7 @@ private struct PressMenuHost: ViewModifier {
         content.overlay {
             ZStack {
                 if let m = menu {
-                    Theme.ink.opacity(max(0.04, 0.34 * (1 - Double(dragProgress) * 0.8))).ignoresSafeArea()
+                    GiltTokens.Palette.mapScrim.opacity(max(0.04, 0.44 * (1 - Double(dragProgress) * 0.8))).ignoresSafeArea()
                         .onTapGesture { dismiss() }.transition(.opacity)
                     PressMenuCard(menu: m, close: dismiss, dragProgress: $dragProgress).id(m.id)
                         .transition(.scale(scale: 0.90).combined(with: .opacity))
@@ -1837,7 +1837,7 @@ struct FloatingTacticalPill: View {
 
     private func pillContent(wars: Int) -> some View {
         let strokeColor = wars > 0 ? Theme.seal.opacity(0.4) : Theme.ink.opacity(0.16)
-        let shadowColor = Color(red: 0.12, green: 0.09, blue: 0.05).opacity(dragging ? 0.24 : 0.14)
+        let shadowColor = GiltTokens.Palette.mapScrim.opacity(dragging ? 0.30 : 0.18)
         return HStack(spacing: 4) {
             toggleSealButton(wars: wars)
             if expanded {
@@ -1864,7 +1864,7 @@ struct FloatingTacticalPill: View {
                     .rotationEffect(.degrees(expanded ? -12 : 0))
                 if !expanded && wars > 0 {
                     Text(badgeText)
-                        .font(Theme.kai(9)).foregroundStyle(Theme.paper2).monospacedDigit()
+                        .font(Theme.kai(9)).foregroundStyle(Theme.onAccent).monospacedDigit()
                         .padding(.horizontal, 4).frame(minWidth: 15).frame(height: 14)
                         .background(Theme.commandSurface, in: Capsule())
                         .overlay(Capsule().stroke(Theme.paper2, lineWidth: 1))
@@ -1970,7 +1970,7 @@ private struct PaperToastHost: ViewModifier {
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
                         .paperCard()
-                        .shadow(color: Theme.ink.opacity(0.2), radius: 10, y: 4)
+                        .shadow(color: Theme.shadowLift, radius: 10, y: 4)
                         .padding(.horizontal, 28).padding(.top, 10)
                         .id(text)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -2042,7 +2042,7 @@ struct ScrollPowerPlacard: View {
                             InkIcon(glyph: .locate, size: 11, weight: 1.8)
                             Text(model.controller.play.directorCruise ? "巡弋中" : "巡弋").font(Theme.caption)
                         }
-                        .foregroundStyle(model.controller.play.directorCruise ? Theme.paper2 : Theme.jade)
+                        .foregroundStyle(model.controller.play.directorCruise ? Theme.onSemanticFill : Theme.jade)
                         .padding(.horizontal, 7).padding(.vertical, 2.5)
                         .background(model.controller.play.directorCruise ? Theme.jade : Theme.jade.opacity(0.12), in: Capsule())
                     }
@@ -2554,6 +2554,7 @@ struct StrategicNuclearCard: View {
                                             pickingTargetSheet = true
                                         }
                                     } label: {
+                                        let canStrike = alive && !busy && data.nukes > 0
                                         HStack(spacing: 5) {
                                             InkIcon(glyph: .fire, size: 13, weight: 1.85, filled: true)
                                             Text("选州实施核打击")
@@ -2561,11 +2562,13 @@ struct StrategicNuclearCard: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.78)
                                         }
-                                        .foregroundStyle(Theme.onAccent)
+                                        .foregroundStyle(canStrike ? Theme.onSemanticFill : Theme.ink2)
                                         .frame(maxWidth: .infinity)
-                                        .frame(height: 38)
+                                        .frame(minHeight: 44)
                                         .padding(.horizontal, 8)
-                                        .background(Theme.seal.opacity((alive && data.nukes > 0) ? 1.0 : 0.36), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .background(canStrike ? Theme.seal : Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(canStrike ? Color.clear : Theme.hairline, lineWidth: 0.85))
+                                        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     }
                                     .buttonStyle(PressStyle())
                                     .disabled(!alive || busy || data.nukes <= 0)

@@ -820,7 +820,7 @@ private struct HistoricalScenarioCard: View {
                 )
 
                 LinearGradient(
-                    colors: [Theme.ink.opacity(0.0), Theme.ink.opacity(0.45)],
+                    colors: [GiltTokens.Palette.mapScrim.opacity(0.0), GiltTokens.Palette.mapScrim.opacity(0.45)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -1808,19 +1808,28 @@ struct PlayerWorkshopBrowserView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    let isOtherDownloading = !isDownloading && downloadingId != nil
+                    let btnFg: Color = isDownloading ? Theme.onAccent : (isOtherDownloading ? Theme.ink2 : Theme.onSemanticFill)
+                    let btnBg: Color = isDownloading ? Theme.commandSurface : (isOtherDownloading ? Theme.wash : Theme.seal)
+                    let btnStroke: Color = isDownloading ? Theme.goldRim.opacity(0.65) : (isOtherDownloading ? Theme.hairline : Color.clear)
+                    HStack(spacing: 7) {
                         if isDownloading {
-                            InkBusy()
+                            InkBusy(tint: Theme.onAccent, track: Theme.onAccent.opacity(0.32)).frame(width: 44)
                         } else {
-                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.onAccent)
+                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(btnFg)
                         }
                         Text(isDownloading ? "正在下载舆图……" : "下载并启世")
                             .font(Theme.label)
-                            .foregroundStyle(Theme.onAccent)
+                            .foregroundStyle(btnFg)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
                     }
+                    .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(Theme.seal.opacity(isDownloading ? 0.72 : 1), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .frame(minHeight: 44)
+                    .background(btnBg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(btnStroke, lineWidth: 0.85))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(downloadingId != nil)
@@ -1842,7 +1851,7 @@ struct PlayerWorkshopBrowserView: View {
                             .foregroundStyle(isLiked ? Theme.tealInk : Theme.ink)
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 38)
+                    .frame(minHeight: 44)
                     .background(isLiked ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(isLiked ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
                 }
@@ -2099,19 +2108,23 @@ struct HistoricalScenarioPublishSheet: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Circle().fill(Names.color(pair.0.color)).frame(width: 9, height: 9)
-                                        Text(pair.0.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                                        Text("⚔").font(Theme.caption).foregroundStyle(atWar ? Theme.seal : Theme.ink2)
+                                        Text(pair.0.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                                        Text("⚔").font(Theme.caption).foregroundStyle(atWar ? Theme.seal : Theme.ink2).fixedSize()
                                         Circle().fill(Names.color(pair.1.color)).frame(width: 9, height: 9)
-                                        Text(pair.1.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+                                        Text(pair.1.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                                         Spacer(minLength: 4)
                                         Text(atWar ? "开局交战" : "和平")
                                             .font(Theme.caption)
-                                            .foregroundStyle(atWar ? Theme.onAccent : Theme.ink2)
+                                            .foregroundStyle(atWar ? Theme.onSemanticFill : Theme.ink2)
+                                            .lineLimit(1)
+                                            .fixedSize()
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 3)
-                                            .background(atWar ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                            .background(atWar ? Theme.seal : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(atWar ? Color.clear : Theme.hairline, lineWidth: 0.75))
+                                            .layoutPriority(1)
                                     }
-                                    .frame(minHeight: 38)
+                                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.giltRow)

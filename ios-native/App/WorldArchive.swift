@@ -978,7 +978,7 @@ struct WorldArchiveSheet: View {
             RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
                 .strokeBorder(index == 0 ? Theme.seal.opacity(0.42) : Theme.line, lineWidth: 0.85)
         )
-        .shadow(color: Theme.ink.opacity(0.06), radius: 4, y: 2)
+        .shadow(color: Theme.shadowSoft, radius: 4, y: 2)
         .rotationEffect(.degrees(tilt))
         .matchedGeometryEffect(id: "local-arch-\(w.id)", in: archiveNS)
     }
@@ -1059,7 +1059,7 @@ struct WorldArchiveSheet: View {
             RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
                 .strokeBorder(index == 0 ? Theme.jade.opacity(0.42) : Theme.line, lineWidth: 0.85)
         )
-        .shadow(color: Theme.ink.opacity(0.06), radius: 4, y: 2)
+        .shadow(color: Theme.shadowSoft, radius: 4, y: 2)
         .rotationEffect(.degrees(tilt))
         .matchedGeometryEffect(id: "cloud-arch-\(c.id)", in: archiveNS)
     }

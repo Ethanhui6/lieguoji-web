@@ -351,7 +351,7 @@ struct MapChartImportSheet: View {
                     } label: {
                         Text("解析并进入时代补全")
                             .font(Theme.serif(14))
-                            .foregroundStyle(Theme.onAccent)
+                            .foregroundStyle(Theme.onSemanticFill)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
                             .background(Theme.jade, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -483,7 +483,7 @@ struct MapChartImportSheet: View {
                                     InkIcon(glyph: .zoomIn, size: 13, weight: 1.75)
                                     Text("全屏").font(Theme.caption)
                                 }
-                                .foregroundStyle(Theme.onAccent)
+                                .foregroundStyle(Theme.onSemanticFill)
                                 .padding(.horizontal, 10).frame(height: 30)
                                 .background(Theme.seal.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             }

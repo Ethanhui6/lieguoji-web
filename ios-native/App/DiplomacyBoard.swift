@@ -182,7 +182,7 @@ struct DiplomacyBoard: View {
                             Button {
                                 runQuick("已发起反\(name(h.nation))包围网") { await model.formCoalition(nation, against: h.nation) }
                             } label: {
-                                Text("结包围网").font(Theme.label).foregroundStyle(Theme.paper2)
+                                Text("结包围网").font(Theme.label).foregroundStyle(Theme.onSemanticFill)
                                     .lineLimit(1).fixedSize()
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))

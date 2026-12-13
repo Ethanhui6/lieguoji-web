@@ -29,9 +29,13 @@ enum GiltTokens {
 
     private static func adaptiveUI(
         light l: (CGFloat, CGFloat, CGFloat, CGFloat),
-        dark d: (CGFloat, CGFloat, CGFloat, CGFloat)
+        dark d: (CGFloat, CGFloat, CGFloat, CGFloat),
+        atlas: (CGFloat, CGFloat, CGFloat)? = nil
     ) -> UIColor {
         UIColor { traits in
+            if traits[GameAppearanceTrait.self] == .atlas, let a = atlas {
+                return UIColor(red: a.0, green: a.1, blue: a.2, alpha: l.3)
+            }
             if traits[GameAppearanceTrait.self].resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark) {
                 return UIColor(red: d.0, green: d.1, blue: d.2, alpha: d.3)
             }
@@ -99,6 +103,9 @@ enum GiltTokens {
 
         /// 深色/红底按钮上的恒定高对比暖象牙前景色 `#FBF8F2`
         static let onAccent = SwiftUI.Color(red: 0.984, green: 0.973, blue: 0.949)
+        /// 语义彩底前景色（`Theme.seal` / `Theme.jade` / `Theme.tealInk` 实心按钮与徽章专用）：
+        /// 浅色与青碧主题底色偏深用暖象牙 `#FBF8F2`，深色烟墨金底色偏亮用深墨 `#1A1205`，三套主题全线 ≥5.3:1 对比度。
+        static let onSemanticFill = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.102, 0.071, 0.020, 1.0))
         /// 地图预览/史画上恒定深暖黑压底幕色 `#1A1205`（双主题恒深，防止深色模式下 `Theme.ink` 反白导致白底白字）
         static let mapScrim = amberInk
         /// Solid actions need a dark ground in all themes for the fixed light ink.
@@ -110,9 +117,20 @@ enum GiltTokens {
         static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30), atlas: (1.0, 1.0, 1.0))
         static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10), atlas: (0.098, 0.4118, 0.3333))
 
-        /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，呈现克制立体的金属光泽）
+        /// 锻打金属主按钮专用高光/暗部端色（保证三套主题全渐变区间配 `amberInk` 均 ≥ 5.47:1）
+        private static let metallicHighlight = adaptive(
+            light: (0.886, 0.690, 0.255, 1.0),
+            dark: (0.929, 0.808, 0.537, 1.0),
+            atlas: (0.620, 0.910, 0.835)
+        )
+        private static let metallicShadow = adaptive(
+            light: (0.730, 0.502, 0.118, 1.0),
+            dark: (0.741, 0.596, 0.322, 1.0),
+            atlas: (0.355, 0.755, 0.665)
+        )
+        /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，三主题亮暗两端配 `amberInk` 全线 5.47–13.20:1）
         static let goldMetallicGradient = LinearGradient(
-            colors: [goldDeep, amber, gold],
+            colors: [metallicHighlight, amber, metallicShadow],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -133,9 +151,9 @@ enum GiltTokens {
         static let shadowSoft = adaptive(light: (0.102, 0.086, 0.071, 0.05), dark: (0.0, 0.0, 0.0, 0.0))
         static let shadowLift = adaptive(light: (0.102, 0.086, 0.071, 0.09), dark: (0.0, 0.0, 0.0, 0.32))
 
-        /// UIKit 离线渲染器适配色
-        static let inkUIColor = adaptiveUI(light: (0.102, 0.086, 0.071, 0.95), dark: (0.961, 0.941, 0.906, 0.95))
-        static let paperOutlineUIColor = adaptiveUI(light: (0.965, 0.945, 0.910, 0.94), dark: (0.043, 0.039, 0.031, 0.94))
+        /// UIKit 离线渲染器适配色（含青碧舆图第三主题分支）
+        static let inkUIColor = adaptiveUI(light: (0.102, 0.086, 0.071, 0.95), dark: (0.961, 0.941, 0.906, 0.95), atlas: (0.0824, 0.2157, 0.2078))
+        static let paperOutlineUIColor = adaptiveUI(light: (0.965, 0.945, 0.910, 0.94), dark: (0.043, 0.039, 0.031, 0.94), atlas: (0.9686, 0.9843, 0.9804))
 
         static func uiColor(_ rgb: RGB, alpha: CGFloat = 1.0) -> UIColor {
             UIColor(red: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: alpha)

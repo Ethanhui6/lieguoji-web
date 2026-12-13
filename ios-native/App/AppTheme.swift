@@ -89,6 +89,7 @@ enum Theme {
     static let chipRust = GiltTokens.Palette.chipRust
 
     static let onAccent = GiltTokens.Palette.onAccent
+    static let onSemanticFill = GiltTokens.Palette.onSemanticFill
     static let paper = GiltTokens.Palette.bar
     static let paperLight = GiltTokens.Palette.surfaceRaised
     static let paper2 = GiltTokens.Palette.surfaceRaised

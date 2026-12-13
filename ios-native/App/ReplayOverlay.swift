@@ -1436,7 +1436,7 @@ struct ReplayOverlay: View {
                     .accessibilityLabel("下一帧")
 
                     let revActive = model.replayPlaying && model.replayReversing
-                    dockButton(active: revActive, tint: Theme.jade, enabled: multiFrame) {
+                    dockButton(active: revActive, tint: Theme.jade, activeForeground: Theme.onSemanticFill, enabled: multiFrame) {
                         model.toggleReplayPlay(reverse: true)
                     } content: {
                         InkIcon(glyph: revActive ? .pause : .rewind, size: 14, weight: 1.8)
@@ -1526,7 +1526,7 @@ struct ReplayOverlay: View {
             HStack(spacing: 4) {
                 Text(model.replayComparingOpening ? "还原当帧" : "按住比初年")
                     .font(Theme.caption)
-                    .foregroundStyle(model.replayComparingOpening ? Theme.onAccent : Theme.jade)
+                    .foregroundStyle(model.replayComparingOpening ? Theme.onSemanticFill : Theme.jade)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(model.replayComparingOpening ? Theme.jade : Theme.folioSurface, in: barInner)
@@ -1673,12 +1673,12 @@ struct ReplayOverlay: View {
         .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
-    private func dockButton(active: Bool, tint: Color = Theme.commandSurface, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
+    private func dockButton(active: Bool, tint: Color = Theme.commandSurface, activeForeground: Color = Theme.onAccent, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
         Button {
             action()
         } label: {
             content()
-                .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                .foregroundStyle(active ? activeForeground : Theme.ink)
                 .frame(width: 36, height: 36)
                 .background(active ? tint : Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(active ? Color.clear : Theme.hairline, lineWidth: 0.8))
@@ -1724,7 +1724,7 @@ struct ReplayOverlay: View {
                 .background(MemorialPaper(rules: true, fullBleed: false))
                 .clipShape(shape)
                 .overlay(shape.stroke(Theme.ink.opacity(0.18), lineWidth: 0.85).allowsHitTesting(false))
-                .shadow(color: Theme.ink.opacity(0.22), radius: 16, x: -3, y: 3)
+                .shadow(color: Theme.shadowLift, radius: 16, x: -3, y: 3)
                 .padding(.trailing, 8).padding(.vertical, 8)
             }
         }
@@ -1734,7 +1734,7 @@ struct ReplayOverlay: View {
     @ViewBuilder
     private func rollbackConfirmCard(_ cp: WorldCheckpoint) -> some View {
         ZStack {
-            Theme.ink.opacity(0.36)
+            GiltTokens.Palette.mapScrim.opacity(0.48)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(Motion.panel) { confirmRollback = nil }
@@ -1774,7 +1774,7 @@ struct ReplayOverlay: View {
             .frame(maxWidth: 380)
             .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
             .paperCard(tint: Theme.jade)
-            .shadow(color: Theme.ink.opacity(0.24), radius: 20, y: 8)
+            .shadow(color: Theme.shadowLift, radius: 20, y: 8)
             .padding(.horizontal, 28)
         }
     }

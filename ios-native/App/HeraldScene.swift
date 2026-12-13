@@ -68,9 +68,9 @@ struct HeraldBanner: View {
     }
     private var rollerColors: [Color] {
         switch form {
-        case .warDispatch: return [Theme.seal.opacity(0.76), Theme.seal, Theme.ink.opacity(0.82)]
-        case .imperialEdict: return [Theme.gold.opacity(0.84), Theme.goldRim, Theme.ink.opacity(0.80)]
-        case .peaceScroll, .weatherScroll: return [Theme.ink.opacity(0.76), Theme.ink2, Theme.ink.opacity(0.86)]
+        case .warDispatch: return [Theme.seal.opacity(0.80), Theme.seal, GiltTokens.Palette.mapScrim.opacity(0.86)]
+        case .imperialEdict: return [Theme.gold.opacity(0.86), Theme.goldRim, GiltTokens.Palette.mapScrim.opacity(0.82)]
+        case .peaceScroll, .weatherScroll: return [GiltTokens.Palette.mapScrim.opacity(0.76), Theme.goldRim.opacity(0.82), GiltTokens.Palette.mapScrim.opacity(0.88)]
         case .fieldSlip: return []
         }
     }

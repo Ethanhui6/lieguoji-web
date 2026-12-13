@@ -59,6 +59,7 @@ struct GameBottomChrome: View {
                     model: model,
                     controller: controller,
                     landscape: landscape,
+                    totalWidth: totalWidth,
                     leadSafe: leadSafe,
                     trailSafe: trailSafe,
                     marchRetreat: $marchRetreat,
@@ -68,7 +69,7 @@ struct GameBottomChrome: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !landscape {
-                GamePortraitBottomBar(model: model, activeTab: panel?.tab, tabMarker: tabMarker, show: show)
+                GamePortraitBottomBar(model: model, activeTab: panel?.tab, totalWidth: totalWidth, tabMarker: tabMarker, show: show)
             }
         }
         .animation(GameView.hudSpring, value: showMicroDock)
@@ -92,6 +93,7 @@ struct GameTacticalMicroDock: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let landscape: Bool
+    var totalWidth: CGFloat = 390
     let leadSafe: CGFloat
     let trailSafe: CGFloat
     @Binding var marchRetreat: Bool
@@ -99,6 +101,10 @@ struct GameTacticalMicroDock: View {
     let say: (String) -> Void
 
     @State private var busy = false
+
+    private var isNarrowPortrait: Bool {
+        !landscape && totalWidth > 0 && totalWidth < 370
+    }
 
     private func clearSelection() {
         controller.selectedArmy = nil
@@ -165,6 +171,14 @@ struct GameTacticalMicroDock: View {
         let nation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
         let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
         let fighting = a.status == "fighting"
+        let blocked = !fighting && a.travel == "blocked"
+        let canHalt = a.travel == "moving" || a.travel == "blocked"
+        let blockedNote: String? = blocked ? UnitOrderReading(army: a).note : nil
+        let statusLabel: String = fighting
+            ? "交战中"
+            : (blocked
+                ? (a.status == "retreating" ? "撤退受阻" : (a.manual ? "亲控受阻" : "行程受阻"))
+                : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
         let marchingThis = controller.marchingArmy == armyIndex && !marchRetreat
         let retreatingThis = controller.marchingArmy == armyIndex && marchRetreat
         let sameProvCount = (model.state?.armies ?? []).filter {
@@ -174,77 +188,165 @@ struct GameTacticalMicroDock: View {
             map.meta.provinces.indices.contains(d) ? map.meta.provinces[d].name : nil
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        let armyMetrics = HStack(spacing: 6) {
+            EditorialValueText(Names.wan(a.troops), size: 12.5, color: Theme.ink)
+            Text("士\(a.morale)")
+                .font(Theme.numeral(11.2))
+                .foregroundStyle(a.morale < 35 ? Theme.seal : Theme.ink2)
+                .fixedSize()
+            Text("粮\(a.supplies)")
+                .font(Theme.numeral(11.2))
+                .foregroundStyle(a.supplies < 25 ? Theme.seal : Theme.tealInk)
+                .fixedSize()
+        }
+        let hasArmyAlerts = (a.seaSupplyCut == true) || (a.encircled == true)
+        let armyAlerts = HStack(spacing: 4) {
+            if a.seaSupplyCut == true {
+                Text("海运受阻")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.seal)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.folioSurface, in: Capsule())
+            }
+            if a.encircled == true {
+                Text("被围")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.seal)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.folioSurface, in: Capsule())
+            }
+        }
+        let armyStatusBadge = Group {
+            if blocked {
+                Text(statusLabel)
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.seal)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.folioSurface, in: Capsule())
+            } else {
+                Text(statusLabel)
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(fighting ? Theme.seal : Theme.ink2)
+                    .fixedSize()
+            }
+        }
+        let armyPrimaryStatus = HStack(spacing: 5) {
+            armyStatusBadge
+            if let destName {
+                Text("→ \(destName)")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.tealInk)
+                    .lineLimit(1)
+            }
+        }
+        let armyStatusView = ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                armyStatusBadge
+                if let destName {
+                    Text("→ \(destName)")
+                        .font(Theme.kai(10.5))
+                        .foregroundStyle(Theme.tealInk)
+                        .fixedSize()
+                }
+                if hasArmyAlerts {
+                    armyAlerts
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                armyPrimaryStatus
+                if hasArmyAlerts {
+                    armyAlerts
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(tint)
                     .frame(width: 9, height: 18)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 6) {
-                        Text(a.name)
-                            .font(Theme.kai(14.5))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        EditorialValueText(Names.wan(a.troops), size: 12.5, color: Theme.ink)
-                        Text("士\(a.morale)")
-                            .font(Theme.numeral(11.2))
-                            .foregroundStyle(a.morale < 35 ? Theme.seal : Theme.ink2)
-                            .fixedSize()
-                        Text("粮\(a.supplies)")
-                            .font(Theme.numeral(11.2))
-                            .foregroundStyle(a.supplies < 25 ? Theme.seal : Theme.goldDeep)
-                            .fixedSize()
-                    }
-                    HStack(spacing: 5) {
-                        Text(fighting ? "交战中" : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
-                            .font(Theme.kai(10.5))
-                            .foregroundStyle(fighting ? Theme.seal : Theme.ink2)
-                        if let destName {
-                            Text("→ \(destName)")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.tealInk)
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(a.name)
+                                .font(Theme.kai(14.5))
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: true, vertical: false)
+                            armyMetrics
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.name)
+                                .font(Theme.kai(14.5))
+                                .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
-                        }
-                        if a.seaSupplyCut == true {
-                            Text("海运受阻")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.seal)
-                        }
-                        if a.encircled == true {
-                            Text("被围")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.seal)
+                            armyMetrics
                         }
                     }
+                    if !isNarrowPortrait {
+                        armyStatusView
+                    }
                 }
-                Spacer(minLength: 4)
-                Button {
-                    GameFeel.shared.tap()
-                    controller.marchingArmy = nil
-                    marchRetreat = false
-                    show(.army(armyIndex))
-                } label: {
-                    Text("详览")
-                        .font(Theme.kai(12))
-                        .foregroundStyle(Theme.tealInk)
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
-                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
-                }
-                .buttonStyle(.giltStandard)
+                Spacer(minLength: 2)
+                HStack(spacing: 2) {
+                    Button {
+                        GameFeel.shared.tap()
+                        controller.marchingArmy = nil
+                        marchRetreat = false
+                        show(.army(armyIndex))
+                    } label: {
+                        Text("详览")
+                            .font(Theme.kai(12))
+                            .foregroundStyle(Theme.tealInk)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltStandard)
 
-                Button {
-                    clearSelection()
-                } label: {
-                    InkIcon(glyph: .close, size: 13, weight: 1.9)
-                        .foregroundStyle(Theme.ink2)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                    Button {
+                        clearSelection()
+                    } label: {
+                        InkIcon(glyph: .close, size: 13, weight: 1.9)
+                            .foregroundStyle(Theme.ink2)
+                            .padding(8.5)
+                            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle)
+                    .accessibilityLabel("关闭军团指挥条")
                 }
-                .buttonStyle(.giltSubtle)
+            }
+
+            if isNarrowPortrait {
+                armyStatusView
+            }
+
+            if let blockedNote {
+                Text(blockedNote)
+                    .font(Theme.kai(11))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            .strokeBorder(Theme.seal.opacity(0.35), lineWidth: 0.7)
+                    )
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -284,7 +386,7 @@ struct GameTacticalMicroDock: View {
                     }
 
                     microPill(
-                        title: a.travel == "moving" ? "止步" : "驻守",
+                        title: canHalt ? "止步" : "驻守",
                         glyph: .fortress,
                         accent: false,
                         disabled: busy
@@ -297,7 +399,7 @@ struct GameTacticalMicroDock: View {
                                 say("军团已变动，请核对去向。")
                                 return
                             }
-                            if a.travel == "moving" {
+                            if active.army.travel == "moving" || active.army.travel == "blocked" {
                                 if let err = await model.order(army: active.index, to: nil) { say(err) }
                                 else { say("\(a.name)已原地止步待命") }
                             } else {
@@ -373,7 +475,7 @@ struct GameTacticalMicroDock: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
         .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
@@ -385,76 +487,126 @@ struct GameTacticalMicroDock: View {
         let hullPct = Int((f.hull * 100).rounded())
         let curMission = f.mission ?? "patrol"
         let lost = f.status == "lost"
+        let fleetMetrics = HStack(spacing: 6) {
+            Text("\(f.ships)舰")
+                .font(Theme.sans(11.5, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
+                .fixedSize()
+            Text("舰体\(hullPct)%")
+                .font(Theme.sans(11))
+                .foregroundStyle(hullPct < 35 ? Theme.seal : Theme.jade)
+                .monospacedDigit()
+                .fixedSize()
+        }
+        let fleetBadges = HStack(spacing: 5) {
+            if f.blockading == true {
+                Text("正在封锁")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.seal)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.folioSurface, in: Capsule())
+            } else if f.escorting == true {
+                Text("护航中")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.jade)
+                    .fixedSize()
+            }
+            if f.manual {
+                Text("亲控")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.tealInk)
+                    .fixedSize()
+            }
+        }
+        let hasFleetBadges = (f.blockading == true) || (f.escorting == true) || f.manual
+        let fleetStatusView = ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                Text("任务：\(fleetMissionLabel(curMission))")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.ink2)
+                    .fixedSize()
+                if hasFleetBadges {
+                    fleetBadges
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("任务：\(fleetMissionLabel(curMission))")
+                    .font(Theme.kai(10.5))
+                    .foregroundStyle(Theme.ink2)
+                    .fixedSize()
+                if hasFleetBadges {
+                    fleetBadges
+                }
+            }
+        }
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(tint)
                     .frame(width: 9, height: 18)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 6) {
-                        Text(f.name)
-                            .font(Theme.kai(14.5))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("\(f.ships)舰")
-                            .font(Theme.sans(11.5, weight: .semibold))
-                            .foregroundStyle(Theme.goldDeep)
-                            .monospacedDigit()
-                            .fixedSize()
-                        Text("舰体\(hullPct)%")
-                            .font(Theme.sans(11))
-                            .foregroundStyle(hullPct < 35 ? Theme.seal : Theme.jade)
-                            .monospacedDigit()
-                            .fixedSize()
-                    }
-                    HStack(spacing: 5) {
-                        Text("任务：\(fleetMissionLabel(curMission))")
-                            .font(Theme.kai(10.5))
-                            .foregroundStyle(Theme.ink2)
-                        if f.blockading == true {
-                            Text("正在封锁")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.seal)
-                        } else if f.escorting == true {
-                            Text("护航中")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.jade)
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(f.name)
+                                .font(Theme.kai(14.5))
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: true, vertical: false)
+                            fleetMetrics
                         }
-                        if f.manual {
-                            Text("亲控")
-                                .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.gold)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.name)
+                                .font(Theme.kai(14.5))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            fleetMetrics
                         }
                     }
+                    if !isNarrowPortrait {
+                        fleetStatusView
+                    }
                 }
-                Spacer(minLength: 4)
-                Button {
-                    GameFeel.shared.tap()
-                    controller.marchingFleet = nil
-                    show(.fleet(fleetIndex))
-                } label: {
-                    Text("详览")
-                        .font(Theme.kai(12))
-                        .foregroundStyle(Theme.tealInk)
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
-                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
-                }
-                .buttonStyle(.giltStandard)
+                Spacer(minLength: 2)
+                HStack(spacing: 2) {
+                    Button {
+                        GameFeel.shared.tap()
+                        controller.marchingFleet = nil
+                        show(.fleet(fleetIndex))
+                    } label: {
+                        Text("详览")
+                            .font(Theme.kai(12))
+                            .foregroundStyle(Theme.tealInk)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltStandard)
 
-                Button {
-                    clearSelection()
-                } label: {
-                    InkIcon(glyph: .close, size: 13, weight: 1.9)
-                        .foregroundStyle(Theme.ink2)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                    Button {
+                        clearSelection()
+                    } label: {
+                        InkIcon(glyph: .close, size: 13, weight: 1.9)
+                            .foregroundStyle(Theme.ink2)
+                            .padding(8.5)
+                            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle)
+                    .accessibilityLabel("关闭舰队指挥条")
                 }
-                .buttonStyle(.giltSubtle)
+            }
+
+            if isNarrowPortrait {
+                fleetStatusView
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -567,7 +719,7 @@ struct GameTacticalMicroDock: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
         .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
@@ -580,59 +732,103 @@ struct GameTacticalMicroDock: View {
         action: @escaping () -> Void
     ) -> some View {
         let isDanger = (tint == Theme.seal)
-        let activeBg: Color = isDanger ? Theme.seal : GiltTokens.Palette.amber
-        let activeFg: Color = isDanger ? Theme.onAccent : GiltTokens.Palette.amberInk
-        let activeStroke: Color = isDanger ? Theme.seal.opacity(0.6) : Color.clear
+        let bg: Color
+        let fg: Color
+        let iconFg: Color
+        let stroke: Color
+        if disabled {
+            bg = Theme.wash
+            fg = Theme.ink2
+            iconFg = Theme.ink2
+            stroke = Theme.hairline
+        } else if accent && isDanger {
+            bg = Theme.seal
+            fg = Theme.onSemanticFill
+            iconFg = Theme.onSemanticFill
+            stroke = Theme.seal.opacity(0.6)
+        } else if accent {
+            bg = GiltTokens.Palette.amber
+            fg = GiltTokens.Palette.amberInk
+            iconFg = GiltTokens.Palette.amberInk
+            stroke = Color.clear
+        } else {
+            bg = Theme.wash
+            fg = Theme.ink
+            iconFg = tint
+            stroke = Theme.hairline
+        }
         return Button {
             GameFeel.shared.tap()
             action()
         } label: {
             HStack(spacing: 4) {
-                InkIcon(glyph: glyph, size: 12.5, weight: accent ? 1.85 : 1.55)
-                    .foregroundStyle(accent ? activeFg : tint)
+                InkIcon(glyph: glyph, size: 12.5, weight: (!disabled && accent) ? 1.85 : 1.55)
+                    .foregroundStyle(iconFg)
                 Text(title)
                     .font(Theme.kai(12))
-                    .foregroundStyle(accent ? activeFg : GiltTokens.Palette.ink)
+                    .foregroundStyle(fg)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(accent ? activeBg : GiltTokens.Palette.wash, in: Capsule())
-            .overlay(Capsule().strokeBorder(accent ? activeStroke : GiltTokens.Palette.hairline, lineWidth: 0.9))
+            .padding(.vertical, 6)
+            .background(bg, in: Capsule())
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: 0.9))
+            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.giltStandard)
         .disabled(disabled)
-        .opacity(disabled ? 0.48 : 1)
     }
 }
 
 struct GamePortraitBottomBar: View {
     @ObservedObject var model: GameModel
     let activeTab: String?
+    var totalWidth: CGFloat = 390
     let tabMarker: Namespace.ID
     let show: (Panel) -> Void
 
-    var body: some View {
-        VStack(spacing: Theme.Control.gap) {
-            HStack(spacing: Theme.Control.gap) {
-                HStack(spacing: 0) {
-                    TabButton(symbol: "building.columns", title: "国家", glyph: .nation, active: activeTab == "nations", marker: tabMarker, flexible: true, compact: false) { show(.nations) }
-                    TabButton(symbol: "shield", title: "军事", glyph: .military, active: activeTab == "military", marker: tabMarker, flexible: true, compact: false) { show(.military) }
-                    TabButton(symbol: "scroll", title: "外交", glyph: .diplomacy, active: activeTab == "diplomacy", marker: tabMarker, flexible: true, compact: false) { show(.diplomacy) }
-                    TabButton(symbol: "book", title: "纪事", glyph: .chronicle, active: activeTab == "chronicle", marker: tabMarker, flexible: true, compact: false) { show(.chronicle) }
-                    TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: false) { show(.statistics) }
-                }
-                .animation(GiltMotion.segmentSlide, value: activeTab)
-                .padding(.horizontal, 5)
-                .frame(maxWidth: .infinity)
-                .frame(height: Theme.Control.dockHeight)
-                .glass(Capsule())
+    private var stackTransport: Bool {
+        totalWidth > 0 && totalWidth < 364
+    }
 
-                GameTransportPill(model: model, landscape: false)
-                    .padding(.leading, 6)
-                    .padding(.trailing, 4)
-                    .frame(height: Theme.Control.dockHeight)
-                    .glass(Capsule())
+    private var navCapsule: some View {
+        HStack(spacing: 0) {
+            TabButton(symbol: "building.columns", title: "国家", glyph: .nation, active: activeTab == "nations", marker: tabMarker, flexible: true, compact: false) { show(.nations) }
+            TabButton(symbol: "shield", title: "军事", glyph: .military, active: activeTab == "military", marker: tabMarker, flexible: true, compact: false) { show(.military) }
+            TabButton(symbol: "scroll", title: "外交", glyph: .diplomacy, active: activeTab == "diplomacy", marker: tabMarker, flexible: true, compact: false) { show(.diplomacy) }
+            TabButton(symbol: "book", title: "纪事", glyph: .chronicle, active: activeTab == "chronicle", marker: tabMarker, flexible: true, compact: false) { show(.chronicle) }
+            TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: false) { show(.statistics) }
+        }
+        .animation(GiltMotion.segmentSlide, value: activeTab)
+        .padding(.horizontal, 5)
+        .frame(maxWidth: .infinity)
+        .frame(height: Theme.Control.dockHeight)
+        .glass(Capsule())
+    }
+
+    private var transportCapsule: some View {
+        GameTransportPill(model: model, landscape: false)
+            .padding(.leading, 6)
+            .padding(.trailing, 4)
+            .frame(height: Theme.Control.dockHeight)
+            .glass(Capsule())
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if stackTransport {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    transportCapsule
+                }
+                navCapsule
+            } else {
+                HStack(spacing: Theme.Control.gap) {
+                    navCapsule
+                    transportCapsule
+                }
             }
         }
         .padding(.horizontal, 12).padding(.bottom, 6)

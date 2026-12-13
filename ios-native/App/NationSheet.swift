@@ -2455,8 +2455,9 @@ struct NationSheet: View {
                     let person = info?.people?.first(where: { $0.id == o.person })
                     Button { if !PressGuard.consume() { appointing = AppointTarget(office: o.office) } } label: {
                         HStack(spacing: 10) {
-                            Text(Self.title(o.office, info)).font(Theme.body).foregroundStyle(Theme.paper2).lineLimit(1).minimumScaleFactor(0.6)
-                                .frame(width: 70, height: 26).background(Theme.seal.opacity(o.name.isEmpty ? 0.35 : 0.85), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            Text(Self.title(o.office, info)).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.onSemanticFill).lineLimit(1).minimumScaleFactor(0.6)
+                                .frame(width: 70, height: 26).background(o.name.isEmpty ? Theme.wash : Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(o.name.isEmpty ? Theme.hairline : Color.clear, lineWidth: 0.75))
                             Text(o.name.isEmpty ? "空缺" : o.name).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.ink).lineLimit(1)
                             if !o.name.isEmpty { Text("\(Int(o.age))岁").font(Theme.caption).foregroundStyle(Theme.ink2) }
                             Spacer(minLength: 6)
@@ -3111,7 +3112,23 @@ struct NationSheet: View {
                     Button {
                         let hex = Self.hex(customColor)
                         Task { await run(success: "国色已更改") { await model.editIdentity(nation, name: nil, color: hex) } }
-                    } label: { Text("用此色").font(Theme.label).foregroundStyle(Theme.paper2).padding(.horizontal, 12).frame(height: 32).background(customColor, in: Capsule()).overlay(Capsule().stroke(Theme.ink.opacity(0.25))) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(customColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(Theme.ink.opacity(0.28), lineWidth: 0.85))
+                            Text("用此色")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(Theme.wash, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.9))
+                        .contentShape(Capsule())
+                    }
                     .buttonStyle(PressStyle())
                 }
                 Divider2()
@@ -3211,8 +3228,8 @@ struct NationSheet: View {
                         let on = s.id == (info.style ?? "")
                         Button { if !on { GameFeel.shared.tap(); styleConfirm = s.id } } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(s.label).font(Theme.body).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
-                                Text(s.note).font(Theme.caption).foregroundStyle(on ? Theme.paper2.opacity(0.85) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.6)
+                                Text(s.label).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                                Text(s.note).font(Theme.caption).foregroundStyle(on ? Theme.onAccent.opacity(0.86) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.6)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8)
                             .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -3282,7 +3299,7 @@ struct NationSheet: View {
             .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(height: 42)
             .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.9))
-            .shadow(color: Theme.ink.opacity(0.07), radius: 0, y: 1.5)
+            .shadow(color: Theme.shadowSoft, radius: 0, y: 1.5)
     }
 
     private func powerPillarChip(_ label: String, pct: Int, color: Color, code: String) -> some View {
@@ -3301,7 +3318,7 @@ struct NationSheet: View {
             .padding(.horizontal, 8).padding(.vertical, 7)
             .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(color == Theme.seal ? Theme.seal.opacity(0.42) : Theme.line, lineWidth: 0.85))
-            .shadow(color: Theme.ink.opacity(0.06), radius: 0, y: 1)
+            .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
         }
         .buttonStyle(PressStyle())
     }
@@ -3381,7 +3398,7 @@ struct NationSheet: View {
                             in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
                     .stroke(disabled ? Theme.hairline : (isHostile ? Theme.seal.opacity(0.42) : Theme.line), lineWidth: 0.9))
-                .shadow(color: disabled ? Color.clear : Theme.ink.opacity(0.07), radius: 0, y: 1.5)
+                .shadow(color: disabled ? Color.clear : Theme.shadowSoft, radius: 0, y: 1.5)
         }
         .buttonStyle(PressStyle()).disabled(disabled)
     }

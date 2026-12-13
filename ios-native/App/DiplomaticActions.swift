@@ -76,10 +76,10 @@ struct DiplomaticActions: View {
             withAnimation(Motion.tap) { action = item.id }
         } label: {
             HStack(spacing: 4) {
-                InkIcon(glyph: item.glyph, size: 13, weight: on ? 1.9 : 1.65, accent: (on ? Theme.paper2 : tint).opacity(0.26))
+                InkIcon(glyph: item.glyph, size: 13, weight: on ? 1.9 : 1.65, accent: (on ? Theme.onSemanticFill : tint).opacity(0.26))
                 Text(item.title).font(Theme.label).lineLimit(1).minimumScaleFactor(0.75)
             }
-            .foregroundStyle(on ? Theme.paper2 : (hostile ? Theme.seal : Theme.ink))
+            .foregroundStyle(on ? Theme.onSemanticFill : (hostile ? Theme.seal : Theme.ink))
             .frame(maxWidth: .infinity).frame(height: 34)
             .background(on ? (hostile ? Theme.seal : Theme.jade) : Theme.paper.opacity(0.72), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).strokeBorder(on ? Color.clear : (hostile ? Theme.seal.opacity(0.28) : Theme.ink.opacity(0.14)), lineWidth: 0.85))

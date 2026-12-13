@@ -546,7 +546,7 @@ struct CustomScenarioEditorSheet: View {
                         if rebuildingCover {
                             Text("重绘封面中…")
                                 .font(Theme.caption)
-                                .foregroundStyle(Theme.onAccent)
+                                .foregroundStyle(Theme.onSemanticFill)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(Theme.seal.opacity(0.88), in: Capsule())

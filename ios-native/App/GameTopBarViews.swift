@@ -209,7 +209,7 @@ struct GameTopBar: View {
                 GameTransportPill(model: model, landscape: true)
                     .padding(.leading, 5)
                     .padding(.trailing, 3)
-                    .frame(height: h)
+                    .frame(minHeight: max(h, GiltTokens.Space.minTouch))
                     .glass(Capsule())
                     .layoutPriority(2)
             }
@@ -748,7 +748,7 @@ struct ComputeRouteSheet: View {
                             } label: {
                                 Text("切回本机")
                                     .font(Theme.caption)
-                                    .foregroundStyle(Theme.onAccent)
+                                    .foregroundStyle(Theme.onSemanticFill)
                                     .frame(width: 72, height: 34)
                                     .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     .frame(minHeight: 44)
@@ -972,12 +972,12 @@ struct GameReconnectBanner: View {
         HStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 10) {
-                    statusHeader
+                    statusHeader(multiline: false)
                     Spacer(minLength: 8)
                     actionButtons
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    statusHeader
+                    statusHeader(multiline: true)
                     HStack {
                         Spacer(minLength: 0)
                         actionButtons
@@ -987,18 +987,12 @@ struct GameReconnectBanner: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: 468, alignment: .leading)
-            .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.seal.opacity(0.40), lineWidth: 0.85)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
+                    .strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.9)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                    .strokeBorder(Theme.seal.opacity(0.14), lineWidth: 0.5)
-                    .padding(2.5)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: Theme.ink.opacity(0.10), radius: 6, y: 2)
+            .shadow(color: Theme.shadowLift, radius: 6, y: 2)
             Spacer(minLength: 0)
         }
         .padding(.leading, leadInset)
@@ -1012,8 +1006,9 @@ struct GameReconnectBanner: View {
         .onDisappear { pulse = false }
     }
 
-    private var statusHeader: some View {
-        HStack(alignment: .center, spacing: 9) {
+    private func statusHeader(multiline: Bool) -> some View {
+        let maxLines: Int? = multiline ? nil : 1
+        return HStack(alignment: multiline ? .top : .center, spacing: 9) {
             ZStack {
                 Circle()
                     .fill(Theme.seal.opacity(pulse && !reduceMotion ? 0.14 : 0.30))
@@ -1024,6 +1019,7 @@ struct GameReconnectBanner: View {
                     .frame(width: 6.5, height: 6.5)
             }
             .frame(width: 16, height: 16)
+            .padding(.top, multiline ? 2 : 0)
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1031,14 +1027,14 @@ struct GameReconnectBanner: View {
                     .font(Theme.serif(13.5))
                     .foregroundStyle(Theme.ink)
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
+                    .lineLimit(maxLines)
+                    .fixedSize(horizontal: !multiline, vertical: true)
                 Text("已锁定第 \(model.hudClock.day) 日进度不回退 · 可自由浏览地图")
                     .font(Theme.sans(11))
                     .foregroundStyle(Theme.ink2)
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(maxLines)
+                    .fixedSize(horizontal: !multiline, vertical: true)
             }
         }
     }
@@ -1052,13 +1048,15 @@ struct GameReconnectBanner: View {
             } label: {
                 Text("立即重试")
                     .font(Theme.sans(11.5))
-                    .foregroundStyle(Theme.tealInk)
-                    .padding(.horizontal, 10)
-                    .frame(height: 27)
-                    .background(Theme.tealInk.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.7))
+                    .foregroundStyle(Theme.onSemanticFill)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Theme.tealInk, in: Capsule())
+                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
 
             Button {
                 GameFeel.shared.tap()
@@ -1067,13 +1065,16 @@ struct GameReconnectBanner: View {
             } label: {
                 Text("切回本机")
                     .font(Theme.sans(11.5))
-                    .foregroundStyle(Theme.ink2)
-                    .padding(.horizontal, 9)
-                    .frame(height: 27)
-                    .background(Theme.wash.opacity(0.82), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.7))
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Theme.wash, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.8))
+                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltSubtle)
         }
         .fixedSize(horizontal: true, vertical: false)
     }

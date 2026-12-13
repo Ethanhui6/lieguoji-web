@@ -61,7 +61,7 @@ struct InkVideoStage: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [tint.opacity(0.42), Color(red: 0.82, green: 0.66, blue: 0.32).opacity(0.48), tint.opacity(0.26)],
+                        colors: [tint.opacity(0.42), Theme.goldRim.opacity(0.55), tint.opacity(0.26)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),

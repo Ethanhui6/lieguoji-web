@@ -11,9 +11,11 @@ struct NationsSheet: View {
     let select: (Int) -> Void
     var body: some View {
         if let map = model.map, let state = model.state {
-            // A state just founded may not be in the map legend yet: list only the ones it has.
-            let order = state.nations.indices.filter {
-                $0 < map.meta.nations.count && (!livingOnly || state.nations[$0].alive) && (search.isEmpty || map.meta.nations[$0].name.localizedCaseInsensitiveContains(search))
+            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            let order = state.nations.indices.filter { i in
+                guard !livingOnly || state.nations[i].alive,
+                      let name = MilitaryOverview.resolvedNationName(i, state: state, map: map) else { return false }
+                return query.isEmpty || name.localizedCaseInsensitiveContains(query)
             }.sorted { a, b in
                 let na = state.nations[a], nb = state.nations[b]
                 switch sortBy {
@@ -54,9 +56,13 @@ struct NationsSheet: View {
                             }
                         }.max() ?? 1)
                         ForEach(order, id: \.self) { i in
-                            let n = map.meta.nations[i], s = state.nations[i]
-                            let nLex = LocalizationEngine.lexicon(culture: s.culture ?? n.culture, polity: s.polity ?? n.polity, style: nil)
-                            let nColor = Names.color(n.color)
+                            let s = state.nations[i]
+                            let meta = map.meta.nations.indices.contains(i) ? map.meta.nations[i] : nil
+                            let culture = s.culture ?? meta?.culture ?? ""
+                            let polity = s.polity ?? meta?.polity ?? ""
+                            let nLex = LocalizationEngine.lexicon(culture: culture, polity: polity, style: nil)
+                            let nColor = MilitaryOverview.resolvedNationColor(i, state: state, map: map)
+                            let name = MilitaryOverview.resolvedNationName(i, state: state, map: map) ?? "未明"
                             let metricVal: Double = {
                                 switch sortBy {
                                 case "provinces": return Double(s.provinces)
@@ -73,7 +79,7 @@ struct NationsSheet: View {
                                         Rectangle().fill(nColor).frame(width: 3.5, height: 40)
                                         VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
-                                                Text(n.name).font(Theme.serif(16)).foregroundStyle(s.alive ? Theme.ink : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
+                                                Text(name).font(Theme.serif(16)).foregroundStyle(s.alive ? Theme.ink : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
                                                 if !s.alive { PaperTag(text: "已亡", color: Theme.ink2, size: 10.5) }
                                                 else if !s.enemies.isEmpty { PaperTag(text: "交战", color: Theme.seal, size: 10.5) }
                                                 if s.alive, let mt = s.milTech, mt > 0 {
@@ -87,7 +93,7 @@ struct NationsSheet: View {
                                                 if worldEra.isModernAirEra, let air = s.airPower, air > 0 { bits.append("空优 \(air)%") }
                                                 return bits.isEmpty ? "" : " · " + bits.joined(separator: " · ")
                                             }()
-                                            Text("\(Names.polity[n.polity] ?? n.polity) · \(Names.culture[n.culture] ?? n.culture)\(techPart)")
+                                            Text("\(Names.polity[polity] ?? polity) · \(Names.culture[culture] ?? culture)\(techPart)")
                                                 .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
                                         }
                                         Spacer(minLength: 8)
@@ -145,11 +151,66 @@ struct MilitarySheet: View {
     @State private var generals: [GeneralEntry] = []
     @State private var released: String?
     @State private var navyDoctrineNation: Int = -1
+    @State private var navySearch = ""
+    @State private var handingBack = false
     @ObservedObject var model: GameModel
     let select: (Int) -> Void
     var selectFleet: (Int) -> Void = { _ in }
     var flyTo: (Double, Double) -> Void = { _, _ in }
     var openNation: (Int) -> Void = { _ in }
+    private func handBack() {
+        guard !handingBack else { return }
+        let epoch = model.worldEpoch
+        handingBack = true
+        Task { @MainActor in
+            guard epoch == model.worldEpoch else { return }
+            let out = await model.releaseToAI(armies: [])
+            guard epoch == model.worldEpoch else { return }
+            handingBack = false
+            released = out.reason
+        }
+    }
+
+    @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState) -> some View {
+        let active = (state.fleets ?? []).filter { $0.status != "lost" }
+        if active.isEmpty {
+            Text("天下尚无现役水师舰队").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
+        } else {
+            let query = navySearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let found = active.filter { fleet in
+                if query.isEmpty || fleet.name.localizedCaseInsensitiveContains(query)
+                    || fleet.admiral?.localizedCaseInsensitiveContains(query) == true { return true }
+                let port = map.meta.provinces.indices.contains(fleet.port) ? map.meta.provinces[fleet.port].name : ""
+                let nation = MilitaryOverview.resolvedNationName(fleet.nation, state: state, map: map) ?? ""
+                return port.localizedCaseInsensitiveContains(query) || nation.localizedCaseInsensitiveContains(query)
+            }
+            SectionLabel("水师舰队（轻点可检视舰种编制与下令起航）")
+            LedgerSearch(prompt: "搜舰队、提督、国家或港口", query: $navySearch, count: found.count)
+            if found.isEmpty {
+                Text("没有符合条件的舰队").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
+            } else {
+                Group2 {
+                    ForEach(found) { fleet in
+                        Button {
+                            guard !fleet.id.isEmpty,
+                                  let live = model.resolveFleet(id: fleet.id, fallback: nil),
+                                  live.fleet.nation == fleet.nation else {
+                                released = "这支舰队已变动，请查看最新名册"
+                                return
+                            }
+                            selectFleet(live.index)
+                        } label: {
+                            FleetRow(map: map, fleet: fleet, liveTint: MilitaryOverview.resolvedNationColor(fleet.nation, state: state, map: map))
+                        }
+                        .buttonStyle(.giltRow)
+                        if fleet.id != found.last?.id { Divider2() }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
     /// 只在陆军页建立分组。顺带计数玩家军令，其他三页不再创建空分组或复制手动军团。
     private static func roster(_ map: WorldMap, _ state: GameState, includeLand: Bool, scope: String,
                                search: String) -> (manual: Int, hits: Int, nations: [Int: [Int]]) {
@@ -162,7 +223,7 @@ struct MilitarySheet: View {
             if scope == "manual" && !army.manual { continue }
             if scope == "battle" && army.status != "fighting" && army.status != "sieging" { continue }
             if !needle.isEmpty {
-                let nation = map.meta.nations.indices.contains(army.nation) ? map.meta.nations[army.nation].name : ""
+                let nation = MilitaryOverview.resolvedNationName(army.nation, state: state, map: map) ?? ""
                 let province = map.meta.provinces.indices.contains(army.province) ? map.meta.provinces[army.province].name : ""
                 guard army.name.localizedCaseInsensitiveContains(needle) || nation.localizedCaseInsensitiveContains(needle)
                         || province.localizedCaseInsensitiveContains(needle) || (army.commander ?? "").localizedCaseInsensitiveContains(needle)
@@ -198,9 +259,9 @@ struct MilitarySheet: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
                     let atkCulture = map.meta.nations.indices.contains(war.attacker) ? map.meta.nations[war.attacker].culture : nil
-                    Button { GameFeel.shared.tap(); openNation(war.attacker) } label: { NationChip(map: map, nation: war.attacker) }.buttonStyle(.giltRow)
+                    Button { GameFeel.shared.tap(); openNation(war.attacker) } label: { NationChip(map: map, nation: war.attacker, state: state) }.buttonStyle(.giltRow)
                     ArtEmblem(image: BundleArt.warCrest(for: atkCulture), size: 22, fallback: .war)
-                    Button { GameFeel.shared.tap(); openNation(war.defender) } label: { NationChip(map: map, nation: war.defender) }.buttonStyle(.giltRow)
+                    Button { GameFeel.shared.tap(); openNation(war.defender) } label: { NationChip(map: map, nation: war.defender, state: state) }.buttonStyle(.giltRow)
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "前线", icon: .locate, accent: true, compact: true) {
                         showFront(map, state, war)
@@ -247,9 +308,10 @@ struct MilitarySheet: View {
                         HStack(spacing: 10) {
                             Text("亲自指挥 \(manualCount) 支").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                             Spacer()
-                            Button {
-                                Task { let out = await model.releaseToAI(armies: []); released = out.reason }
-                            } label: { SecondaryLabel(title: "全部交还 AI", symbol: "cpu") }.buttonStyle(.giltRow)
+                            Button(action: handBack) {
+                                SecondaryLabel(title: handingBack ? "正在交还" : "全部交还 AI", symbol: "cpu")
+                            }
+                            .buttonStyle(.giltRow).disabled(handingBack)
                         }
                         .padding(.horizontal, Theme.Layout.sectionInset)
                     }
@@ -290,7 +352,7 @@ struct MilitarySheet: View {
                         let rows = (byNation[n] ?? []).sorted { state.armies[$0].troops > state.armies[$1].troops }
                         if !rows.isEmpty {
                             HStack {
-                                NationChip(map: map, nation: n)
+                                NationChip(map: map, nation: n, state: state)
                                 Spacer()
                                 Text("\(rows.count) 支 · \(Names.wan(rows.reduce(0) { $0 + state.armies[$1].troops })) 兵")
                                     .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
@@ -300,13 +362,22 @@ struct MilitarySheet: View {
                             if !summary.isEmpty { Text(summary).font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, Theme.Layout.sectionInset).padding(.top, -8) }
                             Group2 {
                                 LazyVStack(spacing: 0) {
-                                    ForEach(rows, id: \.self) { i in
-                                        Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }
-                                            .buttonStyle(.giltRow)
-                                            .padding(.bottom, i != rows.last ? 0.75 : 0)
-                                            .overlay(alignment: .bottom) {
-                                                if i != rows.last { Divider2() }
+                                    let items = MilitaryOverview.resolveArmyItems(indices: rows, in: state.armies)
+                                    let tint = MilitaryOverview.resolvedNationColor(n, state: state, map: map)
+                                    ForEach(items) { item in
+                                        Button {
+                                            guard let live = model.resolveArmy(id: item.armyID, fallback: item.index),
+                                                  live.army.nation == n,
+                                                  !item.armyID.isEmpty || (live.army.id.isEmpty && live.army.name == state.armies[item.index].name) else {
+                                                released = "这支军团已变动，请查看最新名册"
+                                                return
                                             }
+                                            select(live.index)
+                                        } label: {
+                                            ArmyRow(map: map, army: state.armies[item.index], liveTint: tint)
+                                        }
+                                        .buttonStyle(.giltRow)
+                                        if item.id != items.last?.id { Divider2() }
                                     }
                                 }
                             }
@@ -327,6 +398,7 @@ struct MilitarySheet: View {
                         NavalDoctrineCard(
                             model: model,
                             map: map,
+                            state: state,
                             activeFleets: activeFleets,
                             selectedNation: $navyDoctrineNation,
                             onMessage: { released = $0 }
@@ -346,12 +418,12 @@ struct MilitarySheet: View {
                                         HStack(spacing: 8) {
                                             InkIcon(glyph: .war, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
                                             HStack(spacing: 5) {
-                                                if map.meta.nations.indices.contains(na) {
-                                                    NationChip(map: map, nation: na).lineLimit(1).minimumScaleFactor(0.75)
+                                                if state.nations.indices.contains(na) {
+                                                    NationChip(map: map, nation: na, state: state).lineLimit(1).minimumScaleFactor(0.75)
                                                 }
                                                 Text("⚔").font(Theme.caption).foregroundStyle(Theme.seal)
-                                                if map.meta.nations.indices.contains(nb) {
-                                                    NationChip(map: map, nation: nb).lineLimit(1).minimumScaleFactor(0.75)
+                                                if state.nations.indices.contains(nb) {
+                                                    NationChip(map: map, nation: nb, state: state).lineLimit(1).minimumScaleFactor(0.75)
                                                 }
                                             }
                                             .layoutPriority(1)
@@ -370,18 +442,7 @@ struct MilitarySheet: View {
                             .padding(.horizontal, 16)
                         }
                     }
-                    if filter == "navy", let fleets = state.fleets, !fleets.isEmpty {
-                        SectionLabel("水师舰队（轻点可检视舰种编制与下令起航）")
-                        Group2 {
-                            ForEach(fleets.indices, id: \.self) { i in
-                                Button { selectFleet(i) } label: { FleetRow(map: map, fleet: fleets[i]) }.buttonStyle(.giltRow)
-                                if i != fleets.indices.last { Divider2() }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    } else if filter == "navy" {
-                        Text("天下尚无现役水师舰队").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
-                    }
+                    if filter == "navy" { fleetRoster(map, state) }
                     if filter == "navy", let yards = state.yards, !yards.isEmpty {
                         SectionLabel("船坞建造队列")
                         Group2 {
@@ -390,7 +451,7 @@ struct MilitarySheet: View {
                                 HStack {
                                     Text(y.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
                                     Spacer()
-                                    Text(map.meta.nations.indices.contains(y.nation) ? map.meta.nations[y.nation].name : "").font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
+                                    Text(MilitaryOverview.resolvedNationName(y.nation, state: state, map: map) ?? "未明").font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
                                     Text("建造中 · 约 \(max(1, Int(y.months.rounded()))) 月下水").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -414,7 +475,20 @@ struct MilitarySheet: View {
                     Self.openOn = nil
                 }
             }
-            .task(id: state.day / 30) { generals = await model.generals() }
+            .onChange(of: model.worldEpoch) { _, _ in
+                generals = []
+                released = nil
+                handingBack = false
+                navyDoctrineNation = -1
+                navySearch = ""
+                landSearch = ""
+            }
+            .task(id: "\(model.worldEpoch)-\(state.day / 30)") {
+                let epoch = model.worldEpoch
+                let next = await model.generals()
+                guard !Task.isCancelled, epoch == model.worldEpoch else { return }
+                generals = next
+            }
         }
     }
 }
@@ -422,14 +496,17 @@ struct MilitarySheet: View {
 private struct NavalDoctrineCard: View {
     @ObservedObject var model: GameModel
     let map: WorldMap
+    let state: GameState
     let activeFleets: [GameState.Fleet]
     @Binding var selectedNation: Int
+    @State private var sendingEpoch: Int?
+    @Environment(\.dynamicTypeSize) private var typeSize
     let onMessage: (String) -> Void
 
     var body: some View {
         let grouped = Dictionary(grouping: activeFleets, by: \.nation)
         let totals = grouped.mapValues { fleets in fleets.reduce(0) { $0 + $1.ships } }
-        let nations = grouped.keys.filter { map.meta.nations.indices.contains($0) }.sorted { a, b in
+        let nations = grouped.keys.filter { state.nations.indices.contains($0) }.sorted { a, b in
             let left = totals[a] ?? 0, right = totals[b] ?? 0
             return left == right ? a < b : left > right
         }
@@ -449,11 +526,12 @@ private struct NavalDoctrineCard: View {
                                 }
                             }
                         }
-                        HStack(spacing: 6) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 96 : 54), spacing: 6)], spacing: 6) {
                             ForEach(MaritimeWarfare.FleetMission.allCases, id: \.rawValue) { m in
                                 missionChip(m, chosen: chosen, fleets: fleets)
                             }
                         }
+                        .disabled(sendingEpoch == model.worldEpoch)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
                 }
@@ -464,17 +542,19 @@ private struct NavalDoctrineCard: View {
 
     private func nationChip(nid: Int, chosen: Int, ships: Int) -> some View {
         let on = nid == chosen
-        let meta = map.meta.nations[nid]
-        let label = "\(meta.name) \(ships)艘"
+        let name = MilitaryOverview.resolvedNationName(nid, state: state, map: map) ?? "未明"
+        let label = "\(name) \(ships)艘"
         return Button {
             GameFeel.shared.tap()
             selectedNation = nid
         } label: {
             HStack(spacing: 5) {
-                Circle().fill(Names.color(meta.color)).frame(width: 7, height: 7)
+                Circle().fill(MilitaryOverview.resolvedNationColor(nid, state: state, map: map)).frame(width: 7, height: 7)
                 Text(label).font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink).monospacedDigit().lineLimit(1)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
             .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
@@ -492,10 +572,16 @@ private struct NavalDoctrineCard: View {
         case .refit: shortTitle = "修整"
         }
         let allOn = !fleets.isEmpty && fleets.allSatisfy { ($0.mission ?? "patrol") == m.rawValue }
-        let name = map.meta.nations.indices.contains(chosen) ? map.meta.nations[chosen].name : "本国"
+        let name = MilitaryOverview.resolvedNationName(chosen, state: state, map: map) ?? "本国"
         return Button {
-            Task {
+            let epoch = model.worldEpoch
+            guard sendingEpoch != epoch else { return }
+            sendingEpoch = epoch
+            Task { @MainActor in
+                guard epoch == model.worldEpoch else { return }
                 let err = await model.setNationNavalDoctrine(nation: chosen, mission: m.rawValue)
+                guard epoch == model.worldEpoch else { return }
+                sendingEpoch = nil
                 onMessage(err ?? "\(name)全水师已奉行「\(m.label)」")
             }
         } label: {

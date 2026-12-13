@@ -674,11 +674,18 @@ struct Row: View {
 struct Divider2: View { var body: some View { Rectangle().fill(Theme.hairline).frame(height: 0.75).padding(.horizontal, 4) } }
 
 struct NationChip: View {
-    let map: WorldMap; let nation: Int
+    let map: WorldMap
+    let nation: Int
+    var state: GameState? = nil
+
     var body: some View {
+        let meta = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
+        let color = state.map { MilitaryOverview.resolvedNationColor(nation, state: $0, map: map) }
+            ?? meta.map { Names.color($0.color) } ?? Theme.ink2.opacity(0.45)
+        let name = state.flatMap { MilitaryOverview.resolvedNationName(nation, state: $0, map: map) } ?? meta?.name ?? "无主"
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(nation >= 0 && nation < map.meta.nations.count ? Names.color(map.meta.nations[nation].color) : Theme.ink2.opacity(0.45)).frame(width: 12, height: 12)
-            Text(nation >= 0 && nation < map.meta.nations.count ? map.meta.nations[nation].name : "无主").font(Theme.section).foregroundStyle(Theme.ink)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 12, height: 12)
+            Text(name).font(Theme.section).foregroundStyle(Theme.ink)
         }
     }
 }

@@ -1164,8 +1164,9 @@ enum FleetText {
 struct FleetRow: View {
     let map: WorldMap
     let fleet: GameState.Fleet
+    var liveTint: Color? = nil
     var body: some View {
-        let tint = fleet.nation >= 0 && fleet.nation < map.meta.nations.count ? Names.color(map.meta.nations[fleet.nation].color) : Theme.ink2
+        let tint = liveTint ?? (map.meta.nations.indices.contains(fleet.nation) ? Names.color(map.meta.nations[fleet.nation].color) : Theme.ink2)
         let isFighting = fleet.decision == "busy"
         let isBlockading = fleet.blockading == true || fleet.decision == "attacking"
         let isEscorting = fleet.escorting == true

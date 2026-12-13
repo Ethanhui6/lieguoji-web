@@ -172,7 +172,7 @@ struct NationSheet: View {
                         ViewBoundary { focusPage(focus, info: shownInfo, map: map, state: state, meta: meta) }
                     } else {
                     let lex = LocalizationEngine.lexicon(culture: shownInfo?.culture ?? s.culture ?? meta?.culture, polity: shownInfo?.polity ?? s.polity ?? meta?.polity, style: shownInfo?.style)
-                    SheetHeader(title: s.name ?? shownInfo?.name ?? meta?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: meta.map { Names.color($0.color) }, seal: "龙")
+                    SheetHeader(title: s.name ?? shownInfo?.name ?? meta?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: MilitaryOverview.resolvedNationColor(nation, state: state, map: map), seal: "龙")
                     // 第 0 帧即以实时同步态渲染核心四格数字与主签，配合州郡页预取缓存，切换瞬间绝不出现空白或数字跳闪。
                     StatStrip(tiles: [
                         StatTile(label: "疆域", value: "\(s.provinces)\(lex.adminUnit)", edit: s.alive ? { paint(nation) } : nil),

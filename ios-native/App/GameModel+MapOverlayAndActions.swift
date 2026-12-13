@@ -525,8 +525,13 @@ extension GameModel {
     }
     /// 全军交 AI: these armies (every player-commanded army and fleet when empty) back to the war council.
     func releaseToAI(armies: [Int]) async -> (ok: Bool, reason: String) {
+        let epoch = worldEpoch
         let out = await native.releaseToAI(armies.compactMap { army($0)?.id })
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "已切换对局。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "已切换对局。") }
+            apply(next)
+        }
         return (out.ok, out.reason)
     }
     func nationHistory(_ n: Int) async -> [GameState.Event] {

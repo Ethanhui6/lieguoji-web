@@ -19,40 +19,62 @@ struct GameBottomChrome: View {
     let say: (String) -> Void
     let onEntered: () -> Void
 
+    private var showUndo: Bool {
+        panel == nil && !model.replayActive && !hiddenByMode && model.recentUndoOrder != nil
+    }
+
     private var showMicroDock: Bool {
-        panel == nil && !model.replayActive && !hiddenByMode && (controller.selectedArmy != nil || controller.selectedFleet != nil)
+        hudVisible && panel == nil && !model.replayActive && !hiddenByMode && (controller.selectedArmy != nil || controller.selectedFleet != nil)
+    }
+
+    private var showPortraitBar: Bool {
+        !landscape && hudVisible && !hiddenByMode
+    }
+
+    private func undoBar(_ undo: GameModel.RecentMilitaryOrder) -> some View {
+        HStack(spacing: 10) {
+            InkIcon(glyph: .rewind, size: 13.5, weight: 1.85)
+                .foregroundStyle(Theme.tealInk)
+            Text("已下达：\(undo.summary)")
+                .font(Theme.label)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                GameFeel.shared.tap()
+                let orderID = undo.id
+                Task { await model.undoRecentMilitaryOrder(id: orderID) }
+            } label: {
+                Text("撤回军令")
+                    .font(Theme.kai(13))
+                    .foregroundStyle(Theme.onAccent)
+                    .fixedSize()
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 32)
+                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .frame(minHeight: GiltTokens.Space.minTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltPrimary)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(minHeight: GiltTokens.Space.minTouch)
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .frame(maxWidth: landscape ? 560 : .infinity)
+        .padding(.leading, landscape ? max(leadSafe, 12) : 12)
+        .padding(.trailing, landscape ? max(trailSafe, 12) : 12)
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            if let undo = model.recentUndoOrder, panel == nil, !model.replayActive, !hiddenByMode {
-                HStack(spacing: 10) {
-                    InkIcon(glyph: .rewind, size: 13.5, weight: 1.85)
-                        .foregroundStyle(Theme.tealInk)
-                    Text("已下达：\(undo.summary)")
-                        .font(Theme.label)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                    Button {
-                        GameFeel.shared.tap()
-                        Task { await model.undoRecentMilitaryOrder() }
-                    } label: {
-                        Text("撤回军令")
-                            .font(Theme.kai(13))
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 32)
-                            .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.giltPrimary)
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
-                .frame(minHeight: 44)
-                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            if let undo = model.recentUndoOrder, showUndo {
+                undoBar(undo)
+                    .padding(.bottom, (!showMicroDock && !showPortraitBar) ? 8 : 0)
+                    .allowsHitTesting(showUndo)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if showMicroDock {
                 GameTacticalMicroDock(
@@ -66,21 +88,21 @@ struct GameBottomChrome: View {
                     show: show,
                     say: say
                 )
+                .allowsHitTesting(showMicroDock)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !landscape {
+            if showPortraitBar {
                 GamePortraitBottomBar(model: model, activeTab: panel?.tab, totalWidth: totalWidth, tabMarker: tabMarker, show: show)
+                    .allowsHitTesting(showPortraitBar)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(GameView.hudSpring, value: showUndo)
         .animation(GameView.hudSpring, value: showMicroDock)
+        .animation(GameView.hudSpring, value: showPortraitBar)
         .animation(Motion.panel, value: controller.selectedArmy)
         .animation(Motion.panel, value: controller.selectedFleet)
-        .offset(y: (hudVisible || showMicroDock) ? 0 : 96)
-        .scaleEffect((hudVisible || showMicroDock) ? 1 : 0.96, anchor: .bottom)
-        .opacity((hudVisible || showMicroDock) ? 1 : 0)
-        .animation(GameView.hudSpring, value: hudVisible)
-        .opacity(hiddenByMode ? 0 : 1)
-        .allowsHitTesting((hudVisible || showMicroDock) && !hiddenByMode)
+        .allowsHitTesting(showUndo || showMicroDock || showPortraitBar)
         .task {
             try? await Task.sleep(nanoseconds: 60_000_000)
             onEntered()
@@ -137,6 +159,41 @@ struct GameTacticalMicroDock: View {
         .padding(.leading, landscape ? max(leadSafe, 12) : 12)
         .padding(.trailing, landscape ? max(trailSafe, 12) : 12)
         .padding(.bottom, landscape ? 8 : 0)
+        .onChange(of: model.worldEpoch) { _, _ in busy = false }
+    }
+
+    private func nationName(_ n: Int, map: WorldMap) -> String? {
+        if let state = model.state, state.nations.indices.contains(n),
+           let raw = state.nations[n].name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let short = MapLayers.stateLabel(raw, full: false).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !short.isEmpty { return short }
+        }
+        if map.meta.nations.indices.contains(n) {
+            let raw = map.meta.nations[n].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty {
+                let short = MapLayers.stateLabel(raw, full: false).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !short.isEmpty { return short }
+            }
+        }
+        return nil
+    }
+
+    private func unitTitle(nation n: Int, name: String, map: WorldMap) -> String {
+        let unitName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let nationLabel = nationName(n, map: map) else { return unitName }
+        return unitName.isEmpty ? nationLabel : "\(nationLabel) · \(unitName)"
+    }
+
+    private func nationColor(_ n: Int, map: WorldMap) -> Color {
+        if let state = model.state, state.nations.indices.contains(n),
+           let css = state.nations[n].color?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
+            return Names.color(css)
+        }
+        if map.meta.nations.indices.contains(n) {
+            let css = map.meta.nations[n].color.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !css.isEmpty { return Names.color(css) }
+        }
+        return Theme.ink2
     }
 
     private func fieldOrderLabel(_ raw: String?) -> String {
@@ -168,12 +225,15 @@ struct GameTacticalMicroDock: View {
 
     @ViewBuilder
     private func armyDock(map: WorldMap, armyIndex: Int, army a: GameState.Army) -> some View {
-        let nation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
-        let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
+        let titleText = unitTitle(nation: a.nation, name: a.name, map: map)
+        let tint = nationColor(a.nation, map: map)
         let fighting = a.status == "fighting"
         let blocked = !fighting && a.travel == "blocked"
         let canHalt = a.travel == "moving" || a.travel == "blocked"
-        let blockedNote: String? = blocked ? UnitOrderReading(army: a).note : nil
+        let blockedNote: String? = blocked ? UnitOrderReading(army: a).note.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        } : nil
         let statusLabel: String = fighting
             ? "交战中"
             : (blocked
@@ -181,9 +241,10 @@ struct GameTacticalMicroDock: View {
                 : (a.travel == "moving" ? "行军中" : (a.manual ? "亲控待命" : "军议自动")))
         let marchingThis = controller.marchingArmy == armyIndex && !marchRetreat
         let retreatingThis = controller.marchingArmy == armyIndex && marchRetreat
-        let sameProvCount = (model.state?.armies ?? []).filter {
-            $0.troops > 0 && $0.status != "destroyed" && $0.nation == a.nation && $0.province == a.province
-        }.count
+        let canSelectSameProvince = (a.embarked != true) && map.meta.provinces.indices.contains(a.province)
+        let sameProvCount = canSelectSameProvince
+            ? model.sameProvinceArmyIndices(province: a.province, nation: a.nation).count
+            : 0
         let destName: String? = a.destination.flatMap { d in
             map.meta.provinces.indices.contains(d) ? map.meta.provinces[d].name : nil
         }
@@ -274,17 +335,18 @@ struct GameTacticalMicroDock: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) {
-                            Text(a.name)
+                            Text(titleText)
                                 .font(Theme.kai(14.5))
                                 .foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: true, vertical: false)
                             armyMetrics
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(a.name)
+                            Text(titleText)
                                 .font(Theme.kai(14.5))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.82)
                             armyMetrics
                         }
                     }
@@ -337,7 +399,7 @@ struct GameTacticalMicroDock: View {
                 Text(blockedNote)
                     .font(Theme.kai(11))
                     .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -392,24 +454,28 @@ struct GameTacticalMicroDock: View {
                         disabled: busy
                     ) {
                         busy = true
-                        Task { [epoch = model.worldEpoch] in
-                            guard epoch == model.worldEpoch, controller.selectedArmyId == a.id,
+                        let epoch = model.worldEpoch
+                        Task {
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedArmyId == nil || controller.selectedArmyId == a.id),
                                   let active = model.resolveArmy(id: a.id, fallback: nil), active.army.nation == a.nation else {
-                                busy = false
-                                say("军团已变动，请核对去向。")
+                                if epoch == model.worldEpoch { say("军团已变动，请核对去向。") }
                                 return
                             }
                             if active.army.travel == "moving" || active.army.travel == "blocked" {
-                                if let err = await model.order(army: active.index, to: nil) { say(err) }
-                                else { say("\(a.name)已原地止步待命") }
+                                let err = await model.order(army: active.index, to: nil)
+                                guard epoch == model.worldEpoch else { return }
+                                if let err { say(err) }
+                                else { say("\(active.army.name)已原地止步待命") }
                             } else {
-                                let out = await model.armyAction("holdArmy", armyId: a.id)
+                                let out = await model.armyAction("holdArmy", armyId: active.army.id)
+                                guard epoch == model.worldEpoch else { return }
                                 say(out.message)
                             }
                             controller.marchingArmy = nil
                             marchRetreat = false
                             model.refreshArmies()
-                            busy = false
                         }
                     }
 
@@ -421,10 +487,18 @@ struct GameTacticalMicroDock: View {
                     ) {
                         let nxt = nextFieldOrder(a.fieldOrder)
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.setArmyFieldOrder(armyId: a.id, order: nxt.key)
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedArmyId == nil || controller.selectedArmyId == a.id),
+                                  let active = model.resolveArmy(id: a.id, fallback: nil), active.army.nation == a.nation else {
+                                if epoch == model.worldEpoch { say("军团已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.setArmyFieldOrder(armyId: active.army.id, order: nxt.key)
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message.isEmpty ? "已切为\(nxt.label)" : out.message)
-                            busy = false
                         }
                     }
 
@@ -434,24 +508,41 @@ struct GameTacticalMicroDock: View {
                         accent: false,
                         disabled: busy
                     ) {
-                        let count = model.selectSameProvinceArmiesForRTS(province: a.province, nation: a.nation)
-                        if count > 0 {
-                            controller.marchingArmy = nil
-                            say("已选中本州 \(count) 支友军，点选目标州郡协同进军")
-                        } else {
-                            controller.boxSelecting = true
-                            say("在地图拖出方框选择多支军团")
+                        if canSelectSameProvince && sameProvCount > 1,
+                           let active = model.resolveArmy(id: a.id, fallback: nil),
+                           active.army.nation == a.nation,
+                           active.army.embarked != true,
+                           map.meta.provinces.indices.contains(active.army.province) {
+                            let count = model.selectSameProvinceArmiesForRTS(province: active.army.province, nation: active.army.nation)
+                            if count > 0 {
+                                controller.marchingArmy = nil
+                                marchRetreat = false
+                                say("已选中本州 \(count) 支友军，点选目标州郡协同进军")
+                                return
+                            }
                         }
+                        controller.marchingArmy = nil
+                        marchRetreat = false
+                        controller.boxSelecting = true
+                        say("在地图拖出方框选择多支军团")
                     }
 
                     if a.troops >= 4000 && !fighting {
                         microPill(title: "分兵", glyph: .mergeArmy, accent: false, disabled: busy) {
                             busy = true
+                            let epoch = model.worldEpoch
                             Task {
-                                let out = await model.armyAction("splitArmy", armyId: a.id)
+                                defer { if epoch == model.worldEpoch { busy = false } }
+                                guard epoch == model.worldEpoch,
+                                      (controller.selectedArmyId == nil || controller.selectedArmyId == a.id),
+                                      let active = model.resolveArmy(id: a.id, fallback: nil), active.army.nation == a.nation else {
+                                    if epoch == model.worldEpoch { say("军团已变动，请核对去向。") }
+                                    return
+                                }
+                                let out = await model.armyAction("splitArmy", armyId: active.army.id)
+                                guard epoch == model.worldEpoch else { return }
                                 say(out.message)
                                 model.refreshArmies()
-                                busy = false
                             }
                         }
                     }
@@ -464,11 +555,19 @@ struct GameTacticalMicroDock: View {
                         disabled: busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("armyManual", armyId: a.id, flag: !a.manual)
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedArmyId == nil || controller.selectedArmyId == a.id),
+                                  let active = model.resolveArmy(id: a.id, fallback: nil), active.army.nation == a.nation else {
+                                if epoch == model.worldEpoch { say("军团已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("armyManual", armyId: active.army.id, flag: !active.army.manual)
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
                             model.refreshArmies()
-                            busy = false
                         }
                     }
                 }
@@ -481,8 +580,8 @@ struct GameTacticalMicroDock: View {
 
     @ViewBuilder
     private func fleetDock(map: WorldMap, fleetIndex: Int, fleet f: GameState.Fleet) -> some View {
-        let nation = map.meta.nations.indices.contains(f.nation) ? map.meta.nations[f.nation] : nil
-        let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
+        let titleText = unitTitle(nation: f.nation, name: f.name, map: map)
+        let tint = nationColor(f.nation, map: map)
         let sailingThis = controller.marchingFleet == fleetIndex
         let hullPct = Int((f.hull * 100).rounded())
         let curMission = f.mission ?? "patrol"
@@ -551,17 +650,18 @@ struct GameTacticalMicroDock: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) {
-                            Text(f.name)
+                            Text(titleText)
                                 .font(Theme.kai(14.5))
                                 .foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: true, vertical: false)
                             fleetMetrics
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(f.name)
+                            Text(titleText)
                                 .font(Theme.kai(14.5))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.82)
                             fleetMetrics
                         }
                     }
@@ -634,12 +734,20 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.fleetBreakBlockade(id: f.id)
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.fleetBreakBlockade(id: active.fleet.id)
+                            guard epoch == model.worldEpoch else { return }
                             say(out.reason)
                             GameFeel.shared.notify(out.ok ? .success : .error)
                             if out.ok { controller.marchingFleet = nil }
-                            busy = false
                         }
                     }
 
@@ -650,10 +758,18 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("fleetMission", armyId: f.id, text: "escort")
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("fleetMission", armyId: active.fleet.id, text: "escort")
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
-                            busy = false
                         }
                     }
 
@@ -664,10 +780,18 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("fleetMission", armyId: f.id, text: "blockade")
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("fleetMission", armyId: active.fleet.id, text: "blockade")
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
-                            busy = false
                         }
                     }
 
@@ -678,10 +802,18 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("fleetMission", armyId: f.id, text: "patrol")
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("fleetMission", armyId: active.fleet.id, text: "patrol")
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
-                            busy = false
                         }
                     }
 
@@ -693,10 +825,18 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("fleetRepair", armyId: f.id)
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("fleetRepair", armyId: active.fleet.id)
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
-                            busy = false
                         }
                     }
 
@@ -708,11 +848,19 @@ struct GameTacticalMicroDock: View {
                         disabled: lost || busy
                     ) {
                         busy = true
+                        let epoch = model.worldEpoch
                         Task {
-                            let out = await model.armyAction("fleetManual", armyId: f.id, flag: !f.manual)
+                            defer { if epoch == model.worldEpoch { busy = false } }
+                            guard epoch == model.worldEpoch,
+                                  (controller.selectedFleetId == nil || controller.selectedFleetId == f.id),
+                                  let active = model.resolveFleet(id: f.id, fallback: nil), active.fleet.nation == f.nation else {
+                                if epoch == model.worldEpoch { say("舰队已变动，请核对去向。") }
+                                return
+                            }
+                            let out = await model.armyAction("fleetManual", armyId: active.fleet.id, flag: !active.fleet.manual)
+                            guard epoch == model.worldEpoch else { return }
                             say(out.message)
                             model.refreshArmies()
-                            busy = false
                         }
                     }
                 }

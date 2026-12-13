@@ -1454,6 +1454,9 @@ import LieguojiCore
         didSet {
             discardReplaySession()
             unitOrderLedger.reset()
+            recentUndoTask?.cancel()
+            recentUndoTask = nil
+            recentUndoOrder = nil
         }
     }
 
@@ -4688,7 +4691,11 @@ import LieguojiCore
         } else if province == nil {
             controller.route = []
         }
-        let err = await finish(native.order(armyId: a.id, province: province ?? -1))
+        let epoch = worldEpoch
+        let result = await native.order(armyId: a.id, province: province ?? -1)
+        guard epoch == worldEpoch else { return "已切换对局。" }
+        let err = await finish(result)
+        guard epoch == worldEpoch else { return "已切换对局。" }
         if err != nil {
             controller.route = prevRoute
         } else if let p = province, p >= 0 {
@@ -4712,22 +4719,32 @@ import LieguojiCore
     }
 
     /// 一键撤回刚才下达的调兵/前线令：立即令涉及军团原地止步并清除预览线。
-    func undoRecentMilitaryOrder() async {
-        guard let order = recentUndoOrder else { return }
+    func undoRecentMilitaryOrder(id: UUID) async {
+        guard let order = recentUndoOrder, order.id == id, !replayActive else { return }
+        let epoch = worldEpoch
         recentUndoTask?.cancel()
         recentUndoTask = nil
         recentUndoOrder = nil
-        controller.route = []
         let out = await native.rtsHalt(order.armyIds, nation: order.nation)
+        guard epoch == worldEpoch, !replayActive, recentUndoOrder == nil else { return }
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch, !replayActive, recentUndoOrder == nil else { return }
             apply(next)
         }
-        notice = "已撤回军令：\(order.summary)"
+        if out.ok {
+            controller.route = []
+            notice = out.reason.isEmpty ? "已撤回军令，部队就地止步。" : out.reason
+        } else {
+            notice = out.reason.isEmpty ? "这道军令未能撤回。" : out.reason
+        }
         forcePublishForAction()
     }
     func fleetBreakBlockade(id: String) async -> (ok: Bool, reason: String) {
+        let epoch = worldEpoch
         let out = await native.fleetBreakBlockade(id: id)
+        guard epoch == worldEpoch else { return (false, "已切换对局。") }
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "已切换对局。") }
             apply(next)
             if pageOpen { forcePublishForAction() }
         }
@@ -4735,12 +4752,19 @@ import LieguojiCore
         return (out.ok, out.reason)
     }
 
-    func selectSameProvinceArmiesForRTS(province: Int, nation: Int) -> Int {
-        guard let state else { return 0 }
-        let matched = state.armies.enumerated().compactMap { idx, a -> Int? in
-            guard a.troops > 0, a.status != "destroyed", a.nation == nation, a.province == province else { return nil }
+    // The command and its count must use exactly the same set of land units.
+    func sameProvinceArmyIndices(province: Int, nation: Int) -> [Int] {
+        guard province >= 0, nation >= 0, let state else { return [] }
+        return state.armies.enumerated().compactMap { idx, a -> Int? in
+            guard a.troops > 0, a.status != "destroyed", a.embarked != true,
+                  a.nation == nation, a.province == province else { return nil }
             return idx
         }
+    }
+
+    func selectSameProvinceArmiesForRTS(province: Int, nation: Int) -> Int {
+        guard let state else { return 0 }
+        let matched = sameProvinceArmyIndices(province: province, nation: nation)
         guard !matched.isEmpty else { return 0 }
         controller.selectedArmy = nil
         controller.selectedArmyId = nil
@@ -4771,9 +4795,11 @@ import LieguojiCore
     /// Returns nil on success, or the engine's reason.
     /// v16.1.0：将全部 71 处玩家指令回包的大体积 GameState JSON 解码移出 @MainActor 后台线程，彻底消除下令/宣战/划疆/颁诏瞬间的 15–50ms 主线程卡顿！
     func finish(_ result: (ok: Bool, reason: String, state: Data?)) async -> String? {
+        let epoch = worldEpoch
         nationInfoCache.removeAll(keepingCapacity: true)
         financeInfoCache.removeAll(keepingCapacity: true)
         if let data = result.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return "已切换对局。" }
             apply(next)
             if pageOpen { forcePublishForAction() }
         }

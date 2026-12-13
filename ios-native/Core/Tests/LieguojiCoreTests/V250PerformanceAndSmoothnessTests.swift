@@ -86,12 +86,23 @@ final class V250PerformanceAndSmoothnessTests: XCTestCase {
         XCTAssertNotNil(reloadedTwice.mapJSON, "二轮存读后不得丢失 mapJSON")
 
         // 重算气候必须使静态块缓存失效，重新保存后新地图生效
+        let originalHash = reloaded.computeStaticsHash
+        let originalLakes = reloaded.statics.lakeBarrierV1.optionalString
+        let beforeEdit = try XCTUnwrap(reloaded.captureCompactSaveSnapshot())
+        let originalBlock = try XCTUnwrap(beforeEdit.cachedStatics)
         let reclimatedMap = try reloaded.reclimate(inputs, precipitation: 1.35, temperatureOffset: -4.0, north: 72, south: -58)
         XCTAssertNotEqual(reclimatedMap, originalMap, "气候参数变动应产生新的地图数据")
+        XCTAssertNotEqual(reloaded.computeStaticsHash, originalHash)
+        // A previous autosave can finish while the new map is being drawn.
+        reloaded.installCachedFullStaticsCompressed(data: originalBlock, isCompressed: beforeEdit.cachedStaticsCompressed,
+                                                   forHash: beforeEdit.hashBytes)
         let postReclimateSave = reloaded.saveCompressed()
         let reloadedPostReclimate = try NativeEngine(world: postReclimateSave)
         let restoredReclimatedMap = try XCTUnwrap(reloadedPostReclimate.mapJSON)
         XCTAssertEqual(restoredReclimatedMap.count, reclimatedMap.count, "reclimate() 失效静态缓存后重新存读必须保留新气候地图")
+        XCTAssertEqual(restoredReclimatedMap, reclimatedMap)
+        XCTAssertEqual(reloadedPostReclimate.statics.lakeBarrierV1.optionalString, originalLakes)
+        XCTAssertEqual(reloadedPostReclimate.computeStaticsHash, reloaded.computeStaticsHash)
     }
 
     func testDirectStateHandoffZeroJSONParity() throws {

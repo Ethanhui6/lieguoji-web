@@ -35,7 +35,7 @@
 
 ## 上一批 · 40.4.4 至 40.5.3
 
-**10/10 版已推送**　[83687e97](https://github.com/Ethanhui6/lieguoji-web/commit/83687e97) · [本批 iOS 构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49125616088)。
+**10/10 版已推送**　[40.5.3 修复提交](https://github.com/Ethanhui6/lieguoji-web/commit/0291f4d9) · [iOS 构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49130170034)。已修复[首轮](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49125616088)发现的旧局军令提示和重算气候后保存旧图的问题。
 
 **分工**　Codex 负责地图、行军、接战、城镇和本批推送。反重力 CLI 负责界面与军情名单。
 

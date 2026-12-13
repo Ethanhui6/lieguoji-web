@@ -3170,11 +3170,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let from = old.project(point: visible), to = old.project(point: anchor)
                 // A delayed gate update may arrive after the flag crossed it.
                 // Stay on the shared forward leg instead of walking back.
-                if from.dist > to.dist, to.perpErr < 0.02,
+                if from.dist > to.dist, from.perpErr < 0.02, to.perpErr < 0.02,
                    var ahead = Self(hash: hash, start: anchor, waypoints: waypoints,
                                     speedPerSimDay: speed, anchor: anchor, now: now) {
                     let projected = ahead.project(point: visible)
-                    if projected.perpErr < 0.002 && projected.dist <= gap + 0.01 {
+                    // Compare distance along the old shore, not the straight
+                    // chord across a bend. A different branch or U-turn must
+                    // still rejoin at the order's actual point of departure.
+                    let travelled = from.dist - to.dist
+                    if projected.dist > 0, projected.perpErr < 0.02,
+                       abs(projected.dist - travelled) < 0.04 {
                         ahead.localDist = projected.dist
                         return ahead
                     }

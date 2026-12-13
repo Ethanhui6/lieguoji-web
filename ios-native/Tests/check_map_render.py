@@ -545,6 +545,21 @@ func testRouteHandoff() {
     let forward = PathMotionState.joined(hash: 6, visible: SIMD2(1, 4), anchor: bank[0], waypoints: Array(bank.dropFirst()),
                                          speed: 2, now: 2, overland: true, previous: detour)!
     precondition(forward.sample(atDist: forward.localDist).pos == SIMD2(1, 4))
+    // A delayed gate can be behind two bends, even if the flag and
+    // gate are just four units apart as the crow flies.
+    let bent = PathMotionState.joined(hash: 7, visible: SIMD2(4, 1), anchor: bank[0], waypoints: Array(bank.dropFirst()),
+                                      speed: 2, now: 3, overland: true, previous: detour)!
+    precondition(bent.localDist == 7 && bent.sample(atDist: bent.localDist + 0.5).pos == SIMD2(4, 0.5))
+    let drift = PathMotionState.joined(hash: 8, visible: SIMD2(2, 4), anchor: bank[0], waypoints: [SIMD2(4, 4.012), bank[2]],
+                                       speed: 2, now: 4, overland: true, previous: detour)!
+    precondition(drift.sample(atDist: drift.localDist + 0.1).pos.x > 2)
+    let reverse = PathMotionState.joined(hash: 9, visible: SIMD2(2, 4), anchor: bank[0], waypoints: [SIMD2(-4, 4)],
+                                         speed: 2, now: 5, overland: true, previous: detour)!
+    precondition(reverse.sample(atDist: reverse.localDist + 0.1).pos.x < 2)
+    let loop = PathMotionState.joined(hash: 10, visible: SIMD2(2, 4), anchor: bank[0],
+                                      waypoints: [.zero, SIMD2(2, 0), SIMD2(2, 4), SIMD2(6, 4)],
+                                      speed: 2, now: 6, overland: true, previous: detour)!
+    precondition(loop.localDist == 0 && loop.points[1] == bank[0])
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()

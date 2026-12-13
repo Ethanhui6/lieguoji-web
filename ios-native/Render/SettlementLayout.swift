@@ -129,6 +129,7 @@ struct SettlementLayout: Sendable {
         var alternateWard = false
         var alternateQuay = false
         var displayOnly = false
+        var adjacentPalace: (city: Int, radius: Float)?
         var room: Float { min(clearance, neighbor) }
         func scaleClass(capital: Bool?, modern: Bool) -> (palace: Bool, medium: Bool, target: Float, radius: Float) {
             let palace = capital == true && !modern
@@ -167,6 +168,11 @@ struct SettlementLayout: Sendable {
         roads = approaches
         let cities = map.meta.cities, marks = MapLayers.cityMarks(map)
         let styles = openingStyles ?? Self.openingStyles(map)
+        let courts = Set(map.meta.nations.compactMap { nation -> Int? in
+            guard cities.indices.contains(nation.capital) else { return nil }
+            let province = cities[nation.capital].province
+            return styles.indices.contains(province) && styles[province] == 0 ? nation.capital : nil
+        })
         // Use the opening population, not a live census that could make a block
         // disappear during a march. Hand-drawn maps may have no economic data.
         var population: [Int: Int] = [:]
@@ -337,6 +343,51 @@ struct SettlementLayout: Sendable {
                     consider(normal,initial.sea ? min(d * 0.9,step) : step)
                 }
             }
+            // At a confluence, walking away from the nearest bank can run
+            // directly into a second bank. Search the other dry directions
+            // once, never during zoom. Keep the original route and province.
+            if courts.contains(i), room < 4.1, dryLots[i] == nil, initial?.sea == false,
+               let origin = picker.cell(atX:p.x,y:p.y), map.isLand(origin) {
+                let original = (center,room,bank)
+                let limit = min(3.2, neighbor * 0.55)
+                for step in [limit*0.50, limit*0.75, limit*0.90, limit] where neighbor - step > room + 0.01 {
+                    for axis in 0..<32 {
+                        let theta = Float(axis) * .pi / 16
+                        let dir = SIMD2(cos(theta),sin(theta))
+                        let q = p + dir * step
+                        guard let cell = picker.cell(atX:q.x,y:q.y), map.isLand(cell),
+                              map.province.indices.contains(cell), Int(map.province[cell]) == city.province else { continue }
+                        // Starting on dry ground, never move through a river
+                        // or across a channel to gain building space.
+                        let (space,_,edge) = clearance(q)
+                        let better = min(space,neighbor-step)
+                        guard better > room + 0.01, edge?.sea != true,
+                              d + space > step + 0.005 else { continue }
+                        center = q
+                        room = better
+                        bank = edge
+                    }
+                }
+                if center != original.0, let approaches, let links = approaches.links[i] {
+                    // A larger hall cannot cost a previously connected gate.
+                    // Use the same bank setback as the final instance.
+                    func hall(_ q: SIMD2<Float>, _ space: Float, _ shore: Bank?) -> Instance {
+                        let lot = Plot(index:i, province:city.province, point:p, center:q,
+                                       clearance:space, neighbor:neighbor, isSeat:true, largeSeat:true,
+                                       localStyle:0, bank:shore, variation:0, grade:.zero)
+                        let radius = lot.scaleClass(capital:true,modern:false).radius
+                        return Instance(city:i,province:city.province,anchor:p,center:q,
+                                        factor:min(1,space/radius),shape:3,detailed:true)
+                    }
+                    let before = hall(original.0,original.1,original.2)
+                    let after = hall(center,room,bank)
+                    if after.factor <= before.factor || links.contains(where: {
+                        approaches.lane($0,site:before) != nil && approaches.lane($0,site:after) == nil
+                    }) {
+                        (center,room,bank) = original
+                    }
+                }
+            }
             let style = styles.indices.contains(city.province) ? styles[city.province] : 1
             let seed = city.id.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
             let free = neighbor - Self.square(center-p).squareRoot()
@@ -375,6 +426,29 @@ struct SettlementLayout: Sendable {
             if let edge = p.frontage(factor: min(target,p.room/radius), radius: radius), !edge.lake {
                 if let j = lastQuay[edge.sea] { points[i].alternateQuay = !points[j].alternateQuay }
                 lastQuay[edge.sea] = i
+            }
+        }
+        // Cap only the neighbouring town footprint in a confined valley.
+        // Use a static catchment, independent of viewport and pan direction.
+        for (k, court) in points.enumerated() where courts.contains(court.index) && !court.displayOnly {
+            let section = court.scaleClass(capital:true,modern:false)
+            let size = min(1, court.room / section.radius)
+            guard size < 0.88 else { continue }
+            for direction in [-1,1] {
+                var j = k + direction
+                while points.indices.contains(j) {
+                    let slot = j, other = points[j]
+                    let delta = other.point - court.point
+                    if abs(delta.x) > 16 { break }
+                    j += direction
+                    guard !other.displayOnly, other.localStyle == court.localStyle,
+                          Self.square(delta) < 256, !courts.contains(other.index) else { continue }
+                    let fade = min(1,max(0,(Self.square(delta).squareRoot()-12)/4))
+                    let radius = max(1.23,size*3.28) + fade*3.2
+                    if radius < (other.adjacentPalace?.radius ?? .infinity) {
+                        points[slot].adjacentPalace = (court.index,radius)
+                    }
+                }
             }
         }
         plots = points
@@ -443,16 +517,23 @@ struct SettlementLayout: Sendable {
             if abs(Double(plot.point.y) - camera.centerY) > e.y + 9 { continue }
             let capital = capitals[plot.index]
             let (palace,medium,target,radius) = plot.scaleClass(capital: capital, modern: modern)
-            let factor = min(target * growth,plot.room/radius)
+            var ceiling = target
+            if capital == nil, !modern, let court = plot.adjacentPalace, capitals[court.city] == true {
+                ceiling = min(target, court.radius / (medium ? 4.16 : 2.96))
+            }
+            let factor = min(ceiling * growth,plot.room/radius)
             if factor*scale < (palace ? 0.82 : 1.9) { continue }
             let center = plot.center
             let p = camera.toScreen(x: Double(center.x),y: Double(center.y),viewport: viewport)
-            let facing = plot.frontage(factor: min(target,plot.room/radius), radius: radius)?.outward
+            let facing = plot.frontage(factor: min(ceiling,plot.room/radius), radius: radius)?.outward
             let waterfront = plot.frontage(factor: factor, radius: radius)
             let reach = waterfront.map { $0.distance + 1.3 * factor } ?? 0
             let extent = Double(max(factor*radius, reach)*scale)
             if p.x < -extent || p.y < -extent || p.x > viewport.width+extent || p.y > viewport.height+extent { continue }
-            let detailScale = scale * min(1, factor / target)
+            // The same plot must keep its LOD across a change of era,
+            // including while the camera is inside the hysteresis band.
+            let detailRoom: Float = capital == true ? 3.20 : radius * target
+            let detailScale = scale * min(growth, plot.room / detailRoom)
             let high = detailScale >= (old.contains(plot.index) ? 16.5 : 18)
             // Preserve the lot, area rank, quay selection and LOD hysteresis.
             // Only reduce the displayed assembly if its outer corner would

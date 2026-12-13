@@ -86,6 +86,17 @@ import LieguojiCore
         let lens = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:34).oriented(heading:0,pitch:0.61)
         let visible = layout.visible(camera:lens,viewport:(390,844),modern:false,capitals:capitals(map),previous:[])
         let site = visible.first { $0.city == 85 }!
+        precondition(site.factor > 0.34 && site.detailed && site.anchor == P(city.x,city.y))
+        let picker = CellPicker(map:map), rivers = RiverBankIndex(map.rivers)
+        let plot = picker.cell(atX:site.center.x,y:site.center.y)!
+        precondition(map.isLand(plot) && Int(map.province[plot]) == site.province)
+        for row in -7...7 {
+            for col in -7...7 {
+                let p = site.center + site.half * P(Float(col)/7, Float(row)/7)
+                precondition(map.isLand(picker.cell(atX:p.x,y:p.y)!))
+                precondition(rivers.nearest(to:p,within:0.0001) == nil)
+            }
+        }
         let road = map.cityRoads.first { $0.city == 85 && $0.fromID == 3682 && $0.toID == 3660 }!
         let path = routes.lane(road,site:site)!
         let scene = SettlementRoutes(visible,roads:routes)

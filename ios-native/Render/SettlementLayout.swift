@@ -259,6 +259,7 @@ struct SettlementLayout: Sendable {
         // The nearest water still limits building size. Only the landing
         // and its footpath may slide along that same river bank.
         var riverLanding: (edge: Bank, radius: Float, limit: Float)?
+        var jointRiverSite = false
         let variation: UInt32
         var grade: SIMD2<Float>
         var alternateWard = false
@@ -301,6 +302,9 @@ struct SettlementLayout: Sendable {
             return (palace, medium, target, radius)
         }
         func frontage(factor: Float, radius: Float) -> Bank? {
+            if jointRiverSite, let riverLanding {
+                return riverLanding.edge.distance <= factor*(radius+3.5) ? riverLanding.edge : nil
+            }
             guard let bank, bank.distance > 0, bank.distance <= factor * (radius + 1.35) else { return nil }
             if bank.distance + 1.3 * factor <= neighbor {
                 if let riverLanding, radius == riverLanding.radius, factor <= riverLanding.limit {
@@ -329,12 +333,14 @@ struct SettlementLayout: Sendable {
     /// quay path, follow the actual river on its dry side, without moving
     /// the settlement, widening its lot or granting a new harbour.
     private static func localLanding(_ plot: Plot, map: WorldMap, picker: CellPicker,
-                                     river: RiverBankIndex, roads: SettlementRoads) -> (Bank,Float,Float)? {
+                                     river: RiverBankIndex, roads: SettlementRoads,
+                                     previousTown: Instance? = nil) -> (Bank,Float,Float)? {
         typealias P = SIMD2<Float>
         let size = plot.scaleClass(capital:nil,modern:false)
         let full = min(size.target,plot.room/size.radius)
         guard !plot.displayOnly, !plot.reclaimedCoast, full > 0,
-              let bank = plot.frontage(factor:full,radius:size.radius), !bank.sea, !bank.lake else { return nil }
+              let bank = previousTown == nil ? plot.frontage(factor:full,radius:size.radius) : plot.bank,
+              !bank.sea, !bank.lake else { return nil }
         let f = plot.fittedScale(full,medium:size.medium)
         let site = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:plot.center,
                             factor:f,shape:plot.localStyle,detailed:true,bank:bank,medium:size.medium)
@@ -342,20 +348,25 @@ struct SettlementLayout: Sendable {
             guard let cell = picker.cell(atX:p.x,y:p.y), map.isLand(cell) else { return false }
             return Int(map.province[cell]) == plot.province
         }
-        let previous = site.quayLane(to:bank)
-        guard home(plot.center), !home(previous.start) || !home(previous.end) else { return nil }
+        let before = previousTown ?? site, origin = before.bank ?? bank
+        let previous = before.quayLane(to:origin)
+        guard home(plot.center), previousTown != nil || !home(previous.start) || !home(previous.end) else { return nil }
         let tangent = P(-bank.outward.y,bank.outward.x)
         func accepts(_ edge: Bank) -> Bool {
             let n = edge.outward, t = P(-n.y,n.x)
             let quay = f*edge.quayScale
             let path = site.quayWalk(to:edge)
+            if previousTown != nil {
+                guard origin.outward.x*n.x+origin.outward.y*n.y > 0.5,
+                      square(edge.point-origin.point) <= 5.6*5.6 else { return false }
+            }
             guard home(path.start), home(path.end), roads.drySetback(from:previous.end,to:path.end),
                   square(site.quayLane(to:edge).bend-plot.center) <= plot.neighbor*plot.neighbor else { return false }
             // Require a continuous nearby waterfront and a dry connection
             // between the two platforms, not a jump to the opposite bank.
             for u: Float in [0.25,0.5,0.75] {
-                let q = bank.point+(edge.point-bank.point)*u
-                if river.nearest(to:q,within:f*1.5) == nil { return false }
+                let q = origin.point+(edge.point-origin.point)*u
+                if river.nearest(to:q,within:max(f,before.factor)*1.5) == nil { return false }
             }
             for i: Float in [-1,0,1] {
                 let shore = edge.point+t*(1.38*quay*i)
@@ -377,7 +388,7 @@ struct SettlementLayout: Sendable {
             for road in roads.links[site.city] ?? [] {
                 if let lane = roads.approach(road,site:moved) {
                     if lane.overlaps(centre:edge.point-n*half.y,half:half,normal:n) { return false }
-                } else if roads.shoreConnection(road,site:site,avoiding:[site]) != nil &&
+                } else if roads.shoreConnection(road,site:before,avoiding:[before]) != nil &&
                           roads.shoreConnection(road,site:moved,avoiding:[moved]) == nil { return false }
             }
             return true
@@ -416,6 +427,71 @@ struct SettlementLayout: Sendable {
             }
         }
         return nil
+    }
+
+    /// On a narrow bend, the first dry lot and its nearest bank can lie
+    /// on different sides of a provincial boundary. Only keep a new town
+    /// when the whole district, the river landing and every road fit.
+    private static func riverDistrict(_ plot: Plot, rims: [Edge], available: Float,
+                                      map: WorldMap, picker: CellPicker, roads: SettlementRoads,
+                                      river: RiverBankIndex,
+                                      clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
+        typealias P = SIMD2<Float>
+        let size = plot.scaleClass(capital:nil,modern:false)
+        let old = min(size.target,plot.room/size.radius)
+        guard !size.medium, !plot.displayOnly, old >= 0.12,
+              let current = picker.cell(atX:plot.center.x,y:plot.center.y), map.isLand(current),
+              Int(map.province[current]) != plot.province,
+              let bank = plot.frontage(factor:old,radius:size.radius), !bank.sea, !bank.lake,
+              let links = roads.links[plot.index], !links.isEmpty else { return plot }
+        let before = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:plot.center,
+                              factor:old,shape:plot.localStyle,detailed:true,bank:bank)
+        let serving = links.filter { roads.lane($0,site:before) != nil }
+        guard !serving.isEmpty else { return plot }
+        let near = rims.filter { square($0.closest(plot.point)-plot.point) < 5.6*5.6 }
+        // Try the perpendicular to a nearby edge first, then one short
+        // step each way along that edge. This runs once, never on a pan.
+        for ratio: Float in [1,0.83,0.67,0.5] {
+            let factor = old*ratio
+            guard factor >= min(old,0.13) else { break }
+            let reach = factor*2.96, half = P(repeating:reach)
+            for rim in near {
+                let foot = rim.closest(plot.point), v = foot-plot.point
+                let t = rim.delta*rim.inverse.squareRoot()
+                var n = P(-t.y,t.x)
+                if n.x*v.x+n.y*v.y < 0 { n = -n }
+                for side: Float in [0,-0.7,0.7] {
+                    let q = foot+t*side+n*(reach*(abs(n.x)+abs(n.y))+0.05)
+                    let distance = square(q-plot.point).squareRoot()
+                    guard distance <= 5.6, distance+4.22*factor <= available,
+                          let cell = picker.cell(atX:q.x,y:q.y), map.isLand(cell),
+                          Int(map.province[cell]) == plot.province,
+                          rims.allSatisfy({ $0.firstContact(from:q,half:half) > 1 }),
+                          roads.drySetback(from:plot.point,to:q),
+                          roads.drySetback(from:plot.center,to:q) else { continue }
+                    let (room,_,edge) = clearance(q)
+                    guard let edge, !edge.sea, !edge.lake, room >= 4.22*factor, room <= factor*9 else { continue }
+                    var candidate = plot
+                    candidate.center = q
+                    candidate.bank = edge
+                    candidate.clearance = 4.22*factor
+                    candidate.neighbor = available-distance
+                    let fit = candidate.scaleClass(capital:nil,modern:false)
+                    guard !fit.medium, fit.radius*factor <= min(room,candidate.neighbor),
+                          room <= factor*(fit.radius+3.5) else { continue }
+                    candidate.clearance = fit.radius*factor
+                    let after = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:q,
+                                         factor:factor,shape:plot.localStyle,detailed:true,bank:edge)
+                    guard serving.allSatisfy({ roads.lane($0,site:after) != nil }),
+                          let landing = localLanding(candidate,map:map,picker:picker,river:river,roads:roads,
+                                                     previousTown:before) else { continue }
+                    candidate.riverLanding = landing
+                    candidate.jointRiverSite = true
+                    return candidate
+                }
+            }
+        }
+        return plot
     }
 
     /// Some older province centres fall just across a border. Only take a
@@ -1208,6 +1284,10 @@ struct SettlementLayout: Sendable {
                                          picker:picker,map:map,
                                          roads:approaches,anchorRoom:pending.room,
                                          available:pending.available,clearance:clearance)
+                if !capitals.contains(i), plot.bank?.sea == false {
+                    plot = Self.riverDistrict(plot,rims:rim,available:pending.available,map:map,picker:picker,
+                                              roads:approaches,river:rivers,clearance:clearance)
+                }
             }
             points[slot] = plot
         }
@@ -1230,7 +1310,7 @@ struct SettlementLayout: Sendable {
                 displayCenters[plot.point] = plot.center
             }
             plot.grade = relief.slope(at:plot.center)
-            if let approaches, plot.bank?.sea == false, !capitals.contains(i) {
+            if let approaches, plot.bank?.sea == false, !capitals.contains(i), !plot.jointRiverSite {
                 plot.riverLanding = Self.localLanding(plot,map:map,picker:picker,river:rivers,roads:approaches)
             }
             if let approaches, !plot.displayOnly, approaches.links[i] != nil {

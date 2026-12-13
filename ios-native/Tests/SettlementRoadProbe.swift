@@ -115,7 +115,20 @@ import LieguojiCore
                 }
                 let path = site.quayWalk(to:bank)
                 if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
-                let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜"]
+                let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜","广州"]
+                if !modern && c.name == "广州" && c.province == 251 {
+                    precondition(!home(site.anchor) && home(site.center) && home(path.start) && home(path.end))
+                    let gates = (roads.links[i] ?? []).compactMap { roads.approach($0,site:site)?.gate.rawValue }
+                    precondition(gates.sorted() == [2,4])
+                    for zoom in [13.0,24,48] {
+                        let camera = MapCamera(centerX:Double(site.center.x),centerY:Double(site.center.y),scale:zoom)
+                            .oriented(heading:0.76,pitch:0.61)
+                        let shown = layout.visible(camera:camera,viewport:(428,926),modern:false,capitals:stations,previous:visible)
+                        let town = shown.first { $0.city == i }
+                        precondition(town?.center == site.center && town?.bank == bank)
+                    }
+                    print("Guangzhou bank and gates",bank.point,gates,"anchor",site.anchor,"district",site.center)
+                }
                 if bank.quayScale < 1 || selected.contains(c.name), home(path.start), home(path.end) {
                     let (center,radius) = bounds[i]!
                     let scale = site.factor*bank.quayScale

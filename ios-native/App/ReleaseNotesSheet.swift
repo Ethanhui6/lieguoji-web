@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.3.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】拉近河湾，两岸能看到随水流延伸的湿土和浅沙，宽窄相间。拉远后，小河仍能看清。
+// 41.4.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】在“地利战况”展开部队，可以只看已经接敌的军团，逐支查到正在和谁交手。在场兵力和实际接战兵力分别显示比例。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

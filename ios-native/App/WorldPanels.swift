@@ -232,6 +232,8 @@ private struct ProvinceFrontDetail: View {
     let openArmy: ((GameState.Army) -> Void)?
     @State private var expanded = false
     @State private var filter = 0
+    @State private var engagedOnly = false
+    private var filteringContact: Bool { engagedOnly && front.contactCount > 0 }
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -245,9 +247,11 @@ private struct ProvinceFrontDetail: View {
             summary(front.left, title: leftTitle)
             summary(front.right, title: rightTitle)
             comparison
-            if front.contactCount > 0 {
-                Text("已接战 · \(leftTitle) \(front.left.engagedTroops.formatted()) 人，\(rightTitle) \(front.right.engagedTroops.formatted()) 人")
+            if let share = front.engagedShare {
+                let percent = Int((share * 100).rounded())
+                Text("已接战 · \(leftTitle) \(front.left.engagedTroops.formatted()) 人（\(percent)%），\(rightTitle) \(front.right.engagedTroops.formatted()) 人（\(100 - percent)%）")
                     .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text("仅计本地在场野战军。城防守军、在途和撤离部队不计入。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -274,9 +278,27 @@ private struct ProvinceFrontDetail: View {
                     Text("\(since) · 战争攻方 \(name(war.attacker)) · 战争守方 \(name(war.defender))")
                         .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                 }
-                if filter != 0 {
-                    let shown = filter == 1 ? front.left.present.count : front.right.present.count
-                    Text("在场军团 · 显示 \(shown) / \(count) 军").font(Theme.label).foregroundStyle(Theme.ink2)
+                if front.contactCount > 0 {
+                    Button {
+                        withAnimation(reduced ? nil : Motion.fade) { engagedOnly.toggle() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .war, size: 16)
+                            Text(filteringContact ? "显示全部部队" : "只看已接战部队").font(Theme.body)
+                            Spacer(minLength: 0)
+                            Text("\(front.contactCount) 组交锋").font(Theme.label).monospacedDigit()
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(Theme.tealInk).frame(minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .accessibilityValue(filteringContact ? "只看接战" : "全部部队")
+                }
+                if filter != 0 || filteringContact {
+                    let leftCount = filter == 2 ? 0 : (filteringContact ? front.left.engagedIDs.count : front.left.present.count)
+                    let rightCount = filter == 1 ? 0 : (filteringContact ? front.right.engagedIDs.count : front.right.present.count)
+                    Text("在场军团 · 显示 \(leftCount + rightCount) / \(count) 军").font(Theme.label).foregroundStyle(Theme.ink2)
                 }
                 if filter != 2 { roster(front.left, title: leftTitle) }
                 if filter != 1 { roster(front.right, title: rightTitle) }
@@ -284,6 +306,9 @@ private struct ProvinceFrontDetail: View {
         }
         .onAppear {
             if ShotTour.on, let initial = ProvinceSheet.tourBattle { expanded = initial }
+        }
+        .onChange(of: front.contactCount) { _, current in
+            if current == 0 { engagedOnly = false }
         }
     }
 
@@ -328,7 +353,7 @@ private struct ProvinceFrontDetail: View {
         if let share = front.leftShare {
             let percent = Int((share * 100).rounded())
             VStack(alignment: .leading, spacing: 6) {
-                Text("当前参战兵力比 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
+                Text("在场兵力比 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
                     .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                 GeometryReader { geo in
@@ -375,11 +400,13 @@ private struct ProvinceFrontDetail: View {
             if side.present.isEmpty {
                 Text("无在场野战军").font(Theme.label).foregroundStyle(Theme.ink2)
             }
-            ForEach(side.present) { a in
+            ForEach(side.roster(engagedOnly: filteringContact)) { a in
                 armyRow(a, action: side.engagedIDs.contains(a.id) ? "接战" : activity(a))
             }
-            excluded(side.incoming, label: "在途", action: "尚未抵达")
-            excluded(side.withdrawing, label: "撤离", action: "正在撤离")
+            if !filteringContact {
+                excluded(side.incoming, label: "在途", action: "尚未抵达")
+                excluded(side.withdrawing, label: "撤离", action: "正在撤离")
+            }
         }
     }
 
@@ -393,7 +420,7 @@ private struct ProvinceFrontDetail: View {
     }
 
     private func activity(_ a: GameState.Army) -> String {
-        if a.status == "fighting" { return "交战" }
+        if a.status == "fighting" { return "未与本线对手接战" }
         if a.status == "sieging" { return "围城" }
         if a.reorganizing == true { return "整编" }
         if a.travel == "blocked" { return "受阻" }
@@ -430,6 +457,15 @@ private struct ProvinceFrontDetail: View {
                 .foregroundStyle(Theme.ink)
                 Text("\(name(a.nation)) · \(Names.unit[a.unit] ?? a.unit) · \(action)")
                     .font(Theme.label).foregroundStyle(Theme.ink2)
+                if let foes = front.opponents[a.id], !foes.isEmpty {
+                    let names = foes.map { foe in
+                        let unit = foe.name.isEmpty ? "军团" : foe.name
+                        return "\(name(foe.nation))·\(unit)"
+                    }
+                    Text("交手 · " + names.joined(separator: "、"))
+                        .font(Theme.label).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 let morale = Text("士气 \(a.morale)/100")
                 let supply = Text("补给 \(a.supplies)/100")
                 ViewThatFits(in: .horizontal) {

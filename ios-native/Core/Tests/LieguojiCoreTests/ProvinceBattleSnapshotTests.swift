@@ -112,6 +112,30 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertEqual(first.right.troops, 202)
     }
 
+    func testActualOpponentsAndSharesAreScopedToEachFront() throws {
+        let units = [army("a", 0, 100), army("b", 1, 300), army("ally", 2, 600),
+                     army("c", 1, 100), army("idle", 0, 900), army("other", 3, 500),
+                     army("b", 1, 999, at: 1), army("away", 0, 140, status: "retreating")]
+        let second = GameState.War(id: 8, attacker: 3, defender: 0, casusBelli: "", goal: "", startDay: 4,
+                                   participants: [])
+        let contacts = [[3, 0], [0, 1], [1, 0], [0, 5], [4, 6], [7, 1]]
+        let state = fixture(units, wars: [war, second], contacts: contacts)
+        let view = ProvinceBattleSnapshot(state: state, province: 0)
+        let front = try XCTUnwrap(view.fronts.first { $0.war?.id == war.id })
+        XCTAssertEqual(front.contactCount, 2)
+        XCTAssertEqual(front.left.troops, 1600)
+        XCTAssertEqual(front.leftShare, 0.8)
+        XCTAssertEqual(front.engagedShare, 0.2)
+        XCTAssertEqual(front.opponents["a"]?.map(\.id), ["b", "c"])
+        XCTAssertEqual(front.opponents["c"]?.map(\.id), ["a"])
+        XCTAssertEqual(front.left.roster(engagedOnly: true).map(\.id), ["a"])
+        XCTAssertEqual(front.left.roster(engagedOnly: false).count, 3)
+        let other = try XCTUnwrap(view.fronts.first { $0.war?.id == second.id })
+        XCTAssertEqual(other.opponents["a"]?.map(\.id), ["other"])
+        XCTAssertNil(other.opponents["b"])
+        XCTAssertNil(ProvinceBattleSnapshot(state: fixture(units, wars: [war]), province: 0).fronts.first?.engagedShare)
+    }
+
     func testWarFrontChecksBothCountriesAndCurrentHolder() throws {
         let sides = WarParticipants(war, nationCount: 5)
         let frame = fixture([], wars: [war], sieges: [

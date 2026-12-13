@@ -63,6 +63,10 @@ public struct ProvinceBattleSnapshot: Sendable {
         public let engagedTroops: Int
         public let engagedIDs: Set<String>
 
+        public func roster(engagedOnly: Bool) -> [GameState.Army] {
+            engagedOnly ? present.filter { engagedIDs.contains($0.id) } : present
+        }
+
         fileprivate init(members: Set<Int>, lead: Int, here: [GameState.Army],
                          enRoute: [GameState.Army], engaged: Set<String>) {
             let units = here.filter { members.contains($0.nation) }
@@ -79,6 +83,17 @@ public struct ProvinceBattleSnapshot: Sendable {
         }
     }
 
+    public struct Opponent: Identifiable, Sendable {
+        public let id: String
+        public let nation: Int
+        public let name: String
+        fileprivate init(_ a: GameState.Army) {
+            id = a.id
+            nation = a.nation
+            name = a.name
+        }
+    }
+
     public struct Front: Identifiable, Sendable {
         public enum Phase: Sendable { case engaged, besieged, standoff, withdrawal, incursion }
         public let id: String
@@ -91,6 +106,12 @@ public struct ProvinceBattleSnapshot: Sendable {
         public let right: Side
         public let phase: Phase
         public let contactCount: Int
+        /// Only the opposing units on this particular front, ordered by stable ID.
+        public let opponents: [String: [Opponent]]
+        public var engagedShare: Double? {
+            let total = Double(left.engagedTroops) + Double(right.engagedTroops)
+            return total > 0 ? Double(left.engagedTroops) / total : nil
+        }
         public var leftShare: Double? {
             let sum = Double(left.troops) + Double(right.troops)
             return sum > 0 ? Double(left.troops) / sum : nil
@@ -133,11 +154,13 @@ public struct ProvinceBattleSnapshot: Sendable {
         }.sorted { $0.day > $1.day }
 
         var seen = Set<String>(), here = [GameState.Army](), inbound = [GameState.Army]()
-        for a in state.armies where a.province == province || a.destination == province {
+        var localIndices = Set<Int>()
+        for (index, a) in state.armies.enumerated() where a.province == province || a.destination == province {
             guard a.troops > 0, !a.id.isEmpty, a.status != "destroyed",
                   state.nations.indices.contains(a.nation), seen.insert(a.id).inserted else { continue }
             if a.province == province && a.embarked != true && a.status != "embarked" {
                 here.append(a)
+                if a.status != "retreating" { localIndices.insert(index) }
             } else if a.destination == province && a.travel == "moving" && a.status != "retreating" {
                 inbound.append(a)
             }
@@ -145,12 +168,9 @@ public struct ProvinceBattleSnapshot: Sendable {
         local = here
         guard !here.isEmpty else { fronts = []; return }
         let nations = Set(here.map(\.nation))
-        let localIDs = Set(here.lazy.filter { $0.status != "retreating" }.map(\.id))
         var contacts = Set<Pair>()
         for pair in state.contacts ?? [] where pair.count == 2 {
-            guard state.armies.indices.contains(pair[0]), state.armies.indices.contains(pair[1]) else { continue }
-            let a = state.armies[pair[0]], b = state.armies[pair[1]]
-            guard a.id != b.id, localIDs.contains(a.id), localIDs.contains(b.id) else { continue }
+            guard pair[0] != pair[1], localIndices.contains(pair[0]), localIndices.contains(pair[1]) else { continue }
             contacts.insert(Pair(pair[0], pair[1]))
         }
         var results = [Front](), covered = Set<Pair>()
@@ -159,6 +179,7 @@ public struct ProvinceBattleSnapshot: Sendable {
             let visibleLeft = nations.intersection(left), visibleRight = nations.intersection(right)
             guard !visibleRight.isEmpty, home || !visibleLeft.isEmpty else { return }
             var leftIDs = Set<String>(), rightIDs = Set<String>(), contactCount = 0
+            var foes = [String: [Opponent]]()
             for pair in contacts {
                 let a = state.armies[pair.a], b = state.armies[pair.b]
                 if left.contains(a.nation), right.contains(b.nation) {
@@ -167,6 +188,11 @@ public struct ProvinceBattleSnapshot: Sendable {
                     leftIDs.insert(b.id); rightIDs.insert(a.id)
                 } else { continue }
                 contactCount += 1
+                foes[a.id, default: []].append(Opponent(b))
+                foes[b.id, default: []].append(Opponent(a))
+            }
+            for key in foes.keys where (foes[key]?.count ?? 0) > 1 {
+                foes[key]?.sort { $0.id < $1.id }
             }
             let l = Side(members: left, lead: home ? controller : first, here: here, enRoute: inbound, engaged: leftIDs)
             let r = Side(members: right, lead: second, here: here, enRoute: inbound, engaged: rightIDs)
@@ -181,7 +207,7 @@ public struct ProvinceBattleSnapshot: Sendable {
                 return state.day - conflict.startDay
             }
             results.append(Front(id: id, war: war, elapsedWarDays: elapsed, defendsProvince: home, left: l, right: r,
-                                 phase: phase, contactCount: contactCount))
+                                 phase: phase, contactCount: contactCount, opponents: foes))
             for a in home ? visibleLeft.union([controller]) : visibleLeft {
                 for b in visibleRight { covered.insert(Pair(a, b)) }
             }

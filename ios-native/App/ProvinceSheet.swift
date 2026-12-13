@@ -43,6 +43,12 @@ struct ProvinceSheet: View {
     @State private var nameRequest: UUID?
     @State private var flash: String?
     @State private var pressMenu: PressMenu?
+    @State private var decreeRequest: UUID?
+    private enum Decree {
+        case found(war: Bool)
+        case holy
+        case grant(to: Int)
+    }
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var infraBusyEpoch: Int? = nil
@@ -167,6 +173,51 @@ struct ProvinceSheet: View {
         .presentationBackground { MemorialPaper() }
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(Theme.Control.cornerSheet)
+    }
+
+    private func enact(_ decree: Decree) {
+        guard decreeRequest == nil else { return }
+        let request = UUID(), world = model.worldID, epoch = model.worldEpoch
+        decreeRequest = request
+        Task { @MainActor in
+            @MainActor func active() -> Bool {
+                decreeRequest == request && model.worldID == world && model.worldEpoch == epoch
+            }
+            guard active() else { return }
+            defer { if decreeRequest == request { decreeRequest = nil } }
+            let error: String?, success: String
+            switch decree {
+            case let .found(war):
+                error = await model.foundNation(province, war: war)
+                success = war ? "已举兵" : "新国已立"
+            case .holy:
+                error = await model.setHolyProvince(province)
+                success = "已定为圣地"
+            case let .grant(nation):
+                error = await model.grant(province: province, to: nation)
+                success = "已划入所选国家"
+            }
+            guard active() else { return }
+            report(error, success)
+            if error == nil { await reloadNow() }
+        }
+    }
+
+    private func showFoundingMenu(_ name: String, owner: Int) {
+        guard decreeRequest == nil, pressMenu == nil else { return }
+        let world = model.worldID, epoch = model.worldEpoch
+        @MainActor func found(war: Bool) {
+            guard world == model.worldID, epoch == model.worldEpoch else { return }
+            if let state = model.state, state.owners.indices.contains(province), state.owners[province] != owner {
+                report("此地归属已变，请重新选择。", "")
+                return
+            }
+            enact(.found(war: war))
+        }
+        pressMenu = PressMenu(title: "在\(name)建立新国家", subtitle: "按本地文化生成国号、执政者与氏族", items: [
+            PressMenuItem(title: "和平独立", symbol: "leaf") { found(war: false) },
+            PressMenuItem(title: "举兵独立（与原主开战）", symbol: "flag.2.crossed", destructive: true) { found(war: true) },
+        ])
     }
 
     private func reloadNow() async {
@@ -481,6 +532,10 @@ struct ProvinceSheet: View {
             }
             .onChange(of: "\(world)-\(model.worldEpoch)-\(province)") { _, _ in
                 nameRequest = nil
+                decreeRequest = nil
+                pressMenu = nil
+                granting = false
+                grantTarget = -1
                 renameTarget = nil
                 nameDraft = ""
                 nameFailure = nil
@@ -562,8 +617,9 @@ struct ProvinceSheet: View {
                                 NationGrid(map: map, nations: state.nations.indices.filter { state.nations[$0].alive && $0 != owner && $0 < map.meta.nations.count }, selection: $grantTarget).padding(14)
                                 Divider2()
                                 Button {
-                                    let t = grantTarget; granting = false
-                                    Task { report(await model.grant(province: province, to: t), "已划入他国"); await reloadNow() }
+                                    guard grantTarget >= 0, decreeRequest == nil else { return }
+                                    granting = false
+                                    enact(.grant(to: grantTarget))
                                 } label: {
                                     HStack(spacing: 6) {
                                         InkIcon(glyph: .brush, size: 15, weight: 1.8)
@@ -573,7 +629,7 @@ struct ProvinceSheet: View {
                                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                                         .foregroundStyle(grantTarget < 0 ? Theme.ink2 : Theme.seal)
                                 }
-                                .buttonStyle(.giltPrimary).disabled(grantTarget < 0)
+                                .buttonStyle(.giltPrimary).disabled(grantTarget < 0 || decreeRequest != nil)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -803,20 +859,26 @@ struct ProvinceSheet: View {
                 HStack(spacing: 12) {
                     FrontispieceShieldEmblem(width: 24, height: 33, mini: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("无主之地").font(Theme.serif(16)).foregroundStyle(Theme.ink)
-                        Text("尚未归属政权，可在此立国").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        Text(owner < 0 ? "无主之地" : (liveNationName(owner, map: map) ?? "所属政权")).font(Theme.serif(16)).foregroundStyle(Theme.ink)
+                        Text(owner < 0 ? "立国前须先将此地划入一国" : "可选择和平独立或举兵独立").font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     Button {
                         GameFeel.shared.tap()
-                        Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() }
+                        if owner < 0 {
+                            grantTarget = -1
+                            granting = true
+                        } else {
+                            showFoundingMenu(provinceName, owner: owner)
+                        }
                     } label: {
                         HStack(spacing: 3) {
-                            Text("在此立国").font(Theme.sans(13)).foregroundStyle(Theme.tealInk)
+                            Text(owner < 0 ? "选择国家" : "在此立国").font(Theme.sans(13)).foregroundStyle(Theme.tealInk)
                             PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.teal)
                         }
                     }
                     .buttonStyle(.giltStandard)
+                    .disabled(decreeRequest != nil)
                 }
             }
         }
@@ -827,23 +889,23 @@ struct ProvinceSheet: View {
     @ViewBuilder
     private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
         // 一屏直达的 4 项触感快捷按钮
-        if let n = nation {
+        if nation != nil {
             Group {
                 if typeSize.isAccessibilitySize {
                     VStack(spacing: 8) {
-                        overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                        overviewQuickTiles(p: p, owner: owner, holyOf: holyOf, fixedText: false)
                     }
                 } else if typeSize >= .xxLarge {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                        overviewQuickTiles(p: p, owner: owner, holyOf: holyOf, fixedText: false)
                     }
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
-                            overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: true)
+                            overviewQuickTiles(p: p, owner: owner, holyOf: holyOf, fixedText: true)
                         }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                            overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                            overviewQuickTiles(p: p, owner: owner, holyOf: holyOf, fixedText: false)
                         }
                     }
                 }
@@ -1514,7 +1576,7 @@ struct ProvinceSheet: View {
                 value: ownerName ?? "无主之地",
                 icon: .nation,
                 trailingGlyph: .brush,
-                action: { grantTarget = -1; granting = true }
+                action: decreeRequest == nil ? { grantTarget = -1; granting = true } : nil
             )
             if let info {
                 Divider2()
@@ -1611,17 +1673,18 @@ struct ProvinceSheet: View {
     }
 
     @ViewBuilder
-    private func overviewQuickTiles(p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation, holyOf: GameState.Holy?, fixedText: Bool) -> some View {
+    private func overviewQuickTiles(p: WorldMeta.Province, owner: Int, holyOf: GameState.Holy?, fixedText: Bool) -> some View {
         quickTile(title: "国家详情", glyph: .nation, tint: Theme.ink, fixedText: fixedText) { openNation(owner) }
-        quickTile(title: "划入他国", glyph: .brush, tint: Theme.ink, fixedText: fixedText) { grantTarget = -1; granting = true }
-        quickTile(title: "在此立国", glyph: .fire, tint: Theme.tealInk, fixedText: fixedText) {
-            pressMenu = PressMenu(title: "在\(p.name)建立新国家", subtitle: "按本地文化生成国号、执政者与氏族", items: [
-                PressMenuItem(title: "和平独立", symbol: "leaf") { Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() } },
-                PressMenuItem(title: "举兵独立（与原主开战）", symbol: "flag.2.crossed", destructive: true) { Task { report(await model.foundNation(province, war: true), "已举兵"); await reloadNow() } },
-            ])
+        quickTile(title: "划入他国", glyph: .brush, tint: Theme.ink, disabled: decreeRequest != nil, fixedText: fixedText) {
+            grantTarget = -1
+            granting = true
         }
-        quickTile(title: holyOf == nil ? "定为圣地" : "本教圣地", glyph: .religion, tint: Theme.ink, disabled: holyOf != nil, fixedText: fixedText) {
-            Task { report(await model.setHolyProvince(province), "已定为\(Names.religion[nation.religion] ?? "本教")圣地"); await reloadNow() }
+        quickTile(title: "在此立国", glyph: .fire, tint: Theme.tealInk, disabled: decreeRequest != nil, fixedText: fixedText) {
+            showFoundingMenu(p.name, owner: owner)
+        }
+        quickTile(title: holyOf == nil ? "定为圣地" : "本教圣地", glyph: .religion, tint: Theme.ink,
+                  disabled: holyOf != nil || decreeRequest != nil, fixedText: fixedText) {
+            enact(.holy)
         }
     }
 

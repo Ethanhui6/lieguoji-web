@@ -540,7 +540,7 @@ extension GameModel {
         guard let data = await native.nationHistory(n) else { return [] }
         return (await Self.decode([GameState.Event].self, from: data)) ?? []
     }
-    func grant(province: Int, to nation: Int) async -> String? { await finish(native.territory([province], to: nation)) }
+    func grant(province: Int, to nation: Int) async -> String? { await edit("territory", ["provinces": [province], "nation": nation]) }
     func retreat(army index: Int, to province: Int) async -> String? {
         guard let a = army(index) else { return "这支军队不存在或已失去战斗力。" }
         return await finish(native.retreat(armyId: a.id, province: province))
@@ -569,8 +569,8 @@ extension GameModel {
     func changeDebt(_ n: Int, borrow: Bool) async -> String? { await finish(native.changeDebt(n, borrow: borrow)) }
     func changeCorruption(_ n: Int, lower: Bool) async -> String? { await finish(native.changeCorruption(n, lower: lower)) }
     func inciteRebellion(_ n: Int) async -> String? { await finish(native.inciteRebellion(n)) }
-    func setHolyProvince(_ province: Int) async -> String? { await finish(native.setHolyProvince(province)) }
-    func foundNation(_ province: Int, war: Bool) async -> String? { await finish(native.foundNation(province, war: war)) }
+    func setHolyProvince(_ province: Int) async -> String? { await edit("setHoly", ["province": province]) }
+    func foundNation(_ province: Int, war: Bool) async -> String? { await edit("foundNation", ["province": province, "war": war ? 1 : 0]) }
     func familyAction(_ id: Int, action: String) async -> String? { await finish(native.familyAction(id, action: action)) }
     func setTax(_ n: Int, _ value: String) async -> String? { await finish(native.setTax(n, value)) }
     func setIndustrialMode(_ n: Int, _ value: String) async -> String? { await finish(native.setIndustrialMode(n, value)) }

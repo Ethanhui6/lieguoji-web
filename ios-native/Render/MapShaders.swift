@@ -362,6 +362,29 @@ extension MapRenderer {
         o.alpha = u.alpha;
         return o;
     }
+    fragment float4 lakeShelfFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        // A stable sand tongue on a shallow bank, shingle under steeper
+        // slopes. Neighbouring triangles sample the same world-space grains.
+        float wet = step(0.0,in.uv.y);
+        float steep = saturate(abs(in.uv.y)-1.0);
+        float bay = vnoise(in.world*float2(0.79,0.93));
+        float grain = vnoise(in.world*float2(4.1,5.3)+bay*1.9);
+        float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
+        float span = 0.35 + 0.63*shelf;
+        float t = in.uv.x/span;
+        float wash = 1.0-smoothstep(0.30,1.0,t);
+        float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
+        float3 clay = mix(float3(0.29,0.27,0.20),float3(0.72,0.61,0.39),sand);
+        float3 bed = mix(float3(0.26,0.45,0.40),float3(0.67,0.73,0.51),sand);
+        float3 color = mix(clay,bed,wet);
+        float fringe = 1.0-smoothstep(0.0,0.34,t + 0.11*(grain-0.5));
+        color = mix(color,float3(0.39,0.40,0.28)+sand*0.17,fringe*0.76);
+        color += (grain-0.50)*0.21;
+        color *= mix(u.landTint.xyz,u.seaTint.xyz,wet);
+        float focus = smoothstep(5.0,16.0,in.scale);
+        float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
+        return float4(inMoonlight(color,u.landTint.w,wet),alpha);
+    }
     fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]], texture2d<float> field [[texture(7)]]) {
         float a = abs(in.uv.x);
         float fw = max(0.032, fwidth(a) * 1.15);
@@ -1553,7 +1576,9 @@ extension MapRenderer {
                 across += bend * focus * (0.92/0.52);
                 nib *= 1.0 - 0.28*focus;
                 fw += 0.29*focus;
-                alpha *= 1.0 - 0.25*focus;
+                // Let the actual two-sided wet strand carry the near view.
+                // With the extra layer off, keep the existing coast weight.
+                alpha *= 1.0 - mix(0.25,0.79,u.pad3)*focus;
             }
             float cov = min(clamp((nib - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * nib / fw);
             alpha *= cov * clamp(0.72 + 0.28 * wScale, 0.72, 1.22);

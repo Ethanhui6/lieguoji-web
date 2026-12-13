@@ -204,6 +204,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private let flatPipeline: MTLRenderPipelineState
     private let riverPipeline: MTLRenderPipelineState
+    private let lakeShelfPipeline: MTLRenderPipelineState
     private let coloredPipeline: MTLRenderPipelineState
     private let approachPipeline: MTLRenderPipelineState
     private let borderSdfPipeline: MTLRenderPipelineState
@@ -1203,6 +1204,39 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var relief: (buffer: MTLBuffer, count: Int)?
     /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
     private var coastOutlines: (buffer: MTLBuffer, count: Int)?
+    private var lakeShelf: (buffer: MTLBuffer, count: Int)?
+    private var shelfRevision: UInt = 0
+    private var shelfAttempt: UInt?
+    private var shelfBusy = false
+
+    private func invalidateLakeShelf() {
+        shelfRevision &+= 1
+        shelfAttempt = nil
+        lakeShelf = nil
+    }
+
+    // Only on first approach. Independent of political boundaries, city
+    // changes, the camera tilt and the more expensive tabletop models.
+    private func prepareLakeShelf() {
+        guard !released, !shelfBusy, shelfAttempt != shelfRevision, !lakeMask.isEmpty else { return }
+        let generation = shelfRevision, source = map, gpu = device
+        shelfBusy = true
+        shelfAttempt = generation
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let mesh = LakeShelf.mesh(source)
+            let buffer = mesh.withUnsafeBytes { bytes -> MTLBuffer? in
+                guard !bytes.isEmpty, let address = bytes.baseAddress else { return nil }
+                return gpu.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
+            }
+            let count = mesh.count
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released else { return }
+                self.shelfBusy = false
+                if self.shelfRevision == generation, let buffer { self.lakeShelf = (buffer,count) }
+                self.onOutlines?()
+            }
+        }
+    }
     private var frontierOutlines: (buffer: MTLBuffer, count: Int)?
     /// v38.0.2 增量局部国界缓存（只重算易主州相邻边界段，交战换旗不再全图重扫边界）。
     private var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
@@ -1340,6 +1374,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let fadePipeline: MTLRenderPipelineState
         let flatPipeline: MTLRenderPipelineState
         let riverPipeline: MTLRenderPipelineState
+        let lakeShelfPipeline: MTLRenderPipelineState
         let coloredPipeline: MTLRenderPipelineState
         let approachPipeline: MTLRenderPipelineState
         let borderSdfPipeline: MTLRenderPipelineState
@@ -1617,6 +1652,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     fadePipeline: try pipeline("fadeVertex", "landFragment", .none),
                     flatPipeline: try pipeline("flatVertex", "flatFragment", .alpha),
                     riverPipeline: try pipeline("riverVertex", "riverFragment", .alpha),
+                    lakeShelfPipeline: try pipeline("riverVertex", "lakeShelfFragment", .alpha),
                     coloredPipeline: try pipeline("coloredVertex", "colorFragment", .alpha),
                     approachPipeline: try pipeline("approachVertex", "colorFragment", .alpha),
                     borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
@@ -1684,6 +1720,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         fadePipeline = assets.fadePipeline
         flatPipeline = assets.flatPipeline
         riverPipeline = assets.riverPipeline
+        lakeShelfPipeline = assets.lakeShelfPipeline
         coloredPipeline = assets.coloredPipeline
         approachPipeline = assets.approachPipeline
         borderSdfPipeline = assets.borderSdfPipeline
@@ -1857,6 +1894,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         seaSource.removeAll(keepingCapacity: false)
         seaMask.removeAll(keepingCapacity: false)
         lakeMask.removeAll(keepingCapacity: false)
+        invalidateLakeShelf()
         gangwayRequests.removeAll()
         gangways.removeAll()
         gangwayBuffer = nil
@@ -2352,6 +2390,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         else if mesh.indices.isEmpty { indexCount = 0 }
         provinceLines = buffer(MapLayers.sdfProvinceLines(next).vertices, stride: 8)
         relief = buffer(MapLayers.relief(next).vertices, stride: 6)
+        invalidateLakeShelf()
         coastOutlines = buffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8)
         frontierOutlines = buffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8)
         lastFrontierLineKey = next.meta.nations.map(\.line)
@@ -4957,15 +4996,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
         }
-        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
+        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, shelf: Bool = false) {
             guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
-            u.alpha = alpha
+            var ink = u
+            ink.alpha = alpha
+            ink.pad3 = shelf ? 1 : 0
             encoder.setRenderPipelineState(borderSdfPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
-            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+            encoder.setVertexBytes(&ink, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&ink, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
-            u.alpha = 1
         }
 
         if mapScissor.width > 0 && mapScissor.height > 0 {
@@ -5103,6 +5143,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 u.alpha = 1
             }
 
+            // The band follows the exact shared edge, below roads and city
+            // furniture. The borders toggle controls ink only, not the beach.
+            var drewShelf = false
+            if stage >= 1 && canDrawLand && waterDetail && fills == nil &&
+                u.scale > 5 && u.fxParams2.z > 2.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
+                prepareLakeShelf()
+                if let shelf = lakeShelf {
+                    encoder.setRenderPipelineState(lakeShelfPipeline)
+                    encoder.setVertexBuffer(shelf.buffer,offset:0,index:0)
+                    encoder.setVertexBytes(&u,length:uniformLength,index:2)
+                    encoder.setFragmentBytes(&u,length:uniformLength,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:shelf.count)
+                    drewShelf = true
+                }
+            }
+
             // Let the new slope cover the ink wash continuously rather than
             // cutting a hard hole in the old vegetation layer with its depth.
             if display.vegetation { colored(relief, alpha:ramp(0.44)*0.94) }
@@ -5210,7 +5266,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45)
             }
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
-            borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
+            borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68), shelf:drewShelf)
             if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
             // At 13× model footprints have settled. Cache until visible sites
             // change. Camera heading, pitch and the day clock are uniforms.

@@ -194,16 +194,23 @@ struct SettlementLayout: Sendable {
     /// plot immediately inside the adjoining home cell, with room for the
     /// whole district and every previously open gate. The order destination
     /// stays where the map put it. Wet anchors use their own rules.
-    private static func homeDistrict(_ original: Plot, rims: [Edge], origin: Int,
+    private static func homeDistrict(_ original: Plot, rims: [Edge], origin: Int, capital: Bool?,
                                      picker: CellPicker, map: WorldMap, roads: SettlementRoads,
                                      anchorRoom: Float, available: Float,
                                      clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
-        let size = original.scaleClass(capital:nil,modern:false)
+        let size = original.scaleClass(capital:capital,modern:false)
         let oldScale = min(size.target,original.room/size.radius)
         let oldBank = original.frontage(factor:oldScale,radius:size.radius)
         guard oldScale > 0, anchorRoom > 0,
-              picker.cell(atX:original.center.x,y:original.center.y) == origin,
+              let current = picker.cell(atX:original.center.x,y:original.center.y), map.isLand(current),
               let links = roads.links[original.index], !links.isEmpty else { return original }
+        // A prior setback can put the centre back in the correct province
+        // while leaving part of the outer ward on the wrong side of a bend.
+        if current != origin {
+            let half = SIMD2<Float>(repeating:(size.medium ? 4.16 : 2.96)*oldScale)
+            guard oldBank == nil, Int(map.province[current]) == original.province,
+                  rims.contains(where: { $0.firstContact(from:original.center,half:half) <= 1 }) else { return original }
+        }
         func site(_ p: Plot, _ scale: Float, _ medium: Bool) -> Instance {
             Instance(city:p.index,province:p.province,anchor:p.point,center:p.center,factor:scale,
                      shape:p.localStyle,detailed:true,medium:medium)
@@ -221,6 +228,8 @@ struct SettlementLayout: Sendable {
                 guard let wet = cell(old.point+old.outward*0.04), !map.isLand(wet),
                       cell(new.point+n*0.04) == wet, cell(new.point+n*(1.10*scale)) == wet else { return false }
             }
+            guard roads.drySetback(from:old.point-old.outward*(1.18*oldScale),
+                                   to:new.point-n*(1.18*scale)) else { return false }
             // The platform as well as the shops must be in the home province.
             for side: Float in [-1,0,1] {
                 let end = new.point + tangent*(side*scale*(new.sea ? 1.62 : 1.38))
@@ -244,20 +253,19 @@ struct SettlementLayout: Sendable {
             if let last = options.last, !last.medium, scale >= last.scale { continue }
             options.append((scale,false))
         }
+        if compact > 0.15, (options.last?.scale ?? 0) > 0.15 { options.append((0.15,false)) }
         var best = original, bestRank = options.count, bestDistance: Float = .infinity
-        for edge in rims {
-            let foot = edge.closest(original.point), delta = foot - original.point
-            let gap = hypot(delta.x,delta.y)
-            guard gap < 5.6, gap > 0.001 else { continue }
-            var n = SIMD2(-edge.delta.y,edge.delta.x) * edge.inverse.squareRoot()
-            if n.x*delta.x + n.y*delta.y < 0 { n = -n }
+        func consider(_ foot: SIMD2<Float>, _ n: SIMD2<Float>, retry: Bool = false) {
             let near = foot - n*0.01, far = foot + n*0.01
             guard picker.cell(atX:near.x,y:near.y) == origin,
                   let home = picker.cell(atX:far.x,y:far.y), map.isLand(home),
-                  Int(map.province[home]) == original.province else { continue }
+                  Int(map.province[home]) == original.province else { return }
             for (rank,option) in options.enumerated() {
                 guard rank <= bestRank else { break }
                 let scale = option.scale, reach = (option.medium ? 4.16 : 2.96)*scale
+                // Don't halve an already home-centred town or disturb a
+                // working waterfront just to improve an outer row of houses.
+                guard current == origin || scale >= oldScale*0.5 else { continue }
                 let q = foot + n * (reach * (abs(n.x)+abs(n.y)) + 0.03)
                 let distance = square(q-original.point).squareRoot()
                 let room = (option.medium ? 5.92 : 4.22)*scale
@@ -272,15 +280,21 @@ struct SettlementLayout: Sendable {
                 candidate.clearance = room
                 candidate.neighbor = available-distance
                 candidate.bank = bank
-                let fit = candidate.scaleClass(capital:nil,modern:false)
+                let fit = candidate.scaleClass(capital:capital,modern:false)
                 guard fit.medium == option.medium, fit.radius*scale <= min(space,candidate.neighbor) else { continue }
                 candidate.clearance = fit.radius*scale
-                guard candidate.scaleClass(capital:nil,modern:false).medium == option.medium else { continue }
+                guard candidate.scaleClass(capital:capital,modern:false).medium == option.medium else { continue }
                 let landing = candidate.frontage(factor:scale,radius:fit.radius)
                 if let oldBank {
                     guard let landing, sameBank(oldBank,landing,scale:scale) else { continue }
                     candidate.bank?.lake = oldBank.lake
-                } else if landing != nil { continue }
+                } else if landing != nil {
+                    // A newly compact inland court may approach a shoreline.
+                    // The move alone cannot create a new quay.
+                    guard retry else { continue }
+                    candidate.bank = nil
+                    candidate.clearance = room
+                }
                 if serving == nil { serving = links.filter { roads.lane($0,site:before) != nil } }
                 // The same town can have a smaller footprint in the valley
                 // of a palace. Check those gates at the actual capped scale
@@ -299,6 +313,32 @@ struct SettlementLayout: Sendable {
                 bestRank = rank
                 bestDistance = distance
                 break
+            }
+        }
+        // A perpendicular through a boundary vertex may land in the wrong
+        // cell, or straddle both edges of a tight corner. Only retry locally
+        // along that same shared edge, without a ring search around each town.
+        var corners: [(SIMD2<Float>, SIMD2<Float>, Edge)] = []
+        for edge in rims {
+            let foot = edge.closest(original.point), delta = foot - original.point
+            let gap = hypot(delta.x,delta.y)
+            guard gap < min(5.6,available), gap > 0.001 else { continue }
+            var n = SIMD2(-edge.delta.y,edge.delta.x) * edge.inverse.squareRoot()
+            if n.x*delta.x + n.y*delta.y < 0 { n = -n }
+            consider(foot,n)
+            corners.append((foot,n,edge))
+        }
+        if bestRank == options.count {
+            for (foot,n,edge) in corners {
+                let t = SIMD2(n.y,-n.x)
+                for shift: Float in [0,-0.48,0.48,-0.8,0.8,-1.8,1.8,-3.2,3.2] {
+                    if shift == 0 && oldBank != nil { continue }
+                    let point = foot + t * shift
+                    guard square(point-original.point) < 5.6*5.6,
+                          square(edge.closest(point)-point) < 0.000001 else { continue }
+                    consider(point,n,retry:true)
+                    if bestRank == 0 { break }
+                }
             }
         }
         return best
@@ -486,7 +526,7 @@ struct SettlementLayout: Sendable {
                   let cell = picker.cell(atX:c.x, y:c.y) else { return false }
             if map.isLand(cell) {
                 origins[i] = cell
-                if safeRoads, !capitals.contains(i), map.province.indices.contains(cell),
+                if safeRoads, !courts.contains(i), map.province.indices.contains(cell),
                    Int(map.province[cell]) != c.province,
                    approaches?.links[i] != nil {
                     seats.insert(c.province)
@@ -860,7 +900,8 @@ struct SettlementLayout: Sendable {
             var plot = points[slot]
             let i = plot.index
             if let pending = borderLots[slot], let rim = rims[plot.province], let approaches {
-                plot = Self.homeDistrict(plot,rims:rim,origin:pending.origin,picker:picker,map:map,
+                plot = Self.homeDistrict(plot,rims:rim,origin:pending.origin,capital:capitals.contains(i) ? false : nil,
+                                         picker:picker,map:map,
                                          roads:approaches,anchorRoom:pending.room,
                                          available:pending.available,clearance:clearance)
                 if shorelineCenters[plot.point] != nil { shorelineCenters[plot.point] = plot.center }

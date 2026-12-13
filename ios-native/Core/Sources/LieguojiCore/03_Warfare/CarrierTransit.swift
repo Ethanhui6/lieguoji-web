@@ -43,6 +43,11 @@ enum CarrierTransit {
     }
 
     static func piers(_ port: Naval.Port, _ b: ForceBridge, _ sea: Naval.Sea, _ soa: WorldSoA) -> [Pier] {
+        piers(port, b, sea, soa, boardingAt: nil)
+    }
+
+    private static func piers(_ port: Naval.Port, _ b: ForceBridge, _ sea: Naval.Sea, _ soa: WorldSoA,
+                              boardingAt pos: (point: TravelPoint, cell: Int)?) -> [Pier] {
         guard let i = soa.provIndex[port.provinceId] else { return [] }
         let g = b.graph
         var result = [Pier]()
@@ -52,10 +57,15 @@ enum CarrierTransit {
                   sea.component(Int(g.faces[c])) == sea.component(port.node) else { continue }
             for edge in g.linkStart[c]..<g.linkStart[c+1] {
                 let dry = g.linkTo[edge]
-                if Int(g.provinces[dry]) == i, g.link(from: dry, to: c) != nil {
-                    result.append(Pier(port: port, wet: c, dry: dry, point: slot.point))
-                    break
-                }
+                guard Int(g.provinces[dry]) == i, let back = g.link(from: dry, to: c) else { continue }
+                if let pos {
+                    guard g.mayBoard(back) else { continue }
+                    if pos.cell == dry {
+                        guard g.landRouteIsDry([dry, c], origin: pos.point, destination: nil) else { continue }
+                    } else if !g.landLinkIsDry(back) { continue }
+                } else if !g.landLinkIsDry(edge) { continue }
+                result.append(Pier(port: port, wet: c, dry: dry, point: slot.point))
+                break
             }
         }
         return result
@@ -568,7 +578,8 @@ enum CarrierTransit {
         let loc = b.graph.location(tr)
         // If the gangway has already crossed the water edge, walk it back.
         if b.graph.isSea(loc.cell), let dry = p.originDry.safeOptionalInt,
-           b.graph.link(from:loc.cell,to:dry) != nil {
+           b.graph.link(from:loc.cell,to:dry) != nil,
+           b.graph.landRouteIsDry([loc.cell,dry], origin: loc.point, destination: nil) {
             write(r,b,aid,ArmyTravel(origin: loc.point,nodes: [loc.cell,dry]))
         } else if tr.status == .moving {
             write(r,b,aid,.stationed(at:loc.point,cell:loc.cell))
@@ -667,7 +678,7 @@ enum CarrierTransit {
             return a == b ? $0.fleet.fieldString("id") < $1.fleet.fieldString("id") : a < b
         }
         let origins = sea.ports.filter { $0.provinceId == p.embarkProvId.optionalString && sea.component($0.node) == component }
-        let berths = origins.flatMap { piers($0,b,sea,soa) }
+        let berths = origins.flatMap { piers($0,b,sea,soa,boardingAt:pos) }
         var waitReason = "港内无可用接驳位，等候复查。"
         for v in candidates {
             let fid = v.fleet.fieldString("id")
@@ -678,8 +689,9 @@ enum CarrierTransit {
             for pier in ranked {
                 if let wet = p.originWet.safeOptionalInt, p.carrierFleetId.optionalString != nil, wet != pier.wet { continue }
                 guard !blocked(r,pier,fid,b),
-                      let path = b.graph.path(from:pos.cell,to:pier.dry,allowSea:false,
-                                              canEnterProvince:{ $0 == pi },aStar:true,terrainCost:true) else { continue }
+                      let path = b.graph.exactPath(from:pos.cell, to:pier.dry, origin:pos.point,
+                          destination:pos.cell == pier.dry ? pos.point : b.graph.centers[pier.dry],
+                          allowSea:false, canEnterProvince:{ $0 == pi }) else { continue }
                 let ship = (point:v.point,cell:v.cell)
                 let atPier = v.cell == pier.wet && b.travel(r.fleetPositions.records[fid]).status != .moving
                 // 候选泊位确定后先核算空驶与载军往返。只试算现粮，不提前支取港仓。
@@ -795,7 +807,8 @@ enum CarrierTransit {
                !blocked(r,pier,fid,b), !Naval.presence(r).held.contains(Naval.fleetKey(fid)) {
                 var nodes = [pier.wet,pier.dry]
                 if let pi = soa.provIndex[port.provinceId], let end = b.graph.targetCell(province:pi),
-                   let path = b.graph.path(from:pier.dry,to:end,allowSea:false,canEnterProvince:{ $0 == pi },aStar:true,terrainCost:true) {
+                   let path = b.graph.exactPath(from:pier.dry, to:end, origin:b.graph.centers[pier.dry],
+                       destination:b.graph.centers[end], allowSea:false, canEnterProvince:{ $0 == pi }) {
                     nodes += path.nodes.dropFirst()
                 }
                 p.loaded = JS(false)

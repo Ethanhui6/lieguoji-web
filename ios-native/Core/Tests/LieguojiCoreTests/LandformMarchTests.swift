@@ -5,8 +5,8 @@ import XCTest
 /// The two land paths share their endpoints. A short pass and a low valley
 /// compete; the fifth cell is a sea half-face sharing the ridge's face index.
 final class LandformMarchTests: XCTestCase {
-    private func diamond() throws -> TravelGraph {
-        let xy: [(Double, Double)] = [(0,0), (10,0), (20,0), (10,5), (10,-6)]
+    private func diamond(seaY: Double = -6) throws -> TravelGraph {
+        let xy: [(Double, Double)] = [(0,0), (10,0), (20,0), (10,5), (10,seaY)]
         let edges = [[1,3,4], [0,2], [1,3,4], [0,2], [0,2]]
         var d = Data()
         func write<T: FixedWidthInteger>(_ x: T) {
@@ -60,6 +60,52 @@ final class LandformMarchTests: XCTestCase {
                                 aStar: true)?.nodes, [0,1,2,3])
         XCTAssertTrue(wet.landRouteIsDry([0,1,2,3], origin: wet.centers[0], destination: wet.targets[3]))
         XCTAssertFalse(wet.landRouteIsDry([0,3], origin: wet.centers[0], destination: wet.targets[3]))
+    }
+
+    func testBoardingAndLandingUseOnlyDryShoreHalves() throws {
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        var g = try diamond(seaY: 8)
+        // The 0–4 shore gate is at (5,4). The lake is between 0 and that gate.
+        let tri: [Float] = [2,1.8, 3,1.8, 2.5,2.4]
+        let water = LakeBarrier(map, rivers: tri + tri)
+        g.installLakes(water, scale: 1, source: water.encoded)
+        XCTAssertEqual(g.path(from: 0, to: 4, canEnterProvince: { _ in true })?.nodes, [0,1,2,4])
+        XCTAssertEqual(g.path(from: 4, to: 0, canEnterProvince: { _ in true })?.nodes, [4,2,1,0])
+        XCTAssertNil(g.path(from: 0, to: 4, canEnterProvince: { $0 == 0 }))
+        XCTAssertNil(g.path(from: 4, to: 0, canEnterProvince: { $0 == 0 }))
+        XCTAssertFalse(g.landRouteIsDry([0,4], origin: g.centers[0], destination: nil))
+        XCTAssertFalse(g.landRouteIsDry([4,0], origin: g.centers[4], destination: nil))
+
+        let shore = TravelPoint(x: 4, y: 3.2)
+        XCTAssertTrue(g.landRouteIsDry([0,4], origin: shore, destination: nil))
+        XCTAssertTrue(g.landRouteIsDry([4,0], origin: g.centers[4], destination: shore))
+        XCTAssertEqual(g.exactPath(from: 0, to: 4, origin: shore, destination: g.centers[4],
+            allowSea: true, canEnterProvince: { $0 == 0 })?.nodes, [0,4])
+        XCTAssertEqual(g.exactPath(from: 4, to: 0, origin: g.centers[4], destination: shore,
+            allowSea: true, canEnterProvince: { $0 == 0 })?.nodes, [4,0])
+
+        let board = ArmyTravel(origin: g.centers[0], nodes: [0,4])
+        let land = ArmyTravel(origin: g.centers[4], nodes: [4,0])
+        var aboard = board
+        aboard.offset = try XCTUnwrap(g.segment(board)).toGate
+        aboard.crossed = true
+        var motions = [board, land, aboard]
+        let rules = ForceMotion.Rules(canEnter: { _,_ in true }, speed: { _,_ in 1 })
+        _ = ForceMotion.phase(&motions, graph: g, seconds: 100, rules: rules, stopAtEvent: false)
+        XCTAssertEqual(motions.map { $0.status }, [.blocked,.blocked,.arrived])
+        XCTAssertEqual(g.location(motions[0]).point, board.origin)
+        XCTAssertEqual(g.location(motions[1]).point, land.origin)
+
+        let wet: [Float] = [7,5.7, 8,5.7, 7.5,6.6]
+        let seaOnly = LakeBarrier(map, rivers: wet + wet)
+        g.installLakes(seaOnly, scale: 1, source: seaOnly.encoded)
+        XCTAssertTrue(g.crossesLake(g.centers[4], shore))
+        XCTAssertEqual(g.path(from: 0, to: 4, canEnterProvince: { _ in true })?.nodes, [0,4])
+        XCTAssertEqual(g.path(from: 4, to: 0, canEnterProvince: { _ in true })?.nodes, [4,0])
+        motions = [board,land]
+        _ = ForceMotion.phase(&motions, graph: g, seconds: 100, rules: rules, stopAtEvent: false)
+        XCTAssertEqual(motions.map { $0.status }, [.arrived,.arrived])
     }
 
     func testSavedRouteOnlyChecksRemainingDistanceAndLocalOrdersStopAtDestination() throws {

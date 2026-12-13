@@ -138,13 +138,16 @@ public struct TravelGraph: Sendable {
             let a = nodes[i-1], b = nodes[i]
             guard centers.indices.contains(b), let k = link(from: a, to: b) else { return false }
             if !mayBoard(k) { return false }
-            if isSea(a) || isSea(b) { continue }
-            if i == 1 {
-                if crossesLake(origin, gates[k]) { return false }
-            } else if lakeLinks[k] & 1 != 0 { return false }
-            if i == nodes.count-1, let destination {
-                if crossesLake(gates[k], destination) { return false }
-            } else if lakeLinks[k] & 2 != 0 { return false }
+            if !isSea(a) {
+                if i == 1 {
+                    if crossesLake(origin, gates[k]) { return false }
+                } else if lakeLinks[k] & 1 != 0 { return false }
+            }
+            if !isSea(b) {
+                if i == nodes.count-1, let destination {
+                    if crossesLake(gates[k], destination) { return false }
+                } else if lakeLinks[k] & 2 != 0 { return false }
+            }
         }
         return true
     }
@@ -152,19 +155,18 @@ public struct TravelGraph: Sendable {
     /// Recheck only the untravelled portion of a saved order. Never snap
     /// back to the starting centre, and leave valid ship legs to transport.
     func remainingLegIsDry(_ s: ArmyTravel, _ leg: TravelSegment) -> Bool {
-        guard lakes != nil, !isSea(leg.a) else { return true }
-        if isSea(leg.b) {
-            return s.crossed || link(from: leg.a, to: leg.b).map { mayBoard($0) } == true
-        }
-        if leg.local { return !crossesLake(location(s).point, leg.end) }
+        guard lakes != nil else { return true }
+        if leg.local { return isSea(leg.a) || !crossesLake(location(s).point, leg.end) }
+        if isSea(leg.b) && (s.crossed || isSea(leg.a)) { return true }
         guard let k = link(from: leg.a, to: leg.b) else { return false }
-        if !s.crossed {
+        if !s.crossed && !isSea(leg.a) {
+            guard mayBoard(k) else { return false }
             if leg.start != centers[leg.a] || lakeLinks[k] & 1 != 0 {
                 let at = s.offset == 0 ? leg.start : location(s).point
                 if crossesLake(at, leg.gate) { return false }
             }
         }
-        if leg.end == centers[leg.b] && lakeLinks[k] & 2 == 0 { return true }
+        if isSea(leg.b) || (leg.end == centers[leg.b] && lakeLinks[k] & 2 == 0) { return true }
         return !crossesLake(s.crossed ? location(s).point : leg.gate, leg.end)
     }
 
@@ -176,13 +178,15 @@ public struct TravelGraph: Sendable {
         lakeSource = source
         lakeScale = scale
         var mask = [UInt8](repeating: 0, count: linkTo.count)
-        for a in centers.indices where !isSea(a) {
+        // A shoreline gate splits a mixed link. Only its land half has
+        // to be dry, whether the army is walking to or from a ship.
+        for a in centers.indices {
+            let fromLand = !isSea(a)
             for k in linkStart[a]..<linkStart[a+1] {
-                let b = linkTo[k]
+                let b = linkTo[k], gate = gates[k]
+                if fromLand && crossesLake(centers[a], gate) { mask[k] |= 1 }
                 guard !isSea(b) else { continue }
                 let q = Int(provinces[b])
-                let gate = gates[k]
-                if crossesLake(centers[a], gate) { mask[k] |= 1 }
                 if crossesLake(gate, centers[b]) { mask[k] |= 2 }
                 if targetCell(province: q) == b, targets.indices.contains(q) {
                     if crossesLake(gate, targets[q]) { mask[k] |= 4 }
@@ -1190,13 +1194,17 @@ public struct TravelGraph: Sendable {
             for k in linkStart[a]..<linkStart[a + 1] {
                 let b = linkTo[k]
                 if scratch.settledStamp[b] == gen || !enter(b) || !mayBoard(k) { continue }
-                if !lakeLinks.isEmpty && aProv >= 0 && provinces[b] >= 0 {
-                    if a == start, let origin {
-                        if crossesLake(origin, gates[k]) { continue }
-                    } else if lakeLinks[k] & 1 != 0 { continue }
-                    if b == end, let destination {
-                        if crossesLake(gates[k], destination) { continue }
-                    } else if lakeLinks[k] & (b == end ? 4 : 2) != 0 { continue }
+                if !lakeLinks.isEmpty {
+                    if aProv >= 0 {
+                        if a == start, let origin {
+                            if crossesLake(origin, gates[k]) { continue }
+                        } else if lakeLinks[k] & 1 != 0 { continue }
+                    }
+                    if provinces[b] >= 0 {
+                        if b == end, let destination {
+                            if crossesLake(gates[k], destination) { continue }
+                        } else if lakeLinks[k] & (b == end ? 4 : 2) != 0 { continue }
+                    }
                 }
                 var step = linkCost[k]
                 let bProv = provinces[b]

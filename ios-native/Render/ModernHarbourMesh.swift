@@ -68,7 +68,7 @@ enum ModernHarbourMesh {
 
         mutating func quay() {
             // The central approach lines up with quayLane at y = -1.18.
-            block(0,-0.56,3.24,1.12,0,0.105,V(0.61,0.61,0.56))
+            PalaceMesh.seaLanding(half:1.62,deck:0.105,stone:V(0.61,0.61,0.56),detail:detail,into:&out)
             block(0,-1.285,0.46,0.33,0,0.075,steel*1.47)
             block(0,0.55,0.58,1.10,0.038,0.067,zinc*0.94)
             for sign in [-1 as Float, 1] {
@@ -84,8 +84,8 @@ enum ModernHarbourMesh {
                         let y = -1.035+Float(k)*0.51, a = sign*0.204, b = sign*0.22
                         quad(V(a,y,0.107),V(b,y,0.107),V(b,y+0.34,0.107),V(a,y+0.34,0.107),ivory)
                     }
-                    for k in 0..<4 {
-                        block(sign*(0.47+Float(k)*0.35),-0.027,0.102,0.042,0.013,0.107,coal)
+                    for k in 0..<3 {
+                        block(sign*(0.94+Float(k)*0.29),-0.037,0.102,0.042,0.013,0.107,coal)
                     }
                 }
             }

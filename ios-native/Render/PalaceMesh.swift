@@ -15,6 +15,57 @@ enum PalaceMesh {
     static let ochre = V(0.78, 0.49, 0.19)
     static let clay = V(0.79, 0.68, 0.50)
 
+    /// Two slip stairs flank the jetty. All the stonework stays on the dry
+    /// side of the measured shoreline (y <= 0), inside the original lot.
+    static func seaLanding(half w: Float, deck h: Float, stone tint: V, detail: Bool, into out: inout [Vertex]) {
+        func face(_ a: V, _ b: V, _ c: V, _ d: V, _ shade: Float) {
+            let paint = SIMD4<Float>(tint * shade, 0)
+            func vertex(_ p: V) -> Vertex { Vertex(site: SIMD4(p,0), paint: paint) }
+            out.append(vertex(a)); out.append(vertex(b)); out.append(vertex(c))
+            out.append(vertex(a)); out.append(vertex(c)); out.append(vertex(d))
+        }
+        let back: Float = -1.11, lip: Float = -0.208
+        let inner: Float = 0.36, outer: Float = 0.84
+        face(V(-w,back,h),V(w,back,h),V(w,lip,h),V(-w,lip,h),1)
+        face(V(w,back,0),V(-w,back,0),V(-w,back,h),V(w,back,h),0.77)
+        if !detail {
+            // At map scale the entire flight is less than a pixel tall.
+            // Keep the same paved shoulder with a single sloping face.
+            face(V(-w,lip,h),V(w,lip,h),V(w,0,h*0.68),V(-w,0,h*0.68),0.88)
+            face(V(-w,0,0),V(w,0,0),V(w,0,h*0.68),V(-w,0,h*0.68),0.61)
+            for sign: Float in [-1,1] {
+                let x = sign*w
+                face(V(x,back,0),V(x,lip,0),V(x,lip,h),V(x,back,h),0.74)
+                face(V(x,lip,0),V(x,0,0),V(x,0,h*0.68),V(x,lip,h),0.69)
+            }
+            return
+        }
+        face(V(-inner,lip,h),V(inner,lip,h),V(inner,0,h),V(-inner,0,h),1.04)
+        face(V(-inner,0,0),V(inner,0,0),V(inner,0,h),V(-inner,0,h),0.71)
+        for sign: Float in [-1,1] {
+            let a = sign * inner, b = sign * outer, x = sign * w
+            let side: Float = sign > 0 ? 0.67 : 0.82
+            face(V(x,back,0),V(x,lip,0),V(x,lip,h),V(x,back,h),side)
+            // Splay each shoulder at the waterline. A low wet-stone band
+            // below the cap gives the wall a sloping toe at close range.
+            let y: Float = -0.064, toe = x - sign * 0.051
+            face(V(b,lip,h),V(x,lip,h),V(x,y,h),V(b,y,h),1.05)
+            face(V(x,lip,0),V(toe,0,0),V(x,y,h),V(x,lip,h),side)
+            face(V(b,y,h),V(x,y,h),V(toe,0,0),V(b,0,0),0.61)
+            let steps = 3
+            for k in 0..<steps {
+                let t = Float(k)/Float(steps), u = Float(k+1)/Float(steps)
+                let start = lip * (1-t), end = lip * (1-u)
+                let high = h * (1-0.80*t), low = h * (1-0.80*u)
+                face(V(a,start,high),V(b,start,high),V(b,start,low),V(a,start,low),0.69-0.2*t)
+                face(V(a,start,low),V(b,start,low),V(b,end,low),V(a,end,low),1.11-0.34*t)
+                face(V(a,start,low),V(a,end,low),V(a,end,h),V(a,start,h),side)
+                face(V(b,start,low),V(b,end,low),V(b,end,h),V(b,start,h),0.72)
+            }
+            face(V(a,0,0),V(b,0,0),V(b,0,h*0.20),V(a,0,h*0.20),0.53)
+        }
+    }
+
     static func make(detail: Bool, markingSouthGate: ((Range<Int>) -> Void)? = nil) -> [Vertex] {
         var out = [Vertex]()
         out.reserveCapacity(detail ? 72000 : 20000)

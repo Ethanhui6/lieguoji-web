@@ -11,6 +11,15 @@ import Foundation
             let art = ModernHarbourMesh.make(detail: detail)
             let old = PalaceMesh.waterfront(sea: true,detail: detail)
             let again = ModernHarbourMesh.make(detail: detail)
+            if detail {
+                for model in [art,old] {
+                    for side: Float in [-1,1] {
+                        let stairs = model.filter { abs($0.site.x - side*0.84) < 0.001 && $0.site.y > -0.21 }
+                        let levels = Set(stairs.map { Int(($0.site.z * 1000).rounded()) })
+                        precondition(levels.isSuperset(of: [21,49,77,105]))
+                    }
+                }
+            }
             precondition(art.count > previousCount && art.count.isMultiple(of: 3))
             precondition(art.count / 3 <= (detail ? 900 : 300))
             precondition(art.elementsEqual(again) { $0.site == $1.site && $0.paint == $1.paint })

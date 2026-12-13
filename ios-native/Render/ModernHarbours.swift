@@ -82,7 +82,7 @@ private final class ModernQuayKit {
     func terminal() {
         // A long glazed concourse with twin folded roofs. The gangway
         // between the concourse and beacon continues directly onto the pier.
-        box(0,-0.56,3.24,1.12,0,0.105,stone*1.08)
+        PalaceMesh.seaLanding(half:1.62,deck:0.105,stone:stone*1.08,detail:detail,into:&vertices)
         box(0,-1.28,0.46,0.32,0,0.075,zinc)
         box(0,0.55,0.56,1.10,0.04,0.065,zinc)
         for s in [-1 as Float,1] {
@@ -94,7 +94,7 @@ private final class ModernQuayKit {
                     box(s*0.28,y,0.069,0.064,0,0.25,slate)
                 }
                 box(s*0.28,0.52,0.035,1.04,0.25,0.027,ivory)
-                box(s*0.96,-0.047,1.26,0.073,0.105,0.075,ivory)
+                box(s*1.225,-0.098,0.73,0.073,0.105,0.075,ivory)
             }
         }
         box(-0.91,-0.66,1.18,0.68,0.105,0.39,glass,0.22)

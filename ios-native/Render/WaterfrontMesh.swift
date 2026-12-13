@@ -40,10 +40,10 @@ extension PalaceMesh {
         }
         if sea {
             // Stone quay, timber break in the parapet, warehouse and a hoist.
-            box(0,-0.56,3.24,1.12,0,0.105,stone)
+            seaLanding(half:1.62,deck:0.105,stone:stone,detail:detail,into:&out)
             box(0,-1.30,0.46,0.40,0,0.055,sand)
             for sign in [-1 as Float,1] {
-                box(sign*1.02,-0.065,1.20,0.12,0.105,0.056,sand)
+                box(sign*1.23,-0.122,0.76,0.12,0.105,0.056,sand)
                 box(sign*0.22,0.52,0.055,1.18,0.04,0.067,wood*0.55)
                 for i in 0..<3 {
                     let y = 0.06 + Float(i)*0.49

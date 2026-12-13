@@ -1168,20 +1168,24 @@ private extension TownKit {
     func landing(_ kind: Int, sea: Bool) {
         let deck: Float = 0.12
         let width: Float = sea ? 3.16 : 2.72
-        block(0,-0.765,width,0.69,0,deck,stone)
+        if sea {
+            PalaceMesh.seaLanding(half:width/2,deck:deck,stone:stone,detail:detail,into:&vertices)
+        } else { block(0,-0.765,width,0.69,0,deck,stone) }
         block(0,-1.27,0.45,0.35,0,0.075,clay)
         for sign in sides {
-            let x = sign * (width/4+0.17)
-            block(x,-0.21,width/2-0.34,0.42,0,deck,stone*1.06)
-            block(x,-0.05,width/2-0.34,0.1,deck,0.075,clay)
+            let open: Float = sea ? 0.86 : 0.34
+            let x = sign * (width/4+open/2)
+            let front: Float = sea ? -0.114 : -0.05
+            if !sea { block(x,-0.21,width/2-0.34,0.42,0,deck,stone*1.06) }
+            block(x,front,width/2-open,0.1,deck,0.075,clay)
             if detail {
-                for i in 0..<4 {
-                    block(sign*(0.43+Float(i)*0.232),-0.052,0.026,0.101,deck,0.078,stone*0.83)
+                let pieces = sea ? 3 : 4
+                for i in 0..<pieces {
+                    block(sign*(open+0.09+Float(i)*0.232),front-0.002,0.026,0.101,deck,0.078,stone*0.83)
                 }
             }
         }
         if sea {
-            block(0,-0.23,0.70,0.46,0,deck,stone)
             block(0,0.54,0.52,1.08,0.036,0.061,cedar)
             let count = detail ? 13 : 1
             let depth = 1.08 / Float(count)

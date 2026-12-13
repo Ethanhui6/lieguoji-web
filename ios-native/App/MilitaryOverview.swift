@@ -22,6 +22,7 @@ struct MilitaryOverview: View {
     @State private var visibleSieges = 6
     @State private var visibleContacts = 5
     @State private var visibleBlocked = 5
+    @State private var blockedManualOnly = false
     @State private var clashNation: Int? = nil
 
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
@@ -47,17 +48,28 @@ struct MilitaryOverview: View {
         let armyCount: Int
         let troops: Int
     }
+    struct SiegeItem: Identifiable, Equatable {
+        let id: String
+        let siege: GameState.Siege
+    }
     struct BlockedArmy: Identifiable, Equatable {
         let id: String
         let index: Int
         let nation: Int
         let province: Int
+        let destination: Int?
         let manual: Bool
         let retreating: Bool
         let troops: Int
         let x: Double
         let y: Double
         let note: String?
+    }
+    struct BlockedSummary: Equatable {
+        let allCount: Int
+        let manualCount: Int
+        let manualOnly: Bool
+        let armies: [BlockedArmy]
     }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
@@ -82,6 +94,22 @@ struct MilitaryOverview: View {
         return map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2
     }
     private func place(_ p: Int) -> String { map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].name : "途中" }
+    private func destinationPlace(_ destination: Int?) -> String? {
+        guard let destination, map.meta.provinces.indices.contains(destination) else { return nil }
+        let label = map.meta.provinces[destination].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? nil : label
+    }
+    static func resolveSiegeItems(in sieges: [GameState.Siege]) -> [SiegeItem] {
+        var counts = [String: Int]()
+        counts.reserveCapacity(sieges.count)
+        return sieges.map { siege in
+            let base = "\(siege.province):\(siege.nation)"
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            let id = occurrence == 0 ? base : "\(base)#\(occurrence)"
+            return SiegeItem(id: id, siege: siege)
+        }
+    }
     private func clashPlace(_ a: GameState.Army, _ b: GameState.Army) -> String {
         if a.province == b.province { return place(a.province) }
         let leftPlace = place(a.province), rightPlace = place(b.province)
@@ -207,6 +235,7 @@ struct MilitaryOverview: View {
                 index: index,
                 nation: army.nation,
                 province: army.province,
+                destination: army.destination,
                 manual: army.manual,
                 retreating: army.status == "retreating",
                 troops: army.troops,
@@ -221,6 +250,17 @@ struct MilitaryOverview: View {
             if a.nation != b.nation { return a.nation < b.nation }
             return a.id < b.id
         }
+    }
+
+    static func summarizeBlockedArmies(in state: GameState, manualOnly: Bool) -> BlockedSummary {
+        let all = resolveBlockedArmies(in: state)
+        let manual = all.filter(\.manual)
+        return BlockedSummary(
+            allCount: all.count,
+            manualCount: manual.count,
+            manualOnly: manualOnly,
+            armies: manualOnly ? manual : all
+        )
     }
 
     private static func isBlockedArmy(_ army: GameState.Army, in state: GameState) -> Bool {
@@ -250,7 +290,8 @@ struct MilitaryOverview: View {
         let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
         let powers = board.powers, kinds = board.kinds
         let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
-        let blockedArmies = Self.resolveBlockedArmies(in: state)
+        let blockedSummary = Self.summarizeBlockedArmies(in: state, manualOnly: blockedManualOnly)
+        let siegeItems = Self.resolveSiegeItems(in: state.sieges)
         let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
@@ -266,29 +307,34 @@ struct MilitaryOverview: View {
                         HStack(spacing: 6) {
                             ForEach(stratList, id: \.self) { nid in
                                 let on = nid == chosen
-                                let meta = map.meta.nations[nid]
+                                let shortName = MapLayers.stateLabel(country(nid), full: false)
                                 Button {
                                     GameFeel.shared.tap()
                                     withAnimation(Motion.tap) { strategicNation = nid }
                                 } label: {
                                     HStack(spacing: 5) {
                                         Circle()
-                                            .fill(Names.color(meta.color))
+                                            .fill(color(nid))
                                             .frame(width: 7.5, height: 7.5)
                                             .overlay(
                                                 Circle().stroke(on ? Theme.folioSurface : Color.clear, lineWidth: 1.0)
                                             )
-                                        Text(MapLayers.stateLabel(meta.name, full: false))
+                                        Text(shortName)
                                             .font(Theme.caption)
                                             .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.82)
                                     }
                                     .padding(.horizontal, 10)
-                                    .frame(height: 28)
+                                    .frame(minHeight: 32)
+                                    .frame(maxWidth: 132)
                                     .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.7))
+                                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.giltRow)
+                                .accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -383,21 +429,22 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if !state.sieges.isEmpty {
-                SectionLabel("围城 \(state.sieges.count) 处")
+            if !siegeItems.isEmpty {
+                SectionLabel("围城 \(siegeItems.count) 处")
                 Group2 {
-                    let shown = Array(state.sieges.prefix(visibleSieges).enumerated())
-                    ForEach(shown, id: \.offset) { i, s in
+                    let shown = siegeItems.prefix(visibleSieges)
+                    ForEach(shown) { item in
+                        let s = item.siege
                         let owner = state.owners.indices.contains(s.province) ? state.owners[s.province] : s.nation
                         Button { go(province: s.province) } label: {
                             SiegeRow(place: place(s.province), holder: country(owner), color: color(owner), progress: s.progress)
                         }
-                            .buttonStyle(.giltRow)
-                        if i != shown.count - 1 { Divider2() }
+                        .buttonStyle(.giltRow)
+                        if item.id != shown.last?.id { Divider2() }
                     }
-                    if state.sieges.count > 6 {
-                        let more = visibleSieges < state.sieges.count
-                        listControl(more ? "再看围城 · 已列 \(shown.count) / \(state.sieges.count) 处" : "收起围城名单") {
+                    if siegeItems.count > 6 {
+                        let more = visibleSieges < siegeItems.count
+                        listControl(more ? "再看围城 · 已列 \(shown.count) / \(siegeItems.count) 处" : "收起围城名单") {
                             visibleSieges = more ? visibleSieges + 6 : 6
                         }
                     }
@@ -432,29 +479,67 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if !blockedArmies.isEmpty {
-                SectionLabel("行程受阻 \(blockedArmies.count) 支")
+            if blockedSummary.allCount > 0 {
+                SectionLabel(blockedSummary.manualOnly
+                    ? "行程受阻 · 亲控 \(blockedSummary.manualCount) / \(blockedSummary.allCount) 支"
+                    : "行程受阻 \(blockedSummary.allCount) 支")
                 Group2 {
-                    let shown = blockedArmies.prefix(visibleBlocked)
-                    ForEach(shown) { item in
-                        let army = state.armies[item.index]
-                        BlockedArmyRow(
-                            army: army,
-                            nation: country(item.nation),
-                            color: color(item.nation),
-                            place: place(item.province),
-                            manual: item.manual,
-                            retreating: item.retreating,
-                            note: item.note,
-                            onLocate: { flyTo(item.x, item.y) },
-                            onOpenDetail: { select(item.index) }
-                        )
-                        if item.id != shown.last?.id { Divider2() }
-                    }
-                    if blockedArmies.count > 5 {
-                        let more = blockedArmies.count > visibleBlocked
-                        listControl(more ? "再看受阻 · 已列 \(shown.count) / \(blockedArmies.count) 支" : "收起受阻名单") {
-                            visibleBlocked = more ? visibleBlocked + 5 : 5
+                    blockedControls(blockedSummary)
+                    Divider2()
+                    if blockedSummary.armies.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("当前无受阻的亲控军团，其余 \(blockedSummary.allCount) 支为自动调度军团。")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button {
+                                GameFeel.shared.tap()
+                                blockedManualOnly = false
+                                visibleBlocked = 5
+                            } label: {
+                                Text("恢复查看全部受阻")
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.tealInk)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: GiltTokens.Space.minTouch)
+                                    .background(
+                                        Theme.folioSurface,
+                                        in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                            .stroke(Theme.goldRim, lineWidth: 0.85)
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.giltRow)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        let shown = blockedSummary.armies.prefix(visibleBlocked)
+                        ForEach(shown) { item in
+                            let army = state.armies[item.index]
+                            BlockedArmyRow(
+                                army: army,
+                                nation: country(item.nation),
+                                color: color(item.nation),
+                                place: place(item.province),
+                                destination: destinationPlace(item.destination),
+                                manual: item.manual,
+                                retreating: item.retreating,
+                                note: item.note,
+                                onLocate: { flyTo(item.x, item.y) },
+                                onOpenDetail: { select(item.index) }
+                            )
+                            if item.id != shown.last?.id { Divider2() }
+                        }
+                        if blockedSummary.armies.count > 5 {
+                            let more = blockedSummary.armies.count > visibleBlocked
+                            listControl(more ? "再看受阻 · 已列 \(shown.count) / \(blockedSummary.armies.count) 支" : "收起受阻名单") {
+                                visibleBlocked = more ? visibleBlocked + 5 : 5
+                            }
                         }
                     }
                 }
@@ -550,11 +635,69 @@ struct MilitaryOverview: View {
                 visibleContacts = 5
             }
         }
-        .onChange(of: blockedArmies.isEmpty) { _, empty in
-            if empty, visibleBlocked != 5 {
+        .onChange(of: blockedSummary.allCount == 0) { _, empty in
+            if empty && blockedManualOnly {
+                blockedManualOnly = false
+            }
+        }
+        .onChange(of: blockedSummary.armies.count <= 5) { _, compact in
+            if compact && visibleBlocked != 5 {
                 visibleBlocked = 5
             }
         }
+    }
+
+    @ViewBuilder
+    private func blockedFilterChoices(_ summary: BlockedSummary, fixedText: Bool) -> some View {
+        blockedFilterButton(title: "全部 · \(summary.allCount)", selected: !summary.manualOnly, fixedText: fixedText) {
+            GameFeel.shared.tap()
+            blockedManualOnly = false
+            visibleBlocked = 5
+        }
+        blockedFilterButton(title: "仅看亲控 · \(summary.manualCount)", selected: summary.manualOnly, fixedText: fixedText) {
+            GameFeel.shared.tap()
+            blockedManualOnly = true
+            visibleBlocked = 5
+        }
+    }
+
+    private func blockedControls(_ summary: BlockedSummary) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { blockedFilterChoices(summary, fixedText: true) }
+            VStack(spacing: 8) { blockedFilterChoices(summary, fixedText: false) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func blockedFilterButton(
+        title: String,
+        selected: Bool,
+        fixedText: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Theme.label)
+                .foregroundStyle(selected ? Theme.tealInk : Theme.ink)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: fixedText, vertical: false)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(
+                    selected ? Theme.mark : Theme.folioSurface,
+                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .stroke(selected ? Theme.goldRim : Theme.hairline, lineWidth: selected ? 0.95 : 0.7)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func clashControls(_ summary: ClashSummary) -> some View {
@@ -878,6 +1021,7 @@ private struct BlockedArmyRow: View {
     let nation: String
     let color: Color
     let place: String
+    let destination: String?
     let manual: Bool
     let retreating: Bool
     let note: String?
@@ -927,6 +1071,11 @@ private struct BlockedArmyRow: View {
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
                         statusLine
+                        if let destination {
+                            Text("原定前往\(destination)")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.tealInk)
+                        }
                         if let note {
                             Text(note)
                                 .font(Theme.label)

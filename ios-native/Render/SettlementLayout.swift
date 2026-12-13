@@ -193,59 +193,112 @@ struct SettlementLayout: Sendable {
     /// Some older province centres fall just across a border. Only take a
     /// plot immediately inside the adjoining home cell, with room for the
     /// whole district and every previously open gate. The order destination
-    /// stays where the map put it. Wet anchors and quays use their own rules.
+    /// stays where the map put it. Wet anchors use their own rules.
     private static func homeDistrict(_ original: Plot, rims: [Edge], origin: Int,
                                      picker: CellPicker, map: WorldMap, roads: SettlementRoads,
                                      anchorRoom: Float, available: Float,
                                      clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
         let size = original.scaleClass(capital:nil,modern:false)
         let oldScale = min(size.target,original.room/size.radius)
-        guard oldScale > 0, original.frontage(factor:oldScale,radius:size.radius) == nil,
+        let oldBank = original.frontage(factor:oldScale,radius:size.radius)
+        guard oldScale > 0, anchorRoom > 0,
               picker.cell(atX:original.center.x,y:original.center.y) == origin,
               let links = roads.links[original.index], !links.isEmpty else { return original }
-        func site(_ p: Plot, _ scale: Float) -> Instance {
+        func site(_ p: Plot, _ scale: Float, _ medium: Bool) -> Instance {
             Instance(city:p.index,province:p.province,anchor:p.point,center:p.center,factor:scale,
-                     shape:p.localStyle,detailed:true,medium:size.medium)
+                     shape:p.localStyle,detailed:true,medium:medium)
         }
-        let before = site(original,oldScale)
-        let serving = links.filter { roads.lane($0,site:before) != nil }
-        let half: Float = size.medium ? 4.16 : 2.96
-        var best = original, bestScale: Float = 0, bestDistance: Float = .infinity
+        // Most displaced seats have no usable common edge at all. Defer the
+        // full road/bridge audit until there is a real candidate to check.
+        let before = site(original,oldScale,size.medium)
+        var serving: [CityRoad]?, courtRoads: [CityRoad]?
+        func sameBank(_ old: Bank, _ new: Bank, scale: Float) -> Bool {
+            let n = new.outward, tangent = SIMD2(n.y,-n.x)
+            guard old.sea == new.sea, old.outward.x*n.x + old.outward.y*n.y > 0.5,
+                  square(old.point-new.point) <= 5.6*5.6 else { return false }
+            func cell(_ q: SIMD2<Float>) -> Int? { picker.cell(atX:q.x,y:q.y) }
+            if new.sea {
+                guard let wet = cell(old.point+old.outward*0.04), !map.isLand(wet),
+                      cell(new.point+n*0.04) == wet, cell(new.point+n*(1.10*scale)) == wet else { return false }
+            }
+            // The platform as well as the shops must be in the home province.
+            for side: Float in [-1,0,1] {
+                let end = new.point + tangent*(side*scale*(new.sea ? 1.62 : 1.38))
+                let lip = end-n*(0.02*scale), back = end-n*(1.45*scale)
+                guard let a = cell(lip), let b = cell(back), map.isLand(a), map.isLand(b),
+                      Int(map.province[a]) == original.province, Int(map.province[b]) == original.province,
+                      roads.drySetback(from:lip,to:back) else { return false }
+            }
+            return true
+        }
+        // Preserve a full district wherever it already fits. On a narrow
+        // shoulder the smaller four-gate core needs no outer row of houses.
+        var options: [(scale: Float, medium: Bool)] = []
+        if oldBank == nil {
+            for ratio: Float in [1,0.88,0.76] { options.append((oldScale*ratio,size.medium)) }
+        }
+        let compact = min(0.55,oldScale)
+        for ratio: Float in [1,0.76,0.55,0.4] {
+            let scale = compact*ratio
+            guard scale >= min(0.15,oldScale) else { break }
+            if let last = options.last, !last.medium, scale >= last.scale { continue }
+            options.append((scale,false))
+        }
+        var best = original, bestRank = options.count, bestDistance: Float = .infinity
         for edge in rims {
             let foot = edge.closest(original.point), delta = foot - original.point
             let gap = hypot(delta.x,delta.y)
-            guard gap < 3.5, gap > 0.001 else { continue }
+            guard gap < 5.6, gap > 0.001 else { continue }
             var n = SIMD2(-edge.delta.y,edge.delta.x) * edge.inverse.squareRoot()
             if n.x*delta.x + n.y*delta.y < 0 { n = -n }
             let near = foot - n*0.01, far = foot + n*0.01
             guard picker.cell(atX:near.x,y:near.y) == origin,
                   let home = picker.cell(atX:far.x,y:far.y), map.isLand(home),
                   Int(map.province[home]) == original.province else { continue }
-            for ratio: Float in [1,0.88,0.76] {
-                let scale = oldScale * ratio
-                guard scale >= bestScale else { break }
-                let reach = half * scale
+            for (rank,option) in options.enumerated() {
+                guard rank <= bestRank else { break }
+                let scale = option.scale, reach = (option.medium ? 4.16 : 2.96)*scale
                 let q = foot + n * (reach * (abs(n.x)+abs(n.y)) + 0.03)
                 let distance = square(q-original.point).squareRoot()
-                let room = size.radius*scale
-                guard distance <= 5.6, available-distance >= room,
-                      scale > bestScale || distance < bestDistance,
+                let room = (option.medium ? 5.92 : 4.22)*scale
+                guard distance <= 5.6, available-distance >= room, rank < bestRank || distance < bestDistance,
                       picker.cell(atX:q.x,y:q.y) == home,
                       rims.allSatisfy({ $0.firstContact(from:q,half:SIMD2(repeating:reach)) > 1 }) else { continue }
                 let (space,_,bank) = clearance(q)
-                guard space >= room, anchorRoom+space > distance+0.005 else { continue }
+                guard space >= room, anchorRoom+space > distance+0.005 ||
+                      roads.drySetback(from:original.point,to:q) else { continue }
                 var candidate = original
                 candidate.center = q
                 candidate.clearance = room
                 candidate.neighbor = available-distance
                 candidate.bank = bank
-                guard candidate.scaleClass(capital:nil,modern:false).medium == size.medium,
-                      candidate.frontage(factor:scale,radius:size.radius) == nil else { continue }
-                let after = site(candidate,scale)
-                guard serving.allSatisfy({ roads.lane($0,site:after) != nil }) else { continue }
+                let fit = candidate.scaleClass(capital:nil,modern:false)
+                guard fit.medium == option.medium, fit.radius*scale <= min(space,candidate.neighbor) else { continue }
+                candidate.clearance = fit.radius*scale
+                guard candidate.scaleClass(capital:nil,modern:false).medium == option.medium else { continue }
+                let landing = candidate.frontage(factor:scale,radius:fit.radius)
+                if let oldBank {
+                    guard let landing, sameBank(oldBank,landing,scale:scale) else { continue }
+                    candidate.bank?.lake = oldBank.lake
+                } else if landing != nil { continue }
+                if serving == nil { serving = links.filter { roads.lane($0,site:before) != nil } }
+                // The same town can have a smaller footprint in the valley
+                // of a palace. Check those gates at the actual capped scale
+                // as well as at the full modern one.
+                let after = site(candidate,scale,option.medium)
+                guard let serving, serving.allSatisfy({ roads.lane($0,site:after) != nil }) else { continue }
+                if let cap = original.adjacentPalace?.radius {
+                    if courtRoads == nil {
+                        let old = site(original,min(oldScale,cap/(size.medium ? 4.16 : 2.96)),size.medium)
+                        courtRoads = links.filter { roads.lane($0,site:old) != nil }
+                    }
+                    let capped = site(candidate,min(scale,cap/(option.medium ? 4.16 : 2.96)),option.medium)
+                    guard let courtRoads, courtRoads.allSatisfy({ roads.lane($0,site:capped) != nil }) else { continue }
+                }
                 best = candidate
-                bestScale = scale
+                bestRank = rank
                 bestDistance = distance
+                break
             }
         }
         return best
@@ -551,6 +604,7 @@ struct SettlementLayout: Sendable {
         // Local corrections must not flip the alternating ward and quay
         // variants or change the scale of unrelated neighbouring towns.
         var artLots = [Int:Plot]()
+        var borderLots = [Int:(origin: Int, room: Float, available: Float)]()
         var points = [Plot]()
         points.reserveCapacity(order.count)
         for (row,i) in order.enumerated() {
@@ -746,24 +800,11 @@ struct SettlementLayout: Sendable {
             } else if courts.contains(i), let rim = rims[city.province] {
                 plot = Self.inlandCourt(plot,rims:rim,picker:picker,map:map,
                                         roads:approaches,anchorRoom:d,lot:available,clearance:clearance)
-            } else if displaced.contains(i), let origin = origins[i], let rim = rims[city.province],
-                      let approaches, !plot.reclaimedCoast {
-                plot = Self.homeDistrict(plot,rims:rim,origin:origin,picker:picker,map:map,
-                                         roads:approaches,anchorRoom:d,available:available,clearance:clearance)
+            } else if displaced.contains(i), let origin = origins[i], !plot.reclaimedCoast {
+                borderLots[points.count] = (origin,d,available)
             }
             if plot.center != artLot.center || plot.clearance != artLot.clearance {
                 artLots[i] = artLot
-            }
-            plot.grade = relief.slope(at:plot.center)
-            if let approaches, !plot.displayOnly, approaches.links[i] != nil {
-                let size = plot.scaleClass(capital:capitals.contains(i) ? false : nil, modern:false)
-                let factor = min(size.target,plot.room/size.radius)
-                if plot.frontage(factor:factor,radius:size.radius) == nil {
-                    let site = Instance(city:i,province:city.province,anchor:p,center:plot.center,
-                                        factor:factor,shape:style,detailed:true,variation:seed,
-                                        grade:plot.grade,medium:size.medium)
-                    plot.mainStreet = approaches.mainStreet(at:site)
-                }
             }
             if plot.center != p && (dryLots[i] != nil || cramped || plot.bank?.lake == true || d == 0) {
                 shorelineCenters[p] = plot.center
@@ -812,6 +853,30 @@ struct SettlementLayout: Sendable {
                     }
                 }
             }
+        }
+        // Only now are the compact valley limits known. Keep the original
+        // lot order and neighbouring art choices, even when a row is removed.
+        for slot in points.indices {
+            var plot = points[slot]
+            let i = plot.index
+            if let pending = borderLots[slot], let rim = rims[plot.province], let approaches {
+                plot = Self.homeDistrict(plot,rims:rim,origin:pending.origin,picker:picker,map:map,
+                                         roads:approaches,anchorRoom:pending.room,
+                                         available:pending.available,clearance:clearance)
+                if shorelineCenters[plot.point] != nil { shorelineCenters[plot.point] = plot.center }
+            }
+            plot.grade = relief.slope(at:plot.center)
+            if let approaches, !plot.displayOnly, approaches.links[i] != nil {
+                let size = plot.scaleClass(capital:capitals.contains(i) ? false : nil, modern:false)
+                let factor = min(size.target,plot.room/size.radius)
+                if plot.frontage(factor:factor,radius:size.radius) == nil {
+                    let site = Instance(city:i,province:plot.province,anchor:plot.point,center:plot.center,
+                                        factor:factor,shape:plot.localStyle,detailed:true,variation:plot.variation,
+                                        grade:plot.grade,medium:size.medium)
+                    plot.mainStreet = approaches.mainStreet(at:site)
+                }
+            }
+            points[slot] = plot
         }
         lakeCenters = shorelineCenters
         plots = points

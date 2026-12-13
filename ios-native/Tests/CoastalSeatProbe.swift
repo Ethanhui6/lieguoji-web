@@ -30,13 +30,24 @@ import Foundation
             let original = picker.cell(atX:p.x,y:p.y)!
             let wet = !map.isLand(original)
             precondition(wet)
-            precondition(roads.links[i]!.allSatisfy { $0.end == p })
+            let inbound = roads.links[i] ?? []
+            precondition(inbound.allSatisfy { $0.end == p })
+            // The water-aware graph rejects both old approaches into Lake
+            // Tai. Without a real approach, Huzhou must keep its emblem only.
+            if inbound.isEmpty {
+                precondition(i == 190 && InlandWater.lakeCells(map).contains(original))
+                precondition(layout.lakeCenters[p] == nil)
+            }
             let cam = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34)
             let viewport = (width:428.0,height:926.0)
             var found = 0
             for k in 0..<8 {
                 let lens = cam.oriented(heading:Double(k)*Double.pi/4,pitch:38*Double.pi/180)
                 let sites = layout.visible(camera:lens,viewport:viewport,modern:false,capitals:capitals,previous:[])
+                if inbound.isEmpty {
+                    precondition(!sites.contains { $0.city == i })
+                    continue
+                }
                 guard let item = sites.first(where:{$0.city == i}) else { continue }
                 precondition(item.displayOnly && item.anchor == p && item.province == c.province)
                 precondition(item.contains(item.center))
@@ -46,7 +57,7 @@ import Foundation
                     let v = p - bank.point
                     precondition(v.x * bank.outward.x + v.y * bank.outward.y >= 0)
                 }
-                precondition(roads.links[i]!.allSatisfy { roads.lane($0,site:item) == nil })
+                precondition(inbound.allSatisfy { roads.lane($0,site:item) == nil })
                 for travel in ["moving","arrived"] {
                     let march = SettlementMarch.project(previous:nil, sites:[c.province:item],
                         nation:0, province:c.province, gate:.north, travel:travel, raw:p, waypoints:[],
@@ -68,7 +79,7 @@ import Foundation
                 if k == 0 { print(i,c.name,original,"->",land,item.center,item.factor) }
                 precondition(!fallback.visible(camera:lens,viewport:viewport,modern:false,capitals:capitals,previous:[]).contains{$0.city == i})
             }
-            precondition(found == 8, "Missing coast model \(i)")
+            precondition(found == (inbound.isEmpty ? 0 : 8), "Missing coast model \(i)")
             count += found
         }
         print("views",count,"ground",samples)
@@ -76,7 +87,9 @@ import Foundation
         // court, gate and quay foundations inside the province at every
         // camera heading, without rewriting the old road graph.
         var samplesInProvince = 0
+        let compact: Set<Int> = [22,30,37]
         let formerlyConnected: [Int:[CityGate]] = [
+            22:[.west,.south,.east], 30:[.south,.north,.east], 37:[.west,.north,.east],
             128:[.south,.east], 198:[.east,.south,.north], 281:[.east,.west], 303:[]
         ]
         for i in formerlyConnected.keys.sorted() {
@@ -98,11 +111,14 @@ import Foundation
                     guard let view = views.first(where:{ $0.city == i }) else { preconditionFailure("Lost seat \(i)") }
                     precondition(view.anchor == anchor && view.province == city.province && view.contains(view.center))
                     if let reference { precondition(reference == view.center) } else { reference = view.center }
-                    if zoom == 34 { precondition(view.detailed) }
+                    if zoom == 34 && !compact.contains(i) { precondition(view.detailed) }
                     let lanes = links.compactMap { roads.lane($0,site:view) }
                     let gates = lanes.map { $0.gate }
                     precondition(formerlyConnected[i]!.allSatisfy { gates.contains($0) })
-                    if i == 303 {
+                    if compact.contains(i) {
+                        precondition(!view.medium && !view.displayOnly && view.center != view.anchor)
+                        precondition(links.count == lanes.count)
+                    } else if i == 303 {
                         guard let shore = view.bank else { preconditionFailure("Lost quay") }
                         precondition(view.displayOnly && lanes.isEmpty && shore.sea && !shore.lake)
                         let n = shore.outward, t = P(n.y,-n.x)

@@ -36,6 +36,11 @@ struct SettlementRoads: Sendable {
         return abs(approach.x)>abs(approach.y) ? (approach.x>0 ? .east:.west) : (approach.y>0 ? .south:.north)
     }
 
+    /// A road may have a bridge. A town's visual setback never may.
+    func drySetback(from a: P, to b: P) -> Bool {
+        !coast.crosses(a,b) && water.spans(from:a,to:b).isEmpty
+    }
+
     /// Pick a real, usable entrance for the prominent facade, once at world
     /// setup. A longer graph edge is not necessarily a more important street.
     /// Prefer a broad approach, a straight run and a gentle climb into town.

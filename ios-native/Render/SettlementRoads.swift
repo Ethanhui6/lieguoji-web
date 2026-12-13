@@ -140,6 +140,47 @@ struct SettlementRoads: Sendable {
         return verifiedLane(points,road:road,site:site,door:door,side:side,halfWidth:width*0.6)
     }
 
+    /// Rounding is a close-up presentation choice. Plot selection and gate
+    /// eligibility use the original lane, without building any curve.
+    func approach(_ road: CityRoad, site: SettlementLayout.Instance) -> Lane? {
+        guard let original = lane(road,site:site) else { return nil }
+        let points = original.points
+        guard points.count == 4, original.bridges.isEmpty, site.bank == nil,
+              site.frontageDirection == nil else { return original }
+        let turn = points[1], landing = points[2], door = points[3]
+        let a = turn-points[0], b = landing-turn, apron = landing-door
+        let before = hypot(a.x,a.y), after = hypot(b.x,b.y)
+        // Leave the entire sloping entrance, threshold and straight run-in
+        // alone. Tight hairpins and nearly straight crossings gain nothing.
+        let reach = min(1.55,before*0.48,after*0.48,after-1.2)
+        guard reach >= 0.68 else { return original }
+        let u = a/before, v = b/after, cosine = u.x*v.x+u.y*v.y
+        let offset = turn-door, margin = reach+original.halfWidth+0.12
+        guard cosine < 0.97, cosine > -0.35,
+              offset.x*apron.x+offset.y*apron.y > margin*hypot(apron.x,apron.y) else { return original }
+
+        // Require a dry square around the whole turn, not just a dry centre
+        // line. A coastline, river or lake nearby keeps the original route.
+        let x = P(margin,0), y = P(0,margin)
+        guard water.roadway(from:turn-x,to:turn+x,halfWidth:margin)?.isEmpty == true,
+              !coast.crosses(turn-x-y,turn+x-y), !coast.crosses(turn-x+y,turn+x+y),
+              !coast.crosses(turn-x-y,turn-x+y), !coast.crosses(turn+x-y,turn+x+y) else { return original }
+
+        // Two cubic Hermite pieces share a tangent at the true border point.
+        // Each joins its original straight segment with its original heading.
+        let sum = u+v, tangent = sum/hypot(sum.x,sum.y)
+        func bend(_ axis: P, _ t: Float) -> P {
+            let k = 1-abs(t)
+            return turn + (axis+(tangent-axis)*(k*k))*(reach*t)
+        }
+        let path = [points[0],bend(u,-1),bend(u,-0.55),bend(u,-0.2),turn,
+                    bend(v,0.2),bend(v,0.55),bend(v,1),landing,door]
+        guard let rounded = verifiedLane(path,road:road,site:site,door:door,side:original.gate,
+                                         halfWidth:original.halfWidth),
+              rounded.bridges.isEmpty else { return original }
+        return rounded
+    }
+
     private func verifiedLane(_ points:[P], road:CityRoad, site:SettlementLayout.Instance,
                               door:P, side:CityGate, halfWidth:Float) -> Lane? {
         for (a,b) in zip(points,points.dropFirst()) {
@@ -313,7 +354,7 @@ struct SettlementRoutes {
                 continue
             }
             guard let candidates = roads.links[site.city] else { continue }
-            let lanes = candidates.compactMap { roads.lane($0,site:site) }
+            let lanes = candidates.compactMap { roads.approach($0,site:site) }
             var data = [Float]()
             data.reserveCapacity(lanes.count*504)
             for lane in lanes { lane.appendMesh(to:&data) }
@@ -380,18 +421,19 @@ extension SettlementRoads.Lane {
         let a = road.crossing-road.start, b = road.end-road.crossing
         let l1 = hypot(a.x,a.y), l2 = hypot(b.x,b.y)
         var prefix: Float = 0
-        // Preserve the shared boundary at its exact simulation fraction.
-        if points.count == 4 { prefix = l1 }
+        // The route and the unit use the same drawn distance on each side
+        // of the boundary. The simulation reaches it at the original time.
         var length: Float = 0
         for i in 1..<points.count {
             let d = points[i]-points[i-1]
             length += hypot(d.x,d.y)
+            if i < points.count-2 && points[i] == road.crossing { prefix = length }
         }
         if fraction <= 0 { return first }
         var chainage = length*min(1,fraction)
-        if prefix > 0, l2 > 0 {
+        if prefix > 0, l1 > 0, l2 > 0 {
             let d = fraction*(l1+l2)
-            chainage = d <= l1 ? d : l1+(length-l1)*((d-l1)/l2)
+            chainage = d <= l1 ? d*(prefix/l1) : prefix+(length-prefix)*((d-l1)/l2)
         }
         var ground = last, base: Float = 0
         for i in 1..<points.count {

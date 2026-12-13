@@ -34,12 +34,41 @@ import LieguojiCore
     static func checkApproaches(_ map: WorldMap, modern: Bool) {
         let layout = SettlementLayout(map), roads = layout.roads!, stations = capitals(map)
         var earth = 0, stone = 0, gravel = 0, hongKong = 0
+        var eased = 0, bridges = 0, shores = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
             let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
             guard let site = visible.first(where: { $0.city == i }) else { continue }
             for road in roads.links[i] ?? [] {
-                guard let lane = roads.lane(road,site:site) else { continue }
+                guard let plain = roads.lane(road,site:site) else { continue }
+                let lane = roads.approach(road,site:site)!
+                precondition(lane.road == plain.road && lane.gate == plain.gate && lane.halfWidth == plain.halfWidth)
+                precondition(lane.points.first == plain.points.first && lane.points.suffix(2) == plain.points.suffix(2))
+                if !plain.bridges.isEmpty { precondition(lane == plain); bridges += 1 }
+                if site.frontageDirection != nil || site.bank != nil { precondition(lane == plain); shores += 1 }
+                if lane != plain {
+                    precondition(lane.bridges.isEmpty && plain.points.count == 4 && lane.points.count > 4)
+                    let k = lane.points.firstIndex(of:road.crossing)!
+                    func cosine(_ a: P, _ b: P, _ c: P) -> Float {
+                        let u = b-a, v = c-b
+                        return (u.x*v.x+u.y*v.y)/(hypot(u.x,u.y)*hypot(v.x,v.y))
+                    }
+                    let oldAngle = cosine(plain.points[0],road.crossing,plain.points[2])
+                    precondition(cosine(lane.points[k-1],road.crossing,lane.points[k+1]) > oldAngle)
+                    for (a,b) in zip(lane.points,lane.points.dropFirst()) {
+                        precondition(roads.drySetback(from:a,to:b))
+                    }
+                    let fraction = lane.progress(at:road.crossing,strict:true)!
+                    let err = lane.position(at:fraction,camera:lens)! - road.crossing
+                    precondition(hypot(err.x,err.y) < 0.001)
+                    if eased == 0 {
+                        let scene = SettlementRoutes([site],roads:roads)
+                        var drawn = [Float]()
+                        for link in roads.links[i]! { roads.approach(link,site:site)?.appendMesh(to:&drawn) }
+                        precondition(scene.mesh(for:[site]) == drawn)
+                    }
+                    eased += 1
+                }
                 var mesh = [Float]()
                 lane.appendMesh(to:&mesh)
                 precondition(!mesh.isEmpty && mesh.count.isMultiple(of:42) && mesh.allSatisfy(\.isFinite))
@@ -62,6 +91,8 @@ import LieguojiCore
         }
         if modern { precondition(stone > 0 && gravel > 0 && hongKong > 0) }
         else { precondition(earth > 0) }
+        precondition(eased > 0 && bridges > 0 && shores > 0)
+        print("Rounded",eased,"unchanged bridge approaches",bridges,"unchanged waterfronts",shores)
         print("Passable approaches: earth",earth,"stone",stone,"gravel",gravel,"Hong Kong",hongKong)
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.9.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】部分港城的进城路会在城外中断。现在能接通的会一路通往城门，遇到水面或建筑时仍保留靠城门的安全路段。
+// 40.9.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】查看军团或舰队的调度变化时，原说明和新说明会一起列出，方便回看改动缘由。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

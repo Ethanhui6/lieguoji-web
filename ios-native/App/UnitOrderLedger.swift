@@ -191,6 +191,8 @@ final class UnitOrderLedger {
         let date: String
         let differences: [String]
         let note: String?
+        /// 仅当说明文字确有改动且此前有说明时保存，已按 bounded 限长，不推断缘由。
+        var previousNote: String? = nil
     }
     private struct Page {
         var reading: UnitOrderReading
@@ -234,7 +236,8 @@ final class UnitOrderLedger {
             let changes = next.changes(from: page.reading, lookup: province)
             if !changes.isEmpty {
                 let row = Change(id: sequence, day: day, date: UnitOrderReading.bounded(date(), bytes: 120) ?? "第\(day)日",
-                                 differences: changes, note: next.note)
+                                 differences: changes, note: next.note,
+                                 previousNote: next.note != nil && next.note != page.reading.note ? page.reading.note : nil)
                 if page.rows.count >= Self.maxChanges { page.rows.removeLast() }
                 page.rows.insert(row, at: 0)
             }

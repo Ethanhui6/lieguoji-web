@@ -76,6 +76,8 @@ import LieguojiCore
         let changed = receive(fleet(3, reason: "等待补给", escort: true))
         check(changed.count == 2 && changed[0].differences == ["调度说明有变"], "同日两次变化")
         check(changed[0].id != changed[1].id, "同日变化独立 ID")
+        check(changed[0].previousNote == "港口封闭" && changed[0].note == "等待补给", "只展示真实记录的说明变化")
+        check(redirected[0].previousNote == nil, "没有说明时不构造此前说明")
         let manual = receive(army(2, manual: true))
         check(manual.first?.differences == ["未手动接管 → 玩家指挥"], "手令与关注分开")
         for day in 2...10 { _ = receive(army(day % 2 + 1), day: day) }

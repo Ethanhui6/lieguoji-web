@@ -59,7 +59,7 @@ struct SettlementRoads: Sendable {
     }
 
     func lane(_ road: CityRoad, site: SettlementLayout.Instance) -> Lane? {
-        guard road.city == site.city, road.province == site.province, site.factor > 0,
+        guard !site.displayOnly, road.city == site.city, road.province == site.province, site.factor > 0,
               map.meta.cities.indices.contains(site.city), map.meta.cities[site.city].province == site.province,
               abs(road.end.x-site.anchor.x) <= 0.002, abs(road.end.y-site.anchor.y) <= 0.002 else { return nil }
         let approach = (road.crossing == road.end ? road.start : road.crossing)-road.end

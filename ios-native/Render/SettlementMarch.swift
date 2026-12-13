@@ -118,11 +118,11 @@ struct SettlementMarch {
         guard moving || travel == "arrived" else { return nil }
         let previous = previous?.nation == nation ? previous : nil
         if moving, var prior = previous, prior.progress > 0 || prior.exiting,
-           let site = sites[prior.province], site.city == prior.city,
+           let site = sites[prior.province], !site.displayOnly, site.city == prior.city,
            prior.leave(site: site, raw: raw, waypoints: waypoints) {
             return prior
         }
-        guard let gate, let province, let site = sites[province] else { return nil }
+        guard let gate, let province, let site = sites[province], !site.displayOnly else { return nil }
         let d = raw - site.center
         guard abs(d.x) <= 8, abs(d.y) <= 8 else { return nil }
         let continuing = previous?.city == site.city && previous?.gate == gate && previous?.exiting == false

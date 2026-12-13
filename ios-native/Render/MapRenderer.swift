@@ -447,6 +447,64 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var ridgeBusy = false
     private var ridgeAttempt: UInt?
     private var drewSummit = false
+    private var groveSites = [ForestEdge.Site]()
+    private var groveAttempt: UInt?
+    private var groveBatch = [PalaceAssets.Placement]()
+    private static let groveMesh = ForestEdge.mesh()
+
+    // The player can turn vegetation back on after the ridges have loaded.
+    private func prepareForestEdge() {
+        guard !released, groveAttempt != layoutGeneration else { return }
+        let generation = layoutGeneration, source = map
+        groveAttempt = generation
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let sites = ForestEdge.sites(source)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released, self.layoutGeneration == generation,
+                      self.groveAttempt == generation else { return }
+                self.groveSites = sites
+                self.onOutlines?()
+            }
+        }
+    }
+
+    private func drawForestEdge(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
+        guard u.scale > 14, u.seaTint.w > 0, extraRivers == nil else { return }
+        prepareForestEdge()
+        guard !groveSites.isEmpty, let assets = palaceAssets, let restore = noDepthState else { return }
+        let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
+        let x = Float(camera.centerX), y = Float(camera.centerY)
+        let w = Float(half.x) + 1, h = Float(half.y) + 1
+        let close = min(1,(u.scale - 14)/7)
+        let growth = close * close * (3 - 2*close)
+        groveBatch.removeAll(keepingCapacity:true)
+        var lo = 0, hi = groveSites.count
+        while lo < hi {
+            let middle = (lo + hi)/2
+            if groveSites[middle].x < x-w { lo = middle+1 } else { hi = middle }
+        }
+        for site in groveSites[lo...] {
+            if site.x > x+w || groveBatch.count == 64 { break }
+            guard abs(site.y-y) <= h else { continue }
+            groveBatch.append(PalaceAssets.Placement(
+                scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),basis:SIMD4(cos(site.w),sin(site.w),1,1)))
+        }
+        guard !groveBatch.isEmpty else { return }
+        // 2,304 bytes of vertices and at most 3,072 bytes of placements,
+        // each under Metal's 4 KiB inline limit. All trees share one draw.
+        encoder.setDepthStencilState(assets.depth)
+        encoder.setRenderPipelineState(assets.pipeline)
+        encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+        encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+        Self.groveMesh.withUnsafeBytes { data in
+            encoder.setVertexBytes(data.baseAddress!,length:data.count,index:0)
+        }
+        groveBatch.withUnsafeBytes { data in
+            encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
+        }
+        encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:Self.groveMesh.count, instanceCount:groveBatch.count)
+        encoder.setDepthStencilState(restore)
+    }
 
     private func prepareRidges() {
         guard !released, !ridgeBusy, ridges == nil, ridgeAttempt != layoutGeneration else { return }
@@ -458,7 +516,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released else { return }
                 self.ridgeBusy = false
-                if self.layoutGeneration == generation { self.ridges = scene }
+                if self.layoutGeneration == generation {
+                    self.ridges = scene
+                }
                 self.onOutlines?()
             }
         }
@@ -591,6 +651,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func invalidateSettlements() {
         layoutGeneration &+= 1
         ridges = nil
+        groveSites = []
         drewSummit = false
         pierPinsDirty = true
         settlementLayout = nil
@@ -869,6 +930,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let proceduralReliefPipeline: MTLRenderPipelineState
     private let terrainCompute: TerrainComputePipeline?
     private var proceduralReliefTex: MTLTexture?
+    private var terrainCover: (texture: MTLTexture, phase: Float)?
+    private var deferredTerrainCover = false
+    private var wantsTerrainCover: Bool {
+        display.mapDetail != false && display.reducedMapFX != true && display.vegetation
+    }
     private var proceduralReliefGen: UInt64 = 0
     private let multiplyPipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
@@ -1702,6 +1768,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func releaseHeavyTransientResources() {
         settlementTrim.invalidate()
         studies.invalidate()
+        groveAttempt = nil
+        groveSites = []
+        groveBatch = []
+        deferredTerrainCover = false
+        terrainCover = nil
+        proceduralReliefGen &+= 1
         ink = nil
         sweep = nil
         washTopology = nil
@@ -1733,12 +1805,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲贴图（激活 `TerrainComputePipeline`）。
     private func bakeProceduralReliefAsync(for targetMap: WorldMap) {
         guard !released, let compute = terrainCompute else { return }
+        deferredTerrainCover = wantsTerrainCover && Energy.hot
         if Energy.hot && targetMap.cellCount >= 90_000 { return }
         proceduralReliefGen &+= 1
         let gen = proceduralReliefGen
         let q = queue
         let bakeW = (Energy.hot || targetMap.cellCount >= 90_000) ? 512 : 640
         let mapCopy = targetMap
+        let includeCover = wantsTerrainCover && !Energy.hot
         DispatchQueue.global(qos: .utility).async { [weak self] in
             autoreleasepool {
                 let atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
@@ -1750,9 +1824,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // Preserve slope lighting without baking permanent bands into the map.
                 style.showContours = false
                 compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
-                cb.addCompletedHandler { _ in
+                // Reuse the same raster and generation as hill shading. Camera
+                // movement and changes of ownership never reclassify the ground.
+                let cover = includeCover ? TerrainCover.upload(atlas, seed: mapCopy.meta.seed, device: q.device) : nil
+                cb.addCompletedHandler { command in
+                    guard command.status == .completed else { return }
                     DispatchQueue.main.async { [weak self] in
                         guard let self, !self.released, self.proceduralReliefGen == gen else { return }
+                        self.terrainCover = cover
                         self.proceduralReliefTex = tex
                         self.onOutlines?()
                     }
@@ -2184,6 +2263,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         workRevision.installGeometry(work)
         proceduralReliefGen &+= 1
         proceduralReliefTex = nil
+        terrainCover = nil
         invalidateSettlements()
         openingStyles = SettlementLayout.openingStyles(next)
         if refreshSea || next.rivers != map.rivers {
@@ -2650,7 +2730,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let recolour = d.colorDensity != display.colorDensity
         let seaChanged = d.ocean != display.ocean, detailChanged = d.mapDetail != display.mapDetail
         if d.cityIcons != display.cityIcons && !armySprites.isEmpty { armyFramePending = true }
+        let covered = wantsTerrainCover
         display = d
+        if !covered && wantsTerrainCover && terrainCover == nil {
+            bakeProceduralReliefAsync(for: map)
+        }
         prepareLandscapeIfNeeded()
         if seaChanged || detailChanged { uploadSea() }
         if recolour { rebuildAppearance() }
@@ -4458,6 +4542,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             )
         )
         u.cameraBasis = SIMD4<Float>(camera.basis)
+        // The sea uses RGB only. Keep the CPU/Metal uniform layout unchanged.
+        let allowCover = waterDetail && wantsTerrainCover && fills == nil &&
+            (isTerrainMode || (mode == .political && viewKey.isEmpty))
+        if allowCover && deferredTerrainCover { bakeProceduralReliefAsync(for: map) }
+        u.seaTint.w = allowCover ? (terrainCover?.phase ?? 0) : 0
         // One phase for the city, terrain and water. The spare tint lane
         // keeps the existing Metal layout and the political overview intact.
         let dusk = Float(min(1, max(0, (camera.scale - 6) / 4)))
@@ -4634,6 +4723,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // fallback during initial loading and on a cloudless map.
             encoder.setFragmentTexture(weatherTexture ?? sea ?? parchment, index: 7)
             encoder.setFragmentTexture(proceduralReliefTex ?? sea ?? parchment, index: 8)
+            encoder.setFragmentTexture(terrainCover?.texture ?? sea ?? parchment, index: 9)
             let stage = reveal
             func ramp(_ from: Float) -> Float {
                 let t = min(1, max(0, (stage - from) / 0.14))
@@ -4769,6 +4859,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // pass their domain coordinates and the corresponding taps stay legible.
             if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
                 drawRidges(encoder, uniforms:&u)
+                drawForestEdge(encoder, uniforms:&u)
             }
 
             // 3. 经过与接战只留下瞬时墨痕。真实易主仍由 washHandover 驱动。

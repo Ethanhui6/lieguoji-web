@@ -102,6 +102,14 @@ extension MapRenderer {
         if (offset.w == 0.5) {
             float close = smoothstep(8.0,20.0,u.scale);
             float z = a.z * close * min(1.32,u.fxParams.x);
+            if (u.fxParams2.z > 0.5 && u.scale > 13.0) {
+                // Shared vertices get the same lift whichever tile draws them.
+                // Leave the foot of the slope and the lowest passes in place.
+                float ledge = smoothstep(13.0, 27.0, u.scale) * smoothstep(0.7, 2.8, a.z);
+                float spine = sin(dot(a.xy, float2(0.71, 1.26)) + a.w * 0.12);
+                float ribs = sin(dot(a.xy, float2(2.45, -0.81)) + spine * 1.4);
+                z *= 1.0 + (spine * 0.042 + ribs * 0.024) * ledge;
+            }
             o.position = clip(a.xy,u,float2(0.0,-z*u.cameraBasis.w*u.scale));
             o.position.z = 0.075 + z*0.041;
             o.place = float3(a.xy,z);
@@ -203,11 +211,19 @@ extension MapRenderer {
             float snow = smoothstep(74.0,88.0,snowline) * smoothstep(0.46,0.91,normal.z);
             float wind = saturate((ridge-0.5)*1.5 + debris*0.4 + slope*0.9);
             snow *= 1.0 - 0.81*smoothstep(0.60,0.96,wind);
+            if (u.fxParams2.z > 0.5 && u.scale > 13.0) {
+                float nearRock = smoothstep(13.0, 25.0, u.scale);
+                float scree = smoothstep(0.55, 0.83, debris) * smoothstep(0.19, 0.59, slope);
+                float shelterLine = smoothstep(0.25, 0.82, normal.z) * (1.0 - wind);
+                float driftEdge = smoothstep(0.06, 0.43, snow) * (1.0 - snow);
+                snow += nearRock * driftEdge * shelterLine * (0.35 + 0.38 * gouge);
+                rock *= 1.0 + nearRock * (scree * 0.16 - gouge * slope * 0.13);
+            }
             rock = mix(rock,float3(0.931,0.965,1.0),snow);
             float3 shade = mix(float3(0.32,0.43,0.595),float3(1.25,1.19,1.092),litFace);
             rock *= mix(float3(1.0),shade,u.lighting)*(1.0-shelter);
             rock *= u.landTint.rgb;
-            return float4(rock,cover*mix(0.43,0.94,u.pad2));
+            return float4(inMoonlight(rock, u.landTint.w, 0.0),cover*mix(0.43,0.94,u.pad2));
         }
         float lit = saturate(in.finish.y * in.finish.z);
         float3 rgb = in.color.rgb * (1.0 - shelter * (1.0 - lit));
@@ -369,8 +385,49 @@ extension MapRenderer {
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
         return float4(inMoonlight(finalRGB, u.landTint.w, waterMask), finalAlpha);
     }
+    // Biome weights are interpolated independently. Reuse the existing two
+    // grain scales for ground cover, so a close-up adds one texture fetch
+    // without a second map pass, new meshes or a frame-by-frame scatter.
+    static float3 groundMaterial(float3 rgb, float2 p, float4 cover, float earth,
+                                 float fleck, float4 weather, float winter, float power) {
+        float grain = fleck - 0.5;
+        float pocket = earth - 0.5 + 0.102 * sin(dot(p, float2(0.77, -0.41)) + grain * 2.0);
+        if (cover.r > 0.0) {
+            // Long windward slopes, short lee edges and exposed coarse grains.
+            float wind = dot(p, float2(1.83, 3.74)) + pocket * 3.1 + grain * 0.39;
+            float crest = sin(wind);
+            float lee = smoothstep(0.48, 0.96, crest) * smoothstep(0.24, 0.61, earth);
+            float ripple = (crest * 0.063 - lee * 0.13 + grain * 0.076) * cover.r;
+            rgb += (rgb * ripple + float3(0.038, 0.014, -0.035) * cover.r) * power;
+        }
+        if (cover.g > 0.0) {
+            // Light falls on irregular crowns. Rainforest has a denser
+            // canopy than the thinner pine or seasonal forest margins.
+            float density = smoothstep(0.16, 0.78, earth + cover.g * 0.29);
+            float crown = smoothstep(0.32, 0.65, fleck + pocket * 0.26);
+            float shade = (0.69 + 0.31 * crown) * density * cover.g;
+            rgb = mix(rgb, rgb * float3(0.68, 0.87, 0.73) +
+                float3(0.112, 0.151, 0.066) * crown, shade * power);
+        }
+        if (cover.b > 0.0) {
+            float crust = smoothstep(0.23, 0.88, earth + grain * 0.56 + winter * 0.16);
+            float frost = (0.075 + 0.38 * crust + weather.r * 0.14) * cover.b;
+            rgb = mix(rgb, float3(0.848, 0.891, 0.909) + grain * 0.09,
+                      frost * (1.0 - weather.b * 0.65) * power);
+        }
+        if (cover.a > 0.0) {
+            float marsh = smoothstep(0.70, 0.97, cover.a);
+            float grass = smoothstep(0.42, 0.79, fleck + pocket * 0.53);
+            float swale = 1.0 - smoothstep(0.03, 0.17, abs(pocket + grain * 0.22));
+            float3 blades = mix(float3(0.043, 0.067, -0.014), float3(-0.046, 0.059, 0.038), marsh);
+            rgb += (blades * grass - float3(0.058, 0.036, 0.021) * swale) * cover.a * power;
+        }
+        return rgb;
+    }
+
     // 地形明暗取自高程烘焙，政区只提供底色。经纬线由单独的地图开关控制。
-    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]]) {
+    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
+                                 texture2d<float> coverAtlas [[texture(9)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
@@ -412,7 +469,7 @@ extension MapRenderer {
                 float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.030, 0.054, u.pad2);
                 rgb *= 1.0 + fineTooth * tactZoom;
 
-                if (in.scale > 6.5) {
+                if (in.scale > 6.5 && u.fxParams2.z > 0.5) {
                     // A slow meandering substrate with smaller grains. Both
                     // remain fixed to the same patch when panning or rotating.
                     float reliefZoom = smoothstep(6.5,22.0,in.scale)*k;
@@ -423,6 +480,13 @@ extension MapRenderer {
                     float mineral = smoothstep(0.31,0.75,earth+0.24*fleck);
                     rgb *= 1.0+((earth-0.49)*0.13+(fleck-0.49)*0.106 - 0.031*vein)*reliefZoom;
                     rgb += (mineral-0.5)*float3(0.044,0.024,-0.022)*reliefZoom;
+                    if (u.seaTint.w > 0.0 && in.scale > 9.0) {
+                        constexpr sampler coverSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                        float4 cover = coverAtlas.sample(coverSampler, mapUV, level(0.0));
+                        float gain = smoothstep(9.0, 22.0, in.scale) * k * mix(0.47, 1.0, u.pad2);
+                        float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
+                        rgb = groundMaterial(rgb, seeded, cover, earth, fleck, weather, seasonal, gain);
+                    }
                 }
             }
 
@@ -670,6 +734,16 @@ extension MapRenderer {
             float shoal = smoothstep(0.015, 0.94, inlet);
             float3 shelf = mix(base * float3(0.90,1.07,1.02), float3(0.63,0.82,0.76), 0.52);
             rgb = mix(rgb, shelf, nearView * shoal * 0.56);
+            if (in.scale > 12.0 && bank > 0.32 && u.lighting > 0.01) {
+                // The lake bed is fixed to the map, not the animated swell.
+                // Work inside the packed shoreline; never move the water mask.
+                float strand = smoothstep(0.32, 0.91, inlet) * smoothstep(12.0, 26.0, in.scale);
+                float gravel = vnoise(w * float2(3.72, 4.73) + bankGrain * 1.8);
+                float stones = smoothstep(0.54, 0.82, gravel + bankGrain * 0.32);
+                float3 shingle = mix(float3(0.55, 0.52, 0.39), float3(0.84, 0.79, 0.66), stones);
+                float3 bedColor = mix(shingle, float3(0.29, 0.46, 0.31), lake * smoothstep(0.05, 0.42, bankGrain));
+                rgb = mix(rgb, bedColor, strand * mix(0.20, 0.43, lake) * u.lighting);
+            }
             float shorePhase = 1.95 * inlet + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
             float edge = abs(fract(shorePhase) - 0.5);
             float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);

@@ -32,8 +32,15 @@ struct ProvinceSheet: View {
     @State private var pickingCulture = false
     @State private var region: RegionInfo?
     @State private var regionActions = false
-    @State private var renamingRegion = false
-    @State private var regionName = ""
+    private enum RenameTarget: String, Identifiable {
+        case province = "州郡"
+        case region = "区域"
+        var id: String { rawValue }
+    }
+    @State private var renameTarget: RenameTarget?
+    @State private var nameDraft = ""
+    @State private var nameFailure: String?
+    @State private var nameRequest: UUID?
     @State private var flash: String?
     @State private var pressMenu: PressMenu?
     @State private var showingBreakdown = false
@@ -78,6 +85,88 @@ struct ProvinceSheet: View {
         }
         guard map.meta.nations.indices.contains(index) else { return nil }
         return Names.color(map.meta.nations[index].color)
+    }
+
+    private func startRename(_ target: RenameTarget, current: String) {
+        guard nameRequest == nil else { return }
+        nameFailure = nil
+        nameDraft = current
+        renameTarget = target
+    }
+
+    private func submitName(_ target: RenameTarget, random: Bool = false) {
+        let title = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard nameRequest == nil, random || (1...10).contains(title.count) else { return }
+        let request = UUID(), world = model.worldID, epoch = model.worldEpoch
+        nameRequest = request
+        nameFailure = nil
+        Task { @MainActor in
+            @MainActor func active() -> Bool {
+                nameRequest == request && model.worldID == world && model.worldEpoch == epoch
+            }
+            guard active() else { return }
+            let error: String?
+            if target == .region {
+                error = await model.renameRegion(province, title)
+            } else {
+                let command = random ? "randomProvinceName" : "renameProvince"
+                error = await model.edit(command, ["province": province, "name": title])
+                if active(), error == nil { await model.refreshPlaceNames() }
+            }
+            guard active() else { return }
+            nameRequest = nil
+            if let error {
+                if random { report(error, "") }
+                else {
+                    nameFailure = error.isEmpty ? "未能更名，请重试。" : error
+                    GameFeel.shared.notify(.error)
+                }
+                return
+            }
+            renameTarget = nil
+            report(nil, random ? "地名已焕新" : "\(target.rawValue)已更名为\(title)")
+            await reloadNow()
+        }
+    }
+
+    private func nameEditor(_ target: RenameTarget, provinceName: String) -> some View {
+        let title = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = target == .region ? region?.name : provinceName
+        let saving = nameRequest != nil
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: "\(target.rawValue)更名", subtitle: current.map { "现名 " + $0 }, seal: "改")
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("输入\(target.rawValue)名", text: $nameDraft).paperField()
+                        .disabled(saving)
+                        .onChange(of: nameDraft) { _, _ in nameFailure = nil }
+                    Text("1 至 10 个字 · 已输入 \(title.count) 个字").font(Theme.caption)
+                        .foregroundStyle(title.count > 10 ? Theme.seal : Theme.ink2)
+                    if target == .province {
+                        Text("同名城池会一同更名，原本不同名的城池保留原名。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                    if let nameFailure {
+                        Text(nameFailure).font(Theme.body).foregroundStyle(Theme.seal)
+                    }
+                    SealButton(title: saving ? "正在更名" : "颁行",
+                               disabled: saving || !(1...10).contains(title.count)) {
+                        submitName(target)
+                    }
+                    Button { renameTarget = nil } label: {
+                        Text("取消").font(Theme.body).foregroundStyle(Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.giltRow).disabled(saving)
+                }.padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 16)
+        }
+        .interactiveDismissDisabled(saving)
+        .presentationDetents([.medium, .large])
+        .presentationBackground { MemorialPaper() }
+        .presentationDragIndicator(.hidden)
+        .presentationCornerRadius(Theme.Control.cornerSheet)
     }
 
     private func reloadNow() async {
@@ -352,19 +441,10 @@ struct ProvinceSheet: View {
                 }
             }
             .confirmationDialog("州郡改名", isPresented: $pickingRename, titleVisibility: .visible) {
-                Button("按本地文化随机新地名") {
-                    Task {
-                        let e = await model.edit("randomProvinceName", ["province": province])
-                        await model.refreshCustom()
-                        report(e, "地名已焕新")
-                        await reloadNow()
-                    }
-                }
+                Button("手动修改州郡名") { startRename(.province, current: p.name) }
+                Button("按本地文化随机新地名") { submitName(.province, random: true) }
                 if let g = region {
-                    Button("修改所属区域名（\(g.name)）") {
-                        regionName = g.name
-                        renamingRegion = true
-                    }
+                    Button("修改所属区域名（\(g.name)）") { startRename(.region, current: g.name) }
                 }
                 Button("取消", role: .cancel) {}
             }
@@ -396,18 +476,19 @@ struct ProvinceSheet: View {
             } message: {
                 Text("将消耗发起国 1 枚战略核弹打击「\(p.name)」，重创守军与城防、遗留核辐射并推升世界紧张度。")
             }
-            .sheet(isPresented: $renamingRegion) {
-                VStack(alignment: .leading, spacing: 14) {
-                    SheetHeader(title: "区域更名", subtitle: region.map { "现名 \($0.name)" }, seal: "改")
-                    TextField("", text: $regionName).paperField().padding(.horizontal, 22)
-                    SealButton(title: "颁行", disabled: regionName.trimmingCharacters(in: .whitespaces).isEmpty) {
-                        renamingRegion = false
-                        Task { report(await model.renameRegion(province, regionName), "区域已更名"); await reloadNow() }
-                    }
-                    .padding(.horizontal, 22)
-                }
-                .padding(.bottom, 16)
-                .presentationDetents([.height(280)]).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
+            .sheet(item: $renameTarget) { target in
+                nameEditor(target, provinceName: p.name)
+            }
+            .onChange(of: "\(world)-\(model.worldEpoch)-\(province)") { _, _ in
+                nameRequest = nil
+                renameTarget = nil
+                nameDraft = ""
+                nameFailure = nil
+                pickingRename = false
+                regionActions = false
+                flash = nil
+                region = nil
+                info = nil
             }
             .sheet(isPresented: $editingDefense) {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1395,7 +1476,7 @@ struct ProvinceSheet: View {
                     action: { regionActions = true }
                 )
                 .confirmationDialog(g.name, isPresented: $regionActions, titleVisibility: .visible) {
-                    Button("区域更名") { regionName = g.name; renamingRegion = true }
+                    Button("区域更名") { startRename(.region, current: g.name) }
                     if g.center != province {
                         Button("设为区域中心") {
                             Task { report(await model.setRegionCenter(province), "已设为区域中心"); await reloadNow() }
@@ -1425,7 +1506,7 @@ struct ProvinceSheet: View {
                 value: p.name,
                 icon: .brush,
                 trailingGlyph: .brush,
-                action: { pickingRename = true }
+                action: nameRequest == nil ? { pickingRename = true } : nil
             )
             Divider2()
             AlignedMetaRow(

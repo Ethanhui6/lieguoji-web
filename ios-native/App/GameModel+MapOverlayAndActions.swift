@@ -264,8 +264,10 @@ extension GameModel {
         let e = await finish(native.edit("importPackage", ["n": n, "text": text])); await refreshCustom(); return e
     }
     /// Renamed places reach the map.
-    private func refreshPlaceNames() async {
-        guard let names = await list(PlaceNames.self, "placeNames"), var world = controller.world ?? map else { return }
+    func refreshPlaceNames() async {
+        let epoch = worldEpoch, id = worldID
+        guard let names = await list(PlaceNames.self, "placeNames"),
+              epoch == worldEpoch, id == worldID, var world = controller.world ?? map else { return }
         guard names.cities.count == world.meta.cities.count, names.provinces.count == world.meta.provinces.count else { return }
         var changed = false
         for i in world.meta.cities.indices where world.meta.cities[i].name != names.cities[i] { world.meta.cities[i].name = names.cities[i]; changed = true }
@@ -575,7 +577,9 @@ extension GameModel {
     func regionInfo(_ province: Int) async -> RegionInfo? {
         await query(RegionInfo.self) { await native.regionInfo(province) }
     }
-    func renameRegion(_ province: Int, _ name: String) async -> String? { await finish(native.renameRegion(province, name)) }
+    func renameRegion(_ province: Int, _ name: String) async -> String? {
+        await edit("renameRegion", ["province": province, "name": name])
+    }
     func setRegionCenter(_ province: Int) async -> String? { await finish(native.setRegionCenter(province)) }
     /// 大事记 by category, newest first.
     /// 名将谱: the commanders who earned a rank, the most merit first.

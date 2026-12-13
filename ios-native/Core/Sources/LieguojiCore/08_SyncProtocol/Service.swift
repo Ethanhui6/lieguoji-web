@@ -922,6 +922,7 @@ public final class EngineService {
         case "lockPopulation": return command(engine?.lockPopulation(int("province"), lock: int("lock") == 1))
         case "placeNames": return data(engine?.placeNames())
         case "renameAllByCulture": return command(engine?.renameAllByCulture())
+        case "renameProvince": return command(engine?.renameProvince(int("province"), name: str("name")))
         case "randomProvinceName": return command(engine?.randomProvinceName(int("province")))
         case "randomNationName": lastOwners = []; return command(engine?.randomNationName(int("n")))
         case "setNameTemplate": lastOwners = []; return command(engine?.setNameTemplate(int("n"), template: optStr("template")))

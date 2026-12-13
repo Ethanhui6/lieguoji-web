@@ -320,6 +320,26 @@ extension NativeEngine {
         }
         return Int(run.clock.tick.asNumber)
     }
+    /// A settlement whose name follows its province stays in sync. A city
+    /// that already has a different historical name keeps that name.
+    public func renameProvince(_ index: Int, name: String) -> (ok: Bool, reason: String) {
+        guard let province = at(index), let pid = province.id.optionalString, !pid.isEmpty else {
+            return (false, "州郡不存在。")
+        }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...10).contains(title.count), title.rangeOfCharacter(from: .controlCharacters) == nil else {
+            return (false, "州郡名须为 1 到 10 个字，不能换行。")
+        }
+        let previous = province.name.asString
+        province.name = JS(title)
+        for city in run.world.cities.asArray where city.provinceId.optionalString == pid && city.name.optionalString == previous {
+            city.name = JS(title)
+            let civ = run.civilization.cities[city.id.asString]
+            if !civ.name.isNull { civ.name.value = JS(title) }
+        }
+        return (true, "州郡已更名为\(title)。")
+    }
+
     public func randomProvinceName(_ index: Int) -> (ok: Bool, reason: String) {
         let r = run
         guard let p = at(index), let c = r.world.cities.asArray.first(where: { $0.provinceId.asString == p.id.asString }) else { return (false, "此州没有城池。") }

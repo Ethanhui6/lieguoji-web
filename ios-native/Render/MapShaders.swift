@@ -59,8 +59,13 @@ extension MapRenderer {
         point.x *= turn.z;
         point.y *= offset.z;
         point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
-        point.xy += offset.xy;
         point.z *= turn.w;
+        if (offset.w == 1.0) {
+            // Apply the ground slope in map space after the building is rotated.
+            point.z += dot(offset.xy, point.xy);
+        } else {
+            point.xy += offset.xy;
+        }
         float toward = (point.x*b.y + point.y*b.x)*b.w + point.z*b.z;
         o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
         o.position.z = 0.45 + toward * 0.055;
@@ -112,6 +117,16 @@ extension MapRenderer {
                               const device uchar4* terrain [[buffer(5)]]) {
         LandOut o; float2 w = positions[id];
         o.position = clip(w, u, float2(0.0)); o.color = landscapeColor(colors[id], terrain, id, u.pad3); o.world = w; o.scale = u.scale; return o;
+    }
+    struct ApproachVertex { packed_float3 position; packed_float4 color; };
+    vertex ColorOut approachVertex(uint id [[vertex_id]], const device ApproachVertex* v [[buffer(0)]],
+                                   constant Uniforms& u [[buffer(2)]]) {
+        ColorOut o;
+        float3 p = float3(v[id].position);
+        o.position = clip(p.xy, u, float2(0.0, -p.z * u.cameraBasis.w * u.scale));
+        o.color = float4(v[id].color);
+        o.color.a *= u.alpha;
+        return o;
     }
     struct ColoredVertex { packed_float2 position; packed_float4 color; };
     vertex ColorOut coloredVertex(uint id [[vertex_id]], const device ColoredVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {

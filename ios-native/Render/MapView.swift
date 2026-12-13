@@ -2206,7 +2206,15 @@ struct MapView: UIViewRepresentable {
             // their original ground coordinate, even under the eaves of the gatehouse.
             if controller.pickPrompt == nil, !controller.placingArmy, !specialDragMode,
                controller.marchingArmy == nil, controller.marchingFleet == nil, controller.groupArmies.isEmpty,
-               let hit = renderer?.drawnSettlements.first(where: { $0.contains(SIMD2(Float(w.x),Float(w.y))) }),
+               let hit = renderer?.drawnSettlements.first(where: { site in
+                   let ground = SettlementGrade.unproject(SIMD2(Float(w.x),Float(w.y)),
+                                                            around: site.center, slope: site.grade, camera: camera)
+                   let d = ground - site.center
+                   if abs(d.x) <= site.half.x && abs(d.y) <= site.half.y { return true }
+                   let raw = SIMD2(Float(w.x),Float(w.y))
+                   let offset = raw - site.center
+                   return (abs(offset.x) > site.half.x || abs(offset.y) > site.half.y) && site.contains(raw)
+               }),
                map.meta.cities.indices.contains(hit.city), map.meta.provinces.indices.contains(hit.province),
                map.meta.cities[hit.city].province == hit.province {
                 province = hit.province

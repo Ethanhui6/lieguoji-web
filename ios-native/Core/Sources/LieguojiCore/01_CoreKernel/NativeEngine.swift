@@ -111,6 +111,9 @@ public final class NativeEngine {
         rawMapMeta: JS?
     ) {
         self.directMap = directMap
+        if let map = directMap, let graph = travelGraph {
+            self.directMap?.cityRoads = graph.cityRoads(for: map, scale: run.scale.asNumber)
+        }
         if let labelGrid { self.labelGridCache = labelGrid }
         if let rawMapBinary, let rawMapMeta, statics.map.isNull {
             self.deferredMapBinary = rawMapBinary
@@ -312,6 +315,9 @@ public final class NativeEngine {
         // Finish all fallible decoding before touching the active world's global hooks.
         let diplomacy = Data(statics.diplomacy.json.utf8)
         let decodedDiplomacy = try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy)
+        if let map = directMap {
+            directMap?.cityRoads = graph.cityRoads(for: map, scale: run.scale.asNumber)
+        }
         UnitKinds.enabled = false
         DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         deploymentCells = nil

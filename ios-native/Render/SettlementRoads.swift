@@ -1,0 +1,326 @@
+import Foundation
+import LieguojiCore
+
+/// Geometry for land approaches only. A drawn deck carries no routing privileges.
+struct SettlementRoads: Sendable {
+    typealias P = SIMD2<Float>
+    struct Span: Equatable {
+        let first, last: Float
+    }
+    struct Lane: Equatable {
+        let city: Int
+        let road: CityRoad
+        let gate: CityGate
+        let points: [P]
+        let bridges: [Span]
+        let rise: Float
+        let halfWidth: Float
+    }
+    let links: [Int:[CityRoad]]
+    private let dry: CellPicker
+    private let map: WorldMap
+    private let coast: RoadCoast
+    private let water: RiverCrossings
+
+    init(map: WorldMap, picker: CellPicker, roads: [CityRoad]) {
+        self.map = map
+        dry = picker
+        links = Dictionary(grouping:roads, by:\.city)
+        coast = RoadCoast(map)
+        water = RiverCrossings(map.rivers)
+    }
+
+    /// Join intervals by chainage before accepting dry abutments. A bend at
+    /// the middle of a river splits a single span across two graph segments.
+    static func spans(points: [P], water: RiverCrossings, halfWidth: Float = 0.16) -> [Span]? {
+        guard points.count > 1 else { return nil }
+        var result = [Span](), distance: Float = 0
+        for (a,b) in zip(points,points.dropFirst()) {
+            let delta = b-a, len = hypot(delta.x,delta.y)
+            guard len.isFinite else { return nil }
+            if len <= 1e-5 { continue }
+            guard let wet = water.roadway(from:a,to:b,halfWidth:halfWidth) else { return nil }
+            for interval in wet {
+                let lo = distance+len*interval.lowerBound, hi = distance+len*interval.upperBound
+                if let prior = result.last, lo <= prior.last + 0.0002 {
+                    result[result.count-1] = Span(first:prior.first,last:max(prior.last,hi))
+                } else { result.append(Span(first:lo,last:hi)) }
+            }
+            distance += len
+        }
+        guard distance > 0.2 else { return nil }
+        // A road starting on water, a lake or two spans too close for piers
+        // must not be portrayed as a functioning crossing.
+        for (i, span) in result.enumerated() {
+            if span.first < 0.18 || span.last > distance-0.18 || span.last-span.first > 5.5 { return nil }
+            if i > 0 && span.first-result[i-1].last < 0.36 { return nil }
+        }
+        return result
+    }
+
+    func lane(_ road: CityRoad, site: SettlementLayout.Instance) -> Lane? {
+        guard road.city == site.city, road.province == site.province, site.factor > 0,
+              map.meta.cities.indices.contains(site.city), map.meta.cities[site.city].province == site.province,
+              abs(road.end.x-site.anchor.x) <= 0.002, abs(road.end.y-site.anchor.y) <= 0.002 else { return nil }
+        let approach = (road.crossing == road.end ? road.start : road.crossing)-road.end
+        guard approach != .zero else { return nil }
+        let side: CityGate = abs(approach.x)>abs(approach.y) ? (approach.x>0 ? .east:.west) : (approach.y>0 ? .south:.north)
+        let apron = SettlementMarch.Street(gate:side,palace:site.shape == 3,medium:site.medium).apron * site.factor
+        let door = site.center + apron
+        // Tight shore plots have a reduced gate as well as a smaller courtyard.
+        // Scale the whole cross-section, including its water and dry-land tests.
+        let halfWidth = min(0.16,site.factor*0.36)
+        let outward: P = abs(apron.x)>abs(apron.y) ? P(apron.x>0 ? 1:-1,0) : P(0,apron.y>0 ? 1:-1)
+        func distance(_ p:P) -> Float { let d = p-door; return d.x*outward.x + d.y*outward.y }
+        guard distance(road.start) > site.factor*0.36 else { return nil }
+        // Keep the real shared edge if it lies outside the drawn wall. The
+        // short threshold connection on the inside must never grant passage.
+        var points = [road.start]
+        if road.start != road.crossing && distance(road.crossing) > site.factor*0.42 {
+            points.append(road.crossing)
+        }
+        points.append(door + outward * (0.28 * site.factor))
+        points.append(door)
+        for (a,b) in zip(points,points.dropFirst()) {
+            let d = b-a, length = hypot(d.x,d.y)
+            guard length.isFinite, length > 1e-5, length <= 40 else { return nil }
+            let n = P(-d.y,d.x) * (halfWidth/length)
+            for offset in [-n,P.zero,n] {
+                guard let start = dry.cell(atX:a.x+offset.x,y:a.y+offset.y), map.isLand(start),
+                      let end = dry.cell(atX:b.x+offset.x,y:b.y+offset.y), map.isLand(end),
+                      !coast.crosses(a+offset,b+offset) else { return nil }
+            }
+        }
+        guard let spans = Self.spans(points:points,water:water,halfWidth:halfWidth) else { return nil }
+        return Lane(city:site.city,road:road,gate:side,points:points,bridges:spans,rise:(door.x-site.center.x)*site.grade.x+(door.y-site.center.y)*site.grade.y,halfWidth:halfWidth)
+    }
+}
+
+
+extension SettlementRoads.Lane {
+    /// 7 tightly packed floats per vertex. The camera projects road and roof
+    /// elevations in the same pass coordinates, including during rotation.
+    func appendMesh(to data: inout [Float]) {
+        typealias P = SIMD2<Float>
+        typealias C = SIMD4<Float>
+        var length: Float = 0
+        for (a,b) in zip(points,points.dropFirst()) {
+            let d = b-a
+            length += hypot(d.x,d.y)
+        }
+        guard length.isFinite, length > 0.2 else { return }
+        func vertex(_ p: P, _ h: Float, _ c: C) {
+            data.append(p.x); data.append(p.y); data.append(h)
+            data.append(c.x); data.append(c.y); data.append(c.z); data.append(c.w)
+        }
+        let ramp = min(1.15,length)
+        func height(_ s: Float) -> Float { rise*max(0,1-(length-s)/ramp) }
+        // Both sides of a bend must reuse the *same* end section. Independent
+        // perpendicular caps expose a wedge in the pavement when viewed from above.
+        let width = halfWidth / 0.16
+        func normal(_ i: Int) -> P {
+            let d = points[i+1]-points[i]
+            return P(-d.y,d.x)/max(1e-6,hypot(d.x,d.y))
+        }
+        func crossSection(_ i: Int) -> P {
+            if i == 0 { return normal(0)*width }
+            if i == points.count-1 { return normal(i-1)*width }
+            let average = normal(i-1)+normal(i)
+            return average*(width/max(1e-5,hypot(average.x,average.y)))
+        }
+        var base: Float = 0
+        for i in 0..<(points.count-1) {
+            let a = points[i], b = points[i+1]
+            let d = b-a, len = hypot(d.x,d.y)
+            guard len > 1e-5 else { continue }
+            let left = crossSection(i), right = crossSection(i+1)
+            let limit = base+len
+            func stripe(_ s: Float,_ t: Float,_ l: Float,_ r: Float,_ color: C,
+                        _ z0: Float = 0, _ z1: Float = 0) {
+                let u = (s-base)/len, v = (t-base)/len
+                let p = s == base ? a : a+d*u
+                let q = t == limit ? b : a+d*v
+                let n = s == base ? left : left+(right-left)*u
+                let m = t == limit ? right : left+(right-left)*v
+                let pl = p+n*l, pr = p+n*r, ql = q+m*l, qr = q+m*r
+                let hs = height(s)+z0, ht = height(t)+z1
+                vertex(pl,hs,color); vertex(pr,hs,color); vertex(qr,ht,color)
+                vertex(qr,ht,color); vertex(ql,ht,color); vertex(pl,hs,color)
+            }
+            func track(_ s: Float,_ t: Float) {
+                guard t > s else { return }
+                stripe(s,t,-0.126,0.126,C(0.27,0.21,0.14,0.54))
+                stripe(s,t,-0.093,0.093,C(0.81,0.68,0.46,0.86))
+                stripe(s,t,-0.058,-0.039,C(0.52,0.39,0.25,0.54))
+                stripe(s,t,0.039,0.058,C(0.52,0.39,0.25,0.54))
+            }
+            var cursor=base
+            for span in bridges {
+                let start = span.first-0.14, end = span.last+0.14
+                let s=max(base,start), t=min(limit,end)
+                if t<=s { continue }
+                track(cursor,s)
+                // A gently crowned bridge with two copings and cross joints.
+                // Section heights are evaluated on the full span across bends.
+                let intervals=max(4,min(28,Int(ceil((end-start)/0.14))))
+                let step=(end-start)/Float(intervals)
+                func arch(_ x: Float) -> Float {
+                    let u=(x-start)/(end-start)
+                    return 4*u*(1-u)*min(0.16,(end-start)*0.16)
+                }
+                for j in 0..<intervals {
+                    let x=max(s,start+Float(j)*step), y=min(t,start+Float(j+1)*step)
+                    guard y>x else { continue }
+                    let h=arch(x), k=arch(y)
+                    // Each plank, joint and coping owns its own strip. Overlapping
+                    // full-width triangles sort differently when the lens rotates.
+                    let u = min(x+0.014,y)
+                    let joint: Float = arch(u)
+                    stripe(x,u,-0.121,0.121,C(0.46,0.36,0.24,1),h,joint)
+                    if u < y {
+                        stripe(u,y,-0.121,0.121,C(0.75,0.64,0.49,1),joint,k)
+                    }
+                    let rim = width*0.026
+                    stripe(x,y,-0.154,-0.121,C(0.92,0.81,0.61,1),h+rim,k+rim)
+                    stripe(x,y,0.121,0.154,C(0.47,0.36,0.23,1),h+rim,k+rim)
+                    let p = a+d*((x-base)/len), q = a+d*((y-base)/len)
+                    let nx = left+(right-left)*((x-base)/len)
+                    let ny = left+(right-left)*((y-base)/len)
+                    for side: Float in [-0.154,0.154] {
+                        let low = height(x)+h, high = height(y)+k
+                        let from = p+nx*side, to = q+ny*side
+                        let shade = C(0.34,0.26,0.18,1)
+                        vertex(from,low+rim,shade); vertex(to,high+rim,shade); vertex(to,high-rim,shade)
+                        vertex(to,high-rim,shade); vertex(from,low-rim,shade); vertex(from,low+rim,shade)
+                    }
+                }
+                cursor=t
+            }
+            track(cursor,limit)
+            base=limit
+        }
+    }
+}
+
+/// Project only a confirmed incoming order that lies on one of this city's
+/// exact last legs. No nearest-city/nearest-gate selection. Unmatched and
+/// ambiguous cases retain the original map position.
+struct SettlementRoutes {
+    typealias P = SIMD2<Float>
+    typealias Lane = SettlementRoads.Lane
+    private struct Entry {
+        let site: SettlementLayout.Instance
+        let lanes: [Lane]
+        let vertices: [Float]
+    }
+    private var byCity: [Int:Entry] = [:]
+    // A visibility change on one side of the lens does not change the banks,
+    // clearance or deck of a city still in frame. Retain only this frame's
+    // visible entries. Map edits and world replacement drop the whole cache.
+    init(_ sites: [SettlementLayout.Instance], roads: SettlementRoads, previous: Self? = nil) {
+        byCity.reserveCapacity(sites.count)
+        for site in sites {
+            if let hit = previous?.byCity[site.city], hit.site == site {
+                byCity[site.city] = hit
+                continue
+            }
+            guard let candidates = roads.links[site.city] else { continue }
+            let lanes = candidates.compactMap { roads.lane($0,site:site) }
+            var data = [Float]()
+            data.reserveCapacity(lanes.count*504)
+            for lane in lanes { lane.appendMesh(to:&data) }
+            byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data)
+        }
+    }
+
+    func mesh(for sites: [SettlementLayout.Instance]) -> [Float] {
+        var data = [Float]()
+        if sites.count == 1, let first = sites.first { return byCity[first.city]?.vertices ?? [] }
+        data.reserveCapacity(byCity.values.reduce(0) { $0+$1.vertices.count })
+        for site in sites {
+            guard let entry = byCity[site.city] else { continue }
+            data.append(contentsOf:entry.vertices)
+        }
+        return data
+    }
+
+    func position(city: Int, gate: CityGate, confirmed: P, display: P,
+                  camera: MapCamera) -> P? {
+        guard let lanes = byCity[city]?.lanes else { return nil }
+        var selection: (Lane,Float)?
+        for lane in lanes where lane.gate == gate {
+            if let fraction = lane.progress(at:confirmed,strict:true) {
+                if selection != nil { return nil }
+                selection = (lane, fraction)
+            }
+        }
+        guard let (lane,fraction) = selection else { return nil }
+        // Smooth only on the same authenticated link. Never put the unit
+        // in the courtyard until the engine reports the actual arrival.
+        let t = min(fraction, lane.progress(at:display,strict:false) ?? fraction)
+        return lane.position(at:t,camera:camera)
+    }
+}
+
+extension SettlementRoads.Lane {
+    typealias P = SIMD2<Float>
+    func progress(at p: P, strict: Bool) -> Float? {
+        guard p.x.isFinite, p.y.isFinite else { return nil }
+        let a = road.start, b = road.crossing, c = road.end
+        let u = b-a, v = c-b
+        let first = hypot(u.x,u.y), last = hypot(v.x,v.y)
+        let total = first+last
+        guard total > 0.001 else { return nil }
+        var best: Float = strict ? 0.002*0.002 : 0.22*0.22
+        var value: Float?
+        func check(_ start: P, _ delta: P, _ length: Float, _ base: Float) {
+            guard length > 0.00001 else { return }
+            let q = p-start
+            let t = min(1,max(0,(q.x*delta.x + q.y*delta.y)/(length*length)))
+            let d = q - delta*t, error = d.x*d.x + d.y*d.y
+            guard error <= best else { return }
+            best = error
+            value = (base+t*length)/total
+        }
+        check(a,u,first,0)
+        check(b,v,last,first)
+        return value
+    }
+
+    func position(at fraction: Float, camera: MapCamera) -> P? {
+        guard let last = points.last, let first = points.first, fraction.isFinite else { return nil }
+        let a = road.crossing-road.start, b = road.end-road.crossing
+        let l1 = hypot(a.x,a.y), l2 = hypot(b.x,b.y)
+        var prefix: Float = 0
+        // Preserve the shared boundary at its exact simulation fraction.
+        if points.count == 4 { prefix = l1 }
+        var length: Float = 0
+        for i in 1..<points.count {
+            let d = points[i]-points[i-1]
+            length += hypot(d.x,d.y)
+        }
+        if fraction <= 0 { return first }
+        var chainage = length*min(1,fraction)
+        if prefix > 0, l2 > 0 {
+            let d = fraction*(l1+l2)
+            chainage = d <= l1 ? d : l1+(length-l1)*((d-l1)/l2)
+        }
+        var ground = last, base: Float = 0
+        for i in 1..<points.count {
+            let d = points[i]-points[i-1], len = hypot(d.x,d.y)
+            if chainage <= base+len && len > 0 {
+                ground = points[i-1] + d*((chainage-base)/len)
+                break
+            }
+            base += len
+        }
+        var z = rise * max(0,1-(length-chainage)/min(length,1.15))
+        for span in bridges where chainage >= span.first-0.14 && chainage <= span.last+0.14 {
+            let width = span.last-span.first+0.28
+            let t = (chainage-span.first+0.14)/width
+            z += 4*t*(1-t)*min(0.16,width*0.16)
+        }
+        let basis = SIMD4<Float>(camera.basis)
+        return ground - P(basis.y,basis.x)*(z*basis.w/max(basis.z,0.1))
+    }
+}

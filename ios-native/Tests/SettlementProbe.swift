@@ -2,7 +2,8 @@ import Foundation
 import LieguojiCore
 
 /// Standalone client of the production Core. Pass the bundled Resources/World directory.
-/// Compile with Render/{RiverBankIndex,SettlementLayout}.swift. No SwiftUI, simulator or Metal required.
+/// Compile with Render/{RiverBankIndex,RiverCrossings,SettlementGrade,SettlementLayout,
+/// SettlementRoads,SettlementMarch}.swift. No SwiftUI, simulator or Metal required.
 @main enum SettlementProbe {
     typealias Point = SIMD2<Float>
     typealias Item = SettlementLayout.Instance

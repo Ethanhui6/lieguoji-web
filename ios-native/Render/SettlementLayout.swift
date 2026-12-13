@@ -42,6 +42,7 @@ struct SettlementLayout: Sendable {
         let detailed: Bool
         var bank: Bank? = nil
         var variation: UInt32 = 0
+        var grade: SIMD2<Float> = .zero
         var medium = false
         var quarterTurn: SIMD2<Float> {
             guard shape != 3 else { return SIMD2(1,0) }
@@ -116,6 +117,7 @@ struct SettlementLayout: Sendable {
         let localStyle: Int
         let bank: Bank?
         let variation: UInt32
+        let grade: SIMD2<Float>
         var room: Float { min(clearance, neighbor) }
         func scaleClass(capital: Bool?, modern: Bool) -> (palace: Bool, medium: Bool, target: Float, radius: Float) {
             let palace = capital == true && !modern
@@ -137,6 +139,7 @@ struct SettlementLayout: Sendable {
             return bank
         }
     }
+    let roads: SettlementRoads?
     private let plots: [Plot]           // west to east, built once per city layout
     // CreationStatics selects the first city in world order, even if its
     // model is culled, too close to the shore or superseded by a capital.
@@ -144,6 +147,12 @@ struct SettlementLayout: Sendable {
     private static func square(_ d: SIMD2<Float>) -> Float { d.x*d.x + d.y*d.y }
     init(_ map: WorldMap, picker existing: CellPicker? = nil, openingStyles: [Int]? = nil) {
         let picker = existing ?? CellPicker(map: map)
+        // A legacy or edited map can omit the coast topology. Do not infer
+        // dry clearance or index malformed coast edges from local artwork.
+        let safeRoads = !map.cityRoads.isEmpty && !map.edges.isEmpty && map.edges.allSatisfy {
+            ($0.a < 0 || Int($0.a) < map.cellCount) && ($0.b < 0 || Int($0.b) < map.cellCount)
+        }
+        roads = safeRoads ? SettlementRoads(map: map, picker: picker, roads: map.cityRoads) : nil
         let cities = map.meta.cities, marks = MapLayers.cityMarks(map)
         let styles = openingStyles ?? Self.openingStyles(map)
         // Use the opening population, not a live census that could make a block
@@ -187,6 +196,7 @@ struct SettlementLayout: Sendable {
             }
         }
         let rivers = RiverBankIndex(map.rivers)
+        let relief = SettlementGrade(map)
         func clearance(_ p: SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?) {
             var best = min(8, max(0,min(min(p.x,map.width-p.x),min(p.y,map.height-p.y))))
             var direction = SIMD2<Float>.zero
@@ -272,7 +282,8 @@ struct SettlementLayout: Sendable {
             let large = population[city.province].map { $0 >= median } ?? (room >= 3.3)
             points.append(Plot(index: i,province: city.province,point: p,center: center,clearance: room,neighbor: free,
                                isSeat: marks[i] != .city,largeSeat: marks[i] != .city && large,
-                               localStyle: style,bank: bank,variation: seed))
+                               localStyle: style,bank: bank,variation: seed,
+                               grade: relief.slope(at: center)))
         }
         plots = points
     }
@@ -337,7 +348,7 @@ struct SettlementLayout: Sendable {
             let instance = Instance(city: plot.index,province: plot.province,
                                     anchor: plot.point,center: center,factor: factor,
                                     shape: palace ? 3 : (modern ? 2 : plot.localStyle),detailed: high,
-                                    bank: waterfront,variation: plot.variation,medium: medium)
+                                    bank: waterfront,variation: plot.variation,grade: plot.grade,medium: medium)
             let rank = palace ? 0 : (capital != nil ? 1 : (plot.isSeat ? 2 : 3))
             candidates.append((rank,instance,projected,extent))
         }

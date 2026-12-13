@@ -1,0 +1,150 @@
+import Foundation
+import LieguojiCore
+
+/// Standalone client. Build with the Core library and Render/{SettlementLayout,
+/// SettlementMarch,SettlementGrade,RiverBankIndex,RiverCrossings,SettlementRoads}.
+/// Pass the Resources folder and, optionally, the Sui/Tang capital save directory
+/// used by SettlementMarchProbe. No test adds nodes or moves a live army.
+@main enum SettlementRoadProbe {
+    typealias P = SIMD2<Float>
+    static func checkWater() {
+        let river = RiverCrossings([-1,-1,1,-1,-1,1, 1,-1,1,1,-1,1])
+        let lake = RiverCrossings([-1,-1,1,-1,-1,1, -1,-1,1,-1,-1,1])
+        let a = P(-3,0), b = P(3,0)
+        let merged = SettlementRoads.spans(points:[a,.zero,b],water:river)!
+        precondition(merged.count == 1 && abs(merged[0].first-2) < 0.0001 && abs(merged[0].last-4) < 0.0001)
+        precondition(SettlementRoads.spans(points:[a,.zero],water:river) == nil)
+        precondition(SettlementRoads.spans(points:[.zero,b],water:river) == nil)
+        precondition(SettlementRoads.spans(points:[a,b],water:lake) == nil)
+        let raised = P(0,1.12)
+        precondition(river.spans(from:a+raised,to:b+raised).isEmpty)
+        precondition(river.roadway(from:a+raised,to:b+raised,halfWidth:0.16)?.count == 1)
+        precondition(river.roadway(from:a+raised,to:b+raised,halfWidth:0.08) == [])
+        precondition(river.roadway(from:a,to:b,halfWidth:0) == nil)
+        print("PASS bend, shoulders, lake, broken and wet abutments")
+    }
+
+    static func capitals(_ map: WorldMap) -> [Int:Bool] {
+        var result = [Int:Bool]()
+        for n in map.meta.nations { result[n.capital] = n.culture == "chinese" }
+        return result
+    }
+
+    static func checkGround(_ map: WorldMap) {
+        let picker = CellPicker(map:map)
+        let layout = SettlementLayout(map,picker:picker)
+        let stations = capitals(map)
+        let size = (width:428.0,height:926.0)
+        var hits = 0, shores = 0, inland = 0
+        var worst = 0.0
+        for (i,city) in map.meta.cities.enumerated() {
+            let top = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:34)
+            for turn in 0..<8 {
+                let lens = top.oriented(heading:Double(turn)*Double.pi/4,pitch:38*Double.pi/180)
+                let visible = layout.visible(camera:lens,viewport:size,modern:false,capitals:stations,previous:[])
+                guard let site = visible.first(where:{$0.city == i}) else { continue }
+                precondition(site.province == city.province && site.anchor == P(city.x,city.y))
+                if turn == 0 {
+                    if site.bank == nil { inland += 1 } else { shores += 1 }
+                }
+                let g = site.grade
+                precondition(hypot(g.x,g.y) <= 0.05801)
+                for x: Float in [-0.97,0,0.97] {
+                    for y: Float in [-0.97,0,0.97] {
+                        let d = site.half*P(x,y), p = d+site.center
+                        precondition(map.isLand(picker.cell(atX:p.x,y:p.y)!))
+                        let q = lens.toScreen(x:Double(p.x),y:Double(p.y),viewport:size)
+                        let h = Double(d.x*g.x+d.y*g.y)
+                        let world = lens.toWorld(x:q.x,y:q.y-h*lens.basis.w*lens.scale,viewport:size)
+                        let hit = SettlementGrade.unproject(P(Float(world.x),Float(world.y)),
+                                                            around:site.center,slope:g,camera:lens)
+                        precondition(site.contains(hit))
+                        worst = max(worst,Double(hypot(hit.x-p.x,hit.y-p.y))*lens.scale)
+                        hits += 1
+                    }
+                }
+            }
+        }
+        precondition(inland > 0 && shores > 0 && hits == map.meta.cities.count*72 && worst < 0.05)
+        var flat = map
+        flat.elevation = Array(repeating:25,count:map.cellCount)
+        let level = SettlementGrade(flat)
+        for c in map.meta.cities { precondition(level.slope(at:P(c.x,c.y)) == .zero) }
+        print("PASS dry sites",inland,"waterfront",shores,"8 directions",hits,"maxErrorPt",worst)
+    }
+
+    static func checkJourney(_ data: Data, day: Int, roundTrip: Bool) throws -> [CityRoad] {
+        let engine = try NativeEngine(world:data,requirePlayableMap:true)
+        engine.enableAppRules()
+        let state = engine.gameState(includeLabels:false)
+        let a = state.armies.first { $0.id == "force-4" }!
+        precondition(state.day == day && a.troops == 1700 && a.nation == 0 && a.cityGate == .north)
+        precondition(a.travel == (day == 36 ? "arrived" : "moving"))
+        precondition((day == 36 ? a.province : a.destination) == 85)
+        let map = engine.directMap!, city = map.meta.cities[85]
+        let layout = SettlementLayout(map), routes = layout.roads!
+        let lens = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:34).oriented(heading:0,pitch:0.61)
+        let visible = layout.visible(camera:lens,viewport:(390,844),modern:false,capitals:capitals(map),previous:[])
+        let site = visible.first { $0.city == 85 }!
+        let road = map.cityRoads.first { $0.city == 85 && $0.fromID == 3682 && $0.toID == 3660 }!
+        let path = routes.lane(road,site:site)!
+        let scene = SettlementRoutes(visible,roads:routes)
+        let pos = P(a.x,a.y)
+        let mark = scene.position(city:85,gate:.north,confirmed:pos,display:pos,camera:lens)
+        if day < 36 { precondition(mark != nil, "day \(day) at \(pos) differs from \(road)") }
+        precondition(scene.position(city:85,gate:.north,confirmed:pos+P(15,15),display:pos,camera:lens) == nil)
+        precondition(scene.position(city:-1,gate:.north,confirmed:pos,display:pos,camera:lens) == nil)
+        let bad = CityRoad(city:85,province:84,fromID:road.fromID,toID:road.toID,
+                           start:road.start,crossing:road.crossing,end:road.end)
+        precondition(routes.lane(bad,site:site) == nil)
+        precondition(path.bridges.count == 1 && path.gate == .north && path.points.contains(road.crossing))
+        let street = SettlementMarch.Street(gate:.north,palace:true)
+        precondition(path.points.last == site.center+street.apron*site.factor)
+        let mesh = scene.mesh(for:visible)
+        let shifted = Array(visible.dropLast())
+        let reuse = SettlementRoutes(shifted,roads:routes,previous:scene)
+        let rebuilt = SettlementRoutes(shifted,roads:routes)
+        precondition(reuse.mesh(for:shifted) == rebuilt.mesh(for:shifted))
+        let restoredScene = SettlementRoutes(visible,roads:routes,previous:reuse)
+        precondition(restoredScene.mesh(for:visible) == mesh)
+        if day < 36 {
+            var projected = SettlementMarch(site:site,nation:a.nation,gate:.north,arrived:false,now:0)
+            projected.followApproach(mark!)
+            precondition(projected.position == mark! && projected.progress == 0 && !projected.pending)
+        }
+        precondition(!mesh.isEmpty && mesh.count.isMultiple(of:42) && mesh.allSatisfy(\.isFinite))
+        var last = path.position(at:0,camera:lens)!
+        for n in 1...256 {
+            let q = path.position(at:Float(n)/256,camera:lens)!
+            precondition(hypot(q.x-last.x,q.y-last.y) < 0.045)
+            last = q
+        }
+        print("day",day,a.id,a.troops,a.travel,"city",site.city,"inbound",map.cityRoads.count,
+              "road",road.fromID,road.toID,"progress",path.progress(at:pos,strict:true) as Any,
+              "visible bytes",mesh.count*4)
+        if roundTrip {
+            let save = try engine.saveV4(title:"city entry",embedStatics:true)
+            let restored = try checkJourney(save.archive,day:day,roundTrip:false)
+            precondition(restored == map.cityRoads)
+        }
+        return map.cityRoads
+    }
+
+    static func main() throws {
+        checkWater()
+        let args = CommandLine.arguments
+        guard args.count > 1 else { return }
+        let base = URL(fileURLWithPath:args[1],isDirectory:true)
+        try checkGround(WorldMap.load(directory:base.appendingPathComponent("World")))
+        guard args.count > 2 else { return }
+        func read(_ p:String) throws -> Data { try Data(contentsOf:base.appendingPathComponent(p)) }
+        try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),nobleCultures:read("Catalog/noble-cultures.json"),
+                                      cultures:read("World/cultures.json"))
+        let saves = URL(fileURLWithPath:args[2],isDirectory:true)
+        for day in [34,35,36] {
+            let archive = try Data(contentsOf:saves.appendingPathComponent("capital-\(day).lgj"))
+            _ = try checkJourney(archive,day:day,roundTrip:true)
+        }
+        print("PASS Chang'an road, bridge, unit, continuous path and V4 reload")
+    }
+}

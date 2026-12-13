@@ -92,6 +92,13 @@ struct SettlementMarch {
 
     mutating func resetClock(_ now: Double) { lastFrame = now }
 
+    /// The matching graph leg supplies the outside position. It never advances
+    /// the gate animation or changes an order, arrival status, or unit identity.
+    mutating func followApproach(_ point: Point) {
+        guard !exiting, progress == 0, !pending else { return }
+        position = point
+    }
+
     /// The sprites are spaced in screen points. Project the tangent of
     /// the actual gate segment so a quarter turn also turns the column.
     func trailingDirection(site: Site, camera: MapCamera) -> Point {

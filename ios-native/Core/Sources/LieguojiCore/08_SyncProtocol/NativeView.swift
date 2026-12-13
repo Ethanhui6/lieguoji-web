@@ -1109,6 +1109,8 @@ extension NativeEngine {
             }
 
             let travel: ArmyTravel?
+            var dest = -1
+            var verifiedGate: CityGate?
             let rx: Double
             let ry: Double
             if !moving, clashHit == nil, let prev = prevHit, prev.key.cell == v.cell {
@@ -1123,8 +1125,20 @@ extension NativeEngine {
                 // Every army is drawn at its real point. A separate resting spot made an icon jump when the
                 // army set out or met an enemy and jump back after the battle; stacked icons are spread
                 // apart by the map instead.
-                // 行军中的军队按路径弧长平滑后的位置显示（抹平之字形路线造成的左右摆动；推演位置不变）。
-                if let bridge, let parsed { let p = bridge.graph.displayPoint(parsed, window: 4 * safeScale); at = (p.x, p.y) } else { at = (0, 0) }
+                if let bridge, let parsed {
+                    let graph = bridge.graph
+                    if moving, let last = parsed.nodes.last, graph.provinces.indices.contains(last) {
+                        let q = Int(graph.provinces[last])
+                        if provinces.indices.contains(q) { dest = q }
+                        verifiedGate = cityGate(dest, parsed)
+                    }
+                    // At a verified gate, arc smoothing across the preceding bend can move
+                    // the flag off its bridge. Keep the actual sample for road matching.
+                    // Inter-frame interpolation still runs in the map renderer.
+                    let p = verifiedGate == nil ? graph.displayPoint(parsed, window: 4 * safeScale)
+                                                : graph.location(parsed).point
+                    at = (p.x, p.y)
+                } else { at = (0, 0) }
                 if let m = clashHit {
                     let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
                     at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
@@ -1137,15 +1151,11 @@ extension NativeEngine {
             }
             armyPoint.append((rx, ry))
             // Destination province of a march (last travel node), for the army panel, plus O(1) fast terrain route & ETA.
-            var dest = -1
             var routeNote: String?
             var cachedUnitSp: Double?
             var cachedBaseSp: Double?
             if moving, let bridge, let tr = travel {
                 let g = bridge.graph
-                if let last = tr.nodes.last, g.provinces.indices.contains(last) {
-                    let q = Int(g.provinces[last]); if q >= 0 && q < provinces.count { dest = q }
-                }
                 let baseSp = forceSpeedArmies[id].optFieldNumber("base") ?? 0
                 let provId = (provIdx >= 0 && provIdx < provinces.count) ? (stateSoA?.provIds[provIdx] ?? a.fieldString("provinceId")) : a.fieldString("provinceId")
                 let pIdx = provIdx >= 0 ? provIdx : (pi[provId] ?? -1)
@@ -1217,7 +1227,7 @@ extension NativeEngine {
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: isManual, destination: dest, mission: missionStr)
             if watched { x.watched = true }
-            x.cityGate = cityGate(dest, travel)
+            x.cityGate = moving ? verifiedGate : cityGate(dest, travel)
             x.reorganizing = isReorg
             if canExplain, orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
             if hasBanners, let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }

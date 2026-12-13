@@ -27,6 +27,8 @@ public struct WorldMap: Sendable {
     /// River ribbons as triangles, x, y per vertex.
     public var rivers: [Float]
     public var meta: WorldMeta
+    /// Transient approach geometry. Rebuild from the installed graph on load.
+    public internal(set) var cityRoads: [CityRoad] = []
 
     public struct Edge: Sendable, Equatable {
         public let a: Int32

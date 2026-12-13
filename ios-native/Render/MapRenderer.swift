@@ -205,6 +205,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let flatPipeline: MTLRenderPipelineState
     private let riverPipeline: MTLRenderPipelineState
     private let coloredPipeline: MTLRenderPipelineState
+    private let approachPipeline: MTLRenderPipelineState
     private let borderSdfPipeline: MTLRenderPipelineState
     private let gpuLandmarkPipeline: MTLRenderPipelineState
     private let palaceAssets: PalaceAssets?
@@ -226,7 +227,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         struct Placement {
             let scene: SIMD4<Float>
             let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
-            var offset = SIMD4<Float>(0,0,1,0) // xy from city centre, longitudinal stretch
+            // w = 1 for buildings (xy = world slope), 0 for waterfront (xy = translation).
+            // Preserve the 48-byte stride and 3072-byte maximum per 64 placements.
+            var offset = SIMD4<Float>(0,0,1,0)
         }
         let pipeline: MTLRenderPipelineState
         let depth: MTLDepthStencilState
@@ -308,6 +311,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func invalidateSettlements() {
         layoutGeneration &+= 1
         settlementLayout = nil
+        approachBuffer = nil
+        visibleRoutes = nil
+        roadSites.removeAll(keepingCapacity: true)
         settlementModels.removeAll(keepingCapacity: true)
         drawnSettlements.removeAll(keepingCapacity: true)
         marchSites.removeAll(keepingCapacity: true)
@@ -320,6 +326,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private var settlementFrame: (camera: MapCamera, width: Double, height: Double, modern: Bool)?
     private var settlementModels: [SettlementLayout.Instance] = []
+    private var roadSites: [SettlementLayout.Instance] = []
+    private var visibleRoutes: SettlementRoutes?
+    private var approachBuffer: (buffer: MTLBuffer, count: Int)?
     private var settlementCapitals: [Int: Bool]?
     private(set) var drawnSettlements: [SettlementLayout.Instance] = []
     private var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
@@ -386,7 +395,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1
             let rise: Float = item.shape == 3 ? 1 : 0.91 + Float((item.variation >> 3) % 7) * 0.025
             let placement = PalaceAssets.Placement(scene: SIMD4(item.center.x,item.center.y,light,item.factor),
-                                                   basis: SIMD4(rotation.x,rotation.y,mirror,rise))
+                                                   basis: SIMD4(rotation.x,rotation.y,mirror,rise),
+                                                   offset: SIMD4(item.grade.x,item.grade.y,1,1))
             settlementBatches[slot].append(placement)
             if item.medium {
                 let ward = PalaceAssets.ward(item.shape) * 2 + (item.detailed ? 1 : 0)
@@ -724,6 +734,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let flatPipeline: MTLRenderPipelineState
         let riverPipeline: MTLRenderPipelineState
         let coloredPipeline: MTLRenderPipelineState
+        let approachPipeline: MTLRenderPipelineState
         let borderSdfPipeline: MTLRenderPipelineState
         let gpuLandmarkPipeline: MTLRenderPipelineState
         let palaceAssets: PalaceAssets?
@@ -975,6 +986,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     flatPipeline: try pipeline("flatVertex", "flatFragment", .alpha),
                     riverPipeline: try pipeline("riverVertex", "riverFragment", .alpha),
                     coloredPipeline: try pipeline("coloredVertex", "colorFragment", .alpha),
+                    approachPipeline: try pipeline("approachVertex", "colorFragment", .alpha),
                     borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
                     gpuLandmarkPipeline: try pipeline("gpuLandmarkVertex", "gpuLandmarkFragment", .alpha),
                     palaceAssets: PalaceAssets(device: device, pipeline: try pipeline("palaceVertex", "palaceFragment", .alpha)),
@@ -1041,6 +1053,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         flatPipeline = assets.flatPipeline
         riverPipeline = assets.riverPipeline
         coloredPipeline = assets.coloredPipeline
+        approachPipeline = assets.approachPipeline
         borderSdfPipeline = assets.borderSdfPipeline
         gpuLandmarkPipeline = assets.gpuLandmarkPipeline
         palaceAssets = assets.palaceAssets
@@ -3228,11 +3241,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             !a.fighting && !a.retreating && !a.embarked && !a.reorganizing && !scratchGhosts.contains(a.key) {
             let prior = cityMarches[a.key]
             guard a.cityGate != nil || prior != nil,
-                  let walk = SettlementMarch.project(previous: prior, sites: marchSites, nation: a.nation,
+                  var walk = SettlementMarch.project(previous: prior, sites: marchSites, nation: a.nation,
                     province: a.cityProvince, gate: a.cityGate, travel: a.travel, raw: scratchEvalPos[i],
                     waypoints: a.pathPoints, closingTail: arriving[a.key] != nil, now: now, playing: playing,
                     reduced: reduced || (!playing && a.travel == "arrived" && prior?.pending != true))
             else { continue }
+            if let routes = visibleRoutes, a.travel == "moving", !walk.exiting,
+               let gate = a.cityGate, a.cityProvince == walk.province {
+                // A rejected shore crossing or ambiguous edge must not snap
+                // a moving army to a gate on the other side of the water.
+                let point = routes.position(city: walk.city, gate: gate, confirmed: SIMD2(a.x,a.y),
+                                            display: scratchEvalPos[i], camera: camera)
+                walk.followApproach(point ?? scratchEvalPos[i])
+            }
             nextCityMarches[a.key] = walk
             gateAnimating = gateAnimating || walk.pending
             let delta = walk.position - (prior?.position ?? walk.position)
@@ -3717,6 +3738,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let canDrawLand = indexCount > 0 && vertexCount > 0 && positions.length >= minFieldBytes && colors.length >= minColorBytes
         let cities = reveal >= 1 && canDrawLand && mapScissor.width > 0 && mapScissor.height > 0
             ? settlements(camera: camera, viewport: (vpW, vpH)) : []
+        // Match the draw list before projecting the army or performing picks.
+        if camera.scale > 13, !cities.isEmpty, let roads = settlementLayout?.roads {
+            if cities != roadSites {
+                let visible = SettlementRoutes(cities, roads: roads, previous: visibleRoutes)
+                visibleRoutes = visible
+                approachBuffer = self.buffer(visible.mesh(for: cities), stride: 7)
+                roadSites = cities
+                armyFramePending = !armySprites.isEmpty || armyFramePending
+            }
+        } else if visibleRoutes != nil {
+            visibleRoutes = nil
+            approachBuffer = nil
+            roadSites.removeAll(keepingCapacity: true)
+            armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
         if cities != drawnSettlements {
             marchSites.removeAll(keepingCapacity: true)
             for site in cities where settlementLayout?.firstCity[site.province] == site.city {
@@ -4017,6 +4053,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
             borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
             if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
+            // At 13× model footprints have settled. Cache until visible sites
+            // change. Camera heading, pitch and the day clock are uniforms.
+            if chart, camera.scale > 13, !cities.isEmpty {
+                if let approachBuffer {
+                    u.alpha = Float(min(1, (camera.scale-13)/2))
+                    encoder.setRenderPipelineState(approachPipeline)
+                    encoder.setVertexBuffer(approachBuffer.buffer, offset: 0, index: 0)
+                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: approachBuffer.count)
+                    u.alpha = 1
+                }
+            }
             drawSettlements(cities, encoder: encoder, uniforms: &u)
             if display.cityIcons {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现

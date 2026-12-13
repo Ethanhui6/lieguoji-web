@@ -1,7 +1,8 @@
 import Foundation
 import LieguojiCore
 
-/// Standalone native client. Link the Core and Render/{RiverBankIndex,SettlementLayout,SettlementMarch}.
+/// Standalone native client. Link Core and Render/{RiverBankIndex,RiverCrossings,
+/// SettlementGrade,SettlementLayout,SettlementRoads,SettlementMarch}.swift.
 /// With no arguments this checks the street paths and transitions. To replay the
 /// frozen 412 Sui/Tang scene, pass Resources and a directory of capital-<day>.lgj
 /// snapshots (seed S02-414-sui-tang-618, 20K, historical route, days listed below).

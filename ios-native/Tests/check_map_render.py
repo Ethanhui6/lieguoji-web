@@ -568,6 +568,22 @@ func testHarbours() {
     }
     precondition(prev == 1 && HarbourDetail.opacity(at: .nan) == 0)
     typealias L = MapLODLayout
+    // A previously sticky label must move away on lens insertion,
+    // including when its province is selected. Coordinates in points.
+    for (vw,vh) in [(320,693),(390,844),(402,874),(430,932),(844,390)] {
+        let w=Float(vw), h=Float(vh)
+        for height: Float in [48,96,126] {
+            let rail=L.ScreenRect(minX:w-71,maxX:w-17,minY:(h-height)/2-5,maxY:(h+height)/2+5)
+            for selected in [false,true] {
+                let town=L.CityCandidate(id:2,screenX:w-111,screenY:h/2,textWidthPx:36,textHeightPx:14,
+                    emblemRadiusPx:36,tier:.provinceSeat,priority:5,forceShow:selected)
+                let placed=L.placeLabels(candidates:[town],preoccupied:[rail],viewportWidth:w,viewportHeight:h,
+                    lod:.l4Tactical, clearancePx:6.5,preferredAnchors:[2:2],stickyIds:[2])
+                precondition(placed.count==1 && !rail.intersects(placed[0].rect))
+            }
+        }
+    }
+    print("PASS active lens, 30 regular/selected labels in portrait and landscape")
     let unit: Float = 0.23 / (240.0 / 1600.0)
     let anchor = SIMD2<Float>(200, 420)
     var samples = 0

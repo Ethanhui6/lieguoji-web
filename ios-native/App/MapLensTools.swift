@@ -50,6 +50,10 @@ struct MapLensTools: View {
                     .accessibilityLabel(night ? "城镇日景预览" : "城镇夜景预览")
                 }
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                controller.onLensFrame?(frame)
+            }
+            .onDisappear { controller.onLensFrame?(nil) }
             .foregroundStyle(Theme.ink)
             .background(Theme.cloudGlass, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
         }

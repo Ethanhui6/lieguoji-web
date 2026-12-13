@@ -50,6 +50,7 @@ import LieguojiCore
             presentWheelProbe = nil
             nameFrame = nil
             renderer = nil
+            onLensFrame = nil
             placed = nil
         }
     }
@@ -119,6 +120,7 @@ import LieguojiCore
     var presentWheelProbe: (() -> Bool)?
     /// CI 测量：当前的地图渲染器。
     var renderer: (() -> MapRenderer?)?
+    var onLensFrame: ((CGRect?) -> Void)?
     /// Zoom by a factor around the screen centre (the + / − buttons).
     let lens = MapLensState()
     var orientationRequest: (angle: Double, id: UUID)? { didSet { scheduleSync() } }
@@ -1350,6 +1352,14 @@ struct MapView: UIViewRepresentable {
                 return self?.labels?.nameFrame() ?? [:]
             }
             controller.renderer = { [weak self] in self?.renderer }
+            controller.onLensFrame = { [weak self] frame in
+                guard let self, self.worldID == self.controller.activeWorldID,
+                      let view = self.mtk, let labels = self.renderer?.metalLabels else { return }
+                let rect = frame.map { view.convert($0, from: nil as UIView?).insetBy(dx: -5, dy: -5) }
+                guard labels.lensBounds != rect else { return }
+                labels.lensBounds = rect
+                self.requestAsyncMetalRedraw()
+            }
             controller.placed = { [weak self] key in
                 guard let p = self?.renderer?.placedSprites().first(where: { $0.sprite.key == key }) else { return nil }
                 return (Double(p.x), Double(p.y))

@@ -294,22 +294,29 @@ final class MetalLabelRenderer {
         didSet { if oldValue != palaceCenter { cityFrame = nil } }
     }
     private var models: [SettlementLayout.Instance] = []
-    private var modelRadii: [SIMD2<Float>:Float] = [:]
+    // Key by the original city for ownership and selection. Project the
+    // name from its actual dry site, including after the camera rotates.
+    private var modelLabels: [SIMD2<Float>:(center: SIMD2<Float>, radius:Float)] = [:]
+    var lensBounds: CGRect? {
+        didSet { if oldValue != lensBounds { cityFrame = nil } }
+    }
     private var precinctAnchors = Set<SIMD2<Float>>()
     func setSettlementModels(_ items: [SettlementLayout.Instance], precincts: Set<SIMD2<Float>> = []) {
         guard models != items || precinctAnchors != precincts else { return }
         models = items
         precinctAnchors = precincts
-        modelRadii.removeAll(keepingCapacity: true)
+        modelLabels.removeAll(keepingCapacity: true)
         for item in items {
-            var radius = item.labelRadius
+            var radius = max(item.half.x, item.half.y) + item.factor * 0.38
+            if let bank = item.bank {
+                radius = max(radius, bank.distance + 1.3 * item.factor)
+            }
             if precincts.contains(item.anchor) {
                 // Bound all pitched views of the outer corner and the highest finial.
-                let delta = item.center - item.anchor
                 let extent: Float = item.shape == 3 ? 5.3 : 4.25
-                radius = max(radius, hypot(delta.x,delta.y) + item.factor * extent)
+                radius = max(radius, item.factor * extent)
             }
-            modelRadii[item.anchor] = radius
+            modelLabels[item.anchor] = (item.center, radius)
         }
         cityFrame = nil
     }
@@ -1403,6 +1410,12 @@ final class MetalLabelRenderer {
         // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 地标投影范围
         var preoccupied = [MapLODLayout.ScreenRect]()
         preoccupied.reserveCapacity(min(192, nationItems.count * 4 + landmarkInstances.count))
+        if let lens = lensBounds, !lens.isEmpty, lens.intersects(CGRect(origin:.zero, size:viewport)) {
+            let box = MapLODLayout.ScreenRect(minX: Float(lens.minX), maxX: Float(lens.maxX),
+                                              minY: Float(lens.minY), maxY: Float(lens.maxY))
+            preoccupied.append(box)
+            cityTextGrid.insert(box)
+        }
         for n in nationItems where showCities && n.alpha > 0.05 {
             let baseEm = n.targetEm * nameScale
             let rawPx = baseEm * scale
@@ -1464,9 +1477,12 @@ final class MetalLabelRenderer {
             let c = cityItems[idx]
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
             if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { continue }
-            let projected = project(c.x - cx, c.y - cy)
+            let anchor = SIMD2(c.x,c.y)
+            let model = modelLabels[anchor]
+            let origin = model?.center ?? anchor
+            let projected = project(origin.x - cx, origin.y - cy)
             let sx = projected.x, sy = projected.y
-            let modelRadius = modelRadii.isEmpty ? nil : modelRadii[SIMD2(c.x,c.y)]
+            let modelRadius = model?.radius
             let margin = max(24, (modelRadius ?? 0) * scale)
             if !isSel && (sx < -margin || sx > vpW + margin || sy < -margin || sy > vpH + margin) { continue }
 
@@ -1582,10 +1598,12 @@ final class MetalLabelRenderer {
                 let r: Float = c.isCapital ? 0.305 : 0.141
                 let g: Float = c.isCapital ? 0.208 : 0.114
                 let b: Float = c.isCapital ? 0.082 : 0.090
+                let anchor = SIMD2(c.x,c.y)
+                let origin = modelLabels[anchor]?.center ?? anchor
                 emitGlyphEntries(
                     entries,
                     totalAdv: cityItems[idx].cachedTotalAdv,
-                    worldX: c.x, worldY: c.y,
+                    worldX: origin.x, worldY: origin.y,
                     pxOffsetX: pl.offsetX, pxOffsetY: pl.offsetY,
                     fontSizePx: fontPx,
                     letterSpacingEm: spacing,

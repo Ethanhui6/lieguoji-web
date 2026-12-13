@@ -143,6 +143,36 @@ struct MilitarySheet: View {
     static var tourFilter: String?
     /// 联动: another page asks for this tab once (外交 › 战).
     static var openOn: String?
+    struct ManualCounts: Equatable {
+        let armies: Int
+        let fleets: Int
+        var total: Int { armies + fleets }
+    }
+
+    /// 统计全局仍在役的亲控陆军与亲控舰队，不受搜索或页签筛选影响，与 Core 的 releaseToAI(armyIds: []) 范围一致。
+    static func manualCounts(in state: GameState) -> ManualCounts {
+        let armies = state.armies.reduce(into: 0) { count, army in
+            if army.manual, army.troops > 0, army.status != "destroyed" { count += 1 }
+        }
+        let fleets = (state.fleets ?? []).reduce(into: 0) { count, fleet in
+            if fleet.manual, fleet.ships > 0, fleet.status != "lost" { count += 1 }
+        }
+        return ManualCounts(armies: armies, fleets: fleets)
+    }
+
+    static func manualSummary(_ counts: ManualCounts) -> String {
+        switch (counts.armies > 0, counts.fleets > 0) {
+        case (true, true):
+            return "亲自指挥 \(counts.armies) 支陆军、\(counts.fleets) 支舰队"
+        case (true, false):
+            return "亲自指挥 \(counts.armies) 支陆军"
+        case (false, true):
+            return "亲自指挥 \(counts.fleets) 支舰队"
+        case (false, false):
+            return ""
+        }
+    }
+
     /// The page opens on 军情, the war room at a glance (MilitaryOverview).
     @State private var filter = "overview"
     @State private var landScope = "all"
@@ -152,23 +182,72 @@ struct MilitarySheet: View {
     @State private var released: String?
     @State private var navyDoctrineNation: Int = -1
     @State private var navySearch = ""
-    @State private var handingBack = false
+    @State private var handBackToken: UUID?
     @ObservedObject var model: GameModel
     let select: (Int) -> Void
     var selectFleet: (Int) -> Void = { _ in }
     var flyTo: (Double, Double) -> Void = { _, _ in }
     var openNation: (Int) -> Void = { _ in }
+
+    private var handingBack: Bool { handBackToken != nil }
+
+    private func resetForWorldChange() {
+        generals = []
+        released = nil
+        handBackToken = nil
+        landScope = "all"
+        landSearch = ""
+        navyDoctrineNation = -1
+        navySearch = ""
+    }
+
     private func handBack() {
         guard !handingBack else { return }
+        let world = model.worldID
         let epoch = model.worldEpoch
-        handingBack = true
+        let token = UUID()
+        handBackToken = token
+        GameFeel.shared.tap()
         Task { @MainActor in
-            guard epoch == model.worldEpoch else { return }
+            defer {
+                if handBackToken == token { handBackToken = nil }
+            }
+            guard world == model.worldID, epoch == model.worldEpoch, handBackToken == token else { return }
             let out = await model.releaseToAI(armies: [])
-            guard epoch == model.worldEpoch else { return }
-            handingBack = false
+            guard world == model.worldID, epoch == model.worldEpoch, handBackToken == token else { return }
             released = out.reason
+            GameFeel.shared.notify(out.ok ? .success : .error)
         }
+    }
+
+    private func manualControlBar(_ counts: ManualCounts) -> some View {
+        let label = Text(Self.manualSummary(counts))
+            .font(Theme.label)
+            .foregroundStyle(Theme.ink2)
+            .monospacedDigit()
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        let actionButton = Button(action: handBack) {
+            SecondaryLabel(title: handingBack ? "正在交还" : "全部交还 AI", symbol: "cpu")
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .disabled(handingBack)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                label.fixedSize()
+                Spacer(minLength: 8)
+                actionButton.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                label
+                actionButton
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, Theme.Layout.sectionInset)
     }
 
     @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState) -> some View {
@@ -211,15 +290,15 @@ struct MilitarySheet: View {
         }
     }
 
-    /// 只在陆军页建立分组。顺带计数玩家军令，其他三页不再创建空分组或复制手动军团。
+    /// 只在陆军页建立分组，其他三页不再创建空分组或复制手动军团。
     private static func roster(_ map: WorldMap, _ state: GameState, includeLand: Bool, scope: String,
-                               search: String) -> (manual: Int, hits: Int, nations: [Int: [Int]]) {
+                               search: String) -> (hits: Int, nations: [Int: [Int]]) {
+        guard includeLand else { return (0, [:]) }
         let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        var manual = 0, hits = 0
+        var hits = 0
         var nations = [Int: [Int]]()
         for (i, army) in state.armies.enumerated() {
-            if army.manual { manual += 1 }
-            guard includeLand, state.nations.indices.contains(army.nation) else { continue }
+            guard state.nations.indices.contains(army.nation) else { continue }
             if scope == "manual" && !army.manual { continue }
             if scope == "battle" && army.status != "fighting" && army.status != "sieging" { continue }
             if !needle.isEmpty {
@@ -232,7 +311,7 @@ struct MilitarySheet: View {
             nations[army.nation, default: []].append(i)
             hits += 1
         }
-        return (manual, hits, nations)
+        return (hits, nations)
     }
 
     /// 一国的军机: how many of its armies attack, relieve and guard.
@@ -303,19 +382,18 @@ struct MilitarySheet: View {
                         LedgerSearch(prompt: "搜军名、将领、国家或驻地", query: $landSearch, count: roster.hits)
                     }
                     // 全军交 AI: every army and fleet the player commands goes back to the war council.
-                    let manualCount = roster.manual
-                    if manualCount > 0 {
-                        HStack(spacing: 10) {
-                            Text("亲自指挥 \(manualCount) 支").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
-                            Spacer()
-                            Button(action: handBack) {
-                                SecondaryLabel(title: handingBack ? "正在交还" : "全部交还 AI", symbol: "cpu")
-                            }
-                            .buttonStyle(.giltRow).disabled(handingBack)
-                        }
-                        .padding(.horizontal, Theme.Layout.sectionInset)
+                    let manual = Self.manualCounts(in: state)
+                    if manual.total > 0 {
+                        manualControlBar(manual)
                     }
-                    if let released { Text(released).font(Theme.label).foregroundStyle(Theme.jade).padding(.horizontal, Theme.Layout.sectionInset).transition(.opacity) }
+                    if let released {
+                        Text(released)
+                            .font(Theme.label)
+                            .foregroundStyle(Theme.jade)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, Theme.Layout.sectionInset)
+                            .transition(.opacity)
+                    }
                     if filter == "overview" {
                         MilitaryOverview(
                             map: map,
@@ -476,17 +554,16 @@ struct MilitarySheet: View {
                 }
             }
             .onChange(of: model.worldEpoch) { _, _ in
-                generals = []
-                released = nil
-                handingBack = false
-                navyDoctrineNation = -1
-                navySearch = ""
-                landSearch = ""
+                resetForWorldChange()
             }
-            .task(id: "\(model.worldEpoch)-\(state.day / 30)") {
+            .onChange(of: model.worldID) { _, _ in
+                resetForWorldChange()
+            }
+            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(state.day / 30)") {
+                let world = model.worldID
                 let epoch = model.worldEpoch
                 let next = await model.generals()
-                guard !Task.isCancelled, epoch == model.worldEpoch else { return }
+                guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
                 generals = next
             }
         }

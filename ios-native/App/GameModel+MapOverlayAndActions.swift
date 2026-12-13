@@ -223,7 +223,12 @@ extension GameModel {
     func editCourt(_ n: Int, key: String, value: Double) async -> String? { await finish(native.editCourt(n, key: key, value: value)) }
     func appointOffice(_ n: Int, office: String, person: Int) async -> String? { await finish(native.appointOffice(n, office: office, person: person)) }
     func setCourtManual(_ n: Int, manual: Bool) async -> String? { await finish(native.setCourtManual(n, manual: manual)) }
-    func edit(_ name: String, _ args: [String: Any]) async -> String? { await finish(native.edit(name, args)) }
+    func edit(_ name: String, _ args: [String: Any]) async -> String? {
+        let epoch = worldEpoch
+        let result = await native.edit(name, args)
+        guard epoch == worldEpoch else { return "已切换对局。" }
+        return await finish(result)
+    }
     struct DistrictRow: Decodable, Identifiable { let id: Int; let name: String; let provinces: Int }
     struct FamilyRow: Decodable, Identifiable { let id: String; let name: String; let provinces: Int; let influence: Double }
     struct AllianceRow: Decodable, Identifiable { let id: Int; let name: String; let color: String; let unbreakable: Bool; let members: [Int] }

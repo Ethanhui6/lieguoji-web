@@ -142,8 +142,11 @@ extension GameModel {
 
     /// v17.6.0 切换州郡治边民族政策（怀柔自治 / 文化融合 / 移民实边）。
     func setEthnicPolicy(province: Int, policy: String) async -> String? {
+        let epoch = worldEpoch
         let res = await native.setEthnicPolicy(province: province, policy: policy)
+        guard epoch == worldEpoch else { return "已切换对局。" }
         if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return "已切换对局。" }
             apply(next)
         }
         forcePublishForAction()

@@ -1453,7 +1453,7 @@ final class MetalLabelRenderer {
             let k = HarbourDetail.landmarkScale(scale)
             let center = SIMD2(cx, cy)
             for feature in landmarkInstances {
-                let delta = feature.worldPos - center
+                let delta = feature.worldPos + feature.reserved * HarbourPin.blend(scale) - center
                 if abs(delta.x) > halfW || abs(delta.y) > halfH { continue }
                 let box = HarbourDetail.footprint(anchor: project(delta.x, delta.y), offset: feature.offset,
                                                   radius: feature.radius, magnification: k)

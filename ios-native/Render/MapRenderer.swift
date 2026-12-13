@@ -272,7 +272,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         struct Placement {
             let scene: SIMD4<Float>
             let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
-            // w = 1 for buildings (xy = world slope), 0 for waterfront (xy = translation).
+            // w >= 1 for buildings (xy = world slope), 0 for waterfront (xy = translation).
             // Preserve the 48-byte stride and 3072-byte maximum per 64 placements.
             var offset = SIMD4<Float>(0,0,1,0)
         }
@@ -348,6 +348,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private func invalidateSettlements() {
         layoutGeneration &+= 1
+        pierPinsDirty = true
         settlementLayout = nil
         placedCities.removeAll()
         precinctDirty = true
@@ -503,7 +504,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     queuePrecinct(PalaceAssets.firstLane + piece.rawValue * 4 + variant, placement)
                 }
             } else {
-                queueBuilding(slot,placement)
+                var centrePlacement = placement
+                if item.shape == 0 && (precinctIndex[item.anchor] == nil || settlementLayout?.firstCity[item.province] != item.city) {
+                    centrePlacement.offset.w = SettlementArt.townLayout(item.shape, variation: item.variation)
+                }
+                queueBuilding(slot,centrePlacement)
             }
             if item.medium {
                 let ward = SettlementArt.ward(item.shape, alternate: item.alternateWard) * 2 + (item.detailed ? 1 : 0)
@@ -826,6 +831,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }()
     private var seaLaneKey: [SIMD2<Float>] = []
     private var harbourAnchors: [HarbourAnchor] = []
+    private var uniquePorts: [Int: SIMD2<Float>] = [:]
+    private var pierOffsets: [SIMD2<Float>: SIMD2<Float>] = [:]
+    private var pierPinsDirty = true
+    private var pierMagnified = false
+
+    private func alignPierPins(_ sites: [SettlementLayout.Instance]) {
+        pierPinsDirty = false
+        var next: [SIMD2<Float>: SIMD2<Float>] = [:]
+        if let picker = settlementPicker, !uniquePorts.isEmpty, !seaLaneKey.isEmpty {
+            for site in sites {
+                guard let bank = site.bank, bank.sea, !bank.lake,
+                      settlementLayout?.firstCity[site.province] == site.city,
+                      let port = uniquePorts[site.province] else { continue }
+                next[port] = HarbourPin.offset(port:port, province:site.province, shore:bank.point,
+                                               outward:bank.outward, picker:picker, map:map)
+            }
+        }
+        guard next != pierOffsets else { return }
+        pierOffsets = next
+        rebuildInfraLandmarks()
+    }
     private var seaLaneRevision: UInt64?
     private var fortKey: [SIMD2<Float>] = []
     private var holyKey: [SIMD2<Float>] = []
@@ -1511,6 +1537,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.landmarkInstances = []
         infraLandmarkPool.reset()
         harbourAnchors.removeAll(keepingCapacity: false)
+        uniquePorts.removeAll()
+        pierOffsets.removeAll()
         seaLaneKey.removeAll(keepingCapacity: false)
         fortKey.removeAll(keepingCapacity: false)
         holyKey.removeAll(keepingCapacity: false)
@@ -1919,7 +1947,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         func add(_ points: [SIMD2<Float>], _ kind: Float, radius: Float, offset: SIMD2<Float>) {
             for point in points {
                 if kind >= 2 && shownPrecincts.contains(point) { continue }
-                instances.append(GPULandmarkInstance(worldPos: point, radius: radius * u, kind: kind, offset: offset * u))
+                instances.append(GPULandmarkInstance(worldPos: point, radius: radius * u, kind: kind, offset: offset * u,
+                                                      reserved: kind == 1 ? (pierOffsets[point] ?? .zero) : .zero))
             }
         }
         // 各类地标共用城心。缩放只改变注记间距，不改变城市、港口或点击位置。
@@ -1956,7 +1985,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard anchors != harbourAnchors || (seaLaneKey.isEmpty && !anchors.isEmpty) else { return changed }
         harbourAnchors = anchors
         let ports = anchors.map(\.point)
-        guard ports != seaLaneKey else { return changed }
+        let grouped = Dictionary(grouping: anchors, by: \.province)
+        let counts = Dictionary(grouping: anchors, by: \.point)
+        uniquePorts = grouped.compactMapValues { matches in
+            guard matches.count == 1, let point = matches.first?.point, counts[point]?.count == 1 else { return nil }
+            return point
+        }
+        pierPinsDirty = true
+        pierOffsets.removeAll(keepingCapacity: true)
         seaLaneKey = ports
         rebuildInfraLandmarks()
         return true
@@ -1973,7 +2009,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let radius = overLand ? min(22, max(7, symbol)) : 22
         return HarbourAnchor.nearest(in: harbourAnchors, tap: SIMD2(Double(point.x), Double(point.y)),
                                      viewport: vp, radius: radius) { anchor in
-            let p = camera.toScreen(x: Double(anchor.x), y: Double(anchor.y), viewport: (vp.x, vp.y))
+            let shift = self.pierOffsets[anchor] ?? .zero
+            let shown = anchor + shift * HarbourPin.blend(Float(self.camera.scale))
+            let p = self.camera.toScreen(x: Double(shown.x), y: Double(shown.y), viewport: (vp.x, vp.y))
             return SIMD2(p.x, p.y)
         }
     }
@@ -4118,6 +4156,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             approachBuffer = nil
             roadSites.removeAll(keepingCapacity: true)
             armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
+        let closeToPier = camera.scale >= 13
+        if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
+            pierMagnified = closeToPier
+            alignPierPins(closeToPier ? cities : [])
         }
         if precinctDirty || cities != drawnSettlements || lastPrecinctScale != camera.scale {
             lastPrecinctScale = camera.scale

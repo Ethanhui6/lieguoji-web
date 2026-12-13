@@ -1,6 +1,6 @@
 # 《列国纪》开发与复测主计划
 
-**当前优先**　[全图沙盘与城内军团](#sandbox) · 40.1.4–40.2.3（413–422）。416 已在本地接入相邻城、地方街区与现代港区，并验证同档返航进城。下一步按 S05 验雨雪、云影和分区夜灯，同时保留原生双城、城港连续录屏与帧时复查。下方保留各批原始记录与证据。
+**当前优先**　[沙盘修正与流畅度复测](#repair432) · 40.2.4–40.3.3（423–432）。先复核真实城址、支流、港图标和行宫分页，再看首帧、夜景与小城差异。[全图沙盘与城内军团](#sandbox) 的历史记录、三批证据和未关闭项保留。
 
 [三十版索引](#逐版索引) · [沙盘十版安排](#ten) · [全程验收](#22-组跨版验收)
 
@@ -327,6 +327,29 @@
 | S04 资源 | 共 19 款城心、30 套外街、14 种水岸组合，均有远近两档。用实际分批逻辑和替代编码器核对 64 座同批，单次最多 3,072 字节。静态顶点及一份共用铺路合计 10,159,968 字节。 | 只统计顶点。启动耗时、Metal 实际内存和同屏帧时单独在设备复测。 |
 
 复核入口为 ios-native/Tests 下的 SettlementContinuityProbe、SettlementArtProbe、WardVarietyProbe、ModernHarbourProbe、ModernQuayProbe 和 CityHarbourRouteProbe。本机 outputs/40.1.7 留有《港城与街区》《双城巡览》两份离线图录和逐日记录。图录读取 Swift 生成的网格，地面与水色为示意。按 T19 保留在本地合验。
+
+<a id="repair432"></a>
+
+#### 第四批 40.2.4–40.3.3 · 已发布版实图复核与沙盘修正
+
+T19 授权范围为十次本地递增，整批一次推送 main。前次 [422 正式运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49084041933) 已结束并发布，基准提交 6bc3549e。回看后重新打开 S03、S05、S06、S08、S10、UI-07、WAR-03 与 PERF-02 的下列问题。发布门槛继续以本批新提交的 Apple 编译、Core、截图、IPA 验证为准，保留真机实测项。
+
+下表由 Codex 集成，路径相对 ios-native，证据在工作区 outputs/40.3.3。记录截至送验前。Windows 侧取正式存档和实际函数做对照，部分几何探针链接先前 Core 构建，没有把它们计作整包测试。Apple 画面、端到端性能及真机手势另验。
+
+| 版本 / 构建 · 关联项 | 触发与选择 · 实现 | 已验证的事实与证据 | 送验后核对与风险 |
+| --- | --- | --- | --- |
+| 40.2.4 / 423 · S03 P0 | 隋唐第 34 日长安两河夹城。Render/SettlementLayout.swift 在本州比较 32 个方向候选，检查水面、坡度与原有进城路，限制邻城挤占。保留原实体和命令。 | before.log、court.log、roadCourt.log、continuity2.log。长安可用比例 0.17359 → 0.35335，三路四桥保留。修正一个年代切换抖动后复验 31,952 个视图。 | 同看宫城与栎阳，邻城让位后变小。确认高细节、城门、阴影和真实驻军读档。 |
+| 40.2.5 / 424 · MAP-07 P1 | 依赖 423。Render/MetalLabelRenderer.swift、MapView.swift 和 App/MapLensTools.swift 将名称定位到街区中心，按实测工具栏矩形避让。 | Tests/check_map_render.py、map-final.log，含 30 个工具栏边界样例。 | 横竖屏旋转，展开和收回工具，留意长地名、旧标签滞留和触控。 |
+| 40.2.6 / 425 · S03 P1 | 依赖 423。Render/SettlementRoads.swift 在窄门前尝试短引道与窄路，继续检查干岸、跨度、河道、道路两侧。 | laneRoad.log、road-changes.tsv。1,664 个候选中接入 1,309 → 1,336，原连接保留，桥段 119 → 120。进城、到达与 LGC4 读档通过。 | 保留 293 个拒绝、29 个仅有锚点、6 个回退，逐段核查地形，不改通行。 |
+| 40.2.7 / 426 · WAR-03 P0 | App/WorldPanels.swift 的对阵地名独占一行，日期按剩余宽度换行，保留定位。 | parse.log 语法通过。原统计口径不变。 | 必须看有真实双方兵力、长地点和状态的原生图。窄屏与大字号单列。 |
+| 40.2.8 / 427 · UI-07 P0 | App/TitleViews.swift、OnlineHubViews.swift、ShotTour.swift 按入口重建初始页，巡览走同一个下载动作并检测可见窗口。仓库 scripts/check-native-{tour,appearance}.mjs 检查缺页、失败帧与重复图。 | hub/verified.log、tour-final.log、negative422.log。28 项脚本测试通过，旧重复帧实际被拦截。 | 验 01g-palace 与 01g-download 是不同页面。设备签名交接、恢复与清理需单独实测。 |
+| 40.2.9 / 428 · PERF-02 P1 | App/PaperUI.swift 和 Core 的 MapViews.swift 复用排行统计，准备后一次提交，长榜延迟排版，保留搜索名次。 | panels/panel-evidence.json。422 第 450 日存档交替 31 对，国力榜读取中位 2.2903 → 0.7497 毫秒，560 州样本 8.2386 → 1.8992。 | 核对排行榜图、搜索、切换、首帧与 P95。单项读取时间不能代表整个面板。 |
+| 40.3.0 / 429 · PERF-02 P1 | App/NationSheet.swift、Core 的 NationInfo.swift 减少无关外交统计及首屏排版。 | 同上。第 450 日 10.9168 → 9.6498 毫秒。四档共 55 份输出一致。第 1893 日小档 5.6643 → 5.7665，保留回退。 | 对照不同战争数与排名，核对页尾和长列表。不可用大档改善掩盖小档。 |
+| 40.3.1 / 430 · GEO-02 P0 | Core 的 MapLayers.swift 修正细支流反向收束及过宽接角。保留真实交汇与湖面。 | weather/clearance.log、xctest.log、Bench.log。9821 与 9884 两岸同机位 34 倍、−0.43 弧度、38°，交叠 6.90 像素变为间隔 11.25 像素。194 个河口、81,480 个样本，河网构建中位 1.158 → 1.453 毫秒。 | 检查实际抗锯齿、远景流向和入海口。该增加项属于一次构建，继续观察大图。 |
+| 40.3.2 / 431 · S05 P1 | 依赖 430。Render/MapRenderer.swift 和 MapShaders.swift 用同一个入夜权重调节地貌、河面和街灯，远景还原。 | weather/shader.log，1,476 个明暗样本。 | 必须检查 Metal 实际编译、夜间河岸与标注对比、缩放连续性。 |
+| 40.3.3 / 432 · S06、MAP-05 P1 | 依赖 423、424、431。Render/SettlementArt.swift、MapRenderer.swift、MapShaders.swift 区分东亚普通小城的庭院与作坊布局。HarbourGangway.swift 和 MetalLabelRenderer.swift 对唯一可核实的同州栈桥同步移动图标与命中点。 | towns/actual.log、plans.png、Port432.log。369 镇与 1,469 个视图，256 对近邻同布局 256 → 42，同布局同朝向 20 → 2。24 个港仅 6 个满足条件，雷州偏距 3.50 → 1.13。 | 仍有重复。温州等 18 港保持原位，不能擅移。核对普通镇、地标、夜色、精绘和港口实点。 |
+
+**送验与续做**　先验本批完整版本链、说明一致性和仓库钩子。新运行的地址、原生实图、面板记录及公开 IPA 校验汇入同目录的整批验收记录。仅比较同档同条件的数据，跨天巡览单独注明。原 T19、真机旋转点选、跨设备、群岛与混合长年推演成本、城港连续录屏等未结项继续保留，不以静态截图关闭。
 
 <a id="ten"></a>
 

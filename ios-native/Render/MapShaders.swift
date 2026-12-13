@@ -99,13 +99,22 @@ extension MapRenderer {
         float4 offset = placements[instance].offset;
         WeatherPalaceOut o;
         float4 a = v[id].site;
+        // Quarter turns in the two north courtyards. Rotate roofs, walls,
+        // lintels and trim together but leave the shared street in place.
+        if (offset.w > 1.5 && a.y < -0.20 && abs(a.x) > 0.20 &&
+            (v[id].paint.w < 0.5 || a.z < 0.0065 || a.z > 0.013)) {
+            bool west = a.x < 0.0;
+            if ((west && offset.w != 3.0) || (!west && offset.w != 2.0)) {
+                a.xy = float2(west ? a.y : -a.y, abs(a.x) - 2.80);
+            }
+        }
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
         point.x *= turn.z;
         point.y *= offset.z;
         point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
         point.z *= turn.w;
-        if (offset.w == 1.0) {
+        if (offset.w >= 1.0) {
             // Apply the ground slope in map space after the building is rotated.
             point.z += dot(offset.xy, point.xy);
         } else {
@@ -1309,7 +1318,8 @@ extension MapRenderer {
         float k = min(2.4, u.scale) + extra * rsqrt(1.0 + extra * extra / 3.24);
         float2 delta = (inst.offset + corner * inst.radius) * k;
         GPULandmarkOut o;
-        o.position = clip(inst.worldPos, u, delta);
+        float2 anchor = inst.worldPos + inst.reserved * smoothstep(13.0, 23.0, u.scale);
+        o.position = clip(anchor, u, delta);
         o.uv = corner;
         o.kind = inst.kind;
         o.color = float4(1.0, 1.0, 1.0, u.alpha);

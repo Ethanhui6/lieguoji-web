@@ -129,3 +129,24 @@ struct HarbourGangway: Equatable {
         }
     }
 }
+
+/// Bring a near-view *label* along the verified wet leg, never a berth or
+/// a naval route. Retain the real point if there is no unique matching pier.
+enum HarbourPin {
+    typealias Point = SIMD2<Float>
+    static func offset(port: Point, province: Int, shore: Point, outward: Point,
+                       picker: CellPicker, map: WorldMap) -> Point? {
+        let foot = shore - outward * 0.12
+        guard let walk = HarbourGangway(ship: port,land: foot,province: province,picker: picker,map: map),
+              hypot(walk.shore.x-shore.x,walk.shore.y-shore.y) < 0.25 else { return nil }
+        let delta = walk.shore - port
+        let distance = hypot(delta.x,delta.y)
+        guard distance > 1.15 else { return nil }
+        return delta * (1 - 1.05 / distance)
+    }
+
+    static func blend(_ scale: Float) -> Float {
+        let t = min(1, max(0, (scale-13)/10))
+        return t*t*(3-2*t)
+    }
+}

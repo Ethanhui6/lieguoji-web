@@ -10,6 +10,17 @@ enum SettlementArt {
     static let centres = historic + 4 * 2
     static let count = centres + 3
 
+    /// PalacePlacement.offset.w is 0 for waterfronts and 1 for a regular
+    /// hillside placement. For the original Chinese town, bits 0 and 1 of
+    /// (w - 1) quarter-turn the west courtyard and east workshops separately.
+    /// Mix distant bits of the permanent city seed, avoiding its low bits
+    /// already used for orientation. No mesh, archive key or save ID changes.
+    static func townLayout(_ shape: Int, variation: UInt32) -> Float {
+        guard shape == 0 else { return 1 }
+        let lots = ((variation >> 9) ^ (variation >> 30)) & 3
+        return Float(1 + lots)
+    }
+
     static func centre(_ style: Int, alternate: Bool) -> Int {
         guard alternate else { return style }
         switch style {

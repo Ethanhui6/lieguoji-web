@@ -699,9 +699,8 @@ extension NativeEngine {
         let tArmiesSpace = Profile.mark()
         let space = Armies.space(r), bridge = Armies.bridge
         Profile.since("s.a.space", tArmiesSpace)
-        // Two armies in contact share a province (the original's battle rule), possibly far apart:
-        // each is drawn at the middle of its clashes, half an icon back towards its own side, so the
-        // two icons meet where the battle plays. Presentation only.
+        // Legacy province-wide combat and ships use the encounter centre for presentation.
+        // In physical land combat the contact set describes opponents, not a second position.
         var clash = [String: (x: Double, y: Double, n: Double)]()
         let halfIcon = 2.4 * sc
         func aim(_ k: String, _ x: Double, _ y: Double) { let o = clash[k] ?? (0, 0, 0); clash[k] = (o.x + x, o.y + y, o.n + 1) }
@@ -948,15 +947,19 @@ extension NativeEngine {
             let rawFull = tfRec.isNull ? Double(safeTroops) : (tfRec.optFieldNumber("fullStrength") ?? Double(safeTroops))
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
+            let physicalLand = appTechActive && v.province != nil && provIdx >= 0
 
             // Recheck permissions on a stationary cache hit, too. A queued
             // waypoint or passage need not replace the current travel record.
             func cityGate(_ destination: Int, _ parsed: ArmyTravel?) -> CityGate? {
                 let p = moving ? destination : provIdx
-                guard appTechActive, statusStr == "idle", moving || travelStatus == "arrived",
+                // A held defender keeps the same verified road or guard post. Contact
+                // alone never authorizes an entrance or turns a march into an arrival.
+                guard physicalLand, statusStr == "idle" || (statusStr == "fighting" && clashHit != nil),
+                      moving || travelStatus == "arrived",
                       nationIdxVal >= 0, firstCity.indices.contains(p), owners[p] == nationIdxVal,
-                      firstCity[p] >= 0, safeTroops > 0, v.province != nil, !isReorg,
-                      clashHit == nil, missionStr.isEmpty, v.travel.fieldInt("version") == 2,
+                      firstCity[p] >= 0, safeTroops > 0, !isReorg,
+                      missionStr.isEmpty, v.travel.fieldInt("version") == 2,
                       !hasRequests || requests[id].isNull,
                       !hasConvergence || convergence[id].isNull,
                       !hasWaypoints || waypoints[id].optionalArray?.isEmpty != false,
@@ -1132,14 +1135,14 @@ extension NativeEngine {
                         if provinces.indices.contains(q) { dest = q }
                         verifiedGate = cityGate(dest, parsed)
                     }
-                    // At a verified gate, arc smoothing across the preceding bend can move
-                    // the flag off its bridge. Keep the actual sample for road matching.
-                    // Inter-frame interpolation still runs in the map renderer.
-                    let p = verifiedGate == nil ? graph.displayPoint(parsed, window: 4 * safeScale)
-                                                : graph.location(parsed).point
+                    // ContactMotion holds the real point even when the travel record
+                    // still says moving. Use that same coordinate before, during and
+                    // after contact. The renderer already interpolates along the path.
+                    let p = physicalLand ? graph.location(parsed).point
+                                         : graph.displayPoint(parsed, window: 4 * safeScale)
                     at = (p.x, p.y)
                 } else { at = (0, 0) }
-                if let m = clashHit {
+                if !physicalLand, let m = clashHit {
                     let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
                     at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
                 }

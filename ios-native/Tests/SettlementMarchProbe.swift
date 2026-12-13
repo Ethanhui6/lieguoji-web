@@ -42,10 +42,11 @@ import LieguojiCore
                 }
                 func frame(_ prior: Walk?, _ travel: String, _ raw: Point,
                            port: CityGate? = gate, province: Int? = 17, visible: Bool = true,
-                           nation: Int = 6, reduced: Bool = false, waypoints: [Point] = []) -> Walk? {
+                           nation: Int = 6, reduced: Bool = false, waypoints: [Point] = [],
+                           fighting: Bool = false) -> Walk? {
                     Walk.project(previous: prior, sites: visible ? [17:site] : [:], nation: nation,
                                  province: province, gate: port, travel: travel, raw: raw, waypoints: waypoints,
-                                 closingTail: false, now: 1, playing: true, reduced: reduced)
+                                 closingTail: false, now: 1, playing: true, reduced: reduced, fighting: fighting)
                 }
                 let far = apron + axis*2.2
                 let approach = frame(nil,"moving",far)!
@@ -79,6 +80,15 @@ import LieguojiCore
                 precondition(exit.exiting && exit.gate == gate && near(exit.position,post))
                 let partial = frame(exit,"moving",site.anchor+axis*site.factor,port: nil)!
                 precondition(partial.progress > 0 && partial.progress < exit.progress)
+                let stop = site.anchor + axis*site.factor
+                let held = frame(partial,"moving",stop,port: nil,fighting: true)!
+                precondition(held.exiting && held.position == partial.position && !held.pending)
+                precondition(frame(held,"moving",stop,port: nil)!.position == held.position)
+                precondition(frame(held,"moving",stop,port: nil,nation: 7,fighting: true) == nil)
+                precondition(frame(held,"moving",stop,port: nil,visible: false,fighting: true) == nil)
+                precondition(frame(held,"halted",stop,port: nil,fighting: true) == nil)
+                precondition(frame(held,"arrived",stop,port: nil,fighting: true) == nil)
+                precondition(frame(settled,"arrived",site.anchor,fighting: true)!.position == settled.position)
                 precondition(frame(partial,"moving",site.anchor+axis*7,port: nil) == nil)
             }
         }
@@ -159,7 +169,7 @@ import LieguojiCore
         let post = site.center + street.post*site.factor
         let apron = site.center + street.apron*site.factor
         var now: Double = 0
-        func show(_ day: Int, _ prior: Walk?, playing: Bool = true, tail: Bool = false) -> Walk? {
+        func show(_ day: Int, _ prior: Walk?, playing: Bool = true, tail: Bool = false, fighting: Bool = false) -> Walk? {
             let a = samples[day]!
             let coordinates = a.pathPoints ?? []
             let points = stride(from: 0,to: coordinates.count-1,by: 2).map { Point(coordinates[$0],coordinates[$0+1]) }
@@ -167,7 +177,7 @@ import LieguojiCore
             return Walk.project(previous: prior, sites: sites, nation: a.nation,
                                 province: a.travel == "moving" ? a.destination : a.province,
                                 gate: a.cityGate, travel: a.travel, raw: Point(a.x,a.y), waypoints: points,
-                                closingTail: tail, now: now, playing: playing, reduced: false)
+                                closingTail: tail, now: now, playing: playing, reduced: false, fighting: fighting)
         }
         precondition(show(31,nil) == nil, "Travel inside the province is not enough")
         let approaching = show(34,nil)!
@@ -178,6 +188,10 @@ import LieguojiCore
         for _ in 0..<8 { walk = show(36,walk)! }
         let frozen = walk
         precondition(frozen.pending && frozen.progress > 0 && frozen.progress < 1)
+        for _ in 0..<60 { walk = show(36,walk,fighting: true)! }
+        precondition(!walk.pending && walk.progress == frozen.progress && walk.position == frozen.position)
+        let freshTail = show(36,nil,tail: true,fighting: true)!
+        precondition(!freshTail.pending && freshTail.progress == 0 && near(freshTail.position,apron))
         for _ in 0..<60 { walk = show(36,walk,playing: false)! }
         precondition(walk.progress == frozen.progress && walk.position == frozen.position)
         for _ in 0..<60 {
@@ -193,7 +207,7 @@ import LieguojiCore
         precondition(home.position == walk.position && home.progress == 1)
         let exit = show(106,home)!
         precondition(exit.exiting && exit.gate == .north && near(exit.position,post))
-        print("Six 412 saves, full/slim projections, LGB3, five LGB4 deltas, four camera headings, pause, restore and departure passed")
+        print("Six 412 saves, full/slim projections, LGB3, five LGB4 deltas, four camera headings, pause, contact, release, restore and departure passed")
     }
 
     static func main() throws {

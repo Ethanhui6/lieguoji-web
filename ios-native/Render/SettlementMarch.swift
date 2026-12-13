@@ -113,7 +113,8 @@ struct SettlementMarch {
     /// city in view or a neighbouring province can never inherit the visit.
     static func project(previous: Self?, sites: [Int: Site], nation: Int, province: Int?,
                         gate: CityGate?, travel: String, raw: Point, waypoints: [Point],
-                        closingTail: Bool, now: Double, playing: Bool, reduced: Bool) -> Self? {
+                        closingTail: Bool, now: Double, playing: Bool, reduced: Bool,
+                        fighting: Bool = false) -> Self? {
         let moving = travel == "moving"
         guard moving || travel == "arrived" else { return nil }
         let previous = previous?.nation == nation ? previous : nil
@@ -126,10 +127,15 @@ struct SettlementMarch {
         let d = raw - site.center
         guard abs(d.x) <= 8, abs(d.y) <= 8 else { return nil }
         let continuing = previous?.city == site.city && previous?.gate == gate && previous?.exiting == false
+        // A fresh load at rest may start at the post. An unconsumed final
+        // leg must still reach the apron before the courtyard, even on contact.
         var walk = (continuing ? previous : nil) ?? Self(site: site, nation: nation, gate: gate,
-                                                         arrived: !moving, now: now)
+                                                         arrived: !moving && !closingTail, now: now)
         walk.enter(site: site, raw: raw, arrived: !moving, closingTail: closingTail,
-                   now: now, playing: playing, reduced: reduced)
+                   now: now, playing: playing && !fighting, reduced: reduced && !fighting)
+        // Do not run an animation clock for a held column. Departures above
+        // remain driven exclusively by distance along the authenticated march.
+        if fighting { walk.pending = false }
         return walk
     }
 

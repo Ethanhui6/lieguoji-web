@@ -398,7 +398,8 @@ struct ArmySheet: View {
     }
 
     var body: some View {
-        if let map = model.map, let state = model.state, let armyIndex = resolve(in: state.armies) {
+        if let map = model.map, let state = model.state, let armyIndex = resolve(in: state.armies),
+           state.armies[armyIndex].troops > 0, state.armies[armyIndex].status != "destroyed" {
             let armies = state.armies
             let a = armies[armyIndex]
             let nation = a.nation >= 0 && a.nation < map.meta.nations.count ? map.meta.nations[a.nation] : nil
@@ -486,6 +487,7 @@ struct ArmySheet: View {
                         }
                         .id(a.id)
                         .accessibilityIdentifier("army.watch")
+                        UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
                     }
 
                     // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
@@ -553,16 +555,7 @@ struct ArmySheet: View {
                 .presentationDetents([.height(280)]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
             }
         } else {
-            VStack(spacing: 16) {
-                SheetHeader(title: "军团已变动", subtitle: "该军团在推演中已覆灭、合编或遣散", seal: "军")
-                Text("当前点选的军团已不在战列之中，请返回舆图点选其他军队。")
-                    .font(Theme.body).foregroundStyle(Theme.ink2)
-                    .multilineTextAlignment(.center).padding(.horizontal, 28)
-                Button(action: onClose) { PrimaryLabel(title: "返回舆图", symbol: "map") }
-                    .buttonStyle(PressStyle()).padding(.horizontal, 28)
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 24)
+            UnitTransferNotice(model: model, source: armyId ?? "", fleet: false, compact: false, close: onClose)
         }
     }
 
@@ -1138,13 +1131,7 @@ struct FleetSheet: View {
                 syncDraft(f)
             }
         } else {
-            VStack(spacing: 16) {
-                SheetHeader(title: "舰队已变动", subtitle: "该舰队已沉没、返坞或解散", seal: "舟")
-                Button(action: onClose) { PrimaryLabel(title: "返回舆图", symbol: "map") }
-                    .buttonStyle(PressStyle()).padding(.horizontal, 28)
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 24)
+            UnitTransferNotice(model: model, source: fleetId ?? "", fleet: true, compact: false, close: onClose)
         }
     }
 
@@ -1258,6 +1245,9 @@ struct FleetSheet: View {
             }
             .id(f.id)
             .accessibilityIdentifier("fleet.watch")
+            if let state = model.state {
+                UnitTransferReceipts(state: state, id: f.id, nation: f.nation, fleet: true)
+            }
         }
 
         ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)

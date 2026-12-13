@@ -394,6 +394,10 @@ private struct ProvinceFrontDetail: View {
 struct ProvinceBattleRecords: View {
     let reading: ProvinceBattleSnapshot
     let records: [ProvinceInfo.CampaignRecord]
+    let model: GameModel
+    let world: UUID
+    let epoch: Int
+    let openArmy: (Int) -> Void
     let locate: () -> Void
     @State private var expanded = false
 
@@ -438,6 +442,8 @@ struct ProvinceBattleRecords: View {
                                 .font(Theme.label).foregroundStyle(Theme.ink2)
                             Text("各军交战人数峰值 \(r.peak.formatted()) 人")
                                 .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                            CampaignTransferRoster(model: model, world: world, epoch: epoch, record: r, openArmy: openArmy)
+                                .id("\(world)/\(epoch)/\(r.start)/\(r.end)/\(r.title)")
                         }
                         Button(action: locate) {
                             HStack(spacing: 6) {

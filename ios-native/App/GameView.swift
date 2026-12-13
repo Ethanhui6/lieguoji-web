@@ -166,15 +166,23 @@ struct GameView: View {
             say: { say($0) },
             locateArmy: { locate(army: $0) },
             orderMarch: { army, retreat in
-                let targetIdx = model.resolveArmy(id: controller.selectedArmyId, fallback: army)?.index ?? army
+                guard let current = model.resolveArmy(id: controller.selectedArmyId, fallback: army) else {
+                    say("军团已变动，请核对去向。")
+                    return
+                }
+                controller.selectedArmyId = current.army.id
                 marchRetreat = retreat
-                controller.marchingArmy = targetIdx
+                controller.marchingArmy = current.index
                 panel = nil
                 say(retreat ? "点选撤退的目的地（途中不主动接战）" : "点选地图上的目的地")
             },
             orderFleet: { fleet in
-                let targetIdx = model.resolveFleet(id: controller.selectedFleetId, fallback: fleet)?.index ?? fleet
-                controller.marchingFleet = targetIdx
+                guard let current = model.resolveFleet(id: controller.selectedFleetId, fallback: fleet) else {
+                    say("舰队已变动，请核对去向。")
+                    return
+                }
+                controller.selectedFleetId = current.fleet.id
+                controller.marchingFleet = current.index
                 panel = nil
                 say("点选地图上本国的港口州郡")
             },
@@ -328,8 +336,10 @@ struct GameView: View {
         if panel == nil {
             controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
             controller.selectedProvince = nil
-            controller.selectedFleet = nil
-            controller.selectedFleetId = nil
+            if controller.marchingFleet == nil {
+                controller.selectedFleet = nil
+                controller.selectedFleetId = nil
+            }
             if controller.marchingArmy == nil {
                 controller.selectedArmy = nil
                 controller.selectedArmyId = nil
@@ -503,8 +513,10 @@ struct GameView: View {
         withAnimation(Motion.panel) { panel = nil }
         trail = []
         controller.selectedProvince = nil
-        controller.selectedFleet = nil
-        controller.selectedFleetId = nil
+        if controller.marchingFleet == nil {
+            controller.selectedFleet = nil
+            controller.selectedFleetId = nil
+        }
         if controller.marchingArmy == nil {
             controller.selectedArmy = nil
             controller.selectedArmyId = nil
@@ -1240,7 +1252,7 @@ private struct GameEntityPanelRouter: View {
                 world: world,
                 openProvince: { actions.open(.province(p)) },
                 openNation: { n in actions.open(.nation(n)) },
-                openArmy: { a in actions.open(.army(a)) },
+                openArmy: revealArmy,
                 close: actions.closePage
             )
         case .province(let p):
@@ -1263,12 +1275,19 @@ private struct GameEntityPanelRouter: View {
                 locate: { actions.locateArmy(a) },
                 onMarch: { actions.orderMarch(a, false) },
                 onHalt: {
-                    let targetIdx = model.resolveArmy(id: controller.selectedArmyId, fallback: a)?.index ?? a
-                    Task { if let e = await model.order(army: targetIdx, to: nil) { actions.say(e) } }
+                    Task { [id = controller.selectedArmyId, epoch = model.worldEpoch] in
+                        guard epoch == model.worldEpoch, id == controller.selectedArmyId,
+                              let current = model.resolveArmy(id: id, fallback: a) else {
+                            actions.say("军团已变动，请核对去向。")
+                            return
+                        }
+                        if let e = await model.order(army: current.index, to: nil) { actions.say(e) }
+                    }
                 },
                 onRetreat: { actions.orderMarch(a, true) },
                 onClose: actions.closePage
             )
+            .id(controller.selectedArmyId)
         case .fleet(let f):
             FleetSheet(
                 model: model,
@@ -1278,6 +1297,7 @@ private struct GameEntityPanelRouter: View {
                 pickOnMap: { actions.orderFleet(f) },
                 onClose: actions.closePage
             )
+            .id(controller.selectedFleetId)
         case .nation(let n):
             NationSheet(
                 model: model,
@@ -1534,8 +1554,15 @@ private struct GameLifecycleModifier: ViewModifier {
             Task { if let error = await model.grant(province: province, to: n) { say(error) } }
         }
         controller.onFleetTarget = { province in
-            guard let index = controller.marchingFleet, let fleet = model.fleet(index) else { controller.marchingFleet = nil; return }
-            Task {
+            guard let index = controller.marchingFleet else { return }
+            Task { [id = controller.selectedFleetId, epoch = model.worldEpoch] in
+                guard epoch == model.worldEpoch, id == controller.selectedFleetId,
+                      controller.marchingFleet != nil else { return }
+                guard let fleet = model.resolveFleet(id: id, fallback: index)?.fleet else {
+                    controller.marchingFleet = nil
+                    say("舰队已变动，请核对去向。")
+                    return
+                }
                 let name = model.map.flatMap { $0.meta.provinces.indices.contains(province) ? $0.meta.provinces[province].name : nil } ?? ""
                 if let error = await model.fleetOrder(id: fleet.id, province: province) { say(error) }
                 else { say("\(fleet.name)起航，前往\(name)港"); controller.marchingFleet = nil }
@@ -1543,15 +1570,24 @@ private struct GameLifecycleModifier: ViewModifier {
             }
         }
         controller.onMarchTarget = { province in
-            guard let army = controller.marchingArmy else { return }
-            Task {
+            guard let index = controller.marchingArmy else { return }
+            Task { [id = controller.selectedArmyId, epoch = model.worldEpoch] in
+                guard epoch == model.worldEpoch, id == controller.selectedArmyId,
+                      controller.marchingArmy != nil else { return }
+                guard let current = model.resolveArmy(id: id, fallback: index) else {
+                    controller.marchingArmy = nil
+                    marchRetreat = false
+                    say("军团已变动，请核对去向。")
+                    return
+                }
+                let army = current.index
                 let retreat = marchRetreat
                 let error: String?
                 if retreat { error = await model.retreat(army: army, to: province) } else { error = await model.order(army: army, to: province) }
                 if let error { say(error) }
                 else {
                     let pname = model.map.flatMap { $0.meta.provinces.indices.contains(province) ? $0.meta.provinces[province].name : nil } ?? ""
-                    say("\(model.army(army)?.name ?? "军队")\(retreat ? "撤往" : "前往")\(pname)")
+                    say("\(current.army.name)\(retreat ? "撤往" : "前往")\(pname)")
                     controller.marchingArmy = nil
                     marchRetreat = false
                 }

@@ -446,7 +446,7 @@ extension NativeEngine {
     }
 
     /// 界面状态，直接构造结构体（本机推演不经 JSON；字段与 JSON 版一致）。
-    public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false, refreshPorts: Bool = false) -> GameState {
+    public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false, refreshPorts: Bool = false, includeTransfers: Bool = true) -> GameState {
         let tSoa = Profile.mark()
         let r = run, w = r.world, sc = r.scale.asNumber
         let nations = w.nations.asArray, provinces = w.provinces.asArray
@@ -1744,27 +1744,30 @@ extension NativeEngine {
             let airSnap = AirForceKernel.snapshotOverlays(r, provIndex: pi, nationIndex: ni, scale: safeScale)
             out.airbases = airSnap.bases.isEmpty ? nil : airSnap.bases
             out.airSorties = airSnap.sorties.isEmpty ? nil : airSnap.sorties
+            func departure(_ item: JS, includeCount: Bool) -> GameState.ArmyRemoval? {
+                guard let id = item.id.optionalString, !id.isEmpty, let day = item.day.safeOptionalInt,
+                      day >= 0, day <= w.day.asInt else { return nil }
+                return GameState.ArmyRemoval(id: id, name: item.name.optionalString ?? "",
+                    nation: ni[item.nationId.optionalString ?? ""] ?? -1,
+                    unit: item.unit.optionalString ?? "Infantry",
+                    province: pi[item.provinceId.optionalString ?? ""] ?? -1,
+                    day: day, reason: item.reason.optionalString ?? "combat",
+                    targetName: item.targetName.optionalString, targetId: item.targetId.optionalString,
+                    strength: includeCount ? item.strength.safeOptionalInt : nil)
+            }
             if !r.regimes.armyRemovals.isNull {
                 let cutoffDay = w.day.asInt - 10
-                var rows = [GameState.ArmyRemoval]()
-                for item in r.regimes.armyRemovals.asArray {
-                    let d = item.day.asInt
-                    guard d >= cutoffDay else { continue }
-                    let nid = item.nationId.optionalString ?? ""
-                    let pid = item.provinceId.optionalString ?? ""
-                    rows.append(GameState.ArmyRemoval(
-                        id: item.id.asString,
-                        name: item.name.optionalString ?? "",
-                        nation: ni[nid] ?? -1,
-                        unit: item.unit.optionalString ?? "Infantry",
-                        province: pi[pid] ?? -1,
-                        day: d,
-                        reason: item.reason.optionalString ?? "combat",
-                        targetName: item.targetName.optionalString,
-                        targetId: item.targetId.optionalString
-                    ))
+                let rows = r.regimes.armyRemovals.asArray.suffix(36).compactMap { item in
+                    item.day.asInt >= cutoffDay ? departure(item, includeCount: false) : nil
                 }
-                if !rows.isEmpty { out.removedArmies = Array(rows.suffix(36)) }
+                if !rows.isEmpty { out.removedArmies = rows }
+            }
+            if includeTransfers && !r.regimes.mergeHistory.isNull {
+                let records = r.regimes.mergeHistory.asArray
+                if !records.isEmpty {
+                    out.mergeHistory = records.suffix(Daily.transferLimit).compactMap { departure($0, includeCount: true) }
+                    out.mergeArchiveThroughDay = r.regimes.mergeArchiveThroughDay.safeOptionalInt
+                }
             }
         }
         return out

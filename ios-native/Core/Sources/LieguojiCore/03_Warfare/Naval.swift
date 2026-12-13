@@ -1949,6 +1949,7 @@ public enum Naval {
             }
             if fl.crew.asInt > 0 { continue }
             Wars.recordLoss(r, nation, "hull", value: r.maritime.hulls[id].asNumber); Wars.recordLoss(r, nation, "ships", fl.ships.asInt); r.maritime.hulls[id] = JS(0)
+            Daily.recordArmyRemoval(r, army: fl, reason: "starved", fleet: true)
             fl.status = JS("lost"); fl.patrol = JS(false); fl.dockId = .null; fl.targetId = .null; fl.route = .array(); fl.progress = JS(0)
             let t = travel.clone(); t.status = JS("halted"); r.fleetPositions.records[id] = t; r.maritime.retreating.delete(id)
             RunWindow.noteTravelRecordMutation()
@@ -1981,13 +1982,21 @@ public enum Naval {
         let cfg = AIConfig.current.autoMerge
         let mapScale = max(0.25, r.scale.optionalNumber ?? 1.0)
         let maxDist = cfg.fleetMergeProximity * mapScale
-        let maxShips = cfg.fleetMergeMaxShips
+        let maxShips = min(12, cfg.fleetMergeMaxShips)
         let smallLimit = cfg.fleetMergeSmallShipThreshold
         let manual = r.voyages.manualFleets.length == 0 ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
         let nowTick = r.clock.tick.asNumber
         let view = presence(r)
         var byIdPresent = [String: Present](minimumCapacity: view.fleets.count)
         for v in view.fleets { byIdPresent[v.fleet.id.asString] = v }
+
+        // A partially restored manifest can still reserve the ship from the
+        // passenger side. Keep both directions and legacy voyages protected.
+        var reserved = Set(r.regimes.passages.objectEntries.compactMap { $0.1.carrierFleetId.optionalString })
+        reserved.formUnion(r.transports.cargo.asArray.compactMap { $0.fleetId.optionalString })
+        reserved.formUnion(r.voyages.missions.objectEntries.compactMap { $0.1.fleetId.optionalString })
+        reserved.formUnion(r.portControl.attackFleetIds.asArray.compactMap { $0.optionalString })
+        let day = r.world.day.asInt
 
         struct FleetCand {
             let fl: JS
@@ -2002,18 +2011,30 @@ public enum Naval {
         var groups = [String: [FleetCand]]()
         for fl in all where fl.status.asString != "lost" && fl.ships.asInt > 0 && fl.crew.asInt > 0 {
             let id = fl.id.asString
+            let row = r.navalAutonomy.fleets[id], order = r.portControl.fleets[id]
+            let goal = row.activeGoalKind.optionalString ?? ""
+            let travel = r.fleetPositions.records[id]
             // 玩家下达护航、封锁等战略任务会主动交回航行控制，不能仅查 manualFleets。
-            guard !CarrierTransit.owns(r,fl), !MotionSmoothingV178.protectedFormation(fl, manual: manual),
+            guard !id.isEmpty, !fl.nationId.asString.isEmpty, !reserved.contains(id),
+                  fl.passageId.isNull, fl.passageArmyId.isNull,
+                  !MotionSmoothingV178.protectedFormation(fl, manual: manual),
                   !r.regimes.fleetMeta[id].fieldBool("playerMission"),
+                  (r.regimes.fleetMeta[id].mission.optionalString ?? "patrol") == "patrol",
+                  row.queuePortId.isNull, goal.isEmpty || goal == "patrol_ring",
+                  !order.active.isTruthy, order.targetId.isNull, fl.targetId.isNull,
+                  travel.nodes.length > 0, travel.status.asString == "arrived" || travel.status.asString == "halted",
+                  fl.lastRationDay.safeOptionalInt != day || fl.rationPassage.isNull,
                   fl.patrol.asBool,
                   !view.held.contains(fleetKey(id)),
                   !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick),
                   let pres = byIdPresent[id] else { continue }
             let comp = sea.component(pres.face)
-            guard comp >= 0 else { continue }
+            guard comp >= 0, fl.ships.asInt <= maxShips,
+                  let stock = fl.food.optionalNumber, stock.isFinite, stock >= 0 else { continue }
             let ships = fl.ships.asInt
             let maxHull = max(100.0, Double(ships) * 100.0)
-            let curHull = r.maritime.hulls[id].optionalNumber ?? maxHull
+            guard let curHull = r.maritime.hulls[id].optionalNumber,
+                  curHull > 0, curHull <= maxHull else { continue }
             let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
             let key = "\(fl.nationId.asString)|\(comp)"
             groups[key, default: []].append(FleetCand(
@@ -2045,6 +2066,15 @@ public enum Naval {
                     let dist = jsHypot(anchor.pt.x - donor.pt.x, anchor.pt.y - donor.pt.y)
                     guard dist <= maxDist else { continue }
 
+                    let settled = anchor.fl.lastRationDay.safeOptionalInt == day
+                    guard settled == (donor.fl.lastRationDay.safeOptionalInt == day),
+                          !settled || anchor.fl.lastRationPort.optionalString == donor.fl.lastRationPort.optionalString,
+                          anchor.fl.crew.asInt <= Int.max - donor.fl.crew.asInt,
+                          (anchor.fl.food.asNumber + donor.fl.food.asNumber).isFinite else { continue }
+                    // fleetMeta normalizes against the current ship count. Reading
+                    // it after extending the roster would add the new ships twice.
+                    let am = MaritimeWarfare.fleetMeta(r, fleet: anchor.fl)
+                    let dm = MaritimeWarfare.fleetMeta(r, fleet: donor.fl)
                     let aHull = r.maritime.hulls[anchor.id].optionalNumber ?? (Double(anchorShips) * 100.0)
                     let dHull = r.maritime.hulls[donor.id].optionalNumber ?? (Double(donorShips) * 100.0)
                     let newShips = anchorShips + donorShips
@@ -2054,9 +2084,10 @@ public enum Naval {
                     r.maritime.hulls[anchor.id] = JS(min(Double(newShips) * 100.0, aHull + dHull))
 
                     if !r.regimes.fleetMeta.isNull {
-                        let am = MaritimeWarfare.fleetMeta(r, fleet: anchor.fl)
-                        let dm = MaritimeWarfare.fleetMeta(r, fleet: donor.fl)
                         let targetMeta = r.regimes.fleetMeta[anchor.id].isNull ? JS.object() : r.regimes.fleetMeta[anchor.id]
+                        let ax = targetMeta.xp.optionalNumber ?? 0
+                        let dx = r.regimes.fleetMeta[donor.id].xp.optionalNumber ?? 0
+                        targetMeta.xp = JS((ax * Double(anchorShips) + dx * Double(donorShips)) / Double(newShips))
                         targetMeta.heavy = JS(am.heavy + dm.heavy)
                         targetMeta.light = JS(am.light + dm.light)
                         targetMeta.gunboats = JS(am.gunboats + dm.gunboats)
@@ -2067,11 +2098,22 @@ public enum Naval {
                         r.regimes.fleetMeta[anchor.id] = targetMeta
                         r.regimes.fleetMeta.delete(donor.id)
                     }
+                    if settled {
+                        for field in ["lastRationCrewDemand", "lastRationReceived", "lastRationConsumed"] {
+                            anchor.fl[field] = JS(anchor.fl.fieldNumber(field) + donor.fl.fieldNumber(field))
+                        }
+                    }
 
                     Daily.recordArmyRemoval(r, army: donor.fl, reason: "merged",
                                             targetName: anchor.fl.name.optionalString ?? anchor.id,
                                             targetId: anchor.id, fleet: true)
                     r.maritime.hulls[donor.id] = JS(0)
+                    // A merged hull is not a sinking. Do not let the shipyard
+                    // rebuild the retired identifier or retain a berth for it.
+                    r.regimes.shipyard.home.delete(donor.id)
+                    r.regimes.shipyard.progress.delete(donor.id)
+                    r.navalAutonomy.fleets.delete(donor.id)
+                    r.maritime.retreating.delete(donor.id)
                     donor.fl.ships = JS(0); donor.fl.crew = JS(0); donor.fl.food = JS(0)
                     donor.fl.status = JS("lost"); donor.fl.patrol = JS(false)
                     donor.fl.dockId = .null; donor.fl.targetId = .null; donor.fl.route = .array(); donor.fl.progress = JS(0)
@@ -2093,6 +2135,9 @@ public enum Naval {
             }
         }
         if !removedIds.isEmpty {
+            Vassals.bump(r.navalAutonomy)
+            Armies.bridge?.invalidateForcesCache()
+            Daily.clearFrameCaches()
             r.portControl.attackFleetIds = .array(r.portControl.attackFleetIds.asArray.filter { !removedIds.contains($0.asString) })
             revise(r)
         }

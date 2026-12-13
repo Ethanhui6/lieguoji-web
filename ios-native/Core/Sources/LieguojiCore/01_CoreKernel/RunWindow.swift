@@ -495,6 +495,9 @@ public enum RunWindow {
                 fl.crew = JS(min(oldCrew, Int((hull / (ships * 100) * ships * 40).rounded(.up))))
                 var lostShips = 0
                 if hull == 0 {
+                    if before > 0 && fl.fieldString("status") != "lost" {
+                        Daily.recordArmyRemoval(r, army: fl, reason: "sunk", fleet: true)
+                    }
                     fl.status = JS("lost"); fl.patrol = JS(false); r.maritime.retreating.delete(id); lostShips = fl.ships.asInt
                     let t = r.fleetPositions.records[id].clone(); t.status = JS("halted"); r.fleetPositions.records[id] = t
                     RunWindow.noteTravelRecordMutation()

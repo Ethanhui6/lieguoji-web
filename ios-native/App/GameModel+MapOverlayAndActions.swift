@@ -412,22 +412,20 @@ extension GameModel {
             || !rtsControlGroupLiveIndices(2).isEmpty
             || !rtsControlGroupLiveIndices(3).isEmpty
     }
+    /// Selection indices are drawing hints. Resolve the roster again just before binding or expanding it.
+    private func selectedForControlGroup(in state: GameState) -> [GameState.Army] {
+        if !controller.groupArmyIds.isEmpty {
+            let ids = Set(controller.groupArmyIds.filter { !$0.isEmpty })
+            return state.armies.filter { ids.contains($0.id) && $0.troops > 0 && $0.status != "destroyed" }
+        }
+        guard controller.groupArmies.isEmpty, let id = controller.selectedArmyId, !id.isEmpty,
+              let current = resolveArmy(id: id, fallback: controller.selectedArmy) else { return [] }
+        return [current.army]
+    }
     @discardableResult
     func bindControlGroup(_ slot: Int) -> Int {
         guard (1...3).contains(slot), let state else { return 0 }
-        let ids: [String]
-        if !controller.groupArmies.isEmpty {
-            ids = controller.groupArmies.compactMap { idx in
-                guard state.armies.indices.contains(idx) else { return nil }
-                let a = state.armies[idx]
-                return (a.troops > 0 && a.status != "destroyed") ? a.id : nil
-            }
-        } else if let idx = controller.selectedArmy, state.armies.indices.contains(idx) {
-            let a = state.armies[idx]
-            ids = (a.troops > 0 && a.status != "destroyed") ? [a.id] : []
-        } else {
-            ids = []
-        }
+        let ids = selectedForControlGroup(in: state).map(\.id)
         if rtsControlGroupsEpoch != worldEpoch {
             rtsControlGroups = [:]
             rtsControlGroupsEpoch = worldEpoch
@@ -481,9 +479,7 @@ extension GameModel {
     /// v16.10.0 即时战略一键全选本国现役主力军团（无需反复拉框，一键总指挥整个战区！）。
     func selectAllNationArmiesForRTS() -> Int {
         guard let state else { return 0 }
-        let targetNation: Int? = controller.groupArmies.compactMap { army($0)?.nation }.first
-            ?? controller.selectedArmy.flatMap { army($0)?.nation }
-        guard let nation = targetNation else { return 0 }
+        guard let nation = selectedForControlGroup(in: state).first?.nation else { return 0 }
         var idxs = [Int]()
         var ids = [String]()
         for (i, a) in state.armies.enumerated() where a.nation == nation && a.troops > 0 && a.status != "destroyed" {

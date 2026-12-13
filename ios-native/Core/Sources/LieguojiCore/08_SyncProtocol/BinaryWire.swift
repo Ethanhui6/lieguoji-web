@@ -207,6 +207,9 @@ public enum BinaryStateWire {
             } else { departures = Array(recent.suffix(36)) }
         } else { departures = [] }
         if !departures.isEmpty { hdrFlags |= 1 << 14 }
+        // Optional bounded tail. Keep the older departure layout unchanged.
+        let transfers = gs.mergeHistory?.suffix(Daily.transferLimit)
+        if transfers != nil || gs.mergeArchiveThroughDay != nil { hdrFlags |= 1 << 15 }
         w.u16(hdrFlags)
 
         // Core header scalars
@@ -614,6 +617,19 @@ public enum BinaryStateWire {
             }
         }
 
+        if (hdrFlags & (1 << 15)) != 0 {
+            w.i32(w.clampI32(gs.mergeArchiveThroughDay ?? -1))
+            w.u8(UInt8(transfers?.count ?? 0))
+            if let transfers {
+                for item in transfers {
+                    w.str16(item.id); w.str16(item.name)
+                    w.i16(w.clampI16(item.nation)); w.str16(item.unit)
+                    w.i16(w.clampI16(item.province)); w.i32(w.clampI32(item.day))
+                    w.str16(item.reason); w.str16(item.targetName ?? ""); w.str16(item.targetId ?? "")
+                    w.i32(w.clampI32(item.strength ?? -1))
+                }
+            }
+        }
         return Data(w.buf)
     }
 
@@ -1166,6 +1182,22 @@ public enum BinaryStateWire {
             }
             outState.removedArmies = departures
         }
+        if version >= 3 && (hdrFlags & (1 << 15)) != 0 {
+            guard let cutoff = r.i32(), let count = r.u8(), Int(count) <= Daily.transferLimit else { return nil }
+            var transfers = [GameState.ArmyRemoval]()
+            for _ in 0..<Int(count) {
+                guard let id = r.str16(), let name = r.str16(), let nation = r.i16(),
+                      let unit = r.str16(), let province = r.i16(), let day = r.i32(),
+                      let reason = r.str16(), let target = r.str16(), let targetId = r.str16(),
+                      let strength = r.i32() else { return nil }
+                transfers.append(.init(id: id, name: name, nation: Int(nation), unit: unit,
+                    province: Int(province), day: Int(day), reason: reason,
+                    targetName: target.isEmpty ? nil : target, targetId: targetId.isEmpty ? nil : targetId,
+                    strength: strength < 0 ? nil : Int(strength)))
+            }
+            outState.mergeHistory = transfers
+            outState.mergeArchiveThroughDay = cutoff < 0 ? nil : Int(cutoff)
+        }
         if isArmyDelta {
             outState.armyDeltaMode = true
             outState.removedArmyIds = removedArmyIds
@@ -1185,6 +1217,8 @@ public enum BinaryStateWire {
         var ownerDiffs: [Int]? // flat [provIdx, newOwner, ...]
         var nationPatches: [NationPatch]?
         var departures: [GameState.ArmyRemoval]?
+        var transfers: [GameState.ArmyRemoval]?
+        var archivedDay: Int?
         var changedArmies: [GameState.Army]?
         var removedArmyIds: [String]?
         var changedFleets: [GameState.Fleet]?
@@ -1205,7 +1239,7 @@ public enum BinaryStateWire {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case day, date, ownerDiffs, nationPatches, departures, changedArmies, removedArmyIds
+            case day, date, ownerDiffs, nationPatches, departures, transfers, archivedDay, changedArmies, removedArmyIds
             case changedFleets, removedFleetIds, wars, sieges, contacts, arrows
             case seaBattles, events, worldTension, pendingHistoricalEvent, flags
         }
@@ -1287,12 +1321,17 @@ public enum BinaryStateWire {
         if evtModalDiff != nil { flags |= (1 << 13) }
 
         if current.removedArmies != previous.removedArmies { flags |= (1 << 14) }
+        if current.mergeHistory != previous.mergeHistory || current.mergeArchiveThroughDay != previous.mergeArchiveThroughDay {
+            flags |= (1 << 15)
+        }
         let patch = LGB4PatchPayload(
             day: current.day,
             date: current.date,
             ownerDiffs: ownerDiffs,
             nationPatches: nationPatches,
             departures: (flags & (1 << 14)) != 0 ? current.removedArmies : nil,
+            transfers: (flags & (1 << 15)) != 0 ? current.mergeHistory.map { Array($0.suffix(Daily.transferLimit)) } : nil,
+            archivedDay: (flags & (1 << 15)) != 0 ? current.mergeArchiveThroughDay : nil,
             changedArmies: changedArmies.isEmpty ? nil : changedArmies,
             removedArmyIds: removedArmies.isEmpty ? nil : removedArmies,
             changedFleets: changedFleets.isEmpty ? nil : changedFleets,
@@ -1405,6 +1444,9 @@ public enum BinaryStateWire {
         )
         next.historicalRoute = base.historicalRoute
         next.removedArmies = (patch.flags & (1 << 14)) != 0 ? patch.departures : base.removedArmies
+        guard (patch.transfers?.count ?? 0) <= Daily.transferLimit else { return nil }
+        next.mergeHistory = (patch.flags & (1 << 15)) != 0 ? patch.transfers : base.mergeHistory
+        next.mergeArchiveThroughDay = (patch.flags & (1 << 15)) != 0 ? patch.archivedDay : base.mergeArchiveThroughDay
         next.pendingHistoricalEvent = (patch.flags & (1 << 13)) != 0 ? patch.pendingHistoricalEvent : base.pendingHistoricalEvent
         return next
     }

@@ -21,6 +21,10 @@ public final class EngineService {
     private var lastOwners: [Int] = []
     private var lastNationSig: [String] = []
     private var slimStaticInitialized = false
+    // The engine replaces the whole bounded ledger on every change. Compare
+    // identity, not just the last day, since one step may advance many days.
+    private var sentTransfers: JS?
+    private var localTransfers: (source: JS, rows: [GameState.ArmyRemoval]?, through: Int?)?
     private var slimFramesSinceFullStatic = 0
     private var lastSlimOwners: [Int] = []
     private var lastSlimEvents: [GameState.Event] = []
@@ -97,6 +101,8 @@ public final class EngineService {
     public func resetSlimStaticCache() {
         localFacilities = nil
         localStaticStepCount = 0
+        sentTransfers = nil
+        localTransfers = nil
         slimStaticInitialized = false
         slimFramesSinceFullStatic = 0
         lastSlimOwners = []
@@ -274,7 +280,10 @@ public final class EngineService {
             if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs) } }
             return Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
         }
-        var gs = e.gameState(includeLabels: includeLabels, slim: true)
+        let history = e.run.regimes.mergeHistory
+        var gs = e.gameState(includeLabels: includeLabels, slim: true,
+                             includeTransfers: !slimStaticInitialized || slimFramesSinceFullStatic >= 24 || history !== sentTransfers)
+        sentTransfers = history
         if !slimStaticInitialized || slimFramesSinceFullStatic >= 24 {
             gs.ownersDelta = nil
             gs.ports = gs.ports ?? []
@@ -338,7 +347,10 @@ public final class EngineService {
         guard let e = engine else { return Data() }
         let includeLabels = labelsDue(e, stepping: stepping)
         let omitStaticNow = slimStaticInitialized && (slimFramesSinceFullStatic % 6 != 0)
-        var gs = e.gameState(includeLabels: includeLabels, slim: true, omitStatic: omitStaticNow)
+        let history = e.run.regimes.mergeHistory
+        var gs = e.gameState(includeLabels: includeLabels, slim: true, omitStatic: omitStaticNow,
+                             includeTransfers: !slimStaticInitialized || history !== sentTransfers)
+        sentTransfers = history
         if !slimStaticInitialized {
             gs.ownersDelta = nil
             gs.armyDeltaMode = nil
@@ -611,8 +623,16 @@ public final class EngineService {
         let reuse = localStaticStepCount % 8 != 0 && localFacilities?.revision == revision
         localStaticStepCount &+= 1
         let livePorts = reuse && UnitKinds.enabled && e.run.regimes.enabled.isTruthy && Naval.sea != nil
+        let history = e.run.regimes.mergeHistory
+        let sameHistory = localTransfers?.source === history
         var frame = e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true,
-                                omitStatic: reuse, refreshPorts: livePorts)
+                                omitStatic: reuse, refreshPorts: livePorts, includeTransfers: !sameHistory)
+        if sameHistory, let localTransfers {
+            frame.mergeHistory = localTransfers.rows
+            frame.mergeArchiveThroughDay = localTransfers.through
+        } else {
+            localTransfers = (history, frame.mergeHistory, frame.mergeArchiveThroughDay)
+        }
         if reuse, let cached = localFacilities {
             cached.restore(into: &frame)
         } else {

@@ -43,6 +43,182 @@ final class MergeProtectionTests: XCTestCase {
         XCTAssertEqual(r.regimes.armyRemovals[0].targetName.optionalString, "天水军")
     }
 
+
+    func testTransferChecksBoundOrdersAndPreservesWeightedTotals() throws {
+        let old = UnitKinds.enabled
+        UnitKinds.enabled = true
+        defer { UnitKinds.enabled = old }
+        let r = try JS.parse(Data(#"""
+        {"world":{"day":15,"provinces":[],"armies":[
+         {"id":"d","name":"北营","nationId":"n","status":"idle","troops":301,"supplies":21.25,"morale":87},
+         {"id":"a","name":"东军","nationId":"n","status":"idle","troops":500,"supplies":70,"morale":25}]},
+         "regimes":{"enabled":true,"world":{"autoConsolidate":100},"armyXP":{"d":55,"a":10},
+         "mergingInto":{},"requestedMerges":{},"manualOrders":{},"armyCommanders":{},"passages":{}},
+         "voyages":{"manualArmies":[]},"navy":{"fleets":[]},"units":{},"reorganization":{"active":{}}}
+        """#.utf8))
+        let donor = r.world.armies[0], anchor = r.world.armies[1]
+        func attempt(requested: Bool = false) -> Int {
+            r.regimes.mergingInto["d"] = JS("a")
+            if requested { r.regimes.requestedMerges["d"] = JS("a") }
+            return MotionSmoothingV178.advancePendingMerges(r)
+        }
+        for id in ["d", "a"] {
+            r.regimes.manualOrders[id] = .object()
+            XCTAssertEqual(attempt(), 0)
+            r.regimes.manualOrders.delete(id)
+            r.regimes.passages[id] = .object()
+            XCTAssertEqual(attempt(requested: true), 0)
+            r.regimes.passages.delete(id)
+            let ship = JS.object()
+            ship.passageArmyId = JS(id)
+            r.navy.fleets = .array([ship])
+            XCTAssertEqual(attempt(requested: true), 0)
+            r.navy.fleets = .array()
+            r.voyages.missions = .object()
+            r.voyages.missions["trip"] = .object()
+            r.voyages.missions["trip"].armyId = JS(id)
+            XCTAssertEqual(attempt(), 0)
+            r.voyages.missions.delete("trip")
+            r.transports = .object()
+            let cargo = JS.object()
+            cargo.army = .object()
+            cargo.army.id = JS(id)
+            r.transports.cargo = .array([cargo])
+            XCTAssertEqual(attempt(), 0)
+            r.transports.cargo = .array()
+            r.forceContacts = .object()
+            let pair = JS.object()
+            pair.a = JS(Daily.key("army", id))
+            pair.b = JS(Daily.key("army", "enemy"))
+            r.forceContacts.pairs = .array([pair])
+            XCTAssertEqual(attempt(), 0)
+            r.forceContacts.pairs = .array()
+        }
+        let officer = JS.object()
+        officer.name = JS("林")
+        r.regimes.armyCommanders["d"] = officer
+        XCTAssertEqual(attempt(), 0)
+        r.regimes.armyCommanders.delete("d")
+        r.armyPositions = .object()
+        XCTAssertFalse(MotionSmoothingV178.canMergePhysically(r, donorId: "d", anchorId: "a"))
+        r.delete("armyPositions")
+        XCTAssertFalse(MotionSmoothingV178.executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: 800))
+        XCTAssertEqual(donor.troops.asInt, 301)
+        XCTAssertEqual(attempt(), 1)
+        XCTAssertEqual(attempt(), 0)
+        XCTAssertEqual(anchor.troops.asInt, 801)
+        XCTAssertEqual(anchor.supplies.asNumber * 801, 41396.25, accuracy: 0.00001)
+        XCTAssertEqual(anchor.morale.asNumber * 801, 38687, accuracy: 0.00001)
+        XCTAssertEqual(r.regimes.armyXP["a"].asNumber * 801, 21555, accuracy: 0.00001)
+        XCTAssertTrue(r.regimes.armyXP["d"].isNull)
+        XCTAssertEqual(r.regimes.mergeHistory.length, 1)
+        XCTAssertEqual(r.regimes.mergeHistory[0].strength.asInt, 301)
+        XCTAssertEqual(r.regimes.mergeHistory[0].targetId.optionalString, "a")
+    }
+
+    func testTransferArchiveKeepsRecentReportChainAndTerminalExit() throws {
+        let old = UnitKinds.enabled
+        UnitKinds.enabled = true
+        defer { UnitKinds.enabled = old }
+        let r = try JS.parse(Data(#"""
+        {"world":{"day":7},"regimes":{"enabled":true,"campaigns":{"list":[{"armies":["a"]}]}},"units":{}}
+        """#.utf8))
+        let u = JS.object()
+        u.nationId = JS("n")
+        u.name = JS("旧名")
+        u.troops = JS(501)
+        func write(_ id: String, _ target: String?) {
+            u.id = JS(id)
+            Daily.recordArmyRemoval(r, army: u, reason: target == nil ? "combat" : "merged", targetId: target)
+        }
+        write("a", "b"); write("b", "c"); write("c", nil)
+        u.name = JS("改名")
+        u.watchedByPlayer = JS(true)
+        write("watch", "end")
+        u.delete("watchedByPlayer")
+        for i in 1...210 {
+            r.world.day = JS(10 + i)
+            write("new\(i)", "other")
+        }
+        let rows = r.regimes.mergeHistory.asArray
+        XCTAssertEqual(rows.count, Daily.transferLimit)
+        XCTAssertEqual(rows.prefix(4).map(\.id.asString), ["a","b","c","watch"])
+        XCTAssertEqual(rows.first?.name.optionalString, "旧名")
+        XCTAssertEqual(rows[2].reason.optionalString, "combat")
+        XCTAssertEqual(rows.last?.id.optionalString, "new210")
+        XCTAssertGreaterThan(r.regimes.mergeArchiveThroughDay.asInt, 0)
+        XCTAssertLessThanOrEqual(r.regimes.armyRemovals.length, 48)
+    }
+
+    func testFleetCompositionAndRationsAreConservedAcrossTransferAndReload() throws {
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = false
+            DeclarationEngine.temper = nil
+            DeclarationEngine.pact = nil
+            DeclarationEngine.stance = nil
+            ArmyAutonomy.temper = nil
+            Naval.sea = nil
+            Naval.cellsCache = nil
+        }
+        let inputs = try NativeCreationTests.inputs()
+        let atlas = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlas)
+        HistoricalBasemaps.loadAtlasDirectory(atlas)
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+        var options = NativeCreation.Options(seed: "audit372-jiawu_1894", template: "continents",
+            count: sc.nations.count, cityCount: sc.provinceCount, relations: "historical",
+            naming: "historical-names", cultures: [])
+        options.historicalScenario = sc
+        options.historicalRoute = "historical"
+        let engine = try NativeEngine(created: NativeCreation.generate(options, inputs: inputs,
+            worldId: "audit-jiawu_1894", runId: "run-jiawu_1894"))
+        engine.enableAppRules()
+        let r = engine.run
+        let port = try XCTUnwrap(Naval.sea?.ports.first {
+            r.portControl.ports[$0.provinceId].landOwnerId.optionalString == "n-1"
+        })
+        if r.regimes.world.isNull { r.regimes.world = .object() }
+        r.regimes.world.autoConsolidate = JS(100)
+        for unit in Naval.fleets(r) { unit.watchedByPlayer = JS(true) }
+        let a = try XCTUnwrap(SeaDominion.launchNewFleet(r, nation: "n-1", port: port, heavy: 1, light: 1, gunboats: 1))
+        let b = try XCTUnwrap(SeaDominion.launchNewFleet(r, nation: "n-1", port: port, heavy: 0, light: 0, gunboats: 2))
+        let id = a.id.asString, source = b.id.asString
+        let meta = r.regimes.fleetMeta[id]
+        meta.xp = JS(30.5)
+        r.regimes.fleetMeta[source].xp = JS(10.5)
+        r.maritime.hulls[id] = JS(210.5)
+        r.maritime.hulls[source] = JS(90.25)
+        meta.mission = JS("escort")
+        XCTAssertEqual(Naval.consolidateFleets(r), 0)
+        meta.mission = JS("patrol")
+        b.passageArmyId = JS("passenger")
+        XCTAssertEqual(Naval.consolidateFleets(r), 0)
+        b.delete("passageArmyId")
+        Naval.settleFleetFood(r)
+        let food = a.food.asNumber + b.food.asNumber
+        let consumed = a.lastRationConsumed.asNumber + b.lastRationConsumed.asNumber
+        let crew = a.crew.asInt + b.crew.asInt
+        XCTAssertEqual(Naval.consolidateFleets(r), 1)
+        XCTAssertEqual([meta.heavy.asInt, meta.light.asInt, meta.gunboats.asInt], [1, 1, 3])
+        XCTAssertEqual(a.ships.asInt, 5)
+        XCTAssertEqual(a.crew.asInt, crew)
+        XCTAssertEqual(r.maritime.hulls[id].asNumber, 300.75)
+        XCTAssertEqual(meta.xp.asNumber, 22.5)
+        XCTAssertEqual(a.lastRationConsumed.asNumber, consumed)
+        XCTAssertEqual(r.regimes.mergeHistory[0].strength.asInt, 2)
+        XCTAssertEqual(r.regimes.mergeHistory[0].targetId.optionalString, id)
+        XCTAssertTrue(r.regimes.shipyard.home[source].isNull)
+        let restored = try NativeEngine(world: engine.saveV4(title: "合编", embedStatics: true).archive)
+        restored.enableAppRules()
+        Naval.settleFleetFood(restored.run)
+        XCTAssertEqual(Naval.consolidateFleets(restored.run), 0)
+        let recipient = try XCTUnwrap(Naval.fleets(restored.run).first { $0.id.asString == id })
+        XCTAssertEqual(recipient.food.asNumber, food)
+        XCTAssertEqual(restored.run.regimes.mergeHistory.length, 1)
+        XCTAssertTrue(restored.run.regimes.shipyard.home[source].isNull)
+    }
+
     func testWatchCommandPersistsAndDoesNotTakeManualControl() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let resources = dir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
@@ -102,8 +278,14 @@ final class MergeProtectionTests: XCTestCase {
             GameState.ArmyRemoval(id: "fleet-\($0)", name: "东港", nation: 0, unit: "Fleet", province: -1,
                                   day: 18, reason: "merged", targetName: f.name, targetId: f.id)
         }
+        XCTAssertNil(old.mergeHistory)
+        state.mergeHistory = [.init(id: "fleet-49", name: "旧舟", nation: 0, unit: "Fleet", province: -1,
+                                    day: 18, reason: "merged", targetName: f.name, targetId: f.id, strength: 3)]
+        state.mergeArchiveThroughDay = 2
         let bytes = BinaryStateWire.encode(state)
         let next = try XCTUnwrap(BinaryStateWire.decode(bytes))
+        XCTAssertEqual(next.mergeHistory, state.mergeHistory)
+        XCTAssertEqual(next.mergeArchiveThroughDay, 2)
         XCTAssertEqual(next.armies.first?.watched, true)
         XCTAssertEqual(next.fleets?.first?.watched, true)
         XCTAssertEqual(next.removedArmies?.count, 36)
@@ -115,6 +297,11 @@ final class MergeProtectionTests: XCTestCase {
         XCTAssertEqual(delta.removedArmies?.map(\.id), ["fleet-49"])
         let patch = try XCTUnwrap(BinaryStateWire.encodeLGB4Delta(previous: baseline, current: state))
         let merged = try XCTUnwrap(BinaryStateWire.decodeLGB4Delta(base: baseline, delta: patch))
+        XCTAssertEqual(merged.mergeHistory, state.mergeHistory)
+        let clear = try XCTUnwrap(BinaryStateWire.encodeLGB4Delta(previous: state, current: baseline))
+        let clean = try XCTUnwrap(BinaryStateWire.decodeLGB4Delta(base: state, delta: clear))
+        XCTAssertNil(clean.mergeHistory)
+        XCTAssertNil(clean.mergeArchiveThroughDay)
         XCTAssertEqual(merged.removedArmies, state.removedArmies)
         XCTAssertEqual(merged.fleets?.first?.watched, true)
     }

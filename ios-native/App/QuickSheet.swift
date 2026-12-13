@@ -214,9 +214,31 @@ struct ProvinceQuickSheet: View {
 
     // MARK: - 6 大模块内容视图
 
+    private func orderRoster(_ snapshot: GameState, owner: Int, name: String, defend: Bool) {
+        let ids = Set(snapshot.armies.lazy.filter {
+            $0.nation == owner && $0.troops > 0 && $0.status != "destroyed" && !$0.id.isEmpty
+        }.map(\.id))
+        guard !ids.isEmpty else { report("该国没有可调遣的军团。", ""); return }
+        Task { [session = model.worldID, epoch = model.worldEpoch] in
+            guard model.worldID == session, model.worldEpoch == epoch, let live = model.state else { return }
+            guard live.owners.indices.contains(province), live.owners[province] == owner else {
+                report("本州归属已变化，请重新核对。", "")
+                return
+            }
+            let current = live.armies.indices.filter { i in
+                let a = live.armies[i]
+                return ids.contains(a.id) && a.nation == owner && a.troops > 0 && a.status != "destroyed"
+            }
+            guard current.count == ids.count else { report("军团名册已变化，请重新核对。", ""); return }
+            let result = await model.rts(armies: current, to: province, defend: defend)
+            guard model.worldID == session, model.worldEpoch == epoch else { return }
+            report(result.ok ? nil : result.reason, "\(current.count) 支军队" + (defend ? "奉命固守" : "开赴\(name)"))
+            if result.ok { close() }
+        }
+    }
+
     @ViewBuilder
     private func armySection(map: WorldMap, state: GameState, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?) -> some View {
-        let own = state.armies.indices.filter { state.armies[$0].nation == owner }
         quickSection("整军布防") {
             FolioCard(padding: 13) {
                 VStack(spacing: 10) {
@@ -249,14 +271,25 @@ struct ProvinceQuickSheet: View {
                     confirm = Confirm(title: "遣散\(p.name)的全部军队？", verb: "遣散") { act("本州军队已遣散") { await model.clearArmies(province) } }
                 }
                 FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.tealInk) {
-                    Task { let out = await model.rts(armies: own, to: province, defend: false); report(out.ok ? nil : out.reason, "\(own.count) 支军队开赴\(p.name)"); if out.ok { close() } }
+                    orderRoster(state, owner: owner, name: p.name, defend: false)
                 }
                 FolioActionTile(title: "全军固守", glyph: .fortress, tint: Theme.jade) {
-                    Task { let out = await model.rts(armies: own, to: province, defend: true); report(out.ok ? nil : out.reason, "\(own.count) 支军队奉命固守"); if out.ok { close() } }
+                    orderRoster(state, owner: owner, name: p.name, defend: true)
                 }
                 FolioActionTile(title: "检阅本州", glyph: .shieldStar, tint: Theme.gold) {
-                    let list = state.armies.enumerated().filter { $0.element.province == province }
-                    choice = Choice(title: "\(p.name)的驻军", items: list.map { i, a in ("\(a.name) · \(Names.wan(a.troops))", { openArmy(i) }) })
+                    let list = state.armies.filter { $0.province == province && $0.troops > 0 && $0.status != "destroyed" }
+                    let session = model.worldID, epoch = model.worldEpoch
+                    choice = Choice(title: "\(p.name)的驻军", items: list.map { a in
+                        ("\(a.name) · \(Names.wan(a.troops))", {
+                            guard session == model.worldID, epoch == model.worldEpoch, !a.id.isEmpty,
+                                  let current = model.resolveArmy(id: a.id, fallback: nil),
+                                  current.army.nation == a.nation, current.army.province == province else {
+                                report("本州驻军已变动，请核对最新名册。", "")
+                                return
+                            }
+                            openArmy(current.index)
+                        })
+                    })
                 }
             }
         }

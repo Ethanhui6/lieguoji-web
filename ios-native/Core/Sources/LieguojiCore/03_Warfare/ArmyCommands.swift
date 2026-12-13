@@ -151,6 +151,13 @@ extension NativeEngine {
         let r = run
         guard id != target, let a = liveArmy(id), let b = liveArmy(target), a.nationId.asString == b.nationId.asString else { return (false, "只能并入本国的另一支军队。") }
         guard a.status.asString != "fighting", b.status.asString != "fighting" else { return (false, "交战中无法合兵。") }
+        let reserved = Armies.passengers(r), held = Armies.heldForMeeting(r)
+        guard a.status.optionalString != "retreating", b.status.optionalString != "retreating",
+              !held.contains(Daily.key("army", id)), !held.contains(Daily.key("army", target)),
+              r.reorganization.active[id].isNull, r.reorganization.active[target].isNull,
+              !reserved.contains(id), !reserved.contains(target) else {
+            return (false, "接战、撤退、整编或载运中的部队须先完成现有任务。")
+        }
         let ta = max(0, a.troops.asNumber), tb = max(0, b.troops.asNumber)
         if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && Armies.bridge != nil {
             if !MotionSmoothingV178.canMergePhysically(r, donorId: id, anchorId: target) {
@@ -163,6 +170,7 @@ extension NativeEngine {
                 Daily.retire(r)
                 return (true, "\(a.name.asString)并入\(b.name.asString)，合兵 \(Int((ta + tb).rounded())) 人。")
             }
+            return (false, "当前编制、兵力或行军状态不允许合兵。")
         }
         guard let here = Armies.space(r).first(where: { $0.army.id.asString == id })?.province?.id.asString,
               Armies.space(r).first(where: { $0.army.id.asString == target })?.province?.id.asString == here else { return (false, "两军须在同一州郡。") }
@@ -193,6 +201,7 @@ extension NativeEngine {
             stock.population = JS((stock.population.optionalNumber ?? 0) + a.troops.asNumber)
         }
         let name = a.name.asString, n = a.troops.asInt
+        Daily.recordArmyRemoval(r, army: a, reason: "disbanded")
         retire(a)
         return (true, "\(name)解散，\(n) 人解甲归田。")
     }

@@ -168,13 +168,27 @@ enum ArmyLedger {
                 let title = Int(n) <= 1 ? "\(p.name.asString)之战" : "第\(Int(n))次\(p.name.asString)之战"
                 x.name = JS(title); x.province = JS(pid); x.start = JS(day); x.end = .null
                 x.armies = .array(); x.states = .array(); x.peak = JS(0); x.announced = JS(false)
+                // Match the province report window. Older campaigns retain their
+                // original IDs and statistics without accumulating names forever.
+                if book.list.length >= 128 { book.list[book.list.length - 128].delete("participants") }
                 book.active[pid] = JS(book.list.length); book.list.push(x)
                 c = x
             }
             c.last = JS(day)
             var ids = Set(c.armies.asArray.map(\.asString)), states = Set(c.states.asArray.map(\.asString))
             for a in armies {
-                if ids.insert(a.fieldString("id")).inserted { c.armies.push(a.id.clone()) }
+                if ids.insert(a.fieldString("id")).inserted {
+                    c.armies.push(a.id.clone())
+                    if c.armies.length <= 128 && book.active[pid].asInt >= book.list.length - 128 {
+                        if c.participants.isNull { c.participants = .object() }
+                        let atEntry = JS.object()
+                        atEntry.name = a.name.clone()
+                        atEntry.day = JS(day)
+                        atEntry.strength = JS(max(0, a.troops.asInt))
+                        atEntry.nationId = a.nationId.clone()
+                        c.participants[a.fieldString("id")] = atEntry
+                    }
+                }
                 if states.insert(a.fieldString("nationId")).inserted { c.states.push(a.nationId.clone()) }
             }
             let troops = armies.reduce(0.0) { $0 + $1.fieldNumber("troops") }

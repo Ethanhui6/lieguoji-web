@@ -121,6 +121,10 @@ struct GameTacticalMicroDock: View {
                       controller.selectedFleet != nil,
                       let resolved = model.resolveFleet(id: controller.selectedFleetId, fallback: controller.selectedFleet) {
                 fleetDock(map: map, fleetIndex: resolved.index, fleet: resolved.fleet)
+            } else if controller.selectedArmy != nil, let id = controller.selectedArmyId {
+                UnitTransferNotice(model: model, source: id, fleet: false, compact: true, close: clearSelection)
+            } else if controller.selectedFleet != nil, let id = controller.selectedFleetId {
+                UnitTransferNotice(model: model, source: id, fleet: true, compact: true, close: clearSelection)
             }
         }
         .frame(maxWidth: landscape ? 560 : .infinity)
@@ -286,9 +290,15 @@ struct GameTacticalMicroDock: View {
                         disabled: busy
                     ) {
                         busy = true
-                        Task {
+                        Task { [epoch = model.worldEpoch] in
+                            guard epoch == model.worldEpoch, controller.selectedArmyId == a.id,
+                                  let active = model.resolveArmy(id: a.id, fallback: nil), active.army.nation == a.nation else {
+                                busy = false
+                                say("军团已变动，请核对去向。")
+                                return
+                            }
                             if a.travel == "moving" {
-                                if let err = await model.order(army: armyIndex, to: nil) { say(err) }
+                                if let err = await model.order(army: active.index, to: nil) { say(err) }
                                 else { say("\(a.name)已原地止步待命") }
                             } else {
                                 let out = await model.armyAction("holdArmy", armyId: a.id)

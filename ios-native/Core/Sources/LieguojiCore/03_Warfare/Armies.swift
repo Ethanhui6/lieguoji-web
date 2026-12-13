@@ -422,19 +422,71 @@ public enum Armies {
         }
     }
 
-    /// v13.0.0 / v39.1.9 陆海整编（仅 App 模式生效）：
-    /// 1. 解除小图（<100 州）禁用限制，港口集结与常规驻军均可自动合编碎小军团；
-    /// 2. 新增「海上碎小运兵船就近自动合编」（同国同海域 <1000 兵的碎小登船运输队直接于海面整编为主力运兵编队，
-    ///    100% 守恒兵力与加权士气粮秣，彻底根除港口外围二三十条 225 运兵船抽动死锁！）。
+    /// Old voyages store the passenger separately from today's carrier claim.
+    /// A one-sided reference still reserves the unit until the voyage is reconciled.
+    static func passengers(_ r: JS) -> Set<String> {
+        var ids = Set(Naval.fleets(r).compactMap { $0.fieldString("status") == "lost" ? nil : $0.passageArmyId.optionalString })
+        for (_, mission) in r.voyages.missions.objectEntries {
+            if let id = mission.armyId.optionalString { ids.insert(id) }
+        }
+        for cargo in r.transports.cargo.asArray {
+            if let id = cargo.army.id.optionalString ?? cargo.armyId.optionalString { ids.insert(id) }
+        }
+        return ids
+    }
+
+    static func heldForMeeting(_ r: JS) -> Set<String> {
+        Set(r.forceContacts.pairs.asArray.flatMap { [$0.fieldString("a"), $0.fieldString("b")] })
+    }
+
+    /// Recheck the same live protections when choosing a pair and when a march ends.
+    static func protectedCorps(_ r: JS, army: JS, manual: Set<String>) -> Bool {
+        let id = army.fieldString("id"), rules = r.regimes
+        if id.isEmpty || MotionSmoothingV178.protectedFormation(army, manual: manual) ||
+            !rules.manualArmies[id].isNull || !rules.manualOrders[id].isNull ||
+            rules.armyWaypoints[id].optionalArray?.isEmpty == false || !r.reorganization.active[id].isNull ||
+            CarrierTransit.inService(r, id) { return true }
+        let order = rules.campaignOrders[id]
+        return !order.passage.isNull || (order.untilDay.safeOptionalInt ?? -1) >= r.world.day.asInt
+    }
+
+    /// Force only bypasses the scheduling and size filters. A meeting still
+    /// requires real contact and both formations must be free for reassignment.
     @discardableResult
     public static func consolidateCorps(_ r: JS, force: Bool = false, existingSpace: [Located]? = nil) -> Int {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
         if !force && Regimes.rule(r, "autoConsolidate") < 0.5 { return 0 }
         let provCount = r.world.provinces.length
         let maxCorpsTroops: Double = provCount >= 600 ? 65_000.0 : (provCount >= 300 ? 45_000.0 : 32_000.0)
-        let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        var manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        manual.formUnion(passengers(r))
+        let held = heldForMeeting(r)
+        let pending = r.regimes.mergingInto
+        // Receiving troops need their identity, not an exclusive lock on the
+        // whole formation. Count valid inbound reservations and allow another
+        // donor when there is room. A broken reference must first be reconciled.
+        var inbound = [String: Double]()
+        var unresolved = Set<String>()
+        if pending.objectCount > 0 {
+            let live = Dictionary(r.world.armies.asArray.map { ($0.fieldString("id"), $0) },
+                                  uniquingKeysWith: { _, _ in JS.null })
+            for (id, target) in pending.objectEntries.sorted(by: { $0.0 < $1.0 }) {
+                guard let to = target.optionalString, !to.isEmpty else { continue }
+                guard id != to, let source = live[id], let receiver = live[to],
+                      let count = source.troops.optionalNumber, count.isFinite, count > 0,
+                      let nation = source.nationId.optionalString, nation == receiver.nationId.optionalString,
+                      source.fieldString("status") != "destroyed" else {
+                    unresolved.insert(to)
+                    continue
+                }
+                inbound[to, default: 0] += count
+            }
+        }
         let sp = existingSpace ?? space(r)
         guard sp.count >= 2 else { return 0 }
+        // A caller may hold a pre-retirement snapshot, including a previous
+        // world with reused identifiers. Only accept live objects and records.
+        let roster = existingSpace.map { _ in Set(r.world.armies.asArray.map { ObjectIdentifier($0) }) }
 
         let mergeCfg = AIConfig.current.autoMerge
         let mapScale = r.scale.optionalNumber ?? 1.0
@@ -454,25 +506,27 @@ public enum Armies {
             let id = a.id.asString
             let st = a.status.asString
             let troops = a.troops.asNumber
-            guard troops > 0,
-                  st != "destroyed", st != "fighting",
-                  !CarrierTransit.inService(r,id),
-                  !MotionSmoothingV178.protectedFormation(a, manual: manual),
-                  r.regimes.mergingInto[id].isNull,
-                  r.reorganization.active[id].isNull else { continue }
+            guard troops.isFinite, troops > 0, !a.fieldString("nationId").isEmpty,
+                  st != "destroyed", st != "fighting", st != "retreating",
+                  (held.isEmpty || !held.contains(Daily.key("army", id))),
+                  !unresolved.contains(id), pending[id].isNull,
+                  !protectedCorps(r, army: a, manual: manual),
+                  roster?.contains(ObjectIdentifier(a)) != false,
+                  r.armyPositions.records[id] === v.travel, v.travel.nodes.length > 0,
+                  v.travel.status.optionalString == "arrived" || v.travel.status.optionalString == "halted"
+            else { continue }
 
             if let prov = v.province {
-                guard st != "retreating" else { continue }
-                let trStatus = v.travel.status.asString
                 let isSmallAtPort = troops < smallLandThreshold && portProvIds.contains(prov.id.asString)
                 // 大图常规整编 + 任意尺寸地图港口/同州碎小部队整编（彻底解决岛屿 8 港口陆军扎堆与小图不合编问题）
                 guard force || provCount >= 100 || isSmallAtPort || troops < smallLandThreshold else { continue }
-                guard trStatus == "arrived" || trStatus == "halted" || isSmallAtPort || (force && st == "idle") else { continue }
                 let bucketKey = a.nationId.asString + "\u{1F}" + prov.id.asString
                 buckets[bucketKey, default: []].append(v)
             } else {
-                // 海上登船部队（v.province == nil）：收集极小碎船（<1000 兵，含脱战撤退残船）进行海上就近自动合编
-                guard troops < tinySeaThreshold || force else { continue }
+                // Only legacy independent transports qualify. A missing province
+                // does not prove that this is a valid water cell.
+                guard let g, g.provinces.indices.contains(v.cell), g.isSea(v.cell) else { continue }
+                guard inbound[id] == nil, troops < tinySeaThreshold || force else { continue }
                 seaSmallByNation[a.nationId.asString, default: []].append(v)
             }
         }
@@ -483,7 +537,7 @@ public enum Armies {
             guard let group = buckets[bucketKey], group.count >= 2 else { continue }
             let sorted = group.map { item -> (item: Located, hasCmd: Bool, troops: Double, id: String) in
                 let id = item.army.id.asString
-                return (item, MilitaryDoctrines.commander(r, armyId: id) != nil, item.army.troops.asNumber, id)
+                return (item, inbound[id] != nil || MilitaryDoctrines.commander(r, armyId: id) != nil, item.army.troops.asNumber, id)
             }.sorted { lhs, rhs in
                 if lhs.hasCmd != rhs.hasCmd { return lhs.hasCmd }
                 if lhs.troops != rhs.troops { return lhs.troops > rhs.troops }
@@ -502,10 +556,11 @@ public enum Armies {
                 var targetIdx: Int? = nil
                 if !donorHasCmd {
                     for i in anchors.indices {
-                        let at = anchors[i].army.troops.asNumber
-                        if at + donorTroops <= maxCorpsTroops {
-                            targetIdx = i
-                            break
+                        let at = anchors[i].army.troops.asNumber + (inbound[anchors[i].army.fieldString("id")] ?? 0)
+                        guard at + donorTroops <= maxCorpsTroops else { continue }
+                        if targetIdx == nil { targetIdx = i }
+                        if MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: anchors[i].army.id.asString) {
+                            targetIdx = i; break
                         }
                     }
                 }
@@ -516,8 +571,12 @@ public enum Armies {
 
                 let anchor = anchors[idx].army
                 let anchorId = anchor.id.asString
-                if !force && !MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: anchorId) {
-                    _ = MotionSmoothingV178.startConvergenceMarch(r, donorId: donorId, anchorId: anchorId)
+                if !MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: anchorId) {
+                    if MotionSmoothingV178.startConvergenceMarch(r, donorId: donorId, anchorId: anchorId) {
+                        inbound[anchorId, default: 0] += donorTroops
+                    } else {
+                        anchors.append(item)
+                    }
                     continue
                 }
                 if MotionSmoothingV178.executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: maxCorpsTroops) {
@@ -553,7 +612,8 @@ public enum Armies {
                         for cand in seaAnchors {
                             guard cand.comp == comp else { continue }
                             guard cand.item.army.troops.asNumber + donorTroops <= maxCorpsTroops else { continue }
-                            if jsHypot(cand.pt.x - pt.x, cand.pt.y - pt.y) <= seaProximity {
+                            if jsHypot(cand.pt.x - pt.x, cand.pt.y - pt.y) <= seaProximity &&
+                                MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: cand.item.army.id.asString) {
                                 matchedAnchor = cand.item.army
                                 break
                             }
@@ -561,9 +621,6 @@ public enum Armies {
                     }
                     if let anchor = matchedAnchor {
                         if MotionSmoothingV178.executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: maxCorpsTroops) {
-                            if anchor.status.asString == "retreating" && anchor.troops.asNumber >= smallLandThreshold {
-                                anchor.status = JS("idle")
-                            }
                             mergedCount += 1
                         }
                     } else {

@@ -3141,6 +3141,8 @@ import LieguojiCore
         }
         if !hits.isEmpty { controller.onHits?(hits) }
     }
+    private var mergeHistorySession: (world: UUID, epoch: Int)?
+
     func apply(_ rawNext: GameState, fromSlimStream: Bool = false) {
         if replayActive { return }
         let previous = state
@@ -3149,6 +3151,13 @@ import LieguojiCore
         if playing, let previous, rawNext.day < previous.day { return }
         // v11 精简流增量合并：服务端在未变化时将静态低频数组置 nil、重复事件置 []、疆域发 ownersDelta，客户端自动平滑还原。
         var next = rawNext
+        // Local fast steps and remote deltas both omit unchanged transfer history.
+        // Never carry it across a reload, world switch, explicit empty list or rewind.
+        if let previous, let session = mergeHistorySession, session.world == worldID,
+           session.epoch == worldEpoch, next.day >= previous.day, next.mergeHistory == nil {
+            next.mergeHistory = previous.mergeHistory
+            if next.mergeArchiveThroughDay == nil { next.mergeArchiveThroughDay = previous.mergeArchiveThroughDay }
+        }
         if let previous, fromSlimStream || (remotePushActive && playing) {
             if next.owners.isEmpty {
                 if let delta = next.ownersDelta, !previous.owners.isEmpty {
@@ -3266,7 +3275,17 @@ import LieguojiCore
                 controller.modalOpen = false
             }
         }
+        mergeHistorySession = (worldID, worldEpoch)
         state = next
+        // Keep the receipt selected, but never let a pending map tap target the replacement slot.
+        if let index = controller.marchingArmy, let id = controller.selectedArmyId {
+            let live = resolveArmy(id: id, fallback: index)?.index
+            if live != index { controller.marchingArmy = live }
+        }
+        if let index = controller.marchingFleet, let id = controller.selectedFleetId {
+            let live = resolveFleet(id: id, fallback: index)?.index
+            if live != index { controller.marchingFleet = live }
+        }
         // v12.0.0 根治事件弹出卡顿：事件模态刚弹出的这一帧直接让出主线程预算给弹窗动效，跳过同帧全图 WorldMap 深拷贝与 flushSync()！
         if openedModalThisFrame {
             return
@@ -3914,7 +3933,15 @@ import LieguojiCore
             // - starved（断粮溃散）/ sunk（渡海沉没）/ annexed（随国瓦解）/ combat / rebel / nuke：立即播放对应倒旗/沉船动效（取消 0.8s 跨战区人为延迟）。
             let alive = Set(state.armies.map(\.id))
             let prior = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let removalById = Dictionary((state.removedArmies ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            // A busy step can evict a transfer from the short, mixed departure feed.
+            // Consult the dedicated ledger only for units that actually disappeared.
+            func departure(_ id: String, nation: Int, fleet: Bool) -> GameState.ArmyRemoval? {
+                let matches: (GameState.ArmyRemoval) -> Bool = {
+                    $0.id == id && $0.nation == nation && ($0.unit == "Fleet") == fleet &&
+                    $0.day >= previous.day && $0.day <= state.day
+                }
+                return state.removedArmies?.last(where: matches) ?? state.mergeHistory?.last(where: matches)
+            }
             let hasDeadOrReorg = previous.armies.contains(where: { !alive.contains($0.id) }) || state.armies.contains(where: { a in a.reorganizing == true && prior[a.id]?.reorganizing != true })
             var placed = [String: SIMD2<Float>]()
             if hasDeadOrReorg {
@@ -3929,7 +3956,7 @@ import LieguojiCore
             }
             for a in previous.armies where !alive.contains(a.id) {
                 let at = placed[a.id] ?? SIMD2(a.x, a.y)
-                let rec = removalById[a.id]
+                let rec = departure(a.id, nation: a.nation, fleet: false)
                 let reason = rec?.reason ?? "combat"
                 switch reason {
                 case "merged":
@@ -3987,8 +4014,7 @@ import LieguojiCore
             let aliveFleets = Set((state.fleets ?? []).filter { $0.status != "lost" }.map(\.id))
             for f in (previous.fleets ?? []) where f.status != "lost" && !aliveFleets.contains(f.id) {
                 let c = rgb(f.nation)
-                if let transfer = removalById[f.id], transfer.unit == "Fleet", transfer.reason == "merged",
-                   transfer.day >= previous.day, transfer.day <= state.day {
+                if let transfer = departure(f.id, nation: f.nation, fleet: true), transfer.reason == "merged" {
                     let position = placed[f.id] ?? SIMD2(f.x, f.y)
                     e.bursts.append(.init(id: "fm\(f.id)-\(transfer.day)", x: Double(position.x), y: Double(position.y),
                                           kind: .merged, r: c.0, g: c.1, b: c.2, unit: "Fleet", culture: cultureOf(f.nation)))
@@ -4151,7 +4177,7 @@ import LieguojiCore
         }
         // 海陆后勤补给脉络：选中某支军团时，连出其与最近本国实控州城/海港的后勤脉络（若孤悬敌境或粮草告急则呈朱砂断线警示）
         let pickedArmy: GameState.Army? = {
-            if let sid = controller.selectedArmyId, let found = state.armies.first(where: { $0.id == sid }) { return found }
+            if let sid = controller.selectedArmyId, !sid.isEmpty { return state.armies.first { $0.id == sid } }
             if let aid = controller.selectedArmy, state.armies.indices.contains(aid) { return state.armies[aid] }
             return nil
         }()
@@ -4355,16 +4381,15 @@ import LieguojiCore
                 remapped.append(i)
                 aliveIds.append(a.id)
             }
-            if remapped != controller.groupArmies {
-                controller.groupArmyIds = aliveIds
-                controller.groupArmies = remapped
-            }
+            if aliveIds != controller.groupArmyIds { controller.groupArmyIds = aliveIds }
+            if remapped != controller.groupArmies { controller.groupArmies = remapped }
         }
         let groupSet = Set(controller.groupArmies)
-        let selected = controller.marchingArmy ?? controller.selectedArmy
+        let selected = resolveArmy(id: controller.selectedArmyId,
+                                   fallback: controller.marchingArmy ?? controller.selectedArmy)?.index
         var sprites: [MapRenderer.ArmySprite] = state.armies.enumerated().compactMap { i, a in
             guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite else { return nil }
-            let isSel = i == selected || (controller.selectedArmyId != nil && a.id == controller.selectedArmyId) || groupSet.contains(i)
+            let isSel = i == selected || groupSet.contains(i)
             let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
             return MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
                                           tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
@@ -4379,7 +4404,8 @@ import LieguojiCore
                                           pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual)
         }
         // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
-        let choosing = controller.marchingFleet ?? controller.selectedFleet
+        let choosing = resolveFleet(id: controller.selectedFleetId,
+                                    fallback: controller.marchingFleet ?? controller.selectedFleet)?.index
         var anchors = [HarbourAnchor]()
         anchors.reserveCapacity(state.ports?.count ?? 0)
         for p in state.ports ?? [] {
@@ -4568,15 +4594,27 @@ import LieguojiCore
     /// 按稳定 ID 找回军团（推演中数组顺序变更时不会错位，覆灭时返回 nil 以便界面优雅提示而非空白屏）。
     func resolveArmy(id: String?, fallback index: Int?) -> (index: Int, army: GameState.Army)? {
         guard let list = state?.armies else { return nil }
-        if let id, !id.isEmpty, let i = list.firstIndex(where: { $0.id == id }) { return (i, list[i]) }
-        if let index, list.indices.contains(index) { return (index, list[index]) }
-        return nil
+        let i: Int
+        if let id, !id.isEmpty {
+            if let index, list.indices.contains(index), list[index].id == id { i = index }
+            else if let found = list.firstIndex(where: { $0.id == id }) { i = found }
+            else { return nil }
+        } else if let index, list.indices.contains(index) { i = index }
+        else { return nil }
+        guard list[i].troops > 0, list[i].status != "destroyed" else { return nil }
+        return (i, list[i])
     }
     func resolveFleet(id: String?, fallback index: Int?) -> (index: Int, fleet: GameState.Fleet)? {
         guard let list = state?.fleets else { return nil }
-        if let id, !id.isEmpty, let i = list.firstIndex(where: { $0.id == id }) { return (i, list[i]) }
-        if let index, list.indices.contains(index) { return (index, list[index]) }
-        return nil
+        let i: Int
+        if let id, !id.isEmpty {
+            if let index, list.indices.contains(index), list[index].id == id { i = index }
+            else if let found = list.firstIndex(where: { $0.id == id }) { i = found }
+            else { return nil }
+        } else if let index, list.indices.contains(index) { i = index }
+        else { return nil }
+        guard list[i].ships > 0, list[i].status != "lost" else { return nil }
+        return (i, list[i])
     }
 
     // MARK: commands
@@ -4650,6 +4688,7 @@ import LieguojiCore
         controller.selectedArmyId = nil
         controller.selectedFleet = nil
         controller.selectedFleetId = nil
+        controller.groupArmyIds = matched.map { state.armies[$0].id }
         controller.groupArmies = matched
         refreshArmies()
         return matched.count

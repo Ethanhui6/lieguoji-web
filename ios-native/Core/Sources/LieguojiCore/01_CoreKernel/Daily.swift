@@ -581,6 +581,11 @@ public enum Daily {
         guard !id.isEmpty else { return }
         if r.regimes.armyRemovalTags.isNull { r.regimes.armyRemovalTags = .object() }
         if !fleet && !r.regimes.armyRemovalTags[id].isNull { return }
+        if fleet, r.regimes.armyRemovals.asArray.contains(where: {
+            $0.fieldString("unit") == "Fleet" && $0.fieldString("id") == id &&
+            $0.fieldString("nationId") == army.fieldString("nationId") && $0.day.asInt == r.world.day.asInt &&
+            $0.fieldString("reason") == reason && $0.targetId.optionalString == targetId
+        }) { return }
         let day = r.world.day.asInt
         let entry = JS.object()
         entry.id = JS(id)
@@ -592,6 +597,10 @@ public enum Daily {
         entry.reason = JS(reason)
         if let targetName, !targetName.isEmpty { entry.targetName = JS(targetName) }
         if let targetId, !targetId.isEmpty { entry.targetId = JS(targetId) }
+        if reason == "merged" {
+            entry.strength = JS(max(0, (fleet ? army.ships : army.troops).asInt))
+        }
+        recordTransfer(r, entry: entry, important: army.fieldBool("watchedByPlayer") || army.fieldBool("namedFormation"))
         // 舰队从海军名册直接退役，不进入陆军 retire 的二次死亡去重表。
         if !fleet { r.regimes.armyRemovalTags[id] = JS(reason) }
         if r.regimes.armyRemovals.isNull { r.regimes.armyRemovals = .array() }
@@ -603,6 +612,52 @@ public enum Daily {
             if list.count > 48 { list = Array(list.suffix(48)) }
         }
         r.regimes.armyRemovals = .array(list)
+    }
+
+    // Kept separately from the short departure tail. Compact only on a
+    // transfer or the departure of a recipient, never during map rendering.
+    static let transferLimit = 192
+    private static func recordTransfer(_ r: JS, entry: JS, important: Bool) {
+        let rules = r.regimes
+        let merged = entry.fieldString("reason") == "merged"
+        guard merged || rules.mergeHistory.length > 0 else { return }
+        let fleet = entry.fieldString("unit") == "Fleet"
+        let id = entry.fieldString("id"), nation = entry.fieldString("nationId")
+        var rows = rules.mergeHistory.asArray
+        if merged {
+            guard let target = entry.targetId.optionalString, !target.isEmpty, target != id else { return }
+        } else {
+            guard rows.contains(where: { $0.targetId.optionalString == id &&
+                ($0.fieldString("unit") == "Fleet") == fleet && $0.fieldString("nationId") == nation }) else { return }
+        }
+        // Retirement and the original transfer may both be observed on one day.
+        guard !rows.contains(where: { $0.fieldString("id") == id &&
+            ($0.fieldString("unit") == "Fleet") == fleet && $0.fieldString("nationId") == nation &&
+            $0.day.asInt == entry.day.asInt }) else { return }
+        let row = entry.clone()
+        if important { row.pinned = JS(true) }
+        rows.append(row)
+        if rows.count > transferLimit {
+            // Prefer recent reports and explicit names. Evict a chain from
+            // its oldest source, never discard a link still needed by it.
+            var referenced = Set<String>()
+            func key(_ v: JS, _ id: String) -> String {
+                (v.fieldString("unit") == "Fleet" ? "F" : "A") + v.fieldString("nationId") + "\u{1F}" + id
+            }
+            for v in rows {
+                if let target = v.targetId.optionalString { referenced.insert(key(v, target)) }
+            }
+            let roots = rows.indices.filter { !referenced.contains(key(rows[$0],rows[$0].fieldString("id"))) }
+            let cited = Set(rules.campaigns.list.asArray.suffix(24).flatMap { $0.armies.asArray.compactMap(\.optionalString) })
+            let ordinary = roots.filter {
+                !rows[$0].fieldBool("pinned") && (rows[$0].fieldString("unit") == "Fleet" || !cited.contains(rows[$0].fieldString("id")))
+            }
+            let i = ordinary.first { rows[$0].day.asInt < entry.day.asInt - 10 } ?? ordinary.first
+                ?? roots.first { !rows[$0].fieldBool("pinned") } ?? roots.first ?? 0
+            let evicted = rows.remove(at: i)
+            rules.mergeArchiveThroughDay = JS(max(rules.mergeArchiveThroughDay.safeOptionalInt ?? 0, evicted.day.asInt))
+        }
+        rules.mergeHistory = .array(rows)
     }
 
     /// retireArmiesOwned47.

@@ -20,7 +20,9 @@ public enum MotionSmoothingV178 {
         guard let bridge = Armies.bridge, !r.armyPositions.isNull, !r.armyPositions.records.isNull else { return nil }
         let rec = r.armyPositions.records[armyId]
         guard !rec.isNull else { return nil }
-        return bridge.graph.location(bridge.travel(rec)).point
+        let travel = bridge.travel(rec)
+        guard !travel.nodes.isEmpty, travel.nodes.count == rec.nodes.length else { return nil }
+        return bridge.graph.location(travel).point
     }
 
     public static func distance(_ a: TravelPoint, _ b: TravelPoint) -> Double {
@@ -42,7 +44,7 @@ public enum MotionSmoothingV178 {
     /// 判定两军当前是否已物理贴近可直接并编；若尚未贴近则返回 false（应转入行军汇合态）。
     public static func canMergePhysically(_ r: JS, donorId: String, anchorId: String) -> Bool {
         guard let pa = worldPoint(r, armyId: donorId), let pb = worldPoint(r, armyId: anchorId) else {
-            return true // 无地图路网的纯逻辑轻量单测回退为直接允许
+            return r.armyPositions.isNull && r.world.provinces.length == 0 // 纯逻辑运行态无地图。
         }
         let scale = r.scale.optionalNumber ?? 1.0
         return distance(pa, pb) <= mergeContactRadius(scale: scale)
@@ -55,7 +57,9 @@ public enum MotionSmoothingV178 {
         let g = bridge.graph
         let donorRec = r.armyPositions.records[donorId]
         let anchorRec = r.armyPositions.records[anchorId]
-        guard !donorRec.isNull, !anchorRec.isNull else { return false }
+        guard !donorRec.isNull, !anchorRec.isNull,
+              worldPoint(r, armyId: donorId) != nil, worldPoint(r, armyId: anchorId) != nil,
+              !CarrierTransit.inService(r, donorId), !CarrierTransit.inService(r, anchorId) else { return false }
 
         let donorLoc = g.location(bridge.travel(donorRec))
         let anchorLoc = g.location(bridge.travel(anchorRec))
@@ -87,6 +91,7 @@ public enum MotionSmoothingV178 {
         t.destination = ForceBridge.json(anchorLoc.point)
         t.status = JS(EncounterGeometry.touching(donorLoc.point, anchorLoc.point) ? "arrived" : "moving")
         r.armyPositions.records[donorId] = t
+        RunWindow.noteTravelRecordMutation()
         donorArmy.route = .array()
         donorArmy.progress = JS(0)
         donorArmy.status = JS("moving")
@@ -109,20 +114,33 @@ public enum MotionSmoothingV178 {
     public static func executePhysicalMerge(_ r: JS, donor: JS, anchor: JS, maxCorpsTroops: Double = 999_999) -> Bool {
         let donorId = donor.id.asString
         let anchorId = anchor.id.asString
-        guard donorId != anchorId, donor.nationId.asString == anchor.nationId.asString else { return false }
-        let donorTroops = max(0.0, donor.troops.asNumber)
-        let anchorTroops = max(0.0, anchor.troops.asNumber)
+        guard !donorId.isEmpty, !anchorId.isEmpty, donorId != anchorId,
+              let nation = donor.nationId.optionalString, !nation.isEmpty, nation == anchor.nationId.optionalString,
+              !CarrierTransit.inService(r, donorId), !CarrierTransit.inService(r, anchorId),
+              !["destroyed", "fighting", "retreating"].contains(donor.fieldString("status")),
+              !["destroyed", "fighting", "retreating"].contains(anchor.fieldString("status")),
+              let donorTroops = donor.troops.optionalNumber, donorTroops > 0,
+              let anchorTroops = anchor.troops.optionalNumber, anchorTroops > 0 else { return false }
         let totalTroops = anchorTroops + donorTroops
-        guard donorTroops > 0, totalTroops > 0 else { return false }
-
-        let anchorMorale = min(100.0, max(0.0, anchor.morale.optionalNumber ?? 80.0))
-        let donorMorale = min(100.0, max(0.0, donor.morale.optionalNumber ?? 80.0))
-        let anchorSup = min(100.0, max(0.0, anchor.supplies.optionalNumber ?? 100.0))
-        let donorSup = min(100.0, max(0.0, donor.supplies.optionalNumber ?? 100.0))
-
-        anchor.troops = JS(totalTroops.rounded())
-        anchor.morale = JS(((anchorMorale * anchorTroops + donorMorale * donorTroops) / totalTroops).rounded())
-        anchor.supplies = JS(((anchorSup * anchorTroops + donorSup * donorTroops) / totalTroops).rounded())
+        guard totalTroops.isFinite, totalTroops <= maxCorpsTroops else { return false }
+        // Supplies, morale and experience are per-soldier ratings. Keep the
+        // weighted mass until presentation, even across a chain of transfers.
+        func weighted(_ a: JS, _ b: JS, fallback: Double) -> Double? {
+            let lhs = a.optionalNumber ?? fallback, rhs = b.optionalNumber ?? fallback
+            guard (0...100).contains(lhs), (0...100).contains(rhs) else { return nil }
+            return (lhs * anchorTroops + rhs * donorTroops) / totalTroops
+        }
+        let xp = r.regimes.armyXP
+        guard let morale = weighted(anchor.morale, donor.morale, fallback: 80),
+              let supplies = weighted(anchor.supplies, donor.supplies, fallback: 100),
+              let experience = weighted(xp[anchorId], xp[donorId], fallback: 0) else { return false }
+        anchor.troops = JS(totalTroops)
+        anchor.morale = JS(morale)
+        anchor.supplies = JS(supplies)
+        if !xp.isNull && (!xp[anchorId].isNull || !xp[donorId].isNull) {
+            xp[anchorId] = JS(experience)
+            xp.delete(donorId)
+        }
 
         if !r.tactics.isNull && !r.tactics.forces.isNull {
             let aForce = r.tactics.forces[anchorId], dForce = r.tactics.forces[donorId]
@@ -158,6 +176,7 @@ public enum MotionSmoothingV178 {
             let halted = r.armyPositions.records[donorId].clone()
             halted.status = JS("halted")
             r.armyPositions.records[donorId] = halted
+            RunWindow.noteTravelRecordMutation()
             Vassals.bump(r.armyPositions)
         }
         if !r.battles.isNull && !r.battles.plans.isNull { r.battles.plans.delete(donorId) }
@@ -181,6 +200,8 @@ public enum MotionSmoothingV178 {
         let contactR = mergeContactRadius(scale: scale)
         var completed = 0
         var toDelete = [String]()
+        let embarked = Armies.passengers(r)
+        let held = Armies.heldForMeeting(r)
         let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
         let autoEnabled = Regimes.rule(r, "autoConsolidate") >= 0.5
         let count = r.world.provinces.length
@@ -193,10 +214,15 @@ public enum MotionSmoothingV178 {
                 continue
             }
             let requested = r.regimes.requestedMerges[donorId].optionalString == anchorId
-            if !requested && (!autoEnabled || protectedFormation(donor, manual: manual) ||
-                              protectedFormation(anchor, manual: manual) ||
-                              !r.reorganization.active[donorId].isNull || !r.reorganization.active[anchorId].isNull ||
-                              donor.troops.asNumber + anchor.troops.asNumber > limit) {
+            let unavailable = donorId == anchorId || embarked.contains(donorId) || embarked.contains(anchorId)
+                || (!held.isEmpty && (held.contains(Daily.key("army", donorId)) || held.contains(Daily.key("army", anchorId))))
+                || CarrierTransit.inService(r, donorId) || CarrierTransit.inService(r, anchorId)
+                || !r.reorganization.active[donorId].isNull || !r.reorganization.active[anchorId].isNull
+            if unavailable || (!requested && (!autoEnabled ||
+                MilitaryDoctrines.commander(r, armyId: donorId) != nil ||
+                Armies.protectedCorps(r, army: donor, manual: manual) ||
+                Armies.protectedCorps(r, army: anchor, manual: manual) ||
+                donor.troops.asNumber + anchor.troops.asNumber > limit)) {
                 toDelete.append(donorId)
                 continue
             }
@@ -204,7 +230,7 @@ public enum MotionSmoothingV178 {
             if donor.troops.asNumber <= 0 || anchor.troops.asNumber <= 0
                 || dSt == "destroyed" || aSt == "destroyed"
                 || dSt == "fighting" || aSt == "fighting"
-                || dSt == "retreating" || donor.nationId.asString != anchor.nationId.asString {
+                || dSt == "retreating" || aSt == "retreating" || donor.nationId.asString != anchor.nationId.asString {
                 toDelete.append(donorId)
                 continue
             }

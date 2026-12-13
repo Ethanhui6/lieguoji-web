@@ -156,6 +156,19 @@ extension NativeEngine {
                 let report = JS.object()
                 report.title = JS(title); report.start = JS(start); report.end = JS(end)
                 report.peak = JS(peak); report.armies = JS(c.armies.length)
+                // Never substitute a surviving formation's current name or count.
+                report.participants = .array(c.armies.asArray.prefix(128).compactMap { item -> JS? in
+                    guard let key = item.optionalString, !key.isEmpty else { return nil }
+                    let part = JS.object(), saved = c.participants[key]
+                    part.id = JS(key)
+                    if let day = saved.day.safeOptionalInt, (start...end).contains(day) {
+                        part.day = JS(day)
+                        if let count = saved.strength.safeOptionalInt, count >= 0 { part.strength = JS(count) }
+                        if let name = saved.name.optionalString { part.name = JS(name) }
+                        if let nation = saved.nationId.optionalString { part.nationId = JS(nation) }
+                    }
+                    return part
+                })
                 reports.append(report)
                 if reports.count == 3 { break }
             }

@@ -1977,7 +1977,15 @@ struct NationSheet: View {
                     ForEach(Array(sorted.enumerated()), id: \.offset) { k, i in
                         let a = state.armies[i]
                         let status: (String, Color) = a.status == "fighting" ? ("交战", Theme.seal) : a.status == "retreating" ? ("撤退", Theme.goldDeep) : a.travel == "moving" ? ("行军", Theme.jade) : ("驻守", Theme.ink2)
-                        Button { openArmy(i) } label: {
+                        Button { [world = model.worldID, epoch = model.worldEpoch] in
+                            guard model.worldID == world, model.worldEpoch == epoch, !a.id.isEmpty,
+                                  let current = model.resolveArmy(id: a.id, fallback: i),
+                                  current.army.nation == a.nation else {
+                                flash = "军团已变动，请核对最新名册。"
+                                return
+                            }
+                            openArmy(current.index)
+                        } label: {
                             HStack(spacing: 10) {
                                 UnitMark(unit: a.unit, color: tint).frame(width: 30, height: 30)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -2066,7 +2074,13 @@ struct NationSheet: View {
                     Group2 {
                         ForEach(Array(fleets.enumerated()), id: \.offset) { k, f in
                             let cls = FleetText.classes(f)
-                            Button {
+                            Button { [world = model.worldID, epoch = model.worldEpoch] in
+                                guard model.worldID == world, model.worldEpoch == epoch, !f.id.isEmpty,
+                                      let current = model.resolveFleet(id: f.id, fallback: nil),
+                                      current.fleet.nation == f.nation else {
+                                    flash = "舰队已变动，请核对最新名册。"
+                                    return
+                                }
                                 GameFeel.shared.tap()
                                 openFleet(f.id)
                             } label: {

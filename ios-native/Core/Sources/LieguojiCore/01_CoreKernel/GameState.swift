@@ -269,12 +269,18 @@ public struct GameState: Codable, Equatable, Sendable {
         public let reason: String
         public var targetName: String? = nil
         public var targetId: String? = nil
-        public init(id: String, name: String, nation: Int, unit: String, province: Int, day: Int, reason: String, targetName: String? = nil, targetId: String? = nil) {
+        public var strength: Int? = nil
+        public init(id: String, name: String, nation: Int, unit: String, province: Int, day: Int, reason: String, targetName: String? = nil, targetId: String? = nil, strength: Int? = nil) {
+            self.strength = strength
             self.id = id; self.name = name; self.nation = nation; self.unit = unit
             self.province = province; self.day = day; self.reason = reason; self.targetName = targetName; self.targetId = targetId
         }
     }
     public var removedArmies: [ArmyRemoval]? = nil
+    /// Persistent, bounded transfer events. Units keep their original identity
+    /// and count. A terminal event is included only for a former recipient.
+    public var mergeHistory: [ArmyRemoval]? = nil
+    public var mergeArchiveThroughDay: Int? = nil
     /// v17 LGB2 舰队差量推流标志：为 true 时 `fleets` 仅携带变动舰队，客户端按 ID 合并并移除 `removedFleetIds`。
     public var fleetDeltaMode: Bool? = nil
     public var removedFleetIds: [String]? = nil

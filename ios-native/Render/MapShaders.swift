@@ -27,6 +27,7 @@ extension MapRenderer {
         float4 fxParams2;
         float4 cameraBasis;
         float4 weatherState;
+        float2 snowState;
     };
     struct QuadUniforms { float2 origin; float2 size; };
     struct ColorOut { float4 position [[position]]; float4 color; };
@@ -72,6 +73,18 @@ extension MapRenderer {
         weather.b -= mixed * snowSide;
         weather.g *= 1.0 - max(weather.r, weather.b);
         return weather;
+    }
+
+    // Only terrain reads the old snowfall. This never contributes to falling
+    // flakes, storm shadows, buildings, the weather field or simulation.
+    static float meltingSnow(float2 world, float height, float shade,
+                             constant Uniforms& u, texture2d<float> drifts) {
+        if (u.snowState.x < 0.0) return 0.0;
+        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+        float2 pack = drifts.sample(s,world/float2(u.mapWidth,u.mapHeight),level(0.0)).rg;
+        float days = u.snowState.y - pack.g*255.0 + u.snowState.x;
+        float duration = u.snowState.y * (0.34 + 0.38*saturate(height) + 0.28*saturate(shade));
+        return pack.r * (1.0-smoothstep(0.0,duration,days));
     }
 
     static float weatherShadow(float2 world, float4 weather, constant Uniforms& u) {
@@ -201,7 +214,7 @@ extension MapRenderer {
     }
     static float fbm2(float2 p);
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
-                                   texture2d<float> field [[texture(7)]]) {
+                                   texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
         float4 weather = localWeather(in.place.xy, u, field);
         float shelter = weatherShadow(in.place.xy, weather, u);
         if (in.finish.z < -0.5) {
@@ -225,7 +238,8 @@ extension MapRenderer {
             float3 slate = mix(float3(0.245,0.287,0.316),float3(0.63,0.539,0.404),ridge);
             float3 rock = mix(woodland,slate,saturate(smoothstep(52.0,73.0,alt)*0.90+slope*0.54));
             rock *= 0.94+(debris-0.47)*0.35-gouge*slope*0.23;
-            float drift = weather.r*u.fxParams2.y;
+            float residue = meltingSnow(xy,smoothstep(32.0,85.0,alt),1.0-litFace,u,drifts);
+            float drift = max(weather.r,residue*(1.0-max(weather.b,weather.g)))*u.fxParams2.y;
             float snowline = alt + 9.0*ridge + 4.0*debris - slope*8.0 + 19.0*drift;
             float snow = smoothstep(74.0,88.0,snowline) * smoothstep(0.46,0.91,normal.z);
             float wind = saturate((ridge-0.5)*1.5 + debris*0.4 + slope*0.9);
@@ -469,7 +483,7 @@ extension MapRenderer {
 
     // 地形明暗取自高程烘焙，政区只提供底色。经纬线由单独的地图开关控制。
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
-                                 texture2d<float> coverAtlas [[texture(9)]]) {
+                                 texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
@@ -485,7 +499,7 @@ extension MapRenderer {
         bool reliefReady = u.weatherState.y > 0.5;
         bool drawRelief = reliefReady && u.fxParams2.z > 0.5 && u.lighting > 0.01 && u.fxParams.x > 0.05;
         float4 groundRelief = float4(1.0, 1.0, 1.0, 0.0);
-        if (drawRelief || (reliefReady && (weather.r > 0.005 || seasonal > 0.02))) {
+        if (drawRelief || (reliefReady && (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0))) {
             constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear);
             groundRelief = reliefAtlas.sample(hSampler, mapUV, level(0.0));
         }
@@ -554,12 +568,13 @@ extension MapRenderer {
         }
 
         float strength = mix(0.46, 1.0, u.pad2) * u.fxParams2.y;
-        if (weather.r > 0.005 || seasonal > 0.02) {
+        if (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0) {
             float height = groundRelief.a;
             float shade = 1.0 - smoothstep(0.72, 0.99, groundRelief.g);
+            float deposited = meltingSnow(in.world,height,shade,u,drifts);
             float organic = (vnoise(in.world * 0.12) - 0.5) * 0.14;
             float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
-            float snow = max(weather.r * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
+            float snow = max(max(weather.r,deposited) * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
             snow *= 1.0 - max(weather.b, weather.g);
             rgb = mix(rgb, float3(0.95, 0.97, 0.99) - shade * 0.09, min(0.81, snow * strength));
         }

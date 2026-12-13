@@ -87,3 +87,84 @@ struct WeatherClock {
         phase += max(0, min(0.1, now - previous))
     }
 }
+
+/// Ground accumulation is independent of the live storm. The two GPU
+/// channels are deposited strength and remaining simulation days. Preserve
+/// separate melt dates when a second storm ends in another province.
+struct GroundSnow: Sendable {
+    static let duration = 18
+    private(set) var columns = 0, rows = 0, deposited = 0, remaining = 0
+    private var falling = [UInt8]()
+    private(set) var rg = [UInt8]()
+
+    func age(on day: Int) -> Float? {
+        guard day >= deposited, day-deposited < remaining else { return nil }
+        return Float(day-deposited)
+    }
+
+    mutating func forgetDrifts() {
+        rg = []
+        remaining = 0
+    }
+
+    mutating func replace(with field: WeatherField?, day: Int) {
+        guard day >= 0 else { self = Self(); return }
+        if day < deposited { self = Self() }
+        var fresh = [UInt8]()
+        if let field {
+            if field.columns != columns || field.rows != rows { self = Self() }
+            columns = field.columns
+            rows = field.rows
+            for i in stride(from:0,to:field.rgba.count,by:4) where field.rgba[i] != 0 {
+                // Mirror localWeather's snow/rain divide. Mixed fronts must
+                // not deposit the unfiltered snow channel on the rainy side.
+                let red = Float(field.rgba[i]), blue = Float(field.rgba[i+2])
+                let t = max(0,min(1,((red-blue)/255 + 0.14)/0.28))
+                let snow = red-min(red,blue)*(1-t*t*(3-2*t))
+                guard snow >= 0.5 else { continue }
+                if fresh.isEmpty { fresh = [UInt8](repeating:0,count:columns*rows) }
+                fresh[i/4] = UInt8(snow.rounded())
+            }
+        }
+        guard falling != fresh else { return }
+        defer { falling = fresh }
+        if falling.isEmpty && rg.isEmpty { return }
+        let elapsed = min(Self.duration,day-deposited)
+        let size = columns*rows
+        if rg.isEmpty { rg = [UInt8](repeating:0,count:2*size) }
+        remaining = 0
+        for i in 0..<size {
+            let was = falling.isEmpty ? 0 : falling[i]
+            let now = fresh.isEmpty ? 0 : fresh[i]
+            let old = rg[2*i]
+            var days = max(0,Int(rg[2*i+1])-elapsed)
+            var amount = days > 0 ? old : 0
+            if was > now && (was >= amount || Int(was)*Self.duration > Int(amount)*days) {
+                amount = was
+                days = Self.duration
+            }
+            if now >= amount { amount = 0; days = 0 }
+            rg[2*i] = amount
+            rg[2*i+1] = UInt8(days)
+            remaining = max(remaining,days)
+        }
+        deposited = day
+        if remaining == 0 { rg = [] }
+    }
+}
+
+/// The map's committed step advances even when the particle layer is off.
+/// Replaying an older turn does not restore a historical weather roster.
+struct SnowTimeline {
+    private var epoch: Int?
+    private var replay = false
+    private(set) var day = 0
+
+    mutating func advance(day next: Int, epoch nextEpoch: Int, replay nextReplay: Bool) -> Bool {
+        let reset = nextEpoch != epoch || next < day || replay != nextReplay
+        day = max(0,next)
+        epoch = nextEpoch
+        replay = nextReplay
+        return reset
+    }
+}

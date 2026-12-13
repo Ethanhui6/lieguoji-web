@@ -2640,7 +2640,11 @@ struct MapView: UIViewRepresentable {
                     dirty = true
                 }
             }
-            if let renderer, shownWeatherRevision != controller.weatherRevision || weatherInReplay != controller.replayLocked {
+            // WashFrame carries the committed simulation day and load epoch,
+            // including a manual day step while the animation clock is paused.
+            let resetWeather = renderer?.syncSnowTimeline(day:controller.washes.day,
+                epoch:controller.washEpoch,replay:controller.replayLocked) ?? false
+            if let renderer, resetWeather || shownWeatherRevision != controller.weatherRevision || weatherInReplay != controller.replayLocked {
                 shownWeatherRevision = controller.weatherRevision
                 // Replay stores a seasonal clock but no historical disaster
                 // roster. Never paint today's flood over yesterday's battle.

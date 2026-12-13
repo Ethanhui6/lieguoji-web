@@ -1133,6 +1133,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var gpuWeatherActive: Bool = false
     private var weatherClock = WeatherClock()
     private var weatherTexture: MTLTexture?
+    private var snowTimeline = SnowTimeline()
+    private var groundSnow = GroundSnow()
+    private var snowTexture: MTLTexture?
     private var stormBounds = CGRect.null
     private var weatherRevision: UInt64 = 0
     private var weatherPending: [WeatherField.Zone] = []
@@ -1360,6 +1363,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var cameraBasis = SIMD4<Float>(1, 0, 1, 0)
         // Weather field availability, elevation availability, paused phase, rain detail.
         var weatherState = SIMD4<Float>.zero
+        // Simulation days since the last deposit, maximum melt duration.
+        var snowState = SIMD2<Float>(-1,0)
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
@@ -4612,8 +4617,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var iconScale: Float = 1 { didSet { if iconScale != oldValue { rebuildArmies() } } }
     static var prepared: MapLayers.Prepared?
 
+    private var allowsSnowMelt: Bool {
+        display.ambientMapFX != false && display.reducedMapFX != true &&
+        display.showRainSnowHeat != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    func syncSnowTimeline(day: Int, epoch: Int, replay: Bool) -> Bool {
+        let reset = snowTimeline.advance(day:day,epoch:epoch,replay:replay)
+        if reset { clearWeatherField() }
+        return reset
+    }
+
+    private func installSnow(_ next: GroundSnow) {
+        groundSnow = next
+        if !allowsSnowMelt || next.age(on:snowTimeline.day) == nil {
+            groundSnow.forgetDrifts()
+            snowTexture = nil
+            return
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rg8Unorm,
+            width:next.columns,height:next.rows,mipmapped:false)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        let texture = device.makeTexture(descriptor:descriptor)
+        next.rg.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            texture?.replace(region:MTLRegionMake2D(0,0,next.columns,next.rows),mipmapLevel:0,
+                             withBytes:base,bytesPerRow:next.columns*2)
+        }
+        snowTexture = texture
+    }
+
     private func clearWeatherField() {
         weatherRevision &+= 1
+        groundSnow = GroundSnow()
+        snowTexture = nil
         weatherPending = []
         weatherTexture = nil
         stormBounds = .null
@@ -4624,8 +4662,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         weatherRevision &+= 1
         weatherPending = zones
         if zones.isEmpty {
+            // Stop the sky immediately. Only ground pixels retain a trace.
             weatherTexture = nil
             stormBounds = .null
+            var snow = groundSnow
+            snow.replace(with:nil,day:snowTimeline.day)
+            installSnow(snow)
         } else {
             prepareWeatherField()
         }
@@ -4637,14 +4679,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard !released, !weatherPreparing, !weatherPending.isEmpty else { return }
         weatherPreparing = true
         let revision = weatherRevision, input = weatherPending
+        let previous = groundSnow, day = snowTimeline.day
         let width = map.width, height = map.height
         weatherPending = []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let field = WeatherField(width: width, height: height, zones: input)
+            var snow = previous
+            snow.replace(with:field,day:day)
+            let completedSnow = snow
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released else { return }
                 self.weatherPreparing = false
                 guard self.weatherRevision == revision else { self.prepareWeatherField(); return }
+                self.installSnow(completedSnow)
                 self.weatherTexture = nil
                 self.stormBounds = .null
                 if let field {
@@ -4851,6 +4898,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                proceduralReliefTex != nil ? 1 : 0,
                                Float(weatherClock.phase.truncatingRemainder(dividingBy: 3600)),
                                waterDetail && showSky && display.showRainSnowHeat != false ? 1 : 0)
+        if snowTexture != nil {
+            if allowsSnowMelt, let age = groundSnow.age(on:snowTimeline.day) {
+                u.snowState = SIMD2(age,Float(GroundSnow.duration))
+            } else {
+                groundSnow.forgetDrifts()
+                snowTexture = nil
+            }
+        }
         let uniformLength = MemoryLayout<Uniforms>.stride
         let fullScissor = MTLScissorRect(x: 0, y: 0, width: dw, height: dh)
 
@@ -5015,6 +5070,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setFragmentTexture(weatherTexture ?? sea ?? parchment, index: 7)
             encoder.setFragmentTexture(proceduralReliefTex ?? sea ?? parchment, index: 8)
             encoder.setFragmentTexture(terrainCover?.texture ?? sea ?? parchment, index: 9)
+            encoder.setFragmentTexture(snowTexture ?? sea ?? parchment, index: 10)
             let stage = reveal
             func ramp(_ from: Float) -> Float {
                 let t = min(1, max(0, (stage - from) / 0.14))

@@ -61,6 +61,88 @@ final class V3858ArmyLogicRefactorTests: XCTestCase {
         XCTAssertGreaterThan(p3, p4)
     }
 
+    func testOnlyColumnsFightingTheSameOpponentShareWidth() throws {
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        func read(_ path: String) throws -> Data { try Data(contentsOf: resources.appendingPathComponent(path)) }
+        try NativeEngine.loadCatalogs(traits: read("Catalog/traits.json"), nobleCultures: read("Catalog/noble-cultures.json"),
+                                      cultures: read("World/cultures.json"))
+        let saved = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = saved
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: here.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run
+        var g = try XCTUnwrap(Armies.bridge?.graph)
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        let tri: [Float] = [99.5,99, 100.5,99, 100,101]
+        let water = LakeBarrier(map, rivers: tri + tri)
+        g.installLakes(water, scale: 1, source: water.encoded)
+        let b = ForceBridge(graph: g)
+        Armies.bridge = b
+        let p = r.world.provinces[0], cell = try XCTUnwrap(g.targetCell(province: 0))
+        let lead = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString == p.controller.asString })
+        let enemy = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString != lead.nationId.asString })
+        let reserve = lead.clone(), second = enemy.clone()
+        reserve.id = JS("reserve"); second.id = JS("other-battle")
+        let war = JS.object()
+        war.a = lead.nationId.clone(); war.b = enemy.nationId.clone(); war.status = JS("war")
+        r.world.statecraft.relations = .array([war])
+        r.scale = JS(1)
+        r.navy.fleets = .array()
+        r.occupation.sieges = .array()
+        r.terrainContext.provinces[p.id.asString].mountain = JS(true)
+        r.upperCombat.provinces[p.id.asString].storedDefense = JS(1)
+        p.hasRiver = JS(false); p.riverBonus = JS(0)
+        let attacker = Daily.key("army", lead.id.asString), victim = Daily.key("army", enemy.id.asString)
+        func place(_ a: JS, _ x: Double, _ troops: Int) {
+            let rec = JS.object()
+            rec.version = JS(1); rec.armyId = a.id.clone()
+            b.write(.stationed(at: TravelPoint(x: x, y: 100), cell: cell), to: rec)
+            r.armyPositions.records[a.id.asString] = rec
+            a.status = JS("idle"); a.troops = JS(troops); a.morale = JS(100)
+        }
+        place(lead, 97, 20000); place(enemy, 99, 100000); place(second, 121, 100000)
+        func shot(at x: Double? = nil, withdrawing: Bool = false, repeatPair: Bool = false) -> Double {
+            var units = [lead,enemy,second]
+            if let x {
+                place(reserve, x, 80000)
+                if withdrawing { reserve.status = JS("retreating") }
+                units.append(reserve)
+            }
+            r.world.armies = .array(units)
+            let run = r.clone()
+            let actual = ContactMotion(graph: g).contacts(b.forces(run), [], b.rules(run)).contacts
+            XCTAssertEqual(actual.count, x == 120 || (x == 98 && !withdrawing) ? 2 : 1)
+            let reversed = actual.reversed().map {
+                ForceContact(a: $0.b, b: $0.a, cellA: $0.cellB, cellB: $0.cellA,
+                             pointA: $0.pointB, pointB: $0.pointA, area: $0.area)
+            }
+            run.forceContacts.pairs = .array((repeatPair ? reversed + actual : actual).map(ForceBridge.json))
+            run.forceDamage.carry[victim] = JS(0)
+            let out = RunWindow.volley(run, due: [attacker])
+            XCTAssertEqual(out.hits, 1)
+            return Double(out.losses) + run.forceDamage.carry[victim].asNumber
+        }
+        let base = shot()
+        XCTAssertGreaterThan(base, 0)
+        XCTAssertEqual(shot(at: 115), base) // Same province, no contact.
+        XCTAssertEqual(shot(at: 101), base) // Within reach, but across the lake.
+        XCTAssertEqual(shot(at: 98, withdrawing: true), base)
+        XCTAssertEqual(shot(at: 120), base) // A separate fight in the same province.
+        let deployed = shot(at: 98)
+        XCTAssertEqual(deployed / base, CombatWidth.stackingEfficiency(totalSideTroops: 100000, maxWidth: 38000), accuracy: 1e-8)
+        XCTAssertEqual(shot(at: 98, repeatPair: true), deployed)
+    }
+
     func testLiveAirborneDropRequires60PercentAirSuperiority() throws {
         defer { cleanup() }
         let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww2_europe_1939"))

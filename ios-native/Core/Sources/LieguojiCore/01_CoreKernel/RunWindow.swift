@@ -381,21 +381,35 @@ public enum RunWindow {
         if !r.navy.fleets.isNull {
             for fl in r.navy.fleets.asArray { fleetsById[fl.id.asString] = fl }
         }
-        // v38.5.8（App 模式）：按州汇总各阵营同场兵力，供战场宽度（Combat Width）窄正面预备队轮换计算
-        var provNationTroops = [Int: [Int: Double]]()
         let regimesActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        @inline(__always) func hostile(_ a: Int, _ b: Int) -> Bool {
+            a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b]
+        }
+        let contacts = bridge.contacts(r)
+        let forceIndex = regimesActive ? Dictionary(uniqueKeysWithValues: forces.indices.map { (forces[$0].key, $0) }) : [:]
+        // Only columns facing this opponent occupy its front. Include units
+        // between volleys, but never count a repeated or reversed pair twice.
+        var deployed = [Int: [Int: Double]]()
         if regimesActive {
-            for f in forces where f.kind == .army {
-                if let pidx = provinceIndex(bridge, f.travel), let aJS = armies[f.id] {
-                    provNationTroops[pidx, default: [:]][f.nation, default: 0] += max(0.0, aJS.troops.asNumber)
-                }
+            var counted = Set<UInt64>()
+            for c in contacts {
+                guard let i = forceIndex[c.a], let j = forceIndex[c.b] else { continue }
+                let a = forces[i], b = forces[j]
+                guard a.kind == .army, b.kind == .army, !a.withdrawing, !b.withdrawing,
+                      hostile(a.nation, b.nation),
+                      c.area.hasPrefix("land/") || (c.area.hasPrefix("gate/") &&
+                        provinceIndex(bridge, a.travel) != nil && provinceIndex(bridge, b.travel) != nil)
+                else { continue }
+                let pair = (UInt64(min(i, j)) << 32) | UInt64(max(i, j))
+                guard counted.insert(pair).inserted else { continue }
+                deployed[j, default: [:]][a.nation, default: 0] += armies[a.id]?.fieldNumber("troops") ?? 0
+                deployed[i, default: [:]][b.nation, default: 0] += armies[b.id]?.fieldNumber("troops") ?? 0
             }
         }
         let upperProvsJS = regimesActive && !r.upperCombat.isNull ? r.upperCombat.provinces : JS.null
         let encDaysJS = regimesActive ? r.regimes.encircledDays : JS.null
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
-        let contacts = bridge.contacts(r)
-        let hits = Volley.hits(forces: forces, contacts: contacts, due: due, enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b] },
+        let hits = Volley.hits(forces: forces, contacts: contacts, due: due, enemy: hostile,
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
                                       army: { force in
                                           guard let armyObj = armies[force.id] else {
@@ -451,7 +465,7 @@ public enum RunWindow {
                                                   hasRiver = false
                                               }
                                               let width = CombatWidth.maxDeployedTroops(terrain: battleTerrain ?? "plain", defenseLevel: defLevel, riverCrossing: hasRiver)
-                                              if let apidx = provinceIndex(bridge, a.travel), let sideTotal = provNationTroops[apidx]?[a.nation] {
+                                              if let target = forceIndex[b.key], let sideTotal = deployed[target]?[a.nation] {
                                                   tacticalScale *= CombatWidth.stackingEfficiency(totalSideTroops: sideTotal, maxWidth: width)
                                               }
                                               tacticalScale *= CombatWidth.siegeBreakerBonus(unitKey: atkUnitKey, defenseLevel: defLevel)
@@ -606,7 +620,6 @@ public enum RunWindow {
             if armyKeys[h.attacker] != nil && armyKeys[h.victim] != nil { Wars.recordDamage(r, killer: a, victim: b, amount: h.damage) }
             if h.damage > 0 && !(attackers[h.victim] ?? []).contains(a) { attackers[h.victim, default: []].append(a) }
         }
-        let byKey = regimesActive ? Dictionary(uniqueKeysWithValues: forces.map { ($0.key, $0) }) : [:]
         // Report both directions at the same crossing. A force can also be
         // fighting a third party on its own bank during this very volley.
         var border = [String: [String: String]]()
@@ -620,7 +633,7 @@ public enum RunWindow {
             guard let nat = nationOf[c.key] else { continue }
             if regimesActive, !c.fleet, let victim = armyKeys[c.key], let sources = contributors[c.key] {
                 let shares = ArmyLedger.shares(c.strength, by: sources)
-                let province = byKey[c.key].flatMap { provinceIndex(bridge, $0.travel) }.flatMap {
+                let province = forceIndex[c.key].flatMap { provinceIndex(bridge, forces[$0].travel) }.flatMap {
                     provsArr.indices.contains($0) ? provsArr[$0].id.optionalString : nil
                 }
                 for share in shares {

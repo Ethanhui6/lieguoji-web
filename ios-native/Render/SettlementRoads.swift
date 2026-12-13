@@ -8,6 +8,7 @@ struct SettlementRoads: Sendable {
         let first, last: Float
     }
     struct Lane: Equatable {
+        enum Surface: UInt8 { case earth, gravel, stone }
         let city: Int
         let road: CityRoad
         let gate: CityGate
@@ -15,6 +16,7 @@ struct SettlementRoads: Sendable {
         let bridges: [Span]
         let rise: Float
         let halfWidth: Float
+        let surface: Surface
     }
     let links: [Int:[CityRoad]]
     private let dry: CellPicker
@@ -151,7 +153,13 @@ struct SettlementRoads: Sendable {
             }
         }
         guard let spans = Self.spans(points:points,water:water,halfWidth:halfWidth) else { return nil }
-        return Lane(city:site.city,road:road,gate:side,points:points,bridges:spans,rise:(door.x-site.center.x)*site.grade.x+(door.y-site.center.y)*site.grade.y,halfWidth:halfWidth)
+        // Shape 2 is the active modern settlement kit. Keep the landing's
+        // frontage at both detail levels, even when its pier is culled.
+        let paved = site.medium || site.frontageDirection != nil || site.bank != nil
+        let surface: Lane.Surface = site.shape == 2 ? (paved ? .stone : .gravel) : .earth
+        return Lane(city:site.city,road:road,gate:side,points:points,bridges:spans,
+                    rise:(door.x-site.center.x)*site.grade.x+(door.y-site.center.y)*site.grade.y,
+                    halfWidth:halfWidth,surface:surface)
     }
 }
 
@@ -208,10 +216,31 @@ extension SettlementRoads.Lane {
             }
             func track(_ s: Float,_ t: Float) {
                 guard t > s else { return }
-                stripe(s,t,-0.126,0.126,C(0.27,0.21,0.14,0.54))
-                stripe(s,t,-0.093,0.093,C(0.81,0.68,0.46,0.86))
-                stripe(s,t,-0.058,-0.039,C(0.52,0.39,0.25,0.54))
-                stripe(s,t,0.039,0.058,C(0.52,0.39,0.25,0.54))
+                switch surface {
+                case .earth:
+                    stripe(s,t,-0.126,0.126,C(0.27,0.21,0.14,0.54))
+                    stripe(s,t,-0.093,0.093,C(0.81,0.68,0.46,0.86))
+                    stripe(s,t,-0.058,-0.039,C(0.52,0.39,0.25,0.54))
+                    stripe(s,t,0.039,0.058,C(0.52,0.39,0.25,0.54))
+                case .gravel:
+                    stripe(s,t,-0.126,0.126,C(0.35,0.36,0.34,0.49))
+                    stripe(s,t,-0.108,0.108,C(0.57,0.57,0.53,0.79))
+                    stripe(s,t,-0.074,0.074,C(0.71,0.70,0.65,0.52))
+                case .stone:
+                    stripe(s,t,-0.126,0.126,C(0.30,0.32,0.32,0.84))
+                    stripe(s,t,-0.103,0.103,C(0.65,0.65,0.62,0.96))
+                    let curb = C(0.81,0.80,0.75,0.96)
+                    stripe(s,t,-0.122,-0.106,curb)
+                    stripe(s,t,0.106,0.122,curb)
+                    // Three transverse stone joints at the city threshold.
+                    // Use whole-lane distances so a bend can't restart them.
+                    for row in 1...3 {
+                        let joint = length-Float(row)*0.29
+                        if joint >= s && joint+0.014 <= t {
+                            stripe(joint,joint+0.014,-0.103,0.103,C(0.35,0.37,0.37,0.55))
+                        }
+                    }
+                }
             }
             var cursor=base
             for span in bridges {

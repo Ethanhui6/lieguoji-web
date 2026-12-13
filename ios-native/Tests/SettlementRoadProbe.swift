@@ -4,7 +4,8 @@ import LieguojiCore
 /// Standalone client. Build with the Core library and Render/{SettlementLayout,
 /// SettlementMarch,SettlementGrade,RiverBankIndex,RiverCrossings,SettlementRoads}.
 /// Pass the Resources folder and, optionally, the Sui/Tang capital save directory
-/// used by SettlementMarchProbe. No test adds nodes or moves a live army.
+/// used by SettlementMarchProbe and a china_1931 save. No test adds nodes
+/// or moves a live army.
 @main enum SettlementRoadProbe {
     typealias P = SIMD2<Float>
     static func checkWater() {
@@ -28,6 +29,40 @@ import LieguojiCore
         var result = [Int:Bool]()
         for n in map.meta.nations { result[n.capital] = n.culture == "chinese" }
         return result
+    }
+
+    static func checkApproaches(_ map: WorldMap, modern: Bool) {
+        let layout = SettlementLayout(map), roads = layout.roads!, stations = capitals(map)
+        var earth = 0, stone = 0, gravel = 0, hongKong = 0
+        for (i,c) in map.meta.cities.enumerated() {
+            let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
+            let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
+            guard let site = visible.first(where: { $0.city == i }) else { continue }
+            for road in roads.links[i] ?? [] {
+                guard let lane = roads.lane(road,site:site) else { continue }
+                var mesh = [Float]()
+                lane.appendMesh(to:&mesh)
+                precondition(!mesh.isEmpty && mesh.count.isMultiple(of:42) && mesh.allSatisfy(\.isFinite))
+                func uses(_ r: Float, _ g: Float, _ b: Float) -> Bool {
+                    stride(from:3,to:mesh.count,by:7).contains { mesh[$0] == r && mesh[$0+1] == g && mesh[$0+2] == b }
+                }
+                precondition(uses(0.52,0.39,0.25) == !modern)
+                if !modern {
+                    precondition(lane.surface == .earth && uses(0.81,0.68,0.46))
+                    earth += 1
+                } else if site.medium || site.frontageDirection != nil {
+                    precondition(lane.surface == .stone && uses(0.65,0.65,0.62) && uses(0.81,0.80,0.75))
+                    stone += 1
+                    if c.name == "香港" { hongKong += 1 }
+                } else {
+                    precondition(lane.surface == .gravel && uses(0.57,0.57,0.53))
+                    gravel += 1
+                }
+            }
+        }
+        if modern { precondition(stone > 0 && gravel > 0 && hongKong > 0) }
+        else { precondition(earth > 0) }
+        print("Passable approaches: earth",earth,"stone",stone,"gravel",gravel,"Hong Kong",hongKong)
     }
 
     static func checkGround(_ map: WorldMap) {
@@ -82,6 +117,7 @@ import LieguojiCore
         precondition(a.travel == (day == 36 ? "arrived" : "moving"))
         precondition((day == 36 ? a.province : a.destination) == 85)
         let map = engine.directMap!, city = map.meta.cities[85]
+        if day == 34 && roundTrip { checkApproaches(map,modern:false) }
         let layout = SettlementLayout(map), routes = layout.roads!
         let lens = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:34).oriented(heading:0,pitch:0.61)
         let visible = layout.visible(camera:lens,viewport:(390,844),modern:false,capitals:capitals(map),previous:[])
@@ -152,6 +188,13 @@ import LieguojiCore
         try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),nobleCultures:read("Catalog/noble-cultures.json"),
                                       cultures:read("World/cultures.json"))
         let saves = URL(fileURLWithPath:args[2],isDirectory:true)
+        if args.count > 3 {
+            let data = try Data(contentsOf:URL(fileURLWithPath:args[3]))
+            let engine = try NativeEngine(world:data,requirePlayableMap:true)
+            engine.enableAppRules()
+            precondition(engine.gameState(includeLabels:false).historicalEra == "ww2")
+            checkApproaches(engine.directMap!,modern:true)
+        }
         for day in [34,35,36] {
             let archive = try Data(contentsOf:saves.appendingPathComponent("capital-\(day).lgj"))
             _ = try checkJourney(archive,day:day,roundTrip:true)

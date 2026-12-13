@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.6.6 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】彭城、泰州和九一八剧本里的濮阳、兴国、桂林，街区都挪回了本省。保留原来的进城路和码头，旧存档也能看到。
+// 40.6.7 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】多支部队在屏边交战时，兵力条会往画面里收。横向排不开就上下错开，拉近看更容易分清各军兵力。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

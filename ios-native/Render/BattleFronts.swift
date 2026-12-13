@@ -27,15 +27,31 @@ struct BattleFronts {
 
     init() {}
 
-    /// Keep the overview sparse. Up close, give up to three adjacent
-    /// engagements separate bars, without shifting the armies or their ink.
+    // MapEffects positions the entire layer, not just the 44 pt bar. The
+    // label sits 42 pt above the anchor, the naval art ends 29 pt below it
+    // and the outer chevrons reach 28 pt sideways. Leave a little clearance.
+    private static let badgeLanes: [(CGFloat, CGFloat)] = [
+        (0, 0), (1, 0), (-1, 0), (0, -1), (0, 1),
+        (1, -1), (-1, -1), (1, 1), (-1, 1),
+        (2, 0), (-2, 0), (0, -2), (0, 2)
+    ]
+
     static func badge(_ anchor: CGPoint, scale: CGFloat, detail: Bool,
                       occupied: [CGPoint], viewport: CGSize) -> CGPoint? {
-        for lane in 0..<(detail ? 3 : 1) {
-            let offset = CGFloat(lane == 1 ? 1 : (lane == 2 ? -1 : 0)) * 54 * scale
-            let p = CGPoint(x: anchor.x + offset, y: anchor.y)
-            if lane != 0 && (p.x < 25 * scale || p.x + 25 * scale > viewport.width) { continue }
-            if !occupied.contains(where: { abs($0.x - p.x) < 50 * scale && abs($0.y - p.y) < 36 * scale }) {
+        guard scale.isFinite, scale > 0, anchor.x.isFinite, anchor.y.isFinite,
+              viewport.width.isFinite, viewport.height.isFinite else { return nil }
+        let side = 30 * scale, top = 43 * scale, bottom = 30 * scale
+        let right = viewport.width - side, lower = viewport.height - bottom
+        guard side <= right, top <= lower,
+              anchor.x >= -side, anchor.x <= viewport.width + side,
+              anchor.y >= -bottom, anchor.y <= viewport.height + top else { return nil }
+        let x = min(right, max(side, anchor.x)), y = min(lower, max(top, anchor.y))
+        // Both the pan and zoom paths use these stable, bounded slots.
+        // The overview keeps a single mark, close-ups can also use rows.
+        for (dx, dy) in badgeLanes.prefix(detail ? badgeLanes.count : 1) {
+            let p = CGPoint(x: x + dx * 62 * scale, y: y + dy * 75 * scale)
+            guard p.x >= side, p.x <= right, p.y >= top, p.y <= lower else { continue }
+            if !occupied.contains(where: { abs($0.x - p.x) < 2 * side && abs($0.y - p.y) < top + bottom }) {
                 return p
             }
         }

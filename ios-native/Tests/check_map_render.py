@@ -138,7 +138,18 @@ func testBattleFronts() {
         precondition(!occupied.contains(extra))
         occupied.append(extra)
     }
-    precondition(BattleFronts.badge(p, scale: 1, detail: true, occupied: occupied, viewport: screen) == nil)
+    let nextRow = BattleFronts.badge(p, scale: 1, detail: true, occupied: occupied, viewport: screen)!
+    precondition(abs(nextRow.y - p.y) >= 73)
+    for edge in [CGPoint.zero, CGPoint(x: 320, y: 640)] {
+        var placed = [CGPoint]()
+        for _ in 0..<3 {
+            let spot = BattleFronts.badge(edge, scale: 1, detail: true, occupied: placed, viewport: screen)!
+            precondition((30...290).contains(spot.x) && (43...610).contains(spot.y))
+            precondition(!placed.contains { abs(spot.x - $0.x) < 60 && abs(spot.y - $0.y) < 73 })
+            placed.append(spot)
+        }
+    }
+    precondition(BattleFronts.badge(CGPoint(x: -100, y: 90), scale: 1, detail: true, occupied: [], viewport: screen) == nil)
     print("PASS multi-party fronts, stable opponent selection, changing target and ceasefire")
 }
 testBattleFronts()

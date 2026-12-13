@@ -1333,11 +1333,11 @@ struct MapView: UIViewRepresentable {
                         for col in -ring...ring where max(abs(row), abs(col)) == ring {
                             let p = CGPoint(x: vp.width * (0.5 + Double(col) * 0.04),
                                             y: vp.height * (0.5 + Double(row) * 0.04))
-                            guard let origin = MapPressAnchor(screen: p, camera: self.camera, viewport: vp),
-                                  let province = self.pressProvince(origin),
+                            guard let press = self.capturePress(at:p),
+                                  let province = self.pressProvince(press),
                                   self.map.meta.provinces.indices.contains(province),
                                   self.map.meta.provinces[province].nation >= 0 else { continue }
-                            return self.openWheel(origin, province: province)
+                            return self.openWheel(press.origin, province: province)
                         }
                     }
                 }
@@ -1514,7 +1514,7 @@ struct MapView: UIViewRepresentable {
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
-                pressStart = MapPressAnchor(screen: touch.location(in: mtk), camera: camera, viewport: viewport)
+                pressStart = capturePress(at:touch.location(in:mtk))
             }
             // Any new touch stops a fling or a camera animation, as in Maps, and defers director cruise.
             controller.lastUserTouchTime = CACurrentMediaTime()
@@ -2129,13 +2129,24 @@ struct MapView: UIViewRepresentable {
         }
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
-        private var pressStart: MapPressAnchor?
-        private func pressProvince(_ origin: MapPressAnchor) -> Int? {
-            let w = origin.world
-            guard w.x >= 0, w.y >= 0, w.x < Double(map.width), w.y < Double(map.height),
-                  let cell = picker.cell(atX: Float(w.x), y: Float(w.y)),
-                  map.province.indices.contains(cell), map.province[cell] >= 0 else { return nil }
-            return Int(map.province[cell])
+        private var canInspectMap: Bool {
+            controller.pickPrompt == nil && controller.marchingArmy == nil &&
+                controller.groupArmies.isEmpty && !controller.placingArmy && !specialDragMode
+        }
+        private var settlementInspection: SettlementLayout.Inspection {
+            let inspect = canInspectMap && controller.marchingFleet == nil
+            return .init(camera:camera,sites:inspect ? (renderer?.drawnSettlements ?? []) : [])
+        }
+        private typealias Press = (origin: MapPressAnchor, inspection: SettlementLayout.Inspection)
+        private var pressStart: Press?
+        private func capturePress(at point: CGPoint) -> Press? {
+            let inspection = settlementInspection
+            guard let origin = MapPressAnchor(screen:point,camera:inspection.camera,viewport:viewport) else { return nil }
+            return (origin,inspection)
+        }
+        private func pressProvince(_ press: Press) -> Int? {
+            guard worldID == controller.activeWorldID else { return nil }
+            return press.inspection.pressProvince(at:SIMD2<Float>(press.origin.world),map:map,picker:picker)
         }
         private func openWheel(_ origin: MapPressAnchor, province: Int) -> Bool {
             guard controller.interactive, !controller.replayLocked, controller.pickPrompt == nil,
@@ -2151,8 +2162,8 @@ struct MapView: UIViewRepresentable {
             switch g.state {
             case .began:
                 defer { pressStart = nil }
-                guard let origin = pressStart, let province = pressProvince(origin),
-                      openWheel(origin, province: province) else { return }
+                guard let press = pressStart, let province = pressProvince(press),
+                      openWheel(press.origin, province: province) else { return }
                 pressing = true
                 impact.impactOccurred(intensity: 0.85)
             case .changed:
@@ -2183,8 +2194,7 @@ struct MapView: UIViewRepresentable {
                 if map.province[cell] >= 0 { province = Int(map.province[cell]) }
                 else if map.isLand(cell) { tappedWasteland = true }
             }
-            let canInspect = controller.pickPrompt == nil && controller.marchingArmy == nil &&
-                controller.groupArmies.isEmpty && !controller.placingArmy && !specialDragMode
+            let canInspect = canInspectMap
             let harbour = canInspect ? renderer?.renderedHarbour(at: p, overLand: province != nil || tappedWasteland) : nil
             // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
             if canInspect, controller.armies != nil, controller.marchingFleet == nil, let renderer {
@@ -2218,19 +2228,9 @@ struct MapView: UIViewRepresentable {
             }
             // Tap the visible city to inspect it. Commands and terrain editing always keep
             // their original ground coordinate, even under the eaves of the gatehouse.
-            if controller.pickPrompt == nil, !controller.placingArmy, !specialDragMode,
-               controller.marchingArmy == nil, controller.marchingFleet == nil, controller.groupArmies.isEmpty,
-               let hit = renderer?.drawnSettlements.first(where: { site in
-                   let ground = SettlementGrade.unproject(SIMD2(Float(w.x),Float(w.y)),
-                                                            around: site.center, slope: site.grade, camera: camera)
-                   if site.containsBuilding(ground) { return true }
-                   let raw = SIMD2(Float(w.x),Float(w.y))
-                   let offset = raw - site.center
-                   return (abs(offset.x) > site.half.x || abs(offset.y) > site.half.y) && site.containsWaterfront(raw)
-               }),
-               map.meta.cities.indices.contains(hit.city), map.meta.provinces.indices.contains(hit.province),
-               map.meta.cities[hit.city].province == hit.province {
-                province = hit.province
+            if canInspect, controller.marchingFleet == nil,
+               let hit = settlementInspection.cityProvince(at:SIMD2(Float(w.x),Float(w.y)),map:map) {
+                province = hit
                 tappedWasteland = false
             }
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：

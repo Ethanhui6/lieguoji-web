@@ -32,14 +32,37 @@ import LieguojiCore
     }
 
     static func checkApproaches(_ map: WorldMap, modern: Bool) {
-        let layout = SettlementLayout(map), roads = layout.roads!, stations = capitals(map)
+        let picker = CellPicker(map:map)
+        let layout = SettlementLayout(map,picker:picker), roads = layout.roads!, stations = capitals(map)
         var earth = 0, stone = 0, gravel = 0, hongKong = 0
         var eased = 0, bridges = 0, shores = 0
         var inlandTurns = 0, harbourTurns = 0
+        var inspected = 0, foreign = 0, drySeats = 0, piers = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
             let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
             guard let site = visible.first(where: { $0.city == i }) else { continue }
+            let inspection = SettlementLayout.Inspection(camera:lens,sites:visible)
+            let bare = SettlementLayout.Inspection(camera:lens,sites:[])
+            func check(_ p: P) {
+                precondition(inspection.cityProvince(at:p,map:map) == c.province)
+                precondition(inspection.pressProvince(at:p,map:map,picker:picker) == c.province)
+            }
+            check(site.center)
+            inspected += 1
+            if site.displayOnly { drySeats += 1 }
+            if let original = bare.pressProvince(at:site.center,map:map,picker:picker), original != c.province {
+                foreign += 1
+                precondition(bare.cityProvince(at:site.center,map:map) == nil)
+            }
+            if let shore = site.bank, shore.sea {
+                let tip = shore.point+shore.outward*(site.factor*0.83)
+                if let cell = picker.cell(atX:tip.x,y:tip.y), !map.isLand(cell) {
+                    check(tip)
+                    precondition(bare.pressProvince(at:tip,map:map,picker:picker) == nil)
+                    piers += 1
+                }
+            }
             for road in roads.links[i] ?? [] {
                 guard let plain = roads.lane(road,site:site) else { continue }
                 let lane = roads.approach(road,site:site)!
@@ -109,6 +132,8 @@ import LieguojiCore
         if modern { precondition(stone > 0 && gravel > 0 && hongKong > 0) }
         else { precondition(earth > 0) }
         precondition(eased > 0 && bridges > 0 && shores > 0)
+        precondition(foreign > 0 && piers > 0)
+        print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)
         print("Rounded",eased,"unchanged bridge approaches",bridges,"waterfront approaches",shores,
               "landward turns at rivers",inlandTurns,"at coasts and lakes",harbourTurns)
@@ -122,6 +147,23 @@ import LieguojiCore
         let size = (width:428.0,height:926.0)
         var hits = 0, shores = 0, inland = 0
         var worst = 0.0
+        let empty = SettlementLayout.Inspection(camera:MapCamera(centerX:0,centerY:0,scale:34),sites:[])
+        var land = 0, water = 0
+        for i in 0..<map.cellCount {
+            let p = P(map.sites[2*i],map.sites[2*i+1])
+            guard picker.cell(atX:p.x,y:p.y) == i else { continue }
+            let province = empty.pressProvince(at:p,map:map,picker:picker)
+            if !map.isLand(i) {
+                precondition(province == nil)
+                water += 1
+            } else if map.province[i] >= 0 {
+                precondition(province == Int(map.province[i]))
+                land += 1
+            }
+            if land >= 32 && water >= 32 { break }
+        }
+        precondition(land > 0 && water > 0)
+        print("Press without a settlement: province",land,"empty water",water)
         for (i,city) in map.meta.cities.enumerated() {
             let top = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:34)
             for turn in 0..<8 {
@@ -144,6 +186,8 @@ import LieguojiCore
                         let hit = SettlementGrade.unproject(P(Float(world.x),Float(world.y)),
                                                             around:site.center,slope:g,camera:lens)
                         precondition(site.contains(hit))
+                        let press = SettlementLayout.Inspection(camera:lens,sites:visible)
+                        precondition(press.pressProvince(at:P(Float(world.x),Float(world.y)),map:map,picker:picker) == site.province)
                         worst = max(worst,Double(hypot(hit.x-p.x,hit.y-p.y))*lens.scale)
                         hits += 1
                     }

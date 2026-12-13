@@ -135,6 +135,39 @@ struct SettlementLayout: Sendable {
         }
     }
 
+    /// A cheap snapshot of the last drawn lots. The array is shared until
+    /// the renderer changes it. A drag never needs to run a picking pass.
+    struct Inspection {
+        let camera: MapCamera
+        let sites: [Instance]
+
+        func cityProvince(at raw: SIMD2<Float>, map: WorldMap) -> Int? {
+            for site in sites {
+                let ground = SettlementGrade.unproject(raw,around:site.center,slope:site.grade,camera:camera)
+                let offset = raw-site.center
+                let outside = abs(offset.x) > site.half.x || abs(offset.y) > site.half.y
+                guard site.containsBuilding(ground) || (outside && site.containsWaterfront(raw)),
+                      map.meta.cities.indices.contains(site.city),
+                      map.meta.provinces.indices.contains(site.province),
+                      map.meta.cities[site.city].province == site.province else { continue }
+                // A display-only shore seat can be inspected. It still has
+                // no authority to create a port, a gate or an army order.
+                return site.province
+            }
+            return nil
+        }
+
+        func pressProvince(at raw: SIMD2<Float>, map: WorldMap, picker: CellPicker) -> Int? {
+            guard raw.x >= 0, raw.y >= 0, raw.x < map.width, raw.y < map.height else { return nil }
+            if let province = cityProvince(at:raw,map:map) { return province }
+            // No nearest-city snap for an empty patch of water.
+            guard let cell = picker.cell(atX:raw.x,y:raw.y), map.isLand(cell),
+                  map.province.indices.contains(cell),
+                  map.meta.provinces.indices.contains(Int(map.province[cell])) else { return nil }
+            return Int(map.province[cell])
+        }
+    }
+
     private struct Edge {
         // Minimum rectangular scale meeting a segment. In normalized space
         // max(|x|,|y|) is piecewise linear. Its minimum is at an endpoint

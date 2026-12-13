@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.0.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】平视或缩远时，点按、长按城徽都能选中它所属的州郡。岸边城徽不再被脚下的邻州或水面抢走。
+// 41.0.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】同州有多个港口时，各港分别列出泊位和候泊次序。大港的船队每次可多看五支，大字模式下泊位数会自动换行。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

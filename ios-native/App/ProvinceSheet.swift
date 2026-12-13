@@ -257,11 +257,13 @@ struct ProvinceSheet: View {
         openArmy(live.index)
     }
 
-    private func revealFleet(_ id: String, world: UUID, port: GameState.Port) {
-        guard world == model.worldID, let state = model.state, !id.isEmpty,
-              let live = state.ports?.first(where: { $0.province == port.province && $0.id == port.id })?.traffic,
-              live.day == state.day, live.berthed.contains(id) || live.queue.contains(id) || HarbourTrafficView.inbound(state, port: port).contains(id),
-              let fleet = model.resolveFleet(id: id, fallback: nil)?.fleet, fleet.status != "lost" else {
+    private func revealFleet(_ id: String, world: UUID, epoch: Int, port: GameState.Port) {
+        guard world == model.worldID, epoch == model.worldEpoch else { return }
+        guard let state = model.state, !id.isEmpty,
+              let current = state.ports?.first(where: { ProvinceHarbours.key($0) == ProvinceHarbours.key(port) }),
+              let live = current.traffic, live.day == state.day,
+              live.berthed.contains(id) || live.queue.contains(id) || HarbourTrafficView.inbound(state, port: current).contains(id),
+              model.resolveFleet(id: id, fallback: nil) != nil else {
             flash = "港务已变更，请查看最新名册"
             return
         }
@@ -348,10 +350,12 @@ struct ProvinceSheet: View {
 
                     // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
                     if bodyReady {
-                        if tab == .overview, let port, let traffic = port.traffic, let state = model.state {
-                            HarbourTrafficView(port: port, traffic: traffic, state: state, map: map) { id in
-                                revealFleet(id, world: world, port: port)
+                        if tab == .overview, port != nil, let state = model.state {
+                            let epoch = model.worldEpoch
+                            ProvinceHarbours(province: province, state: state, map: map) { id, harbour in
+                                revealFleet(id, world: world, epoch: epoch, port: harbour)
                             }
+                            .id("\(world)/\(epoch)/harbours/\(province)")
                         }
                         // B09.4 航次簿。交通快照缺席时仍保留经核实的旧泊位记录。
                         if tab == .overview, let state = model.state {

@@ -3,6 +3,25 @@ import LieguojiCore
 
 @main enum ForestEdgeProbe {
     static func main() throws {
+        // Each diagonal used to cover over 4096 bins and remove all scenery.
+        typealias P = SIMD2<Float>
+        let a = P(16,16), b = P(2000,1200)
+        var corridor = LandscapeClearance(width:2048,height:2048)
+        corridor.reserve(b,a,margin:2)
+        for k in 0...2000 {
+            let p = a + (b-a)*(Float(k)/2000)
+            precondition(corridor.contains(p+P(0,2)) && corridor.contains(p-P(0,2)))
+        }
+        precondition(!corridor.contains(P(400,1100)) && !corridor.contains(P(1700,120)))
+        let bend = CityRoad(city:0,province:0,fromID:0,toID:1,
+                            start:P(128,100),crossing:P(128,1300),end:P(1856,1300))
+        var turns = LandscapeClearance(width:2048,height:2048)
+        turns.reserve(bend)
+        precondition(turns.contains(P(130,800)) && turns.contains(P(750,1298)))
+        precondition(!turns.contains(P(992,700)))
+        var large = LandscapeClearance(width:65_536,height:65_536)
+        large.reserve(P(64,65_500),P(50_000,64),margin:2)
+        precondition(large.contains(P(25_032,32_782)) && !large.contains(P(100,100)))
         let root = URL(fileURLWithPath:CommandLine.arguments[1])
         func read(_ p: String) throws -> Data { try Data(contentsOf:root.appendingPathComponent(p)) }
         try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),

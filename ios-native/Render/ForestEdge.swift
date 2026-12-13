@@ -1,6 +1,66 @@
 import Foundation
 import LieguojiCore
 
+/// Map-space road and city reservations. A bit per bin keeps memory bounded
+/// even where many roads meet. Coarsen only very large maps (256 KiB max).
+struct LandscapeClearance {
+    typealias P = SIMD2<Float>
+    private let step: Float
+    private let columns, rows: Int
+    private var bits: [UInt64]
+
+    init(width: Float, height: Float) {
+        var unit: Float = 8
+        while ceil(width/unit) * ceil(height/unit) > 2_097_152 { unit *= 2 }
+        step = unit
+        columns = max(1,Int(ceil(width/unit)))
+        rows = max(1,Int(ceil(height/unit)))
+        bits = Array(repeating:0,count:(columns*rows+63)/64)
+    }
+
+    func contains(_ p: P) -> Bool {
+        let x = Int(p.x/step), y = Int(p.y/step)
+        guard x >= 0, x < columns, y >= 0, y < rows else { return true }
+        let i = y*columns+x
+        return bits[i >> 6] & (1 << (i & 63)) != 0
+    }
+
+    mutating func reserve(_ road: CityRoad) {
+        reserve(road.start,road.crossing,margin:2)
+        reserve(road.crossing,road.end,margin:2)
+        // An approach whose turn is already inside the city reserve can
+        // bypass that turn and go straight to the visible gate.
+        let turn = road.crossing-road.end
+        if max(abs(turn.x),abs(turn.y)) <= 15 { reserve(road.start,road.end,margin:2) }
+    }
+
+    mutating func reserve(_ start: P, _ end: P, margin: Float) {
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
+        // Traverse only the major-axis bins crossed by this segment. Clip
+        // the line to each expanded slab before marking the other axis.
+        let vertical = abs(end.y-start.y) > abs(end.x-start.x)
+        var a = vertical ? P(start.y,start.x) : start
+        var b = vertical ? P(end.y,end.x) : end
+        if a.x > b.x { swap(&a,&b) }
+        let slope = a.x == b.x ? 0 : (b.y-a.y)/(b.x-a.x)
+        let width = vertical ? rows : columns
+        let height = vertical ? columns : rows
+        func bin(_ v: Float, _ count: Int) -> Int {
+            Int(min(Float(count-1),max(0,v/step)))
+        }
+        for x in bin(a.x-margin,width)...bin(b.x+margin,width) {
+            let lo = max(a.x,Float(x)*step-margin)
+            let hi = min(b.x,Float(x+1)*step+margin)
+            let from = a.y + (lo-a.x)*slope
+            let to = a.y + (hi-a.x)*slope
+            for y in bin(min(from,to)-margin,height)...bin(max(from,to)+margin,height) {
+                let i = vertical ? x*columns+y : y*columns+x
+                bits[i >> 6] |= 1 << (i & 63)
+            }
+        }
+    }
+}
+
 /// One off-thread pass shares city reserves, approach lanes and the exact
 /// river/lake footprint across the small near-view landscape batches.
 struct LandscapePlots {
@@ -14,28 +74,15 @@ struct LandscapePlots {
         let n = map.cellCount
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
-              map.rivers.count <= 1_200_000, map.width > 0, map.height > 0 else { return Self() }
+              map.rivers.count <= 1_200_000, map.width.isFinite, map.height.isFinite,
+              map.width > 0, map.height > 0 else { return Self() }
         let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
-        // Exclude whole blocks, including bridgeheads and the bends from a
-        // province road into the actual gate. Over-exclusion is harmless.
-        var blocked = Set<SIMD2<Int>>()
-        func bin(_ v: Float) -> Int { Int(floor(v / 8)) }
-        func reserve(_ a: P, _ b: P, margin: Float) -> Bool {
-            guard abs(a.x) < 65_536, abs(a.y) < 65_536, abs(b.x) < 65_536, abs(b.y) < 65_536 else { return false }
-            let xs = bin(min(a.x,b.x)-margin)...bin(max(a.x,b.x)+margin)
-            let ys = bin(min(a.y,b.y)-margin)...bin(max(a.y,b.y)+margin)
-            guard xs.count * ys.count < 4096 else { return false }
-            for x in xs { for y in ys { blocked.insert(SIMD2(x,y)) } }
-            return blocked.count <= 65_536
-        }
+        var blocked = LandscapeClearance(width:map.width,height:map.height)
         for city in map.meta.cities {
             let p = P(city.x,city.y)
-            guard reserve(p,p,margin:15) else { return Self() }
+            blocked.reserve(p,p,margin:15)
         }
-        for road in map.cityRoads {
-            guard reserve(road.start,road.end,margin:2), reserve(road.start,road.crossing,margin:2),
-                  reserve(road.crossing,road.end,margin:2) else { return Self() }
-        }
+        for road in map.cityRoads { blocked.reserve(road) }
         // Follow the local contour instead of lining fields up on a screen grid.
         // Use settled lowland plains and grassland. This marks no economic land use.
         let settled = Set(map.meta.cities.map(\.province))
@@ -87,7 +134,7 @@ struct LandscapePlots {
             let angle = Float((h >> 2) & 255) * (2 * Float.pi / 256)
             let p = P(map.sites[i*2],map.sites[i*2+1]) + P(cos(angle),sin(angle)) * 1.3
             guard p.x > 1, p.y > 1, p.x < map.width-1, p.y < map.height-1,
-                  !blocked.contains(SIMD2(bin(p.x),bin(p.y))), inside(p,i),
+                  !blocked.contains(p), inside(p,i),
                   water.nearest(to:p,within:1.1) == nil else { continue }
             result.trees.append(Site(p.x,p.y,0.68 + Float((h >> 10) & 63)*0.005,angle))
             if result.trees.count == 2048 { break }
@@ -120,7 +167,7 @@ struct LandscapePlots {
             let normal = inland/d
             let p = boundary + normal * (0.61 + Float(h & 31)*0.005)
             guard p.x > 0.6, p.y > 0.6, p.x < map.width-0.6, p.y < map.height-0.6,
-                  !blocked.contains(SIMD2(bin(p.x),bin(p.y))), !claimed.contains(block(p)),
+                  !blocked.contains(p), !claimed.contains(block(p)),
                   inside(p,i,radius:0.52), water.nearest(to:p,within:0.52) == nil else { return }
             // Local +y points toward the water. The whole base stays on land.
             let angle = atan2(normal.x,-normal.y)
@@ -172,7 +219,7 @@ struct LandscapePlots {
             let scale = 0.76 + 0.004*Float((h >> 8) & 63)
             let radius = 1.51 * scale
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                  !blocked.contains(SIMD2(bin(p.x),bin(p.y))), spaceForField(p),
+                  !blocked.contains(p), spaceForField(p),
                   inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { continue }
             let g = grades[i]
             let inclination = hypot(g.x,g.y)

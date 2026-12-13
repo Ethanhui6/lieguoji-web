@@ -36,9 +36,12 @@ import LieguojiCore
                     basin += 1
                 }
                 for road in map.cityRoads {
-                    let a = road.start, b = road.end
-                    precondition(p.x < min(a.x,b.x)-2 || p.x > max(a.x,b.x)+2 ||
-                                 p.y < min(a.y,b.y)-2 || p.y > max(a.y,b.y)+2)
+                    for (a,b) in [(road.start,road.crossing),(road.crossing,road.end)] {
+                        let u = p-a, d = b-a
+                        let t = min(1,max(0,(u.x*d.x+u.y*d.y)/max(1e-7,d.x*d.x+d.y*d.y)))
+                        let r = u-d*t
+                        precondition(r.x*r.x+r.y*r.y > 4)
+                    }
                 }
             }
             print(file,"groves",plots.trees.count,"banks",plots.banks.count,"closed cell lakes",basin)

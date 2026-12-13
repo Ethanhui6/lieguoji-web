@@ -42,6 +42,8 @@ public final class EngineService {
         let dest: Int?
         let commander: String?
         let tacticTag: String?
+        let travel: String
+        let duty, dispatchNote, routeNote: String?
         let manual, watched: Bool
     }
     private struct FleetDeltaSig: Equatable {
@@ -132,7 +134,8 @@ public final class EngineService {
         return ArmyDeltaSig(
             nation: a.nation, troops: a.troops, status: a.status, province: a.province,
             suppliesBucket: a.supplies / 5, moraleBucket: a.morale / 3, xQ: xQ, yQ: yQ, dest: a.destination,
-            commander: a.commander, tacticTag: a.tacticTag, manual: a.manual, watched: a.watched == true
+            commander: a.commander, tacticTag: a.tacticTag,
+            travel: a.travel, duty: a.duty, dispatchNote: a.dispatchNote, routeNote: a.routeNote, manual: a.manual, watched: a.watched == true
         )
     }
 
@@ -410,6 +413,8 @@ public final class EngineService {
                             prev.province != sig.province || prev.suppliesBucket != sig.suppliesBucket ||
                             prev.moraleBucket != sig.moraleBucket || prev.dest != sig.dest ||
                             prev.manual != sig.manual || prev.watched != sig.watched ||
+                            prev.travel != sig.travel || prev.duty != sig.duty ||
+                            prev.dispatchNote != sig.dispatchNote || prev.routeNote != sig.routeNote ||
                             prev.commander != sig.commander || prev.tacticTag != sig.tacticTag
                         )
                         let daysSinceAnchor = curDay - (lastSentArmyPathDay[a.id] ?? -100)

@@ -37,6 +37,12 @@ public enum MotionSmoothingV178 {
     }
 
     static func cancelConvergence(_ r: JS, donorId: String) {
+        let row = r.armyAutonomy.armies[donorId]
+        if row.fieldString("decision") == "converging", !r.regimes.mergingInto[donorId].isNull {
+            row.decision = JS("waiting")
+            row.reason = JS("本次汇合已结束，等待后续调度。")
+            row.issuedTick = .null
+        }
         if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(donorId) }
         if !r.regimes.requestedMerges.isNull { r.regimes.requestedMerges.delete(donorId) }
     }
@@ -101,6 +107,12 @@ public enum MotionSmoothingV178 {
         r.regimes.mergingInto[donorId] = JS(anchorId)
         // The donor has a real route. Discard its previous wait, never issue a second move.
         ArmyOrders.cancelHomeWait(r, donorId)
+        let row = r.armyAutonomy.armies[donorId]
+        if row.fieldString("decision") == "no-route" {
+            row.decision = JS("converging")
+            row.reason = JS("沿已核准的陆路前往友军所在位置。")
+            row.issuedTick = r.clock.tick.clone()
+        }
         if requested {
             if r.regimes.requestedMerges.isNull { r.regimes.requestedMerges = .object() }
             r.regimes.requestedMerges[donorId] = JS(anchorId)

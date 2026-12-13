@@ -66,7 +66,9 @@ public enum Vassals {
             let base = v.name.asString.hasSuffix("联盟") ? String(v.name.asString.dropLast(2)) : v.name.asString
             People.announce(r, kind: "diplomacy", text: "\(base)联盟被\(name(r, actor))解散", reason: "\(name(r, actor))终止联盟；既有战争与土地归属保留。", nations: members, province: nil)
         }
-        bump(r.alliances); return true
+        bump(r.alliances)
+        ArmyOrders.allianceChanged(r, members: Set(members))
+        return true
     }
     public static func reconcileAlliances(_ r: JS) {
         let lastAct = r.alliances.lastAction
@@ -90,7 +92,9 @@ public enum Vassals {
         guard let v = allianceOf(r, id) else { return false }
         let dead = !alive(r, id)
         if v.unbreakable.isTruthy && !force && !dead { return false }
+        let previous = Set(v.members.asArray.map(\.asString))
         v.members = .array(v.members.asArray.filter { $0.asString != id }); v.joinedTime = JS(f(r.life.gameTime.asNumber)); bump(r.alliances)
+        ArmyOrders.allianceChanged(r, members: previous)
         if !dead { People.announce(r, kind: "diplomacy", text: "\(name(r, id))退出\(v.name.asString)", reason: "退出盟约不等于退出战争，已参加的战争仍继续。", nations: [id] + v.members.asArray.map(\.asString), province: nil) }
         if v.members.length == 1 { _ = dissolve(r, v, actor: v.members[0].asString, force: force || dead) }
         return true

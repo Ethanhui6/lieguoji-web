@@ -94,6 +94,7 @@ extension DiplomacyBridge {
         case .join(let k):
             let v = records[k]
             v.members.push(JS(nationId)); v.joinedTime = now.clone(); Vassals.bump(r.alliances)
+            ArmyOrders.allianceChanged(r, members: Set(v.members.asArray.map(\.asString)))
             People.announce(r, kind: "diplomacy", text: "\(Vassals.name(r, nationId))加入\(v.name.asString)", reason: "今后的外部战争按当前盟约决定参战；不补入既有战争。", nations: v.members.asArray.map(\.asString), province: nil)
             r.alliances.lastAction[nationId] = now.clone(); result = "join"
         case .create(let b):
@@ -103,6 +104,7 @@ extension DiplomacyBridge {
             v.id = JS(id); v.name = JS("\(Vassals.name(r, nationId))-\(Vassals.name(r, target))联盟"); v.founders = .array([JS(nationId), JS(target)]); v.members = .array([JS(nationId), JS(target)])
             v.startedTime = now.clone(); v.joinedTime = JS(-100); v.startedTick = r.clock.tick.clone(); v.endedTick = .null; v.unbreakable = JS(false)
             r.alliances.records.push(v); Vassals.bump(r.alliances)
+            ArmyOrders.allianceChanged(r, members: [nationId, target])
             People.announce(r, kind: "diplomacy", text: "\(Vassals.name(r, nationId))与\(Vassals.name(r, target))结成联盟", reason: "双方将在今后的宣战中共同参战；联盟不转移领土。", nations: [nationId, target], province: nil)
             r.alliances.lastAction[nationId] = now.clone(); result = "create"
         case .destroy(let k):

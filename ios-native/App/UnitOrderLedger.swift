@@ -57,10 +57,14 @@ struct UnitOrderReading: Equatable {
         target = a.destination.flatMap { $0 >= 0 ? $0 : nil }
         state = Self.bounded(a.status, bytes: 48) ?? ""
         travel = Self.bounded(a.travel, bytes: 48) ?? ""
-        activity = Self.bounded(a.duty, bytes: 48)
-        assignment = Self.bounded(a.mission, bytes: 48)
+        // 旧帧可能在撤退、交锋或接管后仍携带前一道自动命令。先隔离旧字段，
+        // 避免它们既盖过当前状态，又被写进本次变化的“当时说明”。
+        let interrupted = manual || state == "fighting" || state == "retreating"
+        activity = interrupted ? nil : Self.bounded(a.duty, bytes: 48)
+        let priorOrder = interrupted || activity == "converging"
+        assignment = priorOrder ? nil : Self.bounded(a.mission, bytes: 48)
         // 行进中的 routeNote 描述地形和动态 ETA，不是触发改道的原因。
-        note = Self.armyExplanation(a.travel == "moving" ? a.dispatchNote : a.routeNote)
+        note = priorOrder ? nil : Self.armyExplanation(travel == "moving" ? a.dispatchNote : a.routeNote)
         embarked = a.embarked == true
         escorting = false
         blockading = false
@@ -74,9 +78,12 @@ struct UnitOrderReading: Equatable {
         target = f.port >= 0 ? f.port : nil
         state = Self.bounded(f.status, bytes: 48) ?? ""
         travel = Self.bounded(f.travel, bytes: 48) ?? ""
-        activity = Self.bounded(f.decision, bytes: 48)
-        assignment = Self.bounded(f.mission, bytes: 48)
-        note = Self.bounded(f.reason)
+        // 海战中的 busy 来自接触判定，原自动调度行的 reason 可能仍是旧任务。
+        let busy = f.decision == "busy"
+        let interrupted = manual || state == "fighting" || state == "retreating" || busy
+        activity = interrupted && !busy ? nil : Self.bounded(f.decision, bytes: 48)
+        assignment = interrupted ? nil : Self.bounded(f.mission, bytes: 48)
+        note = interrupted ? nil : Self.bounded(f.reason)
         embarked = false
         escorting = f.escorting == true
         blockading = f.blockading == true
@@ -101,17 +108,19 @@ struct UnitOrderReading: Equatable {
     ]
 
     var headline: String {
-        if let note {
-            return key.kind == .fleet && activity == "busy" ? "正在交战。调度记录　" + note : note
-        }
+        if let note { return note }
         let fact: String
         if state == "fighting" || activity == "busy" { fact = "正在交战" }
+        else if state == "retreating" { fact = travel == "blocked" ? "撤退受阻" : "正在撤退" }
+        else if manual { fact = travel == "blocked" ? "玩家指挥中，行程受阻" : "玩家指挥中" }
+        else if activity == "converging" {
+            if travel == "moving" { return "正在向友军靠拢，抵达后再检查能否合编。" }
+            fact = travel == "blocked" ? "汇合途中受阻" : "等待与友军汇合"
+        }
         else if travel == "blocked" { fact = "行程受阻" }
-        else if state == "retreating" { fact = "正在撤退" }
         else if repairing { fact = "正在修整" }
         else if blockading { fact = "正在封锁" }
         else if escorting { fact = "正在护航" }
-        else if manual { fact = "玩家指挥中" }
         else if let activity, let label = Self.labels[activity] { fact = label }
         else if let assignment, let label = Self.labels[assignment] { fact = label }
         else { fact = Self.labels[travel] ?? Self.labels[state] ?? "当前任务" }

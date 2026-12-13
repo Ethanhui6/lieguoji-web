@@ -67,6 +67,7 @@ public final class NativeEngine {
         let unitKey: String
         let orderDec: String
         let autoReason: String
+        let reviewDays: Int
         let missionStr: String
         let branchStr: String
         let formation: String

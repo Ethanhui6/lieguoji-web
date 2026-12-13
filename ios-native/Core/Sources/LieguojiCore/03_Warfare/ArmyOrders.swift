@@ -636,6 +636,22 @@ public enum ArmyOrders {
         } else {
             a.status = JS(retreat ? "retreating" : "idle")
         }
+        // Coordinated orders bypass the ordinary council's note(). Update the
+        // receipt only after this exact move has passed arbitration and routing.
+        if !player, bypassLock, r.regimes.enabled.isTruthy, case .move(let q, true) = action {
+            let record = r.armyAutonomy.armies[id]
+            if !record.isNull {
+                cancelHomeWait(r, id)
+                MarchProgress.forgetOrders(record)
+                record.targetId = r.world.provinces[q].id.clone()
+                record.issuedTick = r.clock.tick.clone()
+                record.campaignId = .null
+                record.pledge = .null
+                record.pledgeTick = .null
+                record.decision = JS("returning")
+                record.reason = JS("接到撤退令，沿已核准的路线回撤。")
+            }
+        }
         r.battles.plans.delete(id)
         if player {
             takeover(r, id)
@@ -684,6 +700,23 @@ public enum ArmyOrders {
         lastResolve = nil
         embarkPortCache = nil
         traverseTableCache = nil
+    }
+    /// Alliance changes invalidate a previous denial, not an active journey. Keep
+    /// no-route until the scheduler actually resolves it. Never claim a road opened.
+    static func allianceChanged(_ r: JS, members: Set<String>) {
+        invalidatePassage()
+        guard r.regimes.enabled.isTruthy, !members.isEmpty, !r.armyAutonomy.armies.isNull else { return }
+        let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        for unit in r.world.armies.asArray where members.contains(unit.fieldString("nationId")) {
+            let id = unit.fieldString("id"), row = r.armyAutonomy.armies[id]
+            guard row.fieldString("decision") == "no-route",
+                  !manual.contains(id), r.regimes.manualOrders[id].isNull, r.regimes.manualArmies[id].isNull,
+                  r.regimes.mergingInto[id].isNull, !CarrierTransit.inService(r, id),
+                  r.armyPositions.records[id].fieldString("status") != "moving" else { continue }
+            cancelHomeWait(r, id)
+            row.reason = JS("盟约已变，等待重新核对通行路线。")
+            row.nextTick = r.clock.tick.clone()
+        }
     }
     /// playerTakeover: the army leaves autonomy; an expedition it carried is released.
     static func takeover(_ r: JS, _ id: String) {
@@ -1602,6 +1635,38 @@ public enum ArmyOrders {
                 note("busy", "正在实际交锋或整编，保留当前任务。"); continue
             }
             let ongoing = here.travel.fieldString("status") == "moving"
+            if originalTargets, ongoing, aStatus == "retreating" {
+                if row.fieldString("decision") != "returning" {
+                    // A legacy travel record knows its end cell but not the order's issuer or date.
+                    note("returning", "正在沿撤退路线移动。", clear: true)
+                }
+                row.nextTick = JS(tick + antiJitterCooldown)
+                continue
+            }
+            // A friendly flag does not end a withdrawal while the province is contested.
+            // Never let idle garrison selection halt or replace the retreat in that case.
+            if originalTargets, !ongoing, aStatus == "retreating",
+               hereProvIdx >= 0, hereProvIdx < pCount, Int(soaProvCtrl[hereProvIdx]) == nationIdx,
+               enemyAtIdx(hereProvIdx) != nil {
+                if tick < row.nextTick.asInt && row.fieldString("decision") == "no-route" { continue }
+                let point = g.location(bridge.travel(here.travel)).point
+                let candidates = ownedOf(nation).filter { $0 != hereProvIdx && enemyAtIdx($0) == nil }
+                let posts = nearestHomes(candidates, preserveOrder: true) {
+                    jsHypot(soaCenterX[$0] - point.x, soaCenterY[$0] - point.y)
+                }
+                for q in posts {
+                    if issue(r, id, .move(province: q, retreat: true), space: space, here: here,
+                             soa: batchSoA, presentAtIdx: presentAtIdx) {
+                        row.targetId = JS(soaProvIds[q]); row.campaignId = .null
+                        row.issuedTick = JS(tick)
+                        note("returning", "本州仍有敌军，转往可达的安全驻地。")
+                        continue dispatch
+                    }
+                }
+                note("no-route", "本州仍有敌军，暂未找到能撤往的邻近驻地。", clear: true)
+                row.nextTick = JS(tick + max(120, nationRetry))
+                continue
+            }
             let duty: WarCouncil.Duty? = originalTargets && !en.isEmpty && aStatus != "retreating" ? plan(nation, enemySet)[id] : nil
             // A remote sighting in the same province is not a contact. Let the council decide
             // which formation stays and which relieves the other front. A real contact was
@@ -1624,9 +1689,40 @@ public enum ArmyOrders {
                 row.nextTick = JS(tick + nationRetry)
                 continue
             }
+            // A sighting anywhere in this province used to turn every column back.
+            // Reuse council strength policy, counting only troops actually holding
+            // the city or travelling to it. A mere order or a stale roster is insufficient.
+            func localPostCovered() -> Bool {
+                guard ongoing, !urgentRelief, case .attack = duty,
+                      row.fieldString("decision") == "attacking",
+                      Int(soaProvCtrl[hereProvIdx]) == nationIdx,
+                      nationCapProvIdx[nation] != hereProvIdx, !urgentSieges.contains(hereProvIdx),
+                      let goal = targetIdx, let owner = controller(soaProvIds[goal]), enemySet.contains(owner),
+                      let destination = g.targetCell(province: goal), bridge.travel(here.travel).nodes.last == destination,
+                      let city = g.targetCell(province: hereProvIdx) else { return false }
+                var foes = 0.0, defenders = 0.0
+                for unit in presentAtIdx[hereProvIdx] {
+                    let code = unit.fieldString("id"), side = unit.fieldString("nationId")
+                    guard code != id, unit.fieldString("status") != "retreating" else { continue }
+                    if enemySet.contains(side) {
+                        foes += unit.fieldNumber("troops")
+                        continue
+                    }
+                    guard side == nation, let post = spaceById[code], r.regimes.mergingInto[code].isNull,
+                          r.reorganization.active[code].isNull, !CarrierTransit.inService(r, code) else { continue }
+                    let live = r.armyPositions.records[code]
+                    if live.fieldString("status") == "moving" {
+                        guard stateArmiesObj[code].targetId.optionalString == soaProvIds[hereProvIdx],
+                              bridge.travel(live).nodes.last == city else { continue }
+                    } else if !RunWindow.atCity(r, post, bridge: bridge) { continue }
+                    defenders += unit.fieldNumber("troops")
+                }
+                return foes > 0 && defenders >= foes * 1.25
+            }
             if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
                hereProvIdx != targetIdx, let foe = enemyAtIdx(hereProvIdx),
-               relief == nil || relief == hereProvIdx || nationCapProvIdx[nation] == hereProvIdx {
+               relief == nil || relief == hereProvIdx || nationCapProvIdx[nation] == hereProvIdx,
+               !localPostCovered() {
                 // Already at the meeting point: do not install a one-node "move" every scan.
                 let atPost = !ongoing && RunWindow.atCity(r, here, bridge: bridge)
                 if atPost || issue(r, id, .move(province: hereProvIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {

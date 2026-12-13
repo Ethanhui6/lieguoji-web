@@ -655,8 +655,11 @@ public enum TheaterCommandAI {
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
             let aid = a.fieldString("id")
             let nid = a.fieldString("nationId")
-            let pid = a.fieldString("provinceId")
-            guard let pi = soa.provIndex[pid], pi >= 0 && pi < pCount else { continue }
+            // The roster's province can be the original post long after a move.
+            // The council and the order preflight must agree on the actual land cell.
+            guard let position = spaceById[aid], let land = position.province,
+                  let pi = soa.provIndex[land.fieldString("id")], pi >= 0 && pi < pCount,
+                  !CarrierTransit.inService(r, aid) else { continue }
             let tr = a.fieldNumber("troops")
             troopsByProv[pi][nid, default: 0] += tr
             let uKey = r.units.isNull ? "Infantry" : (r.units[aid].optionalString ?? "Infantry")
@@ -835,7 +838,9 @@ public enum TheaterCommandAI {
             var retreatsIssued = 0
             if nid != playerNation {
                 for ord in plan.orders where ord.kind == .retreatToSupply {
-                    if manualSet.contains(ord.armyId) { continue }
+                    if manualSet.contains(ord.armyId) || !r.regimes.manualOrders[ord.armyId].isNull ||
+                        !r.regimes.mergingInto[ord.armyId].isNull ||
+                        r.regimes.armyWaypoints[ord.armyId].optionalArray?.isEmpty == false { continue }
                     if !campOrders.isNull && !campOrders[ord.armyId].isNull { continue }
                     guard let aJS = armyJSById[ord.armyId],
                           aJS.fieldString("status") != "fighting",

@@ -715,6 +715,17 @@ public enum RunWindow {
                         bridge.write(m.travel, to: t)
                     }
                     book.records[m.id] = t
+                    // The motion solver can resume a previously blocked route before
+                    // this army's next council turn. A new command was not issued.
+                    if m.kind == .army, item.prev.status == .blocked, m.travel.status == .moving,
+                       entry[m.id]?.retreating == true, r.regimes.enabled.isTruthy {
+                        let row = r.armyAutonomy.armies[m.id]
+                        if row.fieldString("decision") == "no-route" {
+                            ArmyOrders.cancelHomeWait(r, m.id)
+                            row.decision = JS("returning")
+                            row.reason = JS("原路线已可继续，沿原路回撤。")
+                        }
+                    }
                     wroteAnyTravel = true
                     // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
                     bridge.remember(t, m.travel)

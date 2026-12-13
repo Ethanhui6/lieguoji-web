@@ -630,6 +630,36 @@ public enum BinaryStateWire {
                 }
             }
         }
+        // Append a sparse dictionary after the original LGB3 payload. Legacy
+        // decoders stop before this tail. Only changes present in this frame
+        // participate, and moving ETA text is never mistaken for a command.
+        var dictionary = [String: UInt16]()
+        var words = [String]()
+        func token(_ label: String?) -> UInt16 {
+            guard let label, !label.isEmpty, label.utf8.count <= 768 else { return 0 }
+            if let index = dictionary[label] { return index }
+            guard words.count < Int(UInt16.max) else { return 0 }
+            words.append(label)
+            let index = UInt16(words.count)
+            dictionary[label] = index
+            return index
+        }
+        var orders = [(UInt16, UInt16, UInt16)]()
+        for i in 0..<armyCount {
+            let a = gs.armies[i]
+            let duty = token(a.duty)
+            let note = token(a.travel == "moving" ? a.dispatchNote : a.routeNote)
+            if duty != 0 || note != 0 { orders.append((UInt16(i), duty, note)) }
+        }
+        if !orders.isEmpty {
+            w.u32(0x3152444F) // ODR1
+            w.u16(UInt16(words.count))
+            for word in words { w.str16(word) }
+            w.u16(UInt16(orders.count))
+            for (index, duty, note) in orders {
+                w.u16(index); w.u16(duty); w.u16(note)
+            }
+        }
         return Data(w.buf)
     }
 
@@ -1197,6 +1227,30 @@ public enum BinaryStateWire {
             }
             outState.mergeHistory = transfers
             outState.mergeArchiveThroughDay = cutoff < 0 ? nil : Int(cutoff)
+        }
+        if version == 3, r.remaining > 0 {
+            guard r.u32() == 0x3152444F, let count = r.u16(),
+                  Int(count) <= outState.armies.count * 2 else { return nil }
+            var words: [String?] = [nil]
+            for _ in 0..<Int(count) {
+                guard let s = r.str16(), !s.isEmpty, s.utf8.count <= 768 else { return nil }
+                words.append(s)
+            }
+            guard let n = r.u16(), Int(n) <= outState.armies.count else { return nil }
+            var last = -1
+            for _ in 0..<Int(n) {
+                guard let index = r.u16(), let duty = r.u16(), let note = r.u16(),
+                      Int(index) > last, Int(index) < outState.armies.count,
+                      duty <= count, note <= count else { return nil }
+                last = Int(index)
+                outState.armies[last].duty = words[Int(duty)]
+                if outState.armies[last].travel == "moving" {
+                    outState.armies[last].dispatchNote = words[Int(note)]
+                } else {
+                    outState.armies[last].routeNote = words[Int(note)]
+                }
+            }
+            guard r.remaining == 0 else { return nil }
         }
         if isArmyDelta {
             outState.armyDeltaMode = true

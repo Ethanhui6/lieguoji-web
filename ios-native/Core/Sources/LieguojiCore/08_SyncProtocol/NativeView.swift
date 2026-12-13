@@ -917,9 +917,22 @@ extension NativeEngine {
                 }
             }
             let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
-            let needAutoReason = !moving && !slim && !autoRow.isNull && (travelStatus == "blocked" || orderDec == "no-route" || orderDec == "guarding")
-            let autoReason = needAutoReason ? (autoRow.optFieldString("reason") ?? "") : ""
             let isManual = hasManualArmies && manualArmies.contains(id)
+            let canExplain = !isManual && statusStr != "fighting" && statusStr != "retreating"
+            let autoReason: String
+            if canExplain && !moving && !autoRow.isNull &&
+                (travelStatus == "blocked" || orderDec == "no-route" || orderDec == "waiting" ||
+                 orderDec == "guarding" || orderDec == "staging") {
+                autoReason = autoRow.optFieldString("reason") ?? ""
+            } else {
+                autoReason = ""
+            }
+            let reviewDays: Int
+            if !moving, canExplain, !autoReason.isEmpty, let due = autoRow.nextTick.safeOptionalInt,
+               due > r.clock.tick.asInt {
+                let delta = due - max(0, r.clock.tick.asInt)
+                reviewDays = delta / 120 + (delta % 120 > 0 ? 1 : 0)
+            } else { reviewDays = 0 }
             let isReorg = hasReorg && !reorgActive[id].isNull
             let missionStr = hasMissions ? (missionOf[id] ?? "") : ""
             let tfRec = tacticsForces[id]
@@ -1003,7 +1016,7 @@ extension NativeEngine {
                         && hk.landDays == landDaysVal && hk.cmdPersonId == cmdPid && hk.cmdMilitary == cmdMil && hk.grpBonus == gBonus
                     if intsMatch
                         && hk.name == armyName && hk.status == statusStr && hk.travelStatus == travelStatus
-                        && hk.unitKey == unitKey && hk.orderDec == orderDec && hk.autoReason == autoReason
+                        && hk.unitKey == unitKey && hk.orderDec == orderDec && hk.autoReason == autoReason && hk.reviewDays == reviewDays
                         && hk.missionStr == missionStr && hk.branchStr == brStr && hk.formation == fmStr
                         && hk.fieldOrder == foStr && hk.bannerKind == bKind && hk.bannerName == bName
                         && hk.cmdName == cmdNm && hk.grpName == gName && hk.grpComp == gComp {
@@ -1049,7 +1062,7 @@ extension NativeEngine {
                     travelStatus: travelStatus,
                     unitKey: unitKey,
                     orderDec: orderDec,
-                    autoReason: autoReason,
+                    autoReason: autoReason, reviewDays: reviewDays,
                     missionStr: missionStr,
                     branchStr: brStr,
                     formation: fmStr,
@@ -1158,11 +1171,12 @@ extension NativeEngine {
                         routeNoteCache[id] = (noteKey, builtNote)
                     }
                 }
-            } else if !slim && travelStatus == "blocked" {
+            } else if canExplain && travelStatus == "blocked" {
                 routeNote = autoReason.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(autoReason)"
-            } else if !slim {
+            } else if canExplain {
                 if orderDec == "staging" { routeNote = "边境集结待发，兵力齐备后出击" }
                 else if orderDec == "no-route" { routeNote = autoReason.isEmpty ? "暂缺符合通行权的路线，原地待命" : autoReason }
+                else if orderDec == "waiting", !autoReason.isEmpty { routeNote = autoReason }
                 else if orderDec == "guarding", autoReason.contains("都城") { routeNote = "都城告急，留守护卫都城" }
             }
             var x = GameState.Army(id: id, name: armyName, nation: nationIdxVal, troops: safeTroops, unit: unitKey,
@@ -1171,7 +1185,7 @@ extension NativeEngine {
                                    manual: isManual, destination: dest, mission: missionStr)
             if watched { x.watched = true }
             x.reorganizing = isReorg
-            if orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
+            if canExplain, orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
             if hasBanners, let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }
             if UnitKinds.enabled, hasArmyCommanders, let cmd = MilitaryDoctrines.commander(r, armyId: id) {
                 if x.commander == nil || x.commander?.isEmpty == true { x.commander = cmd.name }
@@ -1182,24 +1196,21 @@ extension NativeEngine {
             } else if hasDoctrinesOrScenario {
                 x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
-            if !slim && !moving && !isManual && statusStr != "fighting" && statusStr != "retreating",
-               ["no-route", "waiting", "staging", "guarding"].contains(orderDec),
-               let next = autoRow.nextTick.safeOptionalInt, next > r.clock.tick.asInt {
-                let reason = routeNote ?? autoRow.optFieldString("reason") ?? ""
-                if !reason.isEmpty {
-                    let days = (next - r.clock.tick.asInt + 119) / 120
-                    routeNote = reason + (days <= 1 ? " · 一日内复查" : " · \(days) 日内复查")
+            if reviewDays > 0, orderDec == "no-route" || orderDec == "waiting" || orderDec == "staging" || orderDec == "guarding" {
+                let reason = routeNote ?? autoReason
+                if !reason.isEmpty && !reason.contains("复核") {
+                    routeNote = reason + (reviewDays <= 1 ? " · 一日内复查" : " · \(reviewDays) 日内复查")
                 }
             }
             x.routeNote = routeNote
             // ETA is not the reason for an order. Never propagate stale "no route"
             // while a live convergence or a new target is taking the unit elsewhere.
-            if moving, let tr = travel, tr.leg + 1 < tr.nodes.count, statusStr != "fighting", statusStr != "retreating" {
+            if canExplain, moving, let tr = travel, tr.leg + 1 < tr.nodes.count {
                 if !convergence.isNull, let anchor = convergence[id].optionalString, !anchor.isEmpty,
                    anchor != id, !r.armyPositions.records[anchor].isNull {
                     x.duty = "converging"
-                    if !slim { x.dispatchNote = "正在向友军靠拢，抵达后再检查能否合编。" }
-                } else if !slim && !isManual, x.duty != nil, dest >= 0, dest < provinces.count,
+                    x.dispatchNote = "正在向友军靠拢，抵达后再检查能否合编。"
+                } else if x.duty != nil, dest >= 0, dest < provinces.count,
                           autoRow.optFieldString("targetId") == provinces[dest].fieldString("id"),
                           let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
                     x.dispatchNote = reason

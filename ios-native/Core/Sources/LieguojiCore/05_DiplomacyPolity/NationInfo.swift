@@ -842,6 +842,9 @@ extension NativeEngine {
             notice("\(va.name.asString)并入\(vb.name.asString)", "合并盟约，保留目标联盟；取消所选两国相对参战的战争，其他战争保留。", vb.members.asArray.map(\.asString))
         }
         afterGlobalOrder()
+        if let group = Vassals.allianceOf(r, ida) {
+            ArmyOrders.allianceChanged(r, members: Set(group.members.asArray.map(\.asString)))
+        }
         return (true, r.chronicle.entries.asArray.last?.text.optionalString ?? "已结盟。")
     }
 

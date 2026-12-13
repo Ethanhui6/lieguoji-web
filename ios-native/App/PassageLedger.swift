@@ -101,6 +101,45 @@ import LieguojiCore
     }
 }
 
+/// The ledger retains up to eight notes. An append may evict the first one,
+/// so neither the array position nor the displayed daily order identifies a note.
+private struct PassageStep: Identifiable {
+    struct ID: Hashable {
+        let event: GameState.Passage.Entry
+        let occurrence: Int
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(event.tick)
+            hasher.combine(event.stage)
+            hasher.combine(occurrence)
+        }
+    }
+
+    let id: ID
+    let date: String
+    let repeatsSummary: Bool
+
+    static func rows(_ trip: GameState.Passage) -> [Self] {
+        // Keep the recorded order for simultaneous events and undated old saves.
+        let history = trip.history
+        let days = history.map { $0.tick.flatMap { $0 >= 0 ? $0 / SimState.ticksPerDay : nil } }
+        return history.enumerated().map { index, event in
+            let occurrence = history[..<index].filter { $0 == event }.count
+            let date: String
+            if let day = days[index] {
+                let label = day == 0 ? "开局日" : "第 \(day) 日"
+                let count = days.filter { $0 == day }.count
+                let order = days[..<index].filter { $0 == day }.count + 1
+                date = count > 1 ? "\(label) · 记录 \(order) / \(count)" : label
+            } else {
+                date = "日期未记载"
+            }
+            return Self(id: ID(event: event, occurrence: occurrence), date: date,
+                        repeatsSummary: index == history.count - 1 && event.stage == trip.stage && event.reason == trip.reason)
+        }
+    }
+}
+
 @MainActor private struct PassageDocket: View {
     let model: GameModel
     let world: UUID
@@ -142,23 +181,36 @@ import LieguojiCore
         return "\(label) · 第 \(serial) 航次"
     }
 
+    private func knownName(_ value: String?, id: String) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty, text != id else { return nil }
+        return text
+    }
+
     private func province(_ index: Int?) -> String? {
         guard let index, map.meta.provinces.indices.contains(index) else { return nil }
-        return map.meta.provinces[index].name
+        let place = map.meta.provinces[index]
+        return knownName(place.name, id: place.id)
+    }
+
+    private func portName(_ index: Int?) -> String? {
+        guard let place = province(index) else { return nil }
+        return place.hasSuffix("港") ? place : place + "港"
     }
 
     private func port(_ id: String?) -> String? {
-        guard let id else { return nil }
+        guard let id, !id.isEmpty else { return nil }
         let recorded = trip.history.first(where: { $0.portId == id && $0.portProvince != nil })?.portProvince
-        let current = state.ports?.first(where: { $0.id == id })?.province
-        guard let name = province(recorded ?? current) else { return "港号 " + id }
-        return name + "港"
+        let current = trip.stage == "closed" ? nil : state.ports?.first(where: { $0.id == id })?.province
+        return portName(recorded ?? current)
     }
 
     private var route: String {
         var components = [String]()
         if let from = port(trip.originPortId) ?? province(trip.originProvince) {
             components.append("出发地 \(from)")
+        } else if trip.originPortId?.isEmpty == false {
+            components.append("出发港名未记载")
         }
         if let to = port(trip.destinationPortId) {
             let label: String
@@ -168,7 +220,9 @@ import LieguojiCore
             default: label = "目的港"
             }
             components.append("\(label) \(to)")
-        } else if let plan = province(trip.plannedProvince), trip.destinationPortId == nil {
+        } else if trip.destinationPortId?.isEmpty == false {
+            components.append(trip.stage == "closed" || trip.stage == "landing" ? "靠岸港名未记载" : "目的港名未记载")
+        } else if let plan = province(trip.plannedProvince) {
             components.append("原定 \(plan)")
         }
         return components.joined(separator: "　")
@@ -213,15 +267,15 @@ import LieguojiCore
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         InkIcon(glyph: .anchor, size: 17, weight: 1.7).foregroundStyle(Theme.tealInk)
-                        Text(title).font(Theme.section).foregroundStyle(Theme.ink)
-                        Spacer(minLength: 0)
-                        Text(unconfirmed ? "船位待核" : phase(trip.stage)).font(Theme.body).foregroundStyle(Theme.tealInk)
+                        adaptivePair(Text(title).font(Theme.section).foregroundStyle(Theme.ink),
+                                     Text(unconfirmed ? "船位待核" : phase(trip.stage)).font(Theme.body).foregroundStyle(Theme.tealInk),
+                                     spread: true)
                         PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
                     }
                     if scope != .army(trip.armyId) && (assignment == nil || openArmy == nil) {
-                        let name = trip.stage == "closed" ? trip.recordedArmyName : army?.name
-                        Text(name ?? "军团编号 " + trip.armyId).font(Theme.body).foregroundStyle(Theme.ink)
+                        let recorded = trip.stage == "closed" ? trip.recordedArmyName : army?.name
+                        Text(knownName(recorded, id: trip.armyId) ?? "军团名称未记载").font(Theme.body).foregroundStyle(Theme.ink)
                     }
                     if let army, trip.stage != "closed", !formerCarrier {
                         Text(load(army)).font(Theme.body).foregroundStyle(Theme.ink2)
@@ -278,7 +332,7 @@ import LieguojiCore
     }
 
     private func armyLink(_ label: String, _ army: GameState.Army, _ open: @escaping (Int) -> Void) -> some View {
-        link(label, name: army.name) {
+        link(label, name: knownName(army.name, id: army.id) ?? "军团名称未记载") {
             guard current, let live = model.resolveArmy(id: army.id, fallback: nil) else { changed = true; return }
             open(live.index)
         }
@@ -286,7 +340,7 @@ import LieguojiCore
     }
 
     private func fleetLink(_ label: String, _ fleet: GameState.Fleet, _ open: @escaping (String) -> Void) -> some View {
-        link(label, name: fleet.name) {
+        link(label, name: knownName(fleet.name, id: fleet.id) ?? "舰队名称未记载") {
             guard current, let live = model.resolveFleet(id: fleet.id, fallback: nil) else { changed = true; return }
             open(live.fleet.id)
         }
@@ -319,13 +373,28 @@ import LieguojiCore
         return true
     }
 
+    private func adaptivePair<A: View, B: View>(_ first: A, _ second: B, spread: Bool = false) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                first.fixedSize()
+                if spread { Spacer(minLength: 0) }
+                second.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                first
+                second
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder private func link(_ kind: String, name: String, action: @escaping () -> Void) -> some View {
         Divider2()
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(kind).font(Theme.body).foregroundStyle(Theme.ink2)
-                Text(name).font(Theme.section).foregroundStyle(Theme.ink)
-                Spacer(minLength: 0)
+                adaptivePair(Text(kind).font(Theme.body).foregroundStyle(Theme.ink2),
+                             Text(name).font(Theme.section).foregroundStyle(Theme.ink))
                 InkIcon(glyph: .locate, size: 17, weight: 1.7).foregroundStyle(Theme.tealInk)
             }
             .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
@@ -345,10 +414,16 @@ import LieguojiCore
 
     private func eventDetail(_ event: GameState.Passage.Entry, repeatsSummary: Bool) -> String {
         var parts = [String]()
-        if let id = event.fleetId { parts.append(event.fleetName ?? "舰队编号 " + id) }
-        if let berth = port(event.portId) {
+        if let id = event.fleetId, !id.isEmpty {
+            parts.append(knownName(event.fleetName, id: id) ?? "舰队名称未记载")
+        }
+        if let id = event.portId, !id.isEmpty {
             let planned = event.stage == "sailing" || event.stage == "returning"
-            parts.append((planned ? "驶往 " : "关联港 ") + berth)
+            if let berth = portName(event.portProvince) {
+                parts.append((planned ? "驶往 " : "关联港 ") + berth)
+            } else {
+                parts.append(planned ? "目的港名未记载" : "港名未记载")
+            }
         }
         if !repeatsSummary, let reason = event.reason, !reason.isEmpty { parts.append(reason) }
         return parts.joined(separator: " · ")
@@ -359,18 +434,12 @@ import LieguojiCore
             Divider2()
             Text("航次经过").font(Theme.section).foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
-            ForEach(trip.history.indices, id: \.self) { index in
-                let item = trip.history[index]
-                let repeats = index == trip.history.count - 1 && item.stage == trip.stage && item.reason == trip.reason
-                let details = eventDetail(item, repeatsSummary: repeats)
+            ForEach(PassageStep.rows(trip)) { step in
+                let item = step.id.event
+                let details = eventDetail(item, repeatsSummary: step.repeatsSummary)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(phase(item.stage)).font(Theme.body).foregroundStyle(Theme.ink)
-                        if let tick = item.tick {
-                            Text("第 \(tick / SimState.ticksPerDay) 日 · \(tick % SimState.ticksPerDay) 刻")
-                                .font(Theme.caption).foregroundStyle(Theme.ink2)
-                        }
-                    }
+                    adaptivePair(Text(phase(item.stage)).font(Theme.body).foregroundStyle(Theme.ink),
+                                 Text(step.date).font(Theme.caption).foregroundStyle(Theme.ink2))
                     if !details.isEmpty {
                         Text(details).font(Theme.body).foregroundStyle(Theme.ink2)
                     }

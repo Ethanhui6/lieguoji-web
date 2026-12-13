@@ -2,6 +2,126 @@ import XCTest
 @testable import LieguojiCore
 
 final class EncounterTests: XCTestCase {
+    private func encounterGraph() throws -> TravelGraph {
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/World")
+        return try TravelGraph(data: Data(contentsOf: resources.appendingPathComponent("travel.bin")))
+    }
+
+    func testCityPerimeterAndNavalRangeDoNotStartRemoteMelee() throws {
+        let graph = try encounterGraph()
+        let bridge = ForceBridge(graph: graph)
+        let cell = try XCTUnwrap(graph.targetCell(province: 0))
+        let sea = try XCTUnwrap(graph.provinces.firstIndex(where: { $0 < 0 }))
+        let city = graph.targets[0]
+        let saved = UnitKinds.enabled, homes = Armies.homeCells
+        defer { UnitKinds.enabled = saved; Armies.homeCells = homes }
+        UnitKinds.enabled = true
+        let r = JS.object(), province = JS.object()
+        province.id = JS("p0")
+        r.regimes = .object(); r.regimes.enabled = JS(true)
+        r.world = .object(); r.world.provinces = .array([province])
+        r.scale = JS(0.625)
+        Armies.homeCells["p0"] = Int(graph.ids[cell])
+        var rules = bridge.rules(r)
+        rules.hasAnyWar = true
+        rules.enemy = { $0 != $1 }
+        rules.speed = { _, _ in 10 }
+        let scale = r.scale.asNumber
+        let point = TravelPoint(x: city.x + 12 * scale, y: city.y)
+        let order = JS.object()
+        bridge.write(.stationed(at: point, cell: cell), to: order)
+        let force = Armies.Located(army: .object(), travel: order, province: province, cell: cell)
+        XCTAssertTrue(RunWindow.atCity(r, force, bridge: bridge))
+        let motion = ContactMotion(graph: graph)
+        let guardUnit = MovingForce(kind: .army, id: "g", nation: 0, withdrawing: false, travel: .stationed(at: city, cell: cell))
+        let incoming = MovingForce(kind: .army, id: "i", nation: 1, withdrawing: false, travel: .stationed(at: point, cell: cell))
+        var units = [guardUnit, incoming]
+        XCTAssertTrue(motion.contacts(units, [], rules).contacts.isEmpty)
+        units[1].travel.destination = city
+        units[1].travel.status = .moving
+        let event = motion.advance(&units, previous: [], seconds: 5, rules: rules, stopAtEvent: true)
+        XCTAssertEqual(event.contacts.count, 1)
+        XCTAssertEqual(units[0], guardUnit)
+        XCTAssertEqual(graph.location(units[1].travel).point.x - city.x, 3.5 * scale, accuracy: 1e-8)
+        XCTAssertEqual(event.elapsed, (12 - 3.5) * scale / 10, accuracy: 1e-8)
+
+        // Missing water region IDs must not put a vessel in province zero.
+        let flagship = MovingForce(kind: .fleet, id: "f", nation: 0, withdrawing: false, travel: .stationed(at: city, cell: sea))
+        let cruiser = MovingForce(kind: .fleet, id: "c", nation: 1, withdrawing: false, travel: .stationed(at: point, cell: sea))
+        XCTAssertEqual(motion.contacts([flagship, cruiser], [], rules).contacts.count, 1)
+        XCTAssertTrue(motion.contacts([guardUnit, cruiser], [], rules).contacts.isEmpty)
+    }
+
+    func testFastArrivalAndShortLegStopAtTheFirstContactInEitherOrder() throws {
+        let graph = try encounterGraph()
+        let cell = try XCTUnwrap(graph.targetCell(province: 0))
+        let center = graph.centers[cell]
+        let motion = ContactMotion(graph: graph)
+        func point(_ x: Double) -> TravelPoint { .init(x: center.x + x, y: center.y) }
+        func force(_ id: String, _ n: Int, _ x: Double, _ dest: Double? = nil) -> MovingForce {
+            var t = ArmyTravel.stationed(at: point(x), cell: cell)
+            if let dest { t.destination = point(dest); t.status = .moving }
+            return MovingForce(kind: .army, id: id, nation: n, withdrawing: false, travel: t)
+        }
+        var rules = ContactMotion.Rules(enemy: { $0 != $1 && $0 < 2 && $1 < 2 },
+                                       canEnter: { _, _ in true }, speed: { _, _ in 1_000_000 },
+                                       seaRegion: { $0 }, provinceID: { String($0) })
+        rules.physicalContact = true
+        rules.reach = 10
+        var fast = [force("a", 0, -30, 30), force("b", 1, 0)]
+        let hit = motion.advance(&fast, previous: [], seconds: 6, rules: rules, stopAtEvent: true)
+        XCTAssertEqual(hit.contacts.count, 1)
+        XCTAssertEqual(hit.elapsed, 0.00002, accuracy: 1e-12)
+        XCTAssertEqual(graph.location(fast[0].travel).point.x, center.x - 10, accuracy: 1e-8)
+
+        rules.speed = { f, _ in f.nation == 0 ? 10 : 100 }
+        for count in [2, 11, 12, 179, 180] {
+            var units = [force("a", 0, -20, 30), force("b", 1, 0, 0.2)]
+            units += (2..<count).map { force("idle-\($0)", 2, 100 + Double($0)) }
+            let start = units
+            let event = motion.advance(&units, previous: [], seconds: 6, rules: rules, stopAtEvent: true)
+            XCTAssertEqual(event.contacts.count, 1)
+            XCTAssertEqual(event.elapsed, 1.02, accuracy: 1e-9)
+            XCTAssertEqual(graph.location(units[0].travel).point.x, center.x - 9.8, accuracy: 1e-8)
+            XCTAssertEqual(units[1].travel.status, .arrived)
+            var split = Array(start.reversed())
+            let before = motion.advance(&split, previous: [], seconds: 0.3, rules: rules, stopAtEvent: true)
+            XCTAssertTrue(before.contacts.isEmpty)
+            let after = motion.advance(&split, previous: [], seconds: 5.7, rules: rules, stopAtEvent: true)
+            XCTAssertEqual(before.elapsed + after.elapsed, event.elapsed, accuracy: 1e-9)
+            XCTAssertEqual(ContactMotion.identity(after.contacts), ContactMotion.identity(event.contacts))
+        }
+    }
+
+    func testOpposingGarrisonMeetsArrivingColumnAtTheBorderTime() throws {
+        let graph = try encounterGraph()
+        var crossing: (Int, Int, TravelPoint)?
+        for a in graph.centers.indices where !graph.isSea(a) {
+            for k in graph.linkStart[a]..<graph.linkStart[a + 1] {
+                let b = graph.linkTo[k]
+                if !graph.isSea(b), graph.provinces[a] != graph.provinces[b], graph.gates[k] != graph.centers[a] {
+                    crossing = (a, b, graph.gates[k])
+                    break
+                }
+            }
+            if crossing != nil { break }
+        }
+        let (a, b, gate) = try XCTUnwrap(crossing)
+        let trip = ArmyTravel(origin: graph.centers[a], nodes: [a, b])
+        let segment = try XCTUnwrap(graph.segment(trip))
+        let defender = MovingForce(kind: .army, id: "g", nation: 0, withdrawing: false, travel: .stationed(at: gate, cell: b))
+        var units = [defender, MovingForce(kind: .army, id: "x", nation: 1, withdrawing: false, travel: trip)]
+        var rules = ContactMotion.Rules(enemy: { $0 != $1 }, canEnter: { _, _ in true }, speed: { _, _ in 1_000 },
+                                        seaRegion: { $0 }, provinceID: { String($0) })
+        rules.physicalContact = true
+        rules.reach = 1
+        let event = ContactMotion(graph: graph).advance(&units, previous: [], seconds: 60, rules: rules, stopAtEvent: true)
+        XCTAssertEqual(event.contacts.count, 1)
+        XCTAssertEqual(event.elapsed, segment.toGate / 1_000, accuracy: 1e-10)
+        XCTAssertEqual(graph.location(units[1].travel).point, gate)
+        XCTAssertEqual(units[0], defender)
+    }
+
     func testColumnsAtTheEdgeOfEngagementStillMeetInOneCall() throws {
         let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/World")
         let graph = try TravelGraph(data: Data(contentsOf: resources.appendingPathComponent("travel.bin")))

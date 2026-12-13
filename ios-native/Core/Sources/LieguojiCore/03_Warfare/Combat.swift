@@ -87,6 +87,12 @@ public struct ContactMotion {
         public var physicalContact = false
         /// With physical contact: the distance at which enemies engage (engine units).
         public var reach = EncounterGeometry.epsilon
+        /// App land formations use a smaller footprint than naval encounters.
+        /// A custom scenario supplying just `reach` keeps that exact setting.
+        var landReach: Double?
+        @inline(__always) func contactReach(sea: Bool) -> Double {
+            sea ? reach : (landReach ?? reach)
+        }
         /// v38.3.6：全局交战状态快路径标记（默认 true 保持向后兼容；`ForceBridge` 依据 `WorldSoA.warCount > 0` 注入，和平期零接触检测分配！）。
         public var hasAnyWar = true
         public init(enemy: @escaping (Int, Int) -> Bool, canEnter: @escaping (MovingForce, Int) -> Bool, speed: @escaping (MovingForce, Int) -> Double,
@@ -117,7 +123,11 @@ public struct ContactMotion {
     /// a pair that actually meets).
     func areaKey(_ cell: Int, _ rules: Rules) -> Int {
         let q = Int(graph.provinces[cell])
-        return q >= 0 ? q : -1 - rules.seaRegion(Int(graph.faces[cell]))
+        if q >= 0 { return q }
+        let region = rules.seaRegion(Int(graph.faces[cell]))
+        // An unassigned sea face (-1) otherwise aliases land province zero.
+        if rules.physicalContact && region < 0 { return Int.min + cell }
+        return -1 - region
     }
     func area(_ cell: Int, _ rules: Rules) -> String {
         let q = Int(graph.provinces[cell])
@@ -180,7 +190,8 @@ public struct ContactMotion {
             nations.append(f.nation)
             withdrawing.append(f.withdrawing)
         }
-        let reach2 = rules.reach * rules.reach
+        let landReach = rules.contactReach(sea: false) + EncounterGeometry.contactSlack
+        let seaReach = rules.contactReach(sea: true) + EncounterGeometry.contactSlack
         let physical = rules.physicalContact
         @inline(__always)
         func intPairKey(_ i: Int, _ j: Int) -> UInt64 {
@@ -208,14 +219,19 @@ public struct ContactMotion {
             if !rules.enemy(nations[ai], nations[bi]) { return false }
             if (!sea || physical) && (withdrawing[ai] || withdrawing[bi]) { return false }
             if physical {
+                let range = sea ? seaReach : landReach
                 let dx = pts[ai].x - pts[bi].x, dy = pts[ai].y - pts[bi].y
-                return dx * dx + dy * dy <= reach2 && !separatedByLake(ai, bi)
+                return dx * dx + dy * dy <= range * range && !separatedByLake(ai, bi)
             }
             return true
         }
         for c in old {
             guard let ai = indexByKey[c.a], let bi = indexByKey[c.b] else { continue }
             let isSea = c.area.hasPrefix("sea/")
+            if physical && !c.area.hasPrefix("gate/") &&
+                (isSea != graph.isSea(cells[ai]) || areaKey(cells[ai], rules) != areaKey(cells[bi], rules)) {
+                continue
+            }
             let departed = isSea && (withdrawing[ai] || withdrawing[bi]) && areaKey(cells[ai], rules) != areaKey(cells[bi], rules)
             if !departed && pts[ai] == c.pointA && pts[bi] == c.pointB && Int(graph.ids[cells[ai]]) == c.cellA && Int(graph.ids[cells[bi]]) == c.cellB && eligibleIdx(ai, bi, sea: isSea) {
                 put(ai, bi, c)
@@ -235,12 +251,14 @@ public struct ContactMotion {
             let gc = group.count
             if gc < 2 { continue }
             let sea = ar < 0
+            let range = sea ? seaReach : landReach
+            let reach2 = range * range
             var war = false, name: String?
             if physical && gc >= 12 {
                 // v38.0.3 O(N) 空间网格分桶：大决战同州集结 12–100+ 军团时避免 O(G^2) 两两全扫！
                 let hitPairs = NativeWorldStore.spatialPhysicalPairs(
                     group: group, pts: pts, nations: nations, withdrawing: withdrawing,
-                    sea: sea, reach: rules.reach, enemy: rules.enemy
+                    sea: sea, reach: range, enemy: rules.enemy
                 )
                 for (ai, bi) in hitPairs where !separatedByLake(ai, bi) {
                     let resolvedArea = name ?? area(cells[ai], rules)
@@ -478,9 +496,7 @@ public struct ContactMotion {
         seaNationTagBuf: inout [Int: Int],
         meetGroupsBuf: inout [Int: [Int]],
         rules: Rules,
-        initialDt: Double,
-        remaining: Double,
-        seconds: Double
+        initialDt: Double
     ) -> (dt: Double, meetingHit: Bool) {
         var dt = initialDt
         var meetingHit = false
@@ -498,6 +514,13 @@ public struct ContactMotion {
         if !movingSeaAreasBuf.isEmpty { movingSeaAreasBuf.removeAll(keepingCapacity: true) }
         for m in movers {
             let ar = areaOf[m.f]
+            // Arrival in another province can create a new contact even if
+            // this province is peaceful. Do not round a border event up to
+            // the frame quantum or a unit can cross and fight a step late.
+            if m.time < dt && !m.seg.local && !forces[m.f].travel.crossed &&
+                ar != areaKey(m.seg.b, rules) {
+                dt = m.time
+            }
             if ar >= 0 && ar < landCap {
                 landMovingStamp[ar] = curStamp
             } else {
@@ -566,7 +589,11 @@ public struct ContactMotion {
                 for idx in list { hotFlags[idx] = true }
             }
             var vel = [TravelPoint](repeating: zero, count: forces.count)
-            for m in movers where m.time > 0 && m.time.isFinite && hotFlags[m.f] {
+            for m in movers where m.time.isFinite && hotFlags[m.f] {
+                // Never extrapolate a short leg beyond a turn, gate or halt.
+                // Recompute velocities there before looking for later contact.
+                dt = min(dt, m.time)
+                if dt == 0 { return (0, false) }
                 let p = posArr[m.f].point
                 let end = m.seg.local || forces[m.f].travel.crossed ? m.seg.end : m.seg.gate
                 vel[m.f] = TravelPoint(x: (end.x - p.x) / m.time, y: (end.y - p.y) / m.time)
@@ -576,14 +603,15 @@ public struct ContactMotion {
                 // from a moving force and visit two movers once in key order.
                 for ai in group where !forces[ai].withdrawing && vel[ai] != zero {
                     let pa = posArr[ai].point, va = vel[ai]
+                    let reach = rules.contactReach(sea: areaOf[ai] < 0)
                     for bi in group where bi != ai && !forces[bi].withdrawing {
                         if bi < ai && vel[bi] != zero { continue }
                         if !rules.enemy(forces[min(ai, bi)].nation, forces[max(ai, bi)].nation) { continue }
                         let pb = posArr[bi].point, vb = vel[bi]
-                        var hit = EncounterGeometry.meetingTime(pa, va, pb, vb, limit: dt, reach: rules.reach)
+                        var hit = EncounterGeometry.meetingTime(pa, va, pb, vb, limit: dt, reach: reach)
                         if areaOf[ai] >= 0, forces[ai].kind == .army, forces[bi].kind == .army,
-                           hit != nil || EncounterGeometry.touching(pa, pb, reach: rules.reach) {
-                            hit = shoreMeeting(pa, va, pb, vb, entry: hit, limit: dt, reach: rules.reach)
+                           hit != nil || EncounterGeometry.touching(pa, pb, reach: reach) {
+                            hit = shoreMeeting(pa, va, pb, vb, entry: hit, limit: dt, reach: reach)
                         }
                         if let t = hit {
                             dt = min(dt, t)
@@ -593,9 +621,8 @@ public struct ContactMotion {
                 }
             }
         }
-        // Two columns a rounding error from engaging were stepped towards each other by rounding
-        // errors, tens of thousands of whole-map passes in one call: a meeting takes a real step.
-        if meetingHit { dt = min(remaining, max(dt, seconds / 4096)) }
+        // Rebuilding contacts tolerates sub-nanounit offset rounding. An
+        // arbitrary time floor here would send fast columns beyond the target.
         return (dt, meetingHit)
     }
 
@@ -832,16 +859,16 @@ public struct ContactMotion {
                     seaNationTagBuf: &seaNationTagBuf,
                     meetGroupsBuf: &meetGroupsBuf,
                     rules: rules,
-                    initialDt: dt,
-                    remaining: remaining,
-                    seconds: seconds
+                    initialDt: dt
                 )
                 dt = narrowed.dt
                 meetingHit = narrowed.meetingHit
             }
             if Profile.enabled { Profile.add("a.meet", Date.timeIntervalSinceReferenceDate - t1) }
-            if dt > 0 {
-                for m in movers {
+            if dt > 0 || !credit.isEmpty {
+                // A previously batched leg may already have paid for the
+                // next gate. Settle just those zero-time legs before retesting.
+                for m in movers where dt > 0 || m.time == 0 {
                     let o = forces[m.f].travel.offset
                     forces[m.f].travel.offset = m.time <= dt ? m.end : m.seg.local ? min(m.end, o + (dt + m.bonus) * m.speed) : o + (dt + m.bonus) * m.speed
                     if !credit.isEmpty { credit[m.f] = m.time <= dt ? dt - m.time : 0 }

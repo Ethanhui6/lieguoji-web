@@ -3,8 +3,10 @@ import Foundation
 /// Physical encounter math; epsilon is numerical tolerance, not a province-sized attack range.
 public enum EncounterGeometry {
     static let epsilon = 0.00001
-    /// Within `reach` of each other (the numerical tolerance by default; app worlds use the engagement
-    /// distance, about two army icons, see ForceBridge.engageReach).
+    /// Reconstructing a point from a path offset can round a boundary hit
+    /// outwards. Use the same sub-nanounit slack in both spatial searches.
+    static let contactSlack = 1e-10
+    /// Within `reach` of each other, in world coordinates.
     static func touching(_ a: TravelPoint, _ b: TravelPoint, reach: Double = epsilon) -> Bool {
         let x = a.x - b.x, y = a.y - b.y
         return x * x + y * y <= reach * reach
@@ -22,10 +24,12 @@ public enum EncounterGeometry {
         }
         // |p + v t| = reach: the smaller root, when they start outside reach.
         let half = x * vx + y * vy, c = x * x + y * y - reach * reach
-        guard c > 0 else { return nil }
+        guard c > 0, half < 0 else { return nil }
         let disc = half * half - speed2 * c
         guard disc >= 0 else { return nil }
-        let t = (-half - disc.squareRoot()) / speed2
+        // Rationalize the smaller root to keep a tiny gap when opponents
+        // start almost touching. Do not advance the clock past first contact.
+        let t = c / (-half + disc.squareRoot())
         return t > 0 && t <= limit ? t : nil
     }
 }

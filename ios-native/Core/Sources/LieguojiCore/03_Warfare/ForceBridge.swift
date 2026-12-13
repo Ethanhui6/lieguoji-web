@@ -157,9 +157,13 @@ public final class ForceBridge {
     public static func json(_ c: ForceContact) -> JS {
         let o = JS.object(); o.a = JS(c.a); o.b = JS(c.b); o.cellA = JS(c.cellA); o.cellB = JS(c.cellB); o.pointA = json(c.pointA); o.pointB = json(c.pointB); o.area = JS(c.area); return o
     }
-    /// The engagement distance of app worlds, in engine units: eighteen display units, so columns meet
-    /// in the field and at the border, not only at the city they march on.
+    /// Existing naval range. Older callers supply a single reach for both domains.
     public static func engageReach(_ r: JS) -> Double { 18 * max(0.0001, r.scale.optionalNumber ?? 1) }
+    /// A field column occupies a radius of 1.75 world units. Two columns meet
+    /// edge to edge, independent of camera zoom, emblem size or render tier.
+    static func columnReach(_ r: JS) -> Double { (1.75 + 1.75) * max(0.0001, r.scale.optionalNumber ?? 1) }
+    /// Keep the existing city perimeter separate from moving formations.
+    static func siegeReach(_ r: JS) -> Double { 18 * max(0.0001, r.scale.optionalNumber ?? 1) }
     /// The motion rules of the run: war between nations, water province of a sea face, province ids.
     public func rules(_ r: JS, soa existingSoA: WorldSoA? = nil, canEnter: @escaping (MovingForce, Int) -> Bool = { _, _ in false }, speed: @escaping (MovingForce, Int) -> Double = { _, _ in 0 }) -> ContactMotion.Rules {
         let enemyFn: (Int, Int) -> Bool
@@ -216,6 +220,7 @@ public final class ForceBridge {
         )
         rules.physicalContact = r.regimes.enabled.isTruthy
         rules.reach = Self.engageReach(r)
+        if UnitKinds.enabled && rules.physicalContact { rules.landReach = Self.columnReach(r) }
         rules.hasAnyWar = anyWarNow
         return rules
     }

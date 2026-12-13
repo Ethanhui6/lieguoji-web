@@ -9,7 +9,17 @@ final class DefensePositionTests: XCTestCase {
         func read(_ path: String) throws -> Data { try Data(contentsOf: resources.appendingPathComponent(path)) }
         try NativeEngine.loadCatalogs(traits: read("Catalog/traits.json"), nobleCultures: read("Catalog/noble-cultures.json"),
                                       cultures: read("World/cultures.json"))
-        defer { Session.uninstall() }
+        let oldUnits = UnitKinds.enabled
+        let oldTemper = DeclarationEngine.temper, oldPact = DeclarationEngine.pact
+        let oldStance = DeclarationEngine.stance, oldAutonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = oldUnits
+            DeclarationEngine.temper = oldTemper
+            DeclarationEngine.pact = oldPact
+            DeclarationEngine.stance = oldStance
+            ArmyAutonomy.temper = oldAutonomy
+        }
         let engine = try NativeEngine(world: Data(contentsOf: here.appendingPathComponent("Golden/bridge-world.json")))
         engine.enableAppRules()
         let r = engine.run

@@ -138,9 +138,7 @@ struct ArmyOrderReceipt: Decodable, Equatable {
     }
 
     var stamp: String {
-        let date = day.map { "第 \($0) 日" } ?? "日期未记载"
-        guard let tick, tick >= 0 else { return date }
-        return date + " · 推演第 \(tick) 刻"
+        day.map { "第 \($0) 日" } ?? "日期未记载"
     }
 
     var title: String {
@@ -166,12 +164,25 @@ private struct ArmyOrderBook {
     let orders: [ArmyOrderReceipt]
     let rejection: ArmyOrderReceipt?
     let observationNotice: String?
+    /// 服务返回空（仍在当前世界与军团内）即加载失败，与旧档未附记录分开。
+    let failed: Bool
+    /// 与 orders 一一对应。同日多道才标“同日第几道”，序号按签发先后，不用推演刻数。
+    let marks: [String?]
+    let hidden: Int
 
     init(_ service: ArmyService?, day: Int) {
-        orders = (service?.orders ?? []).reversed().filter { $0.recorded(by: day) }.prefix(UnitOrderLedger.maxChanges).map { $0 }
+        let all = (service?.orders ?? []).reversed().filter { $0.recorded(by: day) }
+        orders = all.prefix(UnitOrderLedger.maxChanges).map { $0 }
+        hidden = all.count - orders.count
+        marks = orders.indices.map { index in
+            guard let date = all[index].day else { return nil }
+            let same = all.filter { $0.day == date }.count
+            guard same > 1 else { return nil }
+            return "同日第 \(all[index...].filter { $0.day == date }.count) 道，共 \(same) 道"
+        }
         rejection = service?.lastRejection.flatMap { $0.recorded(by: day) ? $0 : nil }
-        observationNotice = service == nil ? "暂未读到军令记录。收起再展开可重试。"
-            : service?.orders == nil ? "此档未附生效军令记录。" : nil
+        failed = service == nil
+        observationNotice = service != nil && service?.orders == nil ? "这个存档没有保存军令履历。" : nil
     }
 }
 
@@ -217,10 +228,12 @@ struct ArmyRecordScope: Hashable {
     @State private var expanded = false
     @State private var rows: [UnitOrderLedger.Change] = []
     @State private var book: ArmyOrderBook?
+    @State private var attempt = 0
 
     private struct Refresh: Equatable {
         let observation: Observation
         let period: Int
+        let attempt: Int
     }
 
     init(model: GameModel, reading: UnitOrderReading) {
@@ -268,6 +281,7 @@ struct ArmyRecordScope: Hashable {
             if old.session != now.session || old.reading.key != now.reading.key || old.active != now.active {
                 expanded = false
                 book = nil
+                attempt = 0
                 rows = []
             }
             guard now.active, model.phase == .playing, !model.replayActive,
@@ -297,7 +311,7 @@ struct ArmyRecordScope: Hashable {
                 let scope = ArmyRecordScope(model, reading.key.id)
                 // 状态或目标变化立即重查，无变化沿用履历的半月刷新间隔。
                 armyHistory
-                    .task(id: Refresh(observation: observed, period: receiveDay / 15)) {
+                    .task(id: Refresh(observation: observed, period: receiveDay / 15, attempt: attempt)) {
                         guard scope.world == observed.session.world, scope.epoch == observed.session.epoch else { return }
                         await scope.load(model) { service in
                             let result = ArmyOrderBook(service, day: model.state?.day ?? receiveDay)
@@ -319,18 +333,35 @@ struct ArmyRecordScope: Hashable {
     private var armyHistory: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let book {
-                if let notice = book.observationNotice {
+                if book.failed {
+                    Text("暂时无法读取军令记录。")
+                    Button {
+                        GameFeel.shared.tap()
+                        self.book = nil
+                        attempt &+= 1
+                    } label: {
+                        Text("重试读取").font(Theme.body).foregroundStyle(Theme.tealInk)
+                            .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: .infinity,
+                                   minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltStandard)
+                    .accessibilityIdentifier("army.orderHistory.retry")
+                    observations
+                } else if let notice = book.observationNotice {
                     Text(notice)
                     observations
                 } else {
                     Text("最近生效的军令").font(Theme.section).foregroundStyle(Theme.ink)
                     if book.orders.isEmpty {
-                        Text("尚无已记军令。")
+                        Text("尚无已生效的军令。")
                     } else {
-                        Text("新令在前，按下令时的目标与缘由记载。").font(Theme.caption)
+                        Text("新令在前，按下令时的目标与缘由记载。" + (book.hidden > 0
+                             ? "仅列最近 \(book.orders.count) 道，另有 \(book.hidden) 道较早记录未显示。" : ""))
+                            .font(Theme.caption)
                         ForEach(book.orders.indices, id: \.self) { index in
                             Divider2()
-                            receipt(book.orders[index], proposal: false)
+                            receipt(book.orders[index], proposal: false, mark: book.marks[index])
                         }
                     }
                 }
@@ -352,9 +383,10 @@ struct ArmyRecordScope: Hashable {
         .accessibilityIdentifier("army.orderHistory")
     }
 
-    private func receipt(_ order: ArmyOrderReceipt, proposal: Bool) -> some View {
+    private func receipt(_ order: ArmyOrderReceipt, proposal: Bool, mark: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(order.stamp).font(Theme.label).foregroundStyle(Theme.tealInk)
+            Text(mark.map { order.stamp + " · " + $0 } ?? order.stamp)
+                .font(Theme.label).foregroundStyle(Theme.tealInk)
             Text(order.title).font(Theme.body).foregroundStyle(Theme.ink)
             Text(order.targets(proposal: proposal)).font(Theme.body).foregroundStyle(Theme.ink)
             Text((proposal ? "未采纳原因　" : "当时缘由　") + order.explanation)

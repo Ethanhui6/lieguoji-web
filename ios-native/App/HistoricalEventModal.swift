@@ -951,18 +951,54 @@ struct HistoricalEventModalOverlay: View {
                 cartographicFallbackArt(height: height)
             }
 
-            // 恒深松烟柔暗角（采用 GiltTokens.Palette.mapScrim，确保深色模式不反白且标题恒定高对比）
+            // 轻柔画框压边（中部保持通透以保留史画细节，文字可读性由下方贴身局部衬底兜底）
             LinearGradient(
                 stops: [
-                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.46), location: 0.0),
-                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.08), location: 0.34),
-                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.32), location: 0.66),
-                    .init(color: GiltTokens.Palette.mapScrim.opacity(img != nil ? 0.88 : 0.76), location: 1.0)
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.34), location: 0.0),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.04), location: 0.34),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.14), location: 0.66),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.42), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .frame(height: height)
+            .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(modal.title)
+                    .font(Theme.kai(isLandscape ? 18 : 21))
+                    .foregroundStyle(Theme.onAccent)
+                    .lineLimit(2)
+                if !modal.headline.isEmpty {
+                    Text(modal.headline)
+                        .font(Theme.sans(11.5, weight: .medium))
+                        .foregroundStyle(Theme.onAccent.opacity(0.88))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 13)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .background {
+                // 随标题单双行与副题有无自适应的局部暗衬，上方 15pt 羽化过渡不遮画面中部
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [GiltTokens.Palette.mapScrim.opacity(0.0), GiltTokens.Palette.mapScrim.opacity(0.78)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 15)
+                    LinearGradient(
+                        colors: [GiltTokens.Palette.mapScrim.opacity(0.78), GiltTokens.Palette.mapScrim.opacity(0.92)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .padding(.top, -15)
+                .allowsHitTesting(false)
+            }
 
             // 竖屏顶部悬浮松烟墨日期铭牌与看战区/暂隐键
             if !isLandscape {
@@ -1008,22 +1044,6 @@ struct HistoricalEventModalOverlay: View {
                 .padding(.top, 10)
                 .frame(height: height, alignment: .top)
             }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(modal.title)
-                    .font(Theme.kai(isLandscape ? 18 : 21))
-                    .foregroundStyle(Theme.onAccent)
-                    .lineLimit(2)
-                if !modal.headline.isEmpty {
-                    Text(modal.headline)
-                        .font(Theme.sans(11.5, weight: .medium))
-                        .foregroundStyle(Theme.goldRim)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 13)
-            .padding(.bottom, 10)
         }
         .frame(height: height)
         .clipped()

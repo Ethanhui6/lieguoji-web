@@ -90,7 +90,6 @@ enum Theme {
 
     static let onAccent = GiltTokens.Palette.onAccent
     static let onSemanticFill = GiltTokens.Palette.onSemanticFill
-    static func contrastInk(on color: Color) -> Color { GiltTokens.Palette.contrastInk(on: color) }
     static let paper = GiltTokens.Palette.bar
     static let paperLight = GiltTokens.Palette.surfaceRaised
     static let paper2 = GiltTokens.Palette.surfaceRaised

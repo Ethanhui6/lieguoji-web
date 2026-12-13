@@ -2108,20 +2108,23 @@ struct HistoricalScenarioPublishSheet: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         Circle().fill(Names.color(pair.0.color)).frame(width: 9, height: 9)
-                                        Text(pair.0.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                                        Text("⚔").font(Theme.caption).foregroundStyle(atWar ? Theme.seal : Theme.ink2)
+                                        Text(pair.0.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                                        Text("⚔").font(Theme.caption).foregroundStyle(atWar ? Theme.seal : Theme.ink2).fixedSize()
                                         Circle().fill(Names.color(pair.1.color)).frame(width: 9, height: 9)
-                                        Text(pair.1.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+                                        Text(pair.1.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                                         Spacer(minLength: 4)
                                         Text(atWar ? "开局交战" : "和平")
                                             .font(Theme.caption)
                                             .foregroundStyle(atWar ? Theme.onSemanticFill : Theme.ink2)
+                                            .lineLimit(1)
+                                            .fixedSize()
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 3)
                                             .background(atWar ? Theme.seal : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(atWar ? Color.clear : Theme.hairline, lineWidth: 0.75))
+                                            .layoutPriority(1)
                                     }
-                                    .frame(minHeight: 38)
+                                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.giltRow)

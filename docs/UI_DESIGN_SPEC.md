@@ -16,7 +16,7 @@
    - **纯色主金与金属渐变底**（`Theme.amber`、`goldMetallicGradient`）→ 一律用 **`Theme.amberInk`**（恒深墨 `#1A1205`，永不用白字压金色）：纯 `amber` 为 6.40–11.14∶1；渐变按钮须核查字下**最亮与最暗两端**，`goldMetallicGradient` 专用高光/暗部端色在三主题全区间均为 5.47–13.20∶1（烟墨金 6.86–12.17∶1、白纸金线 5.47–9.28∶1、青碧舆图 8.47–13.20∶1）。
    - **主题自适应实心语义底**（`Theme.seal` / `Theme.danger` / `Theme.jade` / `Theme.tealInk`）→ 一律用 **`Theme.onSemanticFill`**（浅色/青碧 `#FBF8F2`，深色烟墨金自动切 `#1A1205`，九组不透明底 5.30–11.28∶1；`cinnabarGradient` 92% 末段合成亦 ≥ 5.54∶1）。
    - **半透明底与禁用态**：半透明层必须按其下方真实底色（`surfaceRaised` / `canvas`）做 Alpha 合成后再核对比度，禁止通过压低彩色按钮透明度（如 `seal.opacity(0.36/0.72)`）表达进行中或禁用态；**进行中**应保持清晰进度条与高对比文字，**禁用态**统一用中性凹槽底 `Theme.wash` + 次墨 `Theme.ink2` + `Theme.hairline` 轮廓（三主题 4.77–6.67∶1）。
-   - **自选任意色**（如国色调色板）：按实际 WCAG 相对亮度对比度择墨（`GiltTokens.Palette.contrastInk(on:)`）；当 `#737373`–`#7C7C7C` 等中灰段两种墨色均不足 4.5∶1 时，必须通过 `GiltTokens.Palette.contrastBadge(on:)` 加恒深底衬 `mapScrim(0.88)` 或将原色作为独立色样（配中性底与 `Theme.ink`，三主题 10.64–14.51∶1），同时完整保留原始写入色值。
+   - **自选任意色**（如国色调色板）：优先分离色样与文字——原色仅作为独立色点展示并原样写入，操作按钮文字落在稳定中性底 `Theme.wash` + `Theme.ink`（三主题恒定 10.64–14.51∶1），从根源消除中灰段与任意 RGB 色域上的对比不足。
    - **严禁**拿会随暗色反黑的 `Theme.paper2` / `Theme.paperLight` 做按钮文字，也**严禁**拿会随暗色反白的 `Theme.ink` 做阴影、弹窗压暗幕布或图片暗角。
 3. **统一连续圆角体系（`GiltTokens.Radius`，全站 `style: .continuous`）**：
    - 轻标签 / 分段芯片：`10pt`（`Radius.chip`）；

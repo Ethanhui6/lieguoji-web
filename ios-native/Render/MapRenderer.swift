@@ -220,50 +220,147 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private struct PalaceAssets {
         let pipeline: MTLRenderPipelineState
         let depth: MTLDepthStencilState
-        let far: MTLBuffer
-        let near: MTLBuffer
+        let baseSeaDepth: MTLDepthStencilState
+        let meshes: [MTLBuffer]
 
         init?(device: MTLDevice, pipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
-            // Land wrote 0. Sea is still clear (1). The closest solid surface wins.
             ds.depthCompareFunction = .greaterEqual
             ds.isDepthWriteEnabled = true
-            func mesh(_ detail: Bool) -> MTLBuffer? {
-                let vertices = PalaceMesh.make(detail: detail)
-                return vertices.withUnsafeBytes { bytes -> MTLBuffer? in
-                    guard let p = bytes.baseAddress else { return nil }
-                    return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
+            guard let depth = device.makeDepthStencilState(descriptor: ds) else { return nil }
+            ds.depthCompareFunction = .less
+            guard let sea = device.makeDepthStencilState(descriptor: ds) else { return nil }
+            var buffers: [MTLBuffer] = []
+            for shape in 0...3 {
+                for detail in [false,true] {
+                    let vertices = shape == 3 ? PalaceMesh.make(detail: detail) : PalaceMesh.town(variant: shape, detail: detail)
+                    let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
+                        guard let p = bytes.baseAddress else { return nil }
+                        return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
+                    }
+                    guard let result else { return nil }
+                    buffers.append(result)
                 }
             }
-            guard let depth = device.makeDepthStencilState(descriptor: ds),
-                  let far = mesh(false), let near = mesh(true) else { return nil }
             self.depth = depth
+            self.baseSeaDepth = sea
             self.pipeline = pipeline
-            self.far = far
-            self.near = near
+            self.meshes = buffers
         }
     }
 
-    /// A single sample city. Keep other cultures and modern scenarios on their own emblems.
-    func palaceSite(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> SIMD2<Float>? {
-        guard palaceAssets != nil, display.cityIcons, display.tabletop != false,
-              metalLabels?.isModernEra == false, lens.pitch > 0.02, lens.scale > 8 else { return nil }
-        var site: SIMD2<Float>?
-        var best = Double.infinity
-        for n in map.meta.nations where n.culture == "chinese" && map.meta.cities.indices.contains(n.capital) {
-            let city = map.meta.cities[n.capital]
-            let p = lens.toScreen(x: Double(city.x), y: Double(city.y), viewport: vp)
-            let dx = abs(p.x - vp.width * 0.5), dy = abs(p.y - vp.height * 0.5)
-            let pad = 5.8 * lens.scale
-            guard dx < vp.width * 0.5 + pad, dy < vp.height * 0.5 + pad else { continue }
-            let distance = dx*dx + dy*dy
-            if distance < best {
-                site = SIMD2(city.x, city.y)
-                best = distance
+    private var settlementLayout: SettlementLayout?
+    private let settlementPicker: CellPicker?
+    private var layoutGeneration: UInt = 0
+    private var layoutBuilding = false
+
+    // Build static shoreline and neighbour distances off the gesture thread. At most one worker
+    // holds a map. An editor burst collapses to the most recent layout when that worker returns.
+    private func prepareSettlementLayout() {
+        guard !released, !layoutBuilding, palaceAssets != nil, settlementLayout == nil else { return }
+        let target = map, generation = layoutGeneration, picker = settlementPicker
+        layoutBuilding = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let layout = SettlementLayout(target, picker: picker)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released else { return }
+                self.layoutBuilding = false
+                guard generation == self.layoutGeneration else { self.prepareSettlementLayout(); return }
+                self.settlementLayout = layout
+                self.settlementFrame = nil
+                if self.camera.scale > 8 { self.onOutlines?() }
             }
         }
-        return site
     }
+
+    private func invalidateSettlements() {
+        layoutGeneration &+= 1
+        settlementLayout = nil
+        settlementModels.removeAll(keepingCapacity: true)
+        drawnSettlements.removeAll(keepingCapacity: true)
+        settlementFrame = nil
+        settlementCapitals = nil
+    }
+
+    private var settlementFrame: (camera: MapCamera, width: Double, height: Double, modern: Bool)?
+    private var settlementModels: [SettlementLayout.Instance] = []
+    private var settlementCapitals: [Int: Bool]?
+    private(set) var drawnSettlements: [SettlementLayout.Instance] = []
+    private var settlementBatches = Array(repeating: [SIMD4<Float>](), count: 8)
+
+    /// The lens toolbar and Metal draw pass use one visibility query. Keep the last actually
+    /// drawn list separate so taps cannot pick an instance that has not reached a frame.
+    private func settlements(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> [SettlementLayout.Instance] {
+        guard palaceAssets != nil, landDepthState != nil, seaDepthState != nil, noDepthState != nil,
+              let labels = metalLabels, display.cityIcons, display.tabletop != false,
+              lens.pitch > 0.02, lens.scale > 8 else { return [] }
+        let modern = labels.isModernEra
+        if let f = settlementFrame, f.camera == lens, f.width == vp.width, f.height == vp.height, f.modern == modern {
+            return settlementModels
+        }
+        guard settlementLayout != nil else { prepareSettlementLayout(); return [] }
+        if settlementCapitals == nil {
+            var capitals: [Int: Bool] = [:]
+            for n in map.meta.nations where map.meta.cities.indices.contains(n.capital) {
+                capitals[n.capital] = n.culture == "chinese"
+            }
+            settlementCapitals = capitals
+        }
+        guard let settlementLayout, let settlementCapitals else { return [] }
+        settlementModels = settlementLayout.visible(camera: lens, viewport: vp, modern: modern,
+                                                    capitals: settlementCapitals, previous: settlementModels)
+        settlementFrame = (lens, vp.width, vp.height, modern)
+        return settlementModels
+    }
+
+    private func nearestPalace(_ items: [SettlementLayout.Instance], camera lens: MapCamera) -> SIMD2<Float>? {
+        var winner: SIMD2<Float>?
+        var best = Double.infinity
+        for item in items where item.shape == 3 {
+            let d = lens.screenDelta(Double(item.anchor.x)-lens.centerX, Double(item.anchor.y)-lens.centerY)
+            let r = d.x*d.x + d.y*d.y
+            if r < best { best = r; winner = item.anchor }
+        }
+        return winner
+    }
+
+    func settlementTourSites() -> (town: Int?, shore: Int?) {
+        settlementLayout?.tourSites(excluding: Set(map.meta.nations.map(\.capital))) ?? (nil, nil)
+    }
+
+    func hasSettlement(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> Bool {
+        !settlements(camera: lens, viewport: vp).isEmpty
+    }
+
+    private func drawSettlements(_ items: [SettlementLayout.Instance], encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        drawnSettlements = items
+        metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
+        metalLabels?.setSettlementModels(items)
+        guard !items.isEmpty, let assets = palaceAssets else { return }
+        let light = lampLevel
+        for i in settlementBatches.indices { settlementBatches[i].removeAll(keepingCapacity: true) }
+        for item in items {
+            let slot = item.shape * 2 + (item.detailed ? 1 : 0)
+            settlementBatches[slot].append(SIMD4(item.center.x,item.center.y,light,item.factor))
+        }
+        encoder.setDepthStencilState(assets.depth)
+        encoder.setRenderPipelineState(assets.pipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        for slot in settlementBatches.indices where !settlementBatches[slot].isEmpty {
+            let mesh = assets.meshes[slot]
+            encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+            settlementBatches[slot].withUnsafeBytes { bytes in
+                guard let start = bytes.baseAddress else { return }
+                encoder.setVertexBytes(start, length: bytes.count, index: 3)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0,
+                                       vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride,
+                                       instanceCount: bytes.count / MemoryLayout<SIMD4<Float>>.stride)
+            }
+        }
+        if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+    }
+
+
     private let deskPipeline: MTLRenderPipelineState
     private let mountPipeline: MTLRenderPipelineState
     private let mountTextures: ScrollTextures
@@ -532,7 +629,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var iconZoom: Float = 1
         var pad2: Float = 0
         var pad3: Float = 0
-        var pad4: Float = 0
+        var seaDepthBias: Float = 0
         var landTint: SIMD4<Float> = SIMD4(1, 1, 1, 1)
         var seaTint: SIMD4<Float> = SIMD4(1, 1, 1, 1)
         /// CPU 预计算四季权重 `(winter, spring, summer, autumn)`，片元零三角函数运算。
@@ -612,7 +709,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return buf
     }
 
-    init?(view: MTKView, map: WorldMap, parchmentURL: URL?, unitURL: (String) -> URL? = { _ in nil }) {
+    init?(view: MTKView, map: WorldMap, picker: CellPicker? = nil, parchmentURL: URL?, unitURL: (String) -> URL? = { _ in nil }) {
+        self.settlementPicker = picker
         _ = unitURL
         guard let device = view.device, let queue = device.makeCommandQueue() else {
             NSLog("Lieguoji Metal: no rendering device or command queue")
@@ -955,6 +1053,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
         }
         // v39.3.9：错峰延后后台州格索引、增量国界缓存与 3D 地形晕渲烘焙，削平开局切世界瞬间真机 Jetsam 内存尖峰并保 60/120fps 转场零卡顿。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.prepareSettlementLayout()
+        }
         let warmMap = map
         let warmWork = workRevision.replaceMap()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
@@ -1144,9 +1245,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scratchClusterNext.removeAll(keepingCapacity: false)
         scratchClusterScratch.removeAll(keepingCapacity: false)
         culledWorldRect = .null
+        invalidateSettlements()
         pathMotions.removeAll(keepingCapacity: false)
         arriving.removeAll(keepingCapacity: false)
         clearMarchInk()
+        armyFramePending = false
         armySprites.removeAll(keepingCapacity: false)
         dying.removeAll(keepingCapacity: false)
         deathDelays.removeAll(keepingCapacity: false)
@@ -1471,6 +1574,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let work = workRevision.replaceMap()
         workRevision.installColours(work)
         workRevision.installGeometry(work)
+        invalidateSettlements()
         map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
         let mesh = CellMesh(map: next)
@@ -1606,6 +1710,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let noStatic = replayFast || skipStatic
         let doFade = animateColors ?? !replayFast
         ink?.scrubbingReplay = skipOutlines
+        // Borders change far more often than settlements. Never rebuild coast distances for a treaty.
+        let sameCities = next.meta.cities.count == map.meta.cities.count && next.meta.cities.withUnsafeBufferPointer { new in
+            map.meta.cities.withUnsafeBufferPointer { old in
+                new.baseAddress == old.baseAddress || new.elementsEqual(old, by: {
+                    $0.x == $1.x && $0.y == $1.y && $0.province == $1.province && $0.id == $1.id
+                })
+            }
+        }
+        if !sameCities || next.coast.count != map.coast.count { invalidateSettlements() }
+        settlementFrame = nil
+        settlementCapitals = nil
         map = next
         if !coastRefined && !next.coast.isEmpty {
             // 同一格网由预览切到完整世界。浅滩与湖色均来自原边，
@@ -2543,11 +2658,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var legLength: CFTimeInterval = 0.3
     private var fresh = Set<String>()
     private var chasing = false
+    private var armyFramePending = false
     var tweenDuration: CFTimeInterval = 0.3
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -2746,7 +2862,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             lastArrivalTime = now
             var previousReorg = Set<String>()
             var previousFighting = Set<String>()
-            for s in armySprites {
+            // 纯 Metal 的连续行军只在可绘制帧里合批。名单或选择改变仍同步更新命中。
+            var deferArmyFrame = !snap && showArmies && metalLabels != nil && reveal >= 1 &&
+                simDaysPerSecond > 0.001 && lastViewportSize.width > 1 && lastViewportSize.height > 1 &&
+                !armySprites.isEmpty && armySprites.count == sprites.count
+            for (index, s) in armySprites.enumerated() {
+                if deferArmyFrame {
+                    let next = sprites[index]
+                    deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
+                        next.fighting == s.fighting && next.reorganizing == s.reorganizing
+                }
                 if s.reorganizing { previousReorg.insert(s.key) }
                 if s.fighting { previousFighting.insert(s.key) }
             }
@@ -2963,7 +3088,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             cachedPlacedSprites.removeAll(keepingCapacity: true)
             cachedPlacedSpritesTime = -1
             chasing = !snap || hasActivePathMotions
-            rebuildArmies(at: now)
+            if deferArmyFrame && arriving.isEmpty && awaitingContact.isEmpty && dying.isEmpty {
+                // 轨迹、时间戳与查询缓存已在上面更新。GPU 忙或没有 drawable 时保留最新一帧。
+                armyFramePending = true
+            } else {
+                rebuildArmies(at: now)
+            }
         }
         if points != routePoints {
             routePoints = points
@@ -2985,6 +3115,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let armyRoleBuffers = SpriteBatchStore<SpriteInstance>()
 
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
+        armyFramePending = false
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
         // 没有退场动画时直接读取当前精灵数组，不在每一帧逐个复制。
@@ -3002,7 +3133,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if !scratchGhosts.isEmpty { scratchGhosts.removeAll(keepingCapacity: true) }
         for g in dying { scratchGhosts.insert(g.key) }
         let ghosts = scratchGhosts
-        let iconSize = Float(2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6)
+        let baseSize: Double = 2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6
+        let iconSize = Float(baseSize)
         let dt = lastEvalFrameTime > 0 ? min(0.05, max(0.001, frameNow - lastEvalFrameTime)) : (1.0 / 120.0)
         lastEvalFrameTime = frameNow
         let dampFactor = Float(1.0 - exp(-dt * 12.0))
@@ -3402,7 +3534,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             iconZoom: Float(Self.iconZoom(camera.scale)),
             pad2: isTerrainMode ? 1.0 : landscapeWeight,
             pad3: landscapeWeight,
-            pad4: 0,
+            seaDepthBias: 0,
             landTint: tints.land,
             seaTint: tints.sea,
             seasonWeights: tints.weights,
@@ -3446,8 +3578,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return !vis.isNull && !culledWorldRect.contains(vis)
             }()
             // advanceChase 已按当前帧统一计算路径是否仍在推进，无需再次扫描 pathMotions。
-            if chasing || !dying.isEmpty || needsFrustumRefill || usesCompactArmies != compactArmies {
-                rebuildArmies(at: frameTime)
+            if armyFramePending || chasing || !dying.isEmpty || needsFrustumRefill || usesCompactArmies != compactArmies {
+                // 手势帧的时间可能早于刚收到的数据。即使动画已经结束，仍须提交最后一次变更。
+                rebuildArmies(at: armyFramePending ? max(legStart, frameTime) : frameTime)
             }
         }
         metalLabels?.flushMipmapsIfNeeded(commandBuffer: buffer, now: frameTime)
@@ -3548,8 +3681,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if stage >= 1 && canDrawLand, let landDepthState, let seaDepthState {
                 encoder.setDepthStencilState(landDepthState)
                 drawLandPass()
-                encoder.setDepthStencilState(seaDepthState)
+                // Land is 0. Only the map sea writes 1/32, leaving the desk at 1.
+                // Buildings can now project eaves over water without punching through the scroll.
+                // Restore read-only comparison before maritime borders and relief.
+                if let assets = palaceAssets, !settlements(camera: camera, viewport: (vpW, vpH)).isEmpty {
+                    u.seaDepthBias = 1.0 / 32.0
+                    encoder.setDepthStencilState(assets.baseSeaDepth)
+                } else {
+                    encoder.setDepthStencilState(seaDepthState)
+                }
                 quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height)
+                u.seaDepthBias = 0
+                encoder.setDepthStencilState(seaDepthState)
                 // v38.0.7 真实海上领土图层（严格复用 Early-Z 海域深度测试，仅画在海面上零压盖陆地）
                 if let mFill = maritimeOverlay, mFill.count > 0 {
                     let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
@@ -3716,22 +3859,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
             borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
             if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
-            let palace = stage >= 1 && canDrawLand
-                ? palaceSite(camera: camera, viewport: (vpW, vpH)) : nil
-            metalLabels?.palaceCenter = palace
-            if let site = palace, let assets = palaceAssets {
-                let mesh = camera.scale >= 18 ? assets.near : assets.far
-                let t = min(1, max(0, Float(camera.scale - 8) / 5))
-                var place = SIMD4<Float>(site.x, site.y, lampLevel, 0.26 + 0.74*t*t*(3 - 2*t))
-                encoder.setDepthStencilState(assets.depth)
-                encoder.setRenderPipelineState(assets.pipeline)
-                encoder.setVertexBuffer(mesh, offset: 0, index: 0)
-                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.setVertexBytes(&place, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0,
-                                       vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride)
-                if let noDepthState { encoder.setDepthStencilState(noDepthState) }
-            }
+            let cities = stage >= 1 && canDrawLand
+                ? settlements(camera: camera, viewport: (vpW, vpH)) : []
+            drawSettlements(cities, encoder: encoder, uniforms: &u)
             if display.cityIcons {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {

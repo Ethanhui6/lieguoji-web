@@ -276,6 +276,7 @@ final class MetalLabelRenderer {
     private var nationalMotionEnds: CFTimeInterval = 0
     private var bakedPlacementOrder: [Int]?
     private var cityItems: [CityItem] = []
+    private var cityViewport = CityViewport(points: [], width: 0, height: 0)
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
     private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
@@ -291,6 +292,15 @@ final class MetalLabelRenderer {
     }
     var palaceCenter: SIMD2<Float>? {
         didSet { if oldValue != palaceCenter { cityFrame = nil } }
+    }
+    private var models: [SettlementLayout.Instance] = []
+    private var modelRadii: [SIMD2<Float>:Float] = [:]
+    func setSettlementModels(_ items: [SettlementLayout.Instance]) {
+        guard models != items else { return }
+        models = items
+        modelRadii.removeAll(keepingCapacity: true)
+        for item in items { modelRadii[item.anchor] = item.labelRadius }
+        cityFrame = nil
     }
     private var cityFrame: CityFrame?
     private var cityVertexCount = 0
@@ -770,6 +780,8 @@ final class MetalLabelRenderer {
             }
         }
         cityItems = result
+        cityViewport = CityViewport(points: result.map { (Double($0.x), Double($0.y)) },
+                                    width: Double(map.width), height: Double(map.height))
         cityTextGrid = MapLODLayout.SpatialGrid()
         cityFrame = nil
         cityNeedsFrame = false
@@ -1437,18 +1449,22 @@ final class MetalLabelRenderer {
         candidates.reserveCapacity(min(cityItems.count, 240))
         var fontPxByIdx = [Int: Float]()
 
-        for idx in cityItems.indices {
+        for idx in cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH) {
             let c = cityItems[idx]
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
             if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { continue }
             let projected = project(c.x - cx, c.y - cy)
             let sx = projected.x, sy = projected.y
-            if !isSel && (sx < -24 || sx > vpW + 24 || sy < -24 || sy > vpH + 24) { continue }
+            let modelRadius = modelRadii.isEmpty ? nil : modelRadii[SIMD2(c.x,c.y)]
+            let margin = max(24, (modelRadius ?? 0) * scale)
+            if !isSel && (sx < -margin || sx > vpW + margin || sy < -margin || sy > vpH + margin) { continue }
 
             let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
-            let hasPalace = palaceCenter == SIMD2(c.x, c.y)
-            let emblemR = hasPalace ? scale * 4.6 : MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
-            if showIcons && emFade > 0.02 && !hasPalace {
+            let emblemR = modelRadius.map { $0 * scale } ?? MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
+            if modelRadius != nil {
+                cityTextGrid.insert(.init(minX: sx - emblemR, maxX: sx + emblemR, minY: sy - emblemR, maxY: sy + emblemR))
+            }
+            if showIcons && emFade > 0.02 && modelRadius == nil {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
                 emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)

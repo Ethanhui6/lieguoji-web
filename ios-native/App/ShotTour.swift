@@ -563,6 +563,25 @@ enum ShotTour {
             c.display.palaceNight = true
             await wait(1.35)
             await shoot("55c-capital-night")
+            c.display.palaceNight = false
+            if let sites = c.renderer?()?.settlementTourSites() {
+                for (name, index) in [("55d-town", sites.town), ("55e-town-shore", sites.shore)] {
+                    guard let index, map.meta.cities.indices.contains(index), scenarioStage == -1 else { continue }
+                    let target = map.meta.cities[index]
+                    c.fly(x: Double(target.x), y: Double(target.y))
+                    await wait(1.25)
+                    if let current = c.cameraScale?(), current.scale > 0 { c.zoom(34 / current.scale) }
+                    await wait(1.1)
+                    guard let item = c.renderer?()?.drawnSettlements.first(where: { $0.city == index }),
+                          item.shape < 3, item.detailed, item.anchor == SIMD2(target.x,target.y) else { continue }
+                    await shoot(name)
+                    if index == sites.shore {
+                        c.display.palaceNight = true
+                        await wait(1.35)
+                        await shoot("55f-town-shore-night")
+                    }
+                }
+            }
             c.display = old
         }
         guard scenarioStage == -1 else { return }

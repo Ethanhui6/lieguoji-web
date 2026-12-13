@@ -1205,7 +1205,7 @@ struct MapView: UIViewRepresentable {
             mtkView.contentScaleFactor = min(DisplayScreenMetrics.scale, controller.play.renderScale)
             mtkView.isUserInteractionEnabled = controller.interactive
             self.mtk = mtkView
-            renderer = MapRenderer(view: mtkView, map: map, parchmentURL: Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
+            renderer = MapRenderer(view: mtkView, map: map, picker: picker, parchmentURL: Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
                                    unitURL: { Bundle.main.url(forResource: "unit-\($0)", withExtension: "png", subdirectory: "World") })
             let initialReveal = controller.revealNow ?? controller.reveal
             renderer?.setReveal(initialReveal)
@@ -1221,6 +1221,9 @@ struct MapView: UIViewRepresentable {
                 if self.mapFrozenForSheet {
                     self.pendingFlushAfterSheet = true
                     return
+                }
+                if let renderer = self.renderer, renderer.camera.scale > 8 {
+                    self.updateLens(for: renderer, viewport: self.viewport)
                 }
                 self.startLink()
                 self.requestAsyncMetalRedraw()
@@ -1716,7 +1719,7 @@ struct MapView: UIViewRepresentable {
         private func updateLens(for renderer: MapRenderer, viewport vp: (width: Double, height: Double)) {
             let lens = renderer.camera
             controller.lens.update(visible: lens.pitch > 0.005 || abs(lens.heading) > 0.001,
-                                   palace: renderer.palaceSite(camera: lens, viewport: vp) != nil)
+                                   palace: renderer.hasSettlement(camera: lens, viewport: vp))
         }
 
         private func settleLabels(cameraOverride: MapCamera? = nil) {
@@ -2202,15 +2205,11 @@ struct MapView: UIViewRepresentable {
             // their original ground coordinate, even under the eaves of the gatehouse.
             if controller.pickPrompt == nil, !controller.placingArmy, !specialDragMode,
                controller.marchingArmy == nil, controller.marchingFleet == nil, controller.groupArmies.isEmpty,
-               let site = renderer?.metalLabels?.palaceCenter {
-                let k = min(1, max(0, (camera.scale - 8) / 5))
-                let size = 0.26 + 0.74*k*k*(3 - 2*k)
-                if abs(w.x - Double(site.x)) <= 4.23*size, abs(w.y - Double(site.y)) <= 3.73*size,
-                   let city = map.meta.cities.first(where: { $0.x == site.x && $0.y == site.y }),
-                   map.meta.provinces.indices.contains(city.province) {
-                    province = city.province
-                    tappedWasteland = false
-                }
+               let hit = renderer?.drawnSettlements.first(where: { $0.contains(SIMD2(Float(w.x),Float(w.y))) }),
+               map.meta.cities.indices.contains(hit.city), map.meta.provinces.indices.contains(hit.province),
+               map.meta.cities[hit.city].province == hit.province {
+                province = hit.province
+                tappedWasteland = false
             }
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
             // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
@@ -2918,7 +2917,11 @@ struct MapView: UIViewRepresentable {
             }
             if let ml = renderer?.metalLabels {
                 let modernEra = (controller.activeHistoricalEra == "ww1" || controller.activeHistoricalEra == "ww2" || controller.activeHistoricalEra == "modern")
-                if ml.isModernEra != modernEra { ml.isModernEra = modernEra; dirty = true }
+                if ml.isModernEra != modernEra {
+                    ml.isModernEra = modernEra
+                    if let renderer { updateLens(for: renderer, viewport: viewport) }
+                    dirty = true
+                }
                 let isc = Float(controller.play.iconScale)
                 if abs(ml.iconScale - isc) > 0.01 { ml.iconScale = isc; dirty = true }
                 if ml.showIcons != controller.display.cityIcons { ml.showIcons = controller.display.cityIcons; dirty = true }

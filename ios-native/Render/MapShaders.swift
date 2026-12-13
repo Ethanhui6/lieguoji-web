@@ -19,7 +19,7 @@ extension MapRenderer {
         float iconZoom;
         float pad2;
         float pad3;
-        float pad4;
+        float seaDepthBias;
         float4 landTint;
         float4 seaTint;
         float4 seasonWeights;
@@ -46,7 +46,9 @@ extension MapRenderer {
     }
     struct PalaceIn { float4 site; float4 paint; };
     vertex ColorOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
-                              constant Uniforms& u [[buffer(2)]], constant float4& scene [[buffer(3)]]) {
+                              constant Uniforms& u [[buffer(2)]], constant float4* placements [[buffer(3)]],
+                                    uint instance [[instance_id]]) {
+        float4 scene = placements[instance];
         ColorOut o;
         float4 a = v[id].site;
         float4 b = u.cameraBasis;
@@ -347,6 +349,7 @@ extension MapRenderer {
         float2 w = q.origin + c * q.size;
         SeaOut o;
         o.position = clip(w, u, float2(0.0));
+        o.position.z = u.seaDepthBias;
         o.uv = c;
         o.world = w;
         o.scale = u.scale;

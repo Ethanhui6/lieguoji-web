@@ -47,7 +47,7 @@ struct MapLensTools: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.giltSubtle)
-                    .accessibilityLabel(night ? "都城日景预览" : "都城夜景预览")
+                    .accessibilityLabel(night ? "城镇日景预览" : "城镇夜景预览")
                 }
             }
             .foregroundStyle(Theme.ink)

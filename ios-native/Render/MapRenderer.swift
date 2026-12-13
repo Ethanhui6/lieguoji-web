@@ -2925,7 +2925,36 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         private(set) var blooms = [Bloom]()
         private(set) var vertices = [Float]()
-        var active: Bool { !trails.isEmpty || !blooms.isEmpty }
+        private struct Engagement {
+            let id, opponent: String
+            let point: SIMD2<Float>
+            var onset: Bool
+        }
+        private var engagements = [Engagement]()
+        var active: Bool { !trails.isEmpty || !blooms.isEmpty || !engagements.isEmpty }
+
+        mutating func beginContacts() {
+            engagements.removeAll(keepingCapacity: true)
+        }
+
+        mutating func track(_ id: String, against other: String, at point: SIMD2<Float>, onset: Bool) {
+            engagements.append(Engagement(id: id, opponent: other, point: point, onset: onset))
+        }
+
+        // Snapshot membership is independent of sprite culling. Only visible
+        // marks use the 24 draw slots. Consume even an offscreen first impact
+        // so a later camera change restores a quiet stain, never a new strike.
+        mutating func projectContacts(now: Double, scale: Float, paused: Bool,
+                                      visible: (SIMD2<Float>) -> Bool) {
+            blooms.removeAll { !visible($0.point) }
+            for i in engagements.indices {
+                let e = engagements[i]
+                if e.onset { engagements[i].onset = false }
+                guard visible(e.point) else { continue }
+                engage(e.id, against: e.opponent, at: e.point, now: now, scale: scale, onset: e.onset)
+            }
+            finishContacts(now: now, paused: paused)
+        }
 
         func animating(at now: Double) -> Bool {
             !trails.isEmpty || blooms.contains { $0.pair == nil || $0.released != nil || now - $0.time < 0.86 }
@@ -2955,12 +2984,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 blooms[i].seen = true
                 return
             }
+            if blooms.count >= 24, let fading = blooms.firstIndex(where: { $0.released != nil }) {
+                blooms.remove(at: fading)
+            }
             guard blooms.count < 24 else { return }
             blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, seen: true))
         }
 
-        /// Refresh membership only on a new set of rendered army positions.
-        /// The map may draw several frames between two such snapshots.
+        /// Release only the contacts absent from the latest projection.
         mutating func finishContacts(now: Double, paused: Bool) {
             for i in blooms.indices where blooms[i].pair != nil && blooms[i].released == nil {
                 if !blooms[i].seen { blooms[i].released = now }
@@ -3063,6 +3094,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+
+    private var inkProjectionCamera: MapCamera?
+    private var inkProjectionSize: CGSize = .zero
+    private func projectCombatInk() {
+        let lens = camera, size = lastViewportSize
+        inkProjectionCamera = lens
+        inkProjectionSize = size
+        let vp = (width: Double(size.width), height: Double(size.height))
+        marchInk.projectContacts(now: combatClock.phase, scale: Float(max(0.001, lens.scale)),
+                                 paused: simDaysPerSecond <= 0.001) { point in
+            guard vp.width > 1, vp.height > 1 else { return false }
+            let p = lens.toScreen(x: Double(point.x), y: Double(point.y), viewport: vp)
+            return p.x >= 0 && p.y >= 0 && p.x <= vp.width && p.y <= vp.height
+        }
+    }
 
     private var marchInk = MarchInk()
     private var combatClock = WeatherClock()
@@ -4080,7 +4126,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         armyFramePending = false
-        defer { marchInk.finishContacts(now: combatClock.phase, paused: simDaysPerSecond <= 0.001) }
+        marchInk.beginContacts()
+        defer { if marchInk.active { projectCombatInk() } }
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
         // 没有退场动画时直接读取当前精灵数组，不在每一帧逐个复制。
@@ -4273,10 +4320,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         for (idx, a) in sprites.enumerated() {
             let isGhost = ghosts.contains(a.key)
-            let opponentArriving = a.facing.map { arriving[$0.opponent] != nil } ?? false
-            let engaged = a.fighting && arriving[a.key] == nil && !opponentArriving
-            // 离屏接触也要消费，避免数日后镜头移回重放旧相遇。
-            let bloom = engaged && !isGhost && awaitingContact.remove(a.key) != nil
+            let ready = a.facing?.ready { arriving[$0] != nil }
+            let engaged = a.fighting && !isGhost && arriving[a.key] == nil && (a.facing == nil || ready != nil)
+            let bloom = engaged && awaitingContact.remove(a.key) != nil
+            if drawingInk && engaged && a.army > -100_000, let ready {
+                marchInk.track(a.key, against: ready.opponent, at: ready.midpoint, onset: bloom)
+            }
             let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
             let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
             let role = UnitArt.role(a.unit)
@@ -4288,7 +4337,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let vel = evaluatedVel[idx]
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
             var dir = smoothHeading[a.key] ?? SIMD2(1, 0)
-            if engaged, let facing = a.facing {
+            if engaged, let facing = ready {
                 let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.55)
                 dir = BattleFronts.turn(from: smoothHeading[a.key], to: facing.direction, step: step)
                 smoothHeading[a.key] = dir
@@ -4312,10 +4361,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     marchInk.sample(a.key, point: at, now: combatClock.phase, scale: inkScale,
                                     moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
                                     contact: bloom && a.facing == nil)
-                }
-                if drawingInk && engaged && a.army > -100_000, let facing = a.facing {
-                    marchInk.engage(a.key, against: facing.opponent, at: facing.midpoint,
-                                    now: combatClock.phase, scale: inkScale, onset: bloom)
                 }
             }
 
@@ -4974,6 +5019,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let t0 = CACurrentMediaTime()
                 drawWashes(encoder, &u, command: buffer)
                 if marchInk.active {
+                    if inkProjectionCamera != camera || inkProjectionSize != size { projectCombatInk() }
                     let traits = view.traitCollection
                     let appearance = traits[GameAppearanceTrait.self]
                     marchInk.compose(now: combatClock.phase, scale: Float(max(0.001, camera.scale)),

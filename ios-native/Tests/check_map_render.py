@@ -563,6 +563,48 @@ func testRouteHandoff() {
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()
+func testArrivalAndOffscreenContact() {
+    typealias Unit = BattleFronts.Unit
+    let units = [Unit(id: "A", nation: 0, point: SIMD2(5, 5)),
+                 Unit(id: "B", nation: 1, point: SIMD2(6, 5)),
+                 Unit(id: "C", nation: 2, point: SIMD2(3, 5)),
+                 Unit(id: "D", nation: 3, point: SIMD2(5, 7))]
+    let single = BattleFronts(pairs: [[0, 1]], previous: [:]) { units[$0] }
+    precondition(single.facing["A"]!.ready { $0 == "B" } == nil)
+    precondition(single.facing["A"]!.ready { _ in false }?.direction == SIMD2(1, 0))
+    for pairs in [[[0, 1], [0, 2]], [[3, 0], [2, 0], [0, 1]], [[0, 1], [0, 2], [0, 3]]] {
+        let frame = BattleFronts(pairs: pairs, previous: single.facing) { units[$0] }
+        let facing = frame.facing["A"]!
+        let ready = facing.ready { $0 == "B" }
+        precondition(ready?.opponent == "C" && ready?.direction == SIMD2(-1, 0))
+        precondition(ready?.midpoint == SIMD2(4, 5))
+        precondition(facing.ready { _ in true } == nil)
+        precondition(facing.ready { _ in false }?.opponent == "B")
+    }
+
+    // No new simulation frame between pans. Hidden starts neither consume
+    // the visible budget nor replay when the camera reaches them.
+    var ink = MarchInk()
+    ink.beginContacts()
+    for i in 1...30 {
+        ink.track("left\(i)", against: "right\(i)", at: SIMD2(Float(10 * i), 5), onset: true)
+    }
+    ink.track("A", against: "C", at: SIMD2(4, 5), onset: true)
+    ink.projectContacts(now: 0, scale: 14, paused: false) { $0.x < 8 }
+    precondition(ink.blooms.count == 1 && ink.animating(at: 0))
+    ink.projectContacts(now: 0.1, scale: 14, paused: false) { $0.x >= 10 }
+    precondition(ink.blooms.count == 24 && !ink.animating(at: 0.1))
+    ink.projectContacts(now: 0.2, scale: 14, paused: true) { $0.x < 8 }
+    ink.compose(now: 0.2, scale: 14, atlas: false, dark: false)
+    precondition(ink.blooms.count == 1 && !ink.animating(at: 0.2))
+    precondition(!ink.vertices.isEmpty && ink.vertices[0] == 4 && ink.vertices[1] == 5)
+    ink.beginContacts()
+    ink.projectContacts(now: 0.2, scale: 14, paused: true) { _ in true }
+    precondition(!ink.active)
+    print("PASS arriving rival fallback, visible contact budget and quiet camera return")
+}
+testArrivalAndOffscreenContact()
+
 func testMarchInk() {
     var front = MarchInk()
     let middle = SIMD2<Float>(5, 8)

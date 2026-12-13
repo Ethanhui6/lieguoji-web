@@ -9,11 +9,32 @@ struct BattleFronts {
         let point: SIMD2<Float>
     }
 
-    struct Facing: Equatable {
+    struct Target: Equatable {
         let opponent: String
         let direction: SIMD2<Float>
         let midpoint: SIMD2<Float>
         fileprivate let distanceSquared: Float
+    }
+
+    struct Facing: Equatable {
+        fileprivate var primary: Target
+        fileprivate var others = [Target]()
+        var opponent: String { primary.opponent }
+        var direction: SIMD2<Float> { primary.direction }
+        var midpoint: SIMD2<Float> { primary.midpoint }
+
+        // The simulated contact can arrive before its final steps have
+        // appeared on screen. Keep any already-present opponent in play.
+        func ready(excluding approaching: (String) -> Bool) -> Target? {
+            if !approaching(primary.opponent) { return primary }
+            var nearest: Target?
+            for item in others where !approaching(item.opponent) {
+                if let best = nearest, best.distanceSquared < item.distanceSquared ||
+                    (best.distanceSquared == item.distanceSquared && best.opponent <= item.opponent) { continue }
+                nearest = item
+            }
+            return nearest
+        }
     }
 
     struct Contact {
@@ -83,17 +104,20 @@ struct BattleFronts {
 
     private mutating func choose(_ id: String, _ opponent: String, axis: SIMD2<Float>?,
                                  distance: Float, mid: SIMD2<Float>, previous: Facing?) {
-        if let chosen = facing[id] {
-            if chosen.opponent == previous?.opponent { return }
-            if opponent != previous?.opponent && (distance > chosen.distanceSquared ||
-                (distance == chosen.distanceSquared && opponent >= chosen.opponent)) { return }
-        }
         // Coincident anchors have no bearing. Keep the last one for this
         // pair, or let the two symbols face one another in stable ID order.
         let fallback: SIMD2<Float> = id < opponent ? SIMD2(1, 0) : SIMD2(-1, 0)
         let prior = previous?.opponent == opponent ? previous?.direction : nil
-        facing[id] = Facing(opponent: opponent, direction: axis ?? prior ?? fallback,
+        let target = Target(opponent: opponent, direction: axis ?? prior ?? fallback,
                             midpoint: mid, distanceSquared: distance)
+        guard let chosen = facing[id]?.primary else {
+            facing[id] = Facing(primary: target)
+            return
+        }
+        let keep = chosen.opponent == previous?.opponent || (opponent != previous?.opponent &&
+            (distance > chosen.distanceSquared || (distance == chosen.distanceSquared && opponent >= chosen.opponent)))
+        facing[id]?.others.append(keep ? target : chosen)
+        if !keep { facing[id]?.primary = target }
     }
 
     /// Rotate along the short arc. A linear blend can get stuck facing away

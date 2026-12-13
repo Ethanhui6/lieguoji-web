@@ -286,6 +286,114 @@ struct UnitTransferReceipts: View {
     }
 }
 
+/// A province book records the first fighting day for each army. It does not
+/// record daily strengths, side changes or a date for the simultaneous peak.
+struct CampaignTimeline {
+    typealias Participant = ProvinceInfo.CampaignRecord.Participant
+    struct Point {
+        let day: Int
+        let rows: [Participant]
+        let joined: Int
+        let counted: Int
+        let strength: Int?
+    }
+    let days: [Int]
+    let entries: [Participant]
+    let undated: [Participant]
+
+    init(_ record: ProvinceInfo.CampaignRecord) {
+        var seen = Set<String>(), days: Set<Int> = [record.start, record.end]
+        var dated = [Participant](), unknown = [Participant]()
+        for item in record.participants ?? [] where !item.id.isEmpty && seen.insert(item.id).inserted {
+            if let d = item.day, d >= record.start, d <= record.end {
+                days.insert(d)
+                dated.append(item)
+            } else {
+                unknown.append(item)
+            }
+        }
+        self.days = days.sorted()
+        entries = dated.sorted { ($0.day ?? 0) > ($1.day ?? 0) }
+        undated = unknown
+    }
+
+    func point(on day: Int) -> Point {
+        let rows = entries.filter { ($0.day ?? Int.max) <= day }
+        let joined = rows.prefix { $0.day == day }
+        var sum = 0, counted = 0, overflow = false
+        for item in joined {
+            guard let n = item.strength, n >= 0 else { continue }
+            let add = sum.addingReportingOverflow(n)
+            overflow = overflow || add.overflow
+            sum = add.partialValue
+            counted += 1
+        }
+        return Point(day: day, rows: rows, joined: joined.count, counted: counted,
+                     strength: counted > 0 && !overflow ? sum : nil)
+    }
+}
+
+/// A local cursor over stored observations. Scrubbing must never step the engine,
+/// reposition a living unit or draw a route between disconnected observations.
+private struct CampaignJourneyView: View {
+    typealias Observation = ProvinceInfo.CampaignRecord.Observation
+    let points: [Observation]
+    let trimmed: Bool
+    let map: WorldMap?
+    @State private var cursor = 0.0
+
+    private func place(_ point: Observation) -> String {
+        if point.province < 0 { return "水域" }
+        if let map, map.meta.provinces.indices.contains(point.province) {
+            return map.meta.provinces[point.province].name
+        }
+        return "州郡名未记载"
+    }
+
+    private func action(_ state: String) -> String {
+        switch state {
+        case "fighting": return "接战"
+        case "retreating": return "撤退"
+        case "moving": return "行军"
+        case "stopped": return "停留"
+        case "blocked": return "受阻"
+        case "aboard": return "已登船"
+        default: return "状态未记载"
+        }
+    }
+
+    var body: some View {
+        if !points.isEmpty {
+            let i = min(points.count - 1, max(0, Int(cursor.rounded())))
+            let point = points[i]
+            VStack(alignment: .leading, spacing: 4) {
+                if points.count > 1 {
+                    PaperSlider(title: "军团行迹", value: $cursor, range: 0...Double(points.count - 1), step: 1) {
+                        "\(Int($0.rounded()) + 1) / \(points.count)"
+                    }
+                    .accessibilityIdentifier("campaign.journey")
+                }
+                Text(place(point) + " · " + action(point.activity)).font(Theme.body).foregroundStyle(Theme.ink)
+                Text("第 \(point.day) 日 · 累计 \(point.tick) 刻 · 地格 \(point.cell)")
+                    .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                if points.count == 2 {
+                    Text("仅有两次记录，中间行迹缺失。")
+                } else if trimmed {
+                    Text("行迹已节录，部分时段缺失。")
+                } else if points.count == 1 {
+                    Text("截至所选日期仅有这一处记录。")
+                } else {
+                    Text("只列实录地点，沿途未记的路段留空。")
+                }
+            }
+            .font(Theme.label).foregroundStyle(Theme.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("截至所选日期未留有行迹。").font(Theme.label).foregroundStyle(Theme.ink2)
+        }
+    }
+}
+
 /// Resolve only the one expanded combatant, even in a report with many participants.
 struct CampaignTransferRoster: View {
     typealias Participant = ProvinceInfo.CampaignRecord.Participant
@@ -296,7 +404,8 @@ struct CampaignTransferRoster: View {
     let openArmy: (Int) -> Void
     @State private var expanded = false
     @State private var shown = 6
-    @State private var selected: Int?
+    @State private var selected: String?
+    @State private var chosenDay: Int?
     @State private var changed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -320,6 +429,11 @@ struct CampaignTransferRoster: View {
 
     @ViewBuilder private func path(_ item: Participant) -> some View {
         if let trip = resolve(item) {
+            let cutoff = chosenDay ?? record.end
+            let points = (item.journey ?? []).filter { $0.day >= (item.day ?? record.start) && $0.day <= cutoff }
+            CampaignJourneyView(points: points, trimmed: item.journeyTrimmed == true, map: model.map)
+                .id("\(item.id)/\(cutoff)")
+            Text("军团去向 · 查至当前日期").font(Theme.label).foregroundStyle(Theme.ink2)
             ForEach(trip.steps, id: \.id) { step in
                 Text(UnitTransferPath.caption(step)).font(Theme.caption).foregroundStyle(Theme.ink2)
                 if step.reason == "merged" {
@@ -358,14 +472,14 @@ struct CampaignTransferRoster: View {
         }
     }
 
-    private func row(_ item: Participant, index: Int) -> some View {
+    private func row(_ item: Participant, index: Int, dated: Bool) -> some View {
         let name = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? "原名未记载"
-        let date = item.day.map { "第 \($0) 日" } ?? "日期未记载"
-        let count = item.strength.map { "\($0.formatted()) 人" } ?? "人数未记载"
+        let date = dated ? item.day.map { "第 \($0) 日初战" } ?? "日期未记载" : "日期未记载"
+        let count = item.strength.flatMap { $0 >= 0 ? "\($0.formatted()) 人" : nil } ?? "人数未记载"
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 changed = false
-                withAnimation(reduceMotion ? nil : Motion.fade) { selected = selected == index ? nil : index }
+                withAnimation(reduceMotion ? nil : Motion.fade) { selected = selected == item.id ? nil : item.id }
             } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -374,23 +488,129 @@ struct CampaignTransferRoster: View {
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Text(selected == index ? "收起" : "去向").font(Theme.label).foregroundStyle(Theme.tealInk)
+                    Text(selected == item.id ? "收起" : "去向").font(Theme.label).foregroundStyle(Theme.tealInk)
+                        .fixedSize()
                 }
                 .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
             }
             .buttonStyle(.giltRow)
-            if selected == index { path(item) }
+            if selected == item.id { path(item) }
+        }
+    }
+
+    private func choose(_ day: Int) {
+        withAnimation(reduceMotion ? nil : Motion.fade) {
+            chosenDay = day
+            selected = nil
+            changed = false
+            shown = 6
+        }
+    }
+
+    private func milestone(_ day: Int) -> String {
+        if day == record.start && day == record.end { return "开战与结案" }
+        if day == record.start { return "开战" }
+        return day == record.end ? "结案" : "新军参战"
+    }
+
+    private func step(_ days: [Int], to index: Int, previous: Bool) -> some View {
+        Button {
+            if days.indices.contains(index) { choose(days[index]) }
+        } label: {
+            PhosphorIcon(glyph: previous ? .chevronLeft : .chevronRight, size: 17, weight: .light)
+                .foregroundStyle(days.indices.contains(index) ? Theme.tealInk : Theme.ink2)
+                .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltSubtle)
+        .disabled(!days.indices.contains(index))
+        .accessibilityLabel(previous ? "上一条战况" : "下一条战况")
+        .accessibilityIdentifier(previous ? "campaign.earlier" : "campaign.later")
+    }
+
+    private func dayPicker(_ days: [Int], at index: Int) -> some View {
+        let day = days[index]
+        return HStack(spacing: 4) {
+            step(days, to: index - 1, previous: true)
+            Menu {
+                ForEach(days, id: \.self) { d in
+                    Button { choose(d) } label: {
+                        Text((d == day ? "已选 · " : "") + "第 \(d) 日 · " + milestone(d))
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("第 \(day) 日 · " + milestone(day)).font(Theme.body).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                    PhosphorIcon(glyph: .chevronDown, size: 14, weight: .light)
+                }
+                .foregroundStyle(Theme.tealInk)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityLabel("切换战况日期")
+            .accessibilityValue("第 \(day) 日，\(milestone(day))，第 \(index + 1) 条，共 \(days.count) 条")
+            .accessibilityIdentifier("campaign.day")
+            step(days, to: index + 1, previous: false)
+        }
+    }
+
+    private func strengthText(_ point: CampaignTimeline.Point) -> String {
+        guard point.joined > 0 else {
+            return point.day == record.end ? "本战结案，以下为历次参战记录。" : "这一天未留有首次参战的军团明细。"
+        }
+        let prefix = "当日首次参战 \(point.joined) 支"
+        guard let number = point.strength else { return prefix + " · 人数未能核实" }
+        let qualifier = point.counted == point.joined ? "" : "其中 \(point.counted) 支记有兵力，"
+        return prefix + " · " + qualifier + "共 \(number.formatted()) 人"
+    }
+
+    @ViewBuilder private func timeline(_ book: CampaignTimeline) -> some View {
+        let index = book.days.firstIndex(of: chosenDay ?? record.end) ?? (book.days.count - 1)
+        let point = book.point(on: book.days[index])
+        let unknown = point.day == record.end ? book.undated : []
+        let count = point.rows.count + unknown.count
+        dayPicker(book.days, at: index)
+        Text(strengthText(point)).font(Theme.body).foregroundStyle(Theme.ink)
+            .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        Text("截至此日已记 \(point.rows.count) 支。人数取各军本战首次接战时，未分攻守，不能相加作当日在场兵力。")
+            .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        ForEach(0..<min(shown, point.rows.count), id: \.self) { i in
+            row(point.rows[i], index: i, dated: true)
+        }
+        if !unknown.isEmpty && shown > point.rows.count {
+            Text("日期未记 · 仅列入结案名册").font(Theme.label).foregroundStyle(Theme.ink2)
+            ForEach(0..<min(shown - point.rows.count, unknown.count), id: \.self) { i in
+                row(unknown[i], index: i + point.rows.count, dated: false)
+            }
+        }
+        if shown < count {
+            Button { shown += 6 } label: {
+                Text("查看更多 · 已显示 \(shown) / \(count) 支").font(Theme.body).foregroundStyle(Theme.tealInk)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+        }
+        let missing = record.armies - book.entries.count - book.undated.count
+        if missing > 0 {
+            Text("整场另有 \(missing) 支军团未附名册。").font(Theme.label).foregroundStyle(Theme.ink2)
         }
     }
 
     var body: some View {
-        if let rows = record.participants, !rows.isEmpty {
+        if record.start < 0 || record.end < record.start || world != model.worldID ||
+            epoch != model.worldEpoch || record.end > (model.state?.day ?? -1) {
+            Text("当前日期或世界与战报不符，请重新打开。").font(Theme.label).foregroundStyle(Theme.ink2)
+        } else if let rows = record.participants, !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     withAnimation(reduceMotion ? nil : Motion.fade) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 8) {
-                        Text("参战名册与去向").font(Theme.body).foregroundStyle(Theme.tealInk)
+                        Text("战况时间轴与参战名册").font(Theme.body).foregroundStyle(Theme.tealInk)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
@@ -401,24 +621,11 @@ struct CampaignTransferRoster: View {
                 .accessibilityValue(Text(expanded ? "已展开" : "已收起"))
                 .accessibilityIdentifier("campaign.roster")
                 if expanded {
-                    Text("按首次参战时记录 · 显示 \(min(shown, rows.count)) / \(record.armies) 支")
-                        .font(Theme.caption).foregroundStyle(Theme.ink2)
-                    ForEach(0..<min(shown, rows.count), id: \.self) { index in
-                        row(rows[index], index: index)
-                    }
-                    if shown < rows.count {
-                        Button { shown += 6 } label: {
-                            Text("查看更多").font(Theme.body).foregroundStyle(Theme.tealInk)
-                                .frame(minHeight: GiltTokens.Space.minTouch)
-                        }
-                        .buttonStyle(.giltRow)
-                    } else if rows.count < record.armies {
-                        Text("其余参战军团未收录在本次节录中。").font(Theme.caption).foregroundStyle(Theme.ink2)
-                    }
+                    timeline(CampaignTimeline(record))
                 }
             }
-        } else if record.armies > 0 {
-            Text("这份战报未附参战名单。").font(Theme.caption).foregroundStyle(Theme.ink2)
+        } else {
+            Text("本战未附军团明细，仅保留起止日期和全场统计。").font(Theme.label).foregroundStyle(Theme.ink2)
         }
     }
 }

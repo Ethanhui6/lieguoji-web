@@ -23,6 +23,12 @@ enum CarrierTransit {
         let p = claim.clone()
         p.nation = JS(nation)
         p.stage = JS("requested")
+        if UnitKinds.enabled && r.regimes.enabled.isTruthy {
+            let first = JS.object()
+            first.stage = JS("requested")
+            first.tick = p.createdTick.clone()
+            p.history = .array([first])
+        }
         r.regimes.passages[aid] = p
     }
 
@@ -129,12 +135,24 @@ enum CarrierTransit {
     }
 
     private static func note(_ r: JS, _ p: JS, _ phase: String, _ why: String) {
-        guard p.stage.optionalString != phase || p.reason.optionalString != why else { return }
+        // B09.4 航次簿。改港或换船也算一次变化，停留在同一状态不反复记账。
+        let aid = p.fieldString("armyId")
+        let departing = phase == "meeting" || phase == "boarding" || phase == "aboard"
+        let berth = departing ? p.originPort.optionalString : p.destinationPort.optionalString
+        let last = p.history.optionalArray?.last
+        let same = p.stage.optionalString == phase && p.reason.optionalString == why
+        if same && last?.fleetId.optionalString == p.carrierFleetId.optionalString
+            && last?.portId.optionalString == berth { return }
+        let signed = p.carrierFleetId.optionalString.flatMap { id in
+            Naval.fleets(r).first { $0.id.optionalString == id && bound(p, aid, $0) }
+        }
+        if same && last?.fleetId.optionalString == signed?.id.optionalString
+            && last?.portId.optionalString == berth { return }
         p.stage = JS(phase)
         p.reason = JS(why)
         let id = p.fieldString("armyId")
         let row = r.armyAutonomy.armies[id]
-        if !row.isNull {
+        if !same && !row.isNull {
             row.reason = JS(why)
             if phase != "closed" && phase != "paused" {
                 row.decision = JS(p.loaded.isTruthy ? "transporting" : "waiting")
@@ -146,8 +164,16 @@ enum CarrierTransit {
         item.tick = r.clock.tick.clone()
         item.stage = JS(phase)
         item.reason = JS(why)
-        if let fid = p.carrierFleetId.optionalString { item.fleetId = JS(fid) }
-        if let port = p.destinationPort.optionalString { item.portId = JS(port) }
+        if let signed {
+            item.fleetId = signed.id.clone()
+            if let name = signed.name.optionalString { item.fleetName = JS(String(name.prefix(64))) }
+        }
+        if let berth, !berth.isEmpty {
+            item.portId = JS(berth)
+            if let port = Naval.sea?.ports.first(where: { $0.id == berth }) {
+                item.portProvinceId = JS(port.provinceId)
+            }
+        }
         var trail = p.history.optionalArray ?? []
         trail.append(item)
         p.history = .array(Array(trail.suffix(8)))
@@ -176,6 +202,40 @@ enum CarrierTransit {
         p.delete("carrierFleetId")
     }
 
+    static let archiveLimit = 32
+
+    // Append by replacement. A closed voyage survives roster removal, but never holds a
+    // live force, route, owner, passenger count or order. Existing saves may still have
+    // one previous docket on the autonomy row. Leave that row readable until superseded.
+    private static func archive(_ r: JS, _ p: JS, row: JS, army: String) {
+        guard UnitKinds.enabled, r.regimes.enabled.isTruthy, !army.isEmpty,
+              let key = p.id.optionalString, !key.isEmpty, p.stage.optionalString == "closed",
+              p.history.optionalArray?.last?.stage.optionalString == "closed" else { return }
+        var log = Array((r.regimes.closedPassages.optionalArray ?? []).suffix(archiveLimit))
+        func append(_ id: String, _ events: JS, _ origin: JS, _ landed: JS, name: String? = nil) {
+            guard let trail = events.optionalArray, trail.last?.stage.optionalString == "closed",
+                  !log.contains(where: { $0.id.optionalString == id }) else { return }
+            let entry = JS.object()
+            entry.id = JS(id)
+            entry.armyId = JS(army)
+            if let name { entry.armyName = JS(String(name.prefix(64))) }
+            entry.history = JS.array(Array(trail.suffix(8))).clone()
+            if let from = origin.optionalString { entry.originPort = JS(from) }
+            if let to = landed.optionalString { entry.landedPortId = JS(to) }
+            log.append(entry)
+        }
+        if let old = row.lastPassageId.optionalString, !old.isEmpty,
+           row.lastPassage.optionalArray?.last?.stage.optionalString == "closed" {
+            append(old, row.lastPassage, row.lastPassageOrigin, row.lastPassageDestination)
+            for field in ["lastPassage", "lastPassageId", "lastPassageOrigin", "lastPassageDestination"] {
+                row.delete(field)
+            }
+        }
+        let a = r.world.armies.asArray.first { $0.id.optionalString == army && $0.nationId.optionalString == p.nation.optionalString }
+        append(key, p.history, p.originPort, p.landedPortId, name: a?.name.optionalString)
+        r.regimes.closedPassages = .array(Array(log.suffix(archiveLimit)))
+    }
+
     private static func finish(_ r: JS, _ p: JS, _ why: String) {
         let id = p.fieldString("armyId")
         let co = r.regimes.campaignOrders[id]
@@ -188,13 +248,8 @@ enum CarrierTransit {
         }
         releaseShip(r,p)
         let row = r.armyAutonomy.armies[id]
-        if !row.isNull {
-            row.lastPassage = p.history.clone()
-            row.lastPassageId = p.id.clone()
-            row.lastPassageOrigin = p.originPort.clone()
-            row.lastPassageDestination = p.landedPortId.clone()
-            row.nextTick = r.clock.tick.clone()
-        }
+        archive(r, p, row: row, army: id)
+        if !row.isNull { row.nextTick = r.clock.tick.clone() }
         r.regimes.passages.delete(id)
         Vassals.bump(r.armyPositions)
         Daily.clearFrameCaches()

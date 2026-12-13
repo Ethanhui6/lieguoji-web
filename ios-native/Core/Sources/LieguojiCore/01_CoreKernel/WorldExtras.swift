@@ -67,6 +67,11 @@ extension NativeEngine {
         o.battles = JS(battles.isFinite ? max(0, battles).rounded() : 0)
         o.rank = JS(ArmyLedger.rank(r, id))
         o.reason = JS(r.armyAutonomy.armies[id].reason.optionalString ?? "")
+        let orders = r.armyAutonomy.armies[id]
+        if !orders.orderReceipts.isNull {
+            o.orders = .array(Array(orders.orderReceipts.asArray.suffix(6)))
+        }
+        if !orders.lastRejection.isNull { o.lastRejection = orders.lastRejection }
         // 当前战役 and the campaigns it has fought in.
         let all = r.regimes.isNull || r.regimes.campaigns.isNull ? [] : r.regimes.campaigns.list.asArray.filter { c in c.armies.asArray.contains { $0.asString == id } }
         o.campaigns = JS(all.count)
@@ -170,7 +175,11 @@ enum ArmyLedger {
                 x.armies = .array(); x.states = .array(); x.peak = JS(0); x.announced = JS(false)
                 // Match the province report window. Older campaigns retain their
                 // original IDs and statistics without accumulating names forever.
-                if book.list.length >= 128 { book.list[book.list.length - 128].delete("participants") }
+                if book.list.length >= 128 {
+                    let old = book.list[book.list.length - 128]
+                    old.delete("participants")
+                    old.delete("journeyChanges")
+                }
                 book.active[pid] = JS(book.list.length); book.list.push(x)
                 c = x
             }
@@ -186,6 +195,7 @@ enum ArmyLedger {
                         atEntry.day = JS(day)
                         atEntry.strength = JS(max(0, a.troops.asInt))
                         atEntry.nationId = a.nationId.clone()
+                        if r.regimes.enabled.isTruthy { atEntry.journey = .array() }
                         c.participants[a.fieldString("id")] = atEntry
                     }
                 }
@@ -219,11 +229,110 @@ enum ArmyLedger {
                 People.announce(r, kind: "battle", text: "\(c.name.asString)爆发", reason: "\(stList.map { Vassals.name(r, $0) }.joined(separator: "、"))投入兵力逾\(peakWan)在\(p.name.asString)展开主力会战。\(gapNote)", nations: stList, province: pid)
             }
         }
+        if r.regimes.enabled.isTruthy { observeJourneys(r, book: book, space: space) }
         for pid in book.active.objectKeys where fighting[pid] == nil {
             let c = book.list[book.active[pid].asInt]
             if day - (c.last.optionalNumber ?? day) >= 3 { c.end = JS(day); book.active.delete(pid) }
         }
     }
+
+    // A campaign keeps at most one initial point per recorded participant and
+    // 24 further observations across the whole roster. 128 * (128 + 24) = 19,456.
+    static let journeyLimit = 6
+    static let campaignChangeLimit = 24
+    enum JourneyState: Int {
+        case fighting, retreating, moving, stopped, blocked, aboard
+    }
+
+    /// Snapshot the current contact frame only. Never use a route's future nodes,
+    /// a province target, a planned voyage, or an army's mutable name as evidence.
+    private static func observeJourneys(_ r: JS, book: JS, space: [Armies.Located]) {
+        guard !space.isEmpty, let bridge = Armies.bridge,
+              let day = r.world.day.safeOptionalInt, day >= 0,
+              let tick = r.clock.tick.safeOptionalInt, tick >= 0 else { return }
+        let graph = bridge.graph
+        var live = [String: Int](minimumCapacity: space.count)
+        for i in space.indices {
+            let id = space[i].army.fieldString("id")
+            if live.updateValue(i, forKey: id) != nil { live[id] = -1 }
+        }
+        func action(_ v: Armies.Located, id: String) -> JourneyState? {
+            let passage = r.regimes.passages[id]
+            if passage.loaded.isTruthy {
+                guard passage.stage.optionalString != "missing", graph.isSea(v.cell),
+                      passage.armyId.optionalString == id, passage.nation.optionalString == v.army.nationId.optionalString,
+                      let fid = passage.carrierFleetId.optionalString, !fid.isEmpty,
+                      let ship = Naval.fleets(r).first(where: { $0.id.optionalString == fid }),
+                      ship.status.optionalString != "lost", ship.nationId.optionalString == passage.nation.optionalString,
+                      ship.passageArmyId.optionalString == id, CarrierTransit.owns(r, ship),
+                      let serial = passage.id.optionalString, !serial.isEmpty else { return nil }
+                let vessel = bridge.travel(r.fleetPositions.records[fid])
+                guard !vessel.nodes.isEmpty else { return nil }
+                let loc = graph.location(vessel)
+                guard loc.cell == v.cell, loc.point == graph.location(bridge.travel(v.travel)).point else { return nil }
+                return .aboard
+            }
+            switch v.army.fieldString("status") {
+            case "fighting": return .fighting
+            case "retreating": return .retreating
+            case "destroyed", "embarked": return nil
+            default: break
+            }
+            switch v.travel.fieldString("status") {
+            case "moving": return .moving
+            case "arrived", "halted": return .stopped
+            case "blocked": return .blocked
+            default: return nil
+            }
+        }
+        let list = book.list
+        book.active.forEachValue { ref in
+            guard let index = ref.safeOptionalInt, index >= max(0, list.length - 128), index < list.length else { return }
+            let campaign = list[index]
+            guard campaign.end.isNull, campaign.participants.objectCount > 0 else { return }
+            var used = campaign.journeyChanges.safeOptionalInt ?? 0
+            guard (0...campaignChangeLimit).contains(used) else { return }
+            let before = used
+            // Use the stored order so scarce slots are assigned identically after a save.
+            for source in campaign.armies.asArray.prefix(128) {
+                guard let id = source.optionalString, !id.isEmpty,
+                      let i = live[id], i >= 0 else { continue }
+                let v = space[i], member = campaign.participants[id]
+                guard let first = member.day.safeOptionalInt, first <= day,
+                      let nation = member.nationId.optionalString, !nation.isEmpty, nation == v.army.nationId.optionalString,
+                      member.journey.isArray, v.travel === r.armyPositions.records[id],
+                      graph.ids.indices.contains(v.cell), graph.provinces.indices.contains(v.cell),
+                      let leg = v.travel.leg.safeOptionalInt, leg >= 0, leg < v.travel.nodes.length else { continue }
+                let current = leg + (v.travel.crossed.isTruthy ? 1 : 0)
+                let cell = Int(graph.ids[v.cell]), province = Int(graph.provinces[v.cell])
+                guard current < v.travel.nodes.length, v.travel.nodes[current].safeOptionalInt == cell,
+                      let state = action(v, id: id) else { continue }
+                let points = member.journey
+                if points.length == 0 {
+                    guard first == day, state == .fighting, v.province?.id.optionalString == campaign.province.optionalString else { continue }
+                } else {
+                    let last = points[points.length - 1]
+                    guard last.length == 5, last[0].asInt <= day, last[1].asInt <= tick,
+                          last[2].asInt != cell || last[4].asInt != state.rawValue else { continue }
+                }
+                let full = points.length >= journeyLimit || (points.length > 0 && used >= campaignChangeLimit)
+                if full {
+                    if !member.journeyTrimmed.isTruthy { member.journeyTrimmed = JS(true) }
+                    if points.length < 2 { continue }
+                }
+                let sample = JS.array([JS(day), JS(tick), JS(cell), JS(province), JS(state.rawValue)])
+                if full {
+                    // Preserve the first sighting and the most recent observations.
+                    member.journey = .array([points[0]] + Array(points.asArray.dropFirst(2)) + [sample])
+                } else {
+                    if points.length > 0 { used += 1 }
+                    points.push(sample)
+                }
+            }
+            if used != before { campaign.journeyChanges = JS(used) }
+        }
+    }
+
     /// 军功等级 (app rules): an army hardens with the battles it has fought — 新军, 劲旅 (2+), 精锐 (6+),
     /// 百战之师 (12+). Each rank strikes 6% harder and takes 4% less.
     static let ranks = ["新军", "劲旅", "精锐", "百战之师"]

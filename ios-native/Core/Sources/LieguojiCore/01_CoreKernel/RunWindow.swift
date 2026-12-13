@@ -723,7 +723,19 @@ public enum RunWindow {
                         if row.fieldString("decision") == "no-route" {
                             ArmyOrders.cancelHomeWait(r, m.id)
                             row.decision = JS("returning")
-                            row.reason = JS("原路线已可继续，沿原路回撤。")
+                            row.reason = JS("当前路段已可通行，继续回撤。")
+                            // Do not wait out the previous refusal timer when the
+                            // old destination became inaccessible during the standstill.
+                            if let start = entry[m.id], let last = m.travel.nodes.last,
+                               g.provinces.indices.contains(last) {
+                                let end = Int(g.provinces[last])
+                                if end >= 0 && end < soa.provinceCount &&
+                                    !soa.hasAccess(start.nationIdx, Int(soa.provController[end])) {
+                                    row.nextTick = r.clock.tick.clone()
+                                    row.delete("withdrawReview")
+                                    row.reviewResumedExit = JS(true)
+                                }
+                            }
                         }
                     }
                     wroteAnyTravel = true

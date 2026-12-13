@@ -169,9 +169,29 @@ public struct GameState: Codable, Equatable, Sendable {
     /// Fresh per frame, separate from roster caches and static port snapshots.
     /// Absent on old senders and binary streams without a passage extension.
     public struct Passage: Codable, Equatable, Sendable {
+        // B09.4 航次簿。缺失的历史信息保持缺失，不能借用现役舰船的状态。
         public struct Entry: Codable, Equatable, Sendable {
             public let stage: String
             public let reason: String?
+            public var tick: Int? = nil
+            public var fleetId: String? = nil
+            public var fleetName: String? = nil
+            public var portId: String? = nil
+            public var portProvince: Int? = nil
+        }
+        public var recordedArmyName: String? = nil
+        public var lastTick: Int? { history.last(where: { $0.tick != nil })?.tick }
+        public var ledgerKey: String {
+            if let id, !id.isEmpty { return "voyage/" + id }
+            return "legacy/" + armyId
+        }
+        public func involves(fleet id: String) -> Bool {
+            guard !id.isEmpty, self.id?.isEmpty == false else { return false }
+            return fleetId == id || history.contains { $0.fleetId == id }
+        }
+        public func involves(port id: String) -> Bool {
+            guard !id.isEmpty, self.id?.isEmpty == false else { return false }
+            return originPortId == id || destinationPortId == id || history.contains { $0.portId == id }
         }
         public let id: String?
         public let armyId: String

@@ -24,6 +24,8 @@ public final class EngineService {
     // The engine replaces the whole bounded ledger on every change. Compare
     // identity, not just the last day, since one step may advance many days.
     private var sentTransfers: JS?
+    // B09.4 PSG1. The pull path can decode a single frame without any prior packet.
+    private var passageCache = BinaryStateWire.PassageCache()
     private var localTransfers: (source: JS, rows: [GameState.ArmyRemoval]?, through: Int?)?
     private var slimFramesSinceFullStatic = 0
     private var lastSlimOwners: [Int] = []
@@ -104,6 +106,7 @@ public final class EngineService {
         localFacilities = nil
         localStaticStepCount = 0
         sentTransfers = nil
+        passageCache = BinaryStateWire.PassageCache()
         localTransfers = nil
         slimStaticInitialized = false
         slimFramesSinceFullStatic = 0
@@ -280,7 +283,7 @@ public final class EngineService {
         let includeLabels = labelsDue(e, stepping: stepping)
         if !slim {
             let gs = e.gameState(includeLabels: includeLabels, slim: false)
-            if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs) } }
+            if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs, passageCache: &self.passageCache) } }
             return Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
         }
         let history = e.run.regimes.mergeHistory
@@ -339,7 +342,7 @@ public final class EngineService {
             let curYards = gs.yards ?? []
             if curYards == lastSlimYards { gs.yards = nil } else { lastSlimYards = curYards; gs.yards = curYards }
         }
-        if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs) } }
+        if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs, passageCache: &self.passageCache) } }
         return Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
     }
 
@@ -566,7 +569,7 @@ public final class EngineService {
                 if curYards == lastSlimYards { gs.yards = nil } else { lastSlimYards = curYards; gs.yards = curYards }
             }
         }
-        return Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
+        return Profile.measure("s.bin") { BinaryStateWire.encode(gs, passageCache: &self.passageCache) }
     }
     /// 本机 StepPacket 直接交给画面层，不经过网络差量合并。仅保存六组数组的共享存储。
     private struct LocalFacilities {
@@ -692,7 +695,7 @@ public final class EngineService {
                 return r
             }
             let encoded = bool("binary")
-                ? Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
+                ? Profile.measure("s.bin") { BinaryStateWire.encode(gs, passageCache: &self.passageCache) }
                 : Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
             return Reply(ok: true, reason: out.reason, data: encoded)
         }

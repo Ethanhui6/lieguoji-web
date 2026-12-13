@@ -871,6 +871,7 @@ extension NativeEngine {
         let requests = appTechActive ? regimesObj.passages : JS.null
         let hasRequests = requests.objectCount > 0
         var journeys = [GameState.Passage]()
+        var previousJourneys = [GameState.Passage]()
         var carrierRows = [String: Int]()
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
@@ -911,9 +912,10 @@ extension NativeEngine {
                         }
                         journeys.append(trip)
                     }
-                } else if !autoRow.isNull, !autoRow.lastPassage.isNull,
-                          let trip = PassageProjection.previous(autoRow, army: id) {
-                    journeys.append(trip)
+                }
+                if !autoRow.isNull, !autoRow.lastPassage.isNull,
+                   let trip = PassageProjection.previous(autoRow, army: id, provinces: pi) {
+                    previousJourneys.append(trip)
                 }
             }
             let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
@@ -1210,10 +1212,22 @@ extension NativeEngine {
                    anchor != id, !r.armyPositions.records[anchor].isNull {
                     x.duty = "converging"
                     x.dispatchNote = "正在向友军靠拢，抵达后再检查能否合编。"
-                } else if x.duty != nil, dest >= 0, dest < provinces.count,
-                          autoRow.optFieldString("targetId") == provinces[dest].fieldString("id"),
-                          let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
-                    x.dispatchNote = reason
+                } else if dest >= 0, dest < provinces.count {
+                    let endID = provinces[dest].fieldString("id")
+                    if autoRow.optFieldString("targetId") != endID {
+                        // A theatre order can supersede a council post. Never attach
+                        // the previous post's purpose to this live destination.
+                        x.duty = nil
+                        if let actual = autoRow.orderReceipts.asArray.last,
+                           actual.source.optionalString == "coordination",
+                           actual.targetId.optionalString == endID {
+                            x.dispatchNote = actual.reason.optionalString
+                        }
+                    } else if x.duty != nil, let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
+                        x.dispatchNote = reason
+                    }
+                } else {
+                    x.duty = nil
                 }
             }
             x.full = fullVal
@@ -1717,7 +1731,13 @@ extension NativeEngine {
         }
         var out = GameState(day: w.day.asInt, date: date, owners: owners, labels: labelBoxes, nations: nationRows, armies: armyRows, wars: wars, sieges: sieges, events: events)
         out.fleets = fleetRows; out.yards = yards; out.ports = ports; out.forts = forts; out.holy = holy
-        if !journeys.isEmpty { out.passages = journeys }
+        if appTechActive {
+            let records = regimesObj.closedPassages
+            if !journeys.isEmpty || !previousJourneys.isEmpty || records.optionalArray?.isEmpty == false {
+                out.passages = PassageProjection.ledger(active: journeys, previous: previousJourneys,
+                                                        records: records, provinces: pi)
+            }
+        }
         out.wonders = wonderProvs
         out.ruins = ruinProvs
         // 汇总当前持续中的天时与灾异州郡（暴雪/大旱/洪涝/瘟疫/丰年），供地图 GPU 着色与天气粒子实时呈现
@@ -1886,19 +1906,95 @@ private enum PassageProjection {
         return text
     }
 
-    private static func entries(_ raw: JS) -> [GameState.Passage.Entry] {
-        (raw.optionalArray ?? []).suffix(8).compactMap { item in
+    // B09.4 航次簿。事件时间来自模拟时钟，旧记录缺字段时不补当前值。
+    private static func time(_ raw: JS) -> Int? {
+        guard let n = raw.optionalNumber, n.isFinite, n >= 0 else { return nil }
+        return Int(exactly: n)
+    }
+
+    private static func entries(_ raw: JS, _ provinces: [String: Int]) -> [GameState.Passage.Entry] {
+        let rows: [GameState.Passage.Entry] = (raw.optionalArray ?? []).suffix(8).compactMap { item in
             guard let stage = field(item, "stage") else { return nil }
-            return GameState.Passage.Entry(stage: stage, reason: field(item, "reason"))
+            var event = GameState.Passage.Entry(stage: stage, reason: field(item, "reason"))
+            event.tick = time(item.tick)
+            event.fleetId = field(item, "fleetId")
+            if event.fleetId != nil { event.fleetName = field(item, "fleetName") }
+            event.portId = field(item, "portId")
+            if event.portId != nil { event.portProvince = field(item, "portProvinceId").flatMap { provinces[$0] } }
+            return event
         }
+        // Equal ticks keep the order of the original notes. Partly undated old records
+        // retain their source order since placing an undated event would be a guess.
+        guard rows.count > 1, rows.allSatisfy({ $0.tick != nil }) else { return rows }
+        return rows.sorted { ($0.tick ?? 0) < ($1.tick ?? 0) }
+    }
+
+    private static func newest(_ a: GameState.Passage, _ b: GameState.Passage) -> Bool {
+        let lhs = a.lastTick ?? -1, rhs = b.lastTick ?? -1
+        if lhs != rhs { return lhs > rhs }
+        func serial(_ key: String?) -> Int {
+            guard let key, key.hasPrefix("passage-") else { return -1 }
+            return Int(key.dropFirst(8)) ?? -1
+        }
+        let i = serial(a.id), j = serial(b.id)
+        if i != j { return i > j }
+        if a.id != b.id { return (a.id ?? "") > (b.id ?? "") }
+        return a.armyId < b.armyId
+    }
+
+    // The history array is immutable once published. Keep one weak-keyed projection
+    // for fast local frames. A new game, save restore or append has a different array.
+    private final class ArchiveMemo: @unchecked Sendable {
+        let lock = NSLock()
+        weak var source: JS?
+        var rows = [GameState.Passage]()
+    }
+    private static let memo = ArchiveMemo()
+
+    private static func closed(_ source: JS, provinces: [String: Int]) -> [GameState.Passage] {
+        guard let records = source.optionalArray, !records.isEmpty else { return [] }
+        memo.lock.lock()
+        defer { memo.lock.unlock() }
+        if memo.source === source { return memo.rows }
+        var output = [GameState.Passage](), seen = Set<String>()
+        for raw in records.suffix(CarrierTransit.archiveLimit).reversed() {
+            guard let key = field(raw, "id"), let aid = field(raw, "armyId") else { continue }
+            let history = entries(raw.history, provinces)
+            guard let last = history.last, last.stage == "closed", seen.insert(key).inserted else { continue }
+            var trip = GameState.Passage(id: key, armyId: aid, stage: "closed", reason: last.reason, history: history)
+            trip.recordedArmyName = field(raw, "armyName")
+            trip.originPortId = field(raw, "originPort")
+            trip.destinationPortId = field(raw, "landedPortId")
+            output.append(trip)
+        }
+        memo.source = source
+        memo.rows = output.sorted(by: newest)
+        return memo.rows
+    }
+
+    static func ledger(active: [GameState.Passage], previous: [GameState.Passage], records: JS,
+                       provinces: [String: Int]) -> [GameState.Passage]? {
+        let recent = closed(records, provinces: provinces)
+        if active.isEmpty && previous.isEmpty { return recent.isEmpty ? nil : recent }
+        var seen = Set<String>()
+        var merged = active.sorted(by: newest).filter { seen.insert($0.ledgerKey).inserted }
+        let history = previous.isEmpty ? recent : (recent + previous).sorted(by: newest)
+        var count = 0
+        for row in history where seen.insert(row.ledgerKey).inserted {
+            merged.append(row)
+            count += 1
+            if count == CarrierTransit.archiveLimit { break }
+        }
+        return merged.isEmpty ? nil : merged
     }
 
     static func current(_ p: JS, army: String, nation: String, provinces: [String: Int]) -> GameState.Passage? {
         guard !army.isEmpty, !nation.isEmpty, field(p, "armyId") == army, field(p, "nation") == nation,
               let id = field(p, "id"), let stage = field(p, "stage"), stage != "closed" else { return nil }
-        var history = entries(p.history)
-        if p.createdTick.safeOptionalInt != nil && history.first?.stage != "requested" {
-            history.insert(.init(stage: "requested", reason: nil), at: 0)
+        var history = entries(p.history, provinces)
+        if let tick = time(p.createdTick), history.count < 8, !history.contains(where: { $0.stage == "requested" }),
+           history.first?.tick.map({ tick <= $0 }) ?? true {
+            history.insert(.init(stage: "requested", reason: nil, tick: tick), at: 0)
         }
         var trip = GameState.Passage(id: id, armyId: army, stage: stage, reason: field(p, "reason"), history: history)
         trip.originPortId = field(p, "originPort")
@@ -1911,8 +2007,8 @@ private enum PassageProjection {
         return trip
     }
 
-    static func previous(_ row: JS, army: String) -> GameState.Passage? {
-        let history = entries(row.lastPassage)
+    static func previous(_ row: JS, army: String, provinces: [String: Int]) -> GameState.Passage? {
+        let history = entries(row.lastPassage, provinces)
         guard !army.isEmpty, let last = history.last, last.stage == "closed" else { return nil }
         var trip = GameState.Passage(id: field(row, "lastPassageId"), armyId: army,
                                      stage: last.stage, reason: last.reason, history: history)

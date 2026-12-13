@@ -175,8 +175,12 @@ struct ProvinceSheet: View {
                             HarbourTrafficView(port: port, traffic: traffic, state: state, map: map) { id in
                                 revealFleet(id, world: world, port: port)
                             }
-                            if let id = port.id, !id.isEmpty, traffic.day == state.day {
-                                PassageLedger(model: model, scope: .port(id), openArmy: openArmy, openFleet: openFleet)
+                        }
+                        // B09.4 航次簿。交通快照缺席时仍保留经核实的旧泊位记录。
+                        if tab == .overview, let state = model.state {
+                            let berths = PassageLedger.portIDs(state, province: province)
+                            if !berths.isEmpty {
+                                PassageLedger(model: model, scope: .ports(berths), openArmy: openArmy, openFleet: openFleet)
                             }
                         }
                         if tab != .military, let info {

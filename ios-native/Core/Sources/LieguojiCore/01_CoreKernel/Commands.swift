@@ -166,6 +166,38 @@ extension NativeEngine {
                         if let count = saved.strength.safeOptionalInt, count >= 0 { part.strength = JS(count) }
                         if let name = saved.name.optionalString { part.name = JS(name) }
                         if let nation = saved.nationId.optionalString { part.nationId = JS(nation) }
+                        if let path = saved.journey.optionalArray, !path.isEmpty {
+                            var points = [JS]()
+                            var lastDay = day, lastTick = 0, missing = saved.journeyTrimmed.isTruthy
+                            for raw in path.prefix(ArmyLedger.journeyLimit) {
+                                guard raw.length == 5, let d = raw[0].safeOptionalInt, d >= lastDay, d <= end,
+                                      let tick = raw[1].safeOptionalInt, tick >= lastTick, tick <= r.clock.tick.asInt,
+                                      let cell = raw[2].safeOptionalInt, let province = raw[3].safeOptionalInt,
+                                      let code = raw[4].safeOptionalInt, let action = ArmyLedger.JourneyState(rawValue: code),
+                                      let graph = Armies.bridge?.graph, let index = graph.cell(id: cell),
+                                      graph.ids.indices.contains(index), Int(graph.ids[index]) == cell,
+                                      graph.provinces.indices.contains(index), Int(graph.provinces[index]) == province,
+                                      province < w.provinces.length else {
+                                    missing = true
+                                    continue
+                                }
+                                let point = JS.object()
+                                point.day = JS(d); point.tick = JS(tick)
+                                point.cell = JS(cell); point.province = JS(province)
+                                switch action {
+                                case .fighting: point.activity = JS("fighting")
+                                case .retreating: point.activity = JS("retreating")
+                                case .moving: point.activity = JS("moving")
+                                case .stopped: point.activity = JS("stopped")
+                                case .blocked: point.activity = JS("blocked")
+                                case .aboard: point.activity = JS("aboard")
+                                }
+                                lastDay = d; lastTick = tick
+                                points.append(point)
+                            }
+                            if !points.isEmpty { part.journey = .array(points) }
+                            if missing || path.count > ArmyLedger.journeyLimit { part.journeyTrimmed = JS(true) }
+                        }
                     }
                     return part
                 })

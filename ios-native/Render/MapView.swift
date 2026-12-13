@@ -20,6 +20,7 @@ import LieguojiCore
         activeWorldID = nextWorldID
         lens.update(visible: false)
         orientationRequest = nil
+        replayCameraReturn = nil
         submittedWorldID = nil
         firstSubmitAt = nil
         openingFrame = nil
@@ -111,6 +112,9 @@ import LieguojiCore
     var onFramingRequest: (() -> Void)?
     /// The camera's scale now and the scale at which the whole map fits (CI checks the map can be unrolled).
     var cameraScale: (() -> (scale: Double, fit: Double))?
+    var replayCameraReturn: (world: UUID, camera: MapCamera)? {
+        didSet { if replayCameraReturn != nil { scheduleSync() } }
+    }
     /// 截图验收在当前可见地块走实际选点和开轮盘路径，随后直接取消。
     var presentWheelProbe: (() -> Bool)?
     /// CI 测量：当前的地图渲染器。
@@ -2963,6 +2967,7 @@ struct MapView: UIViewRepresentable {
                     || controller.focusPoint?.id != focusPointID
                     || controller.spotlight?.id != spotlightID
                     || controller.nukeFlash?.id != nukeFlashID
+                    || controller.replayCameraReturn != nil
                     || controller.orientationRequest?.id != orientationID
                     || controller.zoomRequest?.id != zoomID
                     || controller.unrollRequest != unrollID
@@ -3075,6 +3080,14 @@ struct MapView: UIViewRepresentable {
                 animate(to: camera.zoomed(by: z.factor, anchorX: viewport.width / 2, anchorY: viewport.height / 2, viewport: viewport, bounds: bounds, tabletop: usesTabletop), duration: 0.3)
             }
             applyFramingRequests()
+            // Consume after focus/zoom so a final replay flight cannot win over the return pose.
+            if let request = controller.replayCameraReturn, request.world == worldID,
+               worldID == controller.activeWorldID, renderer != nil, viewport.width > 0, viewport.height > 0 {
+                controller.replayCameraReturn = nil
+                pendingCamera = nil
+                stopMotion()
+                set(request.camera, sync: true)
+            }
             let nowPaused = controller.simDaysPerSecond <= 0.001
             if nowPaused != lastSimPaused {
                 lastSimPaused = nowPaused

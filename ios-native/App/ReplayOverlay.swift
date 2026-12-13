@@ -69,6 +69,92 @@ struct WorldCheckpoint: Codable, Identifiable, Equatable {
     }
 }
 
+/// Captured before dismissing the source sheet. The request ID also separates
+/// two attempts in one world when a slow callback outlives a cancelled query.
+@MainActor struct ReplayReturnPoint {
+    let id = UUID()
+    let world: UUID
+    let epoch: Int
+    let day: Int?
+    let resume: Bool
+    let camera: MapCamera?
+    let interactive: Bool
+    let tween: Double
+    let province: Int?
+    let armyID: String?
+    let fleetID: String?
+    let groupIDs: [String]
+    let mode: MapMode
+    let viewKey: String
+    let fills: [RGB]?
+    let labels: [GroupLabel]?
+    let relations: [Int: UInt32]
+    let relationsNation: Int?
+    let spotlight: String?
+
+    init(_ model: GameModel, day: Int?, resume: Bool) {
+        let c = model.controller
+        world = model.worldID
+        epoch = model.worldEpoch
+        self.day = day
+        self.resume = resume
+        // A retry can precede the display link that consumes the last return request.
+        if let pending = c.replayCameraReturn, pending.world == model.worldID, pending.camera.isValid {
+            camera = pending.camera
+        } else {
+            camera = c.renderer?()?.camera
+        }
+        interactive = c.interactive
+        tween = c.tween
+        province = c.selectedProvince
+        armyID = c.selectedArmy == nil ? nil : (c.selectedArmyId ?? model.army(c.selectedArmy)?.id)
+        fleetID = c.selectedFleet == nil ? nil : (c.selectedFleetId ?? model.fleet(c.selectedFleet)?.id)
+        groupIDs = c.groupArmyIds
+        mode = c.mode
+        viewKey = c.viewKey
+        fills = c.viewFills
+        labels = c.viewLabels
+        relations = c.relations
+        relationsNation = c.relationsNation
+        spotlight = model.legendSpotlightColor
+    }
+
+    func belongs(to model: GameModel) -> Bool {
+        world == model.worldID && epoch == model.worldEpoch && model.phase == .playing
+    }
+
+    func restore(on model: GameModel) {
+        guard belongs(to: model) else { return }
+        let c = model.controller
+        c.interactive = interactive
+        c.tween = tween
+        c.mode = mode
+        c.viewKey = viewKey
+        c.viewFills = fills
+        c.viewLabels = labels
+        c.relations = relations
+        c.relationsNation = relationsNation
+        model.legendSpotlightColor = spotlight
+        // Resolve by ID only. A restored inspection never re-arms a pending order.
+        c.marchingArmy = nil
+        c.marchingFleet = nil
+        c.groupArmyIds = groupIDs
+        if let armyID, let live = model.resolveArmy(id: armyID, fallback: nil) {
+            c.selectedArmyId = armyID
+            c.selectedArmy = live.index
+        } else if let fleetID, let live = model.resolveFleet(id: fleetID, fallback: nil) {
+            c.selectedFleetId = fleetID
+            c.selectedFleet = live.index
+        } else if let province, model.map?.meta.provinces.indices.contains(province) == true,
+                  c.selectedProvince != province {
+            model.replayRestoredProvince = province
+            c.selectedProvince = province
+        }
+        if let camera, camera.isValid { c.replayCameraReturn = (world, camera) }
+        model.refreshArmies()
+    }
+}
+
 // MARK: - GameModel 扩展：史册查询、山河回放与历史节点回溯
 
 extension GameModel {
@@ -82,7 +168,7 @@ extension GameModel {
 
     func beginCheckpointBranch(card: ArchivedWorld? = nil) {
         WorldSaveStore.nextTicket()
-        if replayActive { exitReplay(restoreLive: false) }
+        discardReplaySession()
         native.replayGate.locked = false
         checkpointBranch = card?.branchID ?? UUID()
         branchParent = card?.sourceBranch
@@ -239,33 +325,67 @@ extension GameModel {
         replayFrameTick = 0
     }
 
-    /// 进入「山河回放」模式：支持正放、倒放、进度条自由拖动与逐节点跳转。
-    func enterReplay(atDay targetDay: Int? = nil) async {
-        pause(saving: false)
-        controller.interactive = true
-        controller.sheetOpen = false
+    func discardReplaySession() {
+        if replayReturnPoint != nil || replayActive { exitReplay(restoreLive: false) }
+        replayRestoredProvince = nil
+        controller.replayCameraReturn = nil
+    }
+
+    func prepareReplay(atDay day: Int?, resume: Bool) -> UUID? {
+        guard phase == .playing, map != nil, state != nil, !replayActive, replayReturnPoint == nil else { return nil }
+        let point = ReplayReturnPoint(self, day: day, resume: resume)
+        replayReturnPoint = point
+        controller.replayCameraReturn = nil
+        replayRestoredProvince = nil
+        savedLiveMapView = mapView
+        pause(saving: false, fetchFullState: false)
         controller.replayLocked = true
         native.replayGate.locked = true
-        let requestedEpoch = worldEpoch
+        controller.marchingArmy = nil
+        controller.marchingFleet = nil
+        return point.id
+    }
+
+    func cancelPreparedReplay(_ id: UUID) {
+        guard !replayActive, replayReturnPoint?.id == id else { return }
+        exitReplay(resumeIfPlaying: true)
+    }
+
+    /// Also supports non-sheet callers such as a direct link to a historical day.
+    func enterReplay(atDay targetDay: Int? = nil) async {
+        guard let id = prepareReplay(atDay: targetDay, resume: playing) else { return }
+        await presentPreparedReplay(id)
+    }
+
+    func presentPreparedReplay(_ id: UUID) async {
+        guard let request = replayReturnPoint, request.id == id, !replayActive else { return }
+        guard request.belongs(to: self), controller.replayLocked else {
+            discardReplaySession()
+            return
+        }
+        guard !Task.isCancelled else { cancelPreparedReplay(id); return }
+        controller.interactive = true
+        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         controller.replayScrubbing = false
         loadCheckpoints()
         let playback = await replayTimeline()
-        guard requestedEpoch == worldEpoch, controller.replayLocked else {
-            if !replayActive { native.replayGate.locked = false }
+        // A stale response must not unlock a newer request, even after a same-world retry.
+        guard replayReturnPoint?.id == id, !replayActive else { return }
+        guard request.belongs(to: self), controller.replayLocked else {
+            discardReplaySession()
             return
         }
-        guard let timeline = playback, !timeline.frames.isEmpty else {
-            native.replayGate.locked = false
-            controller.replayLocked = false
-            notice = "尚未积累足够的历史记录，推演片刻后再试"
+        guard !Task.isCancelled else { cancelPreparedReplay(id); return }
+        guard let timeline = playback, !timeline.frames.isEmpty,
+              timeline.provinceCount == map?.meta.provinces.count else {
+            cancelPreparedReplay(id)
+            notice = "未取得本局回放，已返回当下。"
             return
         }
-        if !replayActive {
-            savedLiveWorld = controller.world ?? map
-            savedLiveArmies = controller.armies
-            savedLiveEffects = controller.effects
-            savedLiveMapView = mapView
-        }
+        let targetDay = request.day
+        savedLiveWorld = controller.world ?? map
+        savedLiveArmies = controller.armies
+        savedLiveEffects = controller.effects
         if let base = savedLiveWorld ?? controller.world ?? map {
             buildReplayCaches(for: timeline, baseWorld: base)
         }
@@ -280,13 +400,17 @@ extension GameModel {
         controller.armies = []
         controller.route = []
         controller.effects = MapEffects()
+        controller.viewKey = ""
         controller.viewFills = nil
         controller.viewLabels = nil
         controller.relations = [:]
         controller.relationsNation = nil
         controller.selectedProvince = nil
         controller.selectedArmy = nil
+        controller.selectedArmyId = nil
         controller.selectedFleet = nil
+        controller.selectedFleetId = nil
+        controller.clearGroupSelection()
         controller.mode = .political
         replayActive = true
 
@@ -299,7 +423,9 @@ extension GameModel {
         seekReplay(to: initialIdx, focusEvent: targetDay != nil, animated: false, scrubbing: false)
     }
 
-    func exitReplay(restoreLive: Bool = true) {
+    func exitReplay(restoreLive: Bool = true, resumeIfPlaying: Bool = false) {
+        let point = replayReturnPoint
+        replayReturnPoint = nil
         native.replayGate.locked = false
         replayPreviewTask?.cancel()
         replayPreviewTask = nil
@@ -323,21 +449,25 @@ extension GameModel {
         cachedReplayChangedProvinces = 0
         replayFlipTimes = [:]
         replayFrameTick = 0
-        guard replayActive else { return }
+        let wasActive = replayActive
         replayActive = false
-        if restoreLive {
+        replayTimelineData = nil
+        defer {
+            savedLiveWorld = nil
+            savedLiveArmies = nil
+            savedLiveEffects = nil
+        }
+        guard restoreLive, let point, point.belongs(to: self) else { return }
+        if wasActive {
             controller.washEpoch &+= 1
             controller.washes = .empty
             if let live = savedLiveWorld { controller.world = live }
             if let armies = savedLiveArmies { controller.snapArmies = true; controller.armies = armies }
             if let fx = savedLiveEffects { controller.effects = fx }
-            mapView = savedLiveMapView
-            refreshArmies()
         }
-        savedLiveWorld = nil
-        savedLiveArmies = nil
-        savedLiveEffects = nil
-        replayTimelineData = nil
+        mapView = savedLiveMapView
+        point.restore(on: self)
+        if resumeIfPlaying && point.resume { resumeAfterReplay() }
     }
 
     func pauseReplay() {
@@ -1110,7 +1240,7 @@ struct ReplayOverlay: View {
                     showNodes = false
                     showDetails = false
                     confirmRollback = nil
-                    model.exitReplay()
+                    model.exitReplay(resumeIfPlaying: true)
                 } label: {
                     InkIcon(glyph: .retreat, size: 16, weight: 1.85, accent: Theme.tealInk.opacity(0.28))
                         .foregroundStyle(Theme.tealInk)

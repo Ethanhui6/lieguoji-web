@@ -998,6 +998,7 @@ import LieguojiCore
     /// Bumped whenever a different world is opened, so the map view rebuilds.
     @Published private(set) var worldID = UUID() {
         didSet {
+            discardReplaySession()
             unitOrderLedger.reset()
             dismissHerald()
             routeTask?.cancel()
@@ -1059,6 +1060,8 @@ import LieguojiCore
     var pendingPreviewIndex: Int?
     var lastCheckpointDay = -9999
     var checkpointBusy = false
+    var replayReturnPoint: ReplayReturnPoint?
+    var replayRestoredProvince: Int?
     var savedLiveWorld: WorldMap?
     var savedLiveArmies: [MapRenderer.ArmySprite]?
     var savedLiveEffects: MapEffects?
@@ -1446,7 +1449,18 @@ import LieguojiCore
     /// Longest the engine may take to found a world before it is replaced (a phone needs well under a minute).
     static let foundingLimit: Double = 180
     /// Bumped when another world is begun: whatever the last one still had under way is dropped.
-    var worldEpoch = 0 { didSet { unitOrderLedger.reset() } }
+    var worldEpoch = 0 {
+        didSet {
+            discardReplaySession()
+            unitOrderLedger.reset()
+        }
+    }
+
+    func resumeAfterReplay() {
+        guard phase == .playing, !playing else { return }
+        if appInBackground || resignedActive { wasPlayingBeforeBackground = true }
+        else { play() }
+    }
     func checkWorld(_ epoch: Int) throws {
         guard epoch == worldEpoch else { throw CancellationError() }
     }
@@ -2744,7 +2758,7 @@ import LieguojiCore
                 return
             }
         }
-        if replayActive {
+        if replayActive || replayReturnPoint != nil {
             notice = "正在山河回放中，请先退出回放再继续推演"
             return
         }
@@ -4357,6 +4371,7 @@ import LieguojiCore
     private var fleetRoutes = VisibleRouteCache()
 
     func refreshArmies() {
+        guard !replayActive else { return }
         guard let state else {
             controller.armies = []
             if laneKey != nil || !controller.seaPorts.isEmpty { clearLanes() }

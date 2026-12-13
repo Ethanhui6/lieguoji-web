@@ -117,7 +117,7 @@ struct GameView: View {
     /// The world was paused by a big panel and resumes when it closes.
     @State private var pausedByPanel = false
     /// 等待竖屏原生 `.sheet` 完全收起后再进入山河回放，彻底消除 UIKit 转场竞态与残余遮罩。
-    @State private var pendingReplayDay: Int?? = nil
+    @State private var pendingReplayID: UUID?
     @Namespace private var tabMarker
     @Environment(\.verticalSizeClass) private var verticalClass
     /// 横屏 on a phone: its own layout (a rail down the left, pages beside the map).
@@ -329,7 +329,13 @@ struct GameView: View {
 
     private func handlePortraitSheetDismiss() {
         // A rotation or drill-down may already have opened the next page.
-        guard panel == nil else { return }
+        guard panel == nil else {
+            if let id = pendingReplayID {
+                pendingReplayID = nil
+                model.cancelPreparedReplay(id)
+            }
+            return
+        }
         trailHeights = []
         trail = []
         sheetDetent = Self.midDetent
@@ -345,9 +351,9 @@ struct GameView: View {
                 controller.selectedArmyId = nil
             }
         }
-        if let pending = pendingReplayDay {
-            pendingReplayDay = nil
-            Task { await model.enterReplay(atDay: pending) }
+        if let id = pendingReplayID {
+            pendingReplayID = nil
+            Task { await model.presentPreparedReplay(id) }
         }
     }
 
@@ -476,13 +482,16 @@ struct GameView: View {
 
     /// 统一进入山河回放：竖屏有原生 sheet 时挂起待 onDismiss 彻底完成后再开回放；横屏或无 sheet 时直接进入。
     private func requestReplay(atDay targetDay: Int?) {
+        // closePage clears selection. Save the live view and pre-sheet pause intent first.
+        guard let id = model.prepareReplay(atDay: targetDay, resume: model.playing || pausedByPanel) else { return }
         pausedByPanel = false
+        marchRetreat = false
         if usesBottomSheet && panel != nil {
-            pendingReplayDay = .some(targetDay)
+            pendingReplayID = id
             closePage()
         } else {
             closePage()
-            Task { await model.enterReplay(atDay: targetDay) }
+            Task { await model.presentPreparedReplay(id) }
         }
     }
 
@@ -1708,6 +1717,11 @@ private struct GameSelectionModifier: ViewModifier {
             }
             .onChange(of: controller.selectedProvince) { _, province in
                 guard !model.replayActive else { return }
+                // Restoring a highlight is not a tap. Do not reopen the sheet or move the camera.
+                if let restored = model.replayRestoredProvince {
+                    model.replayRestoredProvince = nil
+                    if restored == province { return }
+                }
                 if province != nil && viewsOpen { viewsOpen = false }
                 panProvinceTask?.cancel()
                 panProvinceTask = nil
@@ -1722,7 +1736,8 @@ private struct GameSelectionModifier: ViewModifier {
                     show(.province(province))
                     panProvinceTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 80_000_000)
-                        guard !Task.isCancelled, controller.selectedProvince == province else { return }
+                        guard !Task.isCancelled, !controller.replayLocked,
+                              controller.selectedProvince == province else { return }
                         controller.panAboveSheetIfNeeded(province: province)
                     }
                 } else if case .province = panel {

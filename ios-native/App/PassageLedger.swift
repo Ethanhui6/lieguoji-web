@@ -5,18 +5,35 @@ import LieguojiCore
 /// for a berth, a roster index as identity, or today's crew as past passengers.
 @MainActor struct PassageLedger: View {
     enum Scope: Equatable {
-        case army(String), fleet(String), port(String)
+        case army(String), fleet(String), ports([String])
 
         func includes(_ trip: GameState.Passage) -> Bool {
             switch self {
             case .army(let id): return !id.isEmpty && trip.armyId == id
-            case .fleet(let id): return !id.isEmpty && trip.fleetId == id && trip.stage != "closed"
-            case .port(let id): return !id.isEmpty && (trip.originPortId == id || trip.destinationPortId == id)
+            case .fleet(let id): return trip.involves(fleet: id)
+            case .ports(let ids): return ids.contains { trip.involves(port: $0) }
             }
         }
     }
 
+    // B09.4 航次簿。只按实际记录的泊位关联。没有当日交通快照也可查阅旧航次。
+    static func portIDs(_ state: GameState, province: Int) -> [String] {
+        guard let trips = state.passages, !trips.isEmpty else { return [] }
+        var ids = Set<String>()
+        for port in state.ports ?? [] where port.province == province {
+            if let id = port.id, !id.isEmpty { ids.insert(id) }
+        }
+        for trip in trips where trip.id != nil {
+            for event in trip.history where event.portProvince == province {
+                if let id = event.portId, !id.isEmpty { ids.insert(id) }
+            }
+        }
+        return ids.sorted()
+    }
+
     @ObservedObject var model: GameModel
+    @State private var older = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let scope: Scope
     var openArmy: ((Int) -> Void)? = nil
     var openFleet: ((String) -> Void)? = nil
@@ -26,11 +43,23 @@ import LieguojiCore
             let rows = trips.filter { scope.includes($0) }
             if !rows.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(rows, id: \.armyId) { trip in
+                    let shown = older ? rows.count : min(3, rows.count)
+                    ForEach(rows.prefix(shown), id: \.ledgerKey) { trip in
                         PassageDocket(model: model, world: model.worldID, epoch: model.worldEpoch,
                                       state: state, map: map, scope: scope, trip: trip,
                                       openArmy: openArmy, openFleet: openFleet)
                             .id("\(model.worldID)/\(model.worldEpoch)/\(trip.armyId)/\(trip.id ?? "")")
+                    }
+                    if rows.count > 3 {
+                        Button {
+                            withAnimation(reduceMotion ? nil : GiltMotion.rowSpring) { older.toggle() }
+                        } label: {
+                            Text(older ? "收起早前航次" : "另有 \(rows.count - 3) 趟航次")
+                                .font(Theme.body).foregroundStyle(Theme.tealInk)
+                                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -73,7 +102,7 @@ import LieguojiCore
     }
 
     private var title: String {
-        let label = trip.stage == "closed" ? "上次接驳" : "海运接驳"
+        let label = trip.stage == "closed" ? "航次存档" : "海运接驳"
         guard let key = trip.id, key.hasPrefix("passage-"),
               let serial = Int(key.dropFirst(8)), serial > 0 else { return label }
         return "\(label) · 第 \(serial) 航次"
@@ -85,8 +114,10 @@ import LieguojiCore
     }
 
     private func port(_ id: String?) -> String? {
-        guard let id, let row = state.ports?.first(where: { $0.id == id }),
-              let name = province(row.province) else { return nil }
+        guard let id else { return nil }
+        let recorded = trip.history.first(where: { $0.portId == id && $0.portProvince != nil })?.portProvince
+        let current = state.ports?.first(where: { $0.id == id })?.province
+        guard let name = province(recorded ?? current) else { return "港号 " + id }
         return name + "港"
     }
 
@@ -140,8 +171,9 @@ import LieguojiCore
                         PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
                     }
-                    if let army, scope != .army(army.id) {
-                        Text(army.name).font(Theme.body).foregroundStyle(Theme.ink)
+                    if scope != .army(trip.armyId) {
+                        let name = trip.stage == "closed" ? trip.recordedArmyName : army?.name
+                        Text(name ?? "军团编号 " + trip.armyId).font(Theme.body).foregroundStyle(Theme.ink)
                     }
                     if let army, trip.stage != "closed" {
                         Text(load(army)).font(Theme.body).foregroundStyle(Theme.ink2)
@@ -170,7 +202,7 @@ import LieguojiCore
                         note("舰粮不足一日，乘员改用随军存粮。")
                     }
                 }
-                if let army, let openArmy {
+                if let army, let openArmy, trip.id != nil {
                     link("军团", name: army.name) {
                         guard current, let live = model.resolveArmy(id: trip.armyId, fallback: nil),
                               live.army.troops > 0, live.army.status != "destroyed" else { changed = true; return }
@@ -197,9 +229,21 @@ import LieguojiCore
         guard model.worldID == world, model.worldEpoch == epoch,
               let state = model.state, let id = trip.id, !id.isEmpty,
               let live = state.passages?.first(where: { $0.id == id && $0.armyId == trip.armyId }),
-              live.fleetId == trip.fleetId, scope.includes(live) else { return false }
-        if case .port(let port) = scope {
-            return state.ports?.first(where: { $0.id == port })?.traffic?.day == state.day
+              live.stage == trip.stage, live.fleetId == trip.fleetId, scope.includes(live) else { return false }
+        if case .ports(let ids) = scope, live.stage != "closed" {
+            // B09.4 已核实的旧泊位。LGB3 静态港表没有标识，核对原事件与当前航次。
+            // 有港口标识时仍须核实当前港口，不能仅按州名打开别的泊位。
+            if let ports = state.ports, ports.contains(where: { $0.id?.isEmpty == false }) {
+                return ports.contains { port in
+                    guard let id = port.id else { return false }
+                    return ids.contains(id) && live.involves(port: id)
+                }
+            }
+            return live.history.contains { event in
+                guard let id = event.portId, !id.isEmpty, ids.contains(id),
+                      let index = event.portProvince, map.meta.provinces.indices.contains(index) else { return false }
+                return trip.history.contains(event)
+            }
         }
         return true
     }
@@ -228,19 +272,42 @@ import LieguojiCore
             .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
+    private func eventDetail(_ event: GameState.Passage.Entry, repeatsSummary: Bool) -> String {
+        var parts = [String]()
+        if let id = event.fleetId { parts.append(event.fleetName ?? "舰队编号 " + id) }
+        if let berth = port(event.portId) {
+            let planned = event.stage == "sailing" || event.stage == "returning"
+            parts.append((planned ? "驶往 " : "关联港 ") + berth)
+        }
+        if !repeatsSummary, let reason = event.reason, !reason.isEmpty { parts.append(reason) }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder private var timeline: some View {
-        // The live reason is already above. Exclude it only if the recorded
-        // event is the same; repeated waits with a different cause are useful.
-        let last = trip.history.last
-        let skip = last?.stage == trip.stage && last?.reason == trip.reason ? 1 : 0
-        let earlier = trip.history.dropLast(skip)
-        if !earlier.isEmpty {
+        if !trip.history.isEmpty {
             Divider2()
-            Text("此前经过").font(Theme.section).foregroundStyle(Theme.ink)
+            Text("航次经过").font(Theme.section).foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
-            ForEach(earlier.indices, id: \.self) { index in
-                let item = earlier[index]
-                note(phase(item.stage) + (item.reason.map { " · " + $0 } ?? ""))
+            ForEach(trip.history.indices, id: \.self) { index in
+                let item = trip.history[index]
+                let repeats = index == trip.history.count - 1 && item.stage == trip.stage && item.reason == trip.reason
+                let details = eventDetail(item, repeatsSummary: repeats)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(phase(item.stage)).font(Theme.body).foregroundStyle(Theme.ink)
+                        if let tick = item.tick {
+                            Text("第 \(tick / SimState.ticksPerDay) 日 · \(tick % SimState.ticksPerDay) 刻")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
+                    }
+                    if !details.isEmpty {
+                        Text(details).font(Theme.body).foregroundStyle(Theme.ink2)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.bottom, 12)
+                .accessibilityElement(children: .combine)
             }
         }
     }

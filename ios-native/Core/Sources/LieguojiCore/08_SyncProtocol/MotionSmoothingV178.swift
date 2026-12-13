@@ -96,6 +96,10 @@ public enum MotionSmoothingV178 {
         t.crossed = JS(false)
         t.destination = ForceBridge.json(anchorLoc.point)
         t.status = JS(EncounterGeometry.touching(donorLoc.point, anchorLoc.point) ? "arrived" : "moving")
+        if g.provinces.indices.contains(anchorLoc.cell) {
+            ArmyOrders.recordOrder(r, donorId, .move(province: Int(g.provinces[anchorLoc.cell]), retreat: false),
+                                   player: requested, merge: true)
+        }
         r.armyPositions.records[donorId] = t
         RunWindow.noteTravelRecordMutation()
         donorArmy.route = .array()

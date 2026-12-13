@@ -134,6 +134,8 @@ extension GameModel {
     }
 
     func refreshView() async {
+        guard !replayActive, replayReturnPoint == nil else { return }
+        let requestedWorld = worldID, requestedEpoch = worldEpoch
         controller.mode = mapView == .terrain ? .terrain : .political
         let mode = mapView
         if mapOverlay.activeModeRaw != mode.rawValue { mapOverlay.activeModeRaw = mode.rawValue }
@@ -153,7 +155,8 @@ extension GameModel {
         guard let data = await native.view(mode.rawValue),
               let v = try? await Task.detached(operation: { try JSONDecoder().decode(MapViewData.self, from: data) }).value else { return }
         // The player switched views while this one was computed: drop it (the switch refreshes again).
-        guard mapView == mode else { return }
+        guard requestedWorld == worldID, requestedEpoch == worldEpoch,
+              !replayActive, replayReturnPoint == nil, mapView == mode else { return }
         cachedViewRawFills = v.fills
         if controller.viewLabels != v.labels { controller.viewLabels = v.labels }
         controller.viewKey = mode.rawValue

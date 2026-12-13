@@ -115,7 +115,93 @@ struct ArmyRow: View {
     }
 }
 
-/// 收起时显示调度说明，展开后读本局时间线。详情之外不订阅推演或查询整编名册。
+/// 当时的地名直接来自签发记录。后来改名或更换地图都不能改变这两项。
+struct ArmyOrderReceipt: Decodable, Equatable {
+    let day: Int?
+    let tick: Int?
+    let source: String?
+    let action: String?
+    let from: String?
+    let to: String?
+    let reason: String?
+    let targetId: String?
+
+    private func text(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
+    func recorded(by currentDay: Int) -> Bool {
+        if let day, day < 0 || day > currentDay { return false }
+        return [source, action, from, to, reason].contains { text($0) != nil }
+    }
+
+    var stamp: String {
+        let date = day.map { "第 \($0) 日" } ?? "日期未记载"
+        guard let tick, tick >= 0 else { return date }
+        return date + " · 推演第 \(tick) 刻"
+    }
+
+    var title: String {
+        let sources = ["player": "玩家亲令", "coordination": "协同调度", "auto": "自主调度",
+                       "merge": "整编调度", "retreat": "撤退调度"]
+        let actions = ["move": "行军", "retreat": "撤退", "hold": "停止行军", "merge": "向友军靠拢"]
+        if source == "retreat", action == "retreat" { return "撤退调度" }
+        return (source.flatMap { sources[$0] } ?? "来源未记载") + " · "
+            + (action.flatMap { actions[$0] } ?? "指令未记载")
+    }
+
+    func targets(proposal: Bool) -> String {
+        let original = "原目标　" + (text(from) ?? "未记载")
+        if action == "hold" { return original }
+        return original + "\n" + (proposal ? "拟前往　" : "新目标　") + (text(to) ?? "未记载")
+    }
+
+    var explanation: String { text(reason) ?? "缘由未记载" }
+}
+
+/// 仅取同一份回执的末六道，按签发顺序倒排。同日同刻仍保留引擎顺序。
+private struct ArmyOrderBook {
+    let orders: [ArmyOrderReceipt]
+    let rejection: ArmyOrderReceipt?
+    let observationNotice: String?
+
+    init(_ service: ArmyService?, day: Int) {
+        orders = (service?.orders ?? []).reversed().filter { $0.recorded(by: day) }.prefix(UnitOrderLedger.maxChanges).map { $0 }
+        rejection = service?.lastRejection.flatMap { $0.recorded(by: day) ? $0 : nil }
+        observationNotice = service == nil ? "暂未读到军令记录。收起再展开可重试。"
+            : service?.orders == nil ? "此档未附生效军令记录。" : nil
+    }
+}
+
+/// 同名军团或同一剧本重开，均隔离上次展开、加载和履历。不得按数组位置回退。
+struct ArmyRecordScope: Hashable {
+    let world: UUID
+    let epoch: Int
+    let id: String
+    let active: Bool
+
+    @MainActor init(_ model: GameModel, _ id: String) {
+        world = model.worldID
+        epoch = model.worldEpoch
+        self.id = id
+        active = model.phase == .playing && !model.replayActive
+    }
+
+    @MainActor private func valid(_ model: GameModel) -> Bool {
+        !Task.isCancelled && active && !id.isEmpty && self == Self(model, id)
+            && model.resolveArmy(id: id, fallback: nil) != nil
+    }
+
+    @MainActor func load(_ model: GameModel, receive: (ArmyService?) -> Void) async {
+        guard valid(model) else { return }
+        let record = await model.armyRecord(id)
+        guard valid(model) else { return }
+        receive(record)
+    }
+}
+
+/// 收起时只读当前说明。军团展开后查真实军令，未携带军令的旧档和舰队只列出观察。
 @MainActor private struct OrderExplanation: View {
     private struct Observation: Equatable {
         let session: UnitOrderLedger.Session
@@ -129,6 +215,12 @@ struct ArmyRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var rows: [UnitOrderLedger.Change] = []
+    @State private var book: ArmyOrderBook?
+
+    private struct Refresh: Equatable {
+        let observation: Observation
+        let period: Int
+    }
 
     init(model: GameModel, reading: UnitOrderReading) {
         self.model = model
@@ -143,6 +235,7 @@ struct ArmyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
+                if !expanded { book = nil }
                 withAnimation(reduceMotion ? nil : Motion.fade) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
@@ -161,12 +254,16 @@ struct ArmyRow: View {
             .buttonStyle(.giltStandard)
             .accessibilityLabel(Text("调度说明，" + observed.reading.headline))
             .accessibilityValue(Text(expanded ? "已展开" : "已收起"))
-            .accessibilityHint(Text(expanded ? "收起本局变化" : "展开本局变化"))
+            .accessibilityHint(Text(expanded ? "收起调度记录" : "展开调度记录"))
             .accessibilityIdentifier(observed.reading.key.kind == .army ? "army.orderChanges" : "fleet.orderChanges")
             if expanded { details.transition(.opacity) }
         }
         .onChange(of: observed, initial: true) { old, now in
-            if old.session != now.session || old.reading.key != now.reading.key { expanded = false }
+            if old.session != now.session || old.reading.key != now.reading.key || old.active != now.active {
+                expanded = false
+                book = nil
+                rows = []
+            }
             guard now.active, model.phase == .playing, !model.replayActive,
                   model.worldID == now.session.world, model.worldEpoch == now.session.epoch,
                   model.state != nil else {
@@ -190,27 +287,88 @@ struct ArmyRow: View {
                 .font(Theme.body).foregroundStyle(Theme.ink)
             if !observed.active {
                 Text("只读回看，不计入本局调度变化。")
-            } else {
-                Text("本局变化").font(Theme.section).foregroundStyle(Theme.ink)
-                if rows.isEmpty {
-                    Text("暂未观察到变化。")
-                }
-                ForEach(rows) { row in
-                    Divider2()
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(row.date).font(Theme.label).foregroundStyle(Theme.tealInk)
-                        Text(row.differences.joined(separator: "\n")).font(Theme.body).foregroundStyle(Theme.ink)
-                        Text(row.note.map { "当时说明　" + $0 } ?? "当时缘由未记录。")
+            } else if reading.key.kind == .army {
+                let scope = ArmyRecordScope(model, reading.key.id)
+                // 状态或目标变化立即重查，无变化沿用履历的半月刷新间隔。
+                armyHistory
+                    .task(id: Refresh(observation: observed, period: receiveDay / 15)) {
+                        guard scope.world == observed.session.world, scope.epoch == observed.session.epoch else { return }
+                        await scope.load(model) { service in
+                            book = ArmyOrderBook(service, day: model.state?.day ?? receiveDay)
+                        }
                     }
-                    .accessibilityElement(children: .combine)
-                }
-                Text("仅记录查看详情时实际收到的变化。日期是观察日，中间过程可能缺失。最多保留三十二队，每队最近六次。重开或读档清空。")
-                    .font(Theme.caption)
+            } else {
+                observations
             }
         }
         .font(Theme.label).foregroundStyle(Theme.ink2)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var armyHistory: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let book {
+                if let notice = book.observationNotice {
+                    Text(notice)
+                    observations
+                } else {
+                    Text("最近生效的军令").font(Theme.section).foregroundStyle(Theme.ink)
+                    if book.orders.isEmpty {
+                        Text("尚无已记军令。")
+                    } else {
+                        Text("新令在前，按下令时的目标与缘由记载。").font(Theme.caption)
+                        ForEach(book.orders.indices, id: \.self) { index in
+                            Divider2()
+                            receipt(book.orders[index], proposal: false)
+                        }
+                    }
+                }
+                if let proposal = book.rejection {
+                    Divider2()
+                    DisclosureGroup {
+                        receipt(proposal, proposal: true)
+                    } label: {
+                        Text("最近未采纳的提案").font(Theme.body).foregroundStyle(Theme.ink)
+                            .frame(minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    }
+                    .tint(Theme.tealInk)
+                    .accessibilityIdentifier("army.lastRejection")
+                }
+            } else {
+                Text("正在读取军令记录…")
+            }
+        }
+        .accessibilityIdentifier("army.orderHistory")
+    }
+
+    private func receipt(_ order: ArmyOrderReceipt, proposal: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(order.stamp).font(Theme.label).foregroundStyle(Theme.tealInk)
+            Text(order.title).font(Theme.body).foregroundStyle(Theme.ink)
+            Text(order.targets(proposal: proposal)).font(Theme.body).foregroundStyle(Theme.ink)
+            Text((proposal ? "未采纳原因　" : "当时缘由　") + order.explanation)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var observations: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("本次观察").font(Theme.section).foregroundStyle(Theme.ink)
+            Text("仅记查看详情时的变化，日期为观察日。重开或读档后清空。").font(Theme.caption)
+            if rows.isEmpty { Text("暂未观察到变化。") }
+            ForEach(rows) { row in
+                Divider2()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.date).font(Theme.label).foregroundStyle(Theme.tealInk)
+                    Text(row.differences.joined(separator: "\n")).font(Theme.body).foregroundStyle(Theme.ink)
+                    Text(row.note.map { "当时说明　" + $0 } ?? "当时缘由未记录。")
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }
 
@@ -592,7 +750,7 @@ struct ArmySheet: View {
                     Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 OrderExplanation(model: model, reading: UnitOrderReading(army: a))
-                    .id(a.id).id(model.worldID)
+                    .id(ArmyRecordScope(model, a.id))
                 if a.travel == "moving", let note = a.routeNote, !note.isEmpty {
                     HStack(spacing: 5) {
                         InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
@@ -854,6 +1012,7 @@ struct ArmySheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
         ArmyServiceView(model: model, army: a)
+            .id(ArmyRecordScope(model, a.id))
     }
 
     private func syncEditor(for a: GameState.Army) {
@@ -1229,7 +1388,7 @@ struct FleetSheet: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
             Divider2()
             OrderExplanation(model: model, reading: UnitOrderReading(fleet: f))
-                .id(f.id).id(model.worldID)
+                .id(ArmyRecordScope(model, f.id))
                 .padding(.horizontal, 14).padding(.vertical, 6)
         }
         .padding(.horizontal, Theme.Layout.pageInset)

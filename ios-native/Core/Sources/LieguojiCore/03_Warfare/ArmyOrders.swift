@@ -596,6 +596,70 @@ public enum ArmyOrders {
             return .success((t, p.name.asString))
         }
     }
+    // Receipts live on the existing autonomy row, which Daily.retire removes.
+    // Only an actual accepted issue may advance the six-entry history.
+    static func recordOrder(_ r: JS, _ id: String, _ action: Action, player: Bool,
+                            coordinated: Bool = false, merge: Bool = false, rejected: Bool = false) {
+        guard r.regimes.enabled.isTruthy else { return }
+        let row = r.armyAutonomy.armies[id]
+        guard !row.isNull else { return }
+        let old = r.armyPositions.records[id]
+        var from: JS?
+        if let bridge = Armies.bridge, !old.isNull,
+           ["moving", "blocked"].contains(old.fieldString("status")),
+           let cell = bridge.travel(old).nodes.last, bridge.graph.provinces.indices.contains(cell) {
+            let index = Int(bridge.graph.provinces[cell])
+            if index >= 0 && index < r.world.provinces.length { from = r.world.provinces[index] }
+        }
+        let target: JS?, verb: String
+        switch action {
+        case .move(let q, let retreat):
+            target = q >= 0 && q < r.world.provinces.length ? r.world.provinces[q] : nil
+            verb = merge ? "merge" : retreat ? "retreat" : "move"
+        case .halt:
+            target = nil
+            verb = "hold"
+        }
+        if rejected {
+            // Issuing the same destination is a deduplication, not a change of orders.
+            if let q = target?.id.optionalString, q == from?.id.optionalString { return }
+            let prior = row.lastRejection
+            if prior.day.safeOptionalInt == r.world.day.asInt && prior.action.optionalString == verb
+                && prior.targetId.optionalString == target?.id.optionalString { return }
+        }
+        let event = JS.object()
+        event.day = r.world.day.clone()
+        event.tick = r.clock.tick.clone()
+        event.source = JS(player ? "player" : merge ? "merge" : verb == "retreat" ? "retreat" : coordinated ? "coordination" : "auto")
+        event.action = JS(verb)
+        if let name = from?.name.optionalString, !name.isEmpty { event.from = JS(String(name.prefix(64))) }
+        if let target {
+            event.targetId = target.id.clone()
+            if let name = target.name.optionalString, !name.isEmpty { event.to = JS(String(name.prefix(64))) }
+        }
+        if rejected {
+            event.reason = JS("现行军令仍在执行，调度未批准这次变更。")
+            row.lastRejection = event
+            return
+        }
+        if player { event.reason = JS(merge ? "玩家指定部队会合。" : verb == "hold" ? "玩家下令停止行军。" : "玩家下达新军令。") }
+        else if merge { event.reason = JS("已确认与友军的会合路线。") }
+        else if coordinated { event.reason = JS(verb == "retreat" ? "接到撤退令，沿已核准的路线回撤。" : "调度指令已生效。") }
+        var history = Array(row.orderReceipts.asArray.suffix(5))
+        history.append(event)
+        row.orderReceipts = .array(history)
+    }
+
+    static func annotateOrder(_ row: JS, tick: Int, reason: String) {
+        guard row.issuedTick.safeOptionalInt == tick, let target = row.targetId.optionalString,
+              let event = row.orderReceipts.asArray.last, event.tick.safeOptionalInt == tick,
+              event.targetId.optionalString == target, event.reason.isNull,
+              event.source.optionalString == "auto" || event.source.optionalString == "retreat"
+        else { return }
+        event.reason = JS(String(reason.prefix(160)))
+    }
+
+
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
     static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil, bypassLock: Bool = false) -> Bool {
@@ -604,6 +668,7 @@ public enum ArmyOrders {
             switch action {
             case .halt:
                 if !UnifiedMilitaryDirector.shouldAcceptHalt(r, armyId: id, authority: .tactical, day: dayNow) {
+                    recordOrder(r, id, action, player: false, rejected: true)
                     return false
                 }
             case .move(let targetIdx, let isRetreat):
@@ -616,12 +681,14 @@ public enum ArmyOrders {
                 let auth: UnifiedMilitaryDirector.OrderAuthority = isRetreat ? .emergency : .tactical
                 let score: Double = isRetreat ? 88.0 : 50.0
                 if !UnifiedMilitaryDirector.shouldAcceptOrder(r, armyId: id, nationIdx: nationIdx, targetProvinceIdx: targetIdx, authority: auth, score: score, soa: soa, day: dayNow) {
+                    recordOrder(r, id, action, player: false, rejected: true)
                     return false
                 }
             }
         }
         guard case .success(let value) = resolve(r, id, action, player: player, space: preSpace, here: preHere, soa: soa, presentAtIdx: presentAtIdx) else { return false }
         guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
+        recordOrder(r, id, action, player: player, coordinated: bypassLock)
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)
         var retreat = a.status.asString == "retreating"
@@ -959,9 +1026,26 @@ public enum ArmyOrders {
         let allArmies = r.world.armies.asArray
         var live = [String]()
         live.reserveCapacity(allArmies.count)
+        var resumedExits = [String]()
         var nationsWithArmies = Set<String>()
         for a in allArmies where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
             live.append(a.fieldString("id"))
+            // A newly reopened edge can still lead to a lost city. The ordinary
+            // fast lane excludes movers and peaceful nations. Recheck up to six
+            // such withdrawals per pass, without consuming the normal cursor.
+            if app, resumedExits.count < 6, a.fieldString("status") == "retreating" {
+                let id = a.fieldString("id")
+                let row = r.armyAutonomy.armies[id]
+                if row.reviewResumedExit.isTruthy {
+                    row.delete("reviewResumedExit")
+                    if r.armyPositions.records[id].fieldString("status") == "moving",
+                       !r.voyages.manualArmies.asArray.contains(where: { $0.optionalString == id }),
+                       r.regimes.manualOrders[id].isNull, r.regimes.manualArmies[id].isNull,
+                       r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false,
+                       r.regimes.mergingInto[id].isNull, r.regimes.campaignOrders[id].isNull,
+                       !CarrierTransit.inService(r, id) { resumedExits.append(id) }
+                }
+            }
             if app { nationsWithArmies.insert(a.fieldString("nationId")) }
         }
         // v15.0.0 / v27.0.0：仅对仍存在活军的灭亡国清理溃军，且仅当实际清理了溃军时才重筛 live 列表！
@@ -1018,6 +1102,7 @@ public enum ArmyOrders {
                 for _ in 0..<(app ? min(perBatch, live.count) : 5) { if cursor >= live.count { cursor = 0 }; selected.append(live[cursor]); cursor += 1 }
             }
         }
+        for id in resumedExits where !selected.contains(id) && live.contains(id) { selected.append(id) }
         s.cursor = JS(cursor); s.lastTick = r.clock.tick.clone(); s.calls = JS(s.calls.asNumber + Double(selected.count))
         if selected.isEmpty { return false }
         selection(r, selected)
@@ -1450,6 +1535,12 @@ public enum ArmyOrders {
                     row.delete("homeBlockedProvince")
                 }
                 row.decision = JS(d); row.reason = JS(reason); row.nextTick = JS(tick + nationRetry)
+                if !clear { annotateOrder(row, tick: tick, reason: reason) }
+                if let last = row.orderReceipts.asArray.last, last.tick.safeOptionalInt == tick,
+                   last.action.optionalString == "hold", last.reason.isNull,
+                   r.armyPositions.records[id].fieldString("status") == "halted" {
+                    last.reason = JS(String(reason.prefix(160)))
+                }
                 if clear { row.targetId = .null; row.campaignId = .null; row.issuedTick = .null }
             }
             func controller(_ pid: String) -> String? {
@@ -1636,6 +1727,32 @@ public enum ArmyOrders {
             }
             let ongoing = here.travel.fieldString("status") == "moving"
             if originalTargets, ongoing, aStatus == "retreating" {
+                // A legal exit from a blocked province does not guarantee the old
+                // destination is still friendly. Require the same access as at rest.
+                if !isHeld, !g.isSea(here.cell), r.regimes.manualOrders[id].isNull,
+                   r.regimes.manualArmies[id].isNull, r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false,
+                   r.regimes.campaignOrders[id].isNull, !CarrierTransit.inService(r, id),
+                   let last = bridge.travel(here.travel).nodes.last, g.provinces.indices.contains(last),
+                   case let end = Int(g.provinces[last]), end >= 0, end < pCount,
+                   !batchSoA.hasAccess(nationIdx, Int(soaProvCtrl[end])),
+                   (row.withdrawReview.safeOptionalInt ?? 0) <= tick {
+                    let point = g.location(bridge.travel(here.travel)).point
+                    let posts = nearestHomes(ownedOf(nation).filter { enemyAtIdx($0) == nil }, preserveOrder: true) {
+                        jsHypot(soaCenterX[$0] - point.x, soaCenterY[$0] - point.y)
+                    }
+                    for q in posts {
+                        guard issue(r, id, .move(province: q, retreat: true), space: space, here: here,
+                                    soa: batchSoA, presentAtIdx: presentAtIdx) else { continue }
+                        row.targetId = JS(soaProvIds[q]); row.campaignId = .null
+                        row.issuedTick = JS(tick)
+                        row.delete("withdrawReview")
+                        note("returning", "原撤退终点已失去通行权，改走核准的返乡路线。")
+                        continue dispatch
+                    }
+                    row.withdrawReview = JS(tick + max(nationRetry, 120))
+                    note("returning", "原终点已不可用，沿可通行路段撤离，等待复核驻地。", clear: true)
+                    continue
+                }
                 if row.fieldString("decision") != "returning" {
                     // A legacy travel record knows its end cell but not the order's issuer or date.
                     note("returning", "正在沿撤退路线移动。", clear: true)
@@ -2384,6 +2501,18 @@ public enum ArmyOrders {
                             continue
                         }
                     }
+                }
+                // Only reached after every alternative failed. Keep the actual relief
+                // route if its city is still ours and under attack. A replacement
+                // that passed routing, a lost city or a real contact takes precedence.
+                if originalTargets, ongoing, !attack.isEmpty, !isHeld, aStatus == "idle",
+                   targetOwned, targetEnemy != nil, !trapAbort, let q = targetIdx,
+                   row.fieldString("decision") == "supporting" || row.fieldString("decision") == "attacking",
+                   let city = g.targetCell(province: q), bridge.travel(here.travel).nodes.last == city,
+                   !CarrierTransit.inService(r, id) {
+                    row.reason = JS("原防区仍有敌情，替代路线未获准，继续前往原防区。")
+                    row.nextTick = JS(tick + nationRetry)
+                    continue
                 }
                 if ongoing && !halt() { continue }
                 let dec = attack.isEmpty ? "waiting" : "no-route"

@@ -65,7 +65,6 @@ public enum ReplayEngine {
     /// 在开局或每日/每月推进时按需捕获一帧山河快照。`force: true` 用于开局首帧。
     public static func capture(_ r: JS, force: Bool = false) {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
-        let day = Int(r.world.day.optionalNumber ?? 0)
         if r.regimes.replay.isNull {
             let box = JS.object()
             box.frames = .array()
@@ -73,7 +72,13 @@ public enum ReplayEngine {
             box.lastEntryCount = JS(0)
             r.regimes.replay = box
         }
-        let box = r.regimes.replay
+        appendFrame(r, to: r.regimes.replay, force: force)
+    }
+
+    /// Keep sampling separate from the read-only query. Only the passed box
+    /// can receive new frames, date cursors and changes to the nation legend.
+    private static func appendFrame(_ r: JS, to box: JS, force: Bool) {
+        let day = Int(r.world.day.optionalNumber ?? 0)
         let frames = box.frames.asArray
         let lastDay = box.lastDay.safeOptionalInt ?? -9999
         let elapsed = day - lastDay
@@ -229,6 +234,23 @@ public enum ReplayEngine {
         }
     }
 
+    /// A request for today's view must not enable rules, advance the live cursor
+    /// or compact the saved history. RLE arrays are immutable and can be shared.
+    static func projectedFrames(_ r: JS) -> JS {
+        let stored = r.regimes.isNull ? JS.null : r.regimes.replay
+        let frames = stored.frames.asArray
+        let day = r.world.day.safeOptionalInt ?? 0
+        if let last = frames.last?.day.safeOptionalInt, last >= day { return stored.frames }
+        let projection = stored.isNull ? JS.object() : stored.shallowClone()
+        // compact() carries name/color updates into later frame objects. Detach
+        // only these headers when appending would cross the retention limit.
+        let headers = frames.count >= maxFrames ? frames.map { $0.shallowClone() } : frames
+        projection.frames = .array(headers)
+        projection.nations = stored.nations.isNull ? .array() : stored.nations.clone()
+        appendFrame(r, to: projection, force: true)
+        return projection.frames
+    }
+
     private static func compact(_ box: JS) {
         let arr = box.frames.asArray
         guard arr.count > maxFrames else { return }
@@ -284,16 +306,6 @@ extension NativeEngine {
     /// 导出当前世界的山河回放完整时间轴（若尚未采样过则即时补采一帧，确保任何时刻都可打开回放）。
     public func replayTimeline() -> Data? {
         let r = run
-        if r.regimes.isNull { Regimes.enable(r) }
-        if r.regimes.replay.isNull || r.regimes.replay.frames.length == 0 {
-            ReplayEngine.capture(r, force: true)
-        } else {
-            // 若最新一天有变化但尚未记录，补记一帧“当下”
-            let curDay = Int(r.world.day.optionalNumber ?? 0)
-            let lastDay = r.regimes.replay.lastDay.safeOptionalInt ?? -1
-            if curDay > lastDay { ReplayEngine.capture(r, force: true) }
-        }
-        let box = r.regimes.replay
         let out = JS.object()
         out.provinceCount = JS(r.world.provinces.length)
         // 提供当前全部国家初始色名清单，供前端重建历史时刻国名与配色
@@ -304,7 +316,7 @@ extension NativeEngine {
             nations.push(o)
         }
         out.nations = nations
-        out.frames = box.frames
+        out.frames = ReplayEngine.projectedFrames(r)
         return Data(out.json.utf8)
     }
 }

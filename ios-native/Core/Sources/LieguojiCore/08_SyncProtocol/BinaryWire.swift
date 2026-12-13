@@ -49,6 +49,140 @@ public enum BinaryStateWire {
         var yards: [GameState.Yard]?
     }
 
+    // B09.4 PSG1. Index strings within one frame only. A receiver can lose a
+    // packet or switch sessions without retaining a carrier from another trip.
+    struct PassageCache {
+        private var previous: [GameState.Passage]?
+        private var payload: [UInt8]?
+
+        mutating func bytes(for rows: [GameState.Passage]?) -> [UInt8]? {
+            guard let rows, !rows.isEmpty else {
+                previous = nil
+                payload = nil
+                return nil
+            }
+            if previous == rows { return payload }
+            previous = rows
+            payload = BinaryStateWire.writePassages(rows)
+            return payload
+        }
+    }
+
+    private static func validPassages(_ rows: [GameState.Passage]) -> Bool {
+        guard rows.count <= Int(UInt16.max) else { return false }
+        var archived = 0, seen = Set<String>()
+        for trip in rows {
+            guard !trip.armyId.isEmpty, !trip.stage.isEmpty, trip.history.count <= 8,
+                  seen.insert(trip.ledgerKey).inserted,
+                  trip.history.allSatisfy({ !$0.stage.isEmpty && ($0.tick ?? 0) >= 0 }) else { return false }
+            if trip.stage == "closed" {
+                archived += 1
+                guard archived <= CarrierTransit.archiveLimit, trip.fleetId == nil,
+                      trip.capacity == nil, trip.loaded != true else { return false }
+            }
+        }
+        return true
+    }
+
+    private static func writePassages(_ rows: [GameState.Passage]) -> [UInt8]? {
+        guard validPassages(rows) else { return nil }
+        var w = Writer(capacity: 128 + rows.count * 100)
+        var references = [String: UInt16]()
+        var valid = true
+        func text(_ value: String?) {
+            guard let value else { w.u16(0); return }
+            if let found = references[value] { w.u16(found); return }
+            guard value.utf8.count <= Int(UInt16.max) else { valid = false; return }
+            w.u16(UInt16.max)
+            w.str16(value)
+            if references.count < Int(UInt16.max) - 1 {
+                references[value] = UInt16(references.count + 1)
+            }
+        }
+        // Most day ticks and indices fit in a word. Preserve large historical ticks too.
+        func number(_ value: Int?) {
+            guard let value else { w.u32(.max); return }
+            if let small = UInt32(exactly: value), small < UInt32.max - 1 { w.u32(small); return }
+            w.u32(UInt32.max - 1)
+            let bits = UInt64(bitPattern: Int64(value))
+            w.u32(UInt32(truncatingIfNeeded: bits))
+            w.u32(UInt32(truncatingIfNeeded: bits >> 32))
+        }
+        w.u16(UInt16(rows.count))
+        for trip in rows {
+            text(trip.id); text(trip.armyId); text(trip.stage); text(trip.reason)
+            text(trip.recordedArmyName); text(trip.originPortId); text(trip.destinationPortId)
+            number(trip.originProvince); number(trip.plannedProvince)
+            text(trip.fleetId); number(trip.capacity)
+            w.u8(trip.loaded.map { $0 ? 2 : 1 } ?? 0)
+            w.u8(UInt8(trip.history.count))
+            for event in trip.history {
+                text(event.stage); text(event.reason); number(event.tick)
+                text(event.fleetId); text(event.fleetName); text(event.portId); number(event.portProvince)
+            }
+        }
+        return valid ? w.buf : nil
+    }
+
+    private enum PassageReadError: Error { case invalid }
+
+    private static func readPassages(_ r: inout Reader) throws -> [GameState.Passage] {
+        let bad = PassageReadError.invalid
+        guard let count = r.u16(), count > 0, Int(count) <= r.remaining / 30 else { throw bad }
+        var words: [String?] = [nil]
+        func text() throws -> String? {
+            guard let ref = r.u16() else { throw bad }
+            if ref == UInt16.max {
+                guard let len = r.u16(), Int(len) <= r.remaining,
+                      let value = String(bytes: r.bytes[r.pos..<(r.pos + Int(len))], encoding: .utf8) else { throw bad }
+                r.pos += Int(len)
+                if words.count < Int(UInt16.max) { words.append(value) }
+                return value
+            }
+            guard words.indices.contains(Int(ref)) else { throw bad }
+            return words[Int(ref)]
+        }
+        func number() throws -> Int? {
+            guard let small = r.u32() else { throw bad }
+            if small == UInt32.max { return nil }
+            if small != UInt32.max - 1 { return Int(small) }
+            guard let lo = r.u32(), let hi = r.u32(),
+                  let value = Int(exactly: Int64(bitPattern: UInt64(lo) | (UInt64(hi) << 32))) else { throw bad }
+            return value
+        }
+        var rows = [GameState.Passage]()
+        for _ in 0..<Int(count) {
+            let id = try text()
+            guard let army = try text(), let stage = try text() else { throw bad }
+            let reason = try text(), name = try text(), from = try text(), to = try text()
+            let origin = try number(), planned = try number(), fleet = try text(), capacity = try number()
+            guard let load = r.u8(), load <= 2, let n = r.u8(), n <= 8 else { throw bad }
+            var events = [GameState.Passage.Entry]()
+            for _ in 0..<Int(n) {
+                guard let phase = try text() else { throw bad }
+                var event = GameState.Passage.Entry(stage: phase, reason: try text())
+                event.tick = try number()
+                event.fleetId = try text()
+                event.fleetName = try text()
+                event.portId = try text()
+                event.portProvince = try number()
+                events.append(event)
+            }
+            var trip = GameState.Passage(id: id, armyId: army, stage: stage, reason: reason, history: events)
+            trip.recordedArmyName = name
+            trip.originPortId = from
+            trip.destinationPortId = to
+            trip.originProvince = origin
+            trip.plannedProvince = planned
+            trip.fleetId = fleet
+            trip.capacity = capacity
+            trip.loaded = load == 0 ? nil : (load == 2)
+            rows.append(trip)
+        }
+        guard validPassages(rows) else { throw bad }
+        return rows
+    }
+
     // MARK: - Writer
 
     private struct Writer {
@@ -171,6 +305,11 @@ public enum BinaryStateWire {
 
     /// 将 `GameState` 编码为紧凑 `LGB3` 零 JSON 差量二进制帧（含纯二进制 StaticTail、路径参数化契约与军队/舰队双差量）。
     public static func encode(_ gs: GameState) -> Data {
+        var cache = PassageCache()
+        return encode(gs, passageCache: &cache)
+    }
+
+    static func encode(_ gs: GameState, passageCache: inout PassageCache) -> Data {
         var w = Writer(capacity: 768 + gs.armies.count * 26 + gs.nations.count * 20)
         w.buf.append(contentsOf: magic)
         w.u8(3) // version 3 (LGB3: bit 13 = native binary StaticTail, zero JSON)
@@ -659,6 +798,10 @@ public enum BinaryStateWire {
             for (index, duty, note) in orders {
                 w.u16(index); w.u16(duty); w.u16(note)
             }
+        }
+        if let bytes = passageCache.bytes(for: gs.passages) {
+            w.u32(0x31475350) // PSG1, independent of ODR1 and the army delta list.
+            w.buf.append(contentsOf: bytes)
         }
         return Data(w.buf)
     }
@@ -1228,7 +1371,8 @@ public enum BinaryStateWire {
             outState.mergeHistory = transfers
             outState.mergeArchiveThroughDay = cutoff < 0 ? nil : Int(cutoff)
         }
-        if version == 3, r.remaining > 0 {
+        var tailMarker = r
+        if version == 3, tailMarker.u32() == 0x3152444F {
             guard r.u32() == 0x3152444F, let count = r.u16(),
                   Int(count) <= outState.armies.count * 2 else { return nil }
             var words: [String?] = [nil]
@@ -1250,7 +1394,11 @@ public enum BinaryStateWire {
                     outState.armies[last].routeNote = words[Int(note)]
                 }
             }
-            guard r.remaining == 0 else { return nil }
+        }
+        if version == 3, r.remaining > 0 {
+            guard r.u32() == 0x31475350, let trips = try? readPassages(&r),
+                  r.remaining == 0 else { return nil }
+            outState.passages = trips
         }
         if isArmyDelta {
             outState.armyDeltaMode = true
@@ -1273,6 +1421,7 @@ public enum BinaryStateWire {
         var departures: [GameState.ArmyRemoval]?
         var transfers: [GameState.ArmyRemoval]?
         var archivedDay: Int?
+        var passages: [GameState.Passage]?
         var changedArmies: [GameState.Army]?
         var removedArmyIds: [String]?
         var changedFleets: [GameState.Fleet]?
@@ -1293,7 +1442,7 @@ public enum BinaryStateWire {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case day, date, ownerDiffs, nationPatches, departures, transfers, archivedDay, changedArmies, removedArmyIds
+            case day, date, ownerDiffs, nationPatches, departures, transfers, archivedDay, passages, changedArmies, removedArmyIds
             case changedFleets, removedFleetIds, wars, sieges, contacts, arrows
             case seaBattles, events, worldTension, pendingHistoricalEvent, flags
         }
@@ -1378,6 +1527,10 @@ public enum BinaryStateWire {
         if current.mergeHistory != previous.mergeHistory || current.mergeArchiveThroughDay != previous.mergeArchiveThroughDay {
             flags |= (1 << 15)
         }
+        if current.passages != previous.passages {
+            guard current.passages.map(validPassages) ?? true else { return nil }
+            flags |= (1 << 16)
+        }
         let patch = LGB4PatchPayload(
             day: current.day,
             date: current.date,
@@ -1386,6 +1539,7 @@ public enum BinaryStateWire {
             departures: (flags & (1 << 14)) != 0 ? current.removedArmies : nil,
             transfers: (flags & (1 << 15)) != 0 ? current.mergeHistory.map { Array($0.suffix(Daily.transferLimit)) } : nil,
             archivedDay: (flags & (1 << 15)) != 0 ? current.mergeArchiveThroughDay : nil,
+            passages: (flags & (1 << 16)) != 0 ? current.passages : nil,
             changedArmies: changedArmies.isEmpty ? nil : changedArmies,
             removedArmyIds: removedArmies.isEmpty ? nil : removedArmies,
             changedFleets: changedFleets.isEmpty ? nil : changedFleets,
@@ -1497,6 +1651,13 @@ public enum BinaryStateWire {
             lastNukeDay: base.lastNukeDay
         )
         next.historicalRoute = base.historicalRoute
+        if (patch.flags & (1 << 16)) != 0 {
+            guard patch.passages.map(validPassages) ?? true else { return nil }
+            next.passages = patch.passages
+        } else {
+            guard patch.passages == nil else { return nil }
+            next.passages = base.passages
+        }
         next.removedArmies = (patch.flags & (1 << 14)) != 0 ? patch.departures : base.removedArmies
         guard (patch.transfers?.count ?? 0) <= Daily.transferLimit else { return nil }
         next.mergeHistory = (patch.flags & (1 << 15)) != 0 ? patch.transfers : base.mergeHistory

@@ -197,12 +197,18 @@ struct ProvinceInfo: Decodable {
     struct SiegeInfo: Decodable { let nation: Int; let resistance: Double; let maximum: Double }
     var sieges: [SiegeInfo]? = nil
     struct CampaignRecord: Decodable {
+        struct Observation: Decodable {
+            let day, tick, cell, province: Int
+            let activity: String
+        }
         struct Participant: Decodable {
             let id: String
             let name: String?
             let strength: Int?
             let day: Int?
             let nationId: String?
+            var journey: [Observation]? = nil
+            var journeyTrimmed: Bool? = nil
         }
         let title: String
         let start, end, peak, armies: Int

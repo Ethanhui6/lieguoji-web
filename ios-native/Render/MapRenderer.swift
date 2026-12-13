@@ -1214,7 +1214,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var relief: (buffer: MTLBuffer, count: Int)?
     /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
     private var coastOutlines: (buffer: MTLBuffer, count: Int)?
-    private var lakeShelf: (buffer: MTLBuffer, count: Int)?
+    private var lakeShelf: (buffer: MTLBuffer, count: Int, inkMask: Float)?
     private var shelfRevision: UInt = 0
     private var shelfAttempt: UInt?
     private var shelfBusy = false
@@ -1228,21 +1228,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     // Only on first approach. Independent of political boundaries, city
     // changes, the camera tilt and the more expensive tabletop models.
     private func prepareLakeShelf() {
-        guard !released, !shelfBusy, shelfAttempt != shelfRevision, !lakeMask.isEmpty else { return }
+        // An all-sea chart has no lake mask. The source is also cleared
+        // during teardown so a late frame cannot enqueue a replacement.
+        guard !released, !shelfBusy, shelfAttempt != shelfRevision,
+              !seaSource.isEmpty, !map.edges.isEmpty else { return }
         let generation = shelfRevision, source = map, gpu = device
         shelfBusy = true
         shelfAttempt = generation
         DispatchQueue.global(qos:.utility).async { [weak self] in
             let mesh = LakeShelf.mesh(source)
-            let buffer = mesh.withUnsafeBytes { bytes -> MTLBuffer? in
+            let buffer = mesh.vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                 guard !bytes.isEmpty, let address = bytes.baseAddress else { return nil }
                 return gpu.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
             }
-            let count = mesh.count
+            let count = mesh.vertices.count, inkMask = mesh.inkMask
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released else { return }
                 self.shelfBusy = false
-                if self.shelfRevision == generation, let buffer { self.lakeShelf = (buffer,count) }
+                if self.shelfRevision == generation, let buffer { self.lakeShelf = (buffer,count,inkMask) }
                 self.onOutlines?()
             }
         }
@@ -2581,6 +2584,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 同一格网由预览切到完整世界。浅滩与湖色均来自原边，
             // 无须异步重做，更不能让旧任务覆盖编辑过的地形。
             coastRefined = true
+            invalidateLakeShelf()
             if seaSource != next.seaRGBA {
                 seaSource = next.seaRGBA
                 uploadSea()
@@ -5059,11 +5063,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
         }
-        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, shelf: Bool = false) {
+        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, shelf: Float = 0) {
             guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
             var ink = u
             ink.alpha = alpha
-            ink.pad3 = shelf ? 1 : 0
+            ink.pad3 = shelf
             encoder.setRenderPipelineState(borderSdfPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&ink, length: uniformLength, index: 2)
@@ -5209,9 +5213,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             // The band follows the exact shared edge, below roads and city
             // furniture. The borders toggle controls ink only, not the beach.
-            var drewShelf = false
+            var drewShelf: Float = 0
             if stage >= 1 && canDrawLand && waterDetail && fills == nil &&
-                u.scale > 5 && u.fxParams2.z > 2.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
+                u.scale > 5 && u.fxParams2.z > 1.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
                 prepareLakeShelf()
                 if let shelf = lakeShelf {
                     encoder.setRenderPipelineState(lakeShelfPipeline)
@@ -5219,7 +5223,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     encoder.setVertexBytes(&u,length:uniformLength,index:2)
                     encoder.setFragmentBytes(&u,length:uniformLength,index:2)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:shelf.count)
-                    drewShelf = true
+                    drewShelf = shelf.inkMask
                 }
             }
 

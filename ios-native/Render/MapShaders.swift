@@ -384,7 +384,8 @@ extension MapRenderer {
         // A stable sand tongue on a shallow bank, shingle under steeper
         // slopes. Neighbouring triangles sample the same world-space grains.
         float wet = step(0.0,in.uv.y);
-        float steep = saturate(abs(in.uv.y)-1.0);
+        bool tidal = abs(in.uv.y) > 2.5;
+        float steep = saturate(abs(in.uv.y)-(tidal ? 3.0 : 1.0));
         float bay = vnoise(in.world*float2(0.79,0.93));
         float grain = vnoise(in.world*float2(4.1,5.3)+bay*1.9);
         float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
@@ -392,6 +393,22 @@ extension MapRenderer {
         float t = in.uv.x/span;
         float wash = 1.0-smoothstep(0.30,1.0,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
+        if (tidal) {
+            // Signed distance is zero on both surveyed banks. At this seam
+            // the same wet grit covers the original land/water colour jump.
+            float across = (2.0*wet-1.0)*t;
+            float channel = (bay-0.5)*0.27 + (grain-0.5)*0.17;
+            float tide = smoothstep(-0.27,0.29,across+channel);
+            float3 stones = mix(float3(0.36,0.34,0.27),float3(0.80,0.69,0.46),sand);
+            float3 shallows = mix(float3(0.27,0.44,0.42),float3(0.68,0.77,0.58),sand);
+            float3 beach = mix(stones*u.landTint.xyz,shallows*u.seaTint.xyz,tide);
+            float damp = 1.0-smoothstep(0.025,0.28,abs(across+channel));
+            float lace = smoothstep(0.53,0.80,grain+bay*0.15)
+                       * (1.0-smoothstep(0.02,0.10,abs(across+channel-0.24)));
+            beach = beach*(1.0-0.19*damp) + (grain-0.50)*0.18 + lace*0.16;
+            float full = 1.0-0.48*smoothstep(0.0,0.74,t);
+            return float4(inMoonlight(beach,u.landTint.w,tide),smoothstep(5.0,16.0,in.scale)*wash*full);
+        }
         float3 clay = mix(float3(0.29,0.27,0.20),float3(0.72,0.61,0.39),sand);
         float3 bed = mix(float3(0.26,0.45,0.40),float3(0.67,0.73,0.51),sand);
         float3 color = mix(clay,bed,wet);
@@ -1597,7 +1614,14 @@ extension MapRenderer {
                 fw += 0.29*focus;
                 // Let the actual two-sided wet strand carry the near view.
                 // With the extra layer off, keep the existing coast weight.
-                alpha *= 1.0 - mix(0.25,0.79,u.pad3)*focus;
+                bool hasLakeBand = u.pad3 == 1.0 || u.pad3 == 3.0;
+                alpha *= 1.0 - (hasLakeBand ? 0.79 : 0.25)*focus;
+            } else if (in.param.y < 0.5 && u.pad3 > 1.5) {
+                // Only the coast draw carries the sea bit. Province lines,
+                // frontiers and the old distant chart keep their full ink.
+                float focus = smoothstep(5.0,16.0,u.scale);
+                alpha *= 1.0 - 0.88*focus;
+                nib *= 1.0 - 0.27*focus;
             }
             float cov = min(clamp((nib - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * nib / fw);
             alpha *= cov * clamp(0.72 + 0.28 * wScale, 0.72, 1.22);

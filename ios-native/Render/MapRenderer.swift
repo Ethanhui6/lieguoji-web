@@ -1730,7 +1730,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         clearWeatherField()
     }
 
-    /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲与分层等高线贴图（激活 `TerrainComputePipeline`）。
+    /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲贴图（激活 `TerrainComputePipeline`）。
     private func bakeProceduralReliefAsync(for targetMap: WorldMap) {
         guard !released, let compute = terrainCompute else { return }
         if Energy.hot && targetMap.cellCount >= 90_000 { return }
@@ -1747,9 +1747,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 var style = PixelHydrology.ReliefStyle()
                 style.exaggeration = 2.65
                 style.ambient = 0.68
-                style.showContours = true
-                style.contourInterval = 12.0
-                style.contourStrength = 0.22
+                // Preserve slope lighting without baking permanent bands into the map.
+                style.showContours = false
                 compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
                 cb.addCompletedHandler { _ in
                     DispatchQueue.main.async { [weak self] in
@@ -4743,7 +4742,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲与分层等高线叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）
+            // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）
             let reliefDepth = Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0)))
             if stage >= 1 && canDrawLand && (display.lighting ?? true) && (display.mapDetail ?? true) && reliefDepth > 0.05 && (!drewSatelliteRelief || isTerrainMode),
                let pTex = proceduralReliefTex,

@@ -353,6 +353,10 @@ extension MapRenderer {
         waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
         float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
+        if (u.fxParams2.z > 0.5 && in.scale > 4.0 && bankRing > 0.0) {
+            float sediment = vnoise(in.world * float2(1.32, 1.81)) - 0.5;
+            rimGlow *= 1.0 + sediment * smoothstep(4.0, 16.0, in.scale);
+        }
         float3 bankTint = clamp(rp.bankColor.rgb + float3(0.18, 0.16, 0.12) * rimGlow, 0.0, 1.0);
         float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
         // Let the dark banks end before the current. Keep water over the
@@ -365,7 +369,7 @@ extension MapRenderer {
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
         return float4(inMoonlight(finalRGB, u.landTint.w, waterMask), finalAlpha);
     }
-    // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
+    // 地形明暗取自高程烘焙，政区只提供底色。经纬线由单独的地图开关控制。
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
@@ -376,35 +380,35 @@ extension MapRenderer {
             float3 warmGray = float3(lum * 1.022, lum * 0.996, lum * 0.944);
             rgb = mix(rgb, warmGray, soften * (1.0 - u.pad2));
         }
+        float4 weather = localWeather(in.world, u, field);
+        float seasonal = u.seasonWeights.x * u.lighting;
+        float2 mapUV = in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight));
+        bool reliefReady = u.weatherState.y > 0.5;
+        bool drawRelief = reliefReady && u.fxParams2.z > 0.5 && u.lighting > 0.01 && u.fxParams.x > 0.05;
+        float4 groundRelief = float4(1.0, 1.0, 1.0, 0.0);
+        if (drawRelief || (reliefReady && (weather.r > 0.005 || seasonal > 0.02))) {
+            constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+            groundRelief = reliefAtlas.sample(hSampler, mapUV, level(0.0));
+        }
         if (u.lighting > 0.01) {
             float k = u.lighting;
-            float reliefMask = smoothstep(0.20, 0.80, lum);
-            // 克制典雅的西北暖阳与东南淡靛冷谷浮雕平衡（受 fxParams.x 山体浮雕深度滑块实时调节）
-            float hillK = k * clamp(u.fxParams.x, 0.0, 1.6);
-            float3 warmSun = float3(1.062, 1.036, 0.978);
-            float3 coolValley = float3(0.916, 0.942, 1.004);
-            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), clamp(hillK, 0.0, 1.45));
-            float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
+            if (drawRelief) {
+                // Red/blue encode the warm exposed side and cool sheltered side.
+                // Flat land stays neutral, independent of the owner's colour.
+                float aspect = smoothstep(-0.04, 0.055, groundRelief.r - groundRelief.b);
+                float highland = smoothstep(0.12, 0.72, groundRelief.a);
+                float landWeight = mix(0.44, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
+                float3 warmth = mix(float3(0.958, 0.982, 1.012), float3(1.041, 1.018, 0.986), aspect);
+                rgb *= mix(float3(1.0), warmth, landWeight * (0.44 + 0.56 * highland));
+            }
             rgb *= studioLight(mapUV, k * 0.90);
             // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
             float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.022;
             rgb *= 1.0 + macroTooth * k;
 
-            // v39.2.7 高倍舆图细节精修：
-            // 1) 政区模式去除基于国色亮度推导的伪等高线，仅在地形模式保留柔化等高层次；
-            // 2) 以非周期 fbm2 有机纸纹/地貌肌理替代机械正弦网格噪点；
-            // 3) 移除过密 16u 战术方格，放宽并减淡主经纬参考线（96u）。
+            // Keep grain continuous across province, triangle and tile boundaries.
             float tactZoom = smoothstep(1.45, 3.35, in.scale);
             if (tactZoom > 0.01) {
-                if (u.pad2 > 0.0) {
-                    float contourCoord = lum * 13.0;
-                    float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
-                    float contourFW = max(0.005, fwidth(contourCoord));
-                    float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.65, contourDist);
-                    float contourAlpha = 0.095 * u.pad2 * tactZoom * smoothstep(0.22, 0.76, lum);
-                    rgb = mix(rgb, rgb * 0.79, contourLine * contourAlpha);
-                }
-
                 float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.030, 0.054, u.pad2);
                 rgb *= 1.0 + fineTooth * tactZoom;
 
@@ -420,12 +424,6 @@ extension MapRenderer {
                     rgb *= 1.0+((earth-0.49)*0.13+(fleck-0.49)*0.106 - 0.031*vein)*reliefZoom;
                     rgb += (mineral-0.5)*float3(0.044,0.024,-0.022)*reliefZoom;
                 }
-                float stepW = 96.0;
-                float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
-                float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
-                float pxW = max(0.20, 0.68 / max(0.5, in.scale));
-                float ret = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.028 * tactZoom);
             }
 
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
@@ -435,7 +433,7 @@ extension MapRenderer {
             float wSummer = u.seasonWeights.z;
             float wAutumn = u.seasonWeights.w;
             if (wSpring > 0.02) {
-                float valleyMist = smoothstep(0.65, 0.25, lum) * smoothstep(0.08, 0.45, mapUV.y);
+                float valleyMist = (1.0 - smoothstep(0.10, 0.54, groundRelief.a)) * smoothstep(0.08, 0.45, mapUV.y);
                 rgb = mix(rgb, rgb * float3(0.96, 1.07, 0.98) + float3(0.010, 0.020, 0.010), wSpring * valleyMist * 0.26 * sScale * k);
             }
             if (wSummer > 0.02) {
@@ -443,26 +441,16 @@ extension MapRenderer {
                 rgb = mix(rgb, rgb * float3(1.06, 1.03, 0.92) + float3(0.016, 0.012, -0.006), wSummer * sunBelt * 0.22 * sScale * k);
             }
             if (wAutumn > 0.02) {
-                float midLat = smoothstep(0.04, 0.34, mapUV.y) * smoothstep(0.96, 0.54, mapUV.y);
+                float midLat = smoothstep(0.04, 0.34, mapUV.y) * (1.0 - smoothstep(0.54, 0.96, mapUV.y));
                 float foliage = (sin(in.world.x * 0.022 + cos(in.world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
                 rgb = mix(rgb, rgb * float3(1.13, 0.94, 0.76) + float3(0.032, 0.012, -0.012), wAutumn * midLat * foliage * 0.36 * sScale * k);
             }
         }
 
-        float4 weather = localWeather(in.world, u, field);
         float strength = mix(0.46, 1.0, u.pad2) * u.fxParams2.y;
-        float seasonal = u.seasonWeights.x * u.lighting;
         if (weather.r > 0.005 || seasonal > 0.02) {
-            // Coverage is reproducible on reload. A light political colour
-            // does not make a plain into a mountain, and no water is painted.
-            float height = 0.0;
-            float shade = 0.0;
-            if (u.weatherState.y > 0.5) {
-                constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-                float4 relief = reliefAtlas.sample(hSampler, in.world / float2(u.mapWidth, u.mapHeight), level(0.0));
-                height = relief.a;
-                shade = 1.0 - smoothstep(0.72, 0.99, relief.g);
-            }
+            float height = groundRelief.a;
+            float shade = 1.0 - smoothstep(0.72, 0.99, groundRelief.g);
             float organic = (vnoise(in.world * 0.12) - 0.5) * 0.14;
             float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
             float snow = max(weather.r * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
@@ -675,15 +663,19 @@ extension MapRenderer {
         // 水色跟随岸线。远处不叠浪，近岸碎白的浪脊向岸边收拢。
         if (u.fxParams2.z > 0.5 && in.scale > 2.0) {
             float nearView = smoothstep(2.0, 8.0, in.scale);
-            float shoal = smoothstep(0.015, 0.94, bank);
+            // Break up the wash inside the measured shallows. Keep the actual
+            // shore and the deep-water endpoint fixed, even as waves advance.
+            float bankGrain = vnoise(w * float2(0.49, 0.68)) - 0.5;
+            float inlet = bank + bankGrain * bank * (1.0 - bank) * 0.62;
+            float shoal = smoothstep(0.015, 0.94, inlet);
             float3 shelf = mix(base * float3(0.90,1.07,1.02), float3(0.63,0.82,0.76), 0.52);
             rgb = mix(rgb, shelf, nearView * shoal * 0.56);
-            float shorePhase = 1.95 * bank + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
+            float shorePhase = 1.95 * inlet + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
             float edge = abs(fract(shorePhase) - 0.5);
             float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);
             float foam = (1.0 - smoothstep(0.01, 0.024 + line, edge))
                        * smoothstep(0.10, 0.50, bank) * (1.0 - smoothstep(0.91, 1.0, bank));
-            float breakup = smoothstep(-0.21, 0.13, fineSatin + 0.4 * swell);
+            float breakup = smoothstep(-0.18, 0.17, bankGrain * 0.43 + fineSatin + 0.4 * swell);
             // Offset short crests in world space, independent of camera rotation.
             float2 q = float2(w.x + 0.19 * w.y, w.y - 0.19 * w.x);
             float phase = q.y * 0.55 + fineSatin * 0.84 + 0.12 * sin(q.x * 0.93 + driftB * 5.0) - tm * 0.092;
@@ -696,22 +688,13 @@ extension MapRenderer {
                       (foam * (0.035 + 0.40 * breakup * breakup) * (1.0 - lake) + glints * (0.24 - 0.16 * lake)));
         }
 
-        // 远洋疏朗极细航海经纬线（144u 间距，保留古典海图韵味而不割裂大片留白）
-        float gridStep = 144.0;
-        float gx = abs(fract(w.x / gridStep + 0.5) - 0.5) * gridStep;
-        float gy = abs(fract(w.y / gridStep + 0.5) - 0.5) * gridStep;
-        float pxW = max(0.32, 0.92 / max(0.25, in.scale));
-        float gLine = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-        float openOcean = (1.0 - shallowMask * 0.78) * (1.0 - lake);
-        rgb = mix(rgb, rgb * 0.86 + float3(0.02, 0.03, 0.04), gLine * openOcean * (0.075 + 0.055 * detail));
-
         if (u.lighting > 0.01) {
             float k = u.lighting;
             rgb *= studioLight(in.uv, k * 0.96);
             rgb *= u.seaTint.rgb;
             float wWinter = u.seasonWeights.x;
             if (wWinter > 0.02) {
-                float northSea = smoothstep(0.54, 0.04, in.uv.y);
+                float northSea = 1.0 - smoothstep(0.04, 0.54, in.uv.y);
                 float iceRim = wWinter * northSea * (0.22 + 0.24 * shallowMask) * k;
                 rgb = mix(rgb, float3(0.86, 0.93, 0.99), iceRim);
             }

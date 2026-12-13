@@ -362,6 +362,27 @@ private struct CampaignJourneyView: View {
         }
     }
 
+    static func dateLine(day: Int, index: Int, total: Int) -> String {
+        if total > 1 {
+            return "第 \(day) 日 · 第 \(index + 1) / \(total) 处记录"
+        }
+        return "第 \(day) 日"
+    }
+
+    private func stepButton(to target: Int, enabled: Bool, previous: Bool) -> some View {
+        Button {
+            if enabled { cursor = Double(target) }
+        } label: {
+            PhosphorIcon(glyph: previous ? .chevronLeft : .chevronRight, size: 15, weight: .light)
+                .foregroundStyle(enabled ? Theme.tealInk : Theme.ink2)
+                .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltSubtle)
+        .disabled(!enabled)
+        .accessibilityLabel(previous ? "上一处行迹" : "下一处行迹")
+    }
+
     var body: some View {
         if !points.isEmpty {
             let i = min(points.count - 1, max(0, Int(cursor.rounded())))
@@ -373,9 +394,21 @@ private struct CampaignJourneyView: View {
                     }
                     .accessibilityIdentifier("campaign.journey")
                 }
-                Text(place(point) + " · " + action(point.activity)).font(Theme.body).foregroundStyle(Theme.ink)
-                Text("第 \(point.day) 日 · 累计 \(point.tick) 刻 · 地格 \(point.cell)")
-                    .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                HStack(spacing: 4) {
+                    if points.count > 1 {
+                        stepButton(to: i - 1, enabled: i > 0, previous: true)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place(point) + " · " + action(point.activity))
+                            .font(Theme.body).foregroundStyle(Theme.ink)
+                        Text(Self.dateLine(day: point.day, index: i, total: points.count))
+                            .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if points.count > 1 {
+                        stepButton(to: i + 1, enabled: i + 1 < points.count, previous: false)
+                    }
+                }
                 if points.count == 2 {
                     Text("仅有两次记录，中间行迹缺失。")
                 } else if trimmed {
@@ -397,6 +430,95 @@ private struct CampaignJourneyView: View {
 /// Resolve only the one expanded combatant, even in a report with many participants.
 struct CampaignTransferRoster: View {
     typealias Participant = ProvinceInfo.CampaignRecord.Participant
+
+    struct DuelEntry: Identifiable, Equatable {
+        let id: String
+        let nation: String?
+        let name: String?
+        let title: String
+        let losses: Int
+        let inflicted: Int
+    }
+
+    struct DuelDigest: Equatable {
+        let entries: [DuelEntry]
+        let totalLosses: Int?
+        let totalInflicted: Int?
+        let trimmed: Bool
+
+        var opponentCount: Int { entries.count }
+
+        var compactLine: String {
+            var parts = [trimmed ? "已录交手 \(opponentCount) 军（节录）" : "交手 \(opponentCount) 军"]
+            if let totalLosses {
+                parts.append((trimmed ? "已录损 " : "本军损 ") + "\(totalLosses.formatted()) 人")
+            }
+            if let totalInflicted {
+                parts.append((trimmed ? "已录歼 " : "歼敌 ") + "\(totalInflicted.formatted()) 人")
+            }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    static func cleaned(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    static func opponentTitle(nation: String?, name: String?) -> String {
+        let parts = [cleaned(nation), cleaned(name)].compactMap { $0 }
+        return parts.isEmpty ? "未记名对手" : parts.joined(separator: " · ")
+    }
+
+    static func duelLossLine(_ entry: DuelEntry) -> String {
+        let lossPart = entry.losses >= 0 ? "本军损 \(entry.losses.formatted()) 人" : "本军损失未核"
+        let inflictPart = entry.inflicted >= 0 ? "歼敌 \(entry.inflicted.formatted()) 人" : "歼敌未核"
+        return "\(lossPart) · \(inflictPart)"
+    }
+
+    static func duelDigest(for item: Participant) -> DuelDigest? {
+        guard let raw = item.duels, !raw.isEmpty else { return nil }
+        var entries = [DuelEntry]()
+        entries.reserveCapacity(raw.count)
+        var seen = Set<String>()
+        var losses = 0, inflicted = 0
+        var lossValid = true, inflictValid = true
+        for (offset, duel) in raw.enumerated() {
+            let key = cleaned(duel.id)
+            if let key, !seen.insert(key).inserted { continue }
+            let nation = cleaned(duel.nation)
+            let name = cleaned(duel.name)
+            let title = opponentTitle(nation: nation, name: name)
+            entries.append(DuelEntry(
+                id: key ?? "anon-\(offset)",
+                nation: nation,
+                name: name,
+                title: title,
+                losses: duel.losses,
+                inflicted: duel.inflicted
+            ))
+            if duel.losses >= 0 {
+                let sum = losses.addingReportingOverflow(duel.losses)
+                if sum.overflow { lossValid = false } else { losses = sum.partialValue }
+            } else {
+                lossValid = false
+            }
+            if duel.inflicted >= 0 {
+                let sum = inflicted.addingReportingOverflow(duel.inflicted)
+                if sum.overflow { inflictValid = false } else { inflicted = sum.partialValue }
+            } else {
+                inflictValid = false
+            }
+        }
+        guard !entries.isEmpty else { return nil }
+        return DuelDigest(
+            entries: entries,
+            totalLosses: lossValid ? losses : nil,
+            totalInflicted: inflictValid ? inflicted : nil,
+            trimmed: item.duelsTrimmed == true
+        )
+    }
+
     @ObservedObject var model: GameModel
     let world: UUID
     let epoch: Int
@@ -427,105 +549,147 @@ struct CampaignTransferRoster: View {
         openArmy(live.index)
     }
 
-    @ViewBuilder private func path(_ item: Participant) -> some View {
-        if let trip = resolve(item) {
-            let cutoff = chosenDay ?? record.end
-            let points = (item.journey ?? []).filter { $0.day >= (item.day ?? record.start) && $0.day <= cutoff }
-            CampaignJourneyView(points: points, trimmed: item.journeyTrimmed == true, map: model.map)
-                .id("\(item.id)/\(cutoff)")
-            Text("军团去向 · 查至当前日期").font(Theme.label).foregroundStyle(Theme.ink2)
-            ForEach(trip.steps, id: \.id) { step in
-                Text(UnitTransferPath.caption(step)).font(Theme.caption).foregroundStyle(Theme.ink2)
-                if step.reason == "merged" {
-                    let target = step.targetName.flatMap { $0.isEmpty ? nil : $0 } ?? "未记名部队"
-                    Text(step.name + " 并入 " + target).font(Theme.body).foregroundStyle(Theme.ink)
-                } else {
-                    Text(step.name + UnitTransferPath.explanation(step.reason))
-                        .font(Theme.body).foregroundStyle(Theme.ink)
+    @ViewBuilder private func duelDetails(_ item: Participant, digest: DuelDigest) -> some View {
+        let ownNation = Self.cleaned(item.nationAtEntry)
+        let scope = digest.trimmed ? "已录 \(digest.opponentCount) 军，节录" : "共 \(digest.opponentCount) 军"
+        let heading = (ownNation.map { "交手损歼 · 本军属\($0)" } ?? "交手损歼") + "（\(scope)）"
+        VStack(alignment: .leading, spacing: 6) {
+            Text(heading)
+                .font(Theme.label)
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
+            ForEach(digest.entries) { duel in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(duel.title)
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink)
+                    Text(Self.duelLossLine(duel))
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink2)
+                        .monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
             }
-            if let note = trip.unavailable {
-                Text(note).font(Theme.label).foregroundStyle(Theme.ink2)
+            if digest.trimmed {
+                Text("本军交手对手超出保存上限，以上仅计已录 \(digest.opponentCount) 军，其余对手损歼未计入合计。")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
             }
-            if let day = trip.archiveDay {
-                Text("较早记录已归档，最晚至第 \(day) 日。").font(Theme.caption).foregroundStyle(Theme.ink2)
-            }
-            if let target = trip.destination, !model.replayActive {
-                Button { locate(target, from: item) } label: {
-                    HStack(spacing: 8) {
-                        InkIcon(glyph: .locate, size: 16)
-                        Text("定位现役军团 · " + (target.name.isEmpty ? "未记名" : target.name))
-                            .font(Theme.body).multilineTextAlignment(.leading)
-                    }
-                    .foregroundStyle(Theme.tealInk)
-                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.giltRow)
-                .accessibilityIdentifier("campaign.locate")
-            }
-        } else {
-            Text("战报与当前世界不符，请重新打开战报。").font(Theme.label).foregroundStyle(Theme.ink2)
         }
-        if changed {
-            Text("军团去向已变化，请核对最新记录。").font(Theme.label).foregroundStyle(Theme.ink2)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func path(_ item: Participant, digest: DuelDigest?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let digest {
+                duelDetails(item, digest: digest)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            if let trip = resolve(item) {
+                let cutoff = chosenDay ?? record.end
+                let startFloor = item.day.flatMap { (record.start...record.end).contains($0) ? $0 : nil } ?? record.start
+                let points = (item.journey ?? []).filter { $0.day >= startFloor && $0.day <= cutoff }
+                CampaignJourneyView(points: points, trimmed: item.journeyTrimmed == true, map: model.map)
+                    .id("\(item.id)/\(cutoff)")
+                Text("军团去向 · 查至当前日期").font(Theme.label).foregroundStyle(Theme.ink2)
+                ForEach(trip.steps, id: \.id) { step in
+                    Text(UnitTransferPath.caption(step)).font(Theme.caption).foregroundStyle(Theme.ink2)
+                    if step.reason == "merged" {
+                        let target = Self.cleaned(step.targetName) ?? "未记名部队"
+                        Text(step.name + " 并入 " + target).font(Theme.body).foregroundStyle(Theme.ink)
+                    } else {
+                        Text(step.name + UnitTransferPath.explanation(step.reason))
+                            .font(Theme.body).foregroundStyle(Theme.ink)
+                    }
+                }
+                if let note = trip.unavailable {
+                    Text(note).font(Theme.label).foregroundStyle(Theme.ink2)
+                }
+                if let day = trip.archiveDay {
+                    Text("较早记录已归档，最晚至第 \(day) 日。").font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                if let target = trip.destination, !model.replayActive {
+                    Button { locate(target, from: item) } label: {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .locate, size: 16)
+                            Text("定位现役军团 · " + (target.name.isEmpty ? "未记名" : target.name))
+                                .font(Theme.body).multilineTextAlignment(.leading)
+                        }
+                        .foregroundStyle(Theme.tealInk)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .accessibilityIdentifier("campaign.locate")
+                }
+            } else {
+                Text("战报与当前世界不符，请重新打开战报。").font(Theme.label).foregroundStyle(Theme.ink2)
+            }
+            if changed {
+                Text("军团去向已变化，请核对最新记录。").font(Theme.label).foregroundStyle(Theme.ink2)
+            }
+        }
+        .padding(.leading, 10)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Theme.hairline).frame(width: 2)
         }
     }
 
     private func firstContact(_ item: Participant) -> String? {
         var details = [String]()
-        if let nation = item.nationAtEntry { details.append("初战所属 " + nation) }
-        if let opponents = item.contactsAtEntry, !opponents.isEmpty {
-            let qualifier = item.contactIncomplete == true ? "（节录）" : ""
-            details.append("直接交手" + qualifier + " " + opponents.joined(separator: "、"))
-            if item.initialWarId != nil, let role = item.initialWarRole {
-                if role == "declaring" { details.append("属宣战方") }
-                if role == "responding" { details.append("属应战方") }
+        if let nation = Self.cleaned(item.nationAtEntry) { details.append("初战所属 " + nation) }
+        if let opponents = item.contactsAtEntry {
+            let names = opponents.compactMap(Self.cleaned)
+            if !names.isEmpty {
+                let qualifier = item.contactIncomplete == true ? "（节录）" : ""
+                details.append("直接交手" + qualifier + " " + names.joined(separator: "、"))
+                if item.initialWarId != nil, let role = item.initialWarRole {
+                    if role == "declaring" { details.append("属宣战方") }
+                    if role == "responding" { details.append("属应战方") }
+                }
             }
         }
         return details.isEmpty ? nil : details.joined(separator: " · ")
     }
 
-    private func finalDuels(_ item: Participant) -> String? {
-        guard (chosenDay ?? record.end) == record.end, let duels = item.duels, !duels.isEmpty else { return nil }
-        var lines = duels.map { duel in
-            let opponent = [duel.nation, duel.name].compactMap { $0 }.joined(separator: " · ")
-            let title = opponent.isEmpty ? "未记名对手" : opponent
-            return "对阵 \(title) · 本军损失 \(duel.losses.formatted()) 人 · 对方损失 \(duel.inflicted.formatted()) 人"
-        }
-        if item.duelsTrimmed == true { lines.append("仅列部分交手记录") }
-        return lines.joined(separator: "\n")
-    }
-
-    private func row(_ item: Participant, index: Int, dated: Bool) -> some View {
-        let name = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? "原名未记载"
+    private func row(_ item: Participant, index: Int, dated: Bool, isEnd: Bool) -> some View {
+        let name = Self.cleaned(item.name) ?? "原名未记载"
         let date = dated ? item.day.map { "第 \($0) 日初战" } ?? "日期未记载" : "日期未记载"
         let count = item.strength.flatMap { $0 >= 0 ? "\($0.formatted()) 人" : nil } ?? "人数未记载"
+        let digest = isEnd ? Self.duelDigest(for: item) : nil
+        let isOpen = selected == item.id
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 changed = false
-                withAnimation(reduceMotion ? nil : Motion.fade) { selected = selected == item.id ? nil : item.id }
+                withAnimation(reduceMotion ? nil : Motion.fade) { selected = isOpen ? nil : item.id }
             } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(index + 1) · " + name).font(Theme.body).foregroundStyle(Theme.ink)
                         Text(date + " · " + count).font(Theme.caption).foregroundStyle(Theme.ink2)
-                        if dated, let contact = firstContact(item) {
+                        if let contact = firstContact(item) {
                             Text(contact).font(Theme.label).foregroundStyle(Theme.ink2)
                         }
-                        if dated, let duels = finalDuels(item) {
-                            Text(duels).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                        if let digest {
+                            Text(digest.compactLine)
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .monospacedDigit()
                         }
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Text(selected == item.id ? "收起" : "去向").font(Theme.label).foregroundStyle(Theme.tealInk)
+                    Text(isOpen ? "收起" : (digest != nil ? "明细" : "去向"))
+                        .font(Theme.label).foregroundStyle(Theme.tealInk)
                         .fixedSize()
                 }
                 .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
             }
             .buttonStyle(.giltRow)
-            if selected == item.id { path(item) }
+            .accessibilityValue(isOpen ? "已展开" : "已收起")
+            if isOpen { path(item, digest: digest) }
         }
     }
 
@@ -600,28 +764,32 @@ struct CampaignTransferRoster: View {
     @ViewBuilder private func timeline(_ book: CampaignTimeline) -> some View {
         let index = book.days.firstIndex(of: chosenDay ?? record.end) ?? (book.days.count - 1)
         let point = book.point(on: book.days[index])
-        let unknown = point.day == record.end ? book.undated : []
-        let count = point.rows.count + unknown.count
+        let isEnd = point.day == record.end
+        let unknown = isEnd ? book.undated : []
+        let allShown = point.rows + unknown
+        let count = allShown.count
         dayPicker(book.days, at: index)
         Text(strengthText(point)).font(Theme.body).foregroundStyle(Theme.ink)
             .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-        Text("截至此日已记 \(point.rows.count) 支。人数取各军初战时，不能相加作当日在场兵力。")
+        Text(unknown.isEmpty
+             ? "截至此日已记 \(point.rows.count) 支。人数取各军初战时，不能相加作当日在场兵力。"
+             : "截至此日已记 \(point.rows.count) 支，另有 \(unknown.count) 支未记初战日期。人数取各军初战时，不能相加作当日在场兵力。")
             .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-        if point.rows.contains(where: { $0.contactsAtEntry?.isEmpty == false }) {
+        if allShown.contains(where: { $0.contactsAtEntry?.contains(where: { Self.cleaned($0) != nil }) == true }) {
             Text("初战记录列出当时交手的国家。宣战、应战指战争归属。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
-        if point.day == record.end, point.rows.contains(where: { $0.duels?.isEmpty == false }) {
-            Text("结案按交手双方列出整场损失。多军合击时按各军造成的伤害分摊，同一人只记一次。")
+        if isEnd, allShown.contains(where: { $0.duels?.isEmpty == false }) {
+            Text("结案按交手双方列出整场损歼；多军合击按伤害分摊，同一人只记一次。轻点军团可展看各对手明细。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
         ForEach(0..<min(shown, point.rows.count), id: \.self) { i in
-            row(point.rows[i], index: i, dated: true)
+            row(point.rows[i], index: i, dated: true, isEnd: isEnd)
         }
         if !unknown.isEmpty && shown > point.rows.count {
             Text("日期未记 · 仅列入结案名册").font(Theme.label).foregroundStyle(Theme.ink2)
             ForEach(0..<min(shown - point.rows.count, unknown.count), id: \.self) { i in
-                row(unknown[i], index: i + point.rows.count, dated: false)
+                row(unknown[i], index: i + point.rows.count, dated: false, isEnd: isEnd)
             }
         }
         if shown < count {

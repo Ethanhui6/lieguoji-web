@@ -573,6 +573,30 @@ public enum Daily {
         }
         return true
     }
+    /// A unit's registered province can outlive a crossing. Freeze only the
+    /// current cell for the report, before retire() removes the travel row.
+    private static func battleProvince(_ r: JS, id: String, legacy: String) -> String {
+        if !r.regimes.passages.isNull, r.regimes.passages[id].loaded.isTruthy { return "" }
+        guard !r.armyPositions.isNull, !r.armyPositions.records.isNull else { return legacy }
+        let record = r.armyPositions.records[id]
+        guard !record.isNull, let bridge = Armies.bridge else { return legacy }
+        guard record.armyId.optionalString == id,
+              record.version.optionalNumber == 1 || record.version.optionalNumber == 2,
+              let nodes = record.nodes.optionalArray, !nodes.isEmpty,
+              let leg = record.leg.optionalNumber.flatMap(Int.init(exactly:)),
+              nodes.indices.contains(leg), case .bool = record.crossed.storage,
+              nodes.allSatisfy({ $0.optionalNumber.flatMap(Int32.init(exactly:)) != nil }) else { return "" }
+        let travel = bridge.travel(record)
+        let graph = bridge.graph
+        guard travel.nodes.count == nodes.count,
+              !travel.crossed || (leg + 1 < nodes.count && graph.segment(travel) != nil) else { return "" }
+        let cell = graph.location(travel).cell
+        guard graph.provinces.indices.contains(cell) else { return "" }
+        let index = Int(graph.provinces[cell])
+        guard index >= 0, index < r.world.provinces.length else { return "" }
+        return r.world.provinces[index].id.optionalString ?? ""
+    }
+
     /// v38.9.9 记录军团离场真实原因（仅 App 模式启用，保持网页 Golden Tests 零差异）。
     static func recordArmyRemoval(_ r: JS, army: JS, reason: String, targetName: String? = nil,
                                   targetId: String? = nil, fleet: Bool = false) {
@@ -592,7 +616,9 @@ public enum Daily {
         entry.name = JS(army.name.optionalString ?? id)
         entry.nationId = JS(army.nationId.optionalString ?? "")
         entry.unit = JS(fleet ? "Fleet" : (r.units[id].optionalString ?? "Infantry"))
-        entry.provinceId = JS(army.provinceId.optionalString ?? "")
+        let registered = army.provinceId.optionalString ?? ""
+        let battle = !fleet && (reason == "combat" || reason == "encircled")
+        entry.provinceId = JS(battle ? battleProvince(r, id: id, legacy: registered) : registered)
         entry.day = JS(day)
         entry.reason = JS(reason)
         if let targetName, !targetName.isEmpty { entry.targetName = JS(targetName) }

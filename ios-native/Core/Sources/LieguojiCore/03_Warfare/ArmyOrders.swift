@@ -37,6 +37,7 @@ public enum ArmyOrders {
         embarkPortCache = nil
         traverseTableCache = nil
         seaCompPowerCache = nil
+        clearExits()
         cityProvIdxCache = nil
         embarkCache = nil
         portCache = nil
@@ -240,6 +241,86 @@ public enum ArmyOrders {
     private static var traverseTableCache: (weakRun: WeakRun, tick: Double, provCount: Int, relCount: Int, tables: [String: (table: [UInt8], hash: UInt64)])?
     /// v39.3.8：同 tick / 同舰队版本各连通海域制海战力缓存，消灭每支陆军跨海验路时重复全量扫描与解析所有舰队轨迹。
     private static var seaCompPowerCache: (weakRun: WeakRun, tick: Double, fleetRev: Double, byComp: [Int: [(nation: String, power: Double)]])?
+    // Only a *refusal* may be shared. A successful path always starts at the
+    // issuing army, with its own Float32 cumulative costs and reservations.
+    private struct SeaExit {
+        let run: WeakRun, bridge: WeakBridge, tick: Double, nation: String
+        let feature: Int, goal: Int, start: Int, province: Int, component: Int
+        let access: [UInt8], ports: Set<Int>, components: [Int]
+        var region: Set<Int>?
+
+        // An earlier A* found a route, but its escort check failed.
+        // Prove that every member can walk back to that start, that none can
+        // reach the target on foot and every legal first crossing has the
+        // same embark province and sea. Ambiguous geography uses normal A*.
+        func reachable(_ g: TravelGraph, _ sea: Naval.Sea) -> Set<Int> {
+            func allowed(_ p: Int) -> Bool { access.indices.contains(p) && access[p] > 0 }
+            guard allowed(Int(g.provinces[start])) else { return [] }
+            var seen: Set<Int> = [start], queue = [start], head = 0
+            while head < queue.count {
+                let a = queue[head], provinceA = Int(g.provinces[a])
+                head += 1
+                for i in g.linkStart[a]..<g.linkStart[a+1] {
+                    let b = g.linkTo[i], provinceB = Int(g.provinces[b])
+                    guard b != goal else { return [] }
+                    if provinceB < 0 {
+                        if ports.contains(provinceA) &&
+                            (provinceA != province || sea.component(Int(g.faces[b])) != component) { return [] }
+                        continue
+                    }
+                    guard allowed(provinceB), seen.insert(b).inserted else { continue }
+                    // Verify the reverse edge even for imported one-way graphs.
+                    // Bound prefix cost far below the 1e9 forbidden-embark penalty.
+                    guard queue.count < 2048,
+                          let k = (g.linkStart[b]..<g.linkStart[b+1]).first(where: { g.linkTo[$0] == a }),
+                          (0...1024).contains(g.linkCost[k] * g.appCellTerrainMult[a]
+                              * (1 + Double(max(0,Int(access[provinceA])-3)) * 1.15)) else { return [] }
+                    queue.append(b)
+                }
+            }
+            return seen
+        }
+    }
+    private static let exitLock = NSLock()
+    private static var exits: [SeaExit] = []
+    private static func clearExits() {
+        exitLock.lock(); defer { exitLock.unlock() }
+        exits.removeAll(keepingCapacity: true)
+    }
+
+    private static func rememberExit(_ r: JS, _ bridge: ForceBridge, _ sea: Naval.Sea, _ nation: String,
+                                     _ feature: Int, _ goal: Int, _ start: Int, _ access: [UInt8],
+                                     _ ports: Set<Int>, _ province: Int, _ component: Int) {
+        exitLock.lock(); defer { exitLock.unlock() }
+        let tick = r.clock.tick.asNumber
+        if let last = exits.last, last.run.ref !== r || last.bridge.ref !== bridge || last.tick != tick {
+            exits.removeAll(keepingCapacity: true)
+        }
+        guard exits.count < 12, !exits.contains(where: {
+            $0.goal == goal && $0.feature == feature && $0.nation == nation
+        }) else { return }
+        exits.append(SeaExit(run: WeakRun(r), bridge: WeakBridge(bridge), tick: tick, nation: nation,
+                             feature: feature, goal: goal, start: start, province: province, component: component,
+                             access: access, ports: ports, components: sea.components))
+    }
+
+    private static func sharedExit(_ r: JS, _ bridge: ForceBridge, _ sea: Naval.Sea, _ nation: String,
+                                   _ feature: Int, _ goal: Int, _ start: Int, _ access: [UInt8],
+                                   _ ports: Set<Int>) -> (province: Int, component: Int)? {
+        exitLock.lock(); defer { exitLock.unlock() }
+        guard let i = exits.firstIndex(where: { $0.goal == goal && $0.feature == feature && $0.nation == nation }),
+              exits[i].start != start, exits[i].run.ref === r, exits[i].bridge.ref === bridge,
+              exits[i].tick == r.clock.tick.asNumber, exits[i].access == access,
+              exits[i].ports == ports, exits[i].components == sea.components else { return nil }
+        if exits[i].region == nil {
+            let region = exits[i].reachable(bridge.graph, sea)
+            exits[i].region = region
+        }
+        guard exits[i].region?.contains(start) == true else { return nil }
+        return (exits[i].province, exits[i].component)
+    }
+
+
     private static func cachedSeaCompPower(_ r: JS, bridge: ForceBridge) -> [Int: [(nation: String, power: Double)]] {
         guard let sea = Naval.sea else { return [:] }
         let tick = r.clock.tick.asNumber
@@ -501,6 +582,35 @@ public enum ArmyOrders {
             }()
             let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v, soa: soa)
             let allowTbl = allowEntry.table
+            let canShare = strictMaritime && !sameLandComp && !player && !v && !isCampaignAmphibious
+            func lacksEscort(_ seaComp: Int) -> Bool {
+                var friendlyPower = 0.0
+                var enemyPower = 0.0
+                let seaPowers = cachedSeaCompPower(r, bridge: bridge)
+                for entry in seaPowers[seaComp] ?? [] {
+                    if entry.nation == nation {
+                        friendlyPower += entry.power
+                    } else if soa?.isAtWar(nation, entry.nation) ?? RunWindow.atWar(r, nation, entry.nation) {
+                        enemyPower += entry.power
+                    }
+                }
+                let prof = AIProfile.evaluate(r, nationId: nation, soa: soa)
+                let ratioLimit = prof.requiresStrictEscort ? 1.15 : (prof.isLooseCoordination ? 2.40 : 1.45)
+                let minEnemyFloor = prof.requiresStrictEscort ? 1.5 : (prof.isLooseCoordination ? 4.0 : 2.0)
+                return enemyPower > max(minEnemyFloor, friendlyPower * ratioLimit)
+            }
+            func requestEscort(_ embarkProv: Int, _ seaComp: Int) {
+                let provs = r.world.provinces.asArray
+                let embarkPid = (embarkProv >= 0 && embarkProv < provs.count) ? provs[embarkProv].id.optionalString : nil
+                Naval.enqueueEscortRequest(
+                    r,
+                    nation: nation,
+                    embarkProvId: embarkPid,
+                    targetProvId: p.id.asString,
+                    seaComp: seaComp,
+                    priority: 2
+                )
+            }
             var foundPath: (nodes: [Int], cost: Double)? = nil
             if sameLandComp && !isCampaignAmphibious {
                 if UnitKinds.enabled {
@@ -528,6 +638,12 @@ public enum ArmyOrders {
                     return true
                 }()
                 if canTrySeaFallback {
+                    if canShare, seaPreflight != nil, let sea = Naval.sea, let feature = hereFeature,
+                       let exit = sharedExit(r, bridge, sea, nation, feature, target, here.cell,
+                                             allowTbl, allowedEmbarkPorts), lacksEscort(exit.component) {
+                        requestEscort(exit.province, exit.component)
+                        return .failure(Refused(reason: "敌方主力舰队控海，已通知己方水师前出护航清剿后再行渡海。"))
+                    }
                     if UnitKinds.enabled && appFast {
                         foundPath = g.pathCached(from: here.cell, to: target, allowSea: allowSea, allowTable: allowTbl, allowHash: allowEntry.hash, embark: embark, embarkHash: embarkEntry.hash, aStar: true, seaRate: isCampaignAmphibious ? 0.35 : 0.5, terrainCost: true)
                     } else {
@@ -563,30 +679,13 @@ public enum ArmyOrders {
                         let waterFace = g.faces.indices.contains(waterCell) ? Int(g.faces[waterCell]) : -1
                         let seaComp = waterFace >= 0 ? sea.component(waterFace) : -1
                         if seaComp >= 0 {
-                            var friendlyPower = 0.0
-                            var enemyPower = 0.0
-                            let seaPowers = cachedSeaCompPower(r, bridge: bridge)
-                            for entry in seaPowers[seaComp] ?? [] {
-                                if entry.nation == nation {
-                                    friendlyPower += entry.power
-                                } else if soa?.isAtWar(nation, entry.nation) ?? RunWindow.atWar(r, nation, entry.nation) {
-                                    enemyPower += entry.power
+                            requestEscort(embarkProv, seaComp)
+                            if lacksEscort(seaComp) {
+                                if canShare, path.cost >= 0, path.cost < 1_000_000, path.nodes.count <= 2048,
+                                   let feature = hereFeature {
+                                    rememberExit(r, bridge, sea, nation, feature, target, here.cell, allowTbl,
+                                                 allowedEmbarkPorts, embarkProv, seaComp)
                                 }
-                            }
-                            let provs = r.world.provinces.asArray
-                            let embarkPid = (embarkProv >= 0 && embarkProv < provs.count) ? provs[embarkProv].id.optionalString : nil
-                            Naval.enqueueEscortRequest(
-                                r,
-                                nation: nation,
-                                embarkProvId: embarkPid,
-                                targetProvId: p.id.asString,
-                                seaComp: seaComp,
-                                priority: 2
-                            )
-                            let prof = AIProfile.evaluate(r, nationId: nation, soa: soa)
-                            let ratioLimit = prof.requiresStrictEscort ? 1.15 : (prof.isLooseCoordination ? 2.40 : 1.45)
-                            let minEnemyFloor = prof.requiresStrictEscort ? 1.5 : (prof.isLooseCoordination ? 4.0 : 2.0)
-                            if enemyPower > max(minEnemyFloor, friendlyPower * ratioLimit) {
                                 return .failure(Refused(reason: "敌方主力舰队控海，已通知己方水师前出护航清剿后再行渡海。"))
                             }
                         }
@@ -784,6 +883,7 @@ public enum ArmyOrders {
     }
     // 同一时钟内玩家改变通行关系，下一条手令必须按新权限验路。
     static func invalidatePassage() {
+        clearExits()
         lastResolve = nil
         embarkPortCache = nil
         traverseTableCache = nil

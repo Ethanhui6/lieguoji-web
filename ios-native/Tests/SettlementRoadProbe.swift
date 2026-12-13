@@ -37,6 +37,7 @@ import LieguojiCore
         var earth = 0, stone = 0, gravel = 0, hongKong = 0
         var eased = 0, bridges = 0, shores = 0
         var inlandTurns = 0, harbourTurns = 0
+        var narrow = 0, tails = 0, restored = [String]()
         var inspected = 0, foreign = 0, drySeats = 0, piers = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
@@ -64,7 +65,35 @@ import LieguojiCore
                 }
             }
             for road in roads.links[i] ?? [] {
-                guard let plain = roads.lane(road,site:site) else { continue }
+                guard let plain = roads.lane(road,site:site) else {
+                    guard let lane = roads.shoreConnection(road,site:site,avoiding:visible) else { continue }
+                    precondition(site.bank != nil && !site.displayOnly && lane.bridges.isEmpty)
+                    let street = SettlementMarch.Street(gate:lane.gate,palace:site.shape == 3,medium:site.medium)
+                    precondition(lane.points.last == site.center+street.apron*site.factor)
+                    for (a,b) in zip(lane.points,lane.points.dropFirst()) {
+                        let d = b-a, n = P(-d.y,d.x)*(lane.halfWidth/hypot(d.x,d.y))
+                        for offset in [-n,P.zero,n] { precondition(roads.drySetback(from:a+offset,to:b+offset)) }
+                    }
+                    if lane.finalLegOnly {
+                        precondition(lane.points.first == road.crossing && lane.progress(at:road.crossing,strict:true) == 0)
+                        precondition(lane.progress(at:road.start,strict:true) == nil)
+                        precondition(lane.progress(at:(road.start+road.crossing)*0.5,strict:false) == nil)
+                        precondition(lane.progress(at:road.end,strict:true) == 1)
+                        tails += 1
+                    } else {
+                        precondition(lane.points.first == road.start && lane.halfWidth == 0.055)
+                        narrow += 1
+                    }
+                    var mesh = [Float]()
+                    for link in roads.links[i]! {
+                        let drawn = roads.approach(link,site:site) ?? roads.shoreConnection(link,site:site,avoiding:visible)
+                        drawn?.appendMesh(to:&mesh)
+                    }
+                    let scene = SettlementRoutes(visible,roads:roads)
+                    precondition(scene.mesh(for:[site]) == mesh && !mesh.isEmpty)
+                    restored.append(c.name)
+                    continue
+                }
                 let lane = roads.approach(road,site:site)!
                 precondition(lane.road == plain.road && lane.gate == plain.gate && lane.halfWidth == plain.halfWidth)
                 precondition(lane.points.first == plain.points.first && lane.points.suffix(2) == plain.points.suffix(2))
@@ -104,7 +133,10 @@ import LieguojiCore
                     if eased == 0 {
                         let scene = SettlementRoutes([site],roads:roads)
                         var drawn = [Float]()
-                        for link in roads.links[i]! { roads.approach(link,site:site)?.appendMesh(to:&drawn) }
+                        for link in roads.links[i]! {
+                            let shown = roads.approach(link,site:site) ?? roads.shoreConnection(link,site:site,avoiding:[site])
+                            shown?.appendMesh(to:&drawn)
+                        }
                         precondition(scene.mesh(for:[site]) == drawn)
                     }
                     eased += 1
@@ -135,6 +167,8 @@ import LieguojiCore
         precondition(foreign > 0 && piers > 0)
         print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)
+        precondition(tails > 0)
+        print("Restored full",narrow,"final sections",tails,restored)
         print("Rounded",eased,"unchanged bridge approaches",bridges,"waterfront approaches",shores,
               "landward turns at rivers",inlandTurns,"at coasts and lakes",harbourTurns)
         print("Passable approaches: earth",earth,"stone",stone,"gravel",gravel,"Hong Kong",hongKong)

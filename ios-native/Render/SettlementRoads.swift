@@ -17,6 +17,7 @@ struct SettlementRoads: Sendable {
         let rise: Float
         let halfWidth: Float
         let surface: Surface
+        var finalLegOnly: Bool { road.start != road.crossing && points.first == road.crossing }
     }
     let links: [Int:[CityRoad]]
     private let dry: CellPicker
@@ -190,6 +191,50 @@ struct SettlementRoads: Sendable {
         return rounded
     }
 
+    /// A rejected upstream segment cannot authorize a crossing. A short
+    /// dry street can still join the actual last boundary to its own gate.
+    /// Never feed these partial lanes into plot scoring or route selection.
+    func shoreConnection(_ road: CityRoad, site: SettlementLayout.Instance,
+                         avoiding sites: [SettlementLayout.Instance]) -> Lane? {
+        guard site.bank != nil, !site.displayOnly, site.factor > 0,
+              links[site.city]?.contains(road) == true, road.province == site.province,
+              map.meta.cities.indices.contains(site.city), map.meta.cities[site.city].province == site.province,
+              abs(road.end.x-site.anchor.x) <= 0.002, abs(road.end.y-site.anchor.y) <= 0.002,
+              let gate = Self.gate(for:road) else { return nil }
+        let apron = SettlementMarch.Street(gate:gate,palace:site.shape == 3,medium:site.medium).apron * site.factor
+        let door = site.center+apron
+        let axis = abs(apron.x)>abs(apron.y) ? P(apron.x>0 ? 1:-1,0) : P(0,apron.y>0 ? 1:-1)
+        func room(_ p: P) -> Float {
+            let d = p-door
+            return d.x*axis.x+d.y*axis.y
+        }
+        let lead = min(site.factor*0.28,room(road.start)*0.55)
+        guard lead > 0.06 else { return nil }
+        let landing = door+axis*lead
+        let through = road.start != road.crossing && room(road.crossing) > site.factor*0.42
+        let walk = through ? [road.start,road.crossing,landing,door] : [road.start,landing,door]
+        func verified(_ path: [P], width: Float) -> Lane? {
+            guard width >= 0.055, path.dropLast().allSatisfy({ room($0) > width }),
+                  let lane = verifiedLane(path,road:road,site:site,door:door,side:gate,halfWidth:width),
+                  lane.bridges.isEmpty else { return nil }
+            for other in sites {
+                if other.city != site.city && lane.overlaps(centre:other.center,half:other.half) { return nil }
+                if let edge = other.bank {
+                    let n = edge.outward
+                    let extent = P(abs(n.x)*1.45+abs(n.y)*1.62,abs(n.y)*1.45+abs(n.x)*1.62)
+                    if lane.overlaps(centre:edge.point,half:extent*other.factor) { return nil }
+                }
+            }
+            return lane
+        }
+        // First try to keep the complete alignment with two narrow shoulders.
+        if let full = verified(walk,width:0.055) { return full }
+        let incoming = road.crossing-road.start, last = road.end-road.crossing
+        guard through, incoming.x*last.x+incoming.y*last.y > 0,
+              room(road.crossing)-lead >= 0.25 else { return nil }
+        return verified(Array(walk.dropFirst()),width:min(0.095,lead*0.85))
+    }
+
     private func verifiedLane(_ points:[P], road:CityRoad, site:SettlementLayout.Instance,
                               door:P, side:CityGate, halfWidth:Float) -> Lane? {
         for (a,b) in zip(points,points.dropFirst()) {
@@ -215,6 +260,27 @@ struct SettlementRoads: Sendable {
 
 
 extension SettlementRoads.Lane {
+    /// Clip each centreline segment against the occupied lot plus both
+    /// shoulders. Endpoints alone miss a street passing through a corner.
+    fileprivate func overlaps(centre: P, half: P) -> Bool {
+        let radius = half + P(repeating:halfWidth)
+        for (a,b) in zip(points,points.dropFirst()) {
+            var lo: Float = 0, hi: Float = 1
+            let p = a-centre, d = b-a
+            for axis in 0..<2 {
+                if d[axis] == 0 {
+                    if abs(p[axis]) > radius[axis] { hi = -1; break }
+                } else {
+                    let u = (-radius[axis]-p[axis])/d[axis], v = (radius[axis]-p[axis])/d[axis]
+                    lo = max(lo,min(u,v))
+                    hi = min(hi,max(u,v))
+                }
+            }
+            if lo <= hi { return true }
+        }
+        return false
+    }
+
     /// 7 tightly packed floats per vertex. The camera projects road and roof
     /// elevations in the same pass coordinates, including during rotation.
     func appendMesh(to data: inout [Float]) {
@@ -350,6 +416,7 @@ struct SettlementRoutes {
         let site: SettlementLayout.Instance
         let lanes: [Lane]
         let vertices: [Float]
+        let checksNeighbours: Bool
     }
     private var byCity: [Int:Entry] = [:]
     // A visibility change on one side of the lens does not change the banks,
@@ -358,16 +425,22 @@ struct SettlementRoutes {
     init(_ sites: [SettlementLayout.Instance], roads: SettlementRoads, previous: Self? = nil) {
         byCity.reserveCapacity(sites.count)
         for site in sites {
-            if let hit = previous?.byCity[site.city], hit.site == site {
+            if let hit = previous?.byCity[site.city], hit.site == site, !hit.checksNeighbours {
                 byCity[site.city] = hit
                 continue
             }
             guard let candidates = roads.links[site.city] else { continue }
-            let lanes = candidates.compactMap { roads.approach($0,site:site) }
+            var checksNeighbours = false
+            let lanes = candidates.compactMap { road -> Lane? in
+                if let lane = roads.approach(road,site:site) { return lane }
+                guard site.bank != nil, !site.displayOnly else { return nil }
+                checksNeighbours = true
+                return roads.shoreConnection(road,site:site,avoiding:sites)
+            }
             var data = [Float]()
             data.reserveCapacity(lanes.count*504)
             for lane in lanes { lane.appendMesh(to:&data) }
-            byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data)
+            byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,checksNeighbours:checksNeighbours)
         }
     }
 
@@ -395,7 +468,9 @@ struct SettlementRoutes {
         guard let (lane,fraction) = selection else { return nil }
         // Smooth only on the same authenticated link. Never put the unit
         // in the courtyard until the engine reports the actual arrival.
-        let t = min(fraction, lane.progress(at:display,strict:false) ?? fraction)
+        let shown = lane.progress(at:display,strict:false)
+        if lane.finalLegOnly && shown == nil { return nil }
+        let t = min(fraction, shown ?? fraction)
         return lane.position(at:t,camera:camera)
     }
 }
@@ -407,7 +482,7 @@ extension SettlementRoads.Lane {
         let a = road.start, b = road.crossing, c = road.end
         let u = b-a, v = c-b
         let first = hypot(u.x,u.y), last = hypot(v.x,v.y)
-        let total = first+last
+        let total = finalLegOnly ? last : first+last
         guard total > 0.001 else { return nil }
         var best: Float = strict ? 0.002*0.002 : 0.22*0.22
         var value: Float?
@@ -420,8 +495,15 @@ extension SettlementRoads.Lane {
             best = error
             value = (base+t*length)/total
         }
-        check(a,u,first,0)
-        check(b,v,last,first)
+        if finalLegOnly {
+            if p == c { return 1 }
+            let relative = p-b
+            guard relative.x*v.x+relative.y*v.y >= 0 else { return nil }
+            check(b,v,last,0)
+        } else {
+            check(a,u,first,0)
+            check(b,v,last,first)
+        }
         return value
     }
 

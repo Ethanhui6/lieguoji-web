@@ -1,6 +1,6 @@
 # 《列国纪》开发与复测主计划
 
-**当前优先**　[城址与近景压力复测](#sites444) · 40.4.5（444）本地候选。承接 [40.4.4（443）四件近景母模](#studies443) 的本地检查点 `571b856e`。本批尚未推送。
+**当前优先**　[湖泊、真实接战与立体地貌 · 十版排期及 42 项分工](#sandbox445) · 当前 [40.4.5（444）本地候选](#sites444) `3ab50446`，承接 [40.4.4（443）四件近景母模](#studies443) `571b856e`。本批尚未推送。
 
 **上批**　[湖面、守军与 200 款沙盘建模](#miniatures) · 40.3.4–40.4.3（433–442）合并推送至 main 的 2d08228a。[云端运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49099271064) 640 项、跳过 3 项、失败 0 项。[40.4.3 发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.4.3)。97 张巡览 PNG 中香港与下一镜相同，重开 QA-03。442 未包含下述四件新模型。
 
@@ -331,6 +331,188 @@
 | S04 资源 | 共 19 款城心、30 套外街、14 种水岸组合，均有远近两档。用实际分批逻辑和替代编码器核对 64 座同批，单次最多 3,072 字节。静态顶点及一份共用铺路合计 10,159,968 字节。 | 只统计顶点。启动耗时、Metal 实际内存和同屏帧时单独在设备复测。 |
 
 复核入口为 ios-native/Tests 下的 SettlementContinuityProbe、SettlementArtProbe、WardVarietyProbe、ModernHarbourProbe、ModernQuayProbe 和 CityHarbourRouteProbe。本机 outputs/40.1.7 留有《港城与街区》《双城巡览》两份离线图录和逐日记录。图录读取 Swift 生成的网格，地面与水色为示意。按 T19 保留在本地合验。
+
+<a id="sandbox445"></a>
+
+## 40.4.4–40.5.3 · 湖泊、真实接战与立体地貌
+
+**本次排期**　2026-12-13。基线 `local/40.0.4-review` 的 `3ab50446`，游戏为 40.4.5（444）。保留 [443 的近景母模](#studies443)、[444 的城址和压力记录](#sites444)、[433–442 的原始结论](#miniatures)。443、444 均为本地检查点。445–452 为拟用构建号。以下 42 项是后续实施与验收任务，当前只完成派工、方案评审和表内所列的前置核查。公开版仍为 40.4.3（442）。
+
+**本批优先处理**　能看见的湖要真正阻断徒步。守军和援军须在各自的位置接敌，不能为了混战画面被拉到一起。放大后城门、墙、街巷与地形共用真实坐标。先锁住世界规则，再为它们制作近景。原计划的 AI、存读、镜头、军旗、主题、降级和热态性能回归继续保留。
+
+### 十版总表
+
+| 版本 | 构建 | 本版目标 | 状态 | 玩家体验与改动 | 主责 | 依赖或检查点 | 验收与限制 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 40.4.4 | 443 | 近景母模与北门 | 本地检查点 | 已接入华夏步兵、都城南门、上海商馆和沿海货阁。北门避让按真实进城路线复查。 | 渲染组 | 571b856e | 补原生昼夜和内存压力。回看中的单人代表尚无骨骼步态。 |
+| 40.4.5 | 444 | 边界与近景资源 | 本地检查点 | 四城投影复核，保留原路和省权。丢弃已失效的读取，复用图集绑定。 | 城建组、渲染组 | 3ab50446 | 隋唐每档尚有 40 个、九一八 48 个展示中心在邻省陆格。不能算成湖上建城。 |
+| 40.4.6 | 445 | 湖泊与合法城址 | 已查基线 | 打开同一个世界，画出的湖、可点水面、建城禁区对得上。新城和驻守点都在合法干地。 | 水文组 | 433、444 | 先交一张有湖心岛和窄岸的可复现地图，再放行新局生成和旧档预检。 |
+| 40.4.7 | 446 | 陆军绕湖与旧档 | 已查基线 | 手令、AI、增援和撤退走真实可达的岸路。无路会停下来说明原因，合法船运继续生效。 | 水文组、推演组 | 445 水域判定 | 重建对应路线索引，回放命令全段和读档首帧。禁止把走水的坐标挪到岸上冒充绕行。 |
+| 40.4.8 | 447 | 真正碰面才接战 | 局部复现 | 双方队列抵达彼此的接触边缘才停步交战。第三方按自身抵达时刻加入，守军保留驻位。 | 接战组 | 446 通行约束 | 接触发生时间、双方真实位置和伤害结算一致。保留到城、驻守、围城和撤离规则。 |
+| 40.4.9 | 448 | 面向敌手与墨晕 | 已查源码 | 有接近、碰面、持续、脱离四段反馈。三方归属清楚，接战浓墨和领土易主分开。 | 接战组、渲染组 | 447 接触记录 | 对照原速和慢放，复查换敌、停战、遮挡、回档和伤亡汇总。不得先冲再弹回。 |
+| 40.5.0 | 449 | 方格来源与自然地表 | 已查源码 | 保留玩家主动开启的经纬网，清查隐藏格线、地表拼接、海岸折角和生硬色带。 | 地貌组 | 445 水面、444 机位 | 先逐层定位再修。确认地图轮廓、岛洞、边界与命令仍然对应。 |
+| 40.5.1 | 450 | 城池朝向与古今街区 | 已查源码 | 城门接真路，市场沿街，港区临水。古城按年代和规模有外墙，现代城沿交通与岸线发展。 | 城建组 | 444 地块、445 湖岸、449 地貌边界 | 同城古今对照，旋转后门、路、驻军和点击坐标仍吻合。小城保持独立轮廓。 |
+| 40.5.2 | 451 | 按地貌生成近景 | 待开发 | 近看有连续山脊、沟谷、林缘、浅滩、草丘和风蚀纹理。远近层次自然交接。 | 地貌组、渲染组 | 449 地貌、450 城与路占地 | 交付每类近景样本与同机位缩放。已有地形代价照常生效，装饰不能改路。 |
+| 40.5.3 | 452 | 十版合验与发布候选 | 待合验 | 同局回放新旧档、长年推演、原生画面和真机压力。逐版写明能看见的变化。 | 集成组 | 443–451 | 只在本批授权与门槛齐备时一次推送。新提交的云端编译、测试、截图和发包分别留证。 |
+
+### 派工回执与写入边界
+
+工作组为后续职责。三路本地核查已交回，云端评审已结束。各组进入实现时只改分配的模块。同一个文件由一个人整合。云端不直接写入当前工作树。
+
+| 工作线 | 执行人或模型 | 状态 | 已分配工作 | 采用的决定与下一步 | 证据与边界 |
+| --- | --- | --- | --- | --- | --- |
+| 云端架构评审 | Antigravity · Gemini 4 Neon Extra High | 已返回 | 水域真值、连续接战、分块与资源预算、版本依赖 | 先定道路与城门再铺地貌。提前采性能。旧档按状态恢复，拒绝无条件搬到最近岸。 | 远程会话《列国纪》沙盘架构评审。仅需求与约束，未接仓库 |
+| 水文与移动 | water446 | 已交基线 | 对照历史配对档，核查湖、城址、通行及 A* | 湖01–06、路01–06，后续由水文组、推演组和城建组落地 | 湖泊/基线说明.md、baseline.log、Test.swift |
+| 接战与表现 | contact446 | 已交基线 | 复现第三方漏判并给出五组对照，分离接战与到城 | 战01–05、演01–05，先引擎再表现 | 接战/README.md、current.tsv、Probe.swift |
+| 地貌与城市 | landscape446 | 已交审查 | 查方格、着色器、山体和城池朝向，列出跨层影响 | 地01–04、城01–06、景01–06，先核对图层和占地 | 源码审查，尚缺同机位原生实图 |
+| 主计划与合验 | 主线程 | 已整合排期 | 统一版本、模块边界、验收和证据，保留用户原始排期 | 验01–04 贯穿全批。合入前交叉检查，未验不得关闭。 | docs/IOS_39_8_3_PLAN.md 为唯一主计划 |
+
+Antigravity 显示远程会话《列国纪》沙盘架构评审，所选 Gemini 4 Neon Extra High，档位为 XHigh。只交付需求、先后关系与约束，没有接入仓库、上传源码或玩家存档。该结论只用于评审。现有界面分支的文件与发布权限保持原状。
+
+- **水文 → 城建与推演**　水文组维护水体查询、世界版本及旧档分类。城建和推演调用相同接口。几何交集、地块合法性和移动能力分开判断。缓存只为提速，不可把镜头下的湖面纹理当作阻挡信息。
+- **接战 → 表现**　接战组维护有序参战实体、接触时刻、接触边与退出原因。显示端只读快照。只通过实际敌对关系产生战况。驻守位置、交战位置、战报位置和画面效果可分别核对。
+- **地貌 ↔ 城建**　地貌先提供合法岸线、坡度、路肩和不可放置区。城建先落门道、院落及城墙。近景系统最后散布树石与岸草，保护通行净空。由渲染组统一合入 `MapRenderer` 与 `MapShaders`。主线程处理跨组依赖、生产构建与回归记录。
+
+### 已测事实与需要重开的旧项
+
+证据相对工作区 `outputs/40.4.6-plan/`，原有结果见相应版本。保留通过的窄项，同时重新打开对应行为。
+
+| 检查项 | 构建 | 场景和输入 | 现场或历史数据 | 通过条件 | 范围与证据 |
+| --- | --- | --- | --- | --- | --- |
+| 湖泊城址 | 445 | 九一八 20K，560 城，S02-433-china-1931 | 旧档 5 个锚点在封闭湖格，新档 0 个。两档矢量湖心均为 0。 | 分开验城市中心、建筑、门、道路与真实点选。旧档保留原件和身份。 | 历史配对档，非玩家原局。见湖泊/基线说明.md |
+| 行军图 | 446 | 27,748 个陆地中心，41,195 条陆陆连接 | 中心分别有 247、128 个落入封闭水格、矢量湖心。连接分别相交 584、407 条，两端干仍有 9、89 条。两类可能重叠。 | 逐段求交，阻断非法直连。合法桥和乘船单列。复核窄堤、湖中岛与隔岸不可达。 | 几何候选，非穿湖次数。见湖泊/baseline.log |
+| 禁海寻路 | 446 | 同省 A*，合肥 5138→4804、黄石 4724→4384、河源 14054→14728 | 新档仍选直连。999 个等距内点分别有 410、194、400 个入湖。 | 真实手令、AI、撤退及存读分别回放。同岸可绕则绕，无路给出原因，不隔湖开战。 | Windows 混合缓存，只查询路径与位置。见湖泊/Test.swift |
+| 第三方参战 | 447 | A 已与 B 接战，C 仅敌对 A，速度 10，自 −30 横穿至 30，接触距离 10 | 应在第 2 秒停于 −10。实测第 6 秒到 30，只有 AB。7 组正例全漏判。 | 7 组都要在首个接触点停下并保留剩余时间。出现 AB、AC，不生成 BC。 | 局部 Swift 探针，非实机录屏。见接战/current.tsv |
+| 接战对照 | 447 | 自由目标、起点已在范围内、擦肩 10.01、停战、撤退 | 5 组符合预期。另需测试隔墙、隔湖、同帧三方相遇和交战结束。 | 5 组不退化。旧档载入不重复结算，调换数组顺序及速度档后结果可解释。 | 当前局部源码与缓存比对。见接战/README.md |
+| 吸附与回拉 | 447–448 | 城内守军、出城追击、三方混战、战后回城 | 已发现静止角色朝向和聚合表现存在风险。玩家所见回弹尚未逐帧定位。 | 同步采集命令、逻辑坐标、绘制坐标、对手与墨晕中心。回城有合法轨迹，守城者不被拉走。 | 需原生逐帧录像及事件序列 |
+| 墨晕与网格 | 448–449 | 固定机位，关开图层。中性争夺浓度 0.24、0.36、0.42 对照 | 着色器陆海线及独立网格是候选。浓度对照未拍摄。 | 默认无规律方格。短行迹、接触扩散、易主铺色分开。地图标注与友军可读。 | 源码定位，需 Metal 分层实图 |
+| 古今城池 | 450 | 朔方、马邑、登州、沪港、小城，古今对拍 | 部分都城固定轴向。444 旧测隋唐每档 40 个、九一八 48 个展示中心在邻省陆格，待逐项归类。 | 同一城市门、路、驻军与点击一致。古城外墙有门，现代不套古墙。窄岸不切半城。 | 旧数据非湖心数量。见主计划 sites444 |
+| 近景地貌 | 449–451 | E18 中心 261.98、488.99，1.6、4.8、13、23、34 倍，八方向 | 已有山体、海面基础。陆地连续细节与雪景尚缺同机位实图。 | 跨块拖动、反复缩放、回正后地标不漂移。道路、河床、城门和单位位置可见。 | 需远中近原图及连续录像 |
+| 性能与恢复 | 445–452 | 同档交替，群岛、混合、密城、长年自动推演。iPhone 13 Pro Max 画质优先 | 444 历史压力样本 159,248 三角面、15 次绘制，缓冲有效字节 510,724。无真机帧时结论。 | 从 445 记计算和绘制开销。452 对照帧时分位、峰值内存、回收、降级、存读与长年确定性。 | Windows 统计不代替 iOS 性能 |
+| 整批交付 | 452 | 十版合验，保留 T19 发布条件 | 443、444 仅本地。上次公开版 40.4.3。 | 同一候选核对版本、自动化、构建、原生截图、安装包、真机记录。授权及前次运行分别确认。 | 本次未触发推送或发布 |
+
+**433 / GEO-03、QA-02 回查**　旧测覆盖九一八部分新城中心。新发现的是湖面来源与通行图覆盖范围不一致。封闭水格由 `InlandWater` 识别，历史矢量湖单独编码，随机洼地湖还涉及生成顺序。检查 `NativeCreation.swift` 345–465、`Climate.swift` 448–503、`HistoricalGeography.swift` 270–316、`Travel.swift` 985–997 和 1154–1182。新档合肥、黄石、河源入城直连与湖面相交长度分别为 2.418113、1.1139821、1.4041963 个地图单位。区分河带、实体湖心与羽化，分两类求交不可相加。此处为禁海路径查询和位置采样，使用历史混合缓存，尚未执行玩家手令或 AI 整段回放。
+
+**434 / WAR-02、WAR-06 回查**　`Combat.swift` 545、549 的提前跳过会排除已接战目标，881–920 的同区复用路径也需覆盖。横穿探针重编当前 `Combat` 与 `EncounterGeometry`，其他依赖含旧缓存。A(0,0)、B(0,4) 已接战，C 从 (−30,0) 向 (30,0) 行进。A 空闲时能在第 2 秒拦下 C。改变排序、规模和距离仍出现第三方漏判。接触距离 10 是探针设定，不能直接拿来决定兵模大小。另查 `ForceBridge` 与 `RunWindow` 对到城距离的共用，避免直接缩短全局判距。玩家的瞬间吸附与回拉还缺同局逐帧证据。
+
+**437、439 / MAP-02 至 MAP-09 回查**　`GameModel.refreshEffects` 的战况分组及双边汇总须与真实敌对边核对。三维朝向依赖速度，二维也有按种子定向的路径。城轴需排查 `SettlementLayout.swift` 55–68 中的固定方向和有限候选。已有的城门、分段外墙和山体坡面保留再加工。96、144 单位的地表线和另一个可选网格须各自关开验证，不在见到对照前归咎于唯一图层。
+
+### 采用的方案和回退条件
+
+| 选择 | 比较与决定 | 风险和回退 |
+| --- | --- | --- |
+| 湖面表达 | 只标整格容易堵住窄堤或抹掉岛。先用真实水体轮廓与孔洞，分块索引缩小相交范围。必要时对窄岸细分。 | 保留原地理图和省权。旧档先副本预检，无法证实合法落点时停在兼容读法，禁止按直线找最近岸。 |
+| 相遇计算 | 不靠缩小单一半径或居中播放动画。对同一时间段的真实位移求首个接触时刻，支持静止目标和多方分批抵达。 | 按确定的世界尺度描述阵列，不用屏幕像素。每段只结算一次。发现死循环保留输入和最早异常步，回退本项。 |
+| 朝向与浓墨 | 多方平均向量可相互抵消，保留实际接触的敌手并平滑转向。浓墨先试 0.36、0.42 与原值 0.24，比较边缘和字的清晰度。 | 静态人模仅做适合其结构的转身和旗面反馈。镜头旋转不改规则。保留浅色主题、弱动态与旧表现作为退路。 |
+| 建筑与地貌次序 | 先铺植被会堵城门，先旋转整城又可能脱离路网。先核对地表，优先转街巷，联动验证城门后再生成近景。 | 公共入口失配或边界越水就恢复旧外廓，保留问题记录。水文与道路合法性独立把关。 |
+| 性能与画质 | 按可见区生成、复用实例和缓冲。先测峰值和回收，再决定是否重构资源分配。 | 镜头压力下依次减次要碎石、植被密度和次要特效。保留真实地形、独立军旗、岸线、可点击对象与推演结果。 |
+
+### 40.4.6（445）· 湖泊与合法城址
+
+**已查基线，待实施与验收**　关联 433 · GEO-03 / QA-02。先交一张有湖心岛和窄岸的可复现地图，再放行新局生成和旧档预检。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 湖01 · P0 | 水文组<br>433 | **核对湖的来源**　把封闭水格、历史矢量湖、随机洼地湖、内海、河面、羽化边分开输出，叠加交通图与城市中心。 | 每个水体保留来源和环。纯河流、湿边不能整片当湖。 | [`InlandWater`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/InlandWater.swift>)、[`Climate`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/Climate.swift>)、[`HistoricalGeography`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/HistoricalGeography.swift>)、[`CreationMap`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/CreationMap.swift>) |
+| 湖02 · P0 | 水文组<br>湖01 | **地形与通行共用湖面**　按世界坐标建立水体多边形与空间索引。保留岛屿孔洞，检测点、线段和完整占地。 | 同一个世界点在生成、点选、寻路都能解释归类。跨块和存读一致。 | [`CreationGeography`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/CreationGeography.swift>)、[`InlandWater`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/InlandWater.swift>) |
+| 湖03 · P0 | 水文组<br>湖02 | **调整生成时序**　在布置首城、道路、出生军和封装路网前确定有效湖区。随机世界与历史剧本分别验证。 | 相同种子和配置重复创建结果一致，预览对应实局。手绘大陆和既定隔海关系不变。 | [`NativeCreation`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/NativeCreation.swift>)、[`Climate`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/Climate.swift>)、[`CreationMap`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/CreationMap.swift>) |
+| 湖04 · P0 | 城建组<br>湖02 | **首城、普通城和附属设施**　分别查逻辑城址、交通终点、城墙地基、驻地与港岸。不让中心在岸上、街区却压水。 | 新局合规城址全部在本省可达干地。栈桥和高悬吊臂按结构例外单计。 | [`Creation`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/Creation.swift>)、[`SettlementLayout`](<../ios-native/Render/SettlementLayout.swift>)、[`CityRoad`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/CityRoad.swift>) |
+| 湖05 · P0 | 城建组<br>湖03、湖04 | **窄岸与不足地块**　优先同省同连通面的合法地块。减外坊、改小型平面，再决定能否布城。固定历史城址冲突要给出原因。 | 不得迁邻省、越海峡、虚构道路或静默丢城。无候选给可恢复错误和明确备选。 | [`NativeCreation`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/NativeCreation.swift>)、[`SettlementLayout`](<../ios-native/Render/SettlementLayout.swift>) |
+| 湖06 · P1 | 集成组<br>湖02 | **旧档分类与修复预演**　保留原档，记录城市、军团、港口、任务和在途位置。区分真实湖中目标、显示误差、同省岸台和邻省陆格。 | 原档只读。预演输出受影响实体、修复目标和不可自动处理项。 | [`NativeEngine`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/NativeEngine.swift>)、[`NativeView`](<../ios-native/Core/Sources/LieguojiCore/08_SyncProtocol/NativeView.swift>)、[`LakeSeatProbe`](<../ios-native/Tests/LakeSeatProbe.swift>) |
+
+### 40.4.7（446）· 陆军绕湖与旧档
+
+**已查基线，待实施与验收**　关联 433、438 · S03 / S04 / QA-04。重建对应路线索引，回放命令全段和读档首帧。禁止把走水的坐标挪到岸上冒充绕行。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 路01 · P0 | 推演组<br>湖02 | **按整段验证路线**　检查实际起点、共享通口、下一中心、最后精确目标及同格直达。正长度入水阻断，边界擦碰按统一容差处理。 | 合肥、黄石、河源三处穿湖样本在禁海模式下不可再直达。分段验证不能只查端点或等距采点。 | [`Travel`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Travel.swift>)、[`CreationGeography`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/CreationGeography.swift>) |
+| 路02 · P0 | 推演组<br>路01 | **可达绕行和无路反馈**　先在同一陆面找可行岸路，必要时细化被湖切开的局部通道。无路给等待原因，条件改变后再寻路。 | 短岸无路、长岸可达时走长岸。孤岛无合法运输时停止。禁止隔天原样重复改令。 | [`Travel`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Travel.swift>)、[`ArmyOrders`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/ArmyOrders.swift>)、[`UnifiedMilitaryDirector`](<../ios-native/Core/Sources/LieguojiCore/06_GrandStrategyAI/UnifiedMilitaryDirector.swift>) |
+| 路03 · P0 | 推演组<br>路01 | **玩家和 AI 同判**　手令、AI、驻守、追击、增援、撤退和改令都经过相同校验。区分选城与指定地面位置。 | 相同授权、兵种、起终点下可达性一致。手动命令与受保护部队不被自动重编吞掉。 | [`Commands`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/Commands.swift>)、[`ArmyOrders`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/ArmyOrders.swift>)、[`RunWindow`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/RunWindow.swift>) |
+| 路04 · P0 | 推演组<br>路01 | **船运和桥梁例外**　保留合法河桥与可航内海。逐次进出水验证运输状态、登离岸事件及乘员绑定。 | 无港、无船、超员、封锁、中途失港均不徒步过湖。多次入水不能复用第一次许可。 | [`SeaGraph`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/SeaGraph.swift>)、[`CarrierTransit`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/CarrierTransit.swift>)、[`RiverCrossings`](<../ios-native/Render/RiverCrossings.swift>)、[`HarbourGangway`](<../ios-native/Render/HarbourGangway.swift>) |
+| 路05 · P0 | 水文组<br>湖06、路02 | **在途存读和规则升级**　新规则带版本，读档重新核验剩余路径。已有水上异常单位先归类，无法保持身份和航次的旧档保留兼容读法并提示。 | 存读后不瞬移、不重复结算、不把真实舰上乘员送回岸上。迁移失败保留原档。 | [`NativeEngine`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/NativeEngine.swift>)、[`Travel`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Travel.swift>)、[`PassageManifest`](<../ios-native/Render/PassageManifest.swift>) |
+| 路06 · P1 | 渲染组<br>路02、路04 | **显示线与运动轨迹一致**　比对推演位置、传给地图的坐标、门道投影和屏幕中心。岸边折线平滑不得切过水面。 | 同一命令录制从下达至抵达。放大、旋转、暂停、恢复后同样走岸线。 | [`NativeView`](<../ios-native/Core/Sources/LieguojiCore/08_SyncProtocol/NativeView.swift>)、[`SettlementMarch`](<../ios-native/Render/SettlementMarch.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>) |
+
+### 40.4.8（447）· 真正碰面才接战
+
+**局部复现，待实施与验收**　关联 434 · WAR-02 / WAR-06。接触发生时间、双方真实位置和伤害结算一致。保留到城、驻守、围城和撤离规则。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 战01 · P0 | 接战组<br>路01 | **拆分侦知、到城与真正接触**　距离只筛候选。以世界单位的队列占地边缘、真实路段和敌对关系判定接触，城防范围独立。 | 未接触不产生近战伤害。改倍率、图标大小和屏幕数量不改变结果。隔湖、隔未通行岸不接战。 | [`ForceBridge`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/ForceBridge.swift>)、[`RunWindow`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/RunWindow.swift>)、[`Combat`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Combat.swift>) |
+| 战02 · P0 | 接战组<br>战01 | **连续移动的首次相遇**　将每个移动段对齐同一时间窗，求最早接触时刻。已交战者可作为静止目标，保留快速穿越和换格事件。 | 7 个第三方漏判全部纠正，5 个原对照不退化。静止双人不得重复触发首击。 | [`Combat`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Combat.swift>)、[`EncounterGeometry`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/EncounterGeometry.swift>)、[`EncounterTests`](<../ios-native/Core/Tests/LieguojiCoreTests/EncounterTests.swift>) |
+| 战03 · P0 | 接战组<br>战02 | **多人按实际接触加入**　逐对保留接触时间和唯一实体号。甲乙交战后，丙只在触及其敌方时加入。同步相遇消除遍历次序差异。 | 甲乙、甲丙成立不推出乙丙。无关同盟和未抵达增援不计入。三方全敌对、各一敌和同刻到达均测。 | [`Combat`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Combat.swift>)、[`ProvinceBattleSnapshotTests`](<../ios-native/Core/Tests/LieguojiCoreTests/ProvinceBattleSnapshotTests.swift>) |
+| 战04 · P0 | 接战组<br>战02、路03 | **守城不出墙，停战不弹回**　区分墙外包围、接近门道和实际接战。守军没有出城命令不迁移。脱离后从最后合法位置续走、撤退或驻守。 | 开战和停战均无中点瞬移、无回拉。伤害只结算一次。旧档和新模式交叉回放。 | [`RunWindow`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/RunWindow.swift>)、[`NativeView`](<../ios-native/Core/Sources/LieguojiCore/08_SyncProtocol/NativeView.swift>)、[`DefensePositionTests`](<../ios-native/Core/Tests/LieguojiCoreTests/DefensePositionTests.swift>) |
+| 战05 · P1 | 集成组<br>战03、战04 | **确定性与长年热点**　稳定实体排序与分桶只缩小候选集。小步、整步、高速及存读比较首个分歧。 | 11/12 同组、179/180 总量边界结果一致。记录超密城市的配对数、子步数和卡住天数。 | [`CombatTests`](<../ios-native/Core/Tests/LieguojiCoreTests/CombatTests.swift>)、[`EncounterTests`](<../ios-native/Core/Tests/LieguojiCoreTests/EncounterTests.swift>)、[`RunWindow`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/RunWindow.swift>) |
+
+### 40.4.9（448）· 面向敌手与墨晕
+
+**已查源码，待实施与验收**　关联 434、437 · MAP-05 / WAR-03。对照原速和慢放，复查换敌、停战、遮挡、回档和伤亡汇总。不得先冲再弹回。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 演01 · P0 | 接战组<br>战03 | **真实敌手与战报归属**　同一时点从接触记录生成对手集合、国家和兵力清单。屏幕聚合不能替代参战关系。 | 三国混战各自人数正确，撤离和未到者剔除，结束快照读档后不随现役变动。 | [`GameModel.refreshEffects`](<../ios-native/App/GameModel.swift>)、[`ProvinceBattleSnapshotTests`](<../ios-native/Core/Tests/LieguojiCoreTests/ProvinceBattleSnapshotTests.swift>) |
+| 演02 · P0 | 渲染组<br>演01 | **角色转向与目标切换**　优先仍在接触的对手，再选最近有效敌手，等距按稳定 ID。三维按世界方向转身，二维投影后转向。 | 相机转动不改变选敌。停步不默认向右。重合、换敌、阵亡、撤离和读档不抖向。 | [`GameModel.refreshArmies`](<../ios-native/App/GameModel.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>) |
+| 演03 · P1 | 渲染组<br>演02 | **接近、触碰、持续、离场**　接近时收步，接触处出现短促地表反馈和旗面动作，持续阶段降低频率，结束时就地收墨。区分普通静态兵模与具备骨骼的模型。 | 首触只触发一次。暂停不推进，恢复不补播一串。缩远保留独立军旗，减少动态时仍能读懂。 | [`MapShaders`](<../ios-native/Render/MapShaders.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`StudyAssets`](<../ios-native/Render/StudyAssets.swift>) |
+| 演04 · P1 | 渲染组<br>演01 | **恢复墨晕的浓淡层次**　行进保留短痕，争夺用中性浓墨与湿锋，易主后才铺国色。候选强度与原 0.24 同机位对照。 | 检查金线、白纸、青碧、昼夜与雪景。国名、兵数、路线可读，墨迹不早于实体、不滞留旧地。 | [`Ink`](<../ios-native/Render/Ink.swift>)、[`Wash`](<../ios-native/Render/Wash.swift>)、[`MapView`](<../ios-native/Render/MapView.swift>) |
+| 演05 · P1 | 集成组<br>演02、演03、演04 | **逐帧核对接战与回拉**　按单位号串联接触前一帧、首触、第三方加入、换敌、结束及后两帧。用原速和慢放定位断点。 | 真实军令与显示均有证据。回看辅助线不能用于原生签收。守军、入城、出城三种路径均核对。 | [`ShotTour`](<../ios-native/App/ShotTour.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`NativeView`](<../ios-native/Core/Sources/LieguojiCore/08_SyncProtocol/NativeView.swift>) |
+
+### 40.5.0（449）· 方格来源与自然地表
+
+**已查源码，待实施与验收**　关联 439 · GEO-01–03 / MAP-08。先逐层定位再修。确认地图轮廓、岛洞、边界与命令仍然对应。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 地01 · P0 | 地貌组<br>445 | **找到方格的真实来源**　分别只关陆面 96 单位线、海面 144 单位线、可选 12×8 经纬网，再隔离分块、采样和地貌边。 | 按世界坐标量线距和热区。保留玩家主动开启的网格。没有同机位图先不认定唯一根因。 | [`MapShaders`](<../ios-native/Render/MapShaders.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>) |
+| 地02 · P1 | 地貌组<br>地01 | **陆海轮廓与边角**　沿真实岸线和坡折布置不规则纹理过渡。修正河口、湖岬、海峡和边界汇接的断线、三角尖刺。 | 几何层边界无裂缝，点选仍命中原地块。不能移动实际省界或靠模糊掩盖拼缝。 | [`MapLayers`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/MapLayers.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>)、[`RiverBankIndex`](<../ios-native/Render/RiverBankIndex.swift>) |
+| 地03 · P1 | 地貌组<br>地01 | **自然色阶与光照**　远景按高程、坡向、湿度及已有地类着色，去掉通用等距明暗条。谷地偏湿、山脊受光，水岸连续。 | 同一地貌跨块同色。昼夜、雪景和势力图可辨主次，领地色不能吞掉所有地形。 | [`MapLayers`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/MapLayers.swift>)、[`MountainRelief`](<../ios-native/Render/MountainRelief.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>) |
+| 地04 · P0 | 集成组<br>湖04、地02 | **城市与地貌共享占地**　冻结水面、路肩、关口、桥头、城门、地块和建筑可用区的世界坐标接口。旧剧本抽样对照。 | 联合检查窄陆桥、两岸城、湖心岛、手绘五国和飞地。保护首都、轮廓及原定不相连关系。 | [`SettlementLayout`](<../ios-native/Render/SettlementLayout.swift>)、[`SettlementRoads`](<../ios-native/Render/SettlementRoads.swift>)、[`RiverCrossings`](<../ios-native/Render/RiverCrossings.swift>) |
+
+### 40.5.1（450）· 城池朝向与古今街区
+
+**已查源码，待实施与验收**　关联 435、436、443、444 · MAP-05 / MAP-09。同城古今对照，旋转后门、路、驻军和点击坐标仍吻合。小城保持独立轮廓。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 城01 · P0 | 城建组<br>地04、湖06 | **分类复核遗留城址**　逐城查隋唐 40 处、九一八 48 处异省展示中心。区分旧锚点、窄岸、临水设施、投影偏移和无合法地块。 | 每城有处置与证据。城址修复不能引发同排其他城市更换样式，未解冲突保留清单。 | [`SettlementLayout`](<../ios-native/Render/SettlementLayout.swift>)、[`CoastalSeatProbe`](<../ios-native/Tests/CoastalSeatProbe.swift>) |
+| 城02 · P1 | 城建组<br>城01 | **朝向来自真实环境**　按主要入城路、岸线切向、坡度和可用空间生成候选，按建筑占地和原有入口评分。同分用世界种子与城号稳定选取。 | 对照平原、山口、河弯与海港。镜头、主题、存读、易主都不随机重排。保留文化形制和有依据的正轴。 | [`SettlementArchitecture`](<../ios-native/Render/SettlementArchitecture.swift>)、[`SettlementLayout`](<../ios-native/Render/SettlementLayout.swift>) |
+| 城03 · P0 | 城建组<br>城02、战04 | **城门、驻守与点选共轴**　先转街巷和院落。整城旋转须让建筑、路肩、门道、驻守、墨痕与点选使用同一正逆坐标变换。 | 八方向与 13/23/34 倍检查出入城。任何原有通路丢失、军标离路或点选漂移即回退到原外廓。 | [`SettlementMarch`](<../ios-native/Render/SettlementMarch.swift>)、[`SettlementRoads`](<../ios-native/Render/SettlementRoads.swift>)、[`MapView`](<../ios-native/Render/MapView.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>) |
+| 城04 · P1 | 城建组<br>城03 | **古代外城与小城分级**　都城分宫城、街坊、外城与门楼。普通城按时代和规模配城垣、角楼与关口。小城用短垣、夯土或地方街市。 | 城墙绕合法地块，不封道路和码头，不给无路处画可通门。保留旧城墙和可识别的小城轮廓。 | [`PalaceMesh`](<../ios-native/Render/PalaceMesh.swift>)、[`CulturalTowns`](<../ios-native/Render/CulturalTowns.swift>)、[`SettlementArt`](<../ios-native/Render/SettlementArt.swift>) |
+| 城05 · P1 | 城建组<br>城03 | **近现代城镇的差异**　九一八上海看滨江商馆、仓街与街廓，香港看山海坡岸与港区。内陆城按铁路或主路、居住和商贸分区。 | 依据现有年代、文化、经济、人口与路港数据。无依据不加功能性铁路或港口，不把现代城市全部套上古墙。 | [`ModernHarbourMesh`](<../ios-native/Render/ModernHarbourMesh.swift>)、[`ModernHarbours`](<../ios-native/Render/ModernHarbours.swift>)、[`SettlementArchitecture`](<../ios-native/Render/SettlementArchitecture.swift>) |
+| 城06 · P1 | 集成组<br>城04、城05 | **城镇变体与稳定性**　同文化同等级取样近邻城市，登记布局与方向重复、外墙断口、出入口、占地、内存及实例数量。 | 与既有 256 对样本同口径复核。变色、旋转、镜像及精度档不计独立新模型。 | [`WardVarietyProbe`](<../ios-native/Tests/WardVarietyProbe.swift>)、[`SettlementContinuityProbe`](<../ios-native/Tests/SettlementContinuityProbe.swift>)、[`CoastalSeatProbe`](<../ios-native/Tests/CoastalSeatProbe.swift>) |
+
+### 40.5.2（451）· 按地貌生成近景
+
+**待开发，待实施与验收**　关联 438、439 · MAP-02–04 / PERF-02。交付每类近景样本与同机位缩放。已有地形代价照常生效，装饰不能改路。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 景01 · P0 | 地貌组<br>地04、城03 | **分块与稳定细节**　优先复用已有高程和可见区，只为镜头附近构造实例。共享边用同一采样，细节由世界种子与坐标决定。 | 平移、旋转、回档后同一地物不跳位。放大增加真细节，缩小收回远处块。 | [`MountainRelief`](<../ios-native/Render/MountainRelief.swift>)、[`OceanPatch`](<../ios-native/Render/OceanPatch.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>) |
+| 景02 · P1 | 地貌组<br>景01 | **山脉、峡谷与岩壁**　从高程和坡向衔接主脊、支脊、谷底、鞍部与崖脚。近看有岩层、碎石、雪线与坡面遮蔽。 | 同山系远中近形体一致。行军代价沿用真实分级，石块不能遮没可走隘口。 | [`MountainRelief`](<../ios-native/Render/MountainRelief.swift>)、[`MountainReliefProbe`](<../ios-native/Tests/MountainReliefProbe.swift>)、[`Travel`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/Travel.swift>) |
+| 景03 · P1 | 地貌组<br>景01 | **森林、平原、农田与草原**　树冠疏密随林缘和湿度变化。平原用缓坡、田埂和沟渠，草原以稀疏草簇与土壤过渡打破重复。 | 无规则方砖铺满、树阵复制或草木遮挡旗号。道路、城墙、桥面与水面留出完整空隙。 | [`MapLayers`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/MapLayers.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>) |
+| 景04 · P1 | 地貌组<br>景01 | **荒漠、戈壁、冻土与积雪**　按地类组合沙脊、砾地、风纹、冻土和坡面雪盖。雨雪、云影与现有天气同步。 | 沙丘无齐刷排布。雪线跨块连续，停雪后过渡可见。保留天气规则与减弱动态选项。 | [`MapLayers`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/MapLayers.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>)、[`Climate`](<../ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/Climate.swift>) |
+| 景05 · P1 | 地貌组<br>湖02、景01 | **河湖、浅海、湿地和河口**　区分深浅水、湖湾、缓滩、河床、入海口和湿地。岸石与芦苇沿真实岸段生成，海面保持连续。 | 湖泊不会画成海湾。无规则同心圈、岸缝、水面穿城、重复浪形或前后景交错闪烁。 | [`OceanPatch`](<../ios-native/Render/OceanPatch.swift>)、[`MapShaders`](<../ios-native/Render/MapShaders.swift>)、[`RiverBankIndex`](<../ios-native/Render/RiverBankIndex.swift>) |
+| 景06 · P0 | 渲染组<br>景02–05 | **近景预算与降级**　按远中近和视口分配资源，错开加载与回收。优先收装饰，保留地貌结构、湖岸、部队和门路。 | 同机位检查快速往返缩放、切世界、内存压力、资源失效和热稳态。降级不能改变通行与作战。 | [`StudyAssets`](<../ios-native/Render/StudyAssets.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`StudyGeometryProbe`](<../ios-native/Tests/StudyGeometryProbe.swift>) |
+
+### 40.5.3（452）· 十版合验与发布候选
+
+**待合验，待实施与验收**　关联 QA-01–04 / PERF-01–02 / T19。只在本批授权与门槛齐备时一次推送。新提交的云端编译、测试、截图和发包分别留证。
+
+| 编号与级别 | 主责与依赖 | 任务与实施 | 验收标准 | 模块入口 |
+| --- | --- | --- | --- | --- |
+| 验01 · P0 | 集成组<br>从 445 开始 | **每版先跑短回归**　固定版本、种子、命令、镜头、机型、帧时和失败日志。每版先跑受影响场景，记录首个分歧。 | 不重复跑无关旧 CI。出现新增越水、无依据瞬移或回档损坏，先修再推进相关依赖。 | [`Core/Tests`](<../ios-native/Core/Tests>)、[`Tests`](<../ios-native/Tests>)、[`ShotTour`](<../ios-native/App/ShotTour.swift>) |
+| 验02 · P0 | 集成组<br>446–451 | **多地图与长年推演**　九一八、隋唐、群岛、混合世界、随机含湖与手绘剧本分工覆盖。按短局、百日、十年到百年分段保存。 | 看非法越水、接触漏判、停滞、折返、抵达和资源守恒。比较单位日和首次分歧，不以单项总数判游戏更好。 | [`NativeEngine`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/NativeEngine.swift>)、[`RunWindow`](<../ios-native/Core/Sources/LieguojiCore/01_CoreKernel/RunWindow.swift>)、[`ArmyOrders`](<../ios-native/Core/Sources/LieguojiCore/03_Warfare/ArmyOrders.swift>) |
+| 验03 · P0 | 集成组<br>448–451 | **苹果画面与性能**　固定 13 Pro Max 基线与压力场景，采集帧时间、内存、热态和截图。冷启动与热推演分别记录。 | 设备实测、模拟器、Windows 检查分栏。原生雪景、昼夜、城港、混战连续画面缺一则相应项目待验。 | [`ShotTour`](<../ios-native/App/ShotTour.swift>)、[`MapRenderer`](<../ios-native/Render/MapRenderer.swift>)、[`check-native-tour.mjs`](<../scripts/check-native-tour.mjs>) |
+| 验04 · P0 | 集成组<br>443–452、T19 | **版本和交付核对**　每版完成时递增工程号并同步游戏内说明、服务端目录和更新日志。逐批核实授权、候选提交与前次运行状态。 | 整批本地合验后一次推送，云端新提交通过编译、测试、截图再按原流程发包。保留真机补测，不单推。 | [`project.yml`](<../ios-native/project.yml>)、[`ReleaseNotesSheet`](<../ios-native/App/ReleaseNotesSheet.swift>)、[`CHANGELOG`](<../CHANGELOG.md>) |
+
+### 复测、证据与发布
+
+1. **先跑短例**　从 445 起，固定当前档、版本、世界种子和军令，记录生成、寻路、接触、绘制准备各自的开销。按合肥、黄石、河源分别输出旧线和重算线，附锚点、门点和整段相交详情。支持的合法航次和桥梁另列，不以采样代替线段相交。无路测试同时核对是否错误扣除兵力、粮食或改写命令。
+2. **再验交战**　每支军队逐步记录单位号、军令、逻辑位置、绘制位置、朝向、敌方号、事件和战损。规范化到同一个世界坐标。在首触、增援、停战与回城逐帧对齐。位移超出本步可走距离和数值容差时追查来源。旧规则回档、守军未出城、高速穿越、隔湖并行、三方同帧和逆序遍历分别留正反例。
+3. **同机位看图**　E18 五档缩放与八方向检查城门、街区、山脊、湖岸。补上海、香港、古都、小城与有湖心岛的随机世界。保留完整截图与局部，录制连续推进。区分模拟器与真机。雪景、雨天、夜景、主题切换、弱动态和字体遮挡都要看。截图数量和单帧网格不能单独签收。
+4. **性能贯穿每版**　Windows 同工具链、同档交替运行候选与基线，记录中位数、P95、最大值、异常帧和首次分歧。13 Pro Max 画质优先，沿用 PERF-02 的 60 帧目标和 16.7 ms 参照，分开报告冷启动、热态拖动、密城混战、峰值和离场回落。群岛 18.84%、混合 10.74% 的旧回退继续待查。若新开销稳定且可定位，先修热点再扩大适用范围。
+5. **证据与恢复**　后续按工作区 `outputs/版本号/任务编号/` 存输入摘要、环境、复算命令、结果、失败样本及恢复办法。每版通过对应短回归后留本地检查点。未验和失败项各自保留，旧档只在副本迁移。主计划是进度依据，导出的表格是本次快照。
+6. **交付边界**　沿用 T19 十版一次推送与当前批次授权要求。445–452 未写入工程。未单推 443、444，不借旧 CI 证明新提交。整批获准且本地条件满足后，再对实际新提交核对 macOS、Swift 测试、原生截图和 IPA。真机单列。
 
 <a id="sites444"></a>
 

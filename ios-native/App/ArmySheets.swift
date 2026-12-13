@@ -406,6 +406,7 @@ struct ArmyRecordScope: Hashable {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.date).font(Theme.label).foregroundStyle(Theme.tealInk)
                     Text(row.differences.joined(separator: "\n")).font(Theme.body).foregroundStyle(Theme.ink)
+                    if let before = row.previousNote { Text("此前说明　" + before) }
                     Text(row.note.map { "当时说明　" + $0 } ?? "当时缘由未记录。")
                 }
                 .accessibilityElement(children: .combine)

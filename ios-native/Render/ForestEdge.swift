@@ -9,13 +9,42 @@ struct LandscapeClearance {
     private let columns, rows: Int
     private var bits: [UInt64]
 
-    init(width: Float, height: Float) {
-        var unit: Float = 8
-        while ceil(width/unit) * ceil(height/unit) > 2_097_152 { unit *= 2 }
+    private static let bitBudget = 2_097_152
+
+    init(width: Float, height: Float, spacing: Float = 8, capacity: Int = bitBudget) {
+        var unit = spacing
+        while ceil(width/unit) * ceil(height/unit) > Float(capacity) { unit *= 2 }
         step = unit
         columns = max(1,Int(ceil(width/unit)))
         rows = max(1,Int(ceil(height/unit)))
         bits = Array(repeating:0,count:(columns*rows+63)/64)
+    }
+
+    /// Low reeds can sit closer to the street than full-size farmland.
+    /// The two grids share the existing ceiling. If a very large map already
+    /// uses most of it, keep the original conservative grid for both layers.
+    func bankGrid(width: Float, height: Float) -> Self? {
+        let free = Self.bitBudget - bits.count*64
+        guard free >= 64, ceil(width/step)*ceil(height/step) <= Float(free) else { return nil }
+        return Self(width:width,height:height,spacing:2,capacity:free)
+    }
+
+    private func bin(_ v: Float, _ count: Int) -> Int {
+        Int(min(Float(count-1),max(0,v/step)))
+    }
+
+    /// Retain the full setback for shifted districts, their quay and the
+    /// landward apron. Only discard bins that actually intersect the disk.
+    mutating func reserveTown(_ center: P, radius: Float) {
+        guard center.x.isFinite, center.y.isFinite else { return }
+        for x in bin(center.x-radius,columns)...bin(center.x+radius,columns) {
+            let dx = max(0,Float(x)*step-center.x,center.x-Float(x+1)*step)
+            let half = max(0,radius*radius-dx*dx).squareRoot()
+            for y in bin(center.y-half,rows)...bin(center.y+half,rows) {
+                let i = y*columns+x
+                bits[i >> 6] |= 1 << (i & 63)
+            }
+        }
     }
 
     func contains(_ p: P) -> Bool {
@@ -45,9 +74,6 @@ struct LandscapeClearance {
         let slope = a.x == b.x ? 0 : (b.y-a.y)/(b.x-a.x)
         let width = vertical ? rows : columns
         let height = vertical ? columns : rows
-        func bin(_ v: Float, _ count: Int) -> Int {
-            Int(min(Float(count-1),max(0,v/step)))
-        }
         for x in bin(a.x-margin,width)...bin(b.x+margin,width) {
             let lo = max(a.x,Float(x)*step-margin)
             let hi = min(b.x,Float(x+1)*step+margin)
@@ -132,11 +158,16 @@ struct LandscapePlots {
               map.width > 0, map.height > 0 else { return Self() }
         let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
         var blocked = LandscapeClearance(width:map.width,height:map.height)
+        var bankReserve = blocked.bankGrid(width:map.width,height:map.height)
         for city in map.meta.cities {
             let p = P(city.x,city.y)
             blocked.reserve(p,p,margin:15)
+            bankReserve?.reserveTown(p,radius:15)
         }
-        for road in map.cityRoads { blocked.reserve(road) }
+        for road in map.cityRoads {
+            blocked.reserve(road)
+            bankReserve?.reserve(road)
+        }
         // Follow the local contour instead of lining fields up on a screen grid.
         // Use settled lowland plains and grassland. This marks no economic land use.
         let settled = Set(map.meta.cities.map(\.province))
@@ -226,9 +257,9 @@ struct LandscapePlots {
             let d = hypot(inland.x,inland.y)
             guard d > 0.001, d.isFinite else { return false }
             let normal = inland/d
-            let p = boundary + normal * (0.61 + Float(h & 31)*0.005)
+            let p = boundary + normal * (0.57 + Float(h & 31)*0.004)
             guard p.x > 0.6, p.y > 0.6, p.x < map.width-0.6, p.y < map.height-0.6,
-                  !blocked.contains(p), !claimed.contains(block(p)),
+                  !(bankReserve?.contains(p) ?? blocked.contains(p)), !claimed.contains(block(p)),
                   inside(p,i,radius:0.52), water.nearest(to:p,within:0.52) == nil else { return false }
             // Local +y points toward the water. The whole base stays on land.
             let angle = atan2(normal.x,-normal.y)
@@ -248,16 +279,27 @@ struct LandscapePlots {
                 guard let i = shoreCell(map.edges[j]) else { return nil }
                 return P(map.sites[i*2],map.sites[i*2+1])
             }
-            shores.take(384) { j in
+            func lakeBank(_ j: Int, second: Bool) -> Bool {
                 let edge = map.edges[j]
                 guard let i = shoreCell(edge) else { return false }
                 let h = hash(j), from = P(edge.x1,edge.y1), to = P(edge.x2,edge.y2)
-                let boundary = from + (to-from)*(0.31+Float((h>>16)&63)*0.006)
-                var normal = P(from.y-to.y,to.x-from.x)
+                let line = to-from
+                let long = line.x*line.x+line.y*line.y >= 7*7
+                guard long || !second else { return false }
+                // A long bank can have a usable end even if the centre runs
+                // behind a quay. Check the other end only after the first
+                // pass has visited all shores; it gets no extra quota.
+                let jitter = Float((h>>16)&63)
+                var t = long ? 0.18+jitter*0.0017 : 0.31+jitter*0.006
+                if long && ((h & 128 != 0) != second) { t = 1-t }
+                let boundary = from + line*t
+                var normal = P(-line.y,line.x)
                 let dry = P(map.sites[i*2],map.sites[i*2+1])-boundary
                 if normal.x*dry.x+normal.y*dry.y < 0 { normal = -normal }
                 return bank(boundary,normal,i,h)
             }
+            shores.take(384) { lakeBank($0,second:false) }
+            shores.take(384-result.banks.count) { lakeBank($0,second:true) }
         }
         // Vector bays and channels use the nearest point on the saved water
         // triangles. A bend or second arm inside the footprint rejects a site.
@@ -268,7 +310,7 @@ struct LandscapePlots {
                 guard i % stride == start, canGrow(i) else { return false }
                 let center = P(map.sites[i*2],map.sites[i*2+1])
                 guard center.x > 0, center.y > 0, center.x < map.width, center.y < map.height,
-                      let edge = water.nearest(to:center,within:5.5) else { return false }
+                      let edge = water.nearest(to:center,within:7.5) else { return false }
                 return bank(edge,center-edge,i,hash(i))
             }
         }

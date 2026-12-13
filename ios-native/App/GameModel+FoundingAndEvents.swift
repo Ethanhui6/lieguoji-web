@@ -130,10 +130,15 @@ extension GameModel {
         case "strict", "sandbox": clean = mode
         default: clean = "dynamic"
         }
-        activeHistoricalFreedom = clean
-        activeHistoricalRoute = (clean == "sandbox") ? "sandbox" : "historical"
+        let epoch = worldEpoch, world = worldID
         let res = await native.setHistoricalFreedom(clean)
+        guard epoch == worldEpoch, world == worldID else { return }
+        if res.ok {
+            activeHistoricalFreedom = clean
+            activeHistoricalRoute = (clean == "sandbox") ? "sandbox" : "historical"
+        }
         if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch, world == worldID else { return }
             apply(next)
         }
         if !res.reason.isEmpty { notice = res.reason }
@@ -205,11 +210,12 @@ extension GameModel {
             let freedom: String
             let items: [HistoricalEvents.EventStatusSnapshot]
         }
+        let epoch = worldEpoch, world = worldID
         guard let raw = await native.historicalEventStatuses(),
               let decoded = try? JSONDecoder().decode(TrackerPayload.self, from: raw) else {
             return (activeHistoricalFreedom, [])
         }
-        guard !Task.isCancelled else { return (activeHistoricalFreedom, []) }
+        guard !Task.isCancelled, epoch == worldEpoch, world == worldID else { return (activeHistoricalFreedom, []) }
         if activeHistoricalFreedom != decoded.freedom {
             activeHistoricalFreedom = decoded.freedom
         }

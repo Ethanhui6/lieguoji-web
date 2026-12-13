@@ -219,11 +219,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// Static buffers are shared by the title, game and restored worlds on this device.
     private struct PalaceAssets {
-        static let river = 16, coast = 17
-        static let wards = coast + 1
-        static let firstLane = (wards + 15) * 2
+        static let firstLane = SettlementArt.count * 2
         static let slots = firstLane + 2
-        static func ward(_ style: Int) -> Int { wards + (style > 3 ? style - 1 : style) }
         struct Placement {
             let scene: SIMD4<Float>
             let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
@@ -246,16 +243,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var buffers: [MTLBuffer] = []
             for shape in 0..<(Self.firstLane / 2) {
                 for detail in [false,true] {
-                    let vertices: [PalaceMesh.Vertex]
-                    switch shape {
-                    case 0...2: vertices = PalaceMesh.town(variant: shape, detail: detail)
-                    case 3: vertices = PalaceMesh.make(detail: detail)
-                    case Self.river, Self.coast: vertices = PalaceMesh.waterfront(sea: shape == Self.coast, detail: detail)
-                    case 4...15: vertices = PalaceMesh.culturalTown(variant: shape, detail: detail)
-                    default:
-                        let index = shape - Self.wards
-                        vertices = PalaceMesh.outerWard(variant: index >= 3 ? index+1 : index, detail: detail)
-                    }
+                    let vertices = SettlementArt.mesh(shape, detail: detail)
                     let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                         guard let p = bytes.baseAddress else { return nil }
                         return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
@@ -378,6 +366,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         settlementLayout?.tourSites(excluding: Set(map.meta.nations.map(\.capital))) ?? (nil, nil, nil, nil)
     }
 
+    func settlementTourPair() -> (Int, Int)? { settlementLayout?.tourPair() }
+
     func hasSettlement(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> Bool {
         !settlements(camera: lens, viewport: vp).isEmpty
     }
@@ -390,7 +380,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let light = lampLevel
         for i in settlementBatches.indices { settlementBatches[i].removeAll(keepingCapacity: true) }
         for item in items {
-            let slot = item.shape * 2 + (item.detailed ? 1 : 0)
+            let centre = SettlementArt.centre(item.shape, alternate: item.alternateWard)
+            let slot = centre * 2 + (item.detailed ? 1 : 0)
             let rotation = item.quarterTurn
             let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1
             let rise: Float = item.shape == 3 ? 1 : 0.91 + Float((item.variation >> 3) % 7) * 0.025
@@ -399,11 +390,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                                    offset: SIMD4(item.grade.x,item.grade.y,1,1))
             settlementBatches[slot].append(placement)
             if item.medium {
-                let ward = PalaceAssets.ward(item.shape) * 2 + (item.detailed ? 1 : 0)
+                let ward = SettlementArt.ward(item.shape, alternate: item.alternateWard) * 2 + (item.detailed ? 1 : 0)
                 settlementBatches[ward].append(placement)
             }
             if let bank = item.bank {
-                let shore = (bank.sea ? PalaceAssets.coast : PalaceAssets.river) * 2 + (item.detailed ? 1 : 0)
+                let quay = SettlementArt.quay(item.shape, sea: bank.sea, lake: bank.lake, alternate: item.alternateQuay)
+                let shore = quay * 2 + (item.detailed ? 1 : 0)
                 let n = bank.outward
                 let delta = bank.point - item.center
                 settlementBatches[shore].append(.init(scene: placement.scene, basis: SIMD4(n.y,-n.x,mirror,1),

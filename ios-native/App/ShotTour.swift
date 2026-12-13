@@ -625,6 +625,25 @@ enum ShotTour {
                     }
                 }
             }
+            if scenarioStage == -1, let (a,b) = c.renderer?()?.settlementTourPair(),
+               map.meta.cities.indices.contains(a), map.meta.cities.indices.contains(b) {
+                let x = map.meta.cities[a], y = map.meta.cities[b]
+                c.display.palaceNight = false
+                if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(13 / lens.scale) }
+                await wait(1.1)
+                for (name, t) in [("55i-pair-first",0.25), ("55i-pair-middle",0.5), ("55i-pair-last",0.75)] {
+                    let px = Double(x.x) * (1-t) + Double(y.x) * t
+                    let py = Double(x.y) * (1-t) + Double(y.y) * t
+                    c.fly(x: px, y: py)
+                    await wait(1.25)
+                    guard scenarioStage == -1, let renderer = c.renderer?(),
+                          abs(renderer.camera.scale - 13) < 0.25,
+                          hypot(renderer.camera.centerX-px,renderer.camera.centerY-py) < 1,
+                          renderer.drawnSettlements.contains(where: { $0.city == a }),
+                          renderer.drawnSettlements.contains(where: { $0.city == b }) else { continue }
+                    await shoot(name)
+                }
+            }
             c.display = old
         }
         guard scenarioStage == -1 else { return }
@@ -674,6 +693,24 @@ enum ShotTour {
         await waitReveal(model)
         await shoot("54-scenario-ww2")
         show(nil); await wait(0.4)
+        let c = model.controller, old = c.display
+        if let map = model.map, let index = c.renderer?()?.settlementTourSites().shore,
+           map.meta.cities.indices.contains(index), scenarioStage == 2 {
+            let target = map.meta.cities[index]
+            c.display.tabletop = true
+            c.display.cityIcons = true
+            c.display.palaceNight = false
+            c.fly(x: Double(target.x), y: Double(target.y))
+            await wait(1.25)
+            if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(34 / lens.scale) }
+            await wait(1.1)
+            if scenarioStage == 2, let item = c.renderer?()?.drawnSettlements.first(where: { $0.city == index }),
+               item.detailed, item.shape == 2, item.bank?.sea == true, item.bank?.lake == false,
+               item.anchor == SIMD2(target.x,target.y) {
+                await shoot("54a-modern-harbour")
+            }
+            c.display = old
+        }
         scenarioStage = 3
         capturingScenario = false
         scenarioWatchdog?.cancel()

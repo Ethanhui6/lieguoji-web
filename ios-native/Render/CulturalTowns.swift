@@ -9,6 +9,14 @@ extension PalaceMesh {
         return ward.vertices
     }
 
+    /// A second set of lots around the same town centre, shared per art family.
+    static func alternateWard(variant: Int, detail: Bool) -> [Vertex] {
+        guard (0...15).contains(variant), variant != 3 else { return [] }
+        let ward = TownKit(detail: detail)
+        ward.alternateStreets(variant)
+        return ward.vertices
+    }
+
     static func mediumTown(variant: Int, detail: Bool) -> [Vertex] {
         let inner = variant < 3 ? town(variant: variant, detail: detail)
                                 : culturalTown(variant: variant, detail: detail)
@@ -840,5 +848,588 @@ private extension TownKit {
                 }
             }
         }
+    }
+}
+
+// Keep the centre's four streets open right to the plot boundary. Only the
+// alleys vary: open courts, continuous shopfronts or individual paths to lots.
+// The last strip by the south edge is free for the turn onto a slanted quay.
+private extension TownKit {
+    func alternateStreets(_ style: Int) {
+        let granite = V(0.44,0.47,0.48)
+        let road = style == 2 ? granite*1.22 : (style == 8 ? clay : stone)*1.14
+        let track = [7,8,10,13].contains(style)
+        let frontage = [1,4,5,6,9,14].contains(style)
+        for s in sides {
+            yard(0,s*3.56,0.39,1.20,road,z: 0.011)
+            yard(s*3.56,0,1.20,0.30,style == 2 ? granite*1.13 : road*0.96,z: 0.009)
+            if track {
+                yard(s*1.25,-3.02,2.20,0.13,road*0.85)
+                yard(s*3.00,s*0.44,0.15,3.50,road*0.84)
+            } else {
+                yard(s*1.58,-2.99,2.85,frontage ? 0.22 : 0.15,road*0.95)
+                yard(s*2.97,0,0.18,5.96,road*0.89,z: 0.005)
+                yard(s*1.58,2.96,2.86,0.16,road*0.91)
+            }
+        }
+        switch style {
+        case 2: glassWorkshops()
+        case 5,6,9: tradingSquares(style)
+        case 8: caravanPens()
+        case 10,11,12: highlandStores(style)
+        case 13: stiltGranaries()
+        case 14: steppedGables()
+        default: pitchedLanes(style)
+        }
+    }
+
+    /// Roof lines follow each plot, from narrow shop gables to long winter halls.
+    func pitchedLanes(_ style: Int) {
+        func row(_ x: Float, _ y: Float, _ w: Float, _ d: Float, _ h: Float,
+                 _ tiles: V, _ walls: V, _ rise: Float) {
+            house(x,y,w,d,h,walls: walls,tiles: tiles,rise: rise,across: d > w)
+        }
+        switch style {
+        case 0: // A covered cloth market, paired dye houses and a screen wall.
+            row(-1.52,-3.54,2.21,0.81,0.41,tile,plaster,0.24)
+            for i in 0..<3 { stall(0.76+Float(i)*0.63,-3.42,[brick,ochre,blue][i]) }
+            for s in sides {
+                row(s*3.50,-1.51,0.76,2.03,0.42,tile*0.90,clay,0.22)
+                row(s*3.49,0.91,0.70,1.01,0.34,tile,plaster,0.18)
+                tree(s*3.33,1.95,0.72)
+                row(s*2.10,3.43,1.16,0.64,0.36,tile*1.11,timber,0.21)
+                block(s*2.88,3.45,0.11,0.72,0,0.26,plaster)
+            }
+        case 1: // Bakers' gables and a cobbled fair at the east gate.
+            for i in 0..<4 {
+                let x = -2.61+Float(i)*0.63
+                row(x,-3.56,0.56,0.83,i == 1 ? 0.61 : 0.43,i%2 == 0 ? brick : tile,plaster,0.33)
+                if detail { block(x+0.16,-3.68,0.09,0.12,0.45,0.43,stone) }
+            }
+            row(1.21,-3.54,1.68,0.79,0.47,brick,stone,0.35)
+            row(-3.51,-1.62,0.80,1.76,0.36,tile,clay,0.36)
+            row(-3.55,1.15,0.75,1.56,0.53,brick,plaster,0.31)
+            yard(3.52,-1.48,0.84,2.38,stone*1.07)
+            for i in 0..<3 { stall(3.59,-0.68-Float(i)*0.75,[blue,brick,ochre][i]) }
+            tree(3.49,0.76,0.67)
+            row(3.53,1.85,0.78,1.27,0.34,tile,stone,0.32)
+            row(-2.43,3.46,1.45,0.68,0.40,brick,plaster,0.32)
+        case 4: // Deep timber shops, projecting awnings and a detached storehouse.
+            for s in sides {
+                for i in 0..<3 {
+                    let x = s*(0.79+Float(i)*0.74)
+                    row(x,-3.58,0.69,0.77,i == 1 ? 0.53 : 0.36,tile,cedar*1.42,0.24)
+                    block(x,-3.19,0.60,0.16,0.23,0.042,i == 2 ? brick : blue)
+                }
+                row(s*3.53,1.64,0.80,1.96,0.35,tile,timber,0.23)
+                tree(s*3.46,-1.93,0.80)
+            }
+            row(-3.48,-0.86,0.69,0.93,0.53,tile,plaster,0.23)
+            row(2.44,3.49,1.56,0.74,0.44,tile,plaster,0.29)
+            row(3.47,-0.82,0.70,0.82,0.36,straw,cedar,0.31)
+        case 7: // Longhouses with ridge vents facing a loose cluster of sheds.
+            for s in sides {
+                let x = s*1.49
+                row(x,-3.55,2.10,0.85,0.39,straw,cedar*1.30,0.45)
+                block(x,-3.55,0.55,0.16,0.76,0.12,timber)
+                row(s*3.46,s*1.54,0.74,2.11,0.34,straw*0.80,timber,0.39)
+                tree(s*3.44,-s*2.15,0.87)
+                tree(s*3.66,-s*1.60,0.67)
+                row(s*3.43,-s*0.78,0.66,0.87,0.30,tile,cedar,0.34)
+            }
+            row(2.20,3.45,1.09,0.67,0.28,straw,timber,0.32)
+        default: // Korean garden courts, tiled main wings and thatched annexes.
+            for s in sides {
+                yard(s*2.39,-3.51,2.17,0.77,clay)
+                row(s*2.08,-3.57,1.94,0.78,0.36,tile,plaster,0.24)
+                row(s*3.49,-2.61,0.75,1.96,0.32,tile,plaster,0.22)
+                tree(s*0.68,-3.51,0.68)
+                row(s*3.51,0.95,0.80,1.15,0.29,straw,clay,0.34)
+                block(s*3.79,2.28,0.13,1.37,0,0.20,stone)
+                tree(s*3.39,2.39,0.62)
+                row(s*2.55,3.44,1.80,0.65,0.34,tile,plaster,0.21)
+            }
+        }
+    }
+
+    /// A sawtooth roof admits light through a vertical glazed face on each bay.
+    /// The lower strip buildings have continuous windows instead of more towers.
+    func glassWorkshops() {
+        let glass = V(0.24,0.38,0.45), concrete = V(0.78,0.79,0.75)
+        func strip(_ x: Float, _ y: Float, _ w: Float, _ d: Float, _ h: Float) {
+            block(x,y,w,d,0,h,concrete,capped: false)
+            block(x,y,w+0.018,d+0.018,h*0.41,h*0.42,glass,glow: 0.42,capped: false)
+            block(x,y,w+0.066,d+0.066,h,0.05,concrete)
+            if detail {
+                for i in -1...1 { block(x+Float(i)*w*0.24,y,w*0.18,d*0.51,h+0.05,0.024,glass) }
+            }
+        }
+        strip(-1.66,-3.53,2.38,0.76,0.42)
+        strip(1.29,-3.47,1.62,0.63,0.52)
+        strip(2.56,-3.47,0.76,0.63,0.30)
+        strip(3.50,-1.38,0.69,2.05,0.61)
+        strip(-3.53,-1.27,0.74,1.54,0.37)
+        strip(2.67,3.47,1.98,0.66,0.30)
+        block(-3.52,1.56,0.78,2.34,0,0.39,concrete)
+        for i in 0..<4 {
+            let y = 0.39+Float(i)*0.585
+            let a = V(-3.91,y,0.39), b = V(-3.13,y,0.39)
+            let c = a+V(0,0.585,0.25), d = b+V(0,0.585,0.25)
+            let e = a+V(0,0.585,0), f = b+V(0,0.585,0)
+            face(a,b,d,c,glass*1.29)
+            face(c,d,f,e,blue,glow: 0.58)
+            tri(a,c,e,concrete)
+            tri(b,f,d,concrete*0.76)
+        }
+        yard(3.52,1.44,0.89,2.27,stone)
+        for i in 0..<4 { tree(3.55,0.63+Float(i)*0.55,0.64) }
+    }
+
+    /// Walled souk, public colonnade or colourful awning courts. Each square
+    /// opens onto a different street and leaves enough width for the footpath.
+    func tradingSquares(_ style: Int) {
+        switch style {
+        case 5:
+            flatHouse(-1.65,-3.65,2.49,0.51,0.44,clay,trim: brick)
+            flatHouse(-3.48,-2.63,0.75,2.39,0.55,plaster,trim: blue)
+            flatHouse(-3.45,-0.84,0.63,0.98,0.37,clay,trim: stone)
+            for i in 0..<4 { stall(0.68+Float(i)*0.62,-3.47,i%2 == 0 ? blue : brick) }
+            flatHouse(3.53,-1.26,0.76,1.62,0.38,plaster,trim: straw)
+            for s in sides {
+                tree(s*3.56,0.69,0.82,palm: true)
+                flatHouse(s*3.48,1.89,0.69,1.41,0.43,clay,trim: blue)
+                flatHouse(s*2.23,3.45,1.12,0.62,0.34,plaster,trim: straw)
+            }
+        case 6:
+            yard(-1.63,-3.52,2.65,0.88,stone*1.18)
+            colonnade(-1.63,-3.52,2.48,0.73,0,0.43,detail ? 7 : 4,plaster)
+            roof(-1.63,-3.52,2.56,0.79,0.521,0.24,brick,ridge: 0.96)
+            house(1.52,-3.56,2.13,0.78,0.39,walls: plaster,tiles: brick,rise: 0.25)
+            for s in sides {
+                house(s*3.49,-1.32,0.75,1.84,0.45,walls: plaster,tiles: brick,rise: 0.24,across: true)
+                tree(s*3.49,0.69,0.69)
+                tree(s*3.49,1.36,0.75)
+                house(s*3.51,2.22,0.76,0.96,0.32,walls: stone,tiles: brick,rise: 0.22,across: true)
+            }
+            flatHouse(2.57,3.45,1.68,0.65,0.31,plaster,trim: brick)
+        default:
+            for s in sides {
+                let x = s*0.91
+                flatHouse(x,-3.56,0.89,0.76,0.40,clay,trim: brick)
+                ring(x,-3.56,0.40,0.24,0.29,0.17,straw,count: detail ? 10 : 5)
+                ring(x,-3.56,0.64,0.14,0.17,0,brick,count: detail ? 10 : 5)
+                tree(s*1.87,-3.54,0.92,palm: true)
+                flatHouse(s*2.62,-3.51,0.70,0.70,0.49,plaster,trim: ochre)
+                yard(s*3.50,s*1.48,0.82,2.30,clay)
+                for i in 0..<4 {
+                    stall(s*3.50,s*(0.63+Float(i)*0.57),[blue,brick,ochre,blue][i])
+                }
+                flatHouse(s*3.53,-s*1.21,0.76,1.60,0.40,brick,trim: straw)
+                tree(s*3.51,-s*2.49,0.83,palm: true)
+            }
+            house(-2.38,3.46,1.41,0.69,0.25,walls: clay,tiles: ochre,rise: 0.23)
+        }
+    }
+
+    /// Open pens use low rails and gates instead of another row of houses.
+    func caravanPens() {
+        func tent(_ x: Float, _ y: Float, _ r: Float, _ band: V) {
+            let n = detail ? 10 : 5
+            ring(x,y,0,0.28,r,r,plaster,count: n)
+            ring(x,y,0.28,0.21,r*1.04,r*0.24,clay*1.17,count: n,close: true)
+            if detail { ring(x,y,0.22,0.05,r+0.006,r+0.006,band,count: n) }
+            block(x,y+r,0.15,0.05,0,0.21,cedar,glow: 0.64)
+        }
+        for s in sides {
+            tent(s*0.88,-3.56,0.39,brick)
+            tent(s*1.88,-3.48,0.32,blue)
+            tent(s*3.52,s*0.93,0.39,ochre)
+            tent(s*3.46,s*1.90,0.32,brick)
+            let x = s*3.54, y = -s*1.47
+            yard(x,y,0.79,1.72,clay*0.85)
+            for t in sides {
+                block(x,y+t*0.86,0.81,0.05,0,0.20,cedar)
+                block(x-s*0.38,y+t*0.58,0.05,0.54,0,0.20,cedar)
+            }
+            block(x+s*0.38,y,0.05,1.68,0,0.20,cedar)
+            stall(s*2.18,3.43,s > 0 ? blue : brick)
+        }
+    }
+
+    func highlandStores(_ style: Int) {
+        switch style {
+        case 10: // Clusters of circular stone granaries above stepped storehouses.
+            for s in sides {
+                for i in 0..<3 {
+                    let x = s*(0.74+Float(i)*0.82), n = detail ? 10 : 6
+                    ring(x,-3.51,0,0.37,0.32,0.28,stone,count: n)
+                    ring(x,-3.51,0.37,0.32,0.38,0,straw,count: n)
+                }
+                for i in 0..<3 {
+                    let y = s*(0.78+Float(i)*0.85), z = 0.10+Float(i)*0.09
+                    block(s*3.52,y,0.84,0.81,0,z,stone,taper: 0.93)
+                    house(s*3.52,y,0.72,0.70,0.22,walls: clay,tiles: straw,rise: 0.33,base: z)
+                }
+                house(s*3.47,-s*1.23,0.72,1.58,0.30,walls: stone,tiles: straw,rise: 0.38,across: true)
+            }
+            house(-2.54,3.46,1.46,0.69,0.27,walls: clay,tiles: straw,rise: 0.32)
+        case 11: // Twin stepped platforms and a lower open trading court.
+            for s in sides {
+                let x = s*1.44
+                block(x,-3.54,2.13,0.85,0,0.18,stone,taper: 0.90)
+                block(x,-3.54,1.75,0.66,0.18,0.19,plaster,taper: 0.86)
+                for t in sides {
+                    block(x+t*0.39,-3.54,0.54,0.49,0.37,0.31,clay)
+                    openings(x+t*0.39,-3.54,0.54,0.49,0.37,0.31,bays: 1)
+                    block(x+t*0.39,-3.54,0.60,0.55,0.68,0.09,t < 0 ? brick : blue,taper: 0.88)
+                }
+                flatHouse(s*3.48,-1.32,0.71,1.89,0.35,clay,trim: brick)
+                for i in 0..<3 { stall(s*3.50,0.70+Float(i)*0.65,i == 1 ? ochre : brick) }
+                house(s*2.34,3.47,1.51,0.72,0.30,walls: plaster,tiles: straw,rise: 0.42)
+            }
+        default: // Battered walls, broad red bands and staggered heights.
+            func store(_ x: Float, _ y: Float, _ w: Float, _ d: Float, _ h: Float) {
+                block(x,y,w,d,0,h,plaster,taper: 0.83)
+                block(x,y,w*0.88,d*0.88,h,0.09,brick)
+                block(x,y,w*0.94,d*0.94,h+0.09,0.05,tile)
+                for s in sides where detail || s > 0 {
+                    block(x,y+s*d*0.46,0.16,0.10,0,h*0.61,cedar,glow: 0.58)
+                }
+            }
+            for s in sides {
+                store(s*1.13,-3.48,1.52,0.70,s > 0 ? 0.44 : 0.69)
+                store(s*2.45,-3.55,0.92,0.81,s > 0 ? 0.63 : 0.37)
+                store(s*3.52,-1.74,0.78,2.18,0.46)
+                store(s*3.53,0.93,0.79,1.04,0.51)
+                store(s*3.46,2.14,0.66,1.16,0.32)
+            }
+            store(-2.45,3.46,1.66,0.70,0.41)
+        }
+    }
+
+    /// Shared decks rest on stilts, with a clear gap beneath the thatch.
+    func stiltGranaries() {
+        func lodge(_ x: Float, _ y: Float, _ w: Float, _ d: Float) {
+            for s in sides {
+                if detail {
+                    for t in sides { block(x+s*w*0.33,y+t*d*0.33,0.07,0.07,0,0.21,cedar,capped: false) }
+                } else {
+                    block(x+s*w*0.33,y,0.07,d*0.67,0,0.21,cedar,capped: false)
+                }
+            }
+            block(x,y,w*0.97,d*0.96,0.21,0.06,timber)
+            house(x,y,w,d,0.25,walls: timber*1.31,tiles: straw,rise: 0.31,base: 0.27,across: d > w)
+        }
+        for s in sides {
+            lodge(s*1.22,-3.54,1.59,0.81)
+            tree(s*2.54,-3.49,0.82,palm: true)
+            lodge(s*3.52,s*1.67,0.78,1.91)
+            lodge(s*3.53,-s*1.11,0.79,1.28)
+            tree(s*3.39,-s*2.24,0.78,palm: true)
+            lodge(s*2.32,3.47,1.24,0.68)
+        }
+    }
+
+    /// Brick rows have stepped parapets on their short ends. Leave a weighing
+    /// yard in the west, with longer stock sheds behind the east road.
+    func steppedGables() {
+        for s in sides {
+            for i in 0..<3 {
+                let x = s*(0.72+Float(i)*0.74), h: Float = i == 1 ? 0.60 : 0.44
+                let wall = i == 2 ? cedar : brick
+                block(x,-3.58,0.64,0.76,0,h,wall)
+                openings(x,-3.58,0.64,0.76,0,h)
+                roof(x,-3.58,0.65,0.74,h,0.31,tile,ridge: 0.95,across: true)
+                for j in 0..<3 {
+                    let t = Float(j)
+                    block(x,-3.18,0.61-t*0.19,0.064,h+t*0.11,0.11,wall)
+                }
+            }
+            house(3.53,s*1.57,0.78,2.12,0.49,walls: brick,tiles: tile,rise: 0.31,across: true)
+            house(s*2.32,3.45,1.44,0.68,0.38,walls: timber,tiles: brick,rise: 0.34)
+        }
+        yard(-3.53,-1.49,0.81,2.06,stone)
+        for i in 0..<3 { stall(-3.54,-0.80-Float(i)*0.63,i == 1 ? blue : ochre) }
+        house(-3.54,1.21,0.75,1.38,0.37,walls: plaster,tiles: brick,rise: 0.35,across: true)
+    }
+}
+
+extension PalaceMesh {
+    static func historicalQuay(kind: Int, sea: Bool, detail: Bool) -> [Vertex] {
+        let kit = TownKit(detail: detail)
+        kit.landing(kind, sea: sea)
+        return kit.vertices
+    }
+}
+
+private extension TownKit {
+    /// Local +y points at water. Leave a continuous lane between the two
+    /// buildings and a free channel at the foot of the river steps.
+    func landing(_ kind: Int, sea: Bool) {
+        let deck: Float = 0.12
+        let width: Float = sea ? 3.16 : 2.72
+        block(0,-0.765,width,0.69,0,deck,stone)
+        block(0,-1.27,0.45,0.35,0,0.075,clay)
+        for sign in sides {
+            let x = sign * (width/4+0.17)
+            block(x,-0.21,width/2-0.34,0.42,0,deck,stone*1.06)
+            block(x,-0.05,width/2-0.34,0.1,deck,0.075,clay)
+            if detail {
+                for i in 0..<4 {
+                    block(sign*(0.43+Float(i)*0.232),-0.052,0.026,0.101,deck,0.078,stone*0.83)
+                }
+            }
+        }
+        if sea {
+            block(0,-0.23,0.70,0.46,0,deck,stone)
+            block(0,0.54,0.52,1.08,0.036,0.061,cedar)
+            let count = detail ? 13 : 1
+            let depth = 1.08 / Float(count)
+            for i in 0..<count {
+                block(0,(Float(i)+0.5)*depth,0.55,depth*0.96,0.097,0.024,timber*(1.23+Float(i%3)*0.09))
+            }
+            for sign in sides {
+                for y: Float in [0.07,0.57,1.04] {
+                    block(sign*0.294,y,0.071,0.082,0,0.21,cedar)
+                    if detail { block(sign*0.294,y,0.078,0.09,0.195,0.022,clay) }
+                }
+            }
+        } else {
+            for i in 0..<5 {
+                block(0,-0.378+Float(i)*0.084,0.68,0.084,0,0.11-Float(i)*0.023,clay)
+            }
+        }
+        func beacon(_ x: Float, _ height: Float) {
+            block(x,-0.255,0.06,0.06,deck,height,cedar)
+            block(x,-0.255,0.115,0.11,deck+height,0.13,ochre,glow: 1.12)
+            roof(x,-0.255,0.18,0.16,deck+height+0.13,0.085,tile,ridge: 0.14)
+        }
+        switch kind {
+        case 0:
+            // Open timber galleries. Twin ridges and a raised watch pavilion.
+            for s in sides {
+                let x = s * 0.81, h: Float = s < 0 ? 0.57 : 0.41
+                for j in 0..<(detail ? 3 : 2) {
+                    let u = x + (Float(j) * (detail ? 0.36 : 0.72) - 0.36)
+                    for v: Float in [-0.91,-0.45] {
+                        block(u,v,0.06,0.06,deck,h,brick)
+                    }
+                }
+                block(x,-0.68,0.83,0.51,deck+h-0.06,0.06,timber)
+                roof(x,-0.68,1.04,0.79,deck+h,0.22,tile,ridge: 0.62)
+                if s < 0 {
+                    block(x,-0.68,0.43,0.23,deck+h+0.15,0.19,clay)
+                    roof(x,-0.68,0.72,0.45,deck+h+0.34,0.165,tile)
+                }
+                if detail {
+                    block(x,-0.85,0.69,0.055,deck+0.11,0.038,brick)
+                    for side in sides {
+                        block(x+side*0.235,-0.41,0.088,0.082,deck+h-0.19,0.136,ochre,glow: 0.93)
+                    }
+                }
+                beacon(s*0.48,0.205)
+            }
+        case 1:
+            // Narrow goods houses with high end gables and a loading hatch.
+            for (i,x) in [Float(-1.06),-0.599,0.82].enumerated() {
+                let w: Float = i == 2 ? 0.69 : 0.411
+                let h: Float = [0.54,0.77,0.44][i]
+                let wall = i == 1 ? brick : (i == 0 ? clay : plaster)
+                block(x,-0.731,w,0.58,deck,h,wall)
+                roof(x,-0.731,w+0.04,0.696,deck+h,0.246,i == 1 ? tile : brick,ridge: 0.97,across: true)
+                block(x,-0.426,w*0.51,0.042,deck,0.253,cedar)
+                block(x,-0.416,w*0.45,0.042,deck+h-0.11,0.083,ochre,glow: 0.82)
+                if detail {
+                    block(x,-0.445,0.04,0.31,deck+h+0.067,0.042,cedar)
+                    block(x,-0.301,0.02,0.02,deck+0.178,h-0.11,cedar)
+                    block(x,-0.30,0.15,0.117,deck+0.098,0.118,straw)
+                }
+            }
+            beacon(1.18,0.32)
+        case 2:
+            // Turquoise tiled cupola and a sloped striped trading canopy.
+            block(-0.82,-0.683,0.84,0.75,deck,0.49,plaster)
+            block(-0.82,-0.683,0.9,0.8,0.59,0.064,clay)
+            let count = detail ? 12 : 6
+            ring(-0.82,-0.683,0.654,0.144,0.325,0.343,blue,count: count)
+            ring(-0.82,-0.683,0.798,0.162,0.343,0.211,blue*1.12,count: count)
+            ring(-0.82,-0.683,0.96,0.114,0.211,0,blue,count: count)
+            block(-0.82,-0.683,0.035,0.035,1.057,0.16,ochre)
+            openings(-0.82,-0.683,0.84,0.75,deck,0.49)
+            for x: Float in [0.43,1.19] {
+                block(x,-0.92,0.045,0.045,deck,0.5,cedar)
+                block(x,-0.33,0.045,0.045,deck,0.36,timber)
+            }
+            for i in 0..<7 {
+                let l = 0.355+Float(i)*0.13, r = l+0.13
+                let cloth = i.isMultiple(of: 2) ? brick : plaster
+                face(V(l,-1,0.65),V(r,-1,0.65),V(r,-0.237,0.459),V(l,-0.237,0.459),cloth)
+                if detail { face(V(l,-0.237,0.46),V(r,-0.237,0.46),V(r,-0.237,0.4),V(l,-0.237,0.4),cloth*0.8) }
+            }
+            block(0.81,-0.52,0.67,0.28,deck,0.133,timber)
+            beacon(-0.45,0.21)
+        default:
+            // A stone beacon above a colonnaded terrace.
+            let x: Float = 0.82, y: Float = -0.66
+            block(x,y,0.76,0.71,deck,0.178,stone,taper: 0.87)
+            let n = detail ? 10 : 6
+            ring(x,y,0.298,0.61,0.285,0.19,plaster,count: n)
+            ring(x,y,0.908,0.084,0.26,0.26,clay,count: n,close: true)
+            block(x,y,0.243,0.242,0.992,0.22,ochre,glow: 1.15)
+            ring(x,y,1.212,0.201,0.235,0,brick,count: n)
+            block(-0.826,-0.66,0.935,0.68,deck,0.092,clay)
+            for k in 0..<(detail ? 4 : 2) {
+                let u = -1.21 + Float(k) * (detail ? 0.255 : 0.765)
+                for v: Float in [-0.88,-0.436] {
+                    block(u,v,0.075,0.075,0.212,0.386,plaster)
+                    if detail { block(u,v,0.115,0.115,0.553,0.045,clay) }
+                }
+            }
+            block(-0.826,-0.66,0.91,0.585,0.598,0.061,plaster)
+            roof(-0.826,-0.66,1.011,0.722,0.659,0.18,brick,ridge: 0.98)
+        }
+    }
+}
+
+extension PalaceMesh {
+    static func alternateCentre(variant: Int, detail: Bool) -> [Vertex] {
+        let kit = TownKit(detail: detail)
+        switch variant {
+        case 1, 14:
+            kit.streets(variant)
+            if variant == 14 { kit.weighHouse() } else { kit.timberSquare() }
+        case 2: kit.stationDistrict()
+        default: return []
+        }
+        return kit.vertices
+    }
+}
+
+private extension TownKit {
+    /// The central weighing hall replaces the windmill in this row of canal houses.
+    func weighHouse() {
+        let x: Float = -1.40
+        yard(x,-1.39,2.13,2.08,clay)
+        block(x,-1.58,1.88,1.22,0,0.16,stone,taper: 0.91)
+        block(x,-1.58,1.66,1.04,0.16,0.65,brick)
+        openings(x,-1.58,1.66,1.04,0.16,0.65,bays: 5)
+        roof(x,-1.58,1.87,1.23,0.81,0.53,tile,ridge: 0.80)
+        block(x,-0.942,0.52,0.48,0,1.31,brick)
+        block(x,-0.942,0.59,0.55,1.27,0.087,plaster)
+        block(x,-0.942,0.386,0.386,1.357,0.271,cedar)
+        for s in sides {
+            block(x,-0.942+s*0.195,0.215,0.025,1.404,0.162,ochre,glow: 0.91)
+            block(x+s*0.195,-0.942,0.025,0.215,1.404,0.162,ochre,glow: 0.91)
+        }
+        ring(x,-0.942,1.628,0.16,0.368,0.176,tile,count: 8)
+        ring(x,-0.942,1.788,0.37,0.176,0,blue,count: 8)
+        block(x,-0.685,0.268,0.048,0,0.48,cedar)
+        if detail {
+            for i in 0...2 { block(x,-0.67,0.49,0.045,0.65+Float(i)*0.29,0.048,plaster) }
+        }
+        for i in 0..<3 {
+            let u = 0.72+Float(i)*0.656, h: Float = i == 0 ? 1.08 : 0.72
+            let tint = [blue,cedar,brick][i]
+            block(u,-1.54,0.58,1.59,0,h,tint)
+            openings(u,-1.54,0.58,1.59,0,h*0.6,bays: 2)
+            roof(u,-1.54,0.599,1.615,h,0.36,brick,ridge: 1,across: true)
+            for j in 0..<3 { block(u,-0.714,0.58-0.16*Float(j),0.068,h+Float(j)*0.116,0.116,tint) }
+            if detail { openings(u,-1.54,0.58,1.59,h*0.61,h*0.36,bays: 2) }
+        }
+        house(-1.54,1.05,1.79,1.13,0.51,walls: brick,tiles: tile,rise: 0.39)
+        yard(1.48,1.22,1.94,1.56,stone*1.12)
+        for k in 0..<3 { stall(0.79+Float(k)*0.62,0.87,k == 1 ? blue : brick) }
+        for s in sides { tree(s*2.14,2.04,0.82) }
+    }
+
+    /// Merchant houses with exposed posts, an open timber hall and a market well.
+    func timberSquare() {
+        func lodge(_ x: Float, _ y: Float, _ height: Float, _ tint: V) {
+            house(x,y,0.94,1.18,height,walls: plaster,tiles: tint,rise: 0.51,across: true)
+            for side in sides {
+                block(x+side*0.379,y,0.049,1.045,0,height,timber)
+                if detail {
+                    block(x,y+side*0.529,0.84,0.035,height*0.49,0.056,cedar)
+                    for i in -1...1 { block(x+Float(i)*0.24,y+side*0.523,0.034,0.033,height*0.52,height*0.46,cedar) }
+                }
+            }
+        }
+        lodge(-1.96,-1.73,0.81,tile)
+        lodge(-0.88,-1.73,1.08,brick)
+        lodge(1.90,1.30,0.74,brick)
+        lodge(0.85,1.30,0.53,tile)
+        yard(1.37,-1.31,2.04,1.85,clay)
+        ring(1.32,-1.21,0,0.18,0.44,0.4,stone,count: 8,close: true)
+        ring(1.32,-1.21,0.18,0.013,0.311,0.311,blue,count: 8,close: true)
+        for s in sides {
+            block(1.32+s*0.352,-1.21,0.067,0.067,0.16,0.59,cedar)
+            tree(1.4+s*0.772,-2.08,0.91)
+        }
+        roof(1.32,-1.21,0.97,0.74,0.75,0.294,brick)
+        for i in 0..<4 {
+            let x = -2.27+Float(i)*0.56
+            block(x,0.62,0.10,0.10,0,0.68,timber)
+            block(x,1.46,0.10,0.10,0,0.68,timber)
+            if detail { stall(x,1.095,i%2 == 0 ? straw : brick) }
+        }
+        block(-1.43,1.04,1.94,1.10,0.619,0.101,cedar)
+        roof(-1.43,1.04,2.13,1.32,0.72,0.54,tile,ridge: 0.79)
+        if detail { for s in sides { stall(-1.45+s*0.43,2.074,s < 0 ? brick : blue) } }
+    }
+
+    /// Glazed station vault, a pair of stepped offices and a tree-lined forecourt.
+    func stationDistrict() {
+        let glass = V(0.215,0.415,0.502), stone = V(0.796,0.801,0.751)
+        let asphalt = V(0.45,0.48,0.49)
+        yard(0,0,0.42,5.92,asphalt,z: 0.013)
+        yard(0,0,5.92,0.32,asphalt,z: 0.011)
+        func office(_ x: Float, _ y: Float, _ w: Float, _ d: Float, _ levels: Int) {
+            let h = Float(levels)*0.236
+            block(x,y,w,d,0,h,glass)
+            for i in 0...levels where detail || i%2 == 0 || i == levels {
+                let z = Float(i)*0.236
+                block(x,y,w+0.034,d+0.034,z,0.057,stone)
+                if detail && i < levels {
+                    for s in sides {
+                        block(x+s*w*0.256,y+d*0.5,0.197,0.016,z+0.09,0.094,glass*1.36,glow: i%3==0 ? 0.64 : 0.06)
+                        block(x+s*w*0.5,y,0.021,d*0.69,z+0.09,0.103,glass*1.22,glow: i%2==0 ? 0.26 : 0.08)
+                    }
+                }
+            }
+            block(x,y,w*0.54,d*0.61,h+0.057,0.16,asphalt)
+            if detail { block(x,y,w*0.49,d*0.55,h+0.217,0.038,stone) }
+        }
+        office(-1.76,-1.55,1.18,1.49,7)
+        office(-0.748,-1.02,0.62,1.14,4)
+        office(-1.46,0.872,1.97,0.76,2)
+        office(1.40,1.54,1.60,0.922,3)
+        block(1.414,-1.41,1.94,1.65,0,0.29,stone)
+        block(1.414,-1.41,1.954,1.67,0.22,0.202,glass,glow: 0.32)
+        let spans = detail ? 8 : 4
+        for k in 0..<spans {
+            func arch(_ j: Int, _ y: Float) -> V {
+                let a = Float(j)*Float.pi/Float(spans)
+                return V(1.414+0.99*cos(a),y,0.42+0.464*sin(a))
+            }
+            let a=arch(k,-2.27), b=arch(k+1,-2.27), c=arch(k+1,-0.55), d=arch(k,-0.55)
+            face(a,b,c,d,glass*(0.96+0.039*Float(k)))
+            tri(a,b,V(1.414,-2.27,0.42),blue)
+            tri(d,c,V(1.414,-0.55,0.42),blue,glow: 0.38)
+            if detail {
+                for y: Float in [-2.27,-1.72,-1.14,-0.59] {
+                    let lift=V(0,0,0.011)
+                    face(arch(k,y)+lift,arch(k+1,y)+lift,arch(k+1,y+0.04)+lift,arch(k,y+0.04)+lift,stone)
+                }
+            }
+        }
+        for s in sides {
+            block(s*0.42,2.21,0.118,0.161,0,0.51,stone)
+            block(s*0.42,2.31,0.095,0.05,0.39,0.098,glass,glow: 0.91)
+            if detail {
+                for i in -2...2 { yard(s*0.143,Float(i)*1.075,0.027,0.49,stone,z: 0.017) }
+            }
+        }
+        block(0,2.21,1.054,0.26,0.509,0.08,glass)
+        for i in 0...3 { tree(-2.26+Float(i)*0.46,1.92,0.78) }
     }
 }

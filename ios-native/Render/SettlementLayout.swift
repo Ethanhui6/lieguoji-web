@@ -8,6 +8,7 @@ struct SettlementLayout: Sendable {
         let outward: SIMD2<Float>       // from the dry plot towards the water
         let sea: Bool
         let distance: Float
+        var lake = false
     }
     // Art families, not a replacement for the world's culture or faith.
     static func style(for culture: String) -> Int {
@@ -44,11 +45,15 @@ struct SettlementLayout: Sendable {
         var variation: UInt32 = 0
         var grade: SIMD2<Float> = .zero
         var medium = false
+        var alternateWard = false
+        var alternateQuay = false
+        // Keep the street direction even before the landing is large enough to draw.
+        var frontageDirection: SIMD2<Float>? = nil
         var quarterTurn: SIMD2<Float> {
             guard shape != 3 else { return SIMD2(1,0) }
             // All town kits have the same four road exits. Face the main
             // street towards the bank, or use a repeatable inland orientation.
-            if let n = bank?.outward {
+            if let n = bank?.outward ?? frontageDirection {
                 if abs(n.x) > abs(n.y) { return SIMD2(0, n.x > 0 ? -1 : 1) }
                 return SIMD2(n.y > 0 ? 1 : -1, 0)
             }
@@ -118,6 +123,8 @@ struct SettlementLayout: Sendable {
         let bank: Bank?
         let variation: UInt32
         let grade: SIMD2<Float>
+        var alternateWard = false
+        var alternateQuay = false
         var room: Float { min(clearance, neighbor) }
         func scaleClass(capital: Bool?, modern: Bool) -> (palace: Bool, medium: Bool, target: Float, radius: Float) {
             let palace = capital == true && !modern
@@ -195,6 +202,7 @@ struct SettlementLayout: Sendable {
                 add(map.coast[i],map.coast[i+1],map.coast[i+2],map.coast[i+3])
             }
         }
+        let lakes = Set(InlandWater.lakeCells(map))
         let rivers = RiverBankIndex(map.rivers)
         let relief = SettlementGrade(map)
         func clearance(_ p: SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?) {
@@ -277,6 +285,7 @@ struct SettlementLayout: Sendable {
                         bank = nil
                         break
                     }
+                    if lakes.contains(cell) { bank?.lake = true }
                 }
             }
             let large = population[city.province].map { $0 >= median } ?? (room >= 3.3)
@@ -284,6 +293,25 @@ struct SettlementLayout: Sendable {
                                isSeat: marks[i] != .city,largeSeat: marks[i] != .city && large,
                                localStyle: style,bank: bank,variation: seed,
                                grade: relief.slope(at: center)))
+        }
+        // Break up repetitions once in world space. A camera pan, change of
+        // government or second level of detail must never reshuffle these lots.
+        // Only compare candidate wards with wards and landings with landings.
+        var lastWard: [Int: Int] = [:]
+        var lastQuay: [Bool: Int] = [:]
+        for i in points.indices {
+            let p = points[i]
+            let (_, wide, target, radius) = p.scaleClass(capital: nil, modern: false)
+            points[i].alternateWard = p.variation & 0x100 != 0
+            if wide {
+                if let j = lastWard[p.localStyle] { points[i].alternateWard = !points[j].alternateWard }
+                lastWard[p.localStyle] = i
+            }
+            points[i].alternateQuay = p.variation & 0x200 != 0
+            if let edge = p.frontage(factor: min(target,p.room/radius), radius: radius), !edge.lake {
+                if let j = lastQuay[edge.sea] { points[i].alternateQuay = !points[j].alternateQuay }
+                lastQuay[edge.sea] = i
+            }
         }
         plots = points
     }
@@ -300,7 +328,7 @@ struct SettlementLayout: Sendable {
             let factor = min(target, plot.room / radius)
             guard factor * 34 >= target * 18 else { continue }
             if let bank = plot.frontage(factor: factor, radius: radius) {
-                if bank.sea && displacement > best { best = displacement; shore = plot.index }
+                if bank.sea && !bank.lake && (shore == nil || displacement > best) { best = displacement; shore = plot.index }
                 if !bank.sea && factor > bestRiver { bestRiver = factor; river = plot.index }
             } else if displacement == 0 && factor == target {
                 if wide && medium == nil { medium = plot.index }
@@ -308,6 +336,23 @@ struct SettlementLayout: Sendable {
             }
         }
         return (town, shore, river, medium)
+    }
+
+    /// Prefer an actual pair with enough room for both silhouettes. Only used
+    /// by the screenshot tour and the pan regression, never by live scrolling.
+    func tourPair() -> (Int, Int)? {
+        var pair: (Int, Int)?
+        var best: Float = 0
+        for (i, a) in plots.enumerated() where a.room >= 1.5 {
+            for b in plots[(i+1)...] {
+                if b.point.x - a.point.x > 18 { break }
+                let distance = Self.square(a.point - b.point)
+                guard distance >= 49, distance <= 324, b.room >= 1.5 else { continue }
+                let score = min(a.room,b.room) + (a.localStyle == b.localStyle ? 0 : 0.5)
+                if score > best { best = score; pair = (a.index,b.index) }
+            }
+        }
+        return pair
     }
 
     func visible(camera: MapCamera, viewport: (width: Double, height: Double), modern: Bool,
@@ -326,9 +371,9 @@ struct SettlementLayout: Sendable {
         let growth = 0.26 + 0.74*t*t*(3-2*t)
         let old = Set(previous.lazy.filter { $0.detailed }.map { $0.city })
         // At most 64 visible models; keep the old emblem for any below the screen-space budget.
-        // Depth comparisons are local to one mesh, so footprints also reserve their projected bounds.
-        var seen: [(SIMD2<Double>,Double)] = []
-        var candidates: [(Int,Instance,SIMD2<Double>,Double)] = []
+        // Dry plots were already clipped to < half the nearest anchor distance.
+        // Tilt foreshortens the gap between them, not their ground separation.
+        var candidates: [(rank: Int, item: Instance)] = []
         for plot in plots[lo...] {
             if plot.point.x > upper { break }
             if abs(Double(plot.point.y) - camera.centerY) > e.y + 9 { continue }
@@ -338,34 +383,41 @@ struct SettlementLayout: Sendable {
             if factor*scale < (palace ? 0.82 : 1.9) { continue }
             let center = plot.center
             let p = camera.toScreen(x: Double(center.x),y: Double(center.y),viewport: viewport)
-            let projected = SIMD2(p.x,p.y)
+            let facing = plot.frontage(factor: min(target,plot.room/radius), radius: radius)?.outward
             let waterfront = plot.frontage(factor: factor, radius: radius)
             let reach = waterfront.map { $0.distance + 1.3 * factor } ?? 0
             let extent = Double(max(factor*radius, reach)*scale)
             if p.x < -extent || p.y < -extent || p.x > viewport.width+extent || p.y > viewport.height+extent { continue }
             let detailScale = scale * min(1, factor / target)
             let high = detailScale >= (old.contains(plot.index) ? 16.5 : 18)
+            // Preserve the lot, area rank, quay selection and LOD hysteresis.
+            // Only reduce the displayed assembly if its outer corner would
+            // reach the back of the landing. Both meshes share this scale.
+            var fitted = factor
+            if medium, let bank = plot.bank, facing != nil || waterfront != nil {
+                let n = bank.outward
+                let corner: Float = plot.alternateWard ? 5.46 : 4.79
+                let support = min(corner, 4.16 * (abs(n.x) + abs(n.y)))
+                fitted = min(factor, bank.distance / (support + 1.46))
+            }
             let instance = Instance(city: plot.index,province: plot.province,
-                                    anchor: plot.point,center: center,factor: factor,
+                                    anchor: plot.point,center: center,factor: fitted,
                                     shape: palace ? 3 : (modern ? 2 : plot.localStyle),detailed: high,
-                                    bank: waterfront,variation: plot.variation,grade: plot.grade,medium: medium)
+                                    bank: waterfront,variation: plot.variation,grade: plot.grade,medium: medium,
+                                    alternateWard: plot.alternateWard,alternateQuay: plot.alternateQuay,
+                                    frontageDirection: facing)
             let rank = palace ? 0 : (capital != nil ? 1 : (plot.isSeat ? 2 : 3))
-            candidates.append((rank,instance,projected,extent))
+            candidates.append((rank,instance))
         }
         candidates.sort { a,b in
             if a.0 != b.0 { return a.0 < b.0 }
             return a.1.city < b.1.city
         }
         var palaces = 0
-        for (rank,instance,p,r) in candidates {
+        for (rank,instance) in candidates {
             guard result.count < 64 else { break }
             if rank == 0 && palaces >= 4 { continue }
-            if seen.contains(where: { q,other in
-                let delta = q - p
-                return delta.x*delta.x + delta.y*delta.y < (r+other)*(r+other)
-            }) { continue }
             if rank == 0 { palaces += 1 }
-            seen.append((p,r))
             result.append(instance)
         }
         return result

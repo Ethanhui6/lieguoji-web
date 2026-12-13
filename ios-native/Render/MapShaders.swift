@@ -66,9 +66,11 @@ extension MapRenderer {
         } else {
             point.xy += offset.xy;
         }
-        float toward = (point.x*b.y + point.y*b.x)*b.w + point.z*b.z;
         o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
-        o.position.z = 0.45 + toward * 0.055;
+        // Along a single orthographic ray, view depth increases with elevation
+        // (pitch is always below 90 degrees). Use the same origin for every
+        // city so neighbouring roofs can overlap without reversing the depth.
+        o.position.z = 0.45 + point.z * 0.055;
         // Dusk starts on the avenue, then reaches the market and palace windows.
         float shift = 0.18 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y);
         float lights = smoothstep(shift, shift + 0.17, scene.z);

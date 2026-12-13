@@ -543,7 +543,10 @@ extension GameModel {
     func grant(province: Int, to nation: Int) async -> String? { await edit("territory", ["provinces": [province], "nation": nation]) }
     func retreat(army index: Int, to province: Int) async -> String? {
         guard let a = army(index) else { return "这支军队不存在或已失去战斗力。" }
-        return await finish(native.retreat(armyId: a.id, province: province))
+        let epoch = worldEpoch
+        let result = await native.retreat(armyId: a.id, province: province)
+        guard epoch == worldEpoch else { return "已切换对局。" }
+        return await finish(result)
     }
     func statistics(_ category: String) async -> [StatisticsRow] {
         guard let data = await native.statistics(category) else { return [] }

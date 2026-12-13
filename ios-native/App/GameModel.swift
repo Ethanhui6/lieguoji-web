@@ -4684,13 +4684,13 @@ import LieguojiCore
         } else if province == nil {
             controller.route = []
         }
-        let epoch = worldEpoch
+        let epoch = worldEpoch, preview = controller.route
         let result = await native.order(armyId: a.id, province: province ?? -1)
         guard epoch == worldEpoch else { return "已切换对局。" }
         let err = await finish(result)
         guard epoch == worldEpoch else { return "已切换对局。" }
         if err != nil {
-            controller.route = prevRoute
+            if controller.route == preview { controller.route = prevRoute }
         } else if let p = province, p >= 0 {
             let pName = (map?.meta.provinces.indices.contains(p) == true) ? map!.meta.provinces[p].name : "目标州"
             recordUndoableMilitaryOrder(summary: "\(a.name) → \(pName)", armyIds: [a.id], nation: a.nation)
@@ -4778,8 +4778,12 @@ import LieguojiCore
         } else if province == nil {
             controller.route = []
         }
-        let err = await finish(native.fleetOrder(id: id, province: province))
-        if err != nil { controller.route = prevRoute }
+        let epoch = worldEpoch, preview = controller.route
+        let result = await native.fleetOrder(id: id, province: province)
+        guard epoch == worldEpoch else { return "已切换对局。" }
+        let err = await finish(result)
+        guard epoch == worldEpoch else { return "已切换对局。" }
+        if err != nil, controller.route == preview { controller.route = prevRoute }
         return err
     }
     func declareWar(_ a: Int, on b: Int) async -> String? { await finish(native.politics(declare: true, a, b)) }

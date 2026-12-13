@@ -1505,11 +1505,16 @@ private struct GameLifecycleModifier: ViewModifier {
     let syncSheetFocusInsets: (Panel?) -> Void
 
     @State private var rippleTask: Task<Void, Never>?
+    @State private var pendingMarch: UUID?
+    @State private var pendingSailing: UUID?
 
     func body(content: Content) -> some View {
         content
             .onAppear { installMapHandlers() }
             .onDisappear { teardownMapHandlers() }
+            .onChange(of: controller.marchingArmy == nil) { _, ended in if ended { pendingMarch = nil } }
+            .onChange(of: controller.marchingFleet == nil) { _, ended in if ended { pendingSailing = nil } }
+            .onChange(of: model.worldEpoch) { _, _ in pendingMarch = nil; pendingSailing = nil }
             .onChange(of: panel) { _, p in handlePanelChange(p) }
             .onChange(of: sheetDetent) { _, _ in
                 GiltHaptics.shared.detent()
@@ -1533,6 +1538,8 @@ private struct GameLifecycleModifier: ViewModifier {
         controller.onPaint = nil
         controller.onFleetTarget = nil
         controller.onMarchTarget = nil
+        pendingMarch = nil
+        pendingSailing = nil
     }
 
     private func handlePanelChange(_ p: Panel?) {
@@ -1624,26 +1631,37 @@ private struct GameLifecycleModifier: ViewModifier {
             Task { if let error = await model.grant(province: province, to: n) { say(error) } }
         }
         controller.onFleetTarget = { province in
-            guard let index = controller.marchingFleet else { return }
-            Task { [id = controller.selectedFleetId, epoch = model.worldEpoch] in
-                guard epoch == model.worldEpoch, id == controller.selectedFleetId,
-                      controller.marchingFleet != nil else { return }
+            guard let index = controller.marchingFleet, pendingSailing == nil else { return }
+            let request = UUID()
+            pendingSailing = request
+            Task { @MainActor [id = controller.selectedFleetId, epoch = model.worldEpoch] in
+                defer { if pendingSailing == request { pendingSailing = nil } }
+                guard request == pendingSailing, epoch == model.worldEpoch,
+                      id == controller.selectedFleetId, controller.marchingFleet != nil else { return }
                 guard let fleet = model.resolveFleet(id: id, fallback: index)?.fleet else {
                     controller.marchingFleet = nil
                     say("舰队已变动，请核对去向。")
                     return
                 }
                 let name = model.map.flatMap { $0.meta.provinces.indices.contains(province) ? $0.meta.provinces[province].name : nil } ?? ""
-                if let error = await model.fleetOrder(id: fleet.id, province: province) { say(error) }
+                let error = await model.fleetOrder(id: fleet.id, province: province)
+                guard pendingSailing == request, epoch == model.worldEpoch, id == controller.selectedFleetId,
+                      let liveIndex = controller.marchingFleet,
+                      let live = model.resolveFleet(id: id, fallback: liveIndex)?.fleet,
+                      live.id == fleet.id, live.nation == fleet.nation else { return }
+                if let error { say(error) }
                 else { say("\(fleet.name)起航，前往\(name)港"); controller.marchingFleet = nil }
                 model.refreshArmies()
             }
         }
         controller.onMarchTarget = { province in
-            guard let index = controller.marchingArmy else { return }
-            Task { [id = controller.selectedArmyId, epoch = model.worldEpoch] in
-                guard epoch == model.worldEpoch, id == controller.selectedArmyId,
-                      controller.marchingArmy != nil else { return }
+            guard let index = controller.marchingArmy, pendingMarch == nil else { return }
+            let request = UUID()
+            pendingMarch = request
+            Task { @MainActor [id = controller.selectedArmyId, epoch = model.worldEpoch] in
+                defer { if pendingMarch == request { pendingMarch = nil } }
+                guard request == pendingMarch, epoch == model.worldEpoch,
+                      id == controller.selectedArmyId, controller.marchingArmy != nil else { return }
                 guard let current = model.resolveArmy(id: id, fallback: index) else {
                     controller.marchingArmy = nil
                     marchRetreat = false
@@ -1654,6 +1672,10 @@ private struct GameLifecycleModifier: ViewModifier {
                 let retreat = marchRetreat
                 let error: String?
                 if retreat { error = await model.retreat(army: army, to: province) } else { error = await model.order(army: army, to: province) }
+                guard pendingMarch == request, epoch == model.worldEpoch, id == controller.selectedArmyId,
+                      marchRetreat == retreat, let liveIndex = controller.marchingArmy,
+                      let live = model.resolveArmy(id: id, fallback: liveIndex)?.army,
+                      live.id == current.army.id, live.nation == current.army.nation else { return }
                 if let error { say(error) }
                 else {
                     let pname = model.map.flatMap { $0.meta.provinces.indices.contains(province) ? $0.meta.provinces[province].name : nil } ?? ""

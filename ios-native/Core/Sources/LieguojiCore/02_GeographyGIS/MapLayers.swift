@@ -225,116 +225,146 @@ public enum MapLayers {
     /// Reference-paper river colour (original-play-renderer: ORIGINAL_PRESETS[7] rivers [.38, .69, .74]).
     public static let river = RGB(0.38, 0.69, 0.74)
 
-    /// v16.0.0：将 `world.bin` / `HistoricalGeography` 的标准 6 顶点双三角河带 `[x, y]` 升级为 4 浮点每顶点
-    /// `(x, y, across ∈ [-1, 1], along)` 解析河道网格（100% 向下兼容旧存档）：
-    /// - 沿横截面扩展 1.42× 供 GPU 河岸柔影、fwidth 抗锯齿与水深明暗过渡；
-    /// - 自动检测河源起笔处并对前 3 段作平滑收尖，彻底告别钝头贴片感！
+    /// 每个相邻河段共用同一个断面。单独裁短某片的内岸，会把它和前后两片撕开。
+    private struct RiverSection {
+        let center: SIMD2<Float>
+        var bank: SIMD2<Float>
+        let along: Float
+        var repeats = 0
+    }
+
+    /// world.bin 只提供有序的双三角河带，宽度沿用原图。沿程仅供水纹取样，不推断流量或通航关系。
     public static func stylizedRiverMesh(from raw: [Float]) -> [Float] {
-        let quadCount = raw.count / 12 // 6 vertices × 2 floats per quad
-        guard quadCount > 0 else { return [] }
+        typealias Point = SIMD2<Float>
         var out = [Float]()
-        out.reserveCapacity(quadCount * 24) // 6 vertices × 4 floats
+        out.reserveCapacity(raw.count / 12 * 24)
+        var run = [RiverSection]()
+        var shore = false
+        var lastLeft = Point.zero, lastRight = Point.zero
 
-        var along: Float = 0
-        var prevL1 = SIMD2<Float>(.nan, .nan)
-        var prevR1 = SIMD2<Float>(.nan, .nan)
-        var segInRun = 0
-        let bankExpand: Float = 1.42
-        var noTaperNextRun = false
-        var noTaperActiveRun = false
-
-        for q in 0..<quadCount {
-            let base = q * 12
-            let l0 = SIMD2<Float>(raw[base + 0], raw[base + 1])
-            let r0 = SIMD2<Float>(raw[base + 2], raw[base + 3])
-            let l1 = SIMD2<Float>(raw[base + 4], raw[base + 5])
-            let v3 = SIMD2<Float>(raw[base + 6], raw[base + 7])
-            let r1 = SIMD2<Float>(raw[base + 8], raw[base + 9])
-            let v5 = SIMD2<Float>(raw[base + 10], raw[base + 11])
-
-            // v38.9.0：闭合湖岸免收尖控制哨兵 [-99999, ...] → 跳过前 3 段河源收尖，消除湖岸起点缺口
-            if l0.x < -90_000 && l0 == r0 && l0 == l1 && l0 == v3 && l0 == r1 && l0 == v5 {
-                noTaperNextRun = true
-                noTaperActiveRun = false
-                prevL1 = SIMD2<Float>(.nan, .nan)
-                prevR1 = SIMD2<Float>(.nan, .nan)
-                along = 0
-                segInRun = 0
-                continue
-            }
-
-            // v38.8.8：耳切真实湖泊内部三角哨兵 [A, B, C, A, B, C] → 零接缝深水中心 (across = 0.0)
-            if l0 == v3 && r0 == r1 && l1 == v5 && l0 != r0 && r0 != l1 && l0 != l1 {
-                out.append(l0.x); out.append(l0.y); out.append(0.0); out.append(0.0)
-                out.append(r0.x); out.append(r0.y); out.append(0.0); out.append(0.0)
-                out.append(l1.x); out.append(l1.y); out.append(0.0); out.append(0.0)
-                noTaperNextRun = false
-                noTaperActiveRun = false
-                prevL1 = SIMD2<Float>(.nan, .nan)
-                prevR1 = SIMD2<Float>(.nan, .nan)
-                along = 0
-                segInRun = 0
-                continue
-            }
-
-            let connected: Bool
-            if prevL1.x.isFinite {
-                let dL = hypot(l0.x - prevL1.x, l0.y - prevL1.y)
-                let dR = hypot(r0.x - prevR1.x, r0.y - prevR1.y)
-                connected = dL < 0.15 && dR < 0.15
-            } else {
-                connected = false
-            }
-            if !connected {
-                along = 0
-                segInRun = 0
-                noTaperActiveRun = noTaperNextRun
-                noTaperNextRun = false
-            }
-            let c0 = (l0 + r0) * 0.5
-            let c1 = (l1 + r1) * 0.5
-            let segLen = hypot(c1.x - c0.x, c1.y - c0.y)
-            let along0 = along
-            let along1 = along + segLen
-
-            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0）；闭合湖岸带保持 1.0 均匀羽化
-            let t0: Float = (!noTaperActiveRun && segInRun < 3) ? (0.36 + 0.64 * Float(segInRun) / 3.0) : 1.0
-            let t1: Float = (!noTaperActiveRun && (segInRun + 1) < 3) ? (0.36 + 0.64 * Float(segInRun + 1) / 3.0) : 1.0
-
-            var el0 = c0 + (l0 - c0) * (bankExpand * t0)
-            var er0 = c0 + (r0 - c0) * (bankExpand * t0)
-            var el1 = c1 + (l1 - c1) * (bankExpand * t1)
-            var er1 = c1 + (r1 - c1) * (bankExpand * t1)
-            if segLen > 1e-4 {
-                let dir = (c1 - c0) / segLen
-                let crossL = (el1.x - el0.x) * dir.x + (el1.y - el0.y) * dir.y
-                let crossR = (er1.x - er0.x) * dir.x + (er1.y - er0.y) * dir.y
-                if crossL < 0 {
-                    let midL = (el0 + el1) * 0.5
-                    el0 = midL; el1 = midL
-                }
-                if crossR < 0 {
-                    let midR = (er0 + er1) * 0.5
-                    er0 = midR; er1 = midR
-                }
-            }
-
-            // Emit 6 vertices: (el0, -1, along0), (er0, +1, along0), (el1, -1, along1),
-            //                  (er0, +1, along0), (er1, +1, along1), (el1, -1, along1)
-            out.append(el0.x); out.append(el0.y); out.append(-1.0); out.append(along0)
-            out.append(er0.x); out.append(er0.y); out.append(1.0);  out.append(along0)
-            out.append(el1.x); out.append(el1.y); out.append(-1.0); out.append(along1)
-            out.append(er0.x); out.append(er0.y); out.append(1.0);  out.append(along0)
-            out.append(er1.x); out.append(er1.y); out.append(1.0);  out.append(along1)
-            out.append(el1.x); out.append(el1.y); out.append(-1.0); out.append(along1)
-
-            prevL1 = l1
-            prevR1 = r1
-            along = along1
-            segInRun += 1
+        func vertex(_ p: Point, _ across: Float, _ along: Float) {
+            out.append(p.x); out.append(p.y); out.append(across); out.append(along)
         }
+
+        func flush() {
+            guard !run.isEmpty else { return }
+            let last = run.count - 1
+            let closed = shore && last > 1 && run[0].center == run[last].center
+            Self.limitRiverBends(&run, closed: closed)
+            for i in run.indices {
+                let a = run[i]
+                let left = a.center + a.bank, right = a.center - a.bank
+                // 重合点保留原顶点数，但不推进沿程、不占用收尖段，也不重复着色。
+                for _ in 0..<a.repeats {
+                    vertex(left, -1, a.along); vertex(right, 1, a.along); vertex(left, -1, a.along)
+                    vertex(right, 1, a.along); vertex(right, 1, a.along); vertex(left, -1, a.along)
+                }
+                guard i < last else { break }
+                let b = run[i + 1]
+                let nextLeft = b.center + b.bank, nextRight = b.center - b.bank
+                vertex(left, -1, a.along); vertex(right, 1, a.along); vertex(nextLeft, -1, b.along)
+                vertex(right, 1, a.along); vertex(nextRight, 1, b.along); vertex(nextLeft, -1, b.along)
+            }
+            run.removeAll(keepingCapacity: true)
+            shore = false
+        }
+
+        func section(_ left: Point, _ right: Point) {
+            let center = (left + right) * 0.5
+            var along: Float = 0
+            if let prior = run.last {
+                let d = center - prior.center
+                if d == .zero {
+                    run[run.count - 1].repeats += 1
+                    return
+                }
+                if !shore { along = prior.along + hypot(d.x, d.y) }
+            }
+            // 前三段渐宽。闭合湖岸保持全宽，纹理没有河流方向。
+            let taper: Float = shore || run.count >= 3 ? 1 : 0.36 + 0.64 * Float(run.count) / 3
+            run.append(RiverSection(center: center, bank: (left - right) * (0.71 * taper), along: along))
+        }
+
+        for q in 0..<(raw.count / 12) {
+            let i = q * 12
+            let l0 = Point(raw[i], raw[i + 1]), r0 = Point(raw[i + 2], raw[i + 3])
+            let l1 = Point(raw[i + 4], raw[i + 5]), v3 = Point(raw[i + 6], raw[i + 7])
+            let r1 = Point(raw[i + 8], raw[i + 9]), v5 = Point(raw[i + 10], raw[i + 11])
+            guard l0.x.isFinite, l0.y.isFinite, r0.x.isFinite, r0.y.isFinite,
+                  l1.x.isFinite, l1.y.isFinite, r1.x.isFinite, r1.y.isFinite else {
+                flush()
+                shore = false
+                continue
+            }
+            // 闭合湖岸标记与湖心三角 [A,B,C,A,B,C] 均终止上一条河带。
+            if l0.x < -90_000 && l0 == r0 && l0 == l1 && l0 == v3 && l0 == r1 && l0 == v5 {
+                flush()
+                shore = true
+                continue
+            }
+            if l0 == v3 && r0 == r1 && l1 == v5 && l0 != r0 && r0 != l1 && l0 != l1 {
+                flush()
+                shore = false
+                vertex(l0, 0, 0); vertex(r0, 0, 0); vertex(l1, 0, 0)
+                continue
+            }
+            // 历史、随机和旧版地图在相邻片上重复写入同一对岸点。仅靠距离会串接相邻支流。
+            if !run.isEmpty && (l0 != lastLeft || r0 != lastRight) { flush() }
+            if run.isEmpty { section(l0, r0) }
+            section(l1, r1)
+            lastLeft = l1
+            lastRight = r1
+        }
+        flush()
         return out
     }
+
+    /// 保留正常河段的原始断面和河宽。急弯若一岸翻到河心对面，先转回弯角的法向，
+    /// 再将左右岸交点限制在两侧河段以外。修正写回共享断面，湖岸首尾也只算一次。
+    private static func limitRiverBends(_ run: inout [RiverSection], closed: Bool) {
+        typealias Point = SIMD2<Float>
+        func cross(_ a: Point, _ b: Point) -> Float { a.x * b.y - a.y * b.x }
+        func transverse(_ span: Point, _ bank: Point) -> Bool {
+            if span == .zero { return true }
+            let area = cross(span, bank)
+            // 近乎平行的断面在地图远端量化成 Float 可能翻面，与反向断面一起处理。
+            return area > 0 && area * area > 0.01 * (span.x * span.x + span.y * span.y)
+                * (bank.x * bank.x + bank.y * bank.y)
+        }
+        func limited(_ section: RiverSection, _ factor: Float) -> Point {
+            let v = section.bank * max(0, 0.95 * factor)
+            // 夹角过小时，两个岸点在地图坐标下仅剩数个浮点间隔。收为一点，防止取整后反转。
+            let precision = max(section.center.x.ulp, section.center.y.ulp)
+            return max(abs(v.x), abs(v.y)) < 8 * precision ? .zero : v
+        }
+        let last = run.count - 1
+        guard last > 0 else { return }
+        for i in 0..<(closed ? last : run.count) {
+            let p = run[i].center
+            let incoming = p - run[i == 0 ? (closed ? last - 1 : 0) : i - 1].center
+            let outgoing = run[i == last ? last : i + 1].center - p
+            let bank = run[i].bank
+            if transverse(incoming, bank) && transverse(outgoing, bank) { continue }
+            let a = incoming == .zero ? outgoing : incoming
+            let b = outgoing == .zero ? incoming : outgoing
+            let tangent = a / hypot(a.x, a.y) + b / hypot(b.x, b.y)
+            let len = hypot(tangent.x, tangent.y)
+            run[i].bank = len < 1e-4 ? .zero : Point(-tangent.y, tangent.x) * (hypot(bank.x, bank.y) / len)
+        }
+        for i in 0..<last {
+            let j = closed && i + 1 == last ? 0 : i + 1
+            let span = run[j].center - run[i].center
+            let a = run[i].bank, b = run[j].bank
+            let turn = abs(cross(a, b))
+            guard turn > 0 else { continue }
+            // 若两断面的交点落在任一岸内，限制对应的半宽，留 5% 余量防止浮点误差翻面。
+            let boundA = cross(span, b), boundB = cross(span, a)
+            if boundA <= turn { run[i].bank = limited(run[i], boundA / turn) }
+            if boundB <= turn { run[j].bank = limited(run[j], boundB / turn) }
+        }
+        if closed { run[last].bank = run[0].bank }
+    }
+
     /// FMS_STATE_LINE_WIDTH and FMS_COAST_LINE_WIDTH: 0.25 world units of the original → map units.
     public static let lineWidth: Float = 0.25 / (240.0 / 1600.0)
     public static let coastColor = RGB(hex: 0x5F5F5F)

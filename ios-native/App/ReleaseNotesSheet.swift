@@ -1,5 +1,7 @@
 import SwiftUI
 
+// 40.1.5 · 沙盘新增十二种地方建筑和中型城。沿海看栈桥与短浪，沿河看石阶与棚市。
+// 军团抵达后沿街进城。四类更新说明由应用与行宫共用的 release_notes.json 提供。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

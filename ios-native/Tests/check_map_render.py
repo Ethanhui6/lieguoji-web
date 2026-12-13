@@ -72,6 +72,7 @@ def source(root):
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
+        read("Render/SeaSurface.swift"),
         symbol(renderer, "struct ScrollMountLayout {"),
         read("Core/Sources/LieguojiCore/02_GeographyGIS/MapLODLayout.swift"),
         symbol(renderer, "enum HarbourDetail {"),
@@ -82,6 +83,7 @@ def source(root):
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
+        symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
         symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
@@ -97,12 +99,38 @@ def source(root):
         symbol(renderer, "static func iconZoom("),
         symbol(renderer, "static func iconPoints("),
         symbol(renderer, "func renderedArmies(at point:"),
+        symbol(renderer, "func renderedArmies(in rect:"),
         "}", TESTS,
     ]
     return "\n".join(parts)
 
 
 TESTS = r'''
+func testSeaSurface() {
+    var time = SeaSurface()
+    time.tick(10, animate: true)
+    time.tick(10.05, animate: true)
+    time.tick(42, animate: false)
+    precondition(abs(time.time - 0.05) < 1e-8)
+    time.tick(.nan, animate: true)
+    time.tick(42.02, animate: true)
+    precondition(abs(time.time - 0.07) < 1e-8)
+    time.tick(80, animate: true)
+    precondition(abs(time.time - 0.17) < 1e-8)
+    let source = Array(repeating: [18, 33, 47, 255] as [UInt8], count: 77).flatMap { $0 }
+    var bytes = source
+    precondition(!SeaSurface.pack([0, 1], into: &bytes) && bytes == source)
+    let mask = (0...76).flatMap { [UInt8(96), UInt8($0)] }
+    precondition(SeaSurface.pack(mask, into: &bytes))
+    for i in 0...76 {
+        let p = i*4
+        precondition(bytes[p...p+2] == source[p...p+2])
+        precondition(abs(Double(bytes[p+3])/255 - Double(i)/76) <= 0.5/255)
+    }
+    print("PASS sea mask, colour preservation, paused clock and resume")
+}
+testSeaSurface()
+
 func testBlend() {
     var blend = MapArtworkBlend()
     var t = 0.0
@@ -190,6 +218,9 @@ func testHit() {
     let a = ArmySprite(army: 10, x: 0, y: 0, unit: "Infantry", nation: 1, selected: false, key: "A")
     let b = ArmySprite(army: 11, x: 100, y: 0, unit: "Infantry", nation: 1, selected: false, key: "B")
     probe.lastEvaluatedSprites = [(0, a, SIMD2(100, 0), SIMD2(1, 0)), (1, b, .zero, .zero)]
+    let spread = HitFixture.iconPoints(1, iconScale: 1)
+    precondition(probe.renderedArmies(in: CGRect(x: 313 + spread, y: 462, width: 2, height: 2)) == ["A"])
+    precondition(probe.renderedArmies(in: CGRect(x: 313, y: 462, width: 2, height: 2)).isEmpty)
     precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).first?.key == "B")
     precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).first?.key == "A")
     precondition(probe.renderedArmies(at: CGPoint(x: 58, y: 80)).isEmpty)

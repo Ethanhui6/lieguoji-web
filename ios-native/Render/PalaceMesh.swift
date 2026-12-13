@@ -114,6 +114,9 @@ enum PalaceMesh {
         floor(0,0,8.04,7.04,0.021,clay*0.88)
         floor(0,0,0.77,7.04,0.034,stone*1.28)
         floor(0,0.41,8.04,0.54,0.036,stone*1.18)
+        // The north gate opens behind the main hall. Join the inner east
+        // street instead of sending the column across the raised terraces.
+        floor(1.075,-3.25,2.43,0.24,0.043,stone*1.18)
         for sign in [-1 as Float, 1] {
             face(V(-0.37,3.52*sign,0.034),V(0.37,3.52*sign,0.034),
                  V(0.22,4.06*sign,0.008),V(-0.22,4.06*sign,0.008),stone*1.18,kind:1)

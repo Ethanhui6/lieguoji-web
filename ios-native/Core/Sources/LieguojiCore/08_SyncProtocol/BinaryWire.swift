@@ -477,6 +477,9 @@ public enum BinaryStateWire {
             if hasEquip { extFlags |= 2 }
             if hasPath { extFlags |= 4 }
             if a.watched == true { extFlags |= 8 }
+            // LGB3 readers before 414 ignore these bits. No extra bytes or
+            // variable-length fields are inserted into the army record.
+            if let gate = a.cityGate { extFlags |= gate.rawValue << 4 }
             w.u8(extFlags)
             if hasCmd {
                 w.str8(a.commander ?? "")
@@ -980,6 +983,7 @@ public enum BinaryStateWire {
             if version >= 2 {
                 guard let extFlags = r.u8() else { return nil }
                 if (extFlags & 8) != 0 { army.watched = true }
+                if version == 3 { army.cityGate = CityGate(rawValue: (extFlags >> 4) & 7) }
                 if (extFlags & 1) != 0 {
                     guard let cmd = r.str8(), let tag = r.str8() else { return nil }
                     if !cmd.isEmpty { army.commander = cmd }

@@ -42,6 +42,7 @@ public final class EngineService {
         let xQ: Int16
         let yQ: Int16
         let dest: Int?
+        let cityGate: CityGate?
         let commander: String?
         let tacticTag: String?
         let travel: String
@@ -137,7 +138,7 @@ public final class EngineService {
         return ArmyDeltaSig(
             nation: a.nation, troops: a.troops, status: a.status, province: a.province,
             suppliesBucket: a.supplies / 5, moraleBucket: a.morale / 3, xQ: xQ, yQ: yQ, dest: a.destination,
-            commander: a.commander, tacticTag: a.tacticTag,
+            cityGate: a.cityGate, commander: a.commander, tacticTag: a.tacticTag,
             travel: a.travel, duty: a.duty, dispatchNote: a.dispatchNote, routeNote: a.routeNote, manual: a.manual, watched: a.watched == true
         )
     }
@@ -414,7 +415,7 @@ public final class EngineService {
                         let nonPosChanged = (
                             prev.nation != sig.nation || prev.troops != sig.troops || prev.status != sig.status ||
                             prev.province != sig.province || prev.suppliesBucket != sig.suppliesBucket ||
-                            prev.moraleBucket != sig.moraleBucket || prev.dest != sig.dest ||
+                            prev.moraleBucket != sig.moraleBucket || prev.dest != sig.dest || prev.cityGate != sig.cityGate ||
                             prev.manual != sig.manual || prev.watched != sig.watched ||
                             prev.travel != sig.travel || prev.duty != sig.duty ||
                             prev.dispatchNote != sig.dispatchNote || prev.routeNote != sig.routeNote ||

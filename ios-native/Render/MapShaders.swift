@@ -45,14 +45,22 @@ extension MapRenderer {
         return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
     }
     struct PalaceIn { float4 site; float4 paint; };
+    struct PalacePlacement { float4 scene; float4 basis; float4 offset; };
     vertex ColorOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
-                              constant Uniforms& u [[buffer(2)]], constant float4* placements [[buffer(3)]],
+                              constant Uniforms& u [[buffer(2)]], constant PalacePlacement* placements [[buffer(3)]],
                                     uint instance [[instance_id]]) {
-        float4 scene = placements[instance];
+        float4 scene = placements[instance].scene;
+        float4 turn = placements[instance].basis;
+        float4 offset = placements[instance].offset;
         ColorOut o;
         float4 a = v[id].site;
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
+        point.x *= turn.z;
+        point.y *= offset.z;
+        point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
+        point.xy += offset.xy;
+        point.z *= turn.w;
         float toward = (point.x*b.y + point.y*b.x)*b.w + point.z*b.z;
         o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
         o.position.z = 0.45 + toward * 0.055;
@@ -133,9 +141,18 @@ extension MapRenderer {
         float centerDepth = 1.0 - smoothstep(0.0, 0.68, a);
         float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, pow(centerDepth, 0.85) * 0.82);
         float detail = clamp((in.scale - 0.52) / 1.80, 0.0, 1.0);
-        float flow1 = sin(in.uv.y * 0.42 - u.time * 1.15 + sin(in.uv.x * 3.1) * 0.45);
-        float flow2 = sin(in.uv.y * 0.86 - u.time * 1.75 + in.uv.x * 2.1);
-        float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.038 * centerDepth * (0.25 + 0.75 * detail) * u.lighting;
+        // Lake fills and closed shore rings have no along-stream coordinate.
+        // Only shade ripples inside a river and share the sea's pause clock.
+        float tm = u.fxParams2.w;
+        float flow1 = sin(in.uv.y * 0.42 - tm * 1.15 + sin(in.uv.x * 3.1) * 0.45);
+        float flow2 = sin(in.uv.y * 0.86 - tm * 1.75 + in.uv.x * 2.1);
+        float stream = smoothstep(0.0, 0.7, in.uv.y);
+        float shimmer = (flow1 + flow2) * 0.019 * centerDepth * (0.25 + 0.75 * detail) * u.lighting * stream;
+        if (u.fxParams2.z > 0.5 && in.scale > 5.0) {
+            float ripple = sin(in.uv.y * 3.8 + flow2 - tm * 1.08 + in.uv.x * 1.4);
+            float glint = smoothstep(0.76, 0.997, ripple) * smoothstep(-0.25, 0.64, flow1);
+            shimmer += glint * stream * centerDepth * smoothstep(5.0, 18.0, in.scale) * 0.095;
+        }
         waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
         float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
@@ -356,11 +373,12 @@ extension MapRenderer {
         return o;
     }
     fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
-        float3 base = t.sample(s, in.uv).rgb;
+        float4 chart = t.sample(s, in.uv);
+        float3 base = chart.rgb;
         float detail = clamp((in.scale - 0.28) / 1.10, 0.0, 1.0);
         float closeZoom = clamp((in.scale - 0.85) / 1.85, 0.0, 1.0);
         float2 w = in.world;
-        float tm = u.time;
+        float tm = u.fxParams2.w;
         float lum = dot(base, float3(0.299, 0.587, 0.114));
         float shallowMask = smoothstep(0.40, 0.78, lum);
 
@@ -395,6 +413,31 @@ extension MapRenderer {
         float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;
         rgb += swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse;
         rgb += float3(0.97, 0.95, 0.89) * softGlint;
+
+        // 水色跟随岸线。远处不叠浪，近岸碎白的浪脊向岸边收拢。
+        if (u.fxParams2.z > 0.5 && in.scale > 2.0) {
+            float bank = u.fxParams2.z > 1.5 ? chart.a : 0.0;
+            float nearView = smoothstep(2.0, 8.0, in.scale);
+            float shoal = smoothstep(0.015, 0.94, bank);
+            float3 shelf = mix(base * float3(0.90,1.07,1.02), float3(0.63,0.82,0.76), 0.52);
+            rgb = mix(rgb, shelf, nearView * shoal * 0.56);
+            float shorePhase = 1.95 * bank + fineSatin * 0.25 - tm * 0.115;
+            float edge = abs(fract(shorePhase) - 0.5);
+            float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);
+            float foam = (1.0 - smoothstep(0.01, 0.024 + line, edge))
+                       * smoothstep(0.10, 0.50, bank) * (1.0 - smoothstep(0.91, 1.0, bank));
+            float breakup = smoothstep(-0.21, 0.13, fineSatin + 0.4 * swell);
+            // Offset short crests in world space, independent of camera rotation.
+            float2 q = float2(w.x + 0.19 * w.y, w.y - 0.19 * w.x);
+            float phase = q.y * 0.55 + fineSatin * 0.84 + 0.12 * sin(q.x * 0.93 + driftB * 5.0) - tm * 0.092;
+            float crest = abs(fract(phase) - 0.5);
+            float taper = smoothstep(0.52, 0.97, sin(q.x * 1.67 + floor(phase) * 2.32 + driftA * 8.0));
+            float width = clamp(fwidth(phase), 0.021, 0.17);
+            float glints = (1.0 - smoothstep(0.0, width + 0.013, crest)) * taper
+                         * (1.0 - shoal) * smoothstep(4.0, 12.0, in.scale) * (0.32 + 0.68 * breakup);
+            rgb = mix(rgb, float3(0.93,0.97,0.91), nearView *
+                      (foam * (0.14 + 0.32 * breakup) + glints * 0.24));
+        }
 
         // 远洋疏朗极细航海经纬线（144u 间距，保留古典海图韵味而不割裂大片留白）
         float gridStep = 144.0;

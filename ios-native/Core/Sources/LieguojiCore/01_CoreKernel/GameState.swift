@@ -1,5 +1,11 @@
 import Foundation
 
+/// The last verified land approach to a province's first city. The simulation
+/// still uses its exact map point. The client picks the matching model entrance.
+public enum CityGate: UInt8, Codable, Sendable {
+    case north = 1, east, south, west
+}
+
 /// 界面所需的推演状态（每步一份）。本机推演时引擎直接把它交给界面，不再经过 JSON；
 /// 远程计算时按同名字段编码为 JSON 传输（与旧版字段一致，新旧客户端都能读）。
 public struct GameState: Codable, Equatable, Sendable {
@@ -22,6 +28,9 @@ public struct GameState: Codable, Equatable, Sendable {
         public let id: String; public let name: String; public let nation: Int; public var troops: Int; public let unit: String; public let status: String; public let travel: String
         public let province: Int; public var supplies: Int; public var morale: Int; public let x: Float; public let y: Float; public let manual: Bool
         public let destination: Int?; public let mission: String?
+        /// Moving refers to destination, arrived to province. No gate for old
+        /// snapshots, waypoints, hostile objectives or unverified journeys.
+        public var cityGate: CityGate? = nil
         /// 玩家关注保留编制，和手动接管相互独立。旧存档缺省视为未关注。
         public var watched: Bool? = nil
         public var reorganizing: Bool? = nil

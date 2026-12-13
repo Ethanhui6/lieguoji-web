@@ -1848,7 +1848,8 @@ struct MapView: UIViewRepresentable {
                 boxLayer.path = nil
                 guard let s = boxStart, let armies = controller.armies else { boxStart = nil; return }
                 let rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y)).insetBy(dx: -10, dy: -10)
-                let inside = armies.filter { a in guard a.army >= 0 else { return false }; let q = camera.toScreen(x: Double(a.x), y: Double(a.y), viewport: viewport); return q.x.isFinite && q.y.isFinite && rect.contains(CGPoint(x: q.x, y: q.y)) }
+                let rendered = renderer?.renderedArmies(in: rect) ?? []
+                let inside = armies.filter { $0.army >= 0 && rendered.contains($0.key) }
                 var count = [Int: Int](); for a in inside { count[a.nation, default: 0] += 1 }
                 let nation = count.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
                 let picked = inside.filter { $0.nation == nation }

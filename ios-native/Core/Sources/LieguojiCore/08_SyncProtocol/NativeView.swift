@@ -549,9 +549,13 @@ extension NativeEngine {
             cityIndex = ciMap
             cityProvIndices = cpArr
         }
-        for p32 in cityProvIndices {
+        // CreationStatics binds a province order to its first city. A bare
+        // province centre is not a city, even if it is a valid march target.
+        var firstCity = [Int](repeating: -1, count: appTechActive ? owners.count : 0)
+        for (i, p32) in cityProvIndices.enumerated() {
             let p = Int(p32)
             if p >= 0 && p < owners.count {
+                if appTechActive && firstCity[p] == -1 { firstCity[p] = i }
                 let owner = owners[p]
                 if owner >= 0 && owner < nations.count { cityCount[owner] += 1 }
             }
@@ -870,6 +874,9 @@ extension NativeEngine {
         let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA, space: space).supplyReport().encircledArmyIds : []
         let requests = appTechActive ? regimesObj.passages : JS.null
         let hasRequests = requests.objectCount > 0
+        let waypoints = appTechActive ? regimesObj.armyWaypoints : JS.null
+        let hasWaypoints = waypoints.objectCount > 0
+        let hasConvergence = convergence.objectCount > 0
         var journeys = [GameState.Passage]()
         var previousJourneys = [GameState.Passage]()
         var carrierRows = [String: Int]()
@@ -941,6 +948,29 @@ extension NativeEngine {
             let rawFull = tfRec.isNull ? Double(safeTroops) : (tfRec.optFieldNumber("fullStrength") ?? Double(safeTroops))
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
+
+            // Recheck permissions on a stationary cache hit, too. A queued
+            // waypoint or passage need not replace the current travel record.
+            func cityGate(_ destination: Int, _ parsed: ArmyTravel?) -> CityGate? {
+                let p = moving ? destination : provIdx
+                guard appTechActive, statusStr == "idle", moving || travelStatus == "arrived",
+                      nationIdxVal >= 0, firstCity.indices.contains(p), owners[p] == nationIdxVal,
+                      firstCity[p] >= 0, safeTroops > 0, v.province != nil, !isReorg,
+                      clashHit == nil, missionStr.isEmpty, v.travel.fieldInt("version") == 2,
+                      !hasRequests || requests[id].isNull,
+                      !hasConvergence || convergence[id].isNull,
+                      !hasWaypoints || waypoints[id].optionalArray?.isEmpty != false,
+                      !hasLandingDays || (landingDaysObj[id].safeOptionalInt ?? 0) <= 0,
+                      let bridge else { return nil }
+                let city = cities[firstCity[p]]
+                guard city.fieldString("provinceId") == provinces[p].fieldString("id"),
+                      let x = city.position.optFieldNumber("x"),
+                      let y = city.position.optFieldNumber("y") else { return nil }
+                let tr = parsed ?? bridge.travel(v.travel)
+                guard tr.nodes.count == v.travel.nodes.length else { return nil }
+                return CityApproach.gate(graph: bridge.graph, travel: tr, cell: v.cell,
+                                         province: p, city: TravelPoint(x: x, y: y))
+            }
 
             // v25.0.0–v35.0.0：全模式（App 与原版/基准）静止驻军零构造内联比对 + 数值增量原位修补快路径！
             var cacheStaticKey: ArmyViewStaticKey? = nil
@@ -1022,6 +1052,7 @@ extension NativeEngine {
                         && hk.missionStr == missionStr && hk.branchStr == brStr && hk.formation == fmStr
                         && hk.fieldOrder == foStr && hk.bannerKind == bKind && hk.bannerName == bName
                         && hk.cmdName == cmdNm && hk.grpName == gName && hk.grpComp == gComp {
+                        hit.row.cityGate = cityGate(-1, nil)
                         let rawLow = rawSupply < 22
                         if hit.row.troops == safeTroops && hit.row.full == fullVal
                             && hit.row.supplies == safeSupplies && hit.row.morale == safeMorale
@@ -1186,6 +1217,7 @@ extension NativeEngine {
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: isManual, destination: dest, mission: missionStr)
             if watched { x.watched = true }
+            x.cityGate = cityGate(dest, travel)
             x.reorganizing = isReorg
             if canExplain, orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
             if hasBanners, let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }

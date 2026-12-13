@@ -4416,7 +4416,9 @@ import LieguojiCore
                                           embarked: a.embarked ?? false,
                                           pathHash: a.pathHash ?? 0,
                                           pathSpeed: a.pathSpeed ?? 0,
-                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual)
+                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual,
+                                          cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
+                                          travel: a.travel)
         }
         // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
         let choosing = resolveFleet(id: controller.selectedFleetId,

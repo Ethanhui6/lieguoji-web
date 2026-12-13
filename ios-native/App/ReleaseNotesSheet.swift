@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.6.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【流畅与不卡顿】军旗已经沿岸绕过弯时，稍晚传来的关口位置不会再让它倒走一段。真正下令折返时，仍会按新方向走。
+// 40.7.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】拉近沙盘看树林、岸边芦苇和田地时，地图南边也有景物了。各地按适合的地形分布，避开道路、城门和水面。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

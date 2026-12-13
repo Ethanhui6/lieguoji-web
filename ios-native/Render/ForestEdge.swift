@@ -61,6 +61,60 @@ struct LandscapeClearance {
     }
 }
 
+/// Deal one successful placement per populated region before returning to
+/// dense regions. An empty, wet or obstructed region never strands a quota.
+/// Only indices are shuffled; the world geometry and simulation RNG are untouched.
+struct LandscapeOrder {
+    private let zones: [[UInt32]]
+
+    init(width: Float, height: Float, seed: UInt32, count: Int, at: (Int) -> SIMD2<Float>?) {
+        var buckets = [[UInt32]](repeating:[],count:16*16)
+        for i in 0..<count {
+            guard let p = at(i), p.x >= 0, p.y >= 0, p.x <= width, p.y <= height else { continue }
+            let x = min(15,Int(p.x/width*16)), y = min(15,Int(p.y/height*16))
+            buckets[y*16+x].append(UInt32(i))
+        }
+        buckets.removeAll { $0.isEmpty }
+        var state = seed
+        func shuffle<T>(_ list: inout [T]) {
+            for i in list.indices.dropFirst() {
+                state = state &* 1_664_525 &+ 1_013_904_223
+                let j = Int((UInt64(state)*UInt64(i+1)) >> 32)
+                list.swapAt(i,j)
+            }
+        }
+        for i in buckets.indices { shuffle(&buckets[i]) }
+        shuffle(&buckets)
+        zones = buckets
+    }
+
+    func take(_ limit: Int, accept: (Int) -> Bool) {
+        var remaining = limit
+        var active = Array(zones.indices)
+        var cursors = [Int](repeating:0,count:zones.count)
+        while remaining > 0 && !active.isEmpty {
+            var next = 0
+            for slot in active.indices {
+                let zone = active[slot], list = zones[zone]
+                while cursors[zone] < list.count {
+                    let i = Int(list[cursors[zone]])
+                    cursors[zone] += 1
+                    if accept(i) {
+                        remaining -= 1
+                        if remaining == 0 { return }
+                        break
+                    }
+                }
+                if cursors[zone] < list.count {
+                    active[next] = zone
+                    next += 1
+                }
+            }
+            active.removeLast(active.count-next)
+        }
+    }
+}
+
 /// One off-thread pass shares city reserves, approach lanes and the exact
 /// river/lake footprint across the small near-view landscape batches.
 struct LandscapePlots {
@@ -126,18 +180,25 @@ struct LandscapePlots {
             }
             return odd
         }
-        for i in 0..<n where map.province[i] >= 0 && (5...9).contains(map.biome[i]) &&
-            (22...36).contains(map.elevation[i]) && !unsuitable.contains(i) {
+        // Reuse one order for all cell-based layers. Expensive polygon and
+        // shoreline checks stop as soon as each layer has filled its budget.
+        let cells = LandscapeOrder(width:map.width,height:map.height,seed:seed,count:n) { i in
+            guard map.province[i] >= 0, (20...37).contains(map.elevation[i]) else { return nil }
+            return P(map.sites[i*2],map.sites[i*2+1])
+        }
+        cells.take(2048) { i in
+            guard (5...9).contains(map.biome[i]), (22...36).contains(map.elevation[i]),
+                  !unsuitable.contains(i) else { return false }
             var h = seed ^ (UInt32(i) &* 2_654_435_761)
             h = (h ^ (h >> 16)) &* 2_246_822_519
-            guard h & 3 == 0 else { continue }
+            guard h & 3 == 0 else { return false }
             let angle = Float((h >> 2) & 255) * (2 * Float.pi / 256)
             let p = P(map.sites[i*2],map.sites[i*2+1]) + P(cos(angle),sin(angle)) * 1.3
             guard p.x > 1, p.y > 1, p.x < map.width-1, p.y < map.height-1,
                   !blocked.contains(p), inside(p,i),
-                  water.nearest(to:p,within:1.1) == nil else { continue }
+                  water.nearest(to:p,within:1.1) == nil else { return false }
             result.trees.append(Site(p.x,p.y,0.68 + Float((h >> 10) & 63)*0.005,angle))
-            if result.trees.count == 2048 { break }
+            return true
         }
         func ordered(_ a: Site, _ b: Site) -> Bool { a.x == b.x ? a.y < b.y : a.x < b.x }
         result.trees.sort(by:ordered)
@@ -161,44 +222,54 @@ struct LandscapePlots {
             map.province[i] >= 0 && (20...37).contains(map.elevation[i]) &&
                 ((3...9).contains(map.biome[i]) || map.biome[i] == 12)
         }
-        func bank(_ boundary: P, _ inland: P, _ i: Int, _ h: UInt32) {
+        func bank(_ boundary: P, _ inland: P, _ i: Int, _ h: UInt32) -> Bool {
             let d = hypot(inland.x,inland.y)
-            guard d > 0.001, d.isFinite else { return }
+            guard d > 0.001, d.isFinite else { return false }
             let normal = inland/d
             let p = boundary + normal * (0.61 + Float(h & 31)*0.005)
             guard p.x > 0.6, p.y > 0.6, p.x < map.width-0.6, p.y < map.height-0.6,
                   !blocked.contains(p), !claimed.contains(block(p)),
-                  inside(p,i,radius:0.52), water.nearest(to:p,within:0.52) == nil else { return }
+                  inside(p,i,radius:0.52), water.nearest(to:p,within:0.52) == nil else { return false }
             // Local +y points toward the water. The whole base stays on land.
             let angle = atan2(normal.x,-normal.y)
             result.banks.append(Site(p.x,p.y,0.67 + Float((h >> 8) & 63)*0.005,angle))
             claim(p)
+            return true
         }
         if !lakes.isEmpty {
-            for (j,edge) in map.edges.enumerated() {
+            func shoreCell(_ edge: WorldMap.Edge) -> Int? {
                 let a = Int(edge.a), b = Int(edge.b)
-                guard a >= 0, a < n, b >= 0, b < n else { continue }
+                guard a >= 0, a < n, b >= 0, b < n else { return nil }
                 let i = lakes.contains(a) ? b : (lakes.contains(b) ? a : -1)
-                guard i >= 0, canGrow(i) else { continue }
+                return i >= 0 && canGrow(i) ? i : nil
+            }
+            let shores = LandscapeOrder(width:map.width,height:map.height,
+                                        seed:seed ^ 0xB41C,count:map.edges.count) { j in
+                guard let i = shoreCell(map.edges[j]) else { return nil }
+                return P(map.sites[i*2],map.sites[i*2+1])
+            }
+            shores.take(384) { j in
+                let edge = map.edges[j]
+                guard let i = shoreCell(edge) else { return false }
                 let h = hash(j), from = P(edge.x1,edge.y1), to = P(edge.x2,edge.y2)
                 let boundary = from + (to-from)*(0.31+Float((h>>16)&63)*0.006)
                 var normal = P(from.y-to.y,to.x-from.x)
                 let dry = P(map.sites[i*2],map.sites[i*2+1])-boundary
                 if normal.x*dry.x+normal.y*dry.y < 0 { normal = -normal }
-                bank(boundary,normal,i,h)
-                if result.banks.count == 384 { break }
+                return bank(boundary,normal,i,h)
             }
         }
         // Vector bays and channels use the nearest point on the saved water
         // triangles. A bend or second arm inside the footprint rejects a site.
         if !map.rivers.isEmpty {
             let stride = max(1,(n+11_999)/12_000)
-            for i in Swift.stride(from:Int(seed % UInt32(stride)),to:n,by:stride) where canGrow(i) {
+            let start = Int(seed % UInt32(stride))
+            cells.take(1024-result.banks.count) { i in
+                guard i % stride == start, canGrow(i) else { return false }
                 let center = P(map.sites[i*2],map.sites[i*2+1])
                 guard center.x > 0, center.y > 0, center.x < map.width, center.y < map.height,
-                      let edge = water.nearest(to:center,within:5.5) else { continue }
-                bank(edge,center-edge,i,hash(i))
-                if result.banks.count == 1024 { break }
+                      let edge = water.nearest(to:center,within:5.5) else { return false }
+                return bank(edge,center-edge,i,hash(i))
             }
         }
         result.banks.sort(by:ordered)
@@ -212,23 +283,24 @@ struct LandscapePlots {
             }
             return true
         }
-        for i in 0..<n where plain(i) && !unsuitable.contains(i) {
+        cells.take(1024) { i in
+            guard plain(i), !unsuitable.contains(i) else { return false }
             let h = hash(i)
-            guard h & 3 != 0 else { continue }
+            guard h & 3 != 0 else { return false }
             let p = P(map.sites[2*i],map.sites[2*i+1])
             let scale = 0.76 + 0.004*Float((h >> 8) & 63)
             let radius = 1.51 * scale
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
                   !blocked.contains(p), spaceForField(p),
-                  inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { continue }
+                  inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { return false }
             let g = grades[i]
             let inclination = hypot(g.x,g.y)
-            guard inclination < 2.9 else { continue }
+            guard inclination < 2.9 else { return false }
             let jitter = Float((h >> 16) & 255)/255 - 0.5
             let turn = inclination > 0.035 ? atan2(-g.x,g.y) + jitter*0.16 : jitter*Float.pi
             result.fields.append(Site(p.x,p.y,scale,turn))
             claim(p)
-            if result.fields.count == 1024 { break }
+            return true
         }
         result.fields.sort(by:ordered)
         return result

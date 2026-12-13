@@ -22,6 +22,27 @@ import LieguojiCore
         var large = LandscapeClearance(width:65_536,height:65_536)
         large.reserve(P(64,65_500),P(50_000,64),margin:2)
         precondition(large.contains(P(25_032,32_782)) && !large.contains(P(100,100)))
+        // A north-to-south source list, including many rejected candidates.
+        // Every eligible region should still get a turn at every layer budget.
+        let order = LandscapeOrder(width:256,height:256,seed:57,count:65_536) { i in
+            P(Float(i % 256),Float(i / 256))
+        }
+        for limit in [384,1024,2048] {
+            func select() -> [Int] {
+                var picks = [Int]()
+                order.take(limit) { i in
+                    guard i % 16 == 0 else { return false }
+                    picks.append(i)
+                    return true
+                }
+                return picks
+            }
+            let indices = select()
+            precondition(indices == select() && Set(indices).count == limit)
+            var coverage = [Int](repeating:0,count:256)
+            for i in indices { coverage[(i/4096)*16 + (i%256)/16] += 1 }
+            precondition(coverage.min()! >= limit/256 && coverage.max()! <= (limit+255)/256)
+        }
         let root = URL(fileURLWithPath:CommandLine.arguments[1])
         func read(_ p: String) throws -> Data { try Data(contentsOf:root.appendingPathComponent(p)) }
         try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),

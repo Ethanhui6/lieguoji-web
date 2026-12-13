@@ -41,13 +41,15 @@ enum LocalWorldArchive {
         return card
     }
 
-    static func write(_ data: Data, to url: URL, card: ArchivedWorld, backup: URL? = nil, ticket: UInt64? = nil) throws {
+    @discardableResult static func write(_ data: Data, to url: URL, card: ArchivedWorld, backup: URL? = nil, ticket: UInt64? = nil) throws -> String {
         var metadata = card
-        metadata.payloadID = WorldSaveStore.fingerprint(data)
+        let fingerprint = WorldSaveStore.fingerprint(data)
+        metadata.payloadID = fingerprint
         metadata.recovered = nil
         let sidecar = url.deletingPathExtension().appendingPathExtension("json")
         try WorldSaveStore.commit(data, to: url, index: (sidecar, try JSONEncoder().encode(metadata)),
                                   backup: backup, ticket: ticket, validate: WorldSaveCodec.validate)
+        return fingerprint
     }
 
     static func cards(_ folder: URL) -> [ArchivedWorld] {
@@ -341,7 +343,7 @@ extension GameModel {
                     var info = LocalWorldArchive.readCard(at: card, matching: bytes) ?? LocalWorldArchive.recoveredCard(at: save)
                     info.id = UUID().uuidString
                     if info.recovered == true { info.title = "旧日世界 · " + info.date }
-                    try LocalWorldArchive.write(bytes, to: folder.appendingPathComponent(info.id + ".lgj"), card: info)
+                    _ = try LocalWorldArchive.write(bytes, to: folder.appendingPathComponent(info.id + ".lgj"), card: info)
                 }
             }.value
             return true
@@ -373,12 +375,12 @@ extension GameModel {
             try Task.checkCancellation()
             try checkWorld(epoch)
             let save = Self.saveURL, backup = Self.backupSaveURL, ticket = WorldSaveStore.nextTicket()
-            try await Task.detached(priority: .utility) {
-                try LocalWorldArchive.write(data, to: save, card: card, backup: backup, ticket: ticket)
+            let selected = try await Task.detached(priority: .utility) {
+                return try LocalWorldArchive.write(data, to: save, card: card, backup: backup, ticket: ticket)
             }.value
             try Task.checkCancellation()
             try checkWorld(epoch)
-            await continueGame()
+            await continueGame(expectedFingerprint: selected)
             return failure
         } catch { return error.localizedDescription }
     }

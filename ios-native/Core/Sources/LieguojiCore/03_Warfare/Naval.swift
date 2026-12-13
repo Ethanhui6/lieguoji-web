@@ -71,16 +71,26 @@ public enum Naval {
             } else {
                 let all = bridge.forces(r)
                 if all.contains(where: { $0.kind == .fleet }) {
-                    let motion = ContactMotion(graph: g), rules = bridge.rules(r), old = bridge.contacts(r), p = motion.positions(all)
-                    let areas = Set(all.filter { $0.kind == .fleet }.compactMap { p[$0.key].map { motion.areaKey($0.cell, rules) } })
-                    var partners = Set<String>()
-                    for c in old where fleetKeys.contains(c.a) || fleetKeys.contains(c.b) { partners.insert(c.a); partners.insert(c.b) }
-                    let subset = all.filter { f in
-                        if f.kind == .fleet || partners.contains(f.key) { return true }
-                        guard let pos = p[f.key] else { return false }
-                        return areas.contains(motion.areaKey(pos.cell, rules))
+                    let motion = ContactMotion(graph: g), rules = bridge.rules(r), old = bridge.contacts(r)
+                    // Keep the original force order and every prior contact partner.
+                    // Only materialize positions for fleets and relevant contacts.
+                    var areas = Set<Int>(), partners = Set<String>()
+                    for f in all where f.kind == .fleet {
+                        areas.insert(motion.areaKey(g.location(f.travel).cell, rules))
                     }
-                    held = motion.contacts(subset, old, rules, p).held.intersection(fleetKeys)
+                    for c in old where fleetKeys.contains(c.a) || fleetKeys.contains(c.b) {
+                        partners.insert(c.a); partners.insert(c.b)
+                    }
+                    var subset = [MovingForce]()
+                    var positions = [String: ContactMotion.Position]()
+                    for f in all {
+                        let loc = g.location(f.travel)
+                        guard f.kind == .fleet || partners.contains(f.key)
+                                || areas.contains(motion.areaKey(loc.cell, rules)) else { continue }
+                        subset.append(f)
+                        positions[f.key] = ContactMotion.Position(point: loc.point, cell: loc.cell)
+                    }
+                    held = motion.contacts(subset, old, rules, positions).held.intersection(fleetKeys)
                 }
             }
         }
@@ -642,7 +652,11 @@ public enum Naval {
     static func revise(_ r: JS) { Vassals.bump(r.portControl) }
     /// reconcilePortLandOwnersOwned47（v11.0.0 预建省表 O(P + Ports) 替代 O(Ports × P) 线性扫）.
     public static func reconcileLandOwners(_ r: JS) {
-        guard let sea, !r.portControl.isNull else { return }
+        _ = reconciledLand(r)
+    }
+    // Reuse the index only within this call. Control can change even on the same day.
+    private static func reconciledLand(_ r: JS) -> [String: JS] {
+        guard let sea, !r.portControl.isNull else { return [:] }
         var landById = [String: JS]()
         let provs = r.world.provinces.asArray
         landById.reserveCapacity(provs.count)
@@ -656,6 +670,7 @@ public enum Naval {
             }
         }
         if changed { revise(r) }
+        return landById
     }
     /// The port interval of one motion segment from its start presence（v11.0.0 用精确布尔脏标记彻底消灭 r.portControl.json 全表双次序列化！）.
     static func settlePorts(_ r: JS, _ view: Presence, retreating: [String: Double], hulls: [String: Double], from: Double, seconds: Double) {
@@ -1236,7 +1251,9 @@ public enum Naval {
                 if appNaval { row.assignedCell = .null; row.activeGoalKind = .null; row.activeScore = JS(0) }
                 clearOrderField("targetId")
             }
+            let moored = appNaval ? Armies.bridge.flatMap { exactBerth(row, cell: actual.cell, bridge: $0, sea: sea) } : nil
             func atAnchor(_ p: Port) -> Bool {
+                if let moored, p.id != moored { return false }
                 if appNaval, let bridge = Armies.bridge {
                     return PortSlotSystem.isWithinBerthTolerance(
                         point: actual.point,
@@ -1789,19 +1806,36 @@ public enum Naval {
     // MARK: Daily rations (settleFleetFood47 — v13.0.0 全索引预建消除 O(F × A + F × Ports))
     public static func settleFleetFood(_ r: JS) {
         guard let sea, Armies.bridge != nil else { return }
-        let all = fleets(r); reconcileLandOwners(r)
-        if all.isEmpty { return }
+        let all = fleets(r), landById = reconciledLand(r)
+        let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let day = r.world.day.asInt
+        let due = all.filter { $0.fieldString("status") != "lost" && (!appMode || $0.lastRationDay.safeOptionalInt != day) }
+        guard !due.isEmpty else { return }
         let view = presence(r), space = Armies.space(r)
-        var landById = [String: JS](), stockById = [String: JS]()
-        for p in r.world.provinces.asArray { landById[p.id.asString] = p }
-        for st in r.world.statecraft.provinces.asArray { stockById[st.provinceId.asString] = st }
         var presentById = [String: Present](minimumCapacity: view.fleets.count)
         for v in view.fleets { presentById[v.fleet.id.asString] = v }
-        var portsByNode = [Int: [Port]]()
-        for p in sea.ports { portsByNode[p.node, default: []].append(p) }
+        // Index current occupiers in sea.ports order, not legal owners. A
+        // captured harbour still needs every forward-port and berth check.
+        var portsByNode = [Int: [Port]](), portsByNation = [String: [Port]]()
+        var portProvinces = Set<String>()
+        for p in sea.ports {
+            portProvinces.insert(p.provinceId)
+            if appMode {
+                if let nation = r.portControl.ports[p.provinceId].occupierId.optionalString {
+                    portsByNation[nation, default: []].append(p)
+                }
+            } else { portsByNode[p.node, default: []].append(p) }
+        }
+        var stockById = [String: JS](minimumCapacity: portProvinces.count)
+        for st in r.world.statecraft.provinces.asArray {
+            let id = st.fieldString("provinceId")
+            if portProvinces.contains(id) { stockById[id] = st }
+        }
         var holdersByProv = [String: [String]]()
-        for v in space where v.army.status.asString != "retreating" {
-            if let pid = v.province?.id.asString { holdersByProv[pid, default: []].append(v.army.nationId.asString) }
+        for v in space where v.army.fieldString("status") != "retreating" {
+            if let pid = v.province?.fieldString("id"), portProvinces.contains(pid) {
+                holdersByProv[pid, default: []].append(v.army.fieldString("nationId"))
+            }
         }
         var warPairs = Set<String>()
         for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
@@ -1809,18 +1843,26 @@ public enum Naval {
             warPairs.insert(a + "|" + b); warPairs.insert(b + "|" + a)
         }
         let nowTick = r.clock.tick.asNumber
-        let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let mapScale = r.scale.optionalNumber ?? 1.0
-        for fl in all where fl.status.asString != "lost" {
+        for fl in due {
             let id = fl.id.asString, nation = fl.nationId.asString, travel = r.fleetPositions.records[id]
             guard let at = presentById[id] else { continue }
-            // Persist the consumed day on each fleet. Reloading, servicing again
-            // or changing berths on the same game day cannot duplicate it.
-            if appMode && fl.lastRationDay.safeOptionalInt == r.world.day.asInt { continue }
             var port: Port?
             let st = travel.status.asString
             if (st == "arrived" || st == "halted") && !view.held.contains(fleetKey(id)) && !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick) {
-                let candidatePorts: [Port] = appMode ? sea.ports : (portsByNode[at.face] ?? [])
+                let candidatePorts: [Port]
+                if appMode, let bridge = Armies.bridge {
+                    // Harbour footprints can overlap. A ship on a verified physical
+                    // berth belongs to exactly that port, even if it is blockaded,
+                    // has changed hands or has no surplus. Never draw from a neighbour.
+                    if let berth = exactBerth(r.navalAutonomy.fleets[id], cell: at.cell, bridge: bridge, sea: sea) {
+                        candidatePorts = sea.ports.first(where: { $0.id == berth }).map { [$0] } ?? []
+                    } else {
+                        candidatePorts = portsByNation[nation] ?? []
+                    }
+                } else {
+                    candidatePorts = portsByNode[at.face] ?? []
+                }
                 port = candidatePorts.first { p in
                     guard let land = landById[p.provinceId] else { return false }
                     let pc = r.portControl.ports[p.provinceId]

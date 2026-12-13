@@ -67,16 +67,61 @@ enum CarrierTransit {
         Vassals.bump(r.armyPositions)
     }
 
+    /// A carrier may be bound to another valid passage. Its own ownership
+    /// check alone must never authorize projection, dismissal or sinking here.
+    private static func bound(_ p: JS, _ aid: String, _ f: JS) -> Bool {
+        guard let serial = p.id.optionalString, !serial.isEmpty,
+              let fid = p.carrierFleetId.optionalString, !fid.isEmpty else { return false }
+        return p.armyId.optionalString == aid && f.id.optionalString == fid
+            && f.passageId.optionalString == serial && f.passageArmyId.optionalString == aid
+            && f.nationId.optionalString == p.nation.optionalString
+    }
+
+    /// Only reconcile a missing link, never override a different signed claim.
+    /// Lost ships require the original complete binding for casualty settlement.
+    private static func restoreCarrier(_ r: JS, _ b: ForceBridge, _ p: JS, _ aid: String, _ army: JS) -> JS? {
+        guard let serial = p.id.optionalString, !serial.isEmpty, p.armyId.optionalString == aid else { return nil }
+        let matches = Naval.fleets(r).filter { f in
+            f.passageId.optionalString == serial || f.passageArmyId.optionalString == aid
+                || (p.carrierFleetId.optionalString != nil && f.id.optionalString == p.carrierFleetId.optionalString)
+        }
+        guard matches.count == 1, let ship = matches.first, let fid = ship.id.optionalString, !fid.isEmpty,
+              p.carrierFleetId.isNull || p.carrierFleetId.optionalString == fid,
+              ship.passageArmyId.isNull || ship.passageArmyId.optionalString == aid,
+              ship.passageId.isNull || ship.passageId.optionalString == serial,
+              ship.passageId.optionalString == serial || (ship.passageArmyId.optionalString == aid && p.carrierFleetId.optionalString == fid),
+              ship.nationId.optionalString == army.nationId.optionalString,
+              ship.status.optionalString != "lost", capacity(ship) >= army.fieldInt("troops"),
+              r.maritime.hulls.fieldNumber(fid) > 0,
+              !r.regimes.passages.objectEntries.contains(where: {
+                  $0.0 != aid && ($0.1.carrierFleetId.optionalString == fid || $0.1.id.optionalString == serial)
+              }) else { return nil }
+        let vessel = b.travel(r.fleetPositions.records[fid])
+        let column = b.travel(r.armyPositions.records[aid])
+        guard !vessel.nodes.isEmpty, !column.nodes.isEmpty else { return nil }
+        let x = b.graph.location(vessel), y = b.graph.location(column)
+        guard b.graph.provinces.indices.contains(x.cell), b.graph.isSea(x.cell),
+              x.cell == y.cell, x.point == y.point else { return nil }
+        p.carrierFleetId = JS(fid)
+        ship.passageArmyId = JS(aid)
+        ship.passageId = JS(serial)
+        Daily.clearFrameCaches()
+        return ship
+    }
+
+
     static func project(_ r: JS, _ b: ForceBridge) {
         guard r.regimes.passages.objectCount > 0 else { return }
         for (id, p) in r.regimes.passages.objectEntries where p.loaded.isTruthy {
-            guard let fid = p.carrierFleetId.optionalString else { continue }
+            guard p.stage.optionalString != "missing", let fid = p.carrierFleetId.optionalString,
+                  let vessel = Naval.fleets(r).first(where: { $0.id.optionalString == fid }),
+                  bound(p,id,vessel), vessel.status.optionalString != "lost" else { continue }
             let rec = r.fleetPositions.records[fid]
             guard !rec.isNull, !r.armyPositions.records[id].isNull else { continue }
             let ship = b.travel(rec)
             guard !ship.nodes.isEmpty else { continue }
             let loc = b.graph.location(ship)
-            guard b.graph.isSea(loc.cell) else { continue }
+            guard b.graph.provinces.indices.contains(loc.cell), b.graph.isSea(loc.cell) else { continue }
             let old = b.travel(r.armyPositions.records[id])
             if old.nodes.count == 1 && old.nodes.first == loc.cell && old.origin == loc.point { continue }
             write(r, b, id, .stationed(at: loc.point, cell: loc.cell))
@@ -179,9 +224,13 @@ enum CarrierTransit {
             finish(r,p,"已接手行军，撤回本次接驳。")
             return
         }
-        if let fid = p.carrierFleetId.optionalString, !isManualFleet(r,fid) {
-            Naval.issue(r,fid,.halt)
+        guard let fid = p.carrierFleetId.optionalString,
+              let ship = Naval.fleets(r).first(where: { $0.id.optionalString == fid }),
+              bound(p,aid,ship) else {
+            note(r,p,"missing","承运记录不完整，保留原位，不改动其他舰队。")
+            return
         }
+        if !isManualFleet(r,fid) { Naval.issue(r,fid,.halt) }
         note(r,p,"paused","军团已由玩家接管，停航时仍保留船位。")
     }
 
@@ -246,19 +295,48 @@ enum CarrierTransit {
             return x == y ? $0.0 < $1.0 : x < y
         }
         for (aid,p) in pending {
+            // The key indexes this army. A mismatched embedded id must never
+            // cause finish() to erase another army's active voyage.
+            if p.armyId.isNull { p.armyId = JS(aid) }
+            guard p.armyId.optionalString == aid, let serial = p.id.optionalString, !serial.isEmpty else {
+                p.stage = JS("missing")
+                p.reason = JS("航次标识不一致，保留原位等待核对。")
+                continue
+            }
             guard let army = r.world.armies.asArray.first(where: { $0.id.optionalString == aid }),
                   army.fieldNumber("troops") > 0, army.fieldString("status") != "destroyed",
                   army.nationId.optionalString == p.nation.optionalString else {
+                if p.carrierFleetId.isNull {
+                    let signed = Naval.fleets(r).filter {
+                        $0.passageId.optionalString == serial && $0.passageArmyId.optionalString == aid
+                    }
+                    if signed.count == 1 { p.carrierFleetId = signed[0].id.clone() }
+                }
                 finish(r,p,"军团已不在原编制，释放船位。")
                 continue
             }
             let isManual = r.voyages.manualArmies.asArray.contains { $0.optionalString == aid }
                 || !r.regimes.manualArmies[aid].isNull || (!p.loaded.isTruthy && p.stage.optionalString != "landing"
                     && r.regimes.playerNationId.optionalString == p.nation.optionalString)
+            var f = p.carrierFleetId.optionalString.flatMap { key in
+                Naval.fleets(r).first { $0.id.optionalString == key && bound(p,aid,$0) }
+            }
+            if f == nil && (p.loaded.isTruthy || p.stage.optionalString == "landing") {
+                f = restoreCarrier(r,b,p,aid,army)
+            }
             let fid = p.carrierFleetId.optionalString
-            let f = fid.flatMap { key in Naval.fleets(r).first { $0.id.optionalString == key } }
+            if p.loaded.isTruthy && p.stage.optionalString == "closed" { p.returning = JS(true) }
+            if !p.loaded.isTruthy && p.stage.optionalString == "closed" {
+                abandon(r,p,b,"已取消接驳，释放原船位。")
+                continue
+            }
             if p.stage.optionalString == "landing" {
                 let crossing = b.travel(r.armyPositions.records[aid])
+                guard !crossing.nodes.isEmpty else {
+                    p.loaded = JS(true)
+                    note(r,p,"missing","缺少下船位置，等待核对承运舰队。")
+                    continue
+                }
                 let loc = b.graph.location(crossing)
                 if !b.graph.isSea(loc.cell) {
                     p.landedPortId = p.destinationPort.clone()
@@ -270,7 +348,8 @@ enum CarrierTransit {
                 let valid = sea.ports.first { $0.id == p.destinationPort.optionalString }.map {
                     p.returning.isTruthy
                       ? OperationalAI.canEmbark(r,from:$0.provinceId,by:p.fieldString("nation"),component:p.fieldInt("seaComp"),soa:soa,sea:sea,bridge:b)
-                      : !r.regimes.blockadedPorts[$0.provinceId].isTruthy
+                      : $0.provinceId == p.targetProvId.optionalString
+                        && !r.regimes.blockadedPorts[$0.provinceId].isTruthy
                         && OperationalAI.heldHarbour(r,$0.provinceId,by:p.fieldString("nation"),soa:soa)
                 } ?? false
                 if valid, crossing.status == .moving, !isManual, let f, owns(r,f),
@@ -297,6 +376,25 @@ enum CarrierTransit {
                         note(r,p,"missing","承运记录不完整，保持海上末次坐标等待核对。")
                     }
                     continue
+                }
+                let shipTravel = b.travel(r.fleetPositions.records[f.fieldString("id")])
+                let shipLoc = b.graph.location(shipTravel)
+                guard !shipTravel.nodes.isEmpty, b.graph.provinces.indices.contains(shipLoc.cell),
+                      b.graph.isSea(shipLoc.cell) else {
+                    note(r,p,"missing","承运舰队缺少有效海上坐标，军团保持原位。")
+                    continue
+                }
+                let carried = b.travel(r.armyPositions.records[aid])
+                if carried.nodes.isEmpty {
+                    // An intact manifest and a real ship are the only source
+                    // permitted to reconstruct a missing passenger position.
+                    write(r,b,aid,.stationed(at:shipLoc.point,cell:shipLoc.cell))
+                } else if p.stage.optionalString == "missing" {
+                    let prev = b.graph.location(carried)
+                    guard prev.cell == shipLoc.cell && prev.point == shipLoc.point else {
+                        note(r,p,"missing","军团与承运舰队位置不符，保留原位等待核对。")
+                        continue
+                    }
                 }
                 if isManual || isManualFleet(r,f.fieldString("id")) {
                     note(r,p,"paused","军团或舰队由玩家接管，暂停自动接驳。")
@@ -593,8 +691,9 @@ enum CarrierTransit {
         if let pid = p.destinationPort.optionalString, let port = sea.ports.first(where: { $0.id == pid }),
            eligible(port), let cell = p.destinationWet.safeOptionalInt {
             if tr.status == .moving && tr.nodes.last == cell && !blocked(r,Pier(port:port,wet:cell,dry:-1,point:port.center),fid,b) {
-                if p.stage.optionalString == "paused" {
-                    note(r,p,home ? "returning" : "sailing","已交还调度，沿现有航线继续接驳。")
+                if p.stage.optionalString == "paused" || p.stage.optionalString == "missing" {
+                    let why = p.stage.optionalString == "missing" ? "已核对乘员与舰队，沿原航线继续接驳。" : "已交还调度，沿现有航线继续接驳。"
+                    note(r,p,home ? "returning" : "sailing",why)
                 }
                 return
             }

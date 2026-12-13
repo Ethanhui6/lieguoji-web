@@ -315,7 +315,8 @@ extension NativeEngine {
         guard !view.held.contains(Naval.fleetKey(id)),
               let at = view.fleets.first(where: { $0.fleet.id.optionalString == id }) else { return nil }
         let space = Armies.space(r)
-        for p in sea.ports {
+        let berth = Naval.exactBerth(r.navalAutonomy.fleets[id], cell: at.cell, bridge: bridge, sea: sea)
+        for p in sea.ports where berth == nil || berth == p.id {
             let pid = p.provinceId, pc = r.portControl.ports[pid]
             guard pc.landOwnerId.optionalString == nation, pc.occupierId.optionalString == nation,
                   !MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: nation),

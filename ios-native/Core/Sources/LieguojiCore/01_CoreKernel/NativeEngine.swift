@@ -203,6 +203,7 @@ public final class NativeEngine {
     /// `{run, statics}` from the web bridge (nativeWorld) or a save of this format (raw JSON or v16.9.0 `LGJ v3` LZ4 compressed), OR v13/v14 `LGC2` compact binary envelope.
     public init(
         world rawData: Data,
+        requirePlayableMap: Bool = false,
         staticsResolver: ((String) -> Data?)? = nil,
         onStaticsDecoded: ((String, Data) -> Void)? = nil,
         decodedStaticsResolver: ((String) -> DecodedStatics?)? = nil,
@@ -243,9 +244,21 @@ public final class NativeEngine {
             if !o.format.isNull && o.format.asString != Self.saveFormat { throw NativeEngineError.message("这不是列国纪存档。") }
             run = o.run; statics = o.statics
         }
-        UnitKinds.enabled = false  // until enableAppRules: a plain run keeps the original's five units
-        // Nor the app's war temper and treaty hooks of a world opened before this one.
-        DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
+        try Self.validateRun(run)
+        if requirePlayableMap {
+            // The compute-only envelope can legitimately omit the display map.
+            // A local resume needs to decode it before changing global bindings.
+            guard let base64 = statics.map.bin.optionalString, !base64.isEmpty,
+                  let bytes = Data(base64Encoded: base64) else {
+                throw NativeEngineError.message("存档缺少可用地图，请选用带地图的完整存档。")
+            }
+            do {
+                let metadata = try JSONDecoder().decode(WorldMeta.self, from: statics.map.meta.jsonData())
+                directMap = try WorldMap(binary: bytes, meta: metadata)
+            } catch {
+                throw NativeEngineError.message("存档的地图或州郡资料损坏，未切换世界。")
+            }
+        }
         try install()
     }
     /// A run whose statics are already installed (module tests).
@@ -280,14 +293,10 @@ public final class NativeEngine {
             self.deferredMapBinary = rawMapBinary
             self.deferredMapMeta = rawMapMeta
         }
-        UnitKinds.enabled = false
-        DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         try install()
     }
     /// v38.9.2：复用建世期已实例化的 `prebuiltEngine` 时，在主宿主 Actor 接管前重新绑定全局引擎表与行军图桥接。
     public func reinstallGlobals() throws {
-        UnitKinds.enabled = false
-        DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         try install()
     }
     func install() throws {
@@ -299,13 +308,17 @@ public final class NativeEngine {
             graph = try TravelGraph(data: bytes)
             self.travelGraph = graph
         }
+        // Finish all fallible decoding before touching the active world's global hooks.
+        let diplomacy = Data(statics.diplomacy.json.utf8)
+        let decodedDiplomacy = try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy)
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         deploymentCells = nil
         Armies.bridge = ForceBridge(graph: graph)
         Armies.homeCells = [:]; for (k, v) in statics.homeCells.objectEntries { Armies.homeCells[k] = v.asInt }
         CombatReader.borders = statics.borders.asArray.map { $0.asArray.map(\.asInt) }
         War26.ports = statics.seaPorts.asArray.map { ($0[0].asString, $0[1].asInt) }
-        let diplomacy = Data(statics.diplomacy.json.utf8)
-        Session.engine = DeclarationEngine(statics: try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy))
+        Session.engine = DeclarationEngine(statics: decodedDiplomacy)
         ArmyOrders.cache = nil
         Naval.sea = statics.sea.isNull ? nil : Naval.Sea(statics.sea); Naval.cellsCache = nil
         RunWindow.afterOccupation = nil
@@ -808,21 +821,48 @@ public final class NativeEngine {
         return out
     }
 
+    // Only require fields shared by the original JSON bridge and native saves.
+    // Optional campaign state may be absent in earlier versions.
+    private static func validateRun(_ value: JS) throws {
+        let world = value.world
+        guard let day = world.day.optionalNumber, day.isFinite, day >= 0,
+              world.nations.isArray, world.provinces.isArray, world.armies.isArray else {
+            throw NativeEngineError.message("存档缺少有效的日期、国家、州郡或军团记录，无法载入。")
+        }
+    }
+
     /// 从远程返回的世界数据（JSON、`LGJ v3` LZ4 或 `LGC2`）仅更新当前本机引擎的 `run` 状态，完好保留本机高精渲染底图 `statics.map`！
     public func replaceRun(fromRemoteSave rawData: Data) throws {
         let data = WireCodec.decompressIfNeeded(rawData)
         guard !data.isEmpty else { throw NativeEngineError.message("远程存档解压失败。") }
+        let candidate: JS
         if SaveFormatV4.isLGC4(data) {
             let decoded = try SaveFormatV4.decode(data)
-            self.run = try JS.parse(decoded.dynamicPayload)
+            candidate = try JS.parse(decoded.dynamicPayload)
         } else if Self.isCompactComputeFormat(data) {
-            let newRun = try Self.extractRunFromCompactEnvelope(data)
-            self.run = newRun
+            candidate = try Self.extractRunFromCompactEnvelope(data)
         } else {
             let o = try JS.parse(data)
             guard !o.run.isNull else { throw NativeEngineError.message("远程存档缺少运行态。") }
-            self.run = o.run
+            candidate = o.run
         }
+        try Self.validateRun(candidate)
+        // A different world can have the same number of provinces. Never
+        // graft its run onto the local travel graph during reconnection.
+        let incoming = candidate.world, current = run.world
+        let matchingWorld = [(incoming.custom.id, current.custom.id), (incoming.id, current.id),
+                             (incoming.custom.seed, current.custom.seed)].allSatisfy { pair in
+            guard let left = pair.0.optionalString, !left.isEmpty,
+                  let right = pair.1.optionalString, !right.isEmpty else { return true }
+            return left == right
+        }
+        guard matchingWorld, incoming.provinces.length == current.provinces.length,
+              zip(incoming.provinces.asArray, current.provinces.asArray).allSatisfy({
+                  $0.0.id.optionalString == $0.1.id.optionalString
+              }) else {
+            throw NativeEngineError.message("远程存档的州郡与本机地图不匹配。")
+        }
+        self.run = candidate
         self.nationTechCache = nil
         self.nationDisplayCache = nil
         self.pathContractCache = RouteGeometryCache()

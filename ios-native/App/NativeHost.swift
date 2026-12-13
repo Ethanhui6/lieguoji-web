@@ -6,6 +6,12 @@ import UIKit
 #endif
 import LieguojiCore
 
+/// Only a rejected archive may trigger recovery from the local backup.
+struct NativeArchiveOpenError: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 /// 九州云服直连专线与可选局域网直连元数据（v12.0.0：优先原生 8765 避开运营商 443 非 TLS 限速，顺次容灾回退 8443 / 443）。
 struct ComputeRouteInfo: Identifiable, Equatable, Sendable {
     let id: String
@@ -1808,30 +1814,38 @@ actor NativeHost {
 
     private var advances = AdvanceSession()
 
-    func open(_ data: Data, world: Int) async throws -> (map: Data?, state: Data, revision: UInt64) {
-        guard let revision = advances.replaceWorld(world: world) else { throw EngineError.message("世界已经切换，忽略旧的载入请求") }
+    func open(_ data: Data, world: Int, requirePlayableMap: Bool = true) async throws -> (map: WorldMap?, state: Data, revision: UInt64) {
+        try Task.checkCancellation()
+        var pending = advances
+        guard let revision = pending.replaceWorld(world: world) else { throw EngineError.message("世界已经切换，忽略旧的载入请求") }
         try Self.loadCatalogs()
+        ensureLocalStaticsHooksInstalled()
+        try Task.checkCancellation()
+        let localReply = localHandle("open", ["requirePlayableMap": requirePlayableMap, "withoutMap": true], payload: data)
+        guard localReply.ok else { throw NativeArchiveOpenError(reason: localReply.reason) }
+        // No suspension between admission and publication. Keep the previous
+        // revision, reconnection source and frame history if decoding failed.
+        advances = pending
+        service.engine?.enableAppRules()
         lastResumedState = nil
         lost = false
         parked = false
         baselineOwners.removeAll(keepingCapacity: true)
         snapshotOwnersCache.removeAll(keepingCapacity: true)
         snapshotRing.reset()
-        ensureLocalStaticsHooksInstalled()
         streamBuffer.resetDay()
         lastWorld = data
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
-        // v8.0.0 零等待瞬开：始终先载入本机权威引擎，彻底根除开局卡连接/连不上导致无法进图的痼疾！
-        let localReply = localHandle("open", [:], payload: data)
-        service.engine?.enableAppRules()
-        guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的载入结果") }
-        guard localReply.ok else { throw EngineError.message(localReply.reason) }
         currentWorldId = service.currentWorldId
         currentKnownDay = service.currentDay
         displayedDayBox.reset(currentKnownDay)
         // v16.3.0 / v17.1.0 打开存档/命中官方剧本缓存时不阻塞主路径上传云服，且在后台上传完成前保持本机 0ms 可随时起手推演！
         if remote != nil {
             worldSyncedToRemote = false
+            if Task.isCancelled {
+                invalidateReadCache()
+                throw CancellationError()
+            }
             let syncWorldId = currentWorldId
             let syncRevision = revision
             Task { [weak self] in
@@ -1841,7 +1855,7 @@ actor NativeHost {
             worldSyncedToRemote = true
         }
         invalidateReadCache()
-        return (localReply.map, localReply.data ?? Data(), revision)
+        return (localReply.directMap, localReply.data ?? Data(), revision)
     }
 
     private static let inputsCond = NSCondition()

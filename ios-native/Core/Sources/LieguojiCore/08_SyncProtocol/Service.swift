@@ -739,21 +739,32 @@ public final class EngineService {
         case "open":
             guard let rawPayload = payload else { return Reply(ok: false, reason: "缺少世界数据。") }
             let unpacked = WireCodec.decompressIfNeeded(rawPayload)
-            // v12.0.0：先释放旧引擎（1–2 GB 内存）再解析新世界，彻底根除 4C4G 轻量云换局 OOM 崩溃死循环！
-            engine = nil; lastOwners = []; lastNationSig = []; resetSlimStaticCache()
+            // A local failed load must leave the engine and its frame baseline intact.
+            // The constrained cloud worker keeps its release-before-open policy.
+            if cloudTurbo {
+                engine = nil; lastOwners = []; lastNationSig = []; resetSlimStaticCache()
+            }
             do {
+                let playable = !cloudTurbo && bool("requirePlayableMap")
                 let e = try NativeEngine(
                     world: unpacked,
+                    requirePlayableMap: playable,
                     staticsResolver: staticsResolver,
                     onStaticsDecoded: onStaticsDecoded,
                     decodedStaticsResolver: decodedStaticsResolver,
                     onStaticsParsed: onStaticsParsed
                 )
+                if !cloudTurbo {
+                    lastOwners = []; lastNationSig = []; resetSlimStaticCache()
+                }
                 engine = e
                 // 远程同步无需倒传 2–30MB 的 mapJSON 与完整 state()，支持 withoutMap / withoutState 毫秒级回包！
                 let replyData: Data? = bool("withoutState") ? nil : state(slim: bool("slim"))
                 var r = Reply(data: replyData)
-                if !bool("withoutMap") { r.map = e.mapJSON }
+                if playable {
+                    r.directMap = e.directMap
+                    e.directMap = nil
+                } else if !bool("withoutMap") { r.map = e.mapJSON }
                 return r
             } catch { return Reply(ok: false, reason: error.localizedDescription) }
         case "isOpen": return Reply(ok: engine != nil)

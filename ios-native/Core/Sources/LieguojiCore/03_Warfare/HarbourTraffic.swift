@@ -1,6 +1,19 @@
 import Foundation
 
 extension Naval {
+    /// A reservation or a recent observation alone is not a berth.
+    /// Verify the current cell against the named port's physical slots.
+    static func exactBerth(_ row: JS, cell: Int, bridge: ForceBridge, sea: Sea) -> String? {
+        func occupies(_ id: String) -> Bool {
+            !id.isEmpty && PortSlotSystem.slots(for: id, bridge: bridge, sea: sea).contains { $0.cell == cell }
+        }
+        if row.assignedCell.safeOptionalInt == cell, let id = row.assignedPortId.optionalString, occupies(id) {
+            return id
+        }
+        if let id = row.observedBerth.optionalString, occupies(id) { return id }
+        return nil
+    }
+
     /// Arrival/departure history is bounded by the number of ports. A newly loaded
     /// game with no observations starts with a baseline, never an invented arrival.
     static func observeBerths(_ r: JS, view: Presence, bridge: ForceBridge, sea: Sea) {

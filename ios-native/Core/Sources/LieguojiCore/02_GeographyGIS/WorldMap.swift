@@ -57,6 +57,7 @@ public struct WorldMap: Sendable {
         province = try reader.i32s(cells)
         biomeRGB = try reader.bytes(cells * 3)
         try reader.align4()
+        guard edgeCount <= reader.remaining / 24 else { throw LoadError.truncated }
         var list: [Edge] = []
         list.reserveCapacity(edgeCount)
         for _ in 0..<edgeCount {
@@ -65,6 +66,7 @@ public struct WorldMap: Sendable {
         edges = list
         sites = try reader.f32s(cells * 2)
         seaWidth = Int(try reader.u32()); seaHeight = Int(try reader.u32())
+        guard seaWidth == 0 || seaHeight <= reader.remaining / 4 / seaWidth else { throw LoadError.truncated }
         seaRGBA = try reader.bytes(seaWidth * seaHeight * 4)
         coast = try reader.f32s(Int(try reader.u32()) * 4)
         rivers = try reader.f32s(Int(try reader.u32()) * 2)

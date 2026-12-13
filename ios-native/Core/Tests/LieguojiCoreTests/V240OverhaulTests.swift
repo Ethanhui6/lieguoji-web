@@ -275,6 +275,85 @@ final class V240OverhaulTests: XCTestCase {
     }
 
 
+    func testCarrierProjectionRejectsUnrelatedManifest() throws {
+        defer { cleanup() }
+        let (engine, aid) = try passageWorld()
+        let r = engine.run
+        let b = try XCTUnwrap(Armies.bridge)
+        let vessel = try XCTUnwrap(Naval.fleets(r).first { $0.nationId.optionalString == "n-1" })
+        let fid = vessel.fieldString("id")
+        let archived = r.armyPositions.records[aid]
+        let initial = b.graph.location(b.travel(archived))
+        let ship = b.graph.location(b.travel(r.fleetPositions.records[fid]))
+        XCTAssertNotEqual(initial.cell, ship.cell)
+        XCTAssertTrue(b.graph.isSea(ship.cell))
+        let ticket = r.regimes.passages[aid]
+        ticket.loaded = JS(true)
+        ticket.stage = JS("sailing")
+        ticket.carrierFleetId = JS(fid)
+        vessel.passageId = JS("another-trip")
+        vessel.passageArmyId = JS("another-column")
+        CarrierTransit.project(r,b)
+        XCTAssertTrue(r.armyPositions.records[aid] === archived)
+        CarrierTransit.review(r)
+        XCTAssertEqual(ticket.stage.optionalString,"missing")
+        XCTAssertEqual(vessel.passageId.optionalString,"another-trip")
+        XCTAssertTrue(r.armyPositions.records[aid] === archived)
+    }
+
+    func testPassengerPositionRestoredOnlyFromMatchingShip() throws {
+        defer { cleanup() }
+        let (engine, aid) = try passageWorld()
+        let r = engine.run
+        let b = try XCTUnwrap(Armies.bridge)
+        let vessel = try XCTUnwrap(Naval.fleets(r).first { $0.nationId.optionalString == "n-1" })
+        let fid = vessel.fieldString("id")
+        let ship = b.graph.location(b.travel(r.fleetPositions.records[fid]))
+        let ticket = r.regimes.passages[aid]
+        ticket.loaded = JS(true)
+        ticket.stage = JS("sailing")
+        ticket.carrierFleetId = JS(fid)
+        vessel.passageId = ticket.id.clone()
+        vessel.passageArmyId = JS(aid)
+        vessel.crew = JS(800)
+        vessel.ships = JS(4)
+        r.maritime.hulls[fid] = JS(1000)
+        r.voyages.manualFleets = .array([JS(fid)])
+        r.armyPositions.records.delete(aid)
+        CarrierTransit.review(r)
+        let column = b.graph.location(b.travel(r.armyPositions.records[aid]))
+        XCTAssertEqual(ticket.stage.optionalString,"paused")
+        XCTAssertEqual(column.cell,ship.cell)
+        XCTAssertEqual(column.point,ship.point)
+        XCTAssertTrue(CarrierTransit.owns(r,vessel))
+    }
+
+
+    func testFailedWorldSwapPreservesLocalSessionAndAppRules() throws {
+        defer { cleanup() }
+        let (source, _) = try passageWorld()
+        let archive = try source.saveV4(title: "回退前存档", embedStatics: true).archive
+        let service = EngineService()
+        let args = ["withoutState": true, "withoutMap": true]
+        XCTAssertTrue(service.handle("open", args, payload: archive).ok)
+        let e = try XCTUnwrap(service.engine)
+        e.enableAppRules()
+        let run = e.run, bridge = Armies.bridge
+        let bad = Data(#"{"run":{"world":{"day":1,"provinces":[],"nations":[],"armies":[]}},"statics":{"travel":"!"}}"#.utf8)
+        let reply = service.handle("open", args, payload: bad)
+        XCTAssertFalse(reply.ok)
+        XCTAssertTrue(service.engine === e)
+        XCTAssertTrue(Armies.bridge === bridge)
+        XCTAssertTrue(UnitKinds.enabled)
+        let noMap = service.handle("open", ["requirePlayableMap": true], payload: e.saveForCompute())
+        XCTAssertFalse(noMap.ok)
+        XCTAssertTrue(service.engine === e && Armies.bridge === bridge && UnitKinds.enabled)
+        XCTAssertThrowsError(try e.replaceRun(fromRemoteSave: Data(#"{"run":{}}"#.utf8)))
+        XCTAssertTrue(e.run === run)
+        let day = e.run.world.day.asInt
+        e.advance(days: 1)
+        XCTAssertEqual(e.run.world.day.asInt, day + 1)
+    }
     func testCarrierHasOnePassengerFormationAndAThousandSeatsPerShip() throws {
         defer { cleanup() }
         let (e,aid)=try passageWorld()

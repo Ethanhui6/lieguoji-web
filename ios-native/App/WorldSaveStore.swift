@@ -108,6 +108,22 @@ enum WorldSaveStore {
         }
     }
 
+    // A structurally valid archive can still fail when the engine decodes
+    // its actual world. Remember only the failed body, never another slot.
+    private static var unreadablePrimary: (url: URL, digest: String)?
+
+    static func backupAfterOpenFailure(_ failed: Data, primary: URL, backup: URL,
+                                       validate: (Data) throws -> Void) throws -> Data {
+        try serialized {
+            guard try data(primary) == failed else { throw Failure.outdated }
+            let candidate = try data(backup)
+            guard candidate != failed else { throw Failure.invalid }
+            try validate(candidate)
+            unreadablePrimary = (primary, fingerprint(failed))
+            return candidate
+        }
+    }
+
     /// 先保证新主体、索引和旧主档备份均可用，再提交主体、索引。索引异常时未编目的主体可只读找回。
     static func commit(_ bytes: Data, to url: URL, index: (url: URL, data: Data),
                        backup: URL? = nil, ticket: UInt64? = nil, validate: (Data) throws -> Void) throws {
@@ -119,10 +135,14 @@ enum WorldSaveStore {
             let card = try stage(index.data, for: index.url)
             defer { try? fm.removeItem(at: card) }
             if let backup, fm.fileExists(atPath: url.path) {
-                let old = try data(url)
-                if (try? validate(old)) != nil {
+                guard regular(url) else { throw Failure.unavailable }
+                // An empty interrupted write has no body to rotate. I/O errors
+                // still abort the commit and the last useful backup stays intact.
+                let old = try Data(contentsOf: url, options: .mappedIfSafe)
+                let rejected = unreadablePrimary.map { $0.url == url && fingerprint(old) == $0.digest } ?? false
+                if !old.isEmpty && !rejected && (try? validate(old)) != nil {
                     try write(old, to: backup)
-                } else {
+                } else if !old.isEmpty {
                     // 坏主档不能挤掉最后一份可读热备。原件放在卷宗中保留，供玩家导出排查。
                     let dir = url.deletingLastPathComponent().appendingPathComponent("卷宗")
                     try write(old, to: dir.appendingPathComponent(UUID().uuidString + ".lgj"))
@@ -130,6 +150,7 @@ enum WorldSaveStore {
             }
             if let ticket, !generation.matches(ticket) { throw Failure.outdated }
             try publish(body, to: url)
+            if unreadablePrimary?.url == url { unreadablePrimary = nil }
             try publish(card, to: index.url)
         }
     }

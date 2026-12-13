@@ -2104,14 +2104,11 @@ import LieguojiCore
                         _ = await native.setRebelMode(options.rebelMode)
                         try checkWorld(epoch)
                     }
-                    guard let mapData = opened.map else { throw EngineError.message("剧本快照缺少地图") }
+                    guard let decodedMap = opened.map else { throw EngineError.message("剧本快照缺少地图") }
                     let finalStateData = (await native.state()) ?? opened.state
                     let loaded = try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared) in
                         try autoreleasepool {
-                            struct Saved: Decodable { let bin: String; let meta: WorldMeta }
-                            let m = try JSONDecoder().decode(Saved.self, from: mapData)
-                            guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("剧本快照损坏") }
-                            var w = try WorldMap(binary: bin, meta: m.meta)
+                            var w = decodedMap
                             let st: GameState
                             if let directSt = EngineService.takeDirectState(finalStateData) { st = directSt }
                             else if let binSt = BinaryStateWire.decode(finalStateData) { st = binSt }
@@ -2373,6 +2370,8 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         worldEpoch &+= 1
         let epoch = worldEpoch
+        // Stop any pending write from the old world before reading the slot.
+        WorldSaveStore.nextTicket()
         // 从卷宗列表切到主档时沿用校验期间的跳过请求，直接续读则开启新一轮。
         if phase != .generating {
             launchStore.ceremony = LaunchCeremony()
@@ -2406,25 +2405,38 @@ import LieguojiCore
             }.value
             try checkWorld(epoch)
             let data = loadedSlot.0
-            beginCheckpointBranch(card: loadedSlot.1)
-            if loadedSlot.2 { notice = "主档或配套地形异常，已从上一次可读备份恢复。" }
             let world: WorldMap
             if Self.isNativeSwiftSave(data) {
-                // A Swift save: the full run and its geometry, no replay.
-                let opened = try await native.open(data, world: epoch)
+                let opened: (map: WorldMap?, state: Data, revision: UInt64)
+                var fromBackup = loadedSlot.2
+                do {
+                    opened = try await native.open(data, world: epoch)
+                } catch {
+                    // An explicit archive selection must not open a different world.
+                    try checkWorld(epoch)
+                    try Task.checkCancellation()
+                    guard expectedFingerprint == nil, !fromBackup, error is NativeArchiveOpenError else { throw error }
+                    let firstError = error
+                    let fallback = await Task.detached(priority: .userInitiated) {
+                        try? WorldSaveStore.backupAfterOpenFailure(data, primary: saveURL, backup: backupURL,
+                                                                  validate: WorldSaveCodec.validate)
+                    }.value
+                    try checkWorld(epoch)
+                    try Task.checkCancellation()
+                    guard let backup = fallback, Self.isNativeSwiftSave(backup) else { throw firstError }
+                    opened = try await native.open(backup, world: epoch)
+                    fromBackup = true
+                }
                 try checkWorld(epoch)
                 nativeRevision = opened.revision
                 await applyCloud()
                 try checkWorld(epoch)
                 await native.enableAppRules()
                 try checkWorld(epoch)
-                guard let mapData = opened.map else { throw EngineError.message("存档缺少地图") }
+                guard let decodedMap = opened.map else { throw EngineError.message("存档缺少地图") }
                 let loaded = try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared) in
                     try autoreleasepool {
-                        struct Saved: Decodable { let bin: String; let meta: WorldMeta }
-                        let m = try JSONDecoder().decode(Saved.self, from: mapData)
-                        guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
-                        let w = try WorldMap(binary: bin, meta: m.meta)
+                        let w = decodedMap
                         let openSt: GameState
                         if let directSt = EngineService.takeDirectState(opened.state) { openSt = directSt }
                         else if let binSt = BinaryStateWire.decode(opened.state) { openSt = binSt }
@@ -2434,6 +2446,8 @@ import LieguojiCore
                 }.value
                 try checkWorld(epoch)
                 CrashBreadcrumb.mark("cont.decoded")
+                beginCheckpointBranch(card: fromBackup ? nil : loadedSlot.1)
+                if fromBackup { notice = "主档或配套地形异常，已从上一次可读备份恢复。" }
                 MapLabelsView.clearImages()
                 BundleArt.clearCache()
                 InkPlayerHostView.clearCache()
@@ -2451,6 +2465,8 @@ import LieguojiCore
                 apply(loaded.1); lastSavedDay = loaded.1.day
                 world = loaded.0
             } else {
+                beginCheckpointBranch(card: loadedSlot.1)
+                if loadedSlot.2 { notice = "主档或配套地形异常，已从上一次可读备份恢复。" }
                 let saved = String(decoding: data, as: UTF8.self)
                 let webHost = ensureLegacyEngine()
                 await Task.yield()
@@ -3000,7 +3016,7 @@ import LieguojiCore
         await Task.yield()
         let text = try await webHost.call("nativeWorld()", timeout: 90)
         try checkWorld(epoch)
-        let opened = try await native.open(Data(text.utf8), world: epoch)
+        let opened = try await native.open(Data(text.utf8), world: epoch, requirePlayableMap: false)
         try checkWorld(epoch)
         nativeRevision = opened.revision
         try await finishHandOver(epoch, applyNewWorldRules: applyNewWorldRules, rebelMode: rebelMode)
@@ -4199,7 +4215,7 @@ import LieguojiCore
         let url = Self.saveURL, backup = Self.backupSaveURL
         do {
             try await Task.detached(priority: .utility) {
-                try LocalWorldArchive.write(data, to: url, card: card, backup: backup, ticket: ticket)
+                _ = try LocalWorldArchive.write(data, to: url, card: card, backup: backup, ticket: ticket)
             }.value
             return true
         } catch WorldSaveStore.Failure.outdated { return false }
@@ -4229,14 +4245,15 @@ import LieguojiCore
         guard let data = try? Data(contentsOf: url), (data.first == UInt8(ascii: "{") || Self.isNativeSwiftSave(data)) else { failure = "这不是列国纪存档。"; return }
         let backup = Self.saveURL.deletingLastPathComponent().appendingPathComponent("导入前备份.lgj")
         let target = Self.saveURL, ticket = WorldSaveStore.nextTicket()
+        let selected: String
         do {
-            try await Task.detached(priority: .utility) {
+            selected = try await Task.detached(priority: .utility) {
                 try WorldSaveCodec.validate(data)
                 let info = ArchivedWorld(id: UUID().uuidString, title: "导入的世界", date: "", nations: 0, day: 0, saved: Date(), branchID: UUID())
-                try LocalWorldArchive.write(data, to: target, card: info, backup: backup, ticket: ticket)
+                return try LocalWorldArchive.write(data, to: target, card: info, backup: backup, ticket: ticket)
             }.value
         } catch { failure = "存档无法写入：\(error.localizedDescription)"; return }
-        await continueGame()
+        await continueGame(expectedFingerprint: selected)
     }
 
     // MARK: armies on the map

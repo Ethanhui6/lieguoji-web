@@ -147,6 +147,7 @@ struct LandscapePlots {
     typealias P = SIMD2<Float>
     typealias Site = SIMD4<Float>   // centre, scale, bearing
     var trees = [Site]()
+    var ground = [[Site]](repeating:[],count:GroundPatch.allCases.count)
     var banks = [Site]()
     var fields = [Site]()
 
@@ -217,9 +218,29 @@ struct LandscapePlots {
             guard map.province[i] >= 0, (20...37).contains(map.elevation[i]) else { return nil }
             return P(map.sites[i*2],map.sites[i*2+1])
         }
+        func hash(_ i: Int) -> UInt32 {
+            var h = seed ^ (UInt32(truncatingIfNeeded:i) &* 2_654_435_761)
+            h = (h ^ (h >> 16)) &* 2_246_822_519
+            return h ^ (h >> 13)
+        }
+        let phase = Float(seed & 1023) * (2 * Float.pi / 1024)
         cells.take(2048) { i in
-            guard (5...9).contains(map.biome[i]), (22...36).contains(map.elevation[i]),
-                  !unsuitable.contains(i) else { return false }
+            guard !unsuitable.contains(i) else { return false }
+            if let kind = GroundPatch(biome:map.biome[i]) {
+                // Keep the settled plots already earmarked for crop beds.
+                guard map.elevation[i] >= 21 else { return false }
+                let center = P(map.sites[i*2],map.sites[i*2+1])
+                if plain(i) && hash(i) & 3 != 0 && !blocked.contains(center) { return false }
+                guard let site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),phase:phase)
+                else { return false }
+                let p = P(site.x,site.y), radius = kind.radius*site.z
+                guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
+                      !(bankReserve?.contains(p) ?? blocked.contains(p)), inside(p,i,radius:radius),
+                      water.nearest(to:p,within:radius+0.12) == nil else { return false }
+                result.ground[kind.rawValue].append(site)
+                return true
+            }
+            guard (5...9).contains(map.biome[i]), (22...36).contains(map.elevation[i]) else { return false }
             var h = seed ^ (UInt32(i) &* 2_654_435_761)
             h = (h ^ (h >> 16)) &* 2_246_822_519
             guard h & 3 == 0 else { return false }
@@ -242,13 +263,12 @@ struct LandscapePlots {
             for x in -1...1 { for y in -1...1 { claimed.insert(SIMD2(k.x+x,k.y+y)) } }
         }
         for site in result.trees { claim(P(site.x,site.y)) }
+        for i in result.ground.indices {
+            result.ground[i].sort(by:ordered)
+            for site in result.ground[i] { claim(P(site.x,site.y)) }
+        }
 
         let lakes = Set(InlandWater.lakeCells(map))
-        func hash(_ i: Int) -> UInt32 {
-            var h = seed ^ (UInt32(truncatingIfNeeded:i) &* 2_654_435_761)
-            h = (h ^ (h >> 16)) &* 2_246_822_519
-            return h ^ (h >> 13)
-        }
         func canGrow(_ i: Int) -> Bool {
             map.province[i] >= 0 && (20...37).contains(map.elevation[i]) &&
                 ((3...9).contains(map.biome[i]) || map.biome[i] == 12)
@@ -346,6 +366,71 @@ struct LandscapePlots {
         }
         result.fields.sort(by:ordered)
         return result
+    }
+}
+
+/// Low relief uses the ordinary near-view mesh, lighting and weather pass.
+/// Kinds share the grove budget, both across the map and on screen.
+enum GroundPatch: Int, CaseIterable {
+    typealias V = SIMD3<Float>
+    typealias P = SIMD2<Float>
+    case grass
+
+    init?(biome: UInt8) {
+        switch biome {
+        case 3, 4: self = .grass
+        default: return nil
+        }
+    }
+
+    var radius: Float { 0.85 }
+
+    func placement(_ center: P, biome: UInt8, roll: UInt32, phase: Float) -> SIMD4<Float>? {
+        // Continuous changes in density break up the original site lattice.
+        let band = sin(center.x*0.074 + center.y*0.052 + phase)
+                 * cos(center.y*0.101 - center.x*0.036)
+        let chance = Float((roll >> 8) & 255) / 255
+        let size = Float((roll >> 16) & 255) / 255
+        let bearing = Float(roll & 255) * (2 * Float.pi / 256)
+        let spot = center + P(cos(bearing),sin(bearing)) * (0.32 + 0.57*size)
+        switch self {
+        case .grass:
+            let dry = biome == 3
+            guard chance < (dry ? 0.36 : 0.62) + band * 0.24 else { return nil }
+            let scale = (dry ? 0.68 : 0.82) + size * 0.27
+            return SIMD4(spot.x,spot.y,scale,bearing + band*0.45)
+        }
+    }
+
+    func mesh() -> [PalaceMesh.Vertex] {
+        var out = [PalaceMesh.Vertex]()
+        func face(_ a: V, _ b: V, _ c: V, _ dye: V) {
+            for p in [a,b,c] {
+                out.append(PalaceMesh.Vertex(site:SIMD4(p,0),paint:SIMD4(dye,0)))
+            }
+        }
+        switch self {
+        case .grass:
+            // Three asymmetric tussocks. Each leaf bends away from the root
+            // along its own crease, exposing the lighter side at the tip.
+            func tuft(_ center: V, _ scale: Float, _ turn: Float, _ dye: V) {
+                for i in 0..<4 {
+                    let angle = turn + Float(i)*2.39
+                    let axis = V(cos(angle),sin(angle),0)
+                    let side = V(-axis.y,axis.x,0) * (0.064*scale)
+                    let root = center + axis * (0.06*scale)
+                    let knee = root - side*0.66 + (axis*0.056 + V(0,0,0.15))*scale
+                    let lift = 0.31 + 0.046*Float((i*3)%4)
+                    let tip = root + (axis*0.19 + V(0.081,0.024,lift))*scale
+                    face(root-side,root+side,knee,dye*0.76)
+                    face(knee,root+side,tip,dye*(0.95+Float(i)*0.071))
+                }
+            }
+            tuft(V(-0.27,0.11,0),0.87,0.63,V(0.40,0.51,0.22))
+            tuft(V(0.07,-0.23,0),1.0,0.96,V(0.58,0.59,0.27))
+            tuft(V(0.38,0.19,0),0.65,1.72,V(0.48,0.56,0.25))
+        }
+        return out
     }
 }
 

@@ -461,6 +461,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var groveAttempt: UInt?
     private var groveBatch = [PalaceAssets.Placement]()
     private static let groveMesh = ForestEdge.mesh()
+    private static let groundMeshes = GroundPatch.allCases.map { $0.mesh() }
     private static let bankMesh = BankReeds.mesh()
     private static let fieldMesh = FieldBanks.mesh()
 
@@ -490,8 +491,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let close = min(1,(u.scale - 14)/7)
         let growth = close * close * (3 - 2*close)
         var bound = false
-        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false) {
-            guard !sites.isEmpty, !mesh.isEmpty else { return }
+        @discardableResult
+        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false) -> Int {
+            guard limit > 0, !sites.isEmpty, !mesh.isEmpty else { return 0 }
             groveBatch.removeAll(keepingCapacity:true)
             var lo = 0, hi = sites.count
             while lo < hi {
@@ -507,9 +509,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     basis:SIMD4(cos(site.w),sin(site.w),1,1),
                     offset:SIMD4(0,0,width,field ? -0.25 : 0)))
             }
-            guard !groveBatch.isEmpty else { return }
+            guard !groveBatch.isEmpty else { return 0 }
             // Both inline arguments must fit under Metal's 4 KiB limit.
-            guard mesh.count * MemoryLayout<PalaceMesh.Vertex>.stride <= 4096 else { return }
+            guard mesh.count * MemoryLayout<PalaceMesh.Vertex>.stride <= 4096 else { return 0 }
             if !bound {
                 encoder.setDepthStencilState(assets.depth)
                 encoder.setRenderPipelineState(assets.pipeline)
@@ -524,8 +526,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
             }
             encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:groveBatch.count)
+            return groveBatch.count
         }
-        draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
+        var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
+        for i in Self.groundMeshes.indices where remaining > 0 {
+            let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining)
+            remaining -= used
+        }
         draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
         draw(landscapePlots.fields, mesh:Self.fieldMesh, limit:32, field:true)
         if bound { encoder.setDepthStencilState(restore) }

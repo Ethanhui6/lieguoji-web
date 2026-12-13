@@ -52,9 +52,32 @@ import LieguojiCore
         for file in CommandLine.arguments.dropFirst(2) {
             let game = try NativeEngine(world: Data(contentsOf:URL(fileURLWithPath:file)),requirePlayableMap:true)
             let map = game.directMap!
-            let sites = ForestEdge.sites(map)
-            precondition(sites == ForestEdge.sites(map) && sites.count <= 2048)
+            let plots = LandscapePlots.prepare(map), again = LandscapePlots.prepare(map)
+            let sites = plots.trees
+            precondition(sites == again.trees && plots.ground == again.ground)
+            precondition(plots.ground.reduce(sites.count) { $0 + $1.count } <= 2048)
             let picker = CellPicker(map: map), water = RiverBankIndex(map.rivers)
+            for kind in GroundPatch.allCases {
+                let mesh = kind.mesh()
+                precondition(!mesh.isEmpty && mesh.count <= 72 && mesh.count.isMultiple(of:3))
+                precondition(mesh.allSatisfy { hypot($0.site.x,$0.site.y) <= kind.radius && $0.site.z >= 0 })
+                precondition(mesh.contains { $0.site.z >= 0.16 })
+                var lastX = -Float.infinity
+                for site in plots.ground[kind.rawValue] {
+                    let p = SIMD2(site.x,site.y), cell = picker.cell(atX:site.x,y:site.y)!
+                    precondition(site.x >= lastX && site.w.isFinite && site.z > 0)
+                    lastX = site.x
+                    precondition(map.isLand(cell) && GroundPatch(biome:map.biome[cell]) == kind)
+                    precondition(water.nearest(to:p,within:kind.radius*site.z) == nil)
+                    precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
+                    let dx = SIMD2(cos(site.w),sin(site.w))*site.z, dy = SIMD2(-dx.y,dx.x)
+                    for vertex in mesh {
+                        let q = p + dx*vertex.site.x + dy*vertex.site.y
+                        precondition(picker.cell(atX:q.x,y:q.y) == cell)
+                    }
+                }
+                print(file,kind,plots.ground[kind.rawValue].count)
+            }
             for site in sites {
                 let p = SIMD2(site.x,site.y)
                 let cell = picker.cell(atX:site.x,y:site.y)!

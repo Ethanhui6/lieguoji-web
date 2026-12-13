@@ -258,10 +258,13 @@ public enum RunWindow {
                 PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS.str(next)
                 var detachInfo: (detachedTroops: Int, consolidationDays: Int) = (0, 0)
                 if appActiveHere {
+                    // The army that broke the wall can differ from both the
+                    // strongest besieger and the ally receiving the province.
+                    let victors = rawNext == attacker ? attackers : group.filter { $0.fieldString("nationId") == rawNext }
                     detachInfo = SiegeGarrisonEngine.onProvinceCaptured(
                         r, province: p, provinceId: pid,
                         oldController: old, newController: next,
-                        capturingArmies: attackers, day: curDay, soa: soa
+                        capturingArmies: victors, day: curDay, soa: soa
                     )
                 }
                 // 领土易主后使共享补给图失效，下一州按需重建，保证 100% 精确一致

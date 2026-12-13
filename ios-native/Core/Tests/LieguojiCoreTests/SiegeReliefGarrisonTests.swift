@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import LieguojiCore
 
@@ -60,6 +61,85 @@ final class SiegeReliefGarrisonTests: XCTestCase {
         r.upperCombat.provinces["p1"].storedDefense = JS(1.0)
         SiegeGarrisonEngine.vacateGarrison(r, provinceId: "p1")
         XCTAssertTrue(SiegeGarrisonEngine.isTrulyEmptyCity(r, province: p, provinceId: "p1", defendersEmpty: true, day: 100))
+    }
+
+    func testActualBreachSuppliesGarrisonEvenWhenAnotherArmyLeadsSiege() throws {
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        func read(_ path: String) throws -> Data { try Data(contentsOf: resources.appendingPathComponent(path)) }
+        try NativeEngine.loadCatalogs(traits: read("Catalog/traits.json"), nobleCultures: read("Catalog/noble-cultures.json"),
+                                      cultures: read("World/cultures.json"))
+        let saved = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        defer {
+            UnitKinds.enabled = saved
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        for allies in [false,true] {
+            defer { Session.uninstall() }
+            let engine = try NativeEngine(world: Data(contentsOf: here.appendingPathComponent("Golden/bridge-world.json")))
+            engine.enableAppRules()
+            let r = engine.run, bridge = try XCTUnwrap(Armies.bridge)
+            let sites = Set(r.world.cities.asArray.map { $0.provinceId.asString })
+            let i = try XCTUnwrap(r.world.provinces.asArray.firstIndex { sites.contains($0.id.asString) })
+            let p = r.world.provinces[i], pid = p.id.asString, owner = p.controller.asString
+            let cell = try XCTUnwrap(bridge.graph.targetCell(province: i)), city = bridge.graph.targets[i]
+            var nations: Set<String> = [owner]
+            let units = Array(r.world.armies.asArray.filter { nations.insert($0.nationId.asString).inserted }.prefix(2))
+            guard units.count == 2 else { return XCTFail("Need two different invading nations") }
+            func war(_ a: String, _ b: String) -> JS {
+                let rel = JS.object()
+                rel.a = JS(a); rel.b = JS(b); rel.status = JS("war")
+                return rel
+            }
+            func place(_ a: JS, at point: TravelPoint, status: String) {
+                let t = JS.object()
+                t.version = JS(1); t.armyId = a.id.clone()
+                bridge.write(.stationed(at: point, cell: cell), to: t)
+                r.armyPositions.records[a.id.asString] = t
+                a.status = JS(status); a.troops = JS(12000)
+            }
+            r.world.armies = .array(allies ? Array(units.reversed()) : units)
+            r.world.statecraft.relations = .array(units.map { war(owner, $0.nationId.asString) })
+            r.vassals.records = .array()
+            r.alliances.records = .array()
+            if allies {
+                let pact = JS.object()
+                pact.members = .array(units.map { $0.nationId.clone() })
+                r.alliances.records.push(pact)
+            } else {
+                r.world.statecraft.relations.push(war(units[0].nationId.asString, units[1].nationId.asString))
+            }
+            for a in units { place(a, at: city, status: "idle") }
+            r.occupation.sieges = .array()
+            // Enough guards to prevent a free takeover, below the counterattack threshold.
+            let guardUnit = SiegeGarrisonEngine.ensureGarrison(r, province: p, provinceId: pid, day: r.world.day.asInt)
+            guardUnit.troops = JS(130)
+            RunWindow.occupy(r, now: 0, due: [])
+            let siege = try XCTUnwrap(r.occupation.sieges.asArray.first { $0.provinceId.asString == pid })
+            let lead = try XCTUnwrap(units.first { $0.nationId.asString == siege.attacker.asString })
+            let winner = try XCTUnwrap(units.first { $0 !== lead })
+            p.legalOwner = allies ? lead.nationId.clone() : JS(owner)
+            let back = winner.clone(), far = winner.clone()
+            back.id = JS("retreating-column"); far.id = JS("distant-column")
+            place(back, at: city, status: "retreating")
+            place(far, at: TravelPoint(x: city.x + 50 * r.scale.asNumber, y: city.y), status: "idle")
+            r.world.armies.push(back); r.world.armies.push(far)
+            siege.resistance = JS(0.00001)
+            RunWindow.occupy(r, now: 1, due: [Daily.key("army", winner.id.asString)])
+            let controller = allies ? lead.nationId.asString : winner.nationId.asString
+            XCTAssertEqual(p.controller.asString, controller)
+            XCTAssertEqual(guardUnit.controller.asString, controller)
+            XCTAssertEqual(r.occupation.sieges.length, 0)
+            XCTAssertEqual(lead.troops.asInt, 12000)
+            XCTAssertEqual(back.troops.asInt, 12000)
+            XCTAssertEqual(far.troops.asInt, 12000)
+            XCTAssertGreaterThan(guardUnit.troops.asInt, 0)
+            XCTAssertEqual(12000 - winner.troops.asInt, guardUnit.troops.asInt)
+        }
     }
 
     func testCaptureDetachesOccupationGarrisonAndPreventsInstantFlipBack() {

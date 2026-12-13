@@ -4,7 +4,7 @@
 
 ## 本批十版 · 40.7.4 至 40.8.3
 
-**本地已提交 10/10 版。** 上版 [40.7.3 已推送](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49134540080)，包含 40.5.4 至 40.7.3 的全部改动。[已发布的安装包](https://github.com/Ethanhui6/lieguoji-web/releases/latest)。
+**本地已提交 10/10 版。** [40.7.3 的淞沪剧本未通过](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49134540080)，未发布安装包。修复并入 40.8.3。[已发布的安装包](https://github.com/Ethanhui6/lieguoji-web/releases/latest)。
 
 | 版本 | 原计划 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|
@@ -20,6 +20,8 @@
 | 40.8.3 | 城02、城03 | 从街区到码头的通路沿岸衔接，改善硬折角与路面接缝 | Codex 港区 | 已提交 |
 
 [上一批十版](#batch472) · [对照原计划](#sandbox445) · [玩家更新志](../CHANGELOG.md)
+
+**淞沪剧本修复**　对照同一剧本，第 55 天先头部队仍在海上，第 60 天已经跨入上海陆地并交战，所在地却仍是济州。以部队实际所在的陆地为准，海上航段不提前计入抵达，保留原来的行军速度和验收条件。
 
 ### 反重力复盘与分工依据
 

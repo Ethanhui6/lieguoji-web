@@ -667,7 +667,7 @@ public enum RunWindow {
             }
         }
         let tEntry = Profile.mark()
-        var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
+        var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double, army: JS)]()
         if !activeArmyIds.isEmpty {
             let speedCtx = ForceMotion.NationSpeedContext.cached(r, soa: soa)
             let unitsObj = r.units
@@ -706,7 +706,7 @@ public enum RunWindow {
                 )
                 entry[id] = (nIdx, anchorIdx, statusStr == "retreating",
                              !hasReorg || reorgActive[id].isNull, safeBase,
-                             unitMul)
+                             unitMul, a)
                 foundCount += 1
                 if foundCount >= needCount { break }
             }
@@ -771,7 +771,20 @@ public enum RunWindow {
                     wroteAnyTravel = true
                     // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
                     bridge.remember(t, m.travel)
-                    if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
+                    if m.kind == .army {
+                        let cell = g.location(m.travel).cell
+                        Armies.spaceCache[m.id] = (t, cell)
+                        // A landing can enter combat before the last leg ends. Only a real
+                        // sea-to-land crossing changes the army's shore, never its origin.
+                        if homeward, UnitKinds.enabled, !g.isSea(cell),
+                           item.prev.crossed != m.travel.crossed || item.prev.leg != m.travel.leg,
+                           g.isSea(g.location(item.prev).cell), let army = entry[m.id]?.army {
+                            let province = Int(g.provinces[cell])
+                            if province < r.world.provinces.length {
+                                army.provinceId = r.world.provinces[province].id.clone()
+                            }
+                        }
+                    }
                 }
             }
             if wroteAnyTravel {

@@ -276,6 +276,7 @@ final class MetalLabelRenderer {
     private var nationalMotionEnds: CFTimeInterval = 0
     private var bakedPlacementOrder: [Int]?
     private var cityItems: [CityItem] = []
+    private var tierIndex = CityLabelIndex()
     private var cityViewport = CityViewport(points: [], width: 0, height: 0)
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
@@ -301,6 +302,10 @@ final class MetalLabelRenderer {
         didSet { if oldValue != lensBounds { cityFrame = nil } }
     }
     private var precinctAnchors = Set<SIMD2<Float>>()
+    /// Correct only display coordinates. Game actions and identity use the original site.
+    var lakeCenters: [SIMD2<Float>: SIMD2<Float>] = [:] {
+        didSet { if oldValue != lakeCenters { cityFrame = nil } }
+    }
     func setSettlementModels(_ items: [SettlementLayout.Instance], precincts: Set<SIMD2<Float>> = []) {
         guard models != items || precinctAnchors != precincts else { return }
         models = items
@@ -757,7 +762,7 @@ final class MetalLabelRenderer {
             let gx = Int32(max(-1_000_000, min(1_000_000, floor(c.x * invCell))))
             let gy = Int32(max(-1_000_000, min(1_000_000, floor(c.y * invCell))))
             let radius: Int32 = c.isCapital ? 3 : 2
-            for ox in -radius...radius {
+            neighbours: for ox in -radius...radius {
                 for oy in -radius...radius {
                     guard let bucket = grid[cellKey(gx &+ ox, gy &+ oy)] else { continue }
                     for idx in bucket {
@@ -769,6 +774,7 @@ final class MetalLabelRenderer {
                         let sepScale = min(needX, needY)
                         if sepScale > reqScale {
                             reqScale = min(14.0, sepScale)
+                            if reqScale >= (c.isCapital ? 5.2 : 14.0) { break neighbours }
                         }
                     }
                 }
@@ -798,6 +804,7 @@ final class MetalLabelRenderer {
             }
         }
         cityItems = result
+        tierIndex = CityLabelIndex(result.map { ($0.tier, $0.province) })
         cityViewport = CityViewport(points: result.map { (Double($0.x), Double($0.y)) },
                                     width: Double(map.width), height: Double(map.height))
         cityTextGrid = MapLODLayout.SpatialGrid()
@@ -1473,13 +1480,15 @@ final class MetalLabelRenderer {
         candidates.reserveCapacity(min(cityItems.count, 240))
         var fontPxByIdx = [Int: Float]()
 
-        for idx in cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH) {
+        let displayed = tierIndex.visible(scale: scale, selection: selectedProvince)
+            ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH)
+        for idx in displayed {
             let c = cityItems[idx]
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
             if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { continue }
             let anchor = SIMD2(c.x,c.y)
             let model = modelLabels[anchor]
-            let origin = model?.center ?? anchor
+            let origin = model?.center ?? lakeCenters[anchor] ?? anchor
             let projected = project(origin.x - cx, origin.y - cy)
             let sx = projected.x, sy = projected.y
             let modelRadius = model?.radius
@@ -1494,7 +1503,7 @@ final class MetalLabelRenderer {
             if showIcons && emFade > 0.02 && modelRadius == nil {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
-                emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
+                emitCityEmblem(worldX: origin.x, worldY: origin.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
                 // 兵力与军团数的避让对象包含城标本身，即使城名被关闭也保留命中空间。
                 let pad = emblemR + 1.5
                 cityTextGrid.insert(.init(minX: sx - pad, maxX: sx + pad, minY: sy - pad, maxY: sy + pad))
@@ -1599,7 +1608,7 @@ final class MetalLabelRenderer {
                 let g: Float = c.isCapital ? 0.208 : 0.114
                 let b: Float = c.isCapital ? 0.082 : 0.090
                 let anchor = SIMD2(c.x,c.y)
-                let origin = modelLabels[anchor]?.center ?? anchor
+                let origin = modelLabels[anchor]?.center ?? lakeCenters[anchor] ?? anchor
                 emitGlyphEntries(
                     entries,
                     totalAdv: cityItems[idx].cachedTotalAdv,

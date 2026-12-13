@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.3.5 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】原地守城的部队不再为了显示交战而冲到城外又跳回。真正的行军、登船和撤退仍按各自位置推进。
+// 40.3.6 · 应用与行宫共用下方读取的 release_notes.json。
+// 【流畅与不卡顿】缩远后优先查找当前应显示的城名和选中地点，减少大地图移动时反复检查远处小城的次数。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

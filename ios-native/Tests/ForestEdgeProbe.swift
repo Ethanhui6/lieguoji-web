@@ -64,18 +64,39 @@ import LieguojiCore
         for file in CommandLine.arguments.dropFirst(2) {
             let game = try NativeEngine(world: Data(contentsOf:URL(fileURLWithPath:file)),requirePlayableMap:true)
             let map = game.directMap!
+            let picker = CellPicker(map:map)
+            let towns = SettlementLayout(map,picker:picker)
+            var lots = [SIMD3<Float>](repeating:.zero,count:map.meta.cities.count)
+            towns.forEachTownFootprint { city, center, radius in
+                lots[city] = SIMD3(center.x,center.y,radius)
+            }
             let relief = MountainRelief(map)
-            let plots = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0) }
-            let again = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0) }
+            let plots = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots) }
+            let again = relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots) }
             precondition(plots.supports == again.supports)
             let sites = plots.trees
             precondition(sites == again.trees && plots.ground == again.ground)
             precondition(plots.ground.reduce(sites.count) { $0 + $1.count } <= 2048)
-            let picker = CellPicker(map: map), water = RiverBankIndex(map.rivers)
-            var highTrees = 0
+            let water = RiverBankIndex(map.rivers)
+            var highTrees = 0, townTrees = 0
+            func checkTown(_ p: P, tree: Bool) {
+                var reclaimed = false
+                for (i,city) in map.meta.cities.enumerated() {
+                    let distance = hypot(city.x-p.x,city.y-p.y), lot = lots[i]
+                    guard tree, lot.z > 0 else { precondition(distance > 15); continue }
+                    precondition(distance > 2 && hypot(lot.x-p.x,lot.y-p.y) > lot.z+1.55)
+                    if distance <= 15 { reclaimed = true }
+                }
+                if reclaimed { townTrees += 1 }
+            }
             func clearRoads(_ p: P) -> Bool {
                 for road in map.cityRoads {
-                    for (a,b) in [(road.start,road.crossing),(road.crossing,road.end)] {
+                    var segments = [(road.start,road.crossing),(road.crossing,road.end)]
+                    if let upstream = road.upstream {
+                        segments.append((upstream.start,upstream.crossing))
+                        segments.append((upstream.crossing,road.start))
+                    }
+                    for (a,b) in segments {
                         let d = b-a, u = p-a
                         let t = min(1,max(0,(u.x*d.x+u.y*d.y)/max(1e-7,d.x*d.x+d.y*d.y)))
                         let r = u-d*t
@@ -107,7 +128,7 @@ import LieguojiCore
                         precondition(support.z > 0 && support.w == Float(map.elevation[cell]))
                         precondition(p == P(map.sites[cell*2],map.sites[cell*2+1]))
                     }
-                    precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
+                    checkTown(p,tree:kind.forest)
                     let dx = SIMD2(cos(site.w),sin(site.w))*site.z, dy = SIMD2(-dx.y,dx.x)
                     for vertex in mesh {
                         let q = p + dx*vertex.site.x + dy*vertex.site.y
@@ -121,8 +142,9 @@ import LieguojiCore
                 let cell = picker.cell(atX:site.x,y:site.y)!
                 precondition(map.isLand(cell) && GroundPatch(map,cell:cell) == .pine && clearRoads(p))
                 precondition(water.nearest(to:p,within:1) == nil)
-                precondition(map.meta.cities.allSatisfy { hypot($0.x-site.x,$0.y-site.y) > 15 })
+                checkTown(p,tree:true)
             }
+            print(file,"town trees",townTrees,"upstream",map.cityRoads.filter { $0.upstream != nil }.count)
             print(file,"flat pine",sites.count,"slope groves",highTrees,"raised",plots.supports.count,
                   "total",plots.ground.reduce(sites.count) { $0 + $1.count },"cells",map.cellCount)
         }

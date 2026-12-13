@@ -479,17 +479,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
         guard !released, !ridgeBusy, groveAttempt != layoutGeneration else { return }
+        guard settlementLayout != nil || map.meta.cities.isEmpty else { prepareSettlementLayout(); return }
         let generation = layoutGeneration, source = map, relief = ridges?.vertices
+        let towns = settlementLayout
         groveAttempt = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
+            // One snapshot per layout, never a scan as the player pans.
+            var lots = [SIMD3<Float>](repeating:.zero,count:source.meta.cities.count)
+            towns?.forEachTownFootprint { city, center, radius in
+                if lots.indices.contains(city) { lots[city] = SIMD3(center.x,center.y,radius) }
+            }
             let sites: LandscapePlots
             if let relief {
                 sites = withExtendedLifetime(relief) {
                     let bytes = UnsafeRawBufferPointer(start:relief.contents(),count:relief.length)
-                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self))
+                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self),lots:lots)
                 }
             } else {
-                sites = LandscapePlots.prepare(source)
+                sites = LandscapePlots.prepare(source,lots:lots)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.layoutGeneration == generation,
@@ -2561,7 +2568,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 })
             }
         }
-        if !sameCities || next.coast.count != map.coast.count || next.rivers.count != map.rivers.count {
+        if !sameCities || next.coast.count != map.coast.count || next.rivers.count != map.rivers.count ||
+            next.cityRoads != map.cityRoads {
             if !sameCities { openingStyles = SettlementLayout.openingStyles(next) }
             invalidateSettlements()
         }

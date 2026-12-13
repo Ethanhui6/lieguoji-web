@@ -23,8 +23,8 @@ struct LandscapeClearance {
     /// Low reeds can sit closer to the street than full-size farmland.
     /// The two grids share the existing ceiling. If a very large map already
     /// uses most of it, keep the original conservative grid for both layers.
-    func bankGrid(width: Float, height: Float) -> Self? {
-        let free = Self.bitBudget - bits.count*64
+    func bankGrid(width: Float, height: Float, alongside other: Self? = nil) -> Self? {
+        let free = Self.bitBudget - (bits.count + (other?.bits.count ?? 0))*64
         guard free >= 64, ceil(width/step)*ceil(height/step) <= Float(free) else { return nil }
         return Self(width:width,height:height,spacing:2,capacity:free)
     }
@@ -55,12 +55,31 @@ struct LandscapeClearance {
     }
 
     mutating func reserve(_ road: CityRoad) {
+        if let upstream = road.upstream {
+            reserve(upstream.start,upstream.crossing,margin:2)
+            reserve(upstream.crossing,road.start,margin:2)
+        }
         reserve(road.start,road.crossing,margin:2)
         reserve(road.crossing,road.end,margin:2)
         // An approach whose turn is already inside the city reserve can
         // bypass that turn and go straight to the visible gate.
         let turn = road.crossing-road.end
         if max(abs(turn.x),abs(turn.y)) <= 15 { reserve(road.start,road.end,margin:2) }
+    }
+
+    /// Every possible landing is inside the full-size lot. Reserve a
+    /// widening approach from either the final bend or the upstream gate
+    /// in case a shifted district no longer needs that bend.
+    mutating func reserveEntrances(_ road: CityRoad, lot: SIMD3<Float>) {
+        let center = P(lot.x,lot.y)
+        func ray(_ start: P, _ part: Int) -> P { start + (center-start)*(Float(part)*0.25) }
+        for i in 1...4 {
+            let margin = 2 + lot.z*Float(i)*0.25
+            reserve(ray(road.crossing,i-1),ray(road.crossing,i),margin:margin)
+            if road.start != road.crossing {
+                reserve(ray(road.start,i-1),ray(road.start,i),margin:margin)
+            }
+        }
     }
 
     mutating func reserve(_ start: P, _ end: P, margin: Float) {
@@ -155,7 +174,10 @@ struct LandscapePlots {
     var banks = [Site]()
     var fields = [Site]()
 
-    static func prepare(_ map: WorldMap, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil) -> Self {
+    // Lots are indexed by city. XY is the corrected dry centre, Z the
+    // maximum district and landing radius across eras. Zero means unknown.
+    static func prepare(_ map: WorldMap, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil,
+                        lots: [SIMD3<Float>] = []) -> Self {
         let n = map.cellCount
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
@@ -164,14 +186,36 @@ struct LandscapePlots {
         let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
         var blocked = LandscapeClearance(width:map.width,height:map.height)
         var bankReserve = blocked.bankGrid(width:map.width,height:map.height)
-        for city in map.meta.cities {
+        // Use only spare bits of the existing 256 KiB clearance budget.
+        // When there is no spare grid, retain the original town clearances.
+        let known = !lots.isEmpty && lots.count == map.meta.cities.count
+        var woods = known ? blocked.bankGrid(width:map.width,height:map.height,alongside:bankReserve) : nil
+        func footprint(_ i: Int) -> SIMD3<Float>? {
+            guard known, lots.indices.contains(i) else { return nil }
+            let p = lots[i]
+            guard p.x >= 0, p.x < map.width, p.y >= 0, p.y < map.height,
+                  p.z > 0, p.z.isFinite else { return nil }
+            return p
+        }
+        for (i,city) in map.meta.cities.enumerated() {
             let p = P(city.x,city.y)
             blocked.reserve(p,p,margin:15)
             bankReserve?.reserveTown(p,radius:15)
+            if let lot = footprint(i) {
+                let at = P(lot.x,lot.y)
+                // A crown fits in one unit. Keep an additional margin at
+                // the wall, plus the link back to the true order anchor.
+                woods?.reserveTown(at,radius:lot.z+1.55)
+                woods?.reserve(p,at,margin:2)
+            } else {
+                woods?.reserveTown(p,radius:15)
+            }
         }
         for road in map.cityRoads {
             blocked.reserve(road)
             bankReserve?.reserve(road)
+            woods?.reserve(road)
+            if let lot = footprint(road.city) { woods?.reserveEntrances(road,lot:lot) }
         }
         // Follow the local contour instead of lining fields up on a screen grid.
         // Use settled lowland plains and grassland. This marks no economic land use.
@@ -268,8 +312,9 @@ struct LandscapePlots {
             // coordinate, even when the flatland kit uses lateral jitter.
             if onRidge { site.x = center.x; site.y = center.y }
             let p = P(site.x,site.y), radius = max(kind.forest ? 1 : 0,kind.radius*site.z)
+            let reserved = (kind.forest ? woods : nil)?.contains(p) ?? bankReserve?.contains(p) ?? blocked.contains(p)
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                  !(bankReserve?.contains(p) ?? blocked.contains(p)), inside(p,i,radius:radius),
+                  !reserved, inside(p,i,radius:radius),
                   water.nearest(to:p,within:radius+0.12) == nil else { return false }
             if onRidge { high.insert(p) }
             if kind == .pine && !onRidge { result.trees.append(site) }

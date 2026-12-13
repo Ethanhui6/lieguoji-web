@@ -208,6 +208,22 @@ import LieguojiCore
             detached(state)
         }
 
+        // A return voyage clears the original target. Only the actual port
+        // and the army's next destination may identify its new bank.
+        var back = base
+        back.armies = [try changing(unit, ["travel":"moving","pathPoints":[4,6],"destination":15])]
+        back.fleets = [try changing(fleet, ["travel":"arrived"])]
+        back.passages = [try changing(passage, ["stage":"landing","loaded":false,"destinationPortId":"return"])]
+        var pier = GameState.Port(province:15,x:44,y:66,owner:0,occupier:0,value:1)
+        pier.id = "return"
+        back.ports = [pier]
+        let ramp = PassageManifest(back).transfer(for:back.armies[0])
+        precondition(ramp == ShoreTransfer(ship:SIMD2(3,4),land:SIMD2(4,6),province:15,landing:true))
+        for ports in [[], [pier,pier], [try changing(pier,["id":"old"])], [try changing(pier,["province":7])]] {
+            back.ports = ports
+            precondition(PassageManifest(back).transfer(for:back.armies[0]) == nil)
+        }
+
         // Cancellation is recorded as a closed trip, never as a current assignment.
         var closed = try changing(passage, ["stage":"closed", "id":"previous", "reason":"岸上改令"])
         closed.loaded = nil
@@ -254,6 +270,31 @@ import LieguojiCore
         duplicate = base
         duplicate.fleets!.append(fleet)
         detached(duplicate)
+        // A lost, empty or foreign second record is just as ambiguous as a
+        // live duplicate. Never let roster ordering decide who carries a unit.
+        for changes: [String:Any] in [["status":"lost"],["ships":0],["nation":1]] {
+            let stale = try changing(fleet,changes)
+            for pair in [[stale,fleet],[fleet,stale]] {
+                var copy = base
+                copy.fleets = pair
+                detached(copy)
+                precondition(PassageManifest(copy).trip(on:"f") == nil)
+            }
+        }
+        for stage in ["boarding","landing"] {
+            var state = base
+            state.passages = [try changing(passage,["stage":stage,"loaded":false])]
+            let berthed = try changing(fleet,["travel":"arrived"])
+            state.fleets = [berthed]
+            precondition(PassageManifest(binary(state)).crossing("a"))
+            for boats in [[],[fleet],[try changing(berthed,["status":"lost"])],[berthed,berthed]] {
+                state.fleets = boats
+                let manifest = PassageManifest(state)
+                precondition(!manifest.crossing("a") && !manifest.atBerth("f"))
+                precondition(manifest.transfer(for:unit) == nil)
+                precondition(manifest.mark(on:"f") == nil && manifest.mark(for:"a") == nil)
+            }
+        }
         for edits in [["id":"u","fleetId":"g"],["id":"u","armyId":"b"],["armyId":"b","fleetId":"g"]] {
             var state = base
             state.armies.append(try changing(unit, ["id":"b"]))

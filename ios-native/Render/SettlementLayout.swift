@@ -256,6 +256,23 @@ struct SettlementLayout: Sendable {
         var mainStreet: SIMD2<Float>?
         var adjacentPalace: (city: Int, radius: Float)?
         var room: Float { min(clearance, neighbor) }
+        /// Full-size ground clearance over all eras and capital states.
+        var footprint: Float {
+            var extent: Float = 0
+            func include(capital: Bool?, modern: Bool) {
+                let size = scaleClass(capital:capital,modern:modern)
+                let factor = min(size.target,room/size.radius)
+                extent = max(extent, factor*size.radius)
+                if let edge = frontage(factor:factor,radius:size.radius) {
+                    extent = max(extent,edge.distance+1.95*factor)
+                }
+            }
+            include(capital:nil,modern:false)
+            include(capital:true,modern:false)
+            include(capital:false,modern:false)
+            include(capital:nil,modern:true)
+            return extent
+        }
         func scaleClass(capital: Bool?, modern: Bool) -> (palace: Bool, medium: Bool, target: Float, radius: Float) {
             let palace = capital == true && !modern
             let portTown = modern && reclaimedCoast && isSeat && room >= 2.85
@@ -657,8 +674,7 @@ struct SettlementLayout: Sendable {
         let safeRoads = !map.cityRoads.isEmpty && !map.edges.isEmpty && map.edges.allSatisfy {
             ($0.a < 0 || Int($0.a) < count) && ($0.b < 0 || Int($0.b) < count)
         }
-        let approaches = safeRoads ? SettlementRoads(map: map, picker: picker, roads: map.cityRoads) : nil
-        roads = approaches
+        var approaches = safeRoads ? SettlementRoads(map: map, picker: picker, roads: map.cityRoads) : nil
         let cities = map.meta.cities, marks = MapLayers.cityMarks(map)
         let styles = openingStyles ?? Self.openingStyles(map)
         let courts = Set(map.meta.nations.compactMap { nation -> Int? in
@@ -1110,8 +1126,17 @@ struct SettlementLayout: Sendable {
         }
         lakeCenters = displayCenters
         plots = points
+        approaches?.reserveTowns(points.map { ($0.index,$0.center,$0.footprint) })
+        roads = approaches
     }
 
+
+    /// Conservative bounds at full zoom, including a possible capital or
+    /// change of era. Ground details use the same corrected sites as the
+    /// visible neighbourhoods, without instantiating a camera or any meshes.
+    func forEachTownFootprint(_ visit: (_ city: Int, _ center: SIMD2<Float>, _ radius: Float) -> Void) {
+        for plot in plots { visit(plot.index,plot.center,plot.footprint) }
+    }
 
     /// A genuine historical seafront. The renderer separately confirms that
     /// the requested hoist was actually drawn before taking the picture.

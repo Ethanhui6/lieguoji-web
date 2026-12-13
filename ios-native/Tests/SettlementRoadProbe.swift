@@ -78,6 +78,8 @@ import LieguojiCore
         var narrow = 0, tails = 0, restored = [String]()
         var inspected = 0, foreign = 0, drySeats = 0, piers = 0
         var mouths = 0, turnarounds = 0, junctions = 0
+        var extended = 0, tapered = 0
+        var sample = [String:Int]()
         var aligned = 0, restoredHome = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
@@ -162,7 +164,7 @@ import LieguojiCore
                     var mesh = [Float]()
                     for link in roads.links[i]! {
                         let drawn = roads.approach(link,site:site) ?? roads.shoreConnection(link,site:site,avoiding:visible)
-                        drawn?.appendMesh(to:&mesh)
+                        if let drawn { drawn.appendMesh(to:&mesh,countryEnd:roads.countryEnd(drawn,at:site)) }
                     }
                     let scene = SettlementRoutes(visible,roads:roads)
                     for end in scene.streetEnds where end.city == i { end.appendMesh(to:&mesh) }
@@ -171,6 +173,24 @@ import LieguojiCore
                     continue
                 }
                 let lane = roads.approach(road,site:site)!
+                if let end = roads.countryEnd(lane,at:site) {
+                    precondition(!modern && site.shape != 3 && lane.bridges.isEmpty && !lane.finalLegOnly)
+                    var data = [Float]()
+                    lane.appendMesh(to:&data,countryEnd:end)
+                    precondition(!data.isEmpty && data[6] == 0 && data.allSatisfy(\.isFinite))
+                    let outer = (P(data[0],data[1])+P(data[7],data[8]))*0.5
+                    precondition(outer == (end.upstream?.start ?? road.start))
+                    precondition(lane.points.first == road.start && lane.progress(at:road.start,strict:true) == 0)
+                    if let leg = end.upstream {
+                        precondition(leg == road.upstream && leg.fromID != road.toID && leg.fromID != road.fromID)
+                        for (a,b) in [(leg.start,leg.crossing),(leg.crossing,road.start)] {
+                            let d = b-a, n = P(-d.y,d.x)*(lane.halfWidth/hypot(d.x,d.y))
+                            for shift in [-n,P.zero,n] { precondition(roads.drySetback(from:a+shift,to:b+shift)) }
+                        }
+                        if c.name == "于阗" || c.name == "平州" { sample[c.name,default:0] += 1 }
+                        extended += 1
+                    } else { tapered += 1 }
+                }
                 if let width = lane.streetMouth {
                     precondition(modern && site.medium && width > 0 && width <= lane.halfWidth && lane.bridges.isEmpty)
                     mouths += 1
@@ -215,7 +235,7 @@ import LieguojiCore
                         var drawn = [Float]()
                         for link in roads.links[i]! {
                             let shown = roads.approach(link,site:site) ?? roads.shoreConnection(link,site:site,avoiding:[site])
-                            shown?.appendMesh(to:&drawn)
+                            if let shown { shown.appendMesh(to:&drawn,countryEnd:roads.countryEnd(shown,at:site)) }
                         }
                         precondition(scene.mesh(for:[site]) == drawn)
                     }
@@ -245,7 +265,10 @@ import LieguojiCore
             precondition(stone > 0 && gravel > 0 && hongKong > 0 && mouths > 0 && turnarounds > 0)
             print("Street mouths",mouths,"turning spaces",turnarounds,"shared node paving",junctions)
         }
-        else { precondition(earth > 0) }
+        else {
+            precondition(earth > 0 && extended > 0 && tapered > 0)
+            print("Real upstream connections",extended,"unextended tapers",tapered,"tour",sample)
+        }
         precondition(eased > 0 && bridges > 0 && shores > 0)
         precondition(foreign > 0 && piers > 0)
         print("Same emblem and street centres",inspected,"offset from original target",aligned,"back on home ground",restoredHome)

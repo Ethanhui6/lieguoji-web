@@ -25,13 +25,84 @@ struct SettlementRoads: Sendable {
     private let map: WorldMap
     private let coast: RoadCoast
     private let water: RiverCrossings
+    private let junctions: Set<Int32>
+    private var towns: [(city: Int, center: P, radius: Float)] = []
+    private var townRadius: Float = 0
 
     init(map: WorldMap, picker: CellPicker, roads: [CityRoad]) {
         self.map = map
         dry = picker
         links = Dictionary(grouping:roads, by:\.city)
+        var nodes = Set<Int32>(), shared = Set<Int32>()
+        for road in roads where !nodes.insert(road.fromID).inserted { shared.insert(road.fromID) }
+        junctions = shared
         coast = RoadCoast(map)
         water = RiverCrossings(map.rivers)
+    }
+
+    // Include off-screen towns as well. Panning the camera must never
+    // open or close an approach through a previously culled neighbourhood.
+    mutating func reserveTowns(_ lots: [(city: Int, center: P, radius: Float)]) {
+        towns = lots.sorted { $0.center.x < $1.center.x }
+        townRadius = lots.reduce(0) { max($0,$1.radius) }
+    }
+
+    private func clearGround(_ a: P, _ b: P, width: Float, at site: SettlementLayout.Instance) -> Bool {
+        let d = b-a, length = hypot(d.x,d.y)
+        guard length > 0.01, length <= 32,
+              water.roadway(from:a,to:b,halfWidth:width)?.isEmpty == true else { return false }
+        let n = P(-d.y,d.x)*(width/length)
+        for shift in [-n,P.zero,n] {
+            let p = a+shift, q = b+shift
+            guard let start = dry.cell(atX:p.x,y:p.y), map.isLand(start),
+                  let end = dry.cell(atX:q.x,y:q.y), map.isLand(end),
+                  !coast.crosses(p,q) else { return false }
+        }
+        let left = min(a.x,b.x)-townRadius-width, right = max(a.x,b.x)+townRadius+width
+        var lo = 0, hi = towns.count
+        while lo < hi {
+            let mid = (lo+hi)/2
+            if towns[mid].center.x < left { lo = mid+1 } else { hi = mid }
+        }
+        func touches(_ point: P, _ radius: Float) -> Bool {
+            let v = point-a
+            let t = min(1,max(0,(v.x*d.x+v.y*d.y)/(length*length)))
+            let s = v-d*t, r = radius+width
+            return s.x*s.x+s.y*s.y <= r*r
+        }
+        for lot in towns[lo...] {
+            if lot.center.x > right { break }
+            if lot.city == site.city {
+                // A hypothetical future palace is wider than this town.
+                // Check the actual ward, pier and dry link to the quay.
+                if touches(site.center,hypot(site.half.x,site.half.y)) { return false }
+                if let edge = site.bank {
+                    let lane = site.quayLane(to:edge), u = lane.start-lane.end
+                    if touches(edge.point,2.15*site.factor) ||
+                       touches((lane.start+lane.end)*0.5,hypot(u.x,u.y)*0.5+0.23*site.factor) { return false }
+                }
+            } else if touches(lot.center,lot.radius) { return false }
+        }
+        return true
+    }
+
+    struct CountryEnd {
+        let upstream: CityRoad.Upstream?
+    }
+
+    /// Only the mesh follows the preceding link. The gate, unit progress
+    /// and distance along the authenticated final leg all stay unchanged.
+    func countryEnd(_ lane: Lane, at site: SettlementLayout.Instance) -> CountryEnd? {
+        guard lane.surface == .earth, site.shape != 3, !lane.finalLegOnly,
+              !junctions.contains(lane.road.fromID), lane.bridges.isEmpty,
+              lane.points.count > 1, lane.points.first == lane.road.start else { return nil }
+        let start = lane.road.start, width = lane.halfWidth
+        guard let link = lane.road.upstream, !towns.isEmpty,
+              clearGround(link.start,link.crossing,width:width,at:site),
+              clearGround(link.crossing,start,width:width,at:site) else { return CountryEnd(upstream:nil) }
+        let a = start-link.crossing, b = lane.points[1]-start
+        guard a.x*b.x+a.y*b.y > 0 else { return CountryEnd(upstream:nil) }
+        return CountryEnd(upstream:link)
     }
 
     private static func gate(for road: CityRoad) -> CityGate? {
@@ -315,9 +386,10 @@ extension SettlementRoads.Lane {
 
     /// 7 tightly packed floats per vertex. The camera projects road and roof
     /// elevations in the same pass coordinates, including during rotation.
-    func appendMesh(to data: inout [Float]) {
+    func appendMesh(to data: inout [Float], countryEnd: SettlementRoads.CountryEnd? = nil) {
         typealias P = SIMD2<Float>
         typealias C = SIMD4<Float>
+        let points = countryEnd?.upstream.map { [$0.start,$0.crossing] + self.points } ?? self.points
         var length: Float = 0
         for (a,b) in zip(points,points.dropFirst()) {
             let d = b-a
@@ -350,17 +422,23 @@ extension SettlementRoads.Lane {
             guard len > 1e-5 else { continue }
             let left = crossSection(i), right = crossSection(i+1)
             let limit = base+len
+            let taper: Float = i == 0 && countryEnd != nil ? min(2.8,len*0.78) : 0
             func stripe(_ s: Float,_ t: Float,_ l: Float,_ r: Float,_ color: C,
                         _ z0: Float = 0, _ z1: Float = 0) {
                 let u = (s-base)/len, v = (t-base)/len
                 let p = s == base ? a : a+d*u
                 let q = t == limit ? b : a+d*v
-                let n = s == base ? left : left+(right-left)*u
+                var n = s == base ? left : left+(right-left)*u
                 let m = t == limit ? right : left+(right-left)*v
+                var near = color
+                if taper > 0 && s == 0 {
+                    n *= 0.32
+                    near.w = 0
+                }
                 let pl = p+n*l, pr = p+n*r, ql = q+m*l, qr = q+m*r
                 let hs = height(s)+z0, ht = height(t)+z1
-                vertex(pl,hs,color); vertex(pr,hs,color); vertex(qr,ht,color)
-                vertex(qr,ht,color); vertex(ql,ht,color); vertex(pl,hs,color)
+                vertex(pl,hs,near); vertex(pr,hs,near); vertex(qr,ht,color)
+                vertex(qr,ht,color); vertex(ql,ht,color); vertex(pl,hs,near)
             }
             func track(_ s: Float,_ t: Float) {
                 guard t > s else { return }
@@ -394,6 +472,7 @@ extension SettlementRoads.Lane {
                 }
             }
             var cursor=base
+            if taper > 0 { track(0,taper); cursor = taper }
             for span in bridges {
                 let start = span.first-0.14, end = span.last+0.14
                 let s=max(base,start), t=min(limit,end)
@@ -520,7 +599,7 @@ struct SettlementRoutes {
             var gates: UInt8 = 0
             for lane in lanes {
                 let count = data.count
-                lane.appendMesh(to:&data)
+                lane.appendMesh(to:&data,countryEnd:roads.countryEnd(lane,at:site))
                 if data.count > count { gates |= 1 << (lane.gate.rawValue-1) }
             }
             byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,drawnGates:gates,

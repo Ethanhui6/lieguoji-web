@@ -11,9 +11,17 @@ public struct CityRoad: Equatable, Sendable {
     public let start: Point
     public let crossing: Point
     public let end: Point
+    /// One real incoming ground link ending at start. This is scenery only,
+    /// independent of the final leg used by roadProgress and saved orders.
+    public struct Upstream: Equatable, Sendable {
+        public let fromID: Int32
+        public let start: Point
+        public let crossing: Point
+    }
+    public let upstream: Upstream?
 
     public init(city: Int, province: Int, fromID: Int32, toID: Int32,
-                start: Point, crossing: Point, end: Point) {
+                start: Point, crossing: Point, end: Point, upstream: Upstream? = nil) {
         self.city = city
         self.province = province
         self.fromID = fromID
@@ -21,6 +29,7 @@ public struct CityRoad: Equatable, Sendable {
         self.start = start
         self.crossing = crossing
         self.end = end
+        self.upstream = upstream
     }
 }
 
@@ -44,6 +53,33 @@ extension TravelGraph {
         func inside(_ p: CityRoad.Point) -> Bool {
             p.x >= 0 && p.x <= map.width && p.y >= 0 && p.y <= map.height
         }
+        // Follow the straightest actual inbound edge, never a projected ray
+        // or a shortcut to a nearby town. Keep turns at both gates gentle.
+        func upstream(into prev: Int, excluding target: Int, toward next: CityRoad.Point) -> CityRoad.Upstream? {
+            let start = point(centers[prev]), forward = next-start
+            let length = hypot(forward.x, forward.y)
+            guard length > 0.001 else { return nil }
+            var best: CityRoad.Upstream?
+            var score: Float = 0.30
+            for k in linkStart[prev]..<linkStart[prev+1] {
+                let source = linkTo[k]
+                guard source != target, source != prev, !isSea(source),
+                      let incoming = link(from:source,to:prev) else { continue }
+                let from = point(centers[source]), gate = point(gates[incoming])
+                let a = gate-from, b = start-gate
+                let first = hypot(a.x,a.y), second = hypot(b.x,b.y)
+                guard inside(from), inside(gate), first > 0.01, second > 0.01, first+second <= 32 else { continue }
+                let alignment = (forward.x*b.x+forward.y*b.y)/(length*second)
+                let bend = (a.x*b.x+a.y*b.y)/(first*second)
+                let value = min(alignment,bend)
+                guard value > score || (value == score && ids[source] < (best?.fromID ?? .max)),
+                      !crossesLake(centers[source],gates[incoming]),
+                      !crossesLake(gates[incoming],centers[prev]) else { continue }
+                score = value
+                best = CityRoad.Upstream(fromID:ids[source],start:from,crossing:gate)
+            }
+            return best
+        }
         for (i, city) in map.meta.cities.enumerated() {
             let p = city.province
             guard seen.insert(p).inserted, map.meta.provinces.indices.contains(p),
@@ -59,8 +95,9 @@ extension TravelGraph {
                 guard inside(start), inside(gate), start != end,
                       !crossesLake(centers[prev], gates[incoming]),
                       !crossesLake(gates[incoming], targets[p]) else { continue }
+                let approach = upstream(into:prev, excluding:target, toward:gate == start ? end : gate)
                 roads.append(CityRoad(city:i, province:p, fromID:ids[prev], toID:ids[target],
-                                      start:start, crossing:gate, end:end))
+                                      start:start, crossing:gate, end:end, upstream:approach))
             }
         }
         return roads

@@ -978,11 +978,34 @@ struct DiplomacySheet: View {
 /// 天下大势: the great powers' share of the land, the wars and the states still standing.
 struct WorldSummary: View {
     @ObservedObject var model: GameModel
+
+    private func nationName(_ n: Int, state: GameState, map: WorldMap) -> String {
+        if state.nations.indices.contains(n),
+           let live = state.nations[n].name?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+            return live
+        }
+        return map.meta.nations.indices.contains(n) ? map.meta.nations[n].name : "无名政权"
+    }
+
+    private func nationColor(_ n: Int, state: GameState, map: WorldMap) -> Color {
+        if state.nations.indices.contains(n),
+           let css = state.nations[n].color?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
+            return Names.color(css)
+        }
+        return map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2
+    }
+
     var body: some View {
         if let state = model.state, let map = model.map {
             let total = max(1, state.owners.filter { $0 >= 0 }.count)
-            let powers = state.nations.indices.filter { state.nations[$0].alive && $0 < map.meta.nations.count }
-                .sorted { state.nations[$0].provinces > state.nations[$1].provinces }.prefix(4)
+            let powers = state.nations.indices.filter {
+                state.nations[$0].alive && ($0 < map.meta.nations.count || state.nations[$0].name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            }
+            .sorted { a, b in
+                let pa = state.nations[a].provinces, pb = state.nations[b].provinces
+                return pa != pb ? pa > pb : a < b
+            }
+            .prefix(4)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("天下大势").font(Theme.section).foregroundStyle(Theme.ink)
@@ -991,9 +1014,10 @@ struct WorldSummary: View {
                 }
                 // The land in one band, each great power its colour.
                 let summaryBars: [GiltBarChartItem] = Array(powers).enumerated().map { idx, n in
-                    GiltBarChartItem(
+                    let label = nationName(n, state: state, map: map)
+                    return GiltBarChartItem(
                         id: "\(n)",
-                        label: String(MapLayers.stateLabel(map.meta.nations[n].name, full: false).prefix(3)),
+                        label: String(MapLayers.stateLabel(label, full: false).prefix(3)),
                         value: Double(state.nations[n].provinces),
                         displayValue: "\(state.nations[n].provinces)州",
                         highlighted: idx == 0
@@ -1005,8 +1029,8 @@ struct WorldSummary: View {
                 ForEach(Array(powers.enumerated()), id: \.element) { i, n in
                     HStack(spacing: 8) {
                         Text(ChineseNumeral.of(i + 1)).font(Theme.label).foregroundStyle(Theme.seal).frame(width: 22)
-                        RoundedRectangle(cornerRadius: 2).fill(Names.color(map.meta.nations[n].color)).frame(width: 10, height: 10)
-                        Text(map.meta.nations[n].name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+                        RoundedRectangle(cornerRadius: 2).fill(nationColor(n, state: state, map: map)).frame(width: 10, height: 10)
+                        Text(nationName(n, state: state, map: map)).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
                         Spacer()
                         Text("\(Int((Double(state.nations[n].provinces) / Double(max(1, total)) * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                     }
@@ -1050,6 +1074,23 @@ struct ChronicleSheet: View {
     @State private var sailingYear: Int? = nil
     @State private var filterYear: Int?
     @State private var exportedChronicle: ExportFile? = nil
+    @State private var freedomBusyWorld: WorldSessionKey? = nil
+    @State private var freedomGeneration: UInt64 = 0
+    @State private var exportBusyWorld: WorldSessionKey? = nil
+    @State private var exportGeneration: UInt64 = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private struct WorldSessionKey: Equatable {
+        let id: UUID
+        let epoch: Int
+    }
+
+    private var worldKey: WorldSessionKey {
+        WorldSessionKey(id: model.worldID, epoch: model.worldEpoch)
+    }
+
+    private var isFreedomBusy: Bool { freedomBusyWorld == worldKey }
+    private var isExportBusy: Bool { exportBusyWorld == worldKey }
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
         case strict
@@ -1078,20 +1119,72 @@ struct ChronicleSheet: View {
         var items: [ChronicleEntry]
     }
 
+    private func liveNationName(_ index: Int, full: Bool = false) -> String? {
+        if let live = model.state?.nations, live.indices.contains(index),
+           let name = live[index].name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return MapLayers.stateLabel(name, full: full)
+        }
+        guard let map = model.map, map.meta.nations.indices.contains(index) else { return nil }
+        let fallback = map.meta.nations[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fallback.isEmpty else { return nil }
+        return MapLayers.stateLabel(fallback, full: full)
+    }
+
+    private func matchesNationQuery(_ entry: ChronicleEntry, query: String) -> Bool {
+        for nid in entry.nations {
+            if let liveFull = liveNationName(nid, full: true),
+               liveFull.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            if let liveShort = liveNationName(nid, full: false),
+               liveShort.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            if let map = model.map, map.meta.nations.indices.contains(nid),
+               map.meta.nations[nid].name.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+        }
+        return false
+    }
+
     private var shown: [ChronicleEntry] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if nationFilter == nil && filterYear == nil && query.isEmpty { return entries }
         return entries.filter { entry in
             if let year = filterYear, yearOf(entry.day) != year { return false }
             if let nation = nationFilter, !entry.nations.contains(nation) { return false }
-            return query.isEmpty || entry.text.localizedCaseInsensitiveContains(query)
+            return query.isEmpty
+                || entry.text.localizedCaseInsensitiveContains(query)
                 || entry.reason.localizedCaseInsensitiveContains(query)
+                || matchesNationQuery(entry, query: query)
         }
     }
     private func yearLabel(_ year: Int) -> String { year > 0 ? "\(year)" : "前\(year < 0 ? -year : 1)" }
     private var filterName: String? {
-        guard let n = nationFilter, let map = model.map, n >= 0, n < map.meta.nations.count else { return nil }
-        return MapLayers.stateLabel(map.meta.nations[n].name, full: false)
+        guard let n = nationFilter else { return nil }
+        return liveNationName(n, full: false)
+    }
+
+    private func resetForWorldChange() {
+        entries = []
+        annalsReady = false
+        open = nil
+        limit = 80
+        digest = []
+        timeline = nil
+        nationFilter = nil
+        filterYear = nil
+        sailingYear = nil
+        keyword = ""
+        trackerItems = []
+        trackerLoaded = false
+        trackerKindFilter = "all"
+        exportedChronicle = nil
+        freedomGeneration &+= 1
+        freedomBusyWorld = nil
+        exportGeneration &+= 1
+        exportBusyWorld = nil
     }
     static let categories: [(String, String)] = [
         ("all", "要闻"), ("war", "战争"), ("territory", "领土"), ("politics", "政权"),
@@ -1154,28 +1247,36 @@ struct ChronicleSheet: View {
         .onAppear {
             if let n = Self.openNation { nationFilter = n; Self.openNation = nil }
         }
+        .onChange(of: worldKey) { _, _ in resetForWorldChange() }
         .onChange(of: category) { _, _ in limit = 80; open = nil }
         .onChange(of: keyword) { _, _ in limit = 80; open = nil }
         .onChange(of: filterYear) { _, _ in limit = 80; open = nil }
         .onChange(of: nationFilter) { _, _ in limit = 80; open = nil }
-        .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
+        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\((model.state?.day ?? 0) / 30)") {
+            let reqWorld = model.worldID
+            let reqEpoch = model.worldEpoch
             let requested = category
             let result = await model.chronicle(requested)
-            guard !Task.isCancelled, requested == category else { return }
+            guard !Task.isCancelled,
+                  reqWorld == model.worldID,
+                  reqEpoch == model.worldEpoch,
+                  requested == category else { return }
             entries = result
             annalsReady = true
         }
-        .task(id: "\(page)-\((model.state?.day ?? 0) / 10)-\(model.activeHistoricalFreedom)") {
+        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(page)-\((model.state?.day ?? 0) / 10)-\(model.activeHistoricalFreedom)") {
+            let reqWorld = model.worldID
+            let reqEpoch = model.worldEpoch
             if page == "era" {
                 let history = await model.chronicle("all")
-                guard !Task.isCancelled, page == "era" else { return }
+                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "era" else { return }
                 let replay = await model.replayTimeline()
-                guard !Task.isCancelled, page == "era" else { return }
+                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "era" else { return }
                 digest = history
                 timeline = replay
             } else if page == "tracker" {
                 let res = await model.historicalEventStatuses()
-                guard !Task.isCancelled, page == "tracker" else { return }
+                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "tracker" else { return }
                 trackerItems = res.items
                 trackerLoaded = true
             }
@@ -1197,55 +1298,28 @@ struct ChronicleSheet: View {
 
         // Gilt Frontispiece 史册顶部唯一 1pt 淡金空心重点卡（零填充零投影 + 迷你金线盾徽 + 交互青回放入口）
         GiltOutlinedCard(padding: 13) {
-            HStack(alignment: .center, spacing: 12) {
-                FrontispieceShieldEmblem(width: 24, height: 33, mini: true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("山河回放")
-                        .font(Theme.serif(16))
-                        .foregroundStyle(Theme.ink)
-                        .tracking(1.0)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Text("纵览版图兴替")
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    replayBannerHeading(fixedText: false)
+                    VStack(spacing: 8) {
+                        replayBannerActions(fullWidth: true)
+                    }
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 12) {
-                    Button {
-                        GameFeel.shared.tap()
-                        Task {
-                            if let md = await model.native.exportChronicleMarkdown(worldTitle: "列国纪", maxEvents: 240) {
-                                let day = model.state?.day ?? 0
-                                let url = FileManager.default.temporaryDirectory.appendingPathComponent("lieguoji-chronicle-d\(day).md")
-                                if (try? md.write(to: url, atomically: true, encoding: .utf8)) != nil {
-                                    exportedChronicle = ExportFile(url: url)
-                                }
-                            }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        replayBannerHeading(fixedText: true)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 8) {
+                            replayBannerActions(fullWidth: false)
                         }
-                    } label: {
-                        Text("导出")
-                            .font(Theme.sans(12.5, weight: .regular))
-                            .foregroundStyle(Theme.tealInk)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.giltRow)
-
-                    Button {
-                        GameFeel.shared.tap()
-                        openReplay(nil)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("回放").font(Theme.sans(13.5, weight: .regular))
-                            PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
+                    VStack(alignment: .leading, spacing: 10) {
+                        replayBannerHeading(fixedText: false)
+                        HStack(spacing: 8) {
+                            replayBannerActions(fullWidth: true)
                         }
-                        .foregroundStyle(Theme.tealInk)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.giltRow)
                 }
             }
         }
@@ -1323,6 +1397,145 @@ struct ChronicleSheet: View {
         }
     }
 
+    private func exportChronicle() {
+        guard !isExportBusy else { return }
+        GameFeel.shared.tap()
+        let reqKey = worldKey
+        let reqDay = model.state?.day ?? 0
+        exportGeneration &+= 1
+        let token = exportGeneration
+        exportBusyWorld = reqKey
+        Task { @MainActor in
+            defer {
+                if exportGeneration == token && exportBusyWorld == reqKey {
+                    exportBusyWorld = nil
+                }
+            }
+            guard let md = await model.native.exportChronicleMarkdown(worldTitle: "列国纪", maxEvents: 240) else { return }
+            guard worldKey == reqKey, exportGeneration == token else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("lieguoji-chronicle-d\(reqDay).md")
+            if (try? md.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                exportedChronicle = ExportFile(url: url)
+            }
+        }
+    }
+
+    private func replayBannerHeading(fixedText: Bool) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            FrontispieceShieldEmblem(width: 24, height: 33, mini: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("山河回放")
+                    .font(Theme.serif(16))
+                    .foregroundStyle(Theme.ink)
+                    .tracking(1.0)
+                    .lineLimit(fixedText ? 1 : 2)
+                    .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                Text("纵览版图兴替")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(fixedText ? 1 : 2)
+                    .fixedSize(horizontal: fixedText, vertical: !fixedText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func replayBannerActions(fullWidth: Bool) -> some View {
+        Button {
+            exportChronicle()
+        } label: {
+            Text("导出")
+                .font(Theme.sans(12.5, weight: .regular))
+                .foregroundStyle(Theme.tealInk)
+                .lineLimit(1)
+                .fixedSize(horizontal: !fullWidth, vertical: false)
+                .padding(.horizontal, 10)
+                .frame(
+                    maxWidth: fullWidth ? .infinity : nil,
+                    minWidth: GiltTokens.Space.minTouch,
+                    minHeight: GiltTokens.Space.minTouch
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .disabled(isExportBusy)
+        .opacity(isExportBusy ? 0.55 : 1)
+
+        Button {
+            GameFeel.shared.tap()
+            openReplay(nil)
+        } label: {
+            HStack(spacing: 3) {
+                Text("回放")
+                    .font(Theme.sans(13.5, weight: .regular))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: !fullWidth, vertical: false)
+                PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
+            }
+            .foregroundStyle(Theme.tealInk)
+            .padding(.horizontal, 10)
+            .frame(
+                maxWidth: fullWidth ? .infinity : nil,
+                minWidth: GiltTokens.Space.minTouch,
+                minHeight: GiltTokens.Space.minTouch
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+    }
+
+    @ViewBuilder
+    private func chronicleActionButtons(for e: ChronicleEntry, fullWidth: Bool) -> some View {
+        if let place = e.province {
+            Button {
+                GameFeel.shared.tap()
+                fly(place)
+            } label: {
+                HStack(spacing: 5) {
+                    PhosphorIcon(glyph: .locate, size: 13, weight: .light)
+                    Text("定位舆图")
+                        .font(Theme.sans(12.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: !fullWidth, vertical: false)
+                }
+                .foregroundStyle(Theme.tealInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(
+                    maxWidth: fullWidth ? .infinity : nil,
+                    minWidth: GiltTokens.Space.minTouch,
+                    minHeight: GiltTokens.Space.minTouch
+                )
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+        }
+        Button {
+            GameFeel.shared.tap()
+            openReplay(e.day)
+        } label: {
+            HStack(spacing: 5) {
+                PhosphorIcon(glyph: .replay, size: 13, weight: .light)
+                Text("此日回放")
+                    .font(Theme.sans(12.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: !fullWidth, vertical: false)
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(
+                maxWidth: fullWidth ? .infinity : nil,
+                minWidth: GiltTokens.Space.minTouch,
+                minHeight: GiltTokens.Space.minTouch
+            )
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+
     @ViewBuilder
     private func chronicleRow(_ e: ChronicleEntry, isNewest: Bool) -> some View {
         let isOpen = open == e.id
@@ -1358,6 +1571,7 @@ struct ChronicleSheet: View {
                             .padding(.top, 5)
                     }
                 }
+                .frame(minHeight: GiltTokens.Space.minTouch, alignment: .top)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.giltRow)
@@ -1369,38 +1583,24 @@ struct ChronicleSheet: View {
             .padding(.leading, 28)
 
             if isOpen {
-                HStack(spacing: 12) {
-                    if let place = e.province {
-                        Button {
-                            GameFeel.shared.tap()
-                            fly(place)
-                        } label: {
-                            HStack(spacing: 5) {
-                                PhosphorIcon(glyph: .locate, size: 13, weight: .light)
-                                Text("定位舆图").font(Theme.sans(12, weight: .medium))
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 8) {
+                            chronicleActionButtons(for: e, fullWidth: true)
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                chronicleActionButtons(for: e, fullWidth: false)
+                                Spacer(minLength: 0)
                             }
-                            .foregroundStyle(Theme.tealInk)
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
+                            VStack(alignment: .leading, spacing: 8) {
+                                chronicleActionButtons(for: e, fullWidth: true)
+                            }
                         }
-                        .buttonStyle(PressStyle())
                     }
-                    Button {
-                        GameFeel.shared.tap()
-                        openReplay(e.day)
-                    } label: {
-                        HStack(spacing: 5) {
-                            PhosphorIcon(glyph: .replay, size: 13, weight: .light)
-                            Text("此日回放").font(Theme.sans(12, weight: .medium))
-                        }
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 12).frame(height: 30)
-                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.75))
-                    }
-                    .buttonStyle(PressStyle())
-                    Spacer(minLength: 0)
                 }
-                .padding(.leading, 28)
+                .padding(.leading, typeSize.isAccessibilitySize ? 0 : 28)
                 .padding(.top, 4)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -1458,6 +1658,85 @@ struct ChronicleSheet: View {
         TrackerFilterChip(id: "chronicle", title: "时代编年"),
     ]
 
+    private func selectHistoricalFreedom(_ opt: HistoricalFreedomOption) {
+        guard !isFreedomBusy else { return }
+        GameFeel.shared.tap()
+        let reqKey = worldKey
+        let freedomRaw = opt.rawValue
+        freedomGeneration &+= 1
+        let token = freedomGeneration
+        freedomBusyWorld = reqKey
+        Task { @MainActor in
+            defer {
+                if freedomGeneration == token && freedomBusyWorld == reqKey {
+                    freedomBusyWorld = nil
+                }
+            }
+            await model.setHistoricalFreedom(freedomRaw)
+            guard worldKey == reqKey, freedomGeneration == token else { return }
+            let refreshed = await model.historicalEventStatuses()
+            guard worldKey == reqKey, freedomGeneration == token else { return }
+            trackerItems = refreshed.items
+            trackerLoaded = true
+        }
+    }
+
+    private func freedomOptionButton(_ opt: HistoricalFreedomOption, active: Bool, fixedText: Bool) -> some View {
+        Button {
+            selectHistoricalFreedom(opt)
+        } label: {
+            Text(opt.title)
+                .font(active ? Theme.serif(14.5) : Theme.label)
+                .tracking(active ? 0.8 : 0.3)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
+                .lineLimit(fixedText ? 1 : 2)
+                .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                        .fill(active ? Theme.mark : Theme.paperLight)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                        .strokeBorder(active ? Theme.goldRim : Theme.line, lineWidth: 0.75)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isFreedomBusy)
+        .opacity(isFreedomBusy && !active ? 0.65 : 1)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func trackerFilterChipButton(_ chip: TrackerFilterChip, selected: Bool, fixedText: Bool) -> some View {
+        Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { trackerKindFilter = chip.id }
+        } label: {
+            Text(chip.title)
+                .font(selected ? Theme.serif(13.5) : Theme.caption)
+                .foregroundStyle(selected ? Theme.tealInk : Theme.ink2)
+                .lineLimit(fixedText ? 1 : 2)
+                .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .fill(selected ? Theme.mark : Theme.paperLight)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .strokeBorder(selected ? Theme.goldRim : Theme.hairline, lineWidth: 0.75)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     @ViewBuilder
     private var trackerBody: some View {
         let currentFreedom = HistoricalFreedomOption(rawValue: model.activeHistoricalFreedom) ?? .dynamic
@@ -1475,36 +1754,24 @@ struct ChronicleSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 EditorialSectionHeader(title: "史实自由度", icon: .chronicle)
 
-                HStack(spacing: 8) {
-                    ForEach(HistoricalFreedomOption.allCases) { opt in
-                        let on = currentFreedom == opt
-                        Button {
-                            GameFeel.shared.tap()
-                            Task {
-                                await model.setHistoricalFreedom(opt.rawValue)
-                                let refreshed = await model.historicalEventStatuses()
-                                trackerItems = refreshed.items
-                                trackerLoaded = true
-                            }
-                        } label: {
-                            Text(opt.title)
-                                .font(on ? Theme.serif(14.5) : Theme.label)
-                                .tracking(on ? 0.8 : 0.3)
-                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 44)
-                                .background(
-                                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                        .fill(on ? Theme.mark : Theme.paperLight)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                        .strokeBorder(on ? Theme.goldRim : Theme.line, lineWidth: 0.75)
-                                )
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 8) {
+                        ForEach(HistoricalFreedomOption.allCases) { opt in
+                            freedomOptionButton(opt, active: currentFreedom == opt, fixedText: false)
                         }
-                        .buttonStyle(PressStyle())
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(HistoricalFreedomOption.allCases) { opt in
+                                freedomOptionButton(opt, active: currentFreedom == opt, fixedText: true)
+                            }
+                        }
+                        VStack(spacing: 8) {
+                            ForEach(HistoricalFreedomOption.allCases) { opt in
+                                freedomOptionButton(opt, active: currentFreedom == opt, fixedText: false)
+                            }
+                        }
                     }
                 }
 
@@ -1512,6 +1779,7 @@ struct ChronicleSheet: View {
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -1523,30 +1791,30 @@ struct ChronicleSheet: View {
                 )
 
                 if trackerLoaded && !trackerItems.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Self.trackerFilters) { chip in
-                            let selected = trackerKindFilter == chip.id
-                            Button {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.tap) { trackerKindFilter = chip.id }
-                            } label: {
-                                Text(chip.title)
-                                    .font(selected ? Theme.serif(13.5) : Theme.caption)
-                                    .foregroundStyle(selected ? Theme.tealInk : Theme.ink2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 44)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                            .fill(selected ? Theme.mark : Theme.paperLight)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                            .strokeBorder(selected ? Theme.goldRim : Theme.hairline, lineWidth: 0.75)
-                                    )
+                    if typeSize.isAccessibilitySize {
+                        VStack(spacing: 6) {
+                            ForEach(Self.trackerFilters) { chip in
+                                trackerFilterChipButton(chip, selected: trackerKindFilter == chip.id, fixedText: false)
                             }
-                            .buttonStyle(PressStyle())
+                        }
+                    } else if typeSize >= .xxLarge {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                            ForEach(Self.trackerFilters) { chip in
+                                trackerFilterChipButton(chip, selected: trackerKindFilter == chip.id, fixedText: false)
+                            }
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                ForEach(Self.trackerFilters) { chip in
+                                    trackerFilterChipButton(chip, selected: trackerKindFilter == chip.id, fixedText: true)
+                                }
+                            }
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                ForEach(Self.trackerFilters) { chip in
+                                    trackerFilterChipButton(chip, selected: trackerKindFilter == chip.id, fixedText: false)
+                                }
+                            }
                         }
                     }
                 }

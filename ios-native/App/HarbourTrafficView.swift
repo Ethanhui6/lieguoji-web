@@ -9,8 +9,49 @@ struct HarbourTrafficView: View {
     let map: WorldMap
     let openFleet: (String) -> Void
 
-    private func nation(_ index: Int) -> String {
-        map.meta.nations.indices.contains(index) ? map.meta.nations[index].name : "未明"
+    private func nation(_ index: Int) -> (name: String, color: Color?) {
+        let live = state.nations.indices.contains(index) ? state.nations[index] : nil
+        let opening = map.meta.nations.indices.contains(index) ? map.meta.nations[index] : nil
+        func clean(_ raw: String?) -> String? {
+            guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        let name = clean(live?.name) ?? clean(opening?.name) ?? "未明"
+        let color = clean(live?.color) ?? clean(opening?.color)
+        return (name, color.map { Names.color($0) })
+    }
+
+    @ViewBuilder private func badge(_ color: Color?) -> some View {
+        if let color {
+            Circle().fill(color).frame(width: 8, height: 8)
+                .overlay(Circle().stroke(Theme.ink.opacity(0.2), lineWidth: 0.5))
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func authority(_ label: String, _ index: Int) -> some View {
+        let country = nation(index)
+        return HStack(spacing: 5) {
+            badge(country.color)
+            Text("\(label) \(country.name)").font(Theme.body).foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var authorities: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                authority("陆属", port.owner)
+                authority("港控", port.occupier)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 5) {
+                authority("陆属", port.owner)
+                authority("港控", port.occupier)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
     private var current: Bool { traffic.day == state.day }
@@ -40,7 +81,7 @@ struct HarbourTrafficView: View {
                         .padding(.horizontal, 14).padding(.bottom, 8)
                 }
                 line("占用含在途预约与水格内的舰队，同一泊位只计一次。")
-                line("陆属 \(nation(port.owner)) · 港控 \(nation(port.occupier))")
+                authorities
                 if !current {
                     line("港册尚未同步至今日，暂不显示舰队名册。")
                 } else {
@@ -84,21 +125,39 @@ struct HarbourTrafficView: View {
         }.sorted()
     }
 
+    private struct BerthRow: Identifiable {
+        let id: String
+        let label: String
+    }
+
+    // A fleet can go from waiting to berthed while this sheet is visible.
+    // Keep the same identity and match the latest fleet by ID, never by row number.
+    private static func rosterRows(berthed: [String], incoming: [String], queue: [String]) -> [BerthRow] {
+        var seen = Set<String>()
+        var rows = [BerthRow]()
+        for id in berthed where !id.isEmpty && seen.insert(id).inserted {
+            rows.append(BerthRow(id: id, label: "占泊"))
+        }
+        for id in incoming where !id.isEmpty && seen.insert(id).inserted {
+            rows.append(BerthRow(id: id, label: "在途"))
+        }
+        var rank = 0
+        for id in queue where !id.isEmpty && seen.insert(id).inserted {
+            rank += 1
+            rows.append(BerthRow(id: id, label: "候泊 \(rank)"))
+        }
+        return rows
+    }
+
     @ViewBuilder private var roster: some View {
-        let incoming = Self.inbound(state, port: port)
-        if !traffic.berthed.isEmpty || !traffic.queue.isEmpty || !incoming.isEmpty {
-            let ids = Set(traffic.berthed + traffic.queue + incoming)
+        let rows = Self.rosterRows(berthed: traffic.berthed, incoming: Self.inbound(state, port: port), queue: traffic.queue)
+        if !rows.isEmpty {
+            let ids = Set(rows.map(\.id))
             let fleets = (state.fleets ?? []).reduce(into: [String: GameState.Fleet]()) { known, fleet in
-                if ids.contains(fleet.id), !fleet.id.isEmpty, fleet.status != "lost" { known[fleet.id] = fleet }
+                if ids.contains(fleet.id), fleet.status != "lost" { known[fleet.id] = fleet }
             }
-            ForEach(traffic.berthed.indices, id: \.self) { index in
-                entry("占泊", fleet: fleets[traffic.berthed[index]])
-            }
-            ForEach(incoming, id: \.self) { id in
-                entry("在途", fleet: fleets[id])
-            }
-            ForEach(traffic.queue.indices, id: \.self) { index in
-                entry("候泊 \(index + 1)", fleet: fleets[traffic.queue[index]])
+            ForEach(rows) { row in
+                entry(row.label, fleet: fleets[row.id])
             }
         }
     }
@@ -106,13 +165,17 @@ struct HarbourTrafficView: View {
     @ViewBuilder private func entry(_ label: String, fleet: GameState.Fleet?) -> some View {
         Divider2()
         if let fleet {
+            let country = nation(fleet.nation)
             Button { openFleet(fleet.id) } label: {
                 HStack(spacing: 10) {
                     Text(label).font(Theme.body).foregroundStyle(Theme.ink2).monospacedDigit()
                     VStack(alignment: .leading, spacing: 3) {
                         Text(fleet.name).font(Theme.section).foregroundStyle(Theme.ink)
-                        Text("\(nation(fleet.nation)) · \(FleetText.status(fleet.status)) · \(FleetText.decision(fleet.decision))")
-                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        HStack(spacing: 5) {
+                            badge(country.color)
+                            Text("\(country.name) · \(FleetText.status(fleet.status)) · \(FleetText.decision(fleet.decision))")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)

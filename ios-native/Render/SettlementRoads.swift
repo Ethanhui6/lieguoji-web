@@ -69,18 +69,36 @@ struct SettlementRoads: Sendable {
         let door = site.center + apron
         // Tight shore plots have a reduced gate as well as a smaller courtyard.
         // Scale the whole cross-section, including its water and dry-land tests.
-        let halfWidth = min(0.16,site.factor*0.36)
+        let normalWidth = min(0.16,site.factor*0.36)
         let outward: P = abs(apron.x)>abs(apron.y) ? P(apron.x>0 ? 1:-1,0) : P(0,apron.y>0 ? 1:-1)
         func distance(_ p:P) -> Float { let d = p-door; return d.x*outward.x + d.y*outward.y }
-        guard distance(road.start) > site.factor*0.36 else { return nil }
+        let room = distance(road.start)
+        guard room > 0 else { return nil }
+        // A short forecourt can use a narrower walk and shorter landing.
+        // Never invert the entrance or move the simulation's start point.
+        let tight = room <= site.factor * 0.36
+        let landing = min(site.factor * 0.28, tight ? room * 0.55 : room)
+        let width = tight ? min(normalWidth, landing * 0.72) : normalWidth
+        guard !tight || width >= 0.055 else { return nil }
         // Keep the real shared edge if it lies outside the drawn wall. The
         // short threshold connection on the inside must never grant passage.
         var points = [road.start]
         if road.start != road.crossing && distance(road.crossing) > site.factor*0.42 {
             points.append(road.crossing)
         }
-        points.append(door + outward * (0.28 * site.factor))
+        points.append(door + outward * landing)
         points.append(door)
+        if let main = verifiedLane(points,road:road,site:site,door:door,side:side,halfWidth:width) {
+            return main
+        }
+        // Retry the identical polyline as a footway. Both shoulders, both
+        // abutments and the water crossing still need to pass in full.
+        guard width >= 0.095 else { return nil }
+        return verifiedLane(points,road:road,site:site,door:door,side:side,halfWidth:width*0.6)
+    }
+
+    private func verifiedLane(_ points:[P], road:CityRoad, site:SettlementLayout.Instance,
+                              door:P, side:CityGate, halfWidth:Float) -> Lane? {
         for (a,b) in zip(points,points.dropFirst()) {
             let d = b-a, length = hypot(d.x,d.y)
             guard length.isFinite, length > 1e-5, length <= 40 else { return nil }

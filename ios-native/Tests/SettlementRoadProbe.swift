@@ -35,6 +35,7 @@ import LieguojiCore
         let layout = SettlementLayout(map), roads = layout.roads!, stations = capitals(map)
         var earth = 0, stone = 0, gravel = 0, hongKong = 0
         var eased = 0, bridges = 0, shores = 0
+        var inlandTurns = 0, harbourTurns = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
             let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
@@ -45,7 +46,23 @@ import LieguojiCore
                 precondition(lane.road == plain.road && lane.gate == plain.gate && lane.halfWidth == plain.halfWidth)
                 precondition(lane.points.first == plain.points.first && lane.points.suffix(2) == plain.points.suffix(2))
                 if !plain.bridges.isEmpty { precondition(lane == plain); bridges += 1 }
-                if site.frontageDirection != nil || site.bank != nil { precondition(lane == plain); shores += 1 }
+                if let n = site.bank?.outward ?? site.frontageDirection {
+                    shores += 1
+                    if lane != plain {
+                        let gate = plain.points[2]-plain.points[3]
+                        precondition(gate.x*n.x+gate.y*n.y < 0)
+                        for point in lane.points.dropFirst().dropLast(2) {
+                            let d = point-site.center
+                            precondition(d.x*n.x+d.y*n.y < -lane.halfWidth)
+                        }
+                        var hidden = site
+                        hidden.bank = nil
+                        hidden.frontageDirection = n
+                        precondition(roads.approach(road,site:hidden) == lane)
+                        if site.bank?.sea == true { harbourTurns += 1 }
+                        else { inlandTurns += 1 }
+                    }
+                }
                 if lane != plain {
                     precondition(lane.bridges.isEmpty && plain.points.count == 4 && lane.points.count > 4)
                     let k = lane.points.firstIndex(of:road.crossing)!
@@ -92,7 +109,9 @@ import LieguojiCore
         if modern { precondition(stone > 0 && gravel > 0 && hongKong > 0) }
         else { precondition(earth > 0) }
         precondition(eased > 0 && bridges > 0 && shores > 0)
-        print("Rounded",eased,"unchanged bridge approaches",bridges,"unchanged waterfronts",shores)
+        precondition(inlandTurns+harbourTurns > 0)
+        print("Rounded",eased,"unchanged bridge approaches",bridges,"waterfront approaches",shores,
+              "landward turns at rivers",inlandTurns,"at coasts and lakes",harbourTurns)
         print("Passable approaches: earth",earth,"stone",stone,"gravel",gravel,"Hong Kong",hongKong)
     }
 

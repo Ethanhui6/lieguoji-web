@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.8.6 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】海运经过按游戏日期显示，同一天的多条记录会标明先后。缺失的旧记录显示为未记载，窄屏下舰名和港名可以换行。
+// 40.8.7 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】沿海、沿河城镇背向水面的道路也能缓缓转入城门。桥头、码头和狭窄岸边仍保留原来的通路。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

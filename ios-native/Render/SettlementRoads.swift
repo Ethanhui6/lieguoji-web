@@ -145,8 +145,7 @@ struct SettlementRoads: Sendable {
     func approach(_ road: CityRoad, site: SettlementLayout.Instance) -> Lane? {
         guard let original = lane(road,site:site) else { return nil }
         let points = original.points
-        guard points.count == 4, original.bridges.isEmpty, site.bank == nil,
-              site.frontageDirection == nil else { return original }
+        guard points.count == 4, original.bridges.isEmpty else { return original }
         let turn = points[1], landing = points[2], door = points[3]
         let a = turn-points[0], b = landing-turn, apron = landing-door
         let before = hypot(a.x,a.y), after = hypot(b.x,b.y)
@@ -158,6 +157,16 @@ struct SettlementRoads: Sendable {
         let offset = turn-door, margin = reach+original.halfWidth+0.12
         guard cosine < 0.97, cosine > -0.35,
               offset.x*apron.x+offset.y*apron.y > margin*hypot(apron.x,apron.y) else { return original }
+
+        // A river or harbour occupies one side of town. Only round a gate
+        // facing away from it, with the whole clearance square behind the
+        // centre. The reserved direction persists when the quay is culled.
+        if let n = site.bank?.outward ?? site.frontageDirection {
+            let fromCentre = turn-site.center
+            let support = margin*(abs(n.x)+abs(n.y))
+            guard apron.x*n.x+apron.y*n.y < -0.20*hypot(apron.x,apron.y),
+                  fromCentre.x*n.x+fromCentre.y*n.y < -support else { return original }
+        }
 
         // Require a dry square around the whole turn, not just a dry centre
         // line. A coastline, river or lake nearby keeps the original route.

@@ -245,19 +245,37 @@ struct UnitTransferReceipts: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
+    private struct ReceiptRow: Identifiable {
+        let id: String
+        let record: GameState.ArmyRemoval
+    }
+
+    private static func receiptRows(from records: [GameState.ArmyRemoval]) -> [ReceiptRow] {
+        var counts = [String: Int]()
+        counts.reserveCapacity(records.count)
+        return records.map { record in
+            let base = "\(record.id)|\(record.day)|\(record.nation)|\(record.targetId ?? "")|\(record.reason)"
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            let key = occurrence == 0 ? base : "\(base)#\(occurrence)"
+            return ReceiptRow(id: key, record: record)
+        }
+    }
+
     var body: some View {
         let records = (state.mergeHistory ?? []).reversed().filter {
             $0.reason == "merged" && $0.targetId == id && $0.nation == nation &&
             ($0.unit == "Fleet") == fleet && $0.day <= state.day
         }
-        if !records.isEmpty {
+        let rows = Self.receiptRows(from: records)
+        if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
                     withAnimation(reduceMotion ? nil : Motion.fade) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 8) {
                         PhosphorIcon(glyph: .chronicle, size: 17, weight: .light).foregroundStyle(Theme.tealInk)
-                        Text("并入记录 · \(records.count) 支").font(Theme.body).foregroundStyle(Theme.ink)
+                        Text("并入记录 · \(rows.count) 支").font(Theme.body).foregroundStyle(Theme.ink)
                         Spacer(minLength: 0)
                         PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
@@ -268,8 +286,8 @@ struct UnitTransferReceipts: View {
                 .accessibilityValue(Text(expanded ? "已展开" : "已收起"))
                 .accessibilityIdentifier(fleet ? "fleet.receipts" : "army.receipts")
                 if expanded {
-                    ForEach(records.indices, id: \.self) { index in
-                        let record = records[index]
+                    ForEach(rows) { item in
+                        let record = item.record
                         VStack(alignment: .leading, spacing: 3) {
                             Text(record.name.isEmpty ? "原部队" : record.name).font(Theme.body).foregroundStyle(Theme.ink)
                             Text(UnitTransferPath.caption(record)).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -512,15 +530,279 @@ struct CampaignTransferRoster: View {
         )
     }
 
+    private static let pageSize = 6
+
+    enum NationKey: Hashable {
+        case id(String)
+        case name(String)
+        case unknown
+
+        fileprivate var sortKey: (Int, String) {
+            switch self {
+            case .id(let value): return (0, value)
+            case .name(let value): return (1, value)
+            case .unknown: return (2, "")
+            }
+        }
+    }
+
+    struct NationOption: Identifiable, Equatable {
+        let id: NationKey
+        let label: String
+        let datedCount: Int
+        let undatedCount: Int
+
+        var totalCount: Int { datedCount + undatedCount }
+    }
+
+    struct NationCasualtySummary: Equatable {
+        let totalArmies: Int
+        let recordedArmies: Int
+        let missingDuelArmies: Int
+        let trimmedArmies: Int
+        let unverifiedLossArmies: Int
+        let unverifiedInflictArmies: Int
+        let unrosteredCampaignArmies: Int
+        let totalLosses: Int?
+        let totalInflicted: Int?
+
+        var isPartial: Bool {
+            missingDuelArmies > 0
+                || trimmedArmies > 0
+                || unrosteredCampaignArmies > 0
+        }
+
+        var lossesPartial: Bool { isPartial || unverifiedLossArmies > 0 }
+        var inflictedPartial: Bool { isPartial || unverifiedInflictArmies > 0 }
+
+        var headline: String {
+            guard recordedArmies > 0 else {
+                return "未留该国各军交手伤亡明细，无法汇总本军伤亡与歼敌。"
+            }
+            let lossPart = totalLosses.map {
+                (lossesPartial ? "已录本军损 " : "本军损 ") + "\($0.formatted()) 人"
+            } ?? "本军伤亡未核"
+            let inflictPart = totalInflicted.map {
+                (inflictedPartial ? "已录歼敌 " : "歼敌 ") + "\($0.formatted()) 人"
+            } ?? "歼敌未核"
+            return "\(lossPart) · \(inflictPart)"
+        }
+
+        var detailNote: String? {
+            if recordedArmies == 0 {
+                return unrosteredCampaignArmies > 0
+                    ? "整场另有 \(unrosteredCampaignArmies) 支军团未附名册。"
+                    : nil
+            }
+            var reasons = [String]()
+            if missingDuelArmies > 0 {
+                reasons.append("该国名册共 \(totalArmies) 支，其中 \(missingDuelArmies) 支未附交手明细")
+            }
+            if trimmedArmies > 0 {
+                reasons.append("\(trimmedArmies) 支交手对手已节录")
+            }
+            if unverifiedLossArmies > 0 || unverifiedInflictArmies > 0 {
+                reasons.append("部分交手伤亡未核实")
+            }
+            if unrosteredCampaignArmies > 0 {
+                reasons.append("整场另有 \(unrosteredCampaignArmies) 支军团未附名册")
+            }
+            if !reasons.isEmpty {
+                return reasons.joined(separator: "；") + "。以上仅计已录明细，未补估缺失部分。"
+            }
+            return "按该国名册 \(totalArmies) 支军团汇总，多军合击分摊不重复计入。"
+        }
+    }
+
+    private struct RosterRow: Identifiable {
+        let id: String
+        let order: Int
+        let participant: Participant
+    }
+
+    static func nationKey(for item: Participant) -> NationKey {
+        if let nid = cleaned(item.nationId) { return .id(nid) }
+        if let entry = cleaned(item.nationAtEntry) { return .name(entry) }
+        return .unknown
+    }
+
+    /// Derive filter options strictly from the participants visible on the chosen day,
+    /// using only each army's recorded nation ID and entry-time nation name.
+    static func nationOptions(dated: [Participant], undated: [Participant]) -> [NationOption] {
+        struct Bucket {
+            var datedCount = 0
+            var undatedCount = 0
+            var earliestDay: Int?
+            var names: [(day: Int, name: String)] = []
+        }
+        var buckets = [NationKey: Bucket]()
+        var seen = Set<String>()
+
+        func ingest(_ item: Participant, isDated: Bool) {
+            guard !item.id.isEmpty, seen.insert(item.id).inserted else { return }
+            let key = nationKey(for: item)
+            var bucket = buckets[key] ?? Bucket()
+            if isDated {
+                bucket.datedCount += 1
+                if let d = item.day {
+                    bucket.earliestDay = bucket.earliestDay.map { min($0, d) } ?? d
+                }
+            } else {
+                bucket.undatedCount += 1
+            }
+            if let entryName = cleaned(item.nationAtEntry) {
+                bucket.names.append((day: isDated ? (item.day ?? Int.max) : Int.max, name: entryName))
+            }
+            buckets[key] = bucket
+        }
+
+        for item in dated { ingest(item, isDated: true) }
+        for item in undated { ingest(item, isDated: false) }
+
+        struct RawOption {
+            let key: NationKey
+            let baseLabel: String
+            let datedCount: Int
+            let undatedCount: Int
+            let earliestDay: Int
+            var totalCount: Int { datedCount + undatedCount }
+        }
+
+        var raw = buckets.map { key, bucket -> RawOption in
+            let label: String
+            switch key {
+            case .unknown:
+                label = "所属未记"
+            case .name(let entry):
+                label = entry
+            case .id:
+                let orderedNames = bucket.names.sorted { $0.day < $1.day }
+                var unique = [String]()
+                for pair in orderedNames where !unique.contains(pair.name) {
+                    unique.append(pair.name)
+                }
+                label = unique.isEmpty ? "未记国名" : unique.joined(separator: " / ")
+            }
+            return RawOption(
+                key: key,
+                baseLabel: label,
+                datedCount: bucket.datedCount,
+                undatedCount: bucket.undatedCount,
+                earliestDay: bucket.earliestDay ?? Int.max
+            )
+        }
+
+        raw.sort { a, b in
+            let aUnknown = a.key == .unknown
+            let bUnknown = b.key == .unknown
+            if aUnknown != bUnknown { return !aUnknown }
+            if a.totalCount != b.totalCount { return a.totalCount > b.totalCount }
+            if a.earliestDay != b.earliestDay { return a.earliestDay < b.earliestDay }
+            if a.baseLabel != b.baseLabel { return a.baseLabel < b.baseLabel }
+            return a.key.sortKey < b.key.sortKey
+        }
+
+        var labelTotals = [String: Int]()
+        for item in raw { labelTotals[item.baseLabel, default: 0] += 1 }
+        var labelSeen = [String: Int]()
+
+        return raw.map { item in
+            let finalLabel: String
+            if (labelTotals[item.baseLabel] ?? 0) > 1 {
+                let ord = labelSeen[item.baseLabel, default: 0] + 1
+                labelSeen[item.baseLabel] = ord
+                finalLabel = "\(item.baseLabel)（\(ord)）"
+            } else {
+                finalLabel = item.baseLabel
+            }
+            return NationOption(
+                id: item.key,
+                label: finalLabel,
+                datedCount: item.datedCount,
+                undatedCount: item.undatedCount
+            )
+        }
+    }
+
+    /// Aggregate end-of-campaign losses and inflicted casualties for one filtered nation.
+    /// Deduplicates by army ID and opponent ID, checks overflow, and flags any missing/trimmed data.
+    static func nationCasualtySummary(
+        for participants: [Participant],
+        unrosteredCampaignArmies: Int
+    ) -> NationCasualtySummary {
+        var seen = Set<String>()
+        var totalArmies = 0
+        var recordedArmies = 0
+        var missingDuelArmies = 0
+        var trimmedArmies = 0
+        var unverifiedLossArmies = 0
+        var unverifiedInflictArmies = 0
+        var lossCounted = 0
+        var inflictCounted = 0
+        var losses = 0
+        var inflicted = 0
+        var lossOverflow = false
+        var inflictOverflow = false
+
+        for item in participants where !item.id.isEmpty && seen.insert(item.id).inserted {
+            totalArmies += 1
+            guard let digest = duelDigest(for: item) else {
+                missingDuelArmies += 1
+                continue
+            }
+            recordedArmies += 1
+            if digest.trimmed { trimmedArmies += 1 }
+
+            if let armyLosses = digest.totalLosses {
+                let add = losses.addingReportingOverflow(armyLosses)
+                if add.overflow {
+                    lossOverflow = true
+                    unverifiedLossArmies += 1
+                } else {
+                    losses = add.partialValue
+                    lossCounted += 1
+                }
+            } else {
+                unverifiedLossArmies += 1
+            }
+
+            if let armyInflicted = digest.totalInflicted {
+                let add = inflicted.addingReportingOverflow(armyInflicted)
+                if add.overflow {
+                    inflictOverflow = true
+                    unverifiedInflictArmies += 1
+                } else {
+                    inflicted = add.partialValue
+                    inflictCounted += 1
+                }
+            } else {
+                unverifiedInflictArmies += 1
+            }
+        }
+
+        return NationCasualtySummary(
+            totalArmies: totalArmies,
+            recordedArmies: recordedArmies,
+            missingDuelArmies: missingDuelArmies,
+            trimmedArmies: trimmedArmies,
+            unverifiedLossArmies: unverifiedLossArmies,
+            unverifiedInflictArmies: unverifiedInflictArmies,
+            unrosteredCampaignArmies: max(0, unrosteredCampaignArmies),
+            totalLosses: (lossCounted > 0 && !lossOverflow) ? losses : nil,
+            totalInflicted: (inflictCounted > 0 && !inflictOverflow) ? inflicted : nil
+        )
+    }
+
     @ObservedObject var model: GameModel
     let world: UUID
     let epoch: Int
     let record: ProvinceInfo.CampaignRecord
     let openArmy: (Int) -> Void
     @State private var expanded = false
-    @State private var shown = 6
+    @State private var shown = CampaignTransferRoster.pageSize
     @State private var selected: String?
     @State private var chosenDay: Int?
+    @State private var selectedNation: NationKey?
     @State private var changed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -686,12 +968,42 @@ struct CampaignTransferRoster: View {
         }
     }
 
-    private func choose(_ day: Int) {
+    private static func canFilterNations(_ options: [NationOption], isEnd: Bool) -> Bool {
+        options.count > 1 || (isEnd && options.first.map { $0.id != .unknown } == true)
+    }
+
+    private func choose(_ day: Int, in book: CampaignTimeline) {
+        let nextPoint = book.point(on: day)
+        let nextUnknown = day == record.end ? book.undated : []
+        let nextOptions = Self.nationOptions(dated: nextPoint.rows, undated: nextUnknown)
+        let nextShowFilter = Self.canFilterNations(nextOptions, isEnd: day == record.end)
+        let keepNation = nextShowFilter
+            && (selectedNation.map { key in nextOptions.contains(where: { $0.id == key }) } ?? false)
         withAnimation(reduceMotion ? nil : Motion.fade) {
             chosenDay = day
+            if !keepNation { selectedNation = nil }
             selected = nil
             changed = false
-            shown = 6
+            shown = Self.pageSize
+        }
+    }
+
+    private func chooseNation(_ key: NationKey?) {
+        withAnimation(reduceMotion ? nil : Motion.fade) {
+            selectedNation = key
+            selected = nil
+            changed = false
+            shown = Self.pageSize
+        }
+    }
+
+    private func collapseRoster(keeping firstPageIDs: Set<String>) {
+        withAnimation(reduceMotion ? nil : Motion.fade) {
+            shown = Self.pageSize
+            if let selected, !firstPageIDs.contains(selected) {
+                self.selected = nil
+                changed = false
+            }
         }
     }
 
@@ -701,9 +1013,10 @@ struct CampaignTransferRoster: View {
         return day == record.end ? "结案" : "新军参战"
     }
 
-    private func step(_ days: [Int], to index: Int, previous: Bool) -> some View {
-        Button {
-            if days.indices.contains(index) { choose(days[index]) }
+    private func step(_ book: CampaignTimeline, to index: Int, previous: Bool) -> some View {
+        let days = book.days
+        return Button {
+            if days.indices.contains(index) { choose(days[index], in: book) }
         } label: {
             PhosphorIcon(glyph: previous ? .chevronLeft : .chevronRight, size: 17, weight: .light)
                 .foregroundStyle(days.indices.contains(index) ? Theme.tealInk : Theme.ink2)
@@ -716,13 +1029,14 @@ struct CampaignTransferRoster: View {
         .accessibilityIdentifier(previous ? "campaign.earlier" : "campaign.later")
     }
 
-    private func dayPicker(_ days: [Int], at index: Int) -> some View {
+    private func dayPicker(_ book: CampaignTimeline, at index: Int) -> some View {
+        let days = book.days
         let day = days[index]
         return HStack(spacing: 4) {
-            step(days, to: index - 1, previous: true)
+            step(book, to: index - 1, previous: true)
             Menu {
                 ForEach(days, id: \.self) { d in
-                    Button { choose(d) } label: {
+                    Button { choose(d, in: book) } label: {
                         Text((d == day ? "已选 · " : "") + "第 \(d) 日 · " + milestone(d))
                     }
                 }
@@ -740,8 +1054,231 @@ struct CampaignTransferRoster: View {
             .accessibilityLabel("切换战况日期")
             .accessibilityValue("第 \(day) 日，\(milestone(day))，第 \(index + 1) 条，共 \(days.count) 条")
             .accessibilityIdentifier("campaign.day")
-            step(days, to: index + 1, previous: false)
+            step(book, to: index + 1, previous: false)
         }
+    }
+
+    private func nationFilterControls(
+        options: [NationOption],
+        active: NationOption?,
+        totalVisible: Int,
+        fixedAll: Bool
+    ) -> some View {
+        let allSelected = active == nil
+        let namedCount = options.filter { $0.id != .unknown }.count
+        let hasUnknown = options.contains { $0.id == .unknown }
+        let menuPrompt: String = {
+            if let active {
+                return "\(active.label) · \(active.totalCount) 支"
+            }
+            if hasUnknown && namedCount > 0 {
+                return "按初战国筛选 · \(namedCount) 国及未记"
+            }
+            return "按初战国筛选 · \(options.count) 国"
+        }()
+
+        return Group {
+            Button {
+                chooseNation(nil)
+            } label: {
+                Text("全部 · \(totalVisible)")
+                    .font(Theme.label)
+                    .foregroundStyle(allSelected ? Theme.tealInk : Theme.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: fixedAll, vertical: false)
+                    .padding(.horizontal, 12)
+                    .frame(
+                        maxWidth: fixedAll ? nil : .infinity,
+                        minWidth: GiltTokens.Space.minTouch,
+                        minHeight: GiltTokens.Space.minTouch
+                    )
+                    .background(
+                        allSelected ? Theme.mark : Theme.folioSurface,
+                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .stroke(allSelected ? Theme.goldRim : Theme.hairline, lineWidth: allSelected ? 0.95 : 0.7)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityAddTraits(allSelected ? .isSelected : [])
+            .accessibilityIdentifier("campaign.filter.all")
+
+            Menu {
+                Button("全部参战军团 · \(totalVisible) 支") {
+                    chooseNation(nil)
+                }
+                ForEach(options) { option in
+                    Button {
+                        chooseNation(option.id)
+                    } label: {
+                        Text((active?.id == option.id ? "已选 · " : "") + "\(option.label) · \(option.totalCount) 支")
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(menuPrompt)
+                        .font(Theme.label)
+                        .foregroundStyle(allSelected ? Theme.ink : Theme.tealInk)
+                        .monospacedDigit()
+                        .lineLimit(fixedAll ? 1 : 2)
+                        .fixedSize(horizontal: fixedAll, vertical: !fixedAll)
+                    Spacer(minLength: 4)
+                    PhosphorIcon(glyph: .chevronDown, size: 13, weight: .light)
+                        .foregroundStyle(allSelected ? Theme.ink2 : Theme.tealInk)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                .background(
+                    allSelected ? Theme.folioSurface : Theme.mark,
+                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                        .stroke(allSelected ? Theme.hairline : Theme.goldRim, lineWidth: allSelected ? 0.7 : 0.95)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityLabel("按初战参战国筛选名册")
+            .accessibilityValue(active.map { "\($0.label)，共 \($0.totalCount) 支" } ?? "全部，共 \(totalVisible) 支")
+            .accessibilityIdentifier("campaign.filter.nation")
+        }
+    }
+
+    private func nationFilterBar(options: [NationOption], active: NationOption?, totalVisible: Int) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                nationFilterControls(options: options, active: active, totalVisible: totalVisible, fixedAll: true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                nationFilterControls(options: options, active: active, totalVisible: totalVisible, fixedAll: false)
+            }
+        }
+    }
+
+    private func nationSummaryCard(
+        option: NationOption,
+        day: Int,
+        isEnd: Bool,
+        participants: [Participant],
+        unrosteredCampaignArmies: Int
+    ) -> some View {
+        let countLine: String = {
+            if option.datedCount > 0 && option.undatedCount > 0 {
+                return "\(option.label) · 已记 \(option.datedCount) 支，另有 \(option.undatedCount) 支未记初战日期"
+            }
+            if option.datedCount == 0 && option.undatedCount > 0 {
+                return "\(option.label) · 结案名册 \(option.undatedCount) 支（未记初战日期）"
+            }
+            return "\(option.label) · 截至第 \(day) 日已记 \(option.datedCount) 支"
+        }()
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(countLine)
+                .font(Theme.body)
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
+            if isEnd {
+                if option.id == .unknown {
+                    Text("所属未记军团无法确认是否同属一国，不作单国伤亡汇总。")
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink2)
+                } else {
+                    let summary = Self.nationCasualtySummary(
+                        for: participants,
+                        unrosteredCampaignArmies: unrosteredCampaignArmies
+                    )
+                    Text(summary.headline)
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .monospacedDigit()
+                    if let note = summary.detailNote {
+                        Text(note)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                .stroke(Theme.hairline, lineWidth: 0.7)
+        )
+    }
+
+    @ViewBuilder private func paginationControls(
+        shownCount: Int,
+        totalCount: Int,
+        firstPageIDs: Set<String>
+    ) -> some View {
+        let hasMore = shownCount < totalCount
+        let canCollapse = shown > Self.pageSize
+        if hasMore && canCollapse {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    expandButton(shownCount: shownCount, totalCount: totalCount, fixedText: true)
+                    collapseButton(compact: true, firstPageIDs: firstPageIDs)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    expandButton(shownCount: shownCount, totalCount: totalCount, fixedText: false)
+                    collapseButton(compact: false, firstPageIDs: firstPageIDs)
+                }
+            }
+        } else if hasMore {
+            expandButton(shownCount: shownCount, totalCount: totalCount, fixedText: false)
+        } else if canCollapse {
+            collapseButton(compact: false, firstPageIDs: firstPageIDs)
+        }
+    }
+
+    private func expandButton(shownCount: Int, totalCount: Int, fixedText: Bool) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : Motion.fade) { shown += Self.pageSize }
+        } label: {
+            Text("查看更多 · 已显示 \(shownCount) / \(totalCount) 支")
+                .font(Theme.body)
+                .foregroundStyle(Theme.tealInk)
+                .monospacedDigit()
+                .lineLimit(fixedText ? 1 : 2)
+                .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+    }
+
+    private func collapseButton(compact: Bool, firstPageIDs: Set<String>) -> some View {
+        Button {
+            collapseRoster(keeping: firstPageIDs)
+        } label: {
+            Text(compact ? "收起" : "收起名册 · 仅看前 \(Self.pageSize) 支")
+                .font(Theme.body)
+                .foregroundStyle(Theme.ink2)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize(horizontal: compact, vertical: false)
+                .padding(.horizontal, compact ? 10 : 0)
+                .frame(
+                    maxWidth: compact ? nil : .infinity,
+                    minWidth: GiltTokens.Space.minTouch,
+                    minHeight: GiltTokens.Space.minTouch,
+                    alignment: compact ? .center : .leading
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
     }
 
     private func strengthText(_ point: CampaignTimeline.Point) -> String {
@@ -759,41 +1296,76 @@ struct CampaignTransferRoster: View {
         let point = book.point(on: book.days[index])
         let isEnd = point.day == record.end
         let unknown = isEnd ? book.undated : []
-        let allShown = point.rows + unknown
-        let count = allShown.count
-        dayPicker(book.days, at: index)
+        let allVisible = point.rows + unknown
+        let options = Self.nationOptions(dated: point.rows, undated: unknown)
+        let showNationFilter = Self.canFilterNations(options, isEnd: isEnd)
+        let activeOption = showNationFilter
+            ? selectedNation.flatMap { key in options.first(where: { $0.id == key }) }
+            : nil
+        let filteredDated: [Participant]
+        let filteredUnknown: [Participant]
+        if let activeOption {
+            filteredDated = point.rows.filter { Self.nationKey(for: $0) == activeOption.id }
+            filteredUnknown = unknown.filter { Self.nationKey(for: $0) == activeOption.id }
+        } else {
+            filteredDated = point.rows
+            filteredUnknown = unknown
+        }
+        let filteredAll = filteredDated + filteredUnknown
+        let filteredCount = filteredAll.count
+        let visibleLimit = min(shown, filteredCount)
+        let datedSlice = filteredDated.prefix(visibleLimit)
+        let unknownLimit = max(0, visibleLimit - filteredDated.count)
+        let unknownSlice = filteredUnknown.prefix(unknownLimit)
+        let datedRows = datedSlice.enumerated().map { RosterRow(id: $0.element.id, order: $0.offset, participant: $0.element) }
+        let unknownRows = unknownSlice.enumerated().map {
+            RosterRow(id: $0.element.id, order: filteredDated.count + $0.offset, participant: $0.element)
+        }
+        let missing = max(0, record.armies - book.entries.count - book.undated.count)
+
+        dayPicker(book, at: index)
         Text(strengthText(point)).font(Theme.body).foregroundStyle(Theme.ink)
             .monospacedDigit().fixedSize(horizontal: false, vertical: true)
         Text(unknown.isEmpty
              ? "截至此日已记 \(point.rows.count) 支。人数取各军初战时，不能相加作当日在场兵力。"
              : "截至此日已记 \(point.rows.count) 支，另有 \(unknown.count) 支未记初战日期。人数取各军初战时，不能相加作当日在场兵力。")
             .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-        if allShown.contains(where: { $0.contactsAtEntry?.contains(where: { Self.cleaned($0) != nil }) == true }) {
+        if showNationFilter {
+            nationFilterBar(options: options, active: activeOption, totalVisible: allVisible.count)
+        }
+        if let activeOption {
+            nationSummaryCard(
+                option: activeOption,
+                day: point.day,
+                isEnd: isEnd,
+                participants: filteredAll,
+                unrosteredCampaignArmies: missing
+            )
+        }
+        if filteredAll.contains(where: { $0.contactsAtEntry?.contains(where: { Self.cleaned($0) != nil }) == true }) {
             Text("初战记录列出当时交手的国家。宣战、应战指战争归属。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
-        if isEnd, allShown.contains(where: { $0.duels?.isEmpty == false }) {
+        if isEnd, filteredAll.contains(where: { $0.duels?.isEmpty == false }) {
             Text("轻点军团可查看与各军交手的伤亡。多军合击时按伤害分摊，同一人只记一次。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
-        ForEach(0..<min(shown, point.rows.count), id: \.self) { i in
-            row(point.rows[i], index: i, dated: true, isEnd: isEnd)
+        ForEach(datedRows) { entry in
+            row(entry.participant, index: entry.order, dated: true, isEnd: isEnd)
         }
-        if !unknown.isEmpty && shown > point.rows.count {
+        if !unknownRows.isEmpty {
             Text("日期未记 · 仅列入结案名册").font(Theme.label).foregroundStyle(Theme.ink2)
-            ForEach(0..<min(shown - point.rows.count, unknown.count), id: \.self) { i in
-                row(unknown[i], index: i + point.rows.count, dated: false, isEnd: isEnd)
+            ForEach(unknownRows) { entry in
+                row(entry.participant, index: entry.order, dated: false, isEnd: isEnd)
             }
         }
-        if shown < count {
-            Button { shown += 6 } label: {
-                Text("查看更多 · 已显示 \(shown) / \(count) 支").font(Theme.body).foregroundStyle(Theme.tealInk)
-                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.giltRow)
+        if filteredCount > Self.pageSize {
+            paginationControls(
+                shownCount: visibleLimit,
+                totalCount: filteredCount,
+                firstPageIDs: Set(filteredAll.prefix(Self.pageSize).map(\.id))
+            )
         }
-        let missing = record.armies - book.entries.count - book.undated.count
         if missing > 0 {
             Text("整场另有 \(missing) 支军团未附名册。").font(Theme.label).foregroundStyle(Theme.ink2)
         }

@@ -63,17 +63,18 @@ enum ShotTour {
         _ = await requestShot(name)
     }
 
-    @MainActor private static func requestShot(_ name: String, deadline: Date? = nil) async -> Bool {
+    @MainActor private static func requestShot(_ name: String, optional: Bool = false) async -> Bool {
         let marker = dir.appendingPathComponent("shot-\(name).ready")
         do { try Data(name.utf8).write(to: marker, options: .atomic) }
         catch { return false }
+        defer {
+            // Discard an optional request if cancelled or the host never consumes it.
+            if optional, FileManager.default.fileExists(atPath: marker.path) {
+                try? FileManager.default.removeItem(at: marker)
+            }
+        }
         let start = Date()
         while FileManager.default.fileExists(atPath: marker.path), Date().timeIntervalSince(start) < 60 {
-            if let deadline, Date() >= deadline || Task.isCancelled {
-                // An optional marker must not capture the next camera position.
-                try? FileManager.default.removeItem(at: marker)
-                return false
-            }
             if Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
@@ -708,6 +709,7 @@ enum ShotTour {
             let city = map.meta.cities[nation.capital]
             c.display.tabletop = true
             c.display.cityIcons = true
+            c.display.mapDetail = true
             c.display.palaceNight = false
             c.fly(x: Double(city.x), y: Double(city.y))
             await wait(1.25)
@@ -721,6 +723,7 @@ enum ShotTour {
                 c.face(heading)
                 await wait(0.85)
                 if let renderer = c.renderer?(), let point = renderer.metalLabels?.palaceCenter,
+                   renderer.submittedStudy(.gate,near:point),
                    point == SIMD2<Float>(city.x, city.y), renderer.camera.pitch > 0.02,
                    abs(sin((renderer.camera.heading - heading) / 2)) < 0.016 {
                     await shoot("55b-capital-" + side)
@@ -767,6 +770,24 @@ enum ShotTour {
                       item.anchor == SIMD2(target.x,target.y), item.displayOnly else { continue }
                 await shoot(place == "温州" ? "55k-wenzhou" : "55k-huzhou")
             }
+            let world = c.activeWorldID
+            for kind in [StudyKind.foot,.wharf] {
+                guard scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world,
+                      let target = c.renderer?()?.studyTarget(kind) else { continue }
+                c.fly(x:Double(target.x),y:Double(target.y))
+                if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(34 / lens.scale) }
+                let settle = Date().addingTimeInterval(3)
+                await wait(0.85)
+                while scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world, Date() < settle {
+                    if let renderer = c.renderer?(), abs(renderer.camera.scale-34) < 0.25,
+                       hypot(renderer.camera.centerX-Double(target.x),renderer.camera.centerY-Double(target.y)) < 0.65,
+                       renderer.submittedStudy(kind,near:target) {
+                        _ = await requestShot("55l-" + kind.name, optional:true)
+                        break
+                    }
+                    await wait(0.12)
+                }
+            }
             if scenarioStage == -1, let (a,b) = c.renderer?()?.settlementTourPair(),
                map.meta.cities.indices.contains(a), map.meta.cities.indices.contains(b) {
                 let x = map.meta.cities[a], y = map.meta.cities[b]
@@ -807,7 +828,10 @@ enum ShotTour {
         let c = model.controller
         guard let map = model.map, let prior = c.renderer?()?.camera, prior.scale > 0 else { return }
         let world = c.activeWorldID, old = c.display
-        let deadline = Date().addingTimeInterval(21)
+        // The budget bounds camera work only. simctl can take many seconds to
+        // consume one request. Keep the camera still until the host acknowledges
+        // it, subject to the ordinary per-shot limit and the scenario watchdog.
+        var deadline = Date().addingTimeInterval(21)
         @MainActor func live() -> Bool {
             !Task.isCancelled && scenarioStage == 1 && c.activeWorldID == world && Date() < deadline
         }
@@ -821,6 +845,7 @@ enum ShotTour {
         c.display.tabletop = true
         c.display.cityIcons = true
         c.display.palaceNight = false
+        c.display.mapDetail = true
         c.zoom(34 / prior.scale)
         await wait(0.65)
 
@@ -836,7 +861,12 @@ enum ShotTour {
                     if abs(lens.scale - 34) < 0.25, lens.pitch > 0.02,
                        hypot(lens.centerX - Double(point.x), lens.centerY - Double(point.y)) < 0.65,
                        submitted(renderer) {
-                        _ = await requestShot(name, deadline: deadline)
+                        let sent = Date()
+                        guard await requestShot(name, optional: true) else {
+                            deadline = .distantPast
+                            return
+                        }
+                        deadline.addTimeInterval(max(0, Date().timeIntervalSince(sent)))
                         return
                     }
                 }
@@ -850,6 +880,7 @@ enum ShotTour {
             let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
             await capture(name, at: center) { renderer in
                 guard renderer.submittedTown(index),
+                      place != "上海" || renderer.submittedStudy(.dome,near:center),
                       let site = renderer.drawnSettlements.first(where: { $0.city == index }) else { return false }
                 return site.anchor == anchor && site.center == center && site.shape == 2 &&
                     site.detailed && site.medium && site.bank?.sea == true && site.bank?.lake == false

@@ -210,6 +210,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let gpuLandmarkPipeline: MTLRenderPipelineState
     private let palaceAssets: PalaceAssets?
     private let settlementTrim = SettlementTrim()
+    private let studies = StudyAssets()
+    private var studyFootCount = 0
     private var lampFrom: Float = 0
     private var lampTo: Float = 0
     private var lampStart: CFTimeInterval = -10
@@ -226,8 +228,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let plots: MTLBuffer
         let cuts: [Range<Int>]
         let pieces: [Range<Int>]
+        let southGate: Range<Int>?
 
-        init?(device: MTLDevice, cores: [MTLBuffer]) {
+        init?(device: MTLDevice, cores: [MTLBuffer], gate: Range<Int>?) {
+            var south: Range<Int>?
             var filtered: [UInt32] = []
             var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
             for slot in ranges.indices {
@@ -238,7 +242,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let source = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
                                                  count: count)
                 let start = filtered.count
-                filtered.append(contentsOf: SettlementPrecinct.kept(source, palace: id == 3))
+                let kept = SettlementPrecinct.kept(source, palace: id == 3)
+                if slot == 7, let gate, let span = StudyGeometry.retainedSpan(gate,in:kept) {
+                    south = (start+span.lowerBound)..<(start+span.upperBound)
+                }
+                filtered.append(contentsOf:kept)
                 ranges[slot] = start..<filtered.count
             }
             var vertices: [PalaceMesh.Vertex] = []
@@ -263,6 +271,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.plots = plots
             self.cuts = ranges
             self.pieces = geometry
+            self.southGate = south
         }
     }
 
@@ -281,6 +290,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let baseSeaDepth: MTLDepthStencilState
         let meshes: [MTLBuffer]
         let precincts: PrecinctAssets?
+        let replacements: [Int:Range<Int>]
 
         init?(device: MTLDevice, pipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
@@ -290,9 +300,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             ds.depthCompareFunction = .less
             guard let sea = device.makeDepthStencilState(descriptor: ds) else { return nil }
             var buffers: [MTLBuffer] = []
+            var spans = [Int:Range<Int>]()
             for shape in 0..<(Self.firstLane / 2) {
                 for detail in [false,true] {
-                    let vertices = SettlementArchitecture.mesh(shape, detail: detail)
+                    let slot = buffers.count
+                    let vertices = SettlementArchitecture.mesh(shape, detail: detail) { span in
+                        spans[slot] = span
+                    }
                     let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                         guard let p = bytes.baseAddress else { return nil }
                         return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
@@ -317,7 +331,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.baseSeaDepth = sea
             self.pipeline = pipeline
             self.meshes = buffers
-            precincts = PrecinctAssets(device: device, cores: buffers)
+            replacements = spans
+            precincts = PrecinctAssets(device:device,cores:buffers,gate:spans[7])
         }
     }
 
@@ -371,7 +386,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard drawFigures, !fieldOrder.isEmpty, let assets = palaceAssets, let atlas = fieldAtlas else { return }
         encoder.setDepthStencilState(assets.depth)
         encoder.setRenderPipelineState(assets.pipeline)
-        encoder.setVertexBuffer(atlas.buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         for key in fieldOrder {
@@ -380,6 +394,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard let base = bytes.baseAddress else { return }
                 let stride = MemoryLayout<PalaceAssets.Placement>.stride
                 var start = 0
+                if key == StudyKind.footKey, studyFootCount > 0, studyFootCount <= placements.count,
+                   let foot = studies.detail(.foot,device:device) {
+                    encoder.setVertexBytes(base,length:studyFootCount*stride,index:3)
+                    foot.draw(encoder,instances:studyFootCount)
+                    studies.record(.foot)
+                    start = studyFootCount
+                }
+                if start < placements.count { encoder.setVertexBuffer(atlas.buffer,offset:0,index:0) }
                 while start < placements.count {
                     let count = min(64, placements.count - start)
                     encoder.setVertexBytes(base.advanced(by: start*stride), length: count*stride, index: 3)
@@ -455,6 +477,42 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     func summitFocus() -> SIMD2<Float>? { ridges?.focus }
     func submittedSummit() -> Bool { drewSummit }
+    // Camera-independent targets in the current world. These queries are for
+    // the paused simulator tour only. Never inject units or fabricate a port.
+    func studyTarget(_ kind: StudyKind) -> SIMD2<Float>? {
+        if kind == .wharf { return settlementLayout?.tourHoist() }
+        guard kind == .foot else { return nil }
+        for item in placedSprites() {
+            let a = item.sprite
+            guard a.army >= 0, !a.crossing, !a.embarked,
+                  StudyKind.acceptsFoot(StudyKind.footKey,unit:a.unit,era:activeEra) else { continue }
+            let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
+            if SettlementLayout.style(for:a.culture.isEmpty ? fallback : a.culture) == 0 {
+                return SIMD2(item.x,item.y)
+            }
+        }
+        return nil
+    }
+    func submittedStudy(_ kind: StudyKind, near point: SIMD2<Float>) -> Bool {
+        guard studies.drew(kind) else { return false }
+        switch kind {
+        case .foot:
+            guard let entries = fieldBatches[StudyKind.footKey] else { return false }
+            return entries.prefix(studyFootCount).contains { hypot($0.scene.x-point.x,$0.scene.y-point.y) < 0.65 }
+        case .wharf:
+            return drawnSettlements.contains { item in
+                guard let bank = item.bank, item.detailed, bank.sea, !bank.lake else { return false }
+                return bank.point == point && SettlementArt.quay(item.shape,sea:true,lake:false,
+                    alternate:item.alternateQuay) == SettlementArt.coast
+            }
+        case .gate:
+            return drawnSettlements.contains { $0.shape == 3 && $0.detailed && $0.anchor == point }
+        case .dome:
+            return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
+                architecture.sites[$0.city].place == .shanghai }
+        }
+    }
+
     func submittedTown(_ index: Int) -> Bool {
         guard let item = drawnSettlements.first(where: { $0.city == index }),
               architecture.sites.indices.contains(index) else { return false }
@@ -735,9 +793,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             settlementBatches[slot].withUnsafeBytes { bytes in
                 guard let start = bytes.baseAddress else { return }
                 encoder.setVertexBytes(start, length: bytes.count, index: 3)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0,
-                                       vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride,
-                                       instanceCount: bytes.count / MemoryLayout<PalaceAssets.Placement>.stride)
+                let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
+                let total = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
+                func draw(_ range: Range<Int>) {
+                    if !range.isEmpty {
+                        encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
+                                               vertexCount:range.count,instanceCount:instances)
+                    }
+                }
+                if let span = assets.replacements[slot], let kind = StudyKind.building(slot:slot),
+                   let study = studies.detail(kind,device:device) {
+                    draw(0..<span.lowerBound)
+                    draw(span.upperBound..<total)
+                    study.draw(encoder,instances:instances)
+                    studies.record(kind)
+                } else {
+                    draw(0..<total)
+                }
                 if let trim = settlementTrim.detail(slot, device:device) {
                     encoder.setVertexBuffer(trim, offset:0, index:0)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,
@@ -755,9 +827,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     if slot < PalaceAssets.firstLane {
                         let range = courts.cuts[slot]
                         encoder.setVertexBuffer(assets.meshes[slot], offset: 0, index: 0)
-                        encoder.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
-                                                      indexBuffer: courts.indices, indexBufferOffset: range.lowerBound * 4,
-                                                      instanceCount: instances)
+                        func retained(_ slice: Range<Int>) {
+                            if !slice.isEmpty {
+                                encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
+                                    indexBuffer:courts.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
+                            }
+                        }
+                        if slot == 7, let span = courts.southGate, let gate = studies.detail(.gate,device:device) {
+                            retained(range.lowerBound..<span.lowerBound)
+                            retained(span.upperBound..<range.upperBound)
+                            gate.draw(encoder,instances:instances)
+                            studies.record(.gate)
+                        } else {
+                            retained(range)
+                        }
                     } else {
                         let range = courts.pieces[slot - PalaceAssets.firstLane]
                         encoder.setVertexBuffer(courts.plots, offset: 0, index: 0)
@@ -1515,6 +1598,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         seaSource = map.seaRGBA
         super.init()
         settlementTrim.onReady = { [weak self] in self?.onOutlines?() }
+        studies.onReady = { [weak self] in self?.onOutlines?() }
 
         let ready = Self.prepared.flatMap { $0.matches(map) ? $0 : nil }
         Self.prepared = nil
@@ -1610,6 +1694,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
         settlementTrim.invalidate()
+        studies.invalidate()
         ink = nil
         sweep = nil
         washTopology = nil
@@ -3837,6 +3922,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
         for key in fieldOrder { fieldBatches[key]?.removeAll(keepingCapacity: true) }
         fieldOrder.removeAll(keepingCapacity: true)
+        studyFootCount = 0
         var modelWeight: Float = 0
         armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
@@ -4077,6 +4163,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return n == 1 ? [(0, -0.06, 1)] : n == 2 ? [(0.26, -0.16, 0.74), (0, -0.04, 1)]
                     : [(-0.28, -0.16, 0.70), (0.28, -0.16, 0.70), (0, -0.04, 1)]
             }()
+            // Partition only render placements. The sprite list, real unit IDs,
+            // tap targets, marching position and the count of figures never change.
+            let studyFoot = figurine == StudyKind.footKey && a.army >= 0 && !a.crossing &&
+                studyFootCount + layout.count <= StudyKind.maxFigures &&
+                StudyKind.acceptsFoot(StudyKind.footKey,unit:a.unit,era:fieldEra)
             for (i, (dx, dy, k)) in layout.enumerated() {
                 if let key = figurine {
                     let port = role == "Port"
@@ -4090,6 +4181,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let model = PalaceAssets.Placement(scene: SIMD4(at.x,at.y,c.b,size),
                         basis: SIMD4(axis.x,axis.y,c.r,c.g), offset: SIMD4(shift.x,shift.y,k*extra,port ? -2 : -1))
                     fieldBatches[key, default: []].append(model)
+                    if studyFoot {
+                        let last = fieldBatches[key,default:[]].count - 1
+                        fieldBatches[key,default:[]].swapAt(studyFootCount,last)
+                        studyFootCount += 1
+                    }
                 }
                 let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1
                 quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
@@ -4397,6 +4493,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         updateFieldDetail(enabled: showArmies && !armySprites.isEmpty && display.tabletop != false &&
             canDrawLand && reveal >= 1 && camera.pitch > 0.02 && camera.scale > 10 &&
             palaceAssets != nil && landDepthState != nil && seaDepthState != nil && noDepthState != nil)
+        studies.beginFrame(scale:camera.scale,enabled:canDrawLand && display.tabletop != false &&
+            display.mapDetail != false && reveal >= 1 && camera.pitch > 0.02)
         let closeToPier = camera.scale >= 13
         if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
             pierMagnified = closeToPier

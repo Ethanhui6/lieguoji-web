@@ -42,6 +42,20 @@ function fixture(t) {
 test('a completed tour with every required screen passes (without web-generate)',t => {
   assert.equal(checkNativeTour(fixture(t)),requiredShots.length+unitShots.length);
 });
+test('a late Hong Kong shot cannot be the following nation panel',t => {
+  const d=fixture(t), city=join(d,'52b-hong-kong.png'), panel=join(d,'53-scenario-918-nation.png');
+  const data=readFileSync(join(d,'01-title.png'));
+  try {
+    writeFileSync(city,data);
+    writeFileSync(panel,data);
+    assert.throws(()=>checkNativeTour(d),/52b-hong-kong.*53-scenario-918-nation/);
+    writeFileSync(panel,Buffer.concat([data,Buffer.from('other')]));
+    assert.doesNotThrow(()=>checkNativeTour(d));
+  } finally {
+    unlinkSync(city);
+    unlinkSync(panel);
+  }
+});
 test('history, ship and battle captures are required when present in the world',t => {
   const d=fixture(t), review=join(d,'visual-review.json');
   for(const name of unitShots) {

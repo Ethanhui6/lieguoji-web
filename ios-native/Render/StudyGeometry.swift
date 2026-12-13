@@ -1,0 +1,241 @@
+import Foundation
+
+/// Hand-fitted Blender exports. They only replace a drawn part at the same
+/// placement. Nothing in here can change a city, road, unit or simulation tick.
+enum StudyKind: Int, CaseIterable, Sendable {
+    case foot, gate, dome, wharf
+
+    var name: String {
+        switch self {
+        case .foot: return "foot"
+        case .gate: return "gate"
+        case .dome: return "dome"
+        case .wharf: return "wharf"
+        }
+    }
+
+    static func building(slot: Int) -> Self? {
+        guard slot % 2 == 1 else { return nil }
+        switch slot / 2 {
+        case 3: return .gate
+        case SettlementArchitecture.Model.bund.id: return .dome
+        case SettlementArt.coast: return .wharf
+        default: return nil
+        }
+    }
+
+    static let footKey = FieldMiniatures.Key(family: 0, kind: .infantry)
+    static let maxFigures = 24
+    static func acceptsFoot(_ key: FieldMiniatures.Key, unit: String, era: String) -> Bool {
+        key == footKey && unit == "Infantry" && (era.isEmpty || era == "antiquity" || era == "medieval")
+    }
+
+    // The gate's standard opening is only 22% of its source width. Scale the
+    // jambs separately so the original 0.62 road and its line of lamps stay clear.
+    func place(_ v: inout PalaceMesh.Vertex) {
+        let p = v.site
+        switch self {
+        case .foot: break // packed with the soles and heading of the native unit
+        case .gate:
+            let x = abs(p.x)
+            // Keep the piers on the original 1.22 by 0.58 stone bed.
+            // Only the eaves may project beyond it.
+            let overhang = min(1,max(0,(p.z-0.32) / 0.083))
+            let span = min(x,0.11) * 2.9 + max(0,x - 0.11) * (0.74 + overhang*0.58)
+            let depth = p.y * (0.572 + overhang*0.288)
+            v.site = SIMD4(p.x < 0 ? -span : span, 3.52 + depth, 0.02 + p.z*1.94, p.w)
+        case .dome:
+            // Front edge meets the quay-facing limestone landing at y = 2.06.
+            v.site = SIMD4(1.43 + p.x*2.05, 1.31 + p.y*2.80, p.z*2.05, p.w)
+        case .wharf:
+            // The arm may overhang the water. All feet stand on the right of
+            // the stone deck, leaving its gangway on x = 0 untouched.
+            v.site = SIMD4(0.94 + p.x*1.06, -0.414 + p.y*0.85, 0.105 + p.z, p.w)
+        }
+    }
+}
+
+struct StudyGeometry {
+    typealias Vertex = PalaceMesh.Vertex
+    let vertices: [Vertex]
+    let indices: [UInt16]
+    var byteCount: Int { vertices.count * MemoryLayout<Vertex>.stride + indices.count * 2 }
+
+    /// LGM1 is a bounded, little-endian indexed mesh. Only bundled files are
+    /// permitted. Never bind bytes before validating layout, floats and indices.
+    init?(_ data: Data, kind: StudyKind) {
+        guard data.count >= 16, data.count <= 180 * 1024, MemoryLayout<Vertex>.stride == 32 else { return nil }
+        let header = data.withUnsafeBytes { raw in
+            (0..<4).map { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset:$0*4, as:UInt32.self))) }
+        }
+        let n = header[2], count = header[3]
+        guard header[0] == 0x314d474c, header[1] == kind.rawValue,
+              n >= 3, n <= 4300, count > 0, count <= 18_000, count.isMultiple(of:3),
+              16 + n*32 + count*2 == data.count else { return nil }
+        var points: [Vertex] = []
+        var corners: [UInt16] = []
+        points.reserveCapacity(n+100)
+        corners.reserveCapacity(count+100)
+        let valid = data.withUnsafeBytes { raw -> Bool in
+            for i in 0..<n {
+                let start = 16 + i*32
+                let p = raw.loadUnaligned(fromByteOffset:start, as:SIMD4<Float>.self)
+                let c = raw.loadUnaligned(fromByteOffset:start+16, as:SIMD4<Float>.self)
+                guard abs(p.x) <= 0.501, abs(p.y) <= 0.86, (0...1.15).contains(p.z), p.w == 0,
+                      (0...1).contains(c.x), (0...1).contains(c.y), (0...1).contains(c.z),
+                      (-1...0).contains(c.w), kind == .foot || c.w == 0 else { return false }
+                var vertex = Vertex(site:p, paint:c)
+                kind.place(&vertex)
+                points.append(vertex)
+            }
+            for i in 0..<count {
+                let index = raw.loadUnaligned(fromByteOffset:16+n*32+i*2, as:UInt16.self)
+                guard index < n else { return false }
+                corners.append(index)
+            }
+            return true
+        }
+        guard valid else { return nil }
+        let trim = FieldMiniatures.Sculpt()
+        switch kind {
+        case .foot:
+            // Keep the faction-dyed pennant, mounted behind the left shoulder.
+            trim.pennant(-0.073,0.088,0.48,0.675,0.309,fork:false)
+            // Short brush strokes follow the curvature of the face. The wide
+            // helmet shadow stays on the original mesh, not on a flat billboard.
+            let ink = SIMD3<Float>(0.225,0.156,0.115)
+            for side in [-1,1] as [Float] {
+                let shift: Float = side > 0 ? 0.001 : 0
+                let a = SIMD3<Float>(0.139+shift,side*0.009,0.986)
+                let b = SIMD3<Float>(0.129,side*0.032,0.989)
+                trim.face(a,b,b+SIMD3(0,0,0.004),a+SIMD3(0,0,0.005),ink)
+                let c = SIMD3<Float>(0.140+shift,side*0.008,0.998)
+                let d = SIMD3<Float>(0.128,side*0.033,1.001)
+                trim.face(c,d,d+SIMD3(0,0,0.002),c+SIMD3(0,0,0.004),ink*1.42)
+            }
+            trim.face(SIMD3(0.131,-0.012,0.954),SIMD3(0.131,0.012,0.954),
+                      SIMD3(0.131,0.012,0.957),SIMD3(0.131,-0.012,0.957),ink*1.68)
+        case .gate:
+            // A continuous band of inset timber lattice behind the balcony,
+            // measured between the two eaves. Narrow mullions catch the light.
+            for side in [-1,1] as [Float] {
+                let y: Float = side > 0 ? 3.743 : 3.293
+                let wood = PalaceMesh.timber * 1.14
+                for i in -3...3 {
+                    let x = Float(i)*0.125
+                    let light: Float = i.isMultiple(of:2) ? 0.54 : 0.23
+                    let ink = SIMD3<Float>(0.20,0.157,0.135)
+                    for post in [-1,1] as [Float] {
+                        let cx = x + 0.026*post
+                        trim.face(SIMD3(cx-0.021,y,1.163),SIMD3(cx+0.021,y,1.163),
+                                  SIMD3(cx+0.021,y,1.317),SIMD3(cx-0.021,y,1.317),ink,0,light)
+                    }
+                }
+                trim.block(0,y,1.315,0.935,0.023,0.019,wood)
+                trim.block(0,y,1.277,0.918,0.014,0.009,PalaceMesh.ochre*0.86)
+            }
+            // Paired warm lanterns suspended below the outer eave. Keep the
+            // gate centre, wall walk and interior lamp procession open.
+            for x in [-0.446,0.446] as [Float] {
+                trim.block(x,3.929,0.748,0.017,0.017,0.113,PalaceMesh.timber)
+                trim.block(x,3.929,0.660,0.066,0.067,0.091,PalaceMesh.ochre,lamp:1.04)
+                trim.block(x,3.929,0.752,0.086,0.083,0.017,PalaceMesh.tile)
+                trim.block(x,3.929,0.645,0.072,0.073,0.015,PalaceMesh.timber)
+            }
+        case .wharf:
+            // The outer beam end is at (1.016, 0.31, 0.84). Tackle terminates
+            // on the two bindings of a suspended crate, clear of the gangway.
+            let cord = FieldMiniatures.wood * 0.68
+            trim.block(1.016,0.241,0.453,0.176,0.133,0.139,PalaceMesh.ochre)
+            trim.block(1.016,0.241,0.698,0.016,0.016,0.163,cord)
+            for x in [0.966,1.066] as [Float] {
+                trim.spar(SIMD3(1.016,0.241,0.702),SIMD3(x,0.241,0.592),0.012,cord)
+                trim.block(x,0.241,0.451,0.015,0.137,0.144,cord)
+            }
+        case .dome:
+            // Window bays measured on the stone front and both returns. Keep
+            // the projecting steps and central portico open, even after mirroring.
+            let glass = SIMD3<Float>(0.245,0.337,0.36)
+            for side in [-1,1] as [Float] {
+                for i in 0..<6 {
+                    let front = i < 3
+                    let v: Float = [0.206,0.267,0.397,-0.179,-0.066,0.049][i]
+                    func point(_ t: Float, _ z: Float) -> SIMD3<Float> {
+                        if front {
+                            let depth: Float = i == 2 ? 0.128 : 0.126
+                            return SIMD3(1.43+side*v*2.05+t,1.31+depth*2.8,z)
+                        }
+                        return SIMD3(1.43+side*0.485*2.05,1.31+v*2.80+t,z)
+                    }
+                    func pane(_ a: Float, _ b: Float, _ w: Float, _ glow: Float) {
+                        trim.face(point(-w,a),point(w,a),point(w,b),point(-w,b),glass,0,glow)
+                    }
+                    let light: Float = (i + (side > 0 ? 1 : 0)).isMultiple(of:3) ? 0.50 : 0.21
+                    let w: Float = front ? 0.036 : 0.056
+                    pane(0.115,0.239,w,light*0.68)
+                    pane(0.359,0.543,w,light)
+                    pane(0.570,0.680,w,light*0.85)
+                }
+            }
+        }
+        for vertex in trim.v {
+            corners.append(UInt16(points.count))
+            points.append(vertex)
+        }
+        vertices = points
+        indices = corners
+    }
+
+    /// Precincts already draw through sorted retained indices. Never cut a
+    /// district out of a different plot, even if the source mesh changes.
+    static func retainedSpan(_ span: Range<Int>, in kept: [UInt32]) -> Range<Int>? {
+        guard !span.isEmpty, let first = kept.firstIndex(of: UInt32(span.lowerBound)),
+              first+span.count <= kept.count,
+              kept[first+span.count-1] == UInt32(span.upperBound-1) else { return nil }
+        return first..<(first+span.count)
+    }
+}
+
+
+/// A failed read is a negative hit for the current visit. Ticket mismatch
+/// drops late completions after zooming out, closing a world or memory pressure.
+struct StudyResidency {
+    private var clock = 0
+    private var ticket = 0
+    private var requests = [StudyKind:(token:Int, last:Int)]()
+    private var near = false
+    private var pressure = false
+
+    mutating func purge(pressure: Bool = false) {
+        requests.removeAll(keepingCapacity:true)
+        near = false
+        self.pressure = pressure
+    }
+
+    mutating func beginFrame(scale: Double, enabled: Bool) {
+        if !enabled || scale < 18 {
+            if near || pressure { purge() }
+            return
+        }
+        if scale >= 22 && !pressure { near = true }
+        guard near else { return }
+        clock &+= 1
+        for kind in StudyKind.allCases {
+            if let time = requests[kind]?.last, clock &- time > 90 { requests[kind] = nil }
+        }
+    }
+
+    mutating func visit(_ kind: StudyKind) -> Int? {
+        guard near else { return nil }
+        if requests[kind] != nil {
+            requests[kind]?.last = clock
+            return nil
+        }
+        ticket &+= 1
+        requests[kind] = (ticket,clock)
+        return ticket
+    }
+
+    func contains(_ kind: StudyKind) -> Bool { requests[kind] != nil }
+    func accepts(_ kind: StudyKind, ticket: Int) -> Bool { requests[kind]?.token == ticket }
+}

@@ -156,16 +156,21 @@ enum SettlementArchitecture {
         }
     }
 
-    static func mesh(_ id: Int, detail: Bool) -> [PalaceMesh.Vertex] {
+    /// Reports a single replaceable span of triangle-list vertices for a supported
+    /// close-up. The returned mesh is complete even if no replacement is available.
+    static func mesh(_ id: Int, detail: Bool, marking: ((Range<Int>) -> Void)? = nil) -> [PalaceMesh.Vertex] {
         guard let model = Model(rawValue: id - SettlementArt.count) else {
-            let original = SettlementArt.mesh(id, detail: detail)
-            guard id == 3 else { return original }
+            if id == SettlementArt.coast {
+                return PalaceMesh.waterfront(sea: true, detail: detail, markingHoist: marking)
+            }
+            guard id == 3 else { return SettlementArt.mesh(id, detail: detail) }
+            let original = PalaceMesh.make(detail: detail, markingSouthGate: marking)
             let court = CityMasonry(detail)
             court.imperialSteps()
             return original + court.vertices
         }
         let kit = CityMasonry(detail)
-        if model.core { kit.centre(model) } else { kit.outskirts(model) }
+        if model.core { kit.centre(model, marking: marking) } else { kit.outskirts(model) }
         return kit.vertices
     }
 }
@@ -402,7 +407,7 @@ private final class CityMasonry {
         colonnade(0,y+0.281,width-0.056,0,0.253,n,limestone)
     }
 
-    func centre(_ model: Model) {
+    func centre(_ model: Model, marking: ((Range<Int>) -> Void)?) {
         let paving = stone*1.19
         yard(0,0,0.39,5.92,paving,0.011)
         yard(0,0,5.92,0.30,paving*0.96,0.009)
@@ -433,13 +438,17 @@ private final class CityMasonry {
             colonnade(-1.43,2.097,1.74,0,0.71,7,wall)
             tower(-0.976,1.52,0.821,0.577,0.94,limestone)
             block(-1.91,1.46,0.82,0.39,0.53,0.165,stone)
-            shop(1.43,1.31,2.05,1.51,0.69,wall,floors:2)
-            colonnade(1.43,2.067,1.76,0.113,0.58,8,limestone)
+            // Preserve the platform and stair at +y. The bank is centred at
+            // (1.43, 1.31), footprint 2.05 by 1.51, lantern tip z = 1.486.
             block(1.43,2.059,0,1.91,0.19,0.118,limestone)
             staircase(1.43,2.294,1.35,0.276,0.11)
+            let bankStart = vertices.count
+            shop(1.43,1.31,2.05,1.51,0.69,wall,floors:2)
+            colonnade(1.43,2.067,1.76,0.113,0.58,8,limestone)
             drum(1.43,1.31,0.727,0.565,0.466,0.206,limestone,facets:12)
             dome(1.43,1.31,0.933,0.464,copper)
             drum(1.43,1.31,1.38,0.096,0.055,0.106,copper)
+            if detail { marking?(bankStart..<vertices.count) }
             terrace(-1.43,-2.02,2.06,4)
             terrace(-1.54,-0.85,1.78,3)
             mill(1.45,-2.01,1.95,0.83,0.44,4)

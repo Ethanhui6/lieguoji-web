@@ -91,13 +91,26 @@ struct SettlementLayout: Sendable {
             let room = edge.distance - 0.22 * factor
             return (start, delta.x*delta.x + delta.y*delta.y < room*room ? bend : start, end)
         }
-        func contains(_ p: SIMD2<Float>) -> Bool {
-            let d = center - p, r = half
+        func containsBuilding(_ p: SIMD2<Float>) -> Bool {
+            let d = p - center, r = half
             if abs(d.x) <= r.x && abs(d.y) <= r.y { return true }
+            // The south gate projects past the wall. Do not expand the rest
+            // of the lot or swallow the approach beyond the outer apron.
+            return shape == 3 && d.y > r.y && d.y <= 4.0*factor && abs(d.x) <= 0.85*factor
+        }
+        func contains(_ p: SIMD2<Float>) -> Bool {
+            if containsBuilding(p) { return true }
+            return containsWaterfront(p)
+        }
+        func containsWaterfront(_ p: SIMD2<Float>) -> Bool {
             guard let bank else { return false }
             let v = (p - bank.point) / factor, n = bank.outward
             let x = v.x*n.y - v.y*n.x, y = v.x*n.x + v.y*n.y
             if bank.sea && abs(x) < 0.35 && y >= 0 && y <= 1.1 { return true }
+            if bank.sea && !bank.lake && alternateQuay && shape != 3 && shape != 2 && y > 0 && y <= 0.33 {
+                let hoist = (variation & 4) != 0 ? -x : x
+                if hoist >= 0.80 && hoist <= 1.12 { return true }
+            }
             return y <= 0 && y >= -1.45 && abs(x) <= (bank.sea ? 1.62 : 1.38)
         }
     }
@@ -546,6 +559,23 @@ struct SettlementLayout: Sendable {
         plots = points
     }
 
+
+    /// A genuine historical seafront. The renderer separately confirms that
+    /// the requested hoist was actually drawn before taking the picture.
+    func tourHoist() -> SIMD2<Float>? {
+        var result: SIMD2<Float>?
+        var best: Float = 0
+        for plot in plots where plot.alternateQuay && !plot.displayOnly {
+            let (_,_,target,radius) = plot.scaleClass(capital:nil,modern:false)
+            let factor = min(target,plot.room/radius)
+            if factor > best, factor*34 >= target*18,
+               let bank = plot.frontage(factor:factor,radius:radius), bank.sea, !bank.lake {
+                result = bank.point
+                best = factor
+            }
+        }
+        return result
+    }
 
     // Screenshot tour only. Select real non-capitals with room for a full-size town.
     // The shore sample needs a measured shift and a coast visible at the target zoom.

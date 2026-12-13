@@ -15,7 +15,7 @@ enum PalaceMesh {
     static let ochre = V(0.78, 0.49, 0.19)
     static let clay = V(0.79, 0.68, 0.50)
 
-    static func make(detail: Bool) -> [Vertex] {
+    static func make(detail: Bool, markingSouthGate: ((Range<Int>) -> Void)? = nil) -> [Vertex] {
         var out = [Vertex]()
         out.reserveCapacity(detail ? 72000 : 20000)
         func face(_ a: V, _ b: V, _ c: V, _ d: V, _ color: V, lamp: Float = 0, kind: Float = 0) {
@@ -207,7 +207,6 @@ enum PalaceMesh {
                 let near = 0.41 + offset*0.28, far = offset*3.52
                 block(sign*4.02,(near+far)*0.5,0.24,abs(far-near),0.02,0.43,stone)
                 tower(sign*3.99,offset*3.5,0.4,0.68)
-                block(offset*0.46,sign*3.52,0.30,0.58,0.02,0.57,stone)
                 if detail {
                     for i in 0..<17 {
                         block(sign*(0.62+Float(i)*0.19),offset*3.53,0.112,0.22,0.45,0.082,stone)
@@ -215,8 +214,19 @@ enum PalaceMesh {
                     }
                 }
             }
-            block(0,sign*3.52,1.21,0.54,0.57,0.15,stone)
+            // Group the entire gate, never the street, wall spans or corner towers.
+            // South opening at (0, 3.52) faces +y. Keep the x = 0 route clear
+            // between the piers (0.62 wide, lintel at z = 0.57).
+            let gateStart = out.count
+            // The north lane turns at y = -3.25. Keep the outer face at -3.81
+            // and recess the inside face to -3.37 so the shoulders clear the turn.
+            let gateY: Float = sign < 0 ? -3.59 : 3.52
+            for offset in [-1 as Float,1] {
+                block(offset*0.46,gateY,0.30,sign < 0 ? 0.44 : 0.58,0.02,0.57,stone)
+            }
+            block(0,gateY,1.21,sign < 0 ? 0.40 : 0.54,0.57,0.15,stone)
             tower(0,sign*3.52,0.72,1.02)
+            if detail && sign > 0 { markingSouthGate?(gateStart..<out.count) }
             tower(sign*4.02,0.41,0.55,0.72)
             block(sign*4.02,0.41,0.48,0.86,0.46,0.10,stone)
             block(sign*1.74,-1.69,0.09,2.93,0.06,0.24,timber)

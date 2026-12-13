@@ -33,6 +33,17 @@ export function checkNativeTour(directory) {
   for (const step of ['palace','download']) {
     if(existsSync(join(directory,'01g-'+step+'-failed.png'))) throw Error('行宫巡览未确认目标页面或未收到截图回执。');
   }
+  // An optional camera that timed out can otherwise leave the NEXT panel
+  // under a valid image filename. Do not award that frame to a city.
+  const seenScenes = [];
+  for (const name of ['52a-shanghai','52b-hong-kong','52c-summit','52d-army','52e-fleet','53-scenario-918-nation']) {
+    const path = join(directory,name+'.png');
+    if(!existsSync(path)) continue;
+    const bytes = readFileSync(path);
+    const same = seenScenes.find(other => bytes.equals(other.bytes));
+    if(same) throw Error('九一八巡览错帧，截图完全相同 '+same.name+' / '+name);
+    seenScenes.push({name,bytes});
+  }
   const shots = [...requiredShots];
   if(![visual.fronts,visual.activeArmies,visual.fleets].every(n => Number.isInteger(n) && n >= 0)
     || typeof visual.hasLocalRecord !== 'boolean') throw Error('巡览缺少真实部队或战报状态。');

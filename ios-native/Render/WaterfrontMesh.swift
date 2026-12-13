@@ -4,7 +4,7 @@ extension PalaceMesh {
     /// Modular frontage. The origin sits on the measured bank, +y faces water.
     /// Only the piled jetty extends past the shore. These buildings never
     /// participate in the harbour, crossing or navigation tables.
-    static func waterfront(sea: Bool, detail: Bool) -> [Vertex] {
+    static func waterfront(sea: Bool, detail: Bool, markingHoist: ((Range<Int>) -> Void)? = nil) -> [Vertex] {
         var out: [Vertex] = []
         out.reserveCapacity(detail ? 2700 : 870)
         let wood = V(0.48,0.315,0.195), slate = V(0.235,0.32,0.35)
@@ -66,6 +66,9 @@ extension PalaceMesh {
                 box(-0.93+sign*0.275,-0.376,0.31,0.028,0.11,0.315,wood*0.68)
                 box(-0.93+sign*0.275,-0.355,0.23,0.01,0.44,0.069,ochre,0.95)
             }
+            // Cargo bay on the right of the jetty. The landing stays at z = 0.105,
+            // x = 0.35...1.62, y = -1.12...0. Only a high beam can reach over +y.
+            let hoistStart = out.count
             box(0.88,-0.39,0.42,0.45,0.105,0.105,wood)
             box(0.88,-0.39,0.11,0.13,0.21,0.95,wood*0.84)
             box(0.88,-0.17,0.09,0.99,1.02,0.085,wood)
@@ -78,6 +81,7 @@ extension PalaceMesh {
                     box(x,-0.88,0.049,0.239,0.105,0.193,linen*0.78)
                 }
                 box(0.88,-0.39,0.14,0.16,1.15,0.069,ochre,0.95)
+                markingHoist?(hoistStart..<out.count)
             }
         } else {
             // Broad steps end at the river, with a covered market on either

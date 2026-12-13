@@ -452,6 +452,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var groveBatch = [PalaceAssets.Placement]()
     private static let groveMesh = ForestEdge.mesh()
     private static let bankMesh = BankReeds.mesh()
+    private static let fieldMesh = FieldBanks.mesh()
 
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
@@ -475,11 +476,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard let assets = palaceAssets, let restore = noDepthState else { return }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let x = Float(camera.centerX), y = Float(camera.centerY)
-        let w = Float(half.x) + 1, h = Float(half.y) + 1
+        let w = Float(half.x) + 1.7, h = Float(half.y) + 1.7
         let close = min(1,(u.scale - 14)/7)
         let growth = close * close * (3 - 2*close)
         var bound = false
-        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int) {
+        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false) {
             guard !sites.isEmpty, !mesh.isEmpty else { return }
             groveBatch.removeAll(keepingCapacity:true)
             var lo = 0, hi = sites.count
@@ -490,8 +491,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for site in sites[lo...] {
                 if site.x > x+w || groveBatch.count == limit { break }
                 guard abs(site.y-y) <= h else { continue }
+                let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x*0.17 + site.y*0.32)) : 1
                 groveBatch.append(PalaceAssets.Placement(
-                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),basis:SIMD4(cos(site.w),sin(site.w),1,1)))
+                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),
+                    basis:SIMD4(cos(site.w),sin(site.w),1,1),
+                    offset:SIMD4(0,0,width,field ? -0.25 : 0)))
             }
             guard !groveBatch.isEmpty else { return }
             // Both inline arguments must fit under Metal's 4 KiB limit.
@@ -513,6 +517,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
         draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
+        draw(landscapePlots.fields, mesh:Self.fieldMesh, limit:32, field:true)
         if bound { encoder.setDepthStencilState(restore) }
     }
 

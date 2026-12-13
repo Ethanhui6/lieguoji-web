@@ -8,6 +8,7 @@ struct LandscapePlots {
     typealias Site = SIMD4<Float>   // centre, scale, bearing
     var trees = [Site]()
     var banks = [Site]()
+    var fields = [Site]()
 
     static func prepare(_ map: WorldMap) -> Self {
         let n = map.cellCount
@@ -35,12 +36,30 @@ struct LandscapePlots {
             guard reserve(road.start,road.end,margin:2), reserve(road.start,road.crossing,margin:2),
                   reserve(road.crossing,road.end,margin:2) else { return Self() }
         }
+        // Follow the local contour instead of lining fields up on a screen grid.
+        // Use settled lowland plains and grassland. This marks no economic land use.
+        let settled = Set(map.meta.cities.map(\.province))
+        func plain(_ i: Int) -> Bool {
+            let province = Int(map.province[i])
+            guard (21...34).contains(map.elevation[i]), (3...8).contains(map.biome[i]),
+                  map.meta.provinces.indices.contains(province), settled.contains(province) else { return false }
+            // Historic rice-growing plains may have humid forest climate.
+            // Preserve tree and shore placements before considering any plots.
+            return map.biome[i] <= 4 || map.meta.provinces[province].terrain == "plain"
+        }
+        var grades = [P](repeating:.zero,count:n)
         var unsuitable = Set<Int>()
         for edge in map.edges {
             let a = Int(edge.a), b = Int(edge.b)
             guard a >= 0, a < n, b >= 0, b < n else { continue }
             if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable.insert(b) }
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
+            let rise = Float(map.elevation[b]) - Float(map.elevation[a])
+            guard rise != 0 && (plain(a) || plain(b)) else { continue }
+            let d = P(map.sites[b*2]-map.sites[a*2],map.sites[b*2+1]-map.sites[a*2+1])
+            let slope = d * (rise / max(1,d.x*d.x+d.y*d.y))
+            grades[a] += slope
+            grades[b] += slope
         }
         let water = RiverBankIndex(map.rivers)
         var result = Self()
@@ -136,6 +155,35 @@ struct LandscapePlots {
             }
         }
         result.banks.sort(by:ordered)
+
+        // Keep all vertices inside one dry cell. A field needs more room
+        // than reeds, so the adjacent two-unit bins must be vacant as well.
+        func spaceForField(_ p: P) -> Bool {
+            let k = block(p)
+            for x in -1...1 {
+                for y in -1...1 where claimed.contains(SIMD2(k.x+x,k.y+y)) { return false }
+            }
+            return true
+        }
+        for i in 0..<n where plain(i) && !unsuitable.contains(i) {
+            let h = hash(i)
+            guard h & 3 != 0 else { continue }
+            let p = P(map.sites[2*i],map.sites[2*i+1])
+            let scale = 0.76 + 0.004*Float((h >> 8) & 63)
+            let radius = 1.51 * scale
+            guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
+                  !blocked.contains(SIMD2(bin(p.x),bin(p.y))), spaceForField(p),
+                  inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { continue }
+            let g = grades[i]
+            let inclination = hypot(g.x,g.y)
+            guard inclination < 2.9 else { continue }
+            let jitter = Float((h >> 16) & 255)/255 - 0.5
+            let turn = inclination > 0.035 ? atan2(-g.x,g.y) + jitter*0.16 : jitter*Float.pi
+            result.fields.append(Site(p.x,p.y,scale,turn))
+            claim(p)
+            if result.fields.count == 1024 { break }
+        }
+        result.fields.sort(by:ordered)
         return result
     }
 }

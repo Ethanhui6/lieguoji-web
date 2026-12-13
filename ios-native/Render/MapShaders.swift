@@ -172,6 +172,13 @@ extension MapRenderer {
         float shift = clamp(0.11 + district * 0.12 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y), 0.08, 0.79);
         float lights = smoothstep(shift, shift + 0.17, scene.z);
         float3 day = v[id].paint.xyz;
+        // Only the crop beds follow the growing season. The clay banks
+        // and the channel keep their materials along the whole bend.
+        if (offset.w == -0.25 && v[id].paint.w > 0.5) {
+            day *= mix(float3(1.0), float3(0.81,1.05,0.84), u.seasonWeights.z);
+            day = mix(day, float3(0.82,0.66,0.31), u.seasonWeights.w * (0.44 + 0.31 * district));
+            day = mix(day, float3(0.55,0.49,0.37), u.seasonWeights.x * 0.74);
+        }
         float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);
         float3 glow = lights * a.w * float3(1.02,0.61,0.22);
         float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);

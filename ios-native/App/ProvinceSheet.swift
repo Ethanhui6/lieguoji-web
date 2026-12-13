@@ -38,7 +38,8 @@ struct ProvinceSheet: View {
     @State private var pressMenu: PressMenu?
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
-    @State private var infraBusy = false
+    @State private var infraBusyEpoch: Int? = nil
+    @State private var policyBusyEpoch: Int? = nil
     @State private var editingLivelihood = false
     @State private var editPopulation = 0.0
     @State private var editGrain = 0.0
@@ -52,9 +53,31 @@ struct ProvinceSheet: View {
     @State private var battleReading = PanelReading<ProvinceReadingKey, ProvinceBattleSnapshot>()
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var isInfraBusy: Bool { infraBusyEpoch == model.worldEpoch }
+    private var isPolicyBusy: Bool { policyBusyEpoch == model.worldEpoch }
+
     private func report(_ e: String?, _ ok: String) {
         flash = e ?? ok
         GameFeel.shared.notify(e == nil ? .success : .error)
+    }
+
+    private func liveNationName(_ index: Int, map: WorldMap) -> String? {
+        if let live = model.state?.nations, live.indices.contains(index),
+           let name = live[index].name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        guard map.meta.nations.indices.contains(index) else { return nil }
+        let fallback = map.meta.nations[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallback.isEmpty ? nil : fallback
+    }
+
+    private func liveNationColor(_ index: Int, map: WorldMap) -> Color? {
+        if let live = model.state?.nations, live.indices.contains(index),
+           let css = live[index].color?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
+            return Names.color(css)
+        }
+        guard map.meta.nations.indices.contains(index) else { return nil }
+        return Names.color(map.meta.nations[index].color)
     }
 
     private func reloadNow() async {
@@ -171,7 +194,7 @@ struct ProvinceSheet: View {
                     SheetHeader(
                         title: p.name,
                         subtitle: [Self.terrainLine(info, p.terrain, port: port != nil), region?.name].compactMap { $0 }.joined(separator: " · "),
-                        color: nation.map { Names.color($0.color) },
+                        color: owner >= 0 ? liveNationColor(owner, map: map) : nil,
                         seal: lex.adminUnit
                     )
 
@@ -303,15 +326,16 @@ struct ProvinceSheet: View {
                     }
                 }
             }
-            .task(id: "\(world)-\(province)-\(owner)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
+            .task(id: "\(world)-\(model.worldEpoch)-\(province)-\(owner)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
+                let epoch = model.worldEpoch
                 if owner >= 0 { model.prefetchNationInfo(owner) }
                 if info?.controller != owner { info = nil }
                 let next = await model.provinceInfo(province)
-                guard !Task.isCancelled, world == model.worldID else { return }
+                guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
                 if let next, next.controller == owner { info = next }
                 if region == nil {
                     let nextRegion = await model.regionInfo(province)
-                    guard !Task.isCancelled, world == model.worldID else { return }
+                    guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
                     region = nextRegion
                 }
                 await refreshNuclearAttackers()
@@ -630,7 +654,11 @@ struct ProvinceSheet: View {
     @ViewBuilder
     private func sovereignHeroCard(map: WorldMap, provinceName: String, owner: Int, nation: WorldMeta.Nation?, info: ProvinceInfo?) -> some View {
         if let n = nation {
-            let tint = Names.color(n.color)
+            let tint = liveNationColor(owner, map: map) ?? Names.color(n.color)
+            let ownerName = liveNationName(owner, map: map) ?? n.name
+            let liveOwner = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
+            let polityKey = liveOwner?.polity ?? n.polity
+            let cultureKey = liveOwner?.culture ?? n.culture
             Button {
                 GameFeel.shared.tap()
                 openNation(owner)
@@ -642,7 +670,7 @@ struct ProvinceSheet: View {
                             .frame(width: 3, height: 38)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 7) {
-                                Text(n.name).font(Theme.serif(18.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                                Text(ownerName).font(Theme.serif(18.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                                 if let info, info.core == true {
                                     Text("核心")
                                         .font(Theme.sans(10.8))
@@ -651,13 +679,15 @@ struct ProvinceSheet: View {
                                 }
                             }
                             let legalNote: String = {
-                                if let info, info.owner != info.controller, info.owner >= 0, info.owner < map.meta.nations.count {
-                                    return " · 法理属\(map.meta.nations[info.owner].name)"
+                                if let info, info.owner != info.controller, let legalName = liveNationName(info.owner, map: map) {
+                                    return " · 法理属\(legalName)"
                                 }
                                 return ""
                             }()
-                            Text("\(Names.polity[n.polity] ?? n.polity) · \(Names.culture[n.culture] ?? n.culture)\(legalNote)")
-                                .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                            Text("\(Names.polity[polityKey] ?? polityKey) · \(Names.culture[cultureKey] ?? cultureKey)\(legalNote)")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                .lineLimit(typeSize >= .xxLarge ? 3 : 2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 6)
                         HStack(spacing: 3) {
@@ -717,24 +747,31 @@ struct ProvinceSheet: View {
     private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
         // 一屏直达的 4 项触感快捷按钮
         if let n = nation {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                quickTile(title: "国家详情", glyph: .nation, tint: Theme.ink) { openNation(owner) }
-                quickTile(title: "划入他国", glyph: .brush, tint: Theme.ink) { grantTarget = -1; granting = true }
-                quickTile(title: "在此立国", glyph: .fire, tint: Theme.tealInk) {
-                    pressMenu = PressMenu(title: "在\(p.name)建立新国家", subtitle: "按本地文化生成国号、执政者与氏族", items: [
-                        PressMenuItem(title: "和平独立", symbol: "leaf") { Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() } },
-                        PressMenuItem(title: "举兵独立（与原主开战）", symbol: "flag.2.crossed", destructive: true) { Task { report(await model.foundNation(province, war: true), "已举兵"); await reloadNow() } },
-                    ])
-                }
-                quickTile(title: holyOf == nil ? "定为圣地" : "本教圣地", glyph: .religion, tint: Theme.ink, disabled: holyOf != nil) {
-                    Task { report(await model.setHolyProvince(province), "已定为\(Names.religion[n.religion] ?? "本教")圣地"); await reloadNow() }
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 8) {
+                        overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                    }
+                } else if typeSize >= .xxLarge {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: true)
+                        }
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            overviewQuickTiles(p: p, owner: owner, nation: n, holyOf: holyOf, fixedText: false)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
 
-        PlaceLedgerCard(model:model, world:world, province:province, name:p.name, owner:nation?.name,
+        PlaceLedgerCard(model:model, world:world, province:province, name:p.name, owner:owner >= 0 ? liveNationName(owner, map: map) : nil,
                         landmark:info?.landmark?.title, religion:holyOf?.religion, visiting:battleVisit != nil) {
             visitBattle(world, model.worldEpoch)
         }
@@ -834,48 +871,91 @@ struct ProvinceSheet: View {
                         }
                         .frame(height: 8)
 
-                        // 图例明细
-                        HStack(spacing: 10) {
-                            ForEach(demo.shares) { row in
-                                HStack(spacing: 4) {
-                                    Circle()
-                                        .fill(row.isRuler ? Theme.jade : Theme.gold)
-                                        .frame(width: 6, height: 6)
-                                    Text("\(row.label) \(row.percent)%")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(row.isRuler ? Theme.ink : Theme.ink2)
-                                        .monospacedDigit()
+                        // 图例明细（窄屏或大字号自动换列/换行）
+                        if typeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(demo.shares) { row in
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(row.isRuler ? Theme.jade : Theme.gold)
+                                            .frame(width: 6, height: 6)
+                                        Text("\(row.label) \(row.percent)%")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(row.isRuler ? Theme.ink : Theme.ink2)
+                                            .monospacedDigit()
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
-                            Spacer()
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 10) {
+                                    ForEach(demo.shares) { row in
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(row.isRuler ? Theme.jade : Theme.gold)
+                                                .frame(width: 6, height: 6)
+                                            Text("\(row.label) \(row.percent)%")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(row.isRuler ? Theme.ink : Theme.ink2)
+                                                .monospacedDigit()
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                LazyVGrid(
+                                    columns: [
+                                        GridItem(.flexible(), spacing: 10, alignment: .leading),
+                                        GridItem(.flexible(), spacing: 10, alignment: .leading)
+                                    ],
+                                    alignment: .leading,
+                                    spacing: 6
+                                ) {
+                                    ForEach(demo.shares) { row in
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(row.isRuler ? Theme.jade : Theme.gold)
+                                                .frame(width: 6, height: 6)
+                                            Text("\(row.label) \(row.percent)%")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(row.isRuler ? Theme.ink : Theme.ink2)
+                                                .monospacedDigit()
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Text("税赋 \(demo.taxPct >= 0 ? "+" : "")\(demo.taxPct)% · 兵源 \(demo.manpowerPct >= 0 ? "+" : "")\(demo.manpowerPct)% · 民怨 \(demo.unrestDelta >= 0 ? "+" : "")\(demo.unrestDelta)")
                             .font(Theme.caption)
                             .foregroundStyle(demo.taxPct < -8 ? Theme.seal : Theme.ink2)
                             .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Divider2()
-                        HStack(spacing: 8) {
-                            ForEach(Demographics.EthnicPolicy.allCases, id: \.rawValue) { pol in
-                                let active = (demo.policy == pol.rawValue)
-                                Button {
-                                    GameFeel.shared.tap()
-                                    Task {
-                                        let err = await model.setEthnicPolicy(province: province, policy: pol.rawValue)
-                                        await reloadNow()
-                                        report(err, "已改行「\(pol.label)」")
-                                    }
-                                } label: {
-                                    Text(pol.label)
-                                        .font(Theme.label)
-                                        .foregroundStyle(active ? Theme.tealInk : Theme.ink)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 36)
-                                        .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.75))
+                        if typeSize.isAccessibilitySize {
+                            VStack(spacing: 8) {
+                                ForEach(Demographics.EthnicPolicy.allCases, id: \.rawValue) { pol in
+                                    ethnicPolicyButton(pol, active: demo.policy == pol.rawValue, fixedText: false)
                                 }
-                                .buttonStyle(PressStyle())
+                            }
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) {
+                                    ForEach(Demographics.EthnicPolicy.allCases, id: \.rawValue) { pol in
+                                        ethnicPolicyButton(pol, active: demo.policy == pol.rawValue, fixedText: true)
+                                    }
+                                }
+                                LazyVGrid(
+                                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                                    spacing: 8
+                                ) {
+                                    ForEach(Demographics.EthnicPolicy.allCases, id: \.rawValue) { pol in
+                                        ethnicPolicyButton(pol, active: demo.policy == pol.rawValue, fixedText: false)
+                                    }
+                                }
                             }
                         }
                         Text(demo.policySummary)
@@ -908,7 +988,11 @@ struct ProvinceSheet: View {
                     InkBar(fraction: Double(prosp) / 100.0, color: prosp < 40 ? Theme.seal : Theme.ink.opacity(0.68), height: 4)
                     if !info.kinds.isEmpty {
                         Divider2()
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .leading), GridItem(.flexible(), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 8) {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .leading), count: typeSize >= .xxLarge ? 1 : 2),
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
                             ForEach(Array(info.kinds.enumerated()), id: \.offset) { _, k in
                                 HStack(alignment: .top, spacing: 6) {
                                     PaperTag(
@@ -928,7 +1012,11 @@ struct ProvinceSheet: View {
         } else if let info, !info.kinds.isEmpty {
             SectionLabel("\(lex.adminUnit)风物与治况")
             Group2 {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .leading), GridItem(.flexible(), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 9) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .leading), count: typeSize >= .xxLarge ? 1 : 2),
+                    alignment: .leading,
+                    spacing: 9
+                ) {
                     ForEach(Array(info.kinds.enumerated()), id: \.offset) { _, k in
                         HStack(alignment: .top, spacing: 6) {
                             PaperTag(
@@ -968,8 +1056,8 @@ struct ProvinceSheet: View {
                         Divider2()
                     }
                 }
-                if port.occupier >= 0, port.occupier < map.meta.nations.count {
-                    AlignedMetaRow(label: "港口实控", value: "\(map.meta.nations[port.occupier].name) · 控制度 \(Int(port.value))%", icon: .nation)
+                if let occupierName = liveNationName(port.occupier, map: map) {
+                    AlignedMetaRow(label: "港口实控", value: "\(occupierName) · 控制度 \(Int(port.value))%", icon: .nation)
                     Divider2()
                 }
                 AlignedMetaRow(
@@ -1114,84 +1202,135 @@ struct ProvinceSheet: View {
                     ForEach(Array(slots.enumerated()), id: \.element.id) { idx, row in
                         let maxLv = max(3, min(5, row.level > 3 ? 5 : 3))
                         let isMax = row.level >= maxLv
-                        HStack(alignment: .center, spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(row.level > 0 ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.6))
-                                    .overlay(
+                        let infraTitleAndEffect: (Bool) -> AnyView = { fixedTitle in
+                            AnyView(
+                                HStack(alignment: .center, spacing: 11) {
+                                    ZStack {
                                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .stroke(row.level > 0 ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.7)
-                                    )
-                                InkIcon(glyph: infraGlyph(for: row.id), size: 15, weight: 1.7)
-                                    .foregroundStyle(row.level > 0 ? Theme.seal : Theme.ink2)
-                            }
-                            .frame(width: 30, height: 30)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(row.label)
-                                        .font(Theme.body)
-                                        .foregroundStyle(Theme.ink)
-                                        .lineLimit(1)
-                                    HStack(spacing: 3) {
-                                        ForEach(1...maxLv, id: \.self) { lv in
-                                            Circle()
-                                                .fill(lv <= row.level ? Theme.seal : Theme.ink.opacity(0.14))
-                                                .frame(width: 5.5, height: 5.5)
-                                        }
+                                            .fill(row.level > 0 ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.6))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .stroke(row.level > 0 ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.7)
+                                            )
+                                        InkIcon(glyph: infraGlyph(for: row.id), size: 15, weight: 1.7)
+                                            .foregroundStyle(row.level > 0 ? Theme.seal : Theme.ink2)
                                     }
-                                    Text("Lv.\(row.level)")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(row.level > 0 ? Theme.seal : Theme.ink2)
-                                        .monospacedDigit()
-                                }
-                                Text(row.effect)
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.ink2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.78)
-                            }
+                                    .frame(width: 30, height: 30)
 
-                            Spacer(minLength: 6)
-
-                            Group {
-                                if isMax {
-                                    Text("已满级")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.jade)
-                                        .frame(width: 88, height: 30)
-                                        .background(Theme.jade.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
-                                } else if row.available {
-                                    Button {
-                                        guard !infraBusy else { return }
-                                        GameFeel.shared.tap()
-                                        infraBusy = true
-                                        Task {
-                                            let err = await model.buildProvinceInfra(province: province, slot: row.id)
-                                            report(err, err == nil ? "已\(row.level == 0 ? "兴建" : "升级") \(row.level + 1) 级\(row.label)" : "")
-                                            await reloadNow()
-                                            infraBusy = false
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(row.label)
+                                                .font(Theme.body)
+                                                .foregroundStyle(Theme.ink)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: fixedTitle, vertical: false)
+                                            HStack(spacing: 3) {
+                                                ForEach(1...maxLv, id: \.self) { lv in
+                                                    Circle()
+                                                        .fill(lv <= row.level ? Theme.seal : Theme.ink.opacity(0.14))
+                                                        .frame(width: 5.5, height: 5.5)
+                                                }
+                                            }
+                                            Text("Lv.\(row.level)")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(row.level > 0 ? Theme.seal : Theme.ink2)
+                                                .monospacedDigit()
+                                                .fixedSize(horizontal: true, vertical: false)
                                         }
-                                    } label: {
-                                        Text("\(row.level == 0 ? "兴建" : "升级") · \(row.cost)金")
+                                        Text(row.effect)
                                             .font(Theme.caption)
-                                            .foregroundStyle(Theme.seal)
-                                            .monospacedDigit()
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.78)
-                                            .frame(width: 88, height: 30)
-                                            .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                                            .foregroundStyle(Theme.ink2)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(
+                                                minWidth: fixedTitle ? 110 : nil,
+                                                idealWidth: fixedTitle ? 130 : nil,
+                                                maxWidth: .infinity,
+                                                alignment: .leading
+                                            )
                                     }
-                                    .buttonStyle(PressStyle())
-                                    .disabled(infraBusy)
-                                    .opacity(infraBusy ? 0.5 : 1)
-                                } else {
-                                    Text("需沿海港")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink2)
-                                        .frame(width: 88, height: 30)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            )
+                        }
+                        let infraActionControl: (Bool) -> AnyView = { fullWidth in
+                            AnyView(
+                                Group {
+                                    if isMax {
+                                        Text("已满级")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.jade)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: !fullWidth, vertical: false)
+                                            .padding(.horizontal, 10)
+                                            .frame(maxWidth: fullWidth ? .infinity : nil, minWidth: 88, minHeight: 32)
+                                            .background(Theme.jade.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+                                    } else if row.available {
+                                        Button {
+                                            guard !isInfraBusy else { return }
+                                            GameFeel.shared.tap()
+                                            let reqWorld = model.worldID
+                                            let reqEpoch = model.worldEpoch
+                                            let slotID = row.id
+                                            let nextLv = row.level + 1
+                                            let actionWord = row.level == 0 ? "兴建" : "升级"
+                                            let slotLabel = row.label
+                                            infraBusyEpoch = reqEpoch
+                                            Task { @MainActor in
+                                                defer {
+                                                    if infraBusyEpoch == reqEpoch { infraBusyEpoch = nil }
+                                                }
+                                                let err = await model.buildProvinceInfra(province: province, slot: slotID)
+                                                guard reqWorld == model.worldID, reqEpoch == model.worldEpoch else { return }
+                                                report(err, err == nil ? "已\(actionWord) \(nextLv) 级\(slotLabel)" : "")
+                                                await reloadNow()
+                                            }
+                                        } label: {
+                                            Text("\(row.level == 0 ? "兴建" : "升级") · \(row.cost)金")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.seal)
+                                                .monospacedDigit()
+                                                .lineLimit(fullWidth ? 2 : 1)
+                                                .fixedSize(horizontal: !fullWidth, vertical: fullWidth)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 6)
+                                                .frame(maxWidth: fullWidth ? .infinity : nil, minWidth: 88, minHeight: GiltTokens.Space.minTouch)
+                                                .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(PressStyle())
+                                        .disabled(isInfraBusy)
+                                        .opacity(isInfraBusy ? 0.5 : 1)
+                                    } else {
+                                        Text("需沿海港")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: !fullWidth, vertical: false)
+                                            .padding(.horizontal, 10)
+                                            .frame(maxWidth: fullWidth ? .infinity : nil, minWidth: 88, minHeight: 32)
+                                    }
+                                }
+                            )
+                        }
+                        Group {
+                            if typeSize >= .xxLarge {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    infraTitleAndEffect(false)
+                                    infraActionControl(true)
+                                }
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(alignment: .center, spacing: 10) {
+                                        infraTitleAndEffect(true)
+                                        infraActionControl(false)
+                                    }
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        infraTitleAndEffect(false)
+                                        infraActionControl(true)
+                                    }
                                 }
                             }
                         }
@@ -1208,12 +1347,10 @@ struct ProvinceSheet: View {
 
     @ViewBuilder
     private func adminSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, port: GameState.Port?, isCapital: Bool, holyOf: GameState.Holy?) -> some View {
-        let legalNation: WorldMeta.Nation? = {
-            if let info, info.owner >= 0, info.owner < map.meta.nations.count {
-                return map.meta.nations[info.owner]
-            }
-            return nation
-        }()
+        let legalOwnerIndex = (info?.owner).flatMap { $0 >= 0 ? $0 : nil } ?? owner
+        let legalNationName = legalOwnerIndex >= 0 ? liveNationName(legalOwnerIndex, map: map) : nil
+        let ownerName = owner >= 0 ? liveNationName(owner, map: map) : nil
+        let liveOwner = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
         let capitalStatus = isCapital ? "国都" : (region?.center == province ? "区域中心" : "普通州郡")
         let canAdjustCapitalRole = (owner >= 0 && !isCapital && map.meta.cities.contains(where: { $0.province == province })) || (region != nil && region?.center != province)
 
@@ -1221,19 +1358,19 @@ struct ProvinceSheet: View {
         Group2 {
             AlignedMetaRow(
                 label: "所属国（法理）",
-                value: legalNation?.name ?? "无主之地",
+                value: legalNationName ?? "无主之地",
                 icon: .nation,
                 trailingGlyph: .chevronRight,
-                action: legalNation != nil ? { openNation(info?.owner ?? owner) } : nil
+                action: legalNationName != nil ? { openNation(legalOwnerIndex) } : nil
             )
             Divider2()
             AlignedMetaRow(
                 label: "实控国",
-                value: nation?.name ?? "无主之地",
+                value: ownerName ?? "无主之地",
                 icon: .command,
                 valueColor: (info.map { $0.owner != $0.controller } ?? false) ? Theme.seal : Theme.ink,
                 trailingGlyph: .chevronRight,
-                action: nation != nil ? { openNation(owner) } : nil
+                action: ownerName != nil ? { openNation(owner) } : nil
             )
             Divider2()
             AlignedMetaRow(
@@ -1273,10 +1410,12 @@ struct ProvinceSheet: View {
                 AlignedMetaRow(label: "圣地归属", value: (Names.religion[h.religion] ?? h.religion) + "圣地", icon: .religion, valueColor: Theme.seal)
             }
             if let n = nation {
+                let polityKey = liveOwner?.polity ?? n.polity
+                let cultureKey = liveOwner?.culture ?? n.culture
                 Divider2()
-                AlignedMetaRow(label: "所属政体", value: Names.polity[n.polity] ?? n.polity, icon: .polity)
+                AlignedMetaRow(label: "所属政体", value: Names.polity[polityKey] ?? polityKey, icon: .polity)
                 Divider2()
-                AlignedMetaRow(label: "主体文化", value: Names.culture[n.culture] ?? n.culture, icon: .culture)
+                AlignedMetaRow(label: "主体文化", value: Names.culture[cultureKey] ?? cultureKey, icon: .culture)
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
@@ -1293,7 +1432,7 @@ struct ProvinceSheet: View {
             Divider2()
             AlignedMetaRow(
                 label: "疆土划归",
-                value: nation?.name ?? "无主之地",
+                value: ownerName ?? "无主之地",
                 icon: .nation,
                 trailingGlyph: .brush,
                 action: { grantTarget = -1; granting = true }
@@ -1392,7 +1531,60 @@ struct ProvinceSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func quickTile(title: String, glyph: InkGlyph, tint: Color, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+    @ViewBuilder
+    private func overviewQuickTiles(p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation, holyOf: GameState.Holy?, fixedText: Bool) -> some View {
+        quickTile(title: "国家详情", glyph: .nation, tint: Theme.ink, fixedText: fixedText) { openNation(owner) }
+        quickTile(title: "划入他国", glyph: .brush, tint: Theme.ink, fixedText: fixedText) { grantTarget = -1; granting = true }
+        quickTile(title: "在此立国", glyph: .fire, tint: Theme.tealInk, fixedText: fixedText) {
+            pressMenu = PressMenu(title: "在\(p.name)建立新国家", subtitle: "按本地文化生成国号、执政者与氏族", items: [
+                PressMenuItem(title: "和平独立", symbol: "leaf") { Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() } },
+                PressMenuItem(title: "举兵独立（与原主开战）", symbol: "flag.2.crossed", destructive: true) { Task { report(await model.foundNation(province, war: true), "已举兵"); await reloadNow() } },
+            ])
+        }
+        quickTile(title: holyOf == nil ? "定为圣地" : "本教圣地", glyph: .religion, tint: Theme.ink, disabled: holyOf != nil, fixedText: fixedText) {
+            Task { report(await model.setHolyProvince(province), "已定为\(Names.religion[nation.religion] ?? "本教")圣地"); await reloadNow() }
+        }
+    }
+
+    private func ethnicPolicyButton(_ pol: Demographics.EthnicPolicy, active: Bool, fixedText: Bool) -> some View {
+        Button {
+            guard !isPolicyBusy else { return }
+            GameFeel.shared.tap()
+            let reqWorld = model.worldID
+            let reqEpoch = model.worldEpoch
+            let policyRaw = pol.rawValue
+            let policyLabel = pol.label
+            policyBusyEpoch = reqEpoch
+            Task { @MainActor in
+                defer {
+                    if policyBusyEpoch == reqEpoch { policyBusyEpoch = nil }
+                }
+                let err = await model.setEthnicPolicy(province: province, policy: policyRaw)
+                guard reqWorld == model.worldID, reqEpoch == model.worldEpoch else { return }
+                await reloadNow()
+                report(err, "已改行「\(policyLabel)」")
+            }
+        } label: {
+            Text(pol.label)
+                .font(Theme.label)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
+                .lineLimit(fixedText ? 1 : 2)
+                .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.75))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isPolicyBusy)
+        .opacity(isPolicyBusy && !active ? 0.65 : 1)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func quickTile(title: String, glyph: InkGlyph, tint: Color, disabled: Bool = false, fixedText: Bool = false, action: @escaping () -> Void) -> some View {
         let isDanger = (tint == Theme.seal)
         let isInteractive = (tint == Theme.tealInk || tint == Theme.teal)
         let fg: Color = isDanger ? Theme.seal : (isInteractive ? Theme.tealInk : Theme.ink)
@@ -1406,9 +1598,16 @@ struct ProvinceSheet: View {
                 InkIcon(glyph: glyph, size: 17, weight: 1.7)
                     .foregroundStyle(fg)
                     .frame(height: 20)
-                Text(title).font(Theme.caption).foregroundStyle(fg).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title)
+                    .font(Theme.caption)
+                    .foregroundStyle(fg)
+                    .lineLimit(fixedText ? 1 : 2)
+                    .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                    .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity).frame(height: 56)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .background(bg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(stroke, lineWidth: isInteractive ? 0.9 : 0.75))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))

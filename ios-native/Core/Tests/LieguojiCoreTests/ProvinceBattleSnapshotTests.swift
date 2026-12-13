@@ -25,6 +25,24 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
               participants: [.init(nation: 1, side: 0), .init(nation: 0, side: 1), .init(nation: 2, side: 1)])
     }
 
+    func testNavalFrontCountsEachForceOnceEvenWhenOrderReverses() {
+        let first: [Double] = [4, 5, 0, 1, 900, 300, 3, 5, 5, 5, 0, 1]
+        let second: [Double] = [4, 5, 1, 0, 300, 900, 5, 5, 3, 5, 2, 0]
+        var front = GameState.SeaBattleStrength()
+        for row in [first, second, first] { front.add(row) }
+        XCTAssertEqual(front.left, 900)
+        XCTAssertEqual(front.right, 600) // Two distinct ships at the same point.
+        var other = GameState.SeaBattleStrength()
+        other.add([4, 5, 0, 2, 900, 110, 3, 5, 5, 5, 0, 3])
+        XCTAssertEqual(other.left, 900)
+        XCTAssertEqual(other.right, 110)
+        var legacy = GameState.SeaBattleStrength()
+        legacy.add(Array(first.prefix(10)))
+        legacy.add(Array(second.prefix(10)))
+        XCTAssertEqual(legacy.left, 1800)
+        XCTAssertEqual(legacy.right, 600)
+    }
+
     func testMarkedProvinceCountsArePeopleNotPredictions() throws {
         let left = [3000, 994, 1500, 1900].enumerated().map { army("d\($0.offset)", 0, $0.element) }
         let right = [1196, 2200, 2200, 3084].enumerated().map { army("a\($0.offset)", 1, $0.element) }

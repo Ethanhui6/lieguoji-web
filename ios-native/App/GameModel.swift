@@ -3849,7 +3849,7 @@ import LieguojiCore
         var spots = [String: (x: Double, y: Double, n: Double)]()
         var sides = [String: (Int, Int)](), ends = [String: (Double, Double, Double, Double)]()
         var fighters = [String: [Int: Int]]()
-        var navalStrengths = [String: (left: Int, right: Int)]()
+        var navalStrengths = [String: GameState.SeaBattleStrength]()
         for pair in battleFronts.contacts {
             let a = state.armies[pair.left], b = state.armies[pair.right]
             let x = (Double(a.x) + Double(b.x)) / 2, y = (Double(a.y) + Double(b.y)) / 2
@@ -3868,10 +3868,8 @@ import LieguojiCore
                   let tileY = Int(exactly: (p[1] / 6).rounded(.towardZero)) else { continue }
             var key = "s\(tileX):\(tileY)"
             if p.count >= 10, let na = Int(exactly: p[2]), let nb = Int(exactly: p[3]),
-               let first = Int(exactly: p[4]), let second = Int(exactly: p[5]),
-               p[6...9].allSatisfy(\.isFinite) {
+               p[4...9].allSatisfy(\.isFinite) {
                 key += ":\(min(na, nb)):\(max(na, nb))"
-                let sa = max(1, first), sb = max(1, second)
                 if sides[key] == nil {
                     if na <= nb {
                         sides[key] = (na, nb); ends[key] = (p[6], p[7], p[8], p[9])
@@ -3879,12 +3877,7 @@ import LieguojiCore
                         sides[key] = (nb, na); ends[key] = (p[8], p[9], p[6], p[7])
                     }
                 }
-                let cur = navalStrengths[key] ?? (0, 0)
-                if sides[key]?.0 == na {
-                    navalStrengths[key] = (cur.left + sa, cur.right + sb)
-                } else {
-                    navalStrengths[key] = (cur.left + sb, cur.right + sa)
-                }
+                navalStrengths[key, default: .init()].add(p)
             }
             let old = spots[key] ?? (0, 0, 0)
             spots[key] = (old.x + p[0], old.y + p[1], old.n + 1)

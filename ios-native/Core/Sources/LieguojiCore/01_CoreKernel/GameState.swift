@@ -268,8 +268,34 @@ public struct GameState: Codable, Equatable, Sendable {
     public var contacts: [[Int]]? = nil
     /// Province battle arrows: source, target, attacker, defender, start x y, control x y, end x y.
     public var arrows: [[Double]]? = nil
-    /// Contacts involving a fleet: the midpoint of the two forces.
+    /// A naval contact keeps its original midpoint, nations, strengths and
+    /// endpoints. Columns 10 and 11 optionally identify forces in this frame.
     public var seaBattles: [[Double]]? = nil
+
+    /// One tally per location and pair of nations. A fleet fighting two
+    /// opponents on that front contributes its strength only once.
+    public struct SeaBattleStrength {
+        public private(set) var left = 0
+        public private(set) var right = 0
+        private var counted = Set<Int>()
+
+        public init() {}
+
+        public mutating func add(_ row: [Double]) {
+            guard row.count >= 10, let first = Int(exactly: row[4]), let second = Int(exactly: row[5]) else { return }
+            var a = max(1, first), b = max(1, second)
+            // Legacy frames have no identity. Equal coordinates or strength
+            // alone cannot distinguish two ships from the same ship twice.
+            if row.count >= 12, let i = Int(exactly: row[10]), let j = Int(exactly: row[11]),
+               i >= 0, j >= 0, i != j {
+                if !counted.insert(i).inserted { a = 0 }
+                if !counted.insert(j).inserted { b = 0 }
+            }
+            if row[2] > row[3] { swap(&a, &b) }
+            left += min(Int.max - left, a)
+            right += min(Int.max - right, b)
+        }
+    }
     public var events: [Event]
 
     /// 纪年 (custom): an era name and a shift of the year, display only.

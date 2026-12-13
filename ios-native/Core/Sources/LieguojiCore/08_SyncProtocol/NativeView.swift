@@ -1700,10 +1700,10 @@ extension NativeEngine {
             contacts = []
             seaBattles = []
         } else {
-            var armyIndex = [String: Int](minimumCapacity: space.count)
-            for (i, v) in space.enumerated() { armyIndex[Daily.key("army", v.army.fieldString("id"))] = i }
+            var forceIndex = [String: Int](minimumCapacity: space.count)
+            for (i, v) in space.enumerated() { forceIndex[Daily.key("army", v.army.fieldString("id"))] = i }
             contacts = pairs.compactMap { p -> [Int]? in
-                guard let a = armyIndex[p.fieldString("a")], let b = armyIndex[p.fieldString("b")] else { return nil }
+                guard let a = forceIndex[p.fieldString("a")], let b = forceIndex[p.fieldString("b")] else { return nil }
                 return [a, b]
             }
             // 海上会战（含交锋双方国家、舰队战力与炮击位置，供渲染层绘制双国战力条、舷炮对射与海浪冲击环）。
@@ -1720,6 +1720,9 @@ extension NativeEngine {
                 }
                 for (i, f) in fleetRows.enumerated() {
                     let k = Daily.key("fleet", f.id)
+                    // Fleet and army keys may share a numeric suffix. Assign separate
+                    // slots for just this snapshot, after projecting land contacts.
+                    forceIndex[k] = space.count + i
                     forcePoint[k] = fleetPoint[i]
                     forceNation[k] = f.nation
                     let strength = (Double(max(1, f.ships)) * 200 * max(0.15, f.hull)).rounded()
@@ -1728,9 +1731,11 @@ extension NativeEngine {
                 seaBattles = pairs.compactMap { p -> [Double]? in
                     let ka = p.fieldString("a"), kb = p.fieldString("b")
                     guard ka.hasPrefix("[\"fleet") || kb.hasPrefix("[\"fleet"), let a = forcePoint[ka], let b = forcePoint[kb] else { return nil }
+                    guard let ia = forceIndex[ka], let ib = forceIndex[kb], ia != ib else { return nil }
                     let na = Double(forceNation[ka] ?? -1), nb = Double(forceNation[kb] ?? -1)
                     let sa = Double(forceStrength[ka] ?? 100), sb = Double(forceStrength[kb] ?? 100)
-                    return [(a.0 + b.0) / 2, (a.1 + b.1) / 2, na, nb, sa, sb, a.0, a.1, b.0, b.1]
+                    return [(a.0 + b.0) / 2, (a.1 + b.1) / 2, na, nb, sa, sb, a.0, a.1, b.0, b.1,
+                            Double(ia), Double(ib)]
                 }
             } else {
                 seaBattles = []

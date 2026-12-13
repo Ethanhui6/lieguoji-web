@@ -173,6 +173,14 @@ struct MilitarySheet: View {
         }
     }
 
+    private struct NavalDoctrineNotice: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+        let text: String
+        let isError: Bool
+    }
+
     /// The page opens on 军情, the war room at a glance (MilitaryOverview).
     @State private var filter = "overview"
     @State private var landScope = "all"
@@ -180,6 +188,7 @@ struct MilitarySheet: View {
     /// 名将谱, reread each month of the game.
     @State private var generals: [GeneralEntry] = []
     @State private var released: String?
+    @State private var navyDoctrineNotice: NavalDoctrineNotice?
     @State private var navyDoctrineNation: Int = -1
     @State private var navySearch = ""
     @State private var handBackToken: UUID?
@@ -196,6 +205,7 @@ struct MilitarySheet: View {
     private func resetForWorldChange() {
         generals = []
         released = nil
+        navyDoctrineNotice = nil
         handBackToken = nil
         landScope = "all"
         landSearch = ""
@@ -253,7 +263,7 @@ struct MilitarySheet: View {
     }
 
     @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState) -> some View {
-        let active = (state.fleets ?? []).filter { $0.status != "lost" }
+        let active = NavalDoctrineCard.liveActiveFleets(in: state)
         if active.isEmpty {
             Text("天下尚无现役水师舰队").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
         } else {
@@ -275,7 +285,7 @@ struct MilitarySheet: View {
                         Button {
                             guard !fleet.id.isEmpty,
                                   let live = model.resolveFleet(id: fleet.id, fallback: nil),
-                                  live.fleet.nation == fleet.nation else {
+                                  live.fleet.nation == fleet.nation, live.fleet.ships > 0, live.fleet.status != "lost" else {
                                 released = "这支舰队已变动，请查看最新名册"
                                 return
                             }
@@ -301,6 +311,7 @@ struct MilitarySheet: View {
         var nations = [Int: [Int]]()
         for (i, army) in state.armies.enumerated() {
             guard state.nations.indices.contains(army.nation) else { continue }
+            guard army.troops > 0, army.status != "destroyed" else { continue }
             if scope == "manual" && !army.manual { continue }
             if scope == "battle" && army.status != "fighting" && army.status != "sieging" { continue }
             if !needle.isEmpty {
@@ -325,16 +336,48 @@ struct MilitarySheet: View {
             return "\(name) \(n)"
         }.joined(separator: " · ")
     }
-    /// The camera goes where this war is being fought: a siege first, else its armies in the field.
-    private func showFront(_ map: WorldMap, _ state: GameState, _ war: GameState.War) {
-        let sides = Set(war.participants.map(\.nation)).union([war.attacker, war.defender])
-        if let s = state.sieges.first(where: { sides.contains($0.nation) && map.meta.provinces.indices.contains($0.province) }) {
-            flyTo(Double(map.meta.provinces[s.province].x), Double(map.meta.provinces[s.province].y)); return
-        }
-        let inField = state.armies.first { sides.contains($0.nation) && $0.status == "fighting" } ?? state.armies.first { $0.nation == war.attacker }
-        if let a = inField { flyTo(Double(a.x), Double(a.y)) }
+    enum FrontTarget: Equatable {
+        case siege(Int)
+        case clash(Double, Double)
     }
+
+    static func frontTarget(_ tapped: GameState.War, in state: GameState, provinceCount: Int) -> FrontTarget? {
+        guard let war = state.wars.first(where: {
+            $0.id == tapped.id && $0.startDay == tapped.startDay &&
+                $0.attacker == tapped.attacker && $0.defender == tapped.defender
+        }) else { return nil }
+        let sides = WarParticipants(war, nationCount: state.nations.count)
+        let sieges = sides.sieges(in: state).filter { $0.province < provinceCount }
+        if let city = sieges.min(by: { a, b in
+            a.progress != b.progress ? a.progress < b.progress : a.province < b.province
+        }) { return .siege(city.province) }
+        for pair in MilitaryOverview.resolveClashes(in: state) {
+            let left = state.armies[pair.first], right = state.armies[pair.second]
+            guard left.status != "embarked", right.status != "embarked",
+                  sides.opposed(left.nation, right.nation) else { continue }
+            return .clash(pair.x, pair.y)
+        }
+        return nil
+    }
+
+    private func showFront(_ war: GameState.War, world: UUID, epoch: Int) {
+        guard model.worldID == world, model.worldEpoch == epoch,
+              let frame = model.state, let currentMap = model.map else { return }
+        let provinces = currentMap.meta.provinces
+        switch Self.frontTarget(war, in: frame, provinceCount: provinces.count) {
+        case .siege(let p):
+            released = nil
+            flyTo(Double(provinces[p].x), Double(provinces[p].y))
+        case .clash(let x, let y):
+            released = nil
+            flyTo(x, y)
+        case nil:
+            released = "这场战争暂时没有可定位的围城或交锋。"
+        }
+    }
+
     private func warCard(_ map: WorldMap, _ state: GameState, _ war: GameState.War) -> some View {
+        let world = model.worldID, epoch = model.worldEpoch
         let alliesCount = max(0, war.participants.count - 2)
         return Group2 {
             VStack(alignment: .leading, spacing: 9) {
@@ -345,7 +388,7 @@ struct MilitarySheet: View {
                     Button { GameFeel.shared.tap(); openNation(war.defender) } label: { NationChip(map: map, nation: war.defender, state: state) }.buttonStyle(.giltRow)
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "前线", icon: .locate, accent: true, compact: true) {
-                        showFront(map, state, war)
+                        showFront(war, world: world, epoch: epoch)
                     }
                 }
                 HStack(spacing: 6) {
@@ -368,7 +411,9 @@ struct MilitarySheet: View {
             let byNation = roster.nations
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    SheetHeader(title: "军事", subtitle: "\(state.armies.count) 支陆军" + ((state.fleets ?? []).isEmpty ? "" : " · \(state.fleets!.count) 支水师舰队"), seal: "军")
+                    let landCount = state.armies.reduce(0) { $0 + ($1.troops > 0 && $1.status != "destroyed" ? 1 : 0) }
+                    let seaCount = NavalDoctrineCard.liveActiveFleets(in: state).count
+                    SheetHeader(title: "军事", subtitle: "\(landCount) 支陆军" + (seaCount == 0 ? "" : " · \(seaCount) 支水师舰队"), seal: "军")
                     ChipPicker(items: [("overview", "军情"), ("wars", "战局"), ("land", "陆军"), ("navy", "水师")], selection: $filter)
                         .padding(.horizontal, Theme.Layout.pageInset)
                     if filter == "land" {
@@ -388,10 +433,24 @@ struct MilitarySheet: View {
                     if manual.total > 0 {
                         manualControlBar(manual)
                     }
+                    let currentNavyNation = filter == "navy"
+                        ? NavalDoctrineCard.effectiveNation(in: state, selected: navyDoctrineNation)
+                        : nil
                     if let released {
                         Text(released)
                             .font(Theme.label)
                             .foregroundStyle(Theme.jade)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, Theme.Layout.sectionInset)
+                            .transition(.opacity)
+                    } else if let notice = navyDoctrineNotice,
+                              filter == "navy",
+                              notice.world == model.worldID,
+                              notice.epoch == model.worldEpoch,
+                              notice.nation == currentNavyNation {
+                        Text(notice.text)
+                            .font(Theme.label)
+                            .foregroundStyle(notice.isError ? Theme.seal : Theme.jade)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, Theme.Layout.sectionInset)
                             .transition(.opacity)
@@ -416,13 +475,14 @@ struct MilitarySheet: View {
                     if filter == "wars" {
                         if !state.wars.isEmpty {
                             let involved = Set(state.wars.flatMap { [$0.attacker, $0.defender] + $0.participants.map(\.nation) })
-                            let frontTroops = state.armies.reduce(0) { involved.contains($1.nation) ? $0 + $1.troops : $0 }
-                            let fightingNow = state.armies.filter { $0.status == "fighting" }.count
+                            let frontTroops = state.armies.reduce(0) { involved.contains($1.nation) && $1.status != "destroyed" ? $0 + max(0, $1.troops) : $0 }
+                            let fightingNow = MilitaryOverview.resolveClashes(in: state).count
+                            let besieged = MilitaryOverview.sieges(in: state, provinceCount: map.meta.provinces.count, nation: nil).allCount
                             StatStrip(tiles: [
                                 StatTile(label: "战事", value: "\(state.wars.count)场", warn: true),
                                 StatTile(label: "参战国", value: "\(involved.count)国"),
-                                StatTile(label: "前线兵力", value: Names.wan(frontTroops)),
-                                StatTile(label: "交锋/围城", value: "\(fightingNow)/\(state.sieges.count)"),
+                                StatTile(label: "参战国兵力", value: Names.wan(frontTroops)),
+                                StatTile(label: "交锋/围城", value: "\(fightingNow)/\(besieged)"),
                             ])
                         }
                         if state.wars.isEmpty { Text("天下暂无战事").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset) }
@@ -466,7 +526,7 @@ struct MilitarySheet: View {
                         }
                     }
                     if filter == "navy" {
-                        let activeFleets = (state.fleets ?? []).filter { $0.status != "lost" }
+                        let activeFleets = NavalDoctrineCard.liveActiveFleets(in: state)
                         let totalShips = activeFleets.reduce(0) { $0 + $1.ships }
                         let seaFights = (state.seaBattles ?? []).count
                         let blockadedPorts = (state.ports ?? []).filter { $0.blockaded == true || $0.occupier != $0.owner || $0.value < 99.5 }.count
@@ -482,7 +542,30 @@ struct MilitarySheet: View {
                             state: state,
                             activeFleets: activeFleets,
                             selectedNation: $navyDoctrineNation,
-                            onMessage: { released = $0 }
+                            onMessage: { nation, message, isError in
+                                guard filter == "navy",
+                                      let liveState = model.state,
+                                      NavalDoctrineCard.effectiveNation(in: liveState, selected: navyDoctrineNation) == nation else {
+                                    return false
+                                }
+                                released = nil
+                                navyDoctrineNotice = NavalDoctrineNotice(
+                                    world: model.worldID,
+                                    epoch: model.worldEpoch,
+                                    nation: nation,
+                                    text: message,
+                                    isError: isError
+                                )
+                                return true
+                            },
+                            onClearMessage: { nextNation in
+                                if let notice = navyDoctrineNotice,
+                                   notice.world != model.worldID
+                                    || notice.epoch != model.worldEpoch
+                                    || notice.nation != nextNation {
+                                    navyDoctrineNotice = nil
+                                }
+                            }
                         )
                         if let sbs = state.seaBattles, !sbs.isEmpty {
                             SectionLabel("当前海上会战（\(sbs.count) 处交火海域）")
@@ -556,6 +639,12 @@ struct MilitarySheet: View {
                     Self.openOn = nil
                 }
             }
+            .onChange(of: filter) { _, _ in
+                navyDoctrineNotice = nil
+            }
+            .onChange(of: released) { _, next in
+                if next != nil { navyDoctrineNotice = nil }
+            }
             .onChange(of: model.worldEpoch) { _, _ in
                 resetForWorldChange()
             }
@@ -574,49 +663,135 @@ struct MilitarySheet: View {
 }
 
 private struct NavalDoctrineCard: View {
+    private struct DoctrineScope: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+    }
+
+    private struct PendingRequest: Equatable {
+        let scope: DoctrineScope
+        let token: UUID
+    }
+
     @ObservedObject var model: GameModel
     let map: WorldMap
     let state: GameState
     let activeFleets: [GameState.Fleet]
     @Binding var selectedNation: Int
-    @State private var sendingEpoch: Int?
+    @State private var pendingRequest: PendingRequest?
     @Environment(\.dynamicTypeSize) private var typeSize
-    let onMessage: (String) -> Void
+    let onMessage: (Int, String, Bool) -> Bool
+    let onClearMessage: (Int?) -> Void
 
-    var body: some View {
-        let grouped = Dictionary(grouping: activeFleets, by: \.nation)
-        let totals = grouped.mapValues { fleets in fleets.reduce(0) { $0 + $1.ships } }
+    static func liveActiveFleets(in state: GameState) -> [GameState.Fleet] {
+        (state.fleets ?? []).filter { $0.status != "lost" && $0.ships > 0 }
+    }
+
+    private static func rankedNations(
+        from fleets: [GameState.Fleet],
+        in state: GameState
+    ) -> (grouped: [Int: [GameState.Fleet]], totals: [Int: Int], nations: [Int]) {
+        let grouped = Dictionary(grouping: fleets, by: \.nation)
+        let totals = grouped.mapValues { list in list.reduce(0) { $0 + $1.ships } }
         let nations = grouped.keys.filter { state.nations.indices.contains($0) }.sorted { a, b in
             let left = totals[a] ?? 0, right = totals[b] ?? 0
             return left == right ? a < b : left > right
         }
-        if let first = nations.first {
-            let chosen = nations.contains(selectedNation) ? selectedNation : first
-            let fleets = grouped[chosen] ?? []
-            VStack(alignment: .leading, spacing: 10) {
-                SectionLabel("全军水师方略统调")
-                Group2 {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if nations.count > 1 {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 6) {
-                                    ForEach(nations, id: \.self) { nid in
-                                        nationChip(nid: nid, chosen: chosen, ships: totals[nid] ?? 0)
+        return (grouped, totals, nations)
+    }
+
+    static func effectiveNation(in state: GameState, selected: Int) -> Int? {
+        let ranked = rankedNations(from: liveActiveFleets(in: state), in: state)
+        guard let first = ranked.nations.first else { return nil }
+        return ranked.nations.contains(selected) ? selected : first
+    }
+
+    private func isSending(for scope: DoctrineScope) -> Bool {
+        pendingRequest?.scope == scope
+    }
+
+    private func matchesLiveScope(_ scope: DoctrineScope) -> GameState? {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              let liveState = model.state,
+              Self.effectiveNation(in: liveState, selected: selectedNation) == scope.nation else {
+            return nil
+        }
+        return liveState
+    }
+
+    private func submitDoctrine(_ m: MaritimeWarfare.FleetMission, in scope: DoctrineScope) {
+        guard !isSending(for: scope) else { return }
+        guard matchesLiveScope(scope) != nil else {
+            let liveNation = model.state.flatMap { Self.effectiveNation(in: $0, selected: selectedNation) }
+            onClearMessage(liveNation)
+            return
+        }
+        GameFeel.shared.tap()
+        let pending = PendingRequest(scope: scope, token: UUID())
+        onClearMessage(nil)
+        pendingRequest = pending
+        Task { @MainActor in
+            defer {
+                if pendingRequest == pending {
+                    pendingRequest = nil
+                }
+            }
+            guard pendingRequest == pending, matchesLiveScope(scope) != nil else { return }
+            let err = await model.setNationNavalDoctrine(nation: scope.nation, mission: m.rawValue)
+            guard pendingRequest == pending, let liveState = matchesLiveScope(scope) else { return }
+            let name = MilitaryOverview.resolvedNationName(scope.nation, state: liveState, map: map) ?? "本国"
+            let text = err ?? "\(name)全水师已奉行「\(m.label)」"
+            let isError = err != nil
+            if onMessage(scope.nation, text, isError) {
+                GameFeel.shared.notify(isError ? .error : .success)
+            }
+        }
+    }
+
+    var body: some View {
+        let ranked = Self.rankedNations(from: activeFleets, in: state)
+        let nations = ranked.nations
+        let chosen = nations.first.map { nations.contains(selectedNation) ? selectedNation : $0 }
+        let currentScope = chosen.map { DoctrineScope(world: model.worldID, epoch: model.worldEpoch, nation: $0) }
+
+        Group {
+            if let chosen, let scope = currentScope {
+                let fleets = ranked.grouped[chosen] ?? []
+                let sending = isSending(for: scope)
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel(sending ? "水师方略下达中" : "全军水师方略统调")
+                    Group2 {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if nations.count > 1 {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    LazyHStack(spacing: 6) {
+                                        ForEach(nations, id: \.self) { nid in
+                                            nationChip(nid: nid, chosen: chosen, ships: ranked.totals[nid] ?? 0)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 96 : 54), spacing: 6)], spacing: 6) {
-                            ForEach(MaritimeWarfare.FleetMission.allCases, id: \.rawValue) { m in
-                                missionChip(m, chosen: chosen, fleets: fleets)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 96 : 54), spacing: 6)], spacing: 6) {
+                                ForEach(MaritimeWarfare.FleetMission.allCases, id: \.rawValue) { m in
+                                    missionChip(m, scope: scope, fleets: fleets, sending: sending)
+                                }
                             }
+                            .disabled(sending)
                         }
-                        .disabled(sendingEpoch == model.worldEpoch)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
             }
+        }
+        .onDisappear { pendingRequest = nil }
+        .onChange(of: currentScope) { _, next in
+            if pendingRequest?.scope != next {
+                pendingRequest = nil
+            }
+            onClearMessage(next?.nation)
         }
     }
 
@@ -626,7 +801,15 @@ private struct NavalDoctrineCard: View {
         let label = "\(name) \(ships)艘"
         return Button {
             GameFeel.shared.tap()
-            selectedNation = nid
+            if chosen != nid {
+                selectedNation = nid
+                if pendingRequest?.scope.nation != nid {
+                    pendingRequest = nil
+                }
+                onClearMessage(nid)
+            } else if selectedNation != nid {
+                selectedNation = nid
+            }
         } label: {
             HStack(spacing: 5) {
                 Circle().fill(MilitaryOverview.resolvedNationColor(nid, state: state, map: map)).frame(width: 7, height: 7)
@@ -642,7 +825,7 @@ private struct NavalDoctrineCard: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func missionChip(_ m: MaritimeWarfare.FleetMission, chosen: Int, fleets: [GameState.Fleet]) -> some View {
+    private func missionChip(_ m: MaritimeWarfare.FleetMission, scope: DoctrineScope, fleets: [GameState.Fleet], sending: Bool) -> some View {
         let shortTitle: String
         switch m {
         case .patrol: shortTitle = "巡弋"
@@ -652,27 +835,18 @@ private struct NavalDoctrineCard: View {
         case .refit: shortTitle = "修整"
         }
         let allOn = !fleets.isEmpty && fleets.allSatisfy { ($0.mission ?? "patrol") == m.rawValue }
-        let name = MilitaryOverview.resolvedNationName(chosen, state: state, map: map) ?? "本国"
         return Button {
-            let epoch = model.worldEpoch
-            guard sendingEpoch != epoch else { return }
-            sendingEpoch = epoch
-            Task { @MainActor in
-                guard epoch == model.worldEpoch else { return }
-                let err = await model.setNationNavalDoctrine(nation: chosen, mission: m.rawValue)
-                guard epoch == model.worldEpoch else { return }
-                sendingEpoch = nil
-                onMessage(err ?? "\(name)全水师已奉行「\(m.label)」")
-            }
+            submitDoctrine(m, in: scope)
         } label: {
             Text(shortTitle)
                 .font(Theme.caption)
-                .foregroundStyle(allOn ? Theme.tealInk : Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(allOn ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(allOn ? Theme.goldRim : Theme.hairline, lineWidth: 0.65))
+                .foregroundStyle(sending ? Theme.ink2 : (allOn ? Theme.tealInk : Theme.ink))
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .background(allOn && !sending ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(allOn && !sending ? Theme.goldRim : Theme.hairline, lineWidth: 0.65))
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltRow)
+        .accessibilityAddTraits(allOn ? .isSelected : [])
     }
 }
 
@@ -681,20 +855,18 @@ private struct NavalDoctrineCard: View {
 struct WarBalance: View {
     let map: WorldMap; let state: GameState; let war: GameState.War
     var body: some View {
-        let attackerSide = war.participants.first { $0.nation == war.attacker }?.side
-        let a = Set(war.participants.filter { $0.side == attackerSide }.map(\.nation)).union([war.attacker])
-        let d = Set(war.participants.filter { $0.side != attackerSide }.map(\.nation)).union([war.defender]).subtracting(a)
-        let at = state.armies.reduce(0) { a.contains($1.nation) ? $0 + $1.troops : $0 }
-        let dt = state.armies.reduce(0) { d.contains($1.nation) ? $0 + $1.troops : $0 }
-        let aPow = state.armies.reduce(0.0) { a.contains($1.nation) ? $0 + ($1.effectivePower ?? Double($1.troops)) : $0 }
-        let dPow = state.armies.reduce(0.0) { d.contains($1.nation) ? $0 + ($1.effectivePower ?? Double($1.troops)) : $0 }
+        let sides = WarParticipants(war, nationCount: state.nations.count)
+        let attack = Self.strength(sides.attackers, in: state)
+        let defense = Self.strength(sides.defenders, in: state)
+        let at = attack.troops, dt = defense.troops
+        let aPow = attack.power, dPow = defense.power
         let share = aPow + dPow > 0 ? aPow / (aPow + dPow) : (at + dt > 0 ? Double(at) / Double(at + dt) : 0.5)
         let troopShare = at + dt > 0 ? Double(at) / Double(at + dt) : 0.5
         let attPct = Int((share * 100).rounded())
         let defPct = 100 - attPct
         let hasTechSwing = abs(share - troopShare) >= 0.06
-        let days = max(0, state.day - war.startDay)
-        let sieges = state.sieges.filter { s in (a.contains(s.nation) || d.contains(s.nation)) }.count
+        let days = war.startDay >= 0 && war.startDay <= state.day ? state.day - war.startDay : 0
+        let sieges = sides.sieges(in: state).count
         VStack(alignment: .leading, spacing: 5) {
             GeometryReader { g in
                 ZStack {
@@ -728,7 +900,19 @@ struct WarBalance: View {
             }
         }
     }
-    private func color(_ n: Int) -> Color { n >= 0 && n < map.meta.nations.count ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
+    private static func strength(_ nations: Set<Int>, in state: GameState) -> (troops: Int, power: Double) {
+        var total = 0, power = 0.0
+        for a in state.armies where nations.contains(a.nation) && a.troops > 0 && a.status != "destroyed" {
+            total += a.troops
+            let effective = a.effectivePower ?? Double(a.troops)
+            power += effective.isFinite && effective >= 0 ? effective : Double(a.troops)
+        }
+        return (total, power)
+    }
+
+    private func color(_ n: Int) -> Color {
+        MilitaryOverview.resolvedNationColor(n, state: state, map: map)
+    }
 }
 
 /// One state's standing (engine diplomacyInfo).

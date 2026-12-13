@@ -1,5 +1,56 @@
 import Foundation
 
+public extension GameState.Siege {
+    /// Reject obsolete fortifications when the city has already changed hands.
+    func current(in state: GameState) -> GameState.Siege? {
+        guard progress.isFinite, state.owners.indices.contains(province) else { return nil }
+        let holder = state.owners[province]
+        guard state.nations.indices.contains(holder), nation == holder || nation == -1 else { return nil }
+        let remaining = min(1, max(0, progress > 1 ? progress / 100 : progress))
+        let assailant = attacker.flatMap { state.nations.indices.contains($0) && $0 != holder ? $0 : nil }
+        return GameState.Siege(province: province, nation: holder, progress: remaining, attacker: assailant)
+    }
+}
+
+/// Use the same belligerents for the war bar, the map and the province roster.
+/// A third country needs an unambiguous side. Sharing a foe is not enough.
+public struct WarParticipants: Sendable {
+    public let attackers: Set<Int>
+    public let defenders: Set<Int>
+
+    public init(_ war: GameState.War, nationCount: Int) {
+        var a: Set<Int> = [], d: Set<Int> = []
+        let valid = 0..<max(0, nationCount)
+        if valid.contains(war.attacker), valid.contains(war.defender), war.attacker != war.defender {
+            a.insert(war.attacker)
+            d.insert(war.defender)
+            let attack = Set(war.participants.filter { $0.nation == war.attacker }.map(\.side))
+            let defense = Set(war.participants.filter { $0.nation == war.defender }.map(\.side))
+            for p in war.participants where valid.contains(p.nation) {
+                guard p.nation != war.attacker, p.nation != war.defender else { continue }
+                if attack.count == 1, attack.contains(p.side), !defense.contains(p.side) { a.insert(p.nation) }
+                if defense.count == 1, defense.contains(p.side), !attack.contains(p.side) { d.insert(p.nation) }
+            }
+        }
+        let disputed = a.intersection(d)
+        attackers = a.subtracting(disputed)
+        defenders = d.subtracting(disputed)
+    }
+
+    public func opposed(_ x: Int, _ y: Int) -> Bool {
+        (attackers.contains(x) && defenders.contains(y)) || (attackers.contains(y) && defenders.contains(x))
+    }
+
+    public func sieges(in state: GameState) -> [GameState.Siege] {
+        var seen = Set<Int>()
+        return state.sieges.compactMap { entry in
+            guard let item = entry.current(in: state), let attacker = item.attacker,
+                  opposed(item.nation, attacker), seen.insert(item.province).inserted else { return nil }
+            return item
+        }
+    }
+}
+
 /// One immutable province reading. A war is a diplomatic grouping, a contact is
 /// a pair of units. Neither implies that every unit in the province is fighting.
 public struct ProvinceBattleSnapshot: Sendable {
@@ -141,17 +192,8 @@ public struct ProvinceBattleSnapshot: Sendable {
         for war in state.wars {
             guard state.nations.indices.contains(war.attacker), state.nations.indices.contains(war.defender),
                   war.attacker != war.defender else { continue }
-            var a: Set<Int> = [war.attacker], d: Set<Int> = [war.defender]
-            let attackSide = war.participants.first { $0.nation == war.attacker }?.side
-            let defenseSide = war.participants.first { $0.nation == war.defender }?.side
-            for p in war.participants where state.nations.indices.contains(p.nation) {
-                if p.nation == war.attacker || p.nation == war.defender { continue }
-                if p.side == attackSide && p.side != defenseSide { a.insert(p.nation) }
-                if p.side == defenseSide && p.side != attackSide { d.insert(p.nation) }
-            }
-            // A corrupt membership cannot put the same unit on both sides.
-            let disputed = a.intersection(d)
-            a.subtract(disputed); d.subtract(disputed)
+            let sides = WarParticipants(war, nationCount: state.nations.count)
+            let a = sides.attackers, d = sides.defenders
             let reverse = a.contains(controller)
             append(id: "war-\(war.id)-\(war.startDay)", war: war, left: reverse ? a : d, right: reverse ? d : a,
                    first: reverse ? war.attacker : war.defender, second: reverse ? war.defender : war.attacker)

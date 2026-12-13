@@ -112,6 +112,27 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertEqual(first.right.troops, 202)
     }
 
+    func testWarFrontChecksBothCountriesAndCurrentHolder() throws {
+        let sides = WarParticipants(war, nationCount: 5)
+        let frame = fixture([], wars: [war], sieges: [
+            .init(province: 0, nation: 0, progress: 0.24, attacker: 3),
+            .init(province: 1, nation: 0, progress: 0.34, attacker: 1),
+            .init(province: 0, nation: 0, progress: 0.4),
+            .init(province: 1, nation: 2, progress: 75, attacker: 1)
+        ])
+        let matches = sides.sieges(in: frame)
+        XCTAssertEqual(matches.map(\.province), [1])
+        XCTAssertEqual(matches.first?.progress, 0.75)
+        XCTAssertTrue(sides.opposed(1, 2))
+        XCTAssertFalse(sides.opposed(2, 0))
+        XCTAssertFalse(sides.opposed(3, 0))
+        let payload = try JSONEncoder().encode(frame.sieges)
+        XCTAssertEqual(try JSONDecoder().decode([GameState.Siege].self, from: payload), frame.sieges)
+        let legacy = try JSONDecoder().decode(GameState.Siege.self, from: Data(#"{"province":0,"nation":0,"progress":0.6}"#.utf8))
+        XCTAssertNil(legacy.attacker)
+        XCTAssertEqual(legacy.current(in: frame)?.progress, 0.6)
+    }
+
     func testSiegeRetreatNoBattleAndRecordScoping() throws {
         let onlyEnemy = [army("a", 1, 12)]
         let siege = GameState.Siege(province: 0, nation: 0, progress: 0.81)

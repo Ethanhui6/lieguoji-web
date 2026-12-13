@@ -164,7 +164,14 @@ public struct GameState: Codable, Equatable, Sendable {
         public let id: Int; public let attacker: Int; public let defender: Int; public let casusBelli: String; public let goal: String; public let startDay: Int; public let participants: [Participant]
         public var claims: [Claim]? = nil
     }
-    public struct Siege: Codable, Equatable, Sendable { public let province: Int; public let nation: Int; public let progress: Double }
+    public struct Siege: Codable, Equatable, Sendable {
+        public let province: Int
+        public let nation: Int // The city controller, not the besieger.
+        public let progress: Double
+        /// Local snapshots know who is attacking. Older and compact remote
+        /// frames can omit this value. Their controller alone cannot identify a war.
+        public var attacker: Int? = nil
+    }
     public struct Event: Codable, Equatable, Hashable, Sendable { public let day: Int; public let text: String; public let kind: String; public var province: Int? = nil }
     public let day: Int
     public let date: Date

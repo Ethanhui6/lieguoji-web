@@ -1779,7 +1779,9 @@ extension NativeEngine {
         Profile.measure("s.arrows") { battleArrows.update(r, day: w.day.asInt, soa: stateSoA) }
         let arrows = battleArrows.all.map { a in [Double(a.source), Double(a.target), Double(a.attacker), Double(a.defender), a.start.x / safeScale, a.start.y / safeScale, a.control.x / safeScale, a.control.y / safeScale, a.end.x / safeScale, a.end.y / safeScale] }
         let sieges = r.occupation.sieges.asArray.map { s in
-            GameState.Siege(province: pi[s.provinceId.asString] ?? -1, nation: ni[s.controller.asString] ?? -1, progress: s.maximum.asNumber > 0 ? s.resistance.asNumber / s.maximum.asNumber : 0)
+            GameState.Siege(province: pi[s.provinceId.asString] ?? -1, nation: ni[s.controller.asString] ?? -1,
+                            progress: s.maximum.asNumber > 0 ? s.resistance.asNumber / s.maximum.asNumber : 0,
+                            attacker: s.attacker.optionalString.flatMap { ni[$0] })
         }
         let events = r.chronicle.entries.asArray.suffix(slim ? 8 : 30).map { e in
             GameState.Event(day: e.day.asInt, text: e.text.optionalString ?? "", kind: e.kind.optionalString ?? "", province: e.place.id.optionalString.flatMap { pi[$0] })

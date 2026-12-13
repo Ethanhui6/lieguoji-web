@@ -2,7 +2,7 @@ import SwiftUI
 import LieguojiCore
 
 /// On-demand read of the existing chronicle. It does not add another history to the save.
-struct PlaceLedgerCard: View {
+@MainActor struct PlaceLedgerCard: View {
     @ObservedObject var model: GameModel
     let world: UUID
     let province: Int
@@ -13,7 +13,7 @@ struct PlaceLedgerCard: View {
     let visiting: Bool
     let locate: () -> Void
 
-    @State private var expanded = false
+    @State private var expanded = ShotTour.on && ShotTour.inspectingPlace
     @State private var rows: [ChronicleEntry] = []
     @State private var pending = false
     @State private var failed = false

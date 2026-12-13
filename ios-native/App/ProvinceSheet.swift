@@ -284,7 +284,8 @@ struct ProvinceSheet: View {
                     .accessibilityIdentifier("battle.returnToView")
                 }
             }
-            .modifier(ProvinceBattleTour(enabled: ShotTour.on && Self.tourBattle != nil,
+            .modifier(ProvinceBattleTour(enabled: ShotTour.on && (Self.tourBattle != nil || ShotTour.inspectingPlace),
+                                         ledgerKey: "place-\(world)-\(province)",
                                          ready: bodyReady, reportDay: info?.reportDay))
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
@@ -737,7 +738,7 @@ struct ProvinceSheet: View {
                         landmark:info?.landmark?.title, religion:holyOf?.religion, visiting:battleVisit != nil) {
             visitBattle(world, model.worldEpoch)
         }
-        .id("\(world)-\(province)")
+        .id("place-\(world)-\(province)")
         .padding(.horizontal, Theme.Layout.pageInset)
 
         if !nukeAttackers.isEmpty {
@@ -1443,6 +1444,7 @@ extension ProvinceSheet {
 /// and any later province report have been laid out.
 private struct ProvinceBattleTour: ViewModifier {
     let enabled: Bool
+    let ledgerKey: String
     let ready: Bool
     let reportDay: Int?
 
@@ -1452,6 +1454,12 @@ private struct ProvinceBattleTour: ViewModifier {
                 content.task(id: "\(ready)/\(reportDay ?? -1)") {
                     guard ready else { return }
                     do { try await Task.sleep(nanoseconds: 170_000_000) } catch { return }
+                    if ShotTour.inspectingPlace {
+                        reader.scrollTo(ledgerKey, anchor:.top)
+                        do { try await Task.sleep(nanoseconds: 450_000_000) } catch { return }
+                        reader.scrollTo(ledgerKey, anchor:.top)
+                        return
+                    }
                     reader.scrollTo("province-battle", anchor: .top)
                     if ShotTour.inspectingRecord {
                         do { try await Task.sleep(nanoseconds: 360_000_000) } catch { return }

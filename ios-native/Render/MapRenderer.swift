@@ -349,6 +349,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func invalidateSettlements() {
         layoutGeneration &+= 1
         settlementLayout = nil
+        placedCities.removeAll()
         precinctDirty = true
         approachBuffer = nil
         visibleRoutes = nil
@@ -371,6 +372,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var settlementCapitals: [Int: Bool]?
     private(set) var drawnSettlements: [SettlementLayout.Instance] = []
     private var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
+    // Placements are in world coordinates. A pan or a passing unit needs only
+    // new uniforms. Keep the previous arrays until geometry, pins or light change.
+    private var placedCities: [SettlementLayout.Instance] = []
+    private var placedLight: Float = -1
+    private var activeCityBatches: [Int] = []
+
+    private func queueBuilding(_ slot: Int, _ building: PalaceAssets.Placement) {
+        if settlementBatches[slot].isEmpty { activeCityBatches.append(slot) }
+        settlementBatches[slot].append(building)
+    }
     private var precinctIndex: [SIMD2<Float>:SettlementPrecinct.Uses] = [:]
     private var shownPrecincts = Set<SIMD2<Float>>()
     private var precinctDirty = false
@@ -396,6 +407,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         guard represented != shownPrecincts else { return }
+        placedCities.removeAll(keepingCapacity:true)
         shownPrecincts = represented
         rebuildInfraLandmarks()
     }
@@ -460,7 +472,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
         let light = lampLevel
-        for i in settlementBatches.indices { settlementBatches[i].removeAll(keepingCapacity: true) }
+        if placedLight != light || placedCities != items {
+            prepareCityBatches(items, light:light)
+        }
+        encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
+    }
+
+    private func prepareCityBatches(_ items: [SettlementLayout.Instance], light: Float) {
+        placedLight = light
+        placedCities = items
+        for i in activeCityBatches { settlementBatches[i].removeAll(keepingCapacity:true) }
+        activeCityBatches.removeAll(keepingCapacity:true)
         for i in activePrecinctBatches { precinctBatches[i].removeAll(keepingCapacity: true) }
         activePrecinctBatches.removeAll(keepingCapacity: true)
         for item in items {
@@ -481,25 +503,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     queuePrecinct(PalaceAssets.firstLane + piece.rawValue * 4 + variant, placement)
                 }
             } else {
-                settlementBatches[slot].append(placement)
+                queueBuilding(slot,placement)
             }
             if item.medium {
                 let ward = SettlementArt.ward(item.shape, alternate: item.alternateWard) * 2 + (item.detailed ? 1 : 0)
-                settlementBatches[ward].append(placement)
+                queueBuilding(ward,placement)
             }
             if let bank = item.bank {
                 let quay = SettlementArt.quay(item.shape, sea: bank.sea, lake: bank.lake, alternate: item.alternateQuay)
                 let shore = quay * 2 + (item.detailed ? 1 : 0)
                 let n = bank.outward
                 let delta = bank.point - item.center
-                settlementBatches[shore].append(.init(scene: placement.scene, basis: SIMD4(n.y,-n.x,mirror,1),
+                queueBuilding(shore,.init(scene: placement.scene, basis: SIMD4(n.y,-n.x,mirror,1),
                                                       offset: SIMD4(delta.x,delta.y,1,0)))
                 let lane = item.quayLane(to: bank)
                 func pave(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ part: Int) {
                     let vector = b-a, length = hypot(vector.x,vector.y)
                     guard length > 0.001 else { return }
                     let along = vector / length, start = a-item.center-along*(item.factor*0.09)
-                    settlementBatches[PalaceAssets.firstLane+part].append(.init(scene: placement.scene,
+                    queueBuilding(PalaceAssets.firstLane+part,.init(scene: placement.scene,
                         basis: SIMD4(along.y,-along.x,1,1),
                         offset: SIMD4(start.x,start.y,length/item.factor+0.18,0)))
                 }
@@ -507,10 +529,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 pave(lane.bend,lane.end,1)
             }
         }
+        // Preserve the original stable draw order at shared depth edges.
+        activeCityBatches.sort()
+    }
+
+    private func encodeCityBatches(_ assets: PalaceAssets, encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
         encoder.setDepthStencilState(assets.depth)
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
-        for slot in settlementBatches.indices where !settlementBatches[slot].isEmpty {
+        for slot in activeCityBatches {
             let mesh = assets.meshes[slot]
             encoder.setVertexBuffer(mesh, offset: 0, index: 0)
             settlementBatches[slot].withUnsafeBytes { bytes in
@@ -1966,6 +1993,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     @discardableResult func setForts(_ points: [SIMD2<Float>], holy: [SIMD2<Float>] = [], wonders: [SIMD2<Float>] = [], ruins: [SIMD2<Float>] = []) -> Bool {
         guard points != fortKey || holy != holyKey || wonders != wonderKey || ruins != ruinKey else { return false }
         if holy != holyKey || wonders != wonderKey || ruins != ruinKey {
+            placedCities.removeAll(keepingCapacity:true)
             precinctIndex = SettlementPrecinct.index(holy: holy, wonders: wonders, ruins: ruins)
             precinctDirty = true
         }

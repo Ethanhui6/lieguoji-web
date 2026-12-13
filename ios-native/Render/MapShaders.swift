@@ -104,8 +104,10 @@ extension MapRenderer {
         // (pitch is always below 90 degrees). Use the same origin for every
         // city so neighbouring roofs can overlap without reversing the depth.
         o.position.z = 0.45 + point.z * 0.055;
-        // Dusk starts on the avenue, then reaches the market and palace windows.
-        float shift = 0.18 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y);
+        // In the optional night preview each district lights in order.
+        // Keep a stable lag relative to the city, not the camera or owner.
+        float district = fract(dot(scene.xy, float2(0.037,0.079)));
+        float shift = clamp(0.11 + district * 0.12 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y), 0.08, 0.79);
         float lights = smoothstep(shift, shift + 0.17, scene.z);
         float3 day = v[id].paint.xyz;
         float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);

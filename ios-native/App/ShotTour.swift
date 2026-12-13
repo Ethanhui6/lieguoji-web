@@ -56,6 +56,7 @@ enum ShotTour {
     @MainActor static var inspectionArmy: String?
     @MainActor static var receivedOrders: Int?
     @MainActor static var inspectingRecord = false
+    @MainActor static var inspectingPlace = false
 
     /// Waits until the workflow has taken the screenshot `name` (or a minute has passed).
     @MainActor static func shoot(_ name: String) async {
@@ -228,6 +229,11 @@ enum ShotTour {
            let city = map.meta.cities.first(where: { $0.province == holy.province }) {
             await move(SIMD2(city.x, city.y))
             await frame("20f-holy", 8)
+            let prior = c.display
+            c.display.tabletop = true
+            c.display.cityIcons = true
+            await frame("20g-holy-near", 34)
+            c.display = prior
         }
         let p = map.meta.provinces[province]
         await move(SIMD2(Float(p.x), Float(p.y)))
@@ -256,6 +262,14 @@ enum ShotTour {
             inspectingRecord = false
         }
         ProvinceSheet.tourBattle = nil
+        let place = state.events.reversed().compactMap(\.province).first { map.meta.provinces.indices.contains($0) } ?? province
+        inspectingPlace = true
+        show(.province(place))
+        await wait(2.3)
+        await shoot("21d-place-ledger")
+        show(nil)
+        await wait(0.95)
+        inspectingPlace = false
 
         // Pick a live army in the same frozen world, preferring one with a route.
         let live = state.armies.indices.filter { state.armies[$0].troops > 0 && state.armies[$0].status != "destroyed" }
@@ -316,7 +330,7 @@ enum ShotTour {
         await wait(4)
         await shoot("01-title")
         captureHeaderLayouts()
-        for name in ["worlds", "region"] {
+        for name in ["worlds", "region", "palace", "download"] {
             model.tourTitle = name
             await wait(0.85)
             await shoot("01g-" + name)
@@ -565,6 +579,26 @@ enum ShotTour {
         await wait(1.6)
     }
 
+    /// Simulator-only, paused material samples. Do not advance the game, edit
+    /// the climate simulation or label these frames as naturally occurring storms.
+    @MainActor private static func inspectCityWeather(_ model: GameModel, city: WorldMeta.City) async {
+        guard on, scenarioStage == -1 else { return }
+        let c = model.controller
+        let before = c.weatherGPUZones
+        let world = model.worldID
+        for (name,kind) in [("55j-rain-fixture", Float(3)), ("55j-snow-fixture", Float(1))] {
+            guard world == model.worldID, scenarioStage == -1 else { break }
+            c.weatherGPUZones = [(x:city.x,y:city.y,radius:52,kind:kind)]
+            c.weatherRevision &+= 1
+            await wait(1.15)
+            if world == model.worldID, scenarioStage == -1 { await shoot(name) }
+        }
+        if world == model.worldID {
+            c.weatherGPUZones = before
+            c.weatherRevision &+= 1
+        }
+    }
+
     /// Visit an actual historical world. Only acknowledge a viewpoint when the renderer
     /// submitted the palace mesh at the requested capital, never a fallback city icon.
     @MainActor private static func runCapitalTour(_ model: GameModel) async {
@@ -601,6 +635,7 @@ enum ShotTour {
             await wait(1.35)
             await shoot("55c-capital-night")
             c.display.palaceNight = false
+            await inspectCityWeather(model, city:city)
             if let sites = c.renderer?()?.settlementTourSites() {
                 for (name, index) in [("55d-town", sites.town), ("55e-town-shore", sites.shore),
                                       ("55g-town-river", sites.river), ("55h-town-medium", sites.medium)] {
@@ -624,6 +659,18 @@ enum ShotTour {
                         await shoot("55f-town-shore-night")
                     }
                 }
+            }
+            for place in ["温州", "湖州"] {
+                guard scenarioStage == -1, let index = map.meta.cities.firstIndex(where: { $0.name == place }) else { continue }
+                c.display.palaceNight = false
+                let target = map.meta.cities[index]
+                c.fly(x:Double(target.x), y:Double(target.y))
+                await wait(1.25)
+                if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(34 / lens.scale) }
+                await wait(1.1)
+                guard let item = c.renderer?()?.drawnSettlements.first(where:{ $0.city == index }),
+                      item.anchor == SIMD2(target.x,target.y), item.displayOnly else { continue }
+                await shoot(place == "温州" ? "55k-wenzhou" : "55k-huzhou")
             }
             if scenarioStage == -1, let (a,b) = c.renderer?()?.settlementTourPair(),
                map.meta.cities.indices.contains(a), map.meta.cities.indices.contains(b) {

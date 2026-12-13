@@ -83,12 +83,14 @@ struct GamePanelActions {
     let placeArmy: (Int) -> Void
     let pickProvince: (Int, String, @escaping (Int) -> Void) -> Void
     let lowerSheet: () -> Void
+    let battleDetent: (Int, PresentationDetent?) -> PresentationDetent?
     let requestReplay: (Int?) -> Void
     let enterWallpaper: () -> Void
     let mapShot: () -> Void
 }
 
 struct GameView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceBattleMotion
     @ObservedObject var model: GameModel
     @ObservedObject private var controller: MapController
     @State private var panel: Panel?
@@ -215,6 +217,15 @@ struct GameView: View {
                 panel = nil
             },
             lowerSheet: { withAnimation(Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
+            battleDetent: { province, requested in
+                guard panel == .province(province) else { return nil }
+                if let requested, !landscape, requested != sheetDetent {
+                    withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = requested }
+                    // Thaw the map before starting a flight. Restore the camera before growing the drawer.
+                    syncSheetFocusInsets(for: panel)
+                }
+                return sheetDetent
+            },
             requestReplay: { requestReplay(atDay: $0) },
             enterWallpaper: {
                 panel = nil
@@ -1271,9 +1282,10 @@ private struct GameEntityPanelRouter: View {
                 openNation: { n in actions.open(.nation(n)) },
                 openArmy: revealArmy,
                 openFleet: revealFleet,
-                lower: actions.lowerSheet
+                lower: actions.lowerSheet,
+                battleDetent: actions.battleDetent
             )
-            .id("\(model.worldID)/\(p)")
+            .id("\(model.worldID)/\(model.worldEpoch)/\(p)")
         case .army(let a):
             ArmySheet(
                 model: model,

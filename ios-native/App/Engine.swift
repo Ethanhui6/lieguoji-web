@@ -207,6 +207,11 @@ struct ProvinceInfo: Decodable {
             let strength: Int?
             let day: Int?
             let nationId: String?
+            var nationAtEntry: String? = nil
+            var contactsAtEntry: [String]? = nil
+            var contactIncomplete: Bool? = nil
+            var initialWarId: Int? = nil
+            var initialWarRole: String? = nil
             var journey: [Observation]? = nil
             var journeyTrimmed: Bool? = nil
         }

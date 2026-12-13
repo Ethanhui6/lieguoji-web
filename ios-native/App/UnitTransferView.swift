@@ -472,6 +472,20 @@ struct CampaignTransferRoster: View {
         }
     }
 
+    private func firstContact(_ item: Participant) -> String? {
+        var details = [String]()
+        if let nation = item.nationAtEntry { details.append("初战所属 " + nation) }
+        if let opponents = item.contactsAtEntry, !opponents.isEmpty {
+            let qualifier = item.contactIncomplete == true ? "（节录）" : ""
+            details.append("直接交手" + qualifier + " " + opponents.joined(separator: "、"))
+            if item.initialWarId != nil, let role = item.initialWarRole {
+                if role == "declaring" { details.append("属宣战方") }
+                if role == "responding" { details.append("属应战方") }
+            }
+        }
+        return details.isEmpty ? nil : details.joined(separator: " · ")
+    }
+
     private func row(_ item: Participant, index: Int, dated: Bool) -> some View {
         let name = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? "原名未记载"
         let date = dated ? item.day.map { "第 \($0) 日初战" } ?? "日期未记载" : "日期未记载"
@@ -485,6 +499,9 @@ struct CampaignTransferRoster: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(index + 1) · " + name).font(Theme.body).foregroundStyle(Theme.ink)
                         Text(date + " · " + count).font(Theme.caption).foregroundStyle(Theme.ink2)
+                        if dated, let contact = firstContact(item) {
+                            Text(contact).font(Theme.label).foregroundStyle(Theme.ink2)
+                        }
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -574,8 +591,12 @@ struct CampaignTransferRoster: View {
         dayPicker(book.days, at: index)
         Text(strengthText(point)).font(Theme.body).foregroundStyle(Theme.ink)
             .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-        Text("截至此日已记 \(point.rows.count) 支。人数取各军本战首次接战时，未分攻守，不能相加作当日在场兵力。")
+        Text("截至此日已记 \(point.rows.count) 支。人数取各军初战时，不能相加作当日在场兵力。")
             .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        if point.rows.contains(where: { $0.contactsAtEntry?.isEmpty == false }) {
+            Text("仅列各军初战时直接交手的国家。宣战、应战指当时战争归属，不代表本地攻守、结盟或战损。")
+                .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
         ForEach(0..<min(shown, point.rows.count), id: \.self) { i in
             row(point.rows[i], index: i, dated: true)
         }

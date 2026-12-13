@@ -13,6 +13,8 @@ struct ProvinceSheet: View {
     var openArmy: (Int) -> Void = { _ in }
     var openFleet: (String) -> Void = { _ in }
     var lower: () -> Void = {}
+    var battleDetent: (Int, PresentationDetent?) -> PresentationDetent? = { _, _ in nil }
+    @State private var battleVisit: BattleMapVisit?
 
     private enum Tab: String, CaseIterable {
         case overview = "概览"
@@ -60,6 +62,18 @@ struct ProvinceSheet: View {
         // allowing a slower old response to restore a superseded controller.
         region = nil
         refreshNonce &+= 1
+    }
+
+    private func visitBattle(_ world: UUID, _ epoch: Int) {
+        guard battleVisit == nil else { return }
+        battleVisit = BattleMapVisit(model: model, world: world, epoch: epoch, province: province, detent: battleDetent)
+        if battleVisit == nil { flash = "当前无法定位战场，请稍后重试。" }
+    }
+
+    private func returnFromBattle(_ visit: BattleMapVisit) {
+        guard battleVisit?.id == visit.id else { return }
+        battleVisit = nil
+        if !visit.restore(model, detent: battleDetent) { flash = "视图已变更，保留当前观察点。" }
     }
 
     private func revealProvince(_ map: WorldMap) {
@@ -196,7 +210,7 @@ struct ProvinceSheet: View {
                             if tab == .military || !reading.fronts.isEmpty {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
                                                       model: model, world: world, epoch: model.worldEpoch,
-                                                      openArmy: openArmy, locate: { revealProvince(map) })
+                                                      openArmy: openArmy, locate: visitBattle, visiting: battleVisit != nil)
                             }
                         }
                         // 地利战况先呈现攻守双方。人口和税率在同一页继续向下可查。
@@ -251,6 +265,24 @@ struct ProvinceSheet: View {
                 .padding(.bottom, 36)
             }
             .scrollContentBackground(.hidden)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let visit = battleVisit {
+                    Button { returnFromBattle(visit) } label: {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .locate, size: 17)
+                            Text("返回原观察点").font(Theme.body)
+                            Spacer(minLength: 0)
+                            Text("当前地图").font(Theme.label).foregroundStyle(Theme.ink2)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(Theme.tealInk).padding(.horizontal, Theme.Layout.pageInset)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .accessibilityIdentifier("battle.returnToView")
+                }
+            }
             .modifier(ProvinceBattleTour(enabled: ShotTour.on && Self.tourBattle != nil,
                                          ready: bodyReady, reportDay: info?.reportDay))
             .ignoresSafeArea(.container, edges: .bottom)

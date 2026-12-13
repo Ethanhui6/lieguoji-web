@@ -165,7 +165,23 @@ extension NativeEngine {
                         part.day = JS(day)
                         if let count = saved.strength.safeOptionalInt, count >= 0 { part.strength = JS(count) }
                         if let name = saved.name.optionalString { part.name = JS(name) }
-                        if let nation = saved.nationId.optionalString { part.nationId = JS(nation) }
+                        if let nation = saved.nationId.optionalString, !nation.isEmpty {
+                            part.nationId = JS(nation)
+                            if let name = ArmyLedger.reportNationName(saved.nationAtEntry) { part.nationAtEntry = JS(name) }
+                            if let raw = saved.contactsAtEntry.optionalArray, !raw.isEmpty {
+                                let labels = raw.prefix(ArmyLedger.opponentLimit).compactMap { ArmyLedger.reportNationName($0) }
+                                if !labels.isEmpty {
+                                    part.contactsAtEntry = .array(labels.map { JS($0) })
+                                    if saved.contactIncomplete.isTruthy || labels.count != raw.count {
+                                        part.contactIncomplete = JS(true)
+                                    } else if !part.nationAtEntry.isNull,
+                                              let war = saved.initialWarId.safeOptionalInt, war >= 0,
+                                              let role = saved.initialWarRole.optionalString, role == "declaring" || role == "responding" {
+                                        part.initialWarId = JS(war); part.initialWarRole = JS(role)
+                                    }
+                                }
+                            }
+                        }
                         if let path = saved.journey.optionalArray, !path.isEmpty {
                             var points = [JS]()
                             var lastDay = day, lastTick = 0, missing = saved.journeyTrimmed.isTruthy

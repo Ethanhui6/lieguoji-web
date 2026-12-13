@@ -163,6 +163,7 @@ enum ArmyLedger {
             lazyCapitals = caps
             return caps.contains(pid)
         }
+        var admitted = [String: JS]()
         for pid in fighting.keys.sorted() {
             let (p, armies) = fighting[pid]!
             let c: JS
@@ -197,6 +198,9 @@ enum ArmyLedger {
                         atEntry.nationId = a.nationId.clone()
                         if r.regimes.enabled.isTruthy { atEntry.journey = .array() }
                         c.participants[a.fieldString("id")] = atEntry
+                        if r.regimes.enabled.isTruthy {
+                            admitted[Daily.key("army", a.fieldString("id"))] = atEntry
+                        }
                     }
                 }
                 if states.insert(a.fieldString("nationId")).inserted { c.states.push(a.nationId.clone()) }
@@ -229,12 +233,114 @@ enum ArmyLedger {
                 People.announce(r, kind: "battle", text: "\(c.name.asString)爆发", reason: "\(stList.map { Vassals.name(r, $0) }.joined(separator: "、"))投入兵力逾\(peakWan)在\(p.name.asString)展开主力会战。\(gapNote)", nations: stList, province: pid)
             }
         }
+        if !admitted.isEmpty { recordFirstContacts(r, space, members: admitted) }
         if r.regimes.enabled.isTruthy { observeJourneys(r, book: book, space: space) }
         for pid in book.active.objectKeys where fighting[pid] == nil {
             let c = book.list[book.active[pid].asInt]
             if day - (c.last.optionalNumber ?? day) >= 3 { c.end = JS(day); book.active.delete(pid) }
         }
     }
+
+    // The campaign is a province/time bucket. Only direct, same-frame
+    // contacts establish opponents. A shared enemy does not establish allies.
+    static let opponentLimit = 3
+    static func reportNationName(_ raw: JS) -> String? {
+        guard let value = raw.optionalString, !value.isEmpty, value.utf8.count <= 72,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+
+    private static func recordFirstContacts(_ r: JS, _ space: [Armies.Located], members: [String: JS]) {
+        var names = [String: JS](), duplicate = Set<String>()
+        for n in r.world.nations.asArray {
+            guard let id = n.id.optionalString, !id.isEmpty else { continue }
+            if names.updateValue(n.name, forKey: id) != nil { duplicate.insert(id) }
+        }
+        func title(_ id: String) -> String? {
+            guard !duplicate.contains(id), let name = names[id] else { return nil }
+            return reportNationName(name)
+        }
+        for item in members.values {
+            if let name = title(item.fieldString("nationId")) { item.nationAtEntry = JS(name) }
+        }
+        guard let graph = Armies.bridge?.graph, let contacts = r.forceContacts.pairs.optionalArray,
+              !contacts.isEmpty else { return }
+        var positions = [String: Int](), uncertain = Set<String>()
+        for i in space.indices {
+            let id = space[i].army.fieldString("id")
+            if !id.isEmpty, positions.updateValue(i, forKey: Daily.key("army", id)) != nil {
+                uncertain.insert(Daily.key("army", id))
+            }
+        }
+        var opponents = [String: Set<String>]()
+        for pair in contacts {
+            let a = pair.fieldString("a"), b = pair.fieldString("b")
+            guard members[a] != nil || members[b] != nil else { continue }
+            guard a != b, let i = positions[a], let j = positions[b],
+                  !uncertain.contains(a), !uncertain.contains(b),
+                  space[i].army.fieldString("status") == "fighting", space[j].army.fieldString("status") == "fighting",
+                  let pid = space[i].province?.id.optionalString, !pid.isEmpty, pid == space[j].province?.id.optionalString,
+                  pair.area.optionalString == "land/" + pid,
+                  graph.ids.indices.contains(space[i].cell), graph.ids.indices.contains(space[j].cell),
+                  pair.cellA.safeOptionalInt == Int(graph.ids[space[i].cell]),
+                  pair.cellB.safeOptionalInt == Int(graph.ids[space[j].cell]),
+                  let n = space[i].army.nationId.optionalString, let m = space[j].army.nationId.optionalString,
+                  n != m, !n.isEmpty, !m.isEmpty else {
+                // Do not attach a gate encounter, stale cell or fleet to a land front.
+                if members[a] != nil { members[a]?.contactIncomplete = JS(true) }
+                if members[b] != nil { members[b]?.contactIncomplete = JS(true) }
+                continue
+            }
+            if members[a] != nil { opponents[a, default: []].insert(m) }
+            if members[b] != nil { opponents[b, default: []].insert(n) }
+        }
+        guard !opponents.isEmpty else { return }
+        // Resolve only at first admission, never from live diplomacy on report open.
+        let registry = r.nativeWars
+        var byState = [Int: String](), seen = Set<String>()
+        var validMap = true
+        for entry in registry.nationIds.optionalArray ?? [] {
+            guard let state = entry[0].safeOptionalInt, let nation = entry[1].optionalString,
+                  !nation.isEmpty, seen.insert(nation).inserted, byState[state] == nil else { validMap = false; break }
+            byState[state] = nation
+        }
+        var wars = [(id: Int, sides: [String: Int], declaring: Int?)]()
+        var warIDs = Set<Int>()
+        if validMap {
+            for war in registry.campaigns.optionalArray ?? [] where war.endedTick.isNull {
+                guard let id = war.id.safeOptionalInt, id >= 0, warIDs.insert(id).inserted,
+                      let roster = war.participants.optionalArray else { validMap = false; break }
+                var sides = [String: Int]()
+                for part in roster {
+                    guard let state = part.stateId.safeOptionalInt, let nation = byState[state],
+                          let side = part.side.safeOptionalInt, (0...1).contains(side),
+                          sides.updateValue(side, forKey: nation) == nil else { validMap = false; break }
+                }
+                let a = sides[war.fieldString("attacker")], b = sides[war.fieldString("defender")]
+                let current = war.openedTick.safeOptionalInt.map { $0 >= 0 && $0 <= r.clock.tick.asInt } == true
+                let known = current && war.history.optionalString == "complete" && a != nil && b != nil && a != b
+                wars.append((id, sides, known ? a : nil))
+            }
+        }
+        for (key, nations) in opponents {
+            guard let item = members[key], let nation = item.nationId.optionalString else { continue }
+            let labels = nations.sorted().compactMap(title).prefix(opponentLimit)
+            if !labels.isEmpty { item.contactsAtEntry = .array(labels.map { JS($0) }) }
+            if labels.count < nations.count { item.contactIncomplete = JS(true) }
+            guard validMap, !item.contactIncomplete.isTruthy, !item.nationAtEntry.isNull else { continue }
+            // One unique active war must explain every observed pair. Do not
+            // choose the first war in a multi-front engagement.
+            let candidates = wars.filter { war in
+                guard let mine = war.sides[nation] else { return false }
+                return nations.contains { war.sides[$0] == 1 - mine }
+            }
+            guard candidates.count == 1, let war = candidates.first, let declaring = war.declaring,
+                  let mine = war.sides[nation], nations.allSatisfy({ war.sides[$0] == 1 - mine }) else { continue }
+            item.initialWarId = JS(war.id)
+            item.initialWarRole = JS(mine == declaring ? "declaring" : "responding")
+        }
+    }
+
 
     // A campaign keeps at most one initial point per recorded participant and
     // 24 further observations across the whole roster. 128 * (128 + 24) = 19,456.

@@ -406,6 +406,82 @@ private struct ProvinceFrontDetail: View {
     }
 }
 
+/// 战报仅定位当下，不用最接近的历史帧冒充战报日。原面板、选择与推演状态始终保留。
+@MainActor struct BattleMapVisit {
+    let id = UUID()
+    private let world: UUID
+    private let epoch: Int
+    private let province: Int
+    private let camera: MapCamera
+    private let original: PresentationDetent
+    private let side: Bool
+    private let touch: Double
+    private let requests: [UUID?]
+    private let selected: Int?
+    private let army: String?
+    private let fleet: String?
+    private let group: [String]
+
+    private static func navigation(_ c: MapController) -> [UUID?] {
+        [c.spotlight?.id, c.focus?.id, c.focusNation?.id, c.focusPoint?.id, c.panAboveSheet?.id,
+         c.orientationRequest?.id, c.zoomRequest?.id, c.resetRequest, c.unrollRequest]
+    }
+
+    private static func available(_ model: GameModel, _ world: UUID, _ epoch: Int) -> Bool {
+        let c = model.controller
+        return model.worldID == world && model.worldEpoch == epoch && model.phase == .playing
+            && c.activeWorldID == world && c.sheetOpen && !c.modalOpen && !c.replayLocked
+            && !model.replayActive && model.replayReturnPoint == nil && c.replayCameraReturn == nil
+    }
+
+    init?(model: GameModel, world: UUID, epoch: Int, province: Int,
+          detent: (Int, PresentationDetent?) -> PresentationDetent?) {
+        let c = model.controller
+        guard Self.available(model, world, epoch), let map = model.map,
+              map.meta.provinces.indices.contains(province), let before = detent(province, nil),
+              let pose = c.renderer?()?.camera, pose.isValid else { return nil }
+        let place = map.meta.provinces[province]
+        guard place.x.isFinite, place.y.isFinite else { return nil }
+        self.world = world
+        self.epoch = epoch
+        self.province = province
+        original = before
+        side = c.sheetTrailingFraction > 0.05
+        camera = pose
+        touch = c.lastUserTouchTime
+        selected = c.selectedProvince
+        army = c.selectedArmyId
+        fleet = c.selectedFleetId
+        group = c.groupArmyIds
+        if !side {
+            guard detent(province, GameView.lowDetent) == GameView.lowDetent else { return nil }
+        }
+        c.showPlace(x: Double(place.x), y: Double(place.y))
+        requests = Self.navigation(c)
+        c.flushSync()
+    }
+
+    func restore(_ model: GameModel, detent: (Int, PresentationDetent?) -> PresentationDetent?) -> Bool {
+        let c = model.controller
+        guard Self.available(model, world, epoch), !c.sheetCoversMap,
+              detent(province, nil) == (side ? original : GameView.lowDetent),
+              (c.sheetTrailingFraction > 0.05) == side, c.lastUserTouchTime == touch,
+              Self.navigation(c) == requests, selected == c.selectedProvince,
+              army == c.selectedArmyId, fleet == c.selectedFleetId, group == c.groupArmyIds,
+              c.renderer?()?.camera.isValid == true else { return false }
+        // Reuse the renderer's existing exact-pose return. Never leave a deferred
+        // request that could overwrite a later gesture or another sheet's flight.
+        c.replayCameraReturn = (world, camera)
+        c.flushSync()
+        guard c.replayCameraReturn == nil else {
+            c.replayCameraReturn = nil
+            return false
+        }
+        if !side { _ = detent(province, original) }
+        return true
+    }
+}
+
 /// Province events lack a war identifier. Keep them outside any particular
 /// side's roster. Closed campaigns only use archived figures, never today's army.
 struct ProvinceBattleRecords: View {
@@ -415,7 +491,8 @@ struct ProvinceBattleRecords: View {
     let world: UUID
     let epoch: Int
     let openArmy: (Int) -> Void
-    let locate: () -> Void
+    let locate: (UUID, Int) -> Void
+    let visiting: Bool
     @State private var expanded = false
     @State private var showAllNews = false
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -483,16 +560,18 @@ struct ProvinceBattleRecords: View {
                                 .buttonStyle(.giltRow)
                             }
                         }
-                        Button(action: locate) {
+                        Button { locate(world, epoch) } label: {
                             HStack(spacing: 6) {
                                 InkIcon(glyph: .locate, size: 16)
-                                Text("回看战场位置").font(Theme.body)
+                                Text(visiting ? "已定位战场" : "在当前地图看战场").font(Theme.body)
                             }
                             .foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.giltRow)
-                        Text("战报按本省交战记录归档。连续三日无交战后结案。")
+                        .disabled(visiting)
+                        .accessibilityIdentifier("battle.locateCurrent")
+                        Text("定位显示当下的地图。战报按本省交战记录归档，连续三日无交战后结案。")
                             .font(Theme.label).foregroundStyle(Theme.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }

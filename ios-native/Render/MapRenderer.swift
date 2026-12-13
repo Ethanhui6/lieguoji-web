@@ -447,63 +447,73 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var ridgeBusy = false
     private var ridgeAttempt: UInt?
     private var drewSummit = false
-    private var groveSites = [ForestEdge.Site]()
+    private var landscapePlots = LandscapePlots()
     private var groveAttempt: UInt?
     private var groveBatch = [PalaceAssets.Placement]()
     private static let groveMesh = ForestEdge.mesh()
+    private static let bankMesh = BankReeds.mesh()
 
     // The player can turn vegetation back on after the ridges have loaded.
-    private func prepareForestEdge() {
+    private func prepareLandscapePlots() {
         guard !released, groveAttempt != layoutGeneration else { return }
         let generation = layoutGeneration, source = map
         groveAttempt = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let sites = ForestEdge.sites(source)
+            let sites = LandscapePlots.prepare(source)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.layoutGeneration == generation,
                       self.groveAttempt == generation else { return }
-                self.groveSites = sites
+                self.landscapePlots = sites
                 self.onOutlines?()
             }
         }
     }
 
-    private func drawForestEdge(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
+    private func drawLandscapePlots(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
         guard u.scale > 14, u.seaTint.w > 0, extraRivers == nil else { return }
-        prepareForestEdge()
-        guard !groveSites.isEmpty, let assets = palaceAssets, let restore = noDepthState else { return }
+        prepareLandscapePlots()
+        guard let assets = palaceAssets, let restore = noDepthState else { return }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let x = Float(camera.centerX), y = Float(camera.centerY)
         let w = Float(half.x) + 1, h = Float(half.y) + 1
         let close = min(1,(u.scale - 14)/7)
         let growth = close * close * (3 - 2*close)
-        groveBatch.removeAll(keepingCapacity:true)
-        var lo = 0, hi = groveSites.count
-        while lo < hi {
-            let middle = (lo + hi)/2
-            if groveSites[middle].x < x-w { lo = middle+1 } else { hi = middle }
+        var bound = false
+        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int) {
+            guard !sites.isEmpty, !mesh.isEmpty else { return }
+            groveBatch.removeAll(keepingCapacity:true)
+            var lo = 0, hi = sites.count
+            while lo < hi {
+                let middle = (lo + hi)/2
+                if sites[middle].x < x-w { lo = middle+1 } else { hi = middle }
+            }
+            for site in sites[lo...] {
+                if site.x > x+w || groveBatch.count == limit { break }
+                guard abs(site.y-y) <= h else { continue }
+                groveBatch.append(PalaceAssets.Placement(
+                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),basis:SIMD4(cos(site.w),sin(site.w),1,1)))
+            }
+            guard !groveBatch.isEmpty else { return }
+            // Both inline arguments must fit under Metal's 4 KiB limit.
+            guard mesh.count * MemoryLayout<PalaceMesh.Vertex>.stride <= 4096 else { return }
+            if !bound {
+                encoder.setDepthStencilState(assets.depth)
+                encoder.setRenderPipelineState(assets.pipeline)
+                encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+                encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+                bound = true
+            }
+            mesh.withUnsafeBytes { data in
+                encoder.setVertexBytes(data.baseAddress!,length:data.count,index:0)
+            }
+            groveBatch.withUnsafeBytes { data in
+                encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
+            }
+            encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:groveBatch.count)
         }
-        for site in groveSites[lo...] {
-            if site.x > x+w || groveBatch.count == 64 { break }
-            guard abs(site.y-y) <= h else { continue }
-            groveBatch.append(PalaceAssets.Placement(
-                scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),basis:SIMD4(cos(site.w),sin(site.w),1,1)))
-        }
-        guard !groveBatch.isEmpty else { return }
-        // 2,304 bytes of vertices and at most 3,072 bytes of placements,
-        // each under Metal's 4 KiB inline limit. All trees share one draw.
-        encoder.setDepthStencilState(assets.depth)
-        encoder.setRenderPipelineState(assets.pipeline)
-        encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
-        encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
-        Self.groveMesh.withUnsafeBytes { data in
-            encoder.setVertexBytes(data.baseAddress!,length:data.count,index:0)
-        }
-        groveBatch.withUnsafeBytes { data in
-            encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
-        }
-        encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:Self.groveMesh.count, instanceCount:groveBatch.count)
-        encoder.setDepthStencilState(restore)
+        draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
+        draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
+        if bound { encoder.setDepthStencilState(restore) }
     }
 
     private func prepareRidges() {
@@ -651,7 +661,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func invalidateSettlements() {
         layoutGeneration &+= 1
         ridges = nil
-        groveSites = []
+        landscapePlots = LandscapePlots()
         drewSummit = false
         pierPinsDirty = true
         settlementLayout = nil
@@ -1769,7 +1779,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         settlementTrim.invalidate()
         studies.invalidate()
         groveAttempt = nil
-        groveSites = []
+        landscapePlots = LandscapePlots()
         groveBatch = []
         deferredTerrainCover = false
         terrainCover = nil
@@ -4887,7 +4897,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // pass their domain coordinates and the corresponding taps stay legible.
             if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
                 drawRidges(encoder, uniforms:&u)
-                drawForestEdge(encoder, uniforms:&u)
+                drawLandscapePlots(encoder, uniforms:&u)
             }
 
             // 3. 经过与接战只留下瞬时墨痕。真实易主仍由 washHandover 驱动。

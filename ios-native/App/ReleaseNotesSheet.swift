@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.5.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】窄岸上的城镇会先收小外坊，为主街和城门留出位置。隋唐和九一八的部分城镇能在本省显示，原有的进城路照常通行。
+// 40.5.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】倾斜沙盘，拉近河岸和湖湾，可以看到浅岸上的碎石与芦苇丛。它们会避开道路、桥头和城门。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

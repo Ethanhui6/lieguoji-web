@@ -1,18 +1,19 @@
 import Foundation
 import LieguojiCore
 
-/// Two saplings share a small mesh. Their whole footprint must fit the same
-/// dry forest polygon, clear of the surveyed road, river and city reserves.
-enum ForestEdge {
+/// One off-thread pass shares city reserves, approach lanes and the exact
+/// river/lake footprint across the small near-view landscape batches.
+struct LandscapePlots {
     typealias P = SIMD2<Float>
-    typealias V = SIMD3<Float>
     typealias Site = SIMD4<Float>   // centre, scale, bearing
+    var trees = [Site]()
+    var banks = [Site]()
 
-    static func sites(_ map: WorldMap) -> [Site] {
+    static func prepare(_ map: WorldMap) -> Self {
         let n = map.cellCount
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
-              map.rivers.count <= 1_200_000, map.width > 0, map.height > 0 else { return [] }
+              map.rivers.count <= 1_200_000, map.width > 0, map.height > 0 else { return Self() }
         let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
         // Exclude whole blocks, including bridgeheads and the bends from a
         // province road into the actual gate. Over-exclusion is harmless.
@@ -28,11 +29,11 @@ enum ForestEdge {
         }
         for city in map.meta.cities {
             let p = P(city.x,city.y)
-            guard reserve(p,p,margin:15) else { return [] }
+            guard reserve(p,p,margin:15) else { return Self() }
         }
         for road in map.cityRoads {
             guard reserve(road.start,road.end,margin:2), reserve(road.start,road.crossing,margin:2),
-                  reserve(road.crossing,road.end,margin:2) else { return [] }
+                  reserve(road.crossing,road.end,margin:2) else { return Self() }
         }
         var unsuitable = Set<Int>()
         for edge in map.edges {
@@ -42,8 +43,8 @@ enum ForestEdge {
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
         }
         let water = RiverBankIndex(map.rivers)
-        var result = [Site]()
-        func inside(_ p: P, _ cell: Int) -> Bool {
+        var result = Self()
+        func inside(_ p: P, _ cell: Int, radius: Float = 1) -> Bool {
             let start = Int(map.offsets[cell]), end = Int(map.offsets[cell+1])
             guard end-start >= 3, end <= map.vertices.count/2 else { return false }
             var odd = false, j = end-1
@@ -53,7 +54,7 @@ enum ForestEdge {
                 let d = b-a, u = p-a
                 let t = min(1,max(0,(u.x*d.x+u.y*d.y) / max(1e-8,d.x*d.x+d.y*d.y)))
                 let r = u-d*t
-                guard r.x*r.x+r.y*r.y > 1 else { return false }
+                guard r.x*r.x+r.y*r.y > radius*radius else { return false }
                 if (a.y > p.y) != (b.y > p.y), p.x < d.x*u.y/d.y + a.x { odd.toggle() }
                 j = i
             }
@@ -69,11 +70,82 @@ enum ForestEdge {
             guard p.x > 1, p.y > 1, p.x < map.width-1, p.y < map.height-1,
                   !blocked.contains(SIMD2(bin(p.x),bin(p.y))), inside(p,i),
                   water.nearest(to:p,within:1.1) == nil else { continue }
-            result.append(Site(p.x,p.y,0.68 + Float((h >> 10) & 63)*0.005,angle))
-            if result.count == 2048 { break }
+            result.trees.append(Site(p.x,p.y,0.68 + Float((h >> 10) & 63)*0.005,angle))
+            if result.trees.count == 2048 { break }
         }
-        return result.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        func ordered(_ a: Site, _ b: Site) -> Bool { a.x == b.x ? a.y < b.y : a.x < b.x }
+        result.trees.sort(by:ordered)
+        // Discard the neighbourhood of an existing cluster. A two-unit bin
+        // and its neighbours leave ample room for both meshes at full scale.
+        var claimed = Set<SIMD2<Int>>()
+        func block(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/2),Int(p.y/2)) }
+        func claim(_ p: P) {
+            let k = block(p)
+            for x in -1...1 { for y in -1...1 { claimed.insert(SIMD2(k.x+x,k.y+y)) } }
+        }
+        for site in result.trees { claim(P(site.x,site.y)) }
+
+        let lakes = Set(InlandWater.lakeCells(map))
+        func hash(_ i: Int) -> UInt32 {
+            var h = seed ^ (UInt32(truncatingIfNeeded:i) &* 2_654_435_761)
+            h = (h ^ (h >> 16)) &* 2_246_822_519
+            return h ^ (h >> 13)
+        }
+        func canGrow(_ i: Int) -> Bool {
+            map.province[i] >= 0 && (20...37).contains(map.elevation[i]) &&
+                ((3...9).contains(map.biome[i]) || map.biome[i] == 12)
+        }
+        func bank(_ boundary: P, _ inland: P, _ i: Int, _ h: UInt32) {
+            let d = hypot(inland.x,inland.y)
+            guard d > 0.001, d.isFinite else { return }
+            let normal = inland/d
+            let p = boundary + normal * (0.61 + Float(h & 31)*0.005)
+            guard p.x > 0.6, p.y > 0.6, p.x < map.width-0.6, p.y < map.height-0.6,
+                  !blocked.contains(SIMD2(bin(p.x),bin(p.y))), !claimed.contains(block(p)),
+                  inside(p,i,radius:0.52), water.nearest(to:p,within:0.52) == nil else { return }
+            // Local +y points toward the water. The whole base stays on land.
+            let angle = atan2(normal.x,-normal.y)
+            result.banks.append(Site(p.x,p.y,0.67 + Float((h >> 8) & 63)*0.005,angle))
+            claim(p)
+        }
+        if !lakes.isEmpty {
+            for (j,edge) in map.edges.enumerated() {
+                let a = Int(edge.a), b = Int(edge.b)
+                guard a >= 0, a < n, b >= 0, b < n else { continue }
+                let i = lakes.contains(a) ? b : (lakes.contains(b) ? a : -1)
+                guard i >= 0, canGrow(i) else { continue }
+                let h = hash(j), from = P(edge.x1,edge.y1), to = P(edge.x2,edge.y2)
+                let boundary = from + (to-from)*(0.31+Float((h>>16)&63)*0.006)
+                var normal = P(from.y-to.y,to.x-from.x)
+                let dry = P(map.sites[i*2],map.sites[i*2+1])-boundary
+                if normal.x*dry.x+normal.y*dry.y < 0 { normal = -normal }
+                bank(boundary,normal,i,h)
+                if result.banks.count == 384 { break }
+            }
+        }
+        // Vector bays and channels use the nearest point on the saved water
+        // triangles. A bend or second arm inside the footprint rejects a site.
+        if !map.rivers.isEmpty {
+            let stride = max(1,(n+11_999)/12_000)
+            for i in Swift.stride(from:Int(seed % UInt32(stride)),to:n,by:stride) where canGrow(i) {
+                let center = P(map.sites[i*2],map.sites[i*2+1])
+                guard center.x > 0, center.y > 0, center.x < map.width, center.y < map.height,
+                      let edge = water.nearest(to:center,within:5.5) else { continue }
+                bank(edge,center-edge,i,hash(i))
+                if result.banks.count == 1024 { break }
+            }
+        }
+        result.banks.sort(by:ordered)
+        return result
     }
+}
+
+/// Two saplings share a small mesh. Their whole footprint must fit the same
+/// dry forest polygon, clear of the surveyed road, river and city reserves.
+enum ForestEdge {
+    typealias V = SIMD3<Float>
+    typealias Site = LandscapePlots.Site
+    static func sites(_ map: WorldMap) -> [Site] { LandscapePlots.prepare(map).trees }
 
     static func mesh() -> [PalaceMesh.Vertex] {
         var out = [PalaceMesh.Vertex]()

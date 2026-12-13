@@ -735,7 +735,14 @@ public enum ArmyOrders {
                 if lakeObstruction {
                     return .failure(Refused(reason: "湖面阻断当前路线，未找到可通行的岸路。请改选同岸地点或安排合法运输。"))
                 }
-                return .failure(Refused(reason: allowSea ? "未找到可通行的海陆路线，请检查岸路、通行权与可用港口。" : "重编期间保留陆上行军，暂不能进入海域。"))
+                guard allowSea else {
+                    return .failure(Refused(reason: "重编期间保留陆上行军，暂不能进入海域。"))
+                }
+                // Older worlds use the same no-route response as the web engine.
+                // Only suggest checking shore access when lake rules are present.
+                let message = g.lakes == nil ? SimState.OrderError.noRoute.message
+                    : "未找到可通行的海陆路线，请检查岸路、通行权与可用港口。"
+                return .failure(Refused(reason: message))
             }
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
             if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {

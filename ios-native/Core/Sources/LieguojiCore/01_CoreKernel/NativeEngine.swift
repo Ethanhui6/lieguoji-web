@@ -119,6 +119,10 @@ public final class NativeEngine {
             self.deferredMapBinary = rawMapBinary
             self.deferredMapMeta = rawMapMeta
         }
+        invalidateStaticsCache()
+    }
+
+    private func invalidateStaticsCache() {
         self.cachedStaticsHash = nil
         self.cachedComputeStaticsCompressed = nil
         self.cachedFullStaticsRaw = nil
@@ -392,15 +396,20 @@ public final class NativeEngine {
         Climate.precipitationInput = precipitation; Climate.temperatureOffset = temperatureOffset; Climate.north = north; Climate.south = south
         let built = CreationMap.build(x, run: run, elevations: old.elevation.map(Int.init), seed: meta.seed.optionalString ?? "", template: meta.template.optionalString ?? "")
         let map = JS.object(); map.bin = built.map.bin; map.meta = meta
-        statics.map = map
+        // A decoded archive may be shared by more than one open world.
+        // Keep its original map and the existing lake and terrain data intact.
+        let bytes = map.jsonData(reserveCapacity: 1_048_576)
+        let local = JS.object()
+        for (key, value) in statics.objectEntries { local[key] = value }
+        local.map = map
+        local.reclimatedMapHashV1 = JS(String(SaveFormatV4.fnv64(bytes), radix: 16))
+        statics = local
         deferredMapBinary = nil
         deferredMapMeta = nil
         directMap = nil
-        cachedStaticsHash = nil
-        cachedComputeStaticsCompressed = nil
-        cachedFullStaticsCompressed = nil
-        cachedFullStaticsFnv64 = nil
-        return map.jsonData(reserveCapacity: 1_048_576)
+        invalidateStaticsCache()
+        cachedStaticsMapJSON = bytes
+        return bytes
     }
     /// Whole days.
     public func advance(days: Int) {
@@ -717,6 +726,12 @@ public final class NativeEngine {
             mix(run.scale.asNumber.bitPattern)
             mix(UInt64(lakes.utf8.count))
             for byte in lakes.utf8 { mix(UInt64(byte)) }
+        }
+        // The travel graph stays fixed across climate edits. Separate the
+        // on-disk map and reject late background saves of the old climate.
+        if let revision = statics.reclimatedMapHashV1.optionalString {
+            mix(0x434c4d31)
+            for byte in revision.utf8 { mix(UInt64(byte)) }
         }
         mix(UInt64(statics.borders.length))
         mix(UInt64(statics.seaPorts.length))

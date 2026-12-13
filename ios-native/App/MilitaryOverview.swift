@@ -620,19 +620,7 @@ struct MilitaryOverview: View {
                     } else {
                         let shown = blockedSummary.armies.prefix(visibleBlocked)
                         ForEach(shown) { item in
-                            let army = state.armies[item.index]
-                            BlockedArmyRow(
-                                army: army,
-                                nation: country(item.nation),
-                                color: color(item.nation),
-                                place: place(item.province),
-                                destination: destinationPlace(item.destination),
-                                manual: item.manual,
-                                retreating: item.retreating,
-                                note: item.note,
-                                onLocate: { locateBlockedArmy(item) },
-                                onOpenDetail: { selectArmy(id: item.id, nation: item.nation, fallbackIndex: item.index) }
-                            )
+                            blockedRow(item)
                             if item.id != shown.last?.id { Divider2() }
                         }
                         if blockedSummary.armies.count > 5 {
@@ -1018,16 +1006,55 @@ struct MilitaryOverview: View {
         }
     }
 
-    private func locateBlockedArmy(_ item: BlockedArmy) {
-        if let model, !item.id.isEmpty,
-           let live = model.resolveArmy(id: item.id, fallback: nil),
-           live.army.nation == item.nation,
-           live.army.x.isFinite, live.army.y.isFinite {
-            flyTo(Double(live.army.x), Double(live.army.y))
-            return
+    enum BlockedChoice { case position, destination, detail }
+
+    /// 日推进后只认同一支仍在受阻的军团。去向变化时，旧目的地入口随即失效。
+    static func blockedIndex(_ item: BlockedArmy, choice: BlockedChoice, in state: GameState) -> Int? {
+        var match: Int?
+        for (index, army) in state.armies.enumerated() where army.id == item.id {
+            guard match == nil, army.nation == item.nation, isBlockedArmy(army, in: state) else { return nil }
+            if case .destination = choice {
+                guard let destination = item.destination, army.destination == destination else { return nil }
+            }
+            match = index
         }
-        flyTo(item.x, item.y)
+        return match
     }
+
+    private func blockedRow(_ item: BlockedArmy) -> some View {
+        let world = model?.worldID, epoch = model?.worldEpoch
+        return BlockedArmyRow(
+            army: state.armies[item.index], nation: country(item.nation), color: color(item.nation),
+            place: place(item.province), destination: destinationPlace(item.destination),
+            manual: item.manual, retreating: item.retreating, note: item.note
+        ) { choice in
+            let latest: GameState
+            if let model {
+                guard world == model.worldID, epoch == model.worldEpoch, let frame = model.state else { return }
+                latest = frame
+            } else {
+                latest = state
+            }
+            guard let index = Self.blockedIndex(item, choice: choice, in: latest) else {
+                onToast?("军团或行程已有变化，请查看最新军情")
+                return
+            }
+            let army = latest.armies[index]
+            switch choice {
+            case .position:
+                flyTo(Double(army.x), Double(army.y))
+            case .detail:
+                select(index)
+            case .destination:
+                guard let target = army.destination, map.meta.provinces.indices.contains(target) else { return }
+                let province = map.meta.provinces[target]
+                let x = Double(province.x), y = Double(province.y)
+                guard x.isFinite, y.isFinite else { return }
+                if let onFocusProvince { onFocusProvince(target) } else { flyTo(x, y) }
+            }
+        }
+    }
+
     private func selectArmy(id armyID: String, nation: Int, fallbackIndex: Int) {
         let trimmed = armyID.trimmingCharacters(in: .whitespacesAndNewlines)
         if let model {
@@ -1271,14 +1298,38 @@ private struct BlockedArmyRow: View {
     let manual: Bool
     let retreating: Bool
     let note: String?
-    let onLocate: () -> Void
-    let onOpenDetail: () -> Void
+    let activate: (MilitaryOverview.BlockedChoice) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var stackActions: Bool { typeSize >= .xxLarge }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            actions
+            if let destination {
+                Button { activate(.destination) } label: {
+                    HStack(spacing: 6) {
+                        InkIcon(glyph: .locate, size: 15, weight: 1.75)
+                        Text("查看目的州郡 · \(destination)")
+                            .font(Theme.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Theme.tealInk)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                .accessibilityHint("定位原计划前往的州郡，不会更改军令")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
         if stackActions {
             VStack(alignment: .leading, spacing: 0) {
                 locateButton
@@ -1297,7 +1348,7 @@ private struct BlockedArmyRow: View {
     }
 
     private var locateButton: some View {
-        Button(action: onLocate) {
+        Button { activate(.position) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     InkIcon(glyph: .locate, size: 15, weight: 1.75)
@@ -1317,11 +1368,6 @@ private struct BlockedArmyRow: View {
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
                         statusLine
-                        if let destination {
-                            Text("原定前往\(destination)")
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.tealInk)
-                        }
                         if let note {
                             Text(note)
                                 .font(Theme.label)
@@ -1370,7 +1416,7 @@ private struct BlockedArmyRow: View {
     }
 
     private var detailTrailingButton: some View {
-        Button(action: onOpenDetail) {
+        Button { activate(.detail) } label: {
             VStack(spacing: 4) {
                 InkIcon(glyph: .command, size: 15, weight: 1.75)
                 Text("军团详情")
@@ -1390,7 +1436,7 @@ private struct BlockedArmyRow: View {
     }
 
     private var detailRowButton: some View {
-        Button(action: onOpenDetail) {
+        Button { activate(.detail) } label: {
             HStack(spacing: 6) {
                 InkIcon(glyph: .command, size: 15, weight: 1.75)
                 Text("打开军团详情")

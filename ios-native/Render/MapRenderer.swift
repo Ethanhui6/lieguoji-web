@@ -650,6 +650,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var ornaments: (buffer: MTLBuffer, count: Int)?
     private var fineDetail: (buffer: MTLBuffer, count: Int)?
     private var seaLanes: (buffer: MTLBuffer, count: Int)?
+    private var gangwayRequests: [String: ShoreTransfer] = [:]
+    private var gangways: [String: ShoreTransfer] = [:]
+    private var gangwayBasis = SIMD4<Double>.zero
+    private var gangwayScale: Double = 0
+    private var gangwayBuffer: (buffer: MTLBuffer, count: Int)?
     /// v37.0.0 Stage C2：要塞/军港/圣地/奇观/古迹统一 GPU Instanced SDF 地标池（32B/实例，单 DrawCall 替代数千 CPU 三角形）。
     private var infraLandmarks: (buffer: MTLBuffer, count: Int)?
     private let infraLandmarkPool = MapBufferPool()
@@ -670,6 +675,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var lastFrontierLineKey: [String] = []
     private var seaSource: [UInt8] = []
     private var seaMask: [UInt8] = []
+    private var lakeMask: [UInt8] = []
     private var seaSurface = SeaSurface()
     private var shorePacked = false
     private var coastRefined = false
@@ -974,6 +980,31 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }.cgImage
                 if let wakeArt { uTex["0fleetwake"] = (try? loader.newTexture(cgImage: wakeArt, options: [.SRGB: false, .generateMipmaps: true])) ?? Self.texture(device, wakeArt) }
 
+                let sternArt = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128), format: {
+                    let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.preferredRange = .standard; return f
+                }()).image { ctx in
+                    let g = ctx.cgContext
+                    g.setLineCap(.round)
+                    for side: CGFloat in [-1, 1] {
+                        for j in 0..<5 {
+                            let t = CGFloat(j), x = 64 + side * (4 + 8 * t), y = 5 + t * 23
+                            g.setStrokeColor(gray: 1, alpha: 0.76 - t * 0.13)
+                            g.setLineWidth(4.4 - 0.62 * t)
+                            g.move(to: CGPoint(x: x, y: y))
+                            g.addQuadCurve(to: CGPoint(x: x + side * (8 + t), y: y + 22 - t),
+                                           control: CGPoint(x: x + side * 2, y: y + 11))
+                            g.strokePath()
+                            g.setLineWidth(1.6)
+                            g.move(to: CGPoint(x: x + side * 6, y: y + 8))
+                            g.addLine(to: CGPoint(x: x + side * 11, y: y + 18))
+                            g.strokePath()
+                        }
+                    }
+                }.cgImage
+                if let sternArt {
+                    uTex["0stern"] = (try? loader.newTexture(cgImage: sternArt, options: [.SRGB: false, .generateMipmaps: true])) ?? Self.texture(device, sternArt)
+                }
+
                 assets = SharedMetalAssets(
                     deviceID: devID,
                     pixelFormat: view.colorPixelFormat,
@@ -1113,10 +1144,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         Self.prepared = nil
         revealFieldData = ready?.reveal
         provinceLines = buffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8)
-        if let readyRivers = ready?.rivers, !readyRivers.isEmpty {
-            rivers = buffer(readyRivers, stride: 4)
-        } else if !map.rivers.isEmpty {
-            rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers), stride: 4)
+        if let ready {
+            rivers = buffer(ready.rivers, stride: 4)
+            fineDetail = buffer(ready.fine, stride: 6)
+        } else {
+            let mouths = RiverMouth.find(map, lakes: Set(InlandWater.lakeCells(map)))
+            rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4)
+            fineDetail = buffer(MapLayers.fineDetail(map, mouths: mouths).vertices, stride: 6)
         }
         relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
         coastOutlines = buffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8)
@@ -1124,9 +1158,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         lastFrontierLineKey = map.meta.nations.map(\.line)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
         ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
-        fineDetail = buffer(ready?.fine ?? MapLayers.fineDetail(map).vertices, stride: 6)
         coastRefined = !map.coast.isEmpty
         seaMask = ready?.sea ?? MapLayers.waterlines(map)
+        lakeMask = ready?.lakes ?? InlandWater.mask(map)
         if let readyFrame = ready?.scrollFrame, !readyFrame.isEmpty {
             scrollFrameMesh = buffer(readyFrame, stride: 6)
         } else {
@@ -1208,6 +1242,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         invalidateLandscape()
         seaSource.removeAll(keepingCapacity: false)
         seaMask.removeAll(keepingCapacity: false)
+        lakeMask.removeAll(keepingCapacity: false)
+        gangwayRequests.removeAll()
+        gangways.removeAll()
+        gangwayBuffer = nil
         gpuFxBuffer = nil
         gpuFxCount = 0
         gpuFxPool.reset()
@@ -1660,13 +1698,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         workRevision.installGeometry(work)
         invalidateSettlements()
         openingStyles = SettlementLayout.openingStyles(next)
+        if refreshSea || next.rivers != map.rivers {
+            let mouths = RiverMouth.find(next, lakes: Set(InlandWater.lakeCells(next)))
+            rivers = buffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4)
+            fineDetail = buffer(MapLayers.fineDetail(next, mouths: mouths).vertices, stride: 6)
+        }
         map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
         let mesh = CellMesh(map: next)
         if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
         else if mesh.indices.isEmpty { indexCount = 0 }
         provinceLines = buffer(MapLayers.sdfProvinceLines(next).vertices, stride: 8)
-        rivers = next.rivers.isEmpty ? nil : buffer(MapLayers.stylizedRiverMesh(from: next.rivers), stride: 4)
         relief = buffer(MapLayers.relief(next).vertices, stride: 6)
         coastOutlines = buffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8)
         frontierOutlines = buffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8)
@@ -1675,9 +1717,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         incrementalFrontierCache = nil
         if refreshSea {
             coastRefined = !next.coast.isEmpty
-            seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next); uploadSea(); seaLaneKey = []; seaLanes = nil; seaLaneRevision = nil
+            seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next)
+            lakeMask = InlandWater.mask(next)
+            gangwayRequests.removeAll()
+            gangways.removeAll()
+            gangwayBuffer = nil
+            updateGangways(armySprites)
+            armyFramePending = !armySprites.isEmpty || armyFramePending
+            uploadSea(); seaLaneKey = []; seaLanes = nil; seaLaneRevision = nil
             rebuildInfraLandmarks()
-            ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6); fineDetail = buffer(MapLayers.fineDetail(next).vertices, stride: 6)
+            ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6)
         }
         ink?.terrain = nil
         recolor()
@@ -1781,7 +1830,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             MapLayers.applySeaWash(width: map.seaWidth, height: map.seaHeight, to: &bytes)
             // 每个像素有白沫和浅水两字节，统一由合成函数核验长度。
             MapLayers.applyWaterlines(seaMask, to: &bytes)
-            shorePacked = SeaSurface.pack(seaMask, into: &bytes)
+            shorePacked = SeaSurface.pack(seaMask, into: &bytes, lakes: lakeMask)
         }
         bytes.withUnsafeBytes { raw in
             if let base = raw.baseAddress {
@@ -2372,6 +2421,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var cityGate: CityGate?
         var cityProvince: Int?
         var travel = ""
+        var crossing = false
+        var passenger: String?
+        var transfer: ShoreTransfer?
     }
 
     /// v16.4.0：客户端 120Hz 路径参数化航位推演器（Path-Parametric Dead Reckoner）
@@ -2423,6 +2475,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func acknowledge(_ distance: Float) {
             guard distance.isFinite else { return }
             confirmedDist = min(totalDist, max(confirmedDist, distance))
+        }
+
+        static func landing(_ step: ShoreTransfer, target: SIMD2<Float>, now: CFTimeInterval) -> Self? {
+            guard step.landing else { return nil }
+            // This path is only sampled by Arrival. No speculative sea motion.
+            return Self(hash: 0, start: step.ship, waypoints: [step.land, target],
+                        speedPerSimDay: 1, anchor: target, now: now)
         }
 
         /// 换路从屏幕位置接入。落后大段距离时先经过最新锚点，再跟随剩余路线。
@@ -2955,12 +3014,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return result
     }
 
+    // Rebuild only on a new shore crossing or a different confirmed step.
+    // The waterfront model is decorative; it never supplies a landing point.
+    private func updateGangways(_ sprites: [ArmySprite]) {
+        var requests: [String: ShoreTransfer] = [:]
+        for s in sprites where s.transfer != nil { requests[s.key] = s.transfer }
+        guard requests != gangwayRequests else { return }
+        gangwayRequests = requests
+        var vertices = [Float]()
+        gangways.removeAll(keepingCapacity: true)
+        if !requests.isEmpty, let picker = settlementPicker {
+            for s in sprites {
+                guard let t = s.transfer,
+                      let ramp = HarbourGangway(ship: t.ship, land: t.land, province: t.province,
+                                               picker: picker, map: map) else { continue }
+                ramp.append(to: &vertices)
+                gangways[s.key] = t
+            }
+        }
+        gangwayBuffer = buffer(vertices, stride: 6)
+    }
+
     func setArmies(_ rawSprites: [ArmySprite], route rawPoints: [SIMD2<Float>], snap: Bool = false) {
         let sprites = rawSprites.allSatisfy { $0.x.isFinite && $0.y.isFinite }
             ? rawSprites : rawSprites.filter { $0.x.isFinite && $0.y.isFinite }
         let points = rawPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite }
             ? rawPoints : rawPoints.filter { $0.x.isFinite && $0.y.isFinite }
         if snap || sprites != armySprites {
+            let priorGangways = snap ? [:] : gangways
+            updateGangways(sprites)
             if snap {
                 cityMarches.removeAll(keepingCapacity: true)
                 gateAnimating = false
@@ -2976,6 +3058,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             _ = adaptiveJitter.observeArrival(at: now)
             lastArrivalTime = now
+            var disembarking = Set<String>()
             var previousReorg = Set<String>()
             var previousFighting = Set<String>()
             // 纯 Metal 的连续行军只在可绘制帧里合批。名单或选择改变仍同步更新命中。
@@ -2987,8 +3070,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
                         next.fighting == s.fighting && next.reorganizing == s.reorganizing &&
-                        next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel
+                        next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
+                        next.passenger == s.passenger && next.crossing == s.crossing && next.transfer == s.transfer
                 }
+                if let id = s.passenger { disembarking.insert(id) }
                 if s.reorganizing { previousReorg.insert(s.key) }
                 if s.fighting { previousFighting.insert(s.key) }
             }
@@ -3009,11 +3094,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             for s in sprites where !s.key.isEmpty {
                 let target = SIMD2(s.x, s.y)
-                // 岸线重绘后下一帧直接采用新海格，港标不参与军队轨迹插值。
-                if s.unit == "Port" {
+                // 岸船交接直接取本帧落点，不能延用旧行军或进港路径向前外推。
+                if s.crossing, let previous = priorGangways[s.key], !previous.landing,
+                   let next = gangways[s.key], !next.landing, previous.ship == next.ship,
+                   previous.land != target, !UIAccessibility.isReduceMotionEnabled {
+                    // Only interpolate two confirmed steps on the same boarding leg.
+                    nextTraj[s.key] = [TrajectorySample(t: evalTNow, pos: previous.land), TrajectorySample(t: now, pos: target)]
+                    from[s.key] = previous.land; to[s.key] = target
+                    continue
+                }
+                if s.unit == "Port" || s.crossing {
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
                     from[s.key] = target; to[s.key] = target
                     continue
+                }
+                // On the first dry frame retain the actual landing bend, even
+                // when immediate contact erased the route on that same day.
+                var landed: ShoreTransfer?
+                if !priorGangways.isEmpty, let step = priorGangways[s.key], step.landing,
+                   !s.embarked, let picker = settlementPicker,
+                   let dry = picker.cell(atX: step.land.x, y: step.land.y),
+                   picker.cell(atX: target.x, y: target.y) == dry {
+                    landed = step
                 }
                 let isFleet = (s.unit == "Fleet")
                 let clampedSpeed: Float = isFleet ? min(s.pathSpeed, 20.0) : s.pathSpeed
@@ -3067,8 +3169,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             let curVis = sampleTrajectory(ring, at: evalTNow).pos
                             startPt = curVis
                         }
+                        let points = landed.map { [$0.land, target] + s.pathPoints } ?? s.pathPoints
                         if let pm = PathMotionState.joined(hash: s.pathHash, visible: startPt, anchor: target,
-                                                           waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
+                                                           waypoints: points, speed: clampedSpeed, now: now) {
                             nextPaths[s.key] = pm
                         }
                     }
@@ -3089,8 +3192,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if canBloom && s.fighting && (contact || awaitingContact.contains(s.key)) && contacts.count < 96 {
                     contacts.insert(s.key)
                 }
-                if nextPaths[s.key] == nil && (contact || justReformed || pathMotions[s.key] != nil || arriving[s.key] != nil) {
-                    let oldPath = pathMotions[s.key]
+                if nextPaths[s.key] == nil && (landed != nil || contact || justReformed || pathMotions[s.key] != nil || arriving[s.key] != nil) {
+                    let oldPath = landed.flatMap { PathMotionState.landing($0, target: target, now: now) } ?? pathMotions[s.key]
                     let previousTail = arriving[s.key]
                     // 从已提交给 GPU 的最后里程接续，不因新一帧到达就先跳过尚未画出的那一步。
                     let visible: SIMD2<Float>
@@ -3142,7 +3245,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
                     from[s.key] = target; to[s.key] = target
                     // 商船、港口与舰队不触发淡入闪烁，避免航线切换或倍速跳帧时船只频闪
-                    if !armySprites.isEmpty && s.unit != "Merchant" && s.unit != "Port" && s.unit != "Fleet" {
+                    if !armySprites.isEmpty && !disembarking.contains(s.key) && s.unit != "Merchant" && s.unit != "Port" && s.unit != "Fleet" {
                         fading.insert(s.key)
                     }
                 }
@@ -3155,6 +3258,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let keys = Set(sprites.lazy.map(\.key))
                 let evalT = now - renderDelay
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
+                    guard !sprites.contains(where: { $0.passenger == s.key }) else { continue }
                     var g = s
                     let p: SIMD2<Float>
                     if let tail = arriving[s.key] {
@@ -3226,7 +3330,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var centerShift: SIMD4<Float> // xy = world center, zw = screen shift (in sprite units)
         var tint: SIMD4<Float>        // rgb = tint color, w = fade/state flag
         var dirAnim: SIMD4<Float>     // xy = normalized heading, z = moveBlend, w = stable phase seed
-        var sizePad: SIMD4<Float>     // x = base icon size, yzw = reserved
+        var sizePad: SIMD4<Float>     // x = base icon size, y = stern wake
     }
 
     private let armyRoleBuffers = SpriteBatchStore<SpriteInstance>()
@@ -3238,7 +3342,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         nextCityMarches.removeAll(keepingCapacity: true)
         gateAnimating = false
         for (i, a) in sprites.enumerated() where a.army >= 0 && !a.key.isEmpty &&
-            !a.fighting && !a.retreating && !a.embarked && !a.reorganizing && !scratchGhosts.contains(a.key) {
+            !a.fighting && !a.retreating && !a.embarked && !a.crossing && !a.reorganizing && !scratchGhosts.contains(a.key) {
             let prior = cityMarches[a.key]
             guard a.cityGate != nil || prior != nil,
                   var walk = SettlementMarch.project(previous: prior, sites: marchSites, nation: a.nation,
@@ -3306,13 +3410,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         let simRate = smoothedSimDaysPerSecond
 
+        let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
+            display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
         armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
-                sizePad: SIMD4(size, 0, 0, 0)
+                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, 0, 0)
             )
             armyRoleBuffers.append(inst, role: role)
         }
@@ -3394,7 +3500,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 } else {
                     let since = stationarySince[a.key] ?? frameNow
                     if stationarySince[a.key] == nil { stationarySince[a.key] = frameNow }
-                    if frameNow - since < 0.22 && simRate > 0.01 && !compactArmies { continue }
+                    if !a.crossing && frameNow - since < 0.22 && simRate > 0.01 && !compactArmies { continue }
                 }
                 let gx = Int32(max(-1_000_000, min(1_000_000, (e.x / cell).rounded())))
                 let gy = Int32(max(-1_000_000, min(1_000_000, (e.y / cell).rounded())))
@@ -3417,11 +3523,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        // Leave the hull at its true berth. The gangway follows the projected
+        // coast direction, even after a rotation or a change in tabletop pitch.
+        if !gangways.isEmpty {
+            gangwayBasis = camera.basis
+            gangwayScale = camera.scale
+            let points = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
+            for (i, a) in sprites.enumerated() where a.crossing {
+                if let transfer = gangways[a.key] {
+                    scratchTargetSpread[a.key] = transfer.offset(at: evaluatedPos[i], camera: camera,
+                                                               size: a.selected ? points * 1.3 : points)
+                } else if a.unit == "Fleet" {
+                    scratchTargetSpread.removeValue(forKey: a.key)
+                }
+            }
+        }
         scratchNextSpread.removeAll(keepingCapacity: true)
         for a in sprites where a.army > -100_000 && !ghosts.contains(a.key) {
             let tgt = scratchTargetSpread[a.key] ?? .zero
             let cur = smoothSpread[a.key] ?? tgt
-            let blended = cur + (tgt - cur) * dampFactor
+            let blended = a.crossing ? tgt : cur + (tgt - cur) * dampFactor
             if (blended.x * blended.x + blended.y * blended.y) > 1e-5 {
                 scratchNextSpread[a.key] = blended
             }
@@ -3481,6 +3602,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if a.banner > 0 {
                 let k: Float = 0.62
                 quad("banner", at, a.banner == 2 ? RGB(0.95, 0.76, 0.24) : RGB(0.78, 0.20, 0.14), fade, size * k, dir, (0.52 + o.x) / k, (-0.42 + o.y) / k, moveBlend, seed)
+            }
+            if isNavalPiece && showWake && !isGhost && a.travel == "moving" && evaluatedMoving[idx] &&
+                speed > 0.05 && moveBlend > 0.015 {
+                let k: Float = 1.35
+                quad("0stern", at, RGB(0.90, 0.98, 0.95), 1, size * k, vel / speed, o.x / k, o.y / k, moveBlend, seed)
             }
             if isNavalPiece, unitTextures["0fleetwake"] != nil {
                 quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed)
@@ -3711,7 +3837,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             fxParams2: SIMD4(
                 Float(max(0.0, min(1.6, display.borderHaloStrength ?? 1.0))),
                 Float(max(0.2, min(1.5, display.weatherIntensity ?? 1.0))),
-                waterDetail ? (shorePacked ? 2 : 1) : 0,
+                waterDetail ? (shorePacked ? (lakeMask.isEmpty ? 2 : 3) : 1) : 0,
                 Float(seaSurface.time)
             )
         )
@@ -3769,6 +3895,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         // v14.0.0/v16.4.0：每帧动画态按 VSync 实时推进 120Hz 路径航位推演/单调三次 Hermite；若平移动态移出视锥裁剪安全区亦立即补齐可见军团！
         if showArmies && !armySprites.isEmpty {
             if !cityMarches.isEmpty && formationBasis != camera.basis { armyFramePending = true }
+            if !gangways.isEmpty && (gangwayBasis != camera.basis || gangwayScale != camera.scale) {
+                armyFramePending = true
+            }
             let needsFrustumRefill: Bool = {
                 guard !culledWorldRect.isNull else { return false }
                 let vis = currentVisibleWorldRect(paddingMultiplier: 1.0)
@@ -4085,6 +4214,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             // 5. 军队、舰队与行军线（v4.1 雕漆军牌 + 航向踏步倾身冲锋微韵，单 Pass 零重复阴影绘制）
             if stage >= 1 {
+                if showArmies && display.tabletop != false && display.mapDetail != false && camera.scale > 6 {
+                    colored(gangwayBuffer, alpha: min(1, Float((camera.scale - 6) / 5)))
+                }
                 colored(route)
                 if aiDebugMesh != nil { colored(aiDebugMesh, alpha: 0.92) }
                 if showArmies && !units.isEmpty {
@@ -4330,7 +4462,7 @@ final class SpriteBatchStore<Element> {
         init(role: String) {
             self.role = role
             switch role {
-            case "0fleetwake": layer = 0
+            case "0fleetwake", "0stern": layer = 0
             case "banner": layer = 1
             case "0plate": layer = 2
             default: layer = 3

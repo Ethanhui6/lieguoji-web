@@ -1353,17 +1353,18 @@ struct FleetSheet: View {
                 }
             }
             Spacer(minLength: 4)
-            Button {
+            Button { [world = model.worldID, epoch = model.worldEpoch] in
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
                 GameFeel.shared.tap()
-                model.controller.fly(x: Double(f.x), y: Double(f.y))
+                model.locateFleet(id: f.id)
             } label: {
                 InkIcon(glyph: .locate, size: 18, weight: 1.8, accent: Theme.tealInk.opacity(0.24))
                     .foregroundStyle(Theme.tealInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
                     .background(Theme.paper2.opacity(0.92), in: Circle())
                     .overlay(Circle().stroke(Theme.tealInk.opacity(0.32), lineWidth: 0.9))
             }
-            .buttonStyle(PressStyle()).accessibilityLabel("定位舰队")
+            .buttonStyle(.giltStandard).accessibilityLabel("定位舰队")
             if inSidePanel, !hasBackBar, let close = sidePanelClose {
                 CardCloseButton(action: close)
             }

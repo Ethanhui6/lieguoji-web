@@ -161,7 +161,9 @@ extension MapRenderer {
         float tm = u.fxParams2.w;
         float flow1 = sin(in.uv.y * 0.42 - tm * 1.15 + sin(in.uv.x * 3.1) * 0.45);
         float flow2 = sin(in.uv.y * 0.86 - tm * 1.75 + in.uv.x * 2.1);
-        float stream = smoothstep(0.0, 0.7, in.uv.y);
+        // Negative along-coordinates count up to -1 at a verified sea outlet.
+        float stream = smoothstep(0.0, 0.7, abs(in.uv.y));
+        float mouth = in.uv.y < 0.0 ? smoothstep(-2.6, -1.0, in.uv.y) : 0.0;
         float shimmer = (flow1 + flow2) * 0.019 * centerDepth * (0.25 + 0.75 * detail) * u.lighting * stream;
         if (u.fxParams2.z > 0.5 && in.scale > 5.0) {
             float ripple = sin(in.uv.y * 3.8 + flow2 - tm * 1.08 + in.uv.x * 1.4);
@@ -173,7 +175,11 @@ extension MapRenderer {
         float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
         float3 bankTint = clamp(rp.bankColor.rgb + float3(0.18, 0.16, 0.12) * rimGlow, 0.0, 1.0);
         float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
-        float finalAlpha = (waterMask * 0.94 + bankRing * 0.34) * in.alpha;
+        // Let the dark banks end before the current. Keep water over the
+        // land right through the bend, then dissolve it into the shoal.
+        float wash = mouth * (0.14 + 0.24 * a);
+        finalRGB = mix(finalRGB, float3(0.52, 0.75, 0.71), mouth * (0.68 + 0.20 * a));
+        float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
         return float4(finalRGB, finalAlpha);
     }
     // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
@@ -396,6 +402,10 @@ extension MapRenderer {
         float tm = u.fxParams2.w;
         float lum = dot(base, float3(0.299, 0.587, 0.114));
         float shallowMask = smoothstep(0.40, 0.78, lum);
+        // A folded shore channel keeps closed basins separate from the sea.
+        float lake = u.fxParams2.z > 2.5 ? smoothstep(0.435, 0.565, chart.a) : 0.0;
+        float bank = u.fxParams2.z > 2.5 ? clamp(min(chart.a, 1.0 - chart.a) * (255.0 / 104.0), 0.0, 1.0)
+                                        : (u.fxParams2.z > 1.5 ? chart.a : 0.0);
 
         // v39.2.7 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚淡青，突出海岸线与舰队辨识度
         float3 shallowTint = float3(0.935, 1.046, 1.038);
@@ -409,7 +419,8 @@ extension MapRenderer {
             float iso1 = 1.0 - smoothstep(0.0, fw * 1.25, abs(shallowMask - 0.82));
             float iso2 = 1.0 - smoothstep(0.0, fw * 1.40, abs(shallowMask - 0.56));
             float iso3 = 1.0 - smoothstep(0.0, fw * 1.55, abs(shallowMask - 0.28));
-            float isoLine = iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08;
+            float isoLine = (iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08) * (1.0 - lake) *
+                            (1.0 - 0.74 * smoothstep(8.0, 23.0, in.scale) * smoothstep(0.02, 0.54, bank));
             float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.085;
             rgb = mix(rgb, float3(0.87, 0.93, 0.91), jadeBelt);
             rgb = mix(rgb, float3(0.88, 0.94, 0.93), clamp(isoLine * (0.58 + 0.42 * detail), 0.0, 0.26));
@@ -428,15 +439,16 @@ extension MapRenderer {
         float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;
         rgb += swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse;
         rgb += float3(0.97, 0.95, 0.89) * softGlint;
+        float3 basin = mix(float3(0.21,0.46,0.46), float3(0.59,0.77,0.66), smoothstep(0.02, 0.98, bank));
+        rgb = mix(rgb, basin + fineSatin * 0.026 + swell * 0.035, lake * (0.44 + 0.32 * detail));
 
         // 水色跟随岸线。远处不叠浪，近岸碎白的浪脊向岸边收拢。
         if (u.fxParams2.z > 0.5 && in.scale > 2.0) {
-            float bank = u.fxParams2.z > 1.5 ? chart.a : 0.0;
             float nearView = smoothstep(2.0, 8.0, in.scale);
             float shoal = smoothstep(0.015, 0.94, bank);
             float3 shelf = mix(base * float3(0.90,1.07,1.02), float3(0.63,0.82,0.76), 0.52);
             rgb = mix(rgb, shelf, nearView * shoal * 0.56);
-            float shorePhase = 1.95 * bank + fineSatin * 0.25 - tm * 0.115;
+            float shorePhase = 1.95 * bank + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
             float edge = abs(fract(shorePhase) - 0.5);
             float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);
             float foam = (1.0 - smoothstep(0.01, 0.024 + line, edge))
@@ -451,7 +463,7 @@ extension MapRenderer {
             float glints = (1.0 - smoothstep(0.0, width + 0.013, crest)) * taper
                          * (1.0 - shoal) * smoothstep(4.0, 12.0, in.scale) * (0.32 + 0.68 * breakup);
             rgb = mix(rgb, float3(0.93,0.97,0.91), nearView *
-                      (foam * (0.14 + 0.32 * breakup) + glints * 0.24));
+                      (foam * (0.035 + 0.40 * breakup * breakup) * (1.0 - lake) + glints * (0.24 - 0.16 * lake)));
         }
 
         // 远洋疏朗极细航海经纬线（144u 间距，保留古典海图韵味而不割裂大片留白）
@@ -460,7 +472,7 @@ extension MapRenderer {
         float gy = abs(fract(w.y / gridStep + 0.5) - 0.5) * gridStep;
         float pxW = max(0.32, 0.92 / max(0.25, in.scale));
         float gLine = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-        float openOcean = 1.0 - shallowMask * 0.78;
+        float openOcean = (1.0 - shallowMask * 0.78) * (1.0 - lake);
         rgb = mix(rgb, rgb * 0.86 + float3(0.02, 0.03, 0.04), gLine * openOcean * (0.075 + 0.055 * detail));
 
         if (u.lighting > 0.01) {
@@ -611,7 +623,7 @@ extension MapRenderer {
         float4 centerShift; // xy = world center, zw = screen shift (sprite units)
         float4 tint;        // rgb = tint color, w = fade/state flag
         float4 dirAnim;     // xy = heading dir, z = moveBlend, w = stable phase seed
-        float4 sizePad;     // x = icon size, yzw = reserved
+        float4 sizePad;     // x = icon size, y = stern wake
     };
     struct SpriteOut { float4 position [[position]]; float2 uv; float4 tint; };
     vertex SpriteOut spriteVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -648,7 +660,13 @@ extension MapRenderer {
         float seed = s.dirAnim.w; // 军团全寿命恒定相位种子（不再随 center 乱跳！）
         float2 corner = baseCorner;
         float2 extraPx = float2(0.0, sinkY);
-        if (fighting) {
+        if (s.sizePad.y > 0.5) {
+            float2 heading = groundDelta(dir, u);
+            float2 aft = -heading / max(0.001, length(heading));
+            float2 right = float2(aft.y, -aft.x);
+            corner = right * baseCorner.x + aft * (baseCorner.y + 0.64);
+            tint.a *= moveBlend;
+        } else if (fighting) {
             float beat = sin(time * 8.4 + seed);
             float lunge = pow(max(0.0, beat), 3.0) - 0.25 * max(0.0, -beat);
             float2 thrustDir = (moveBlend > 0.15) ? dir : float2((fract(seed * 1.7) > 0.5) ? 1.0 : -1.0, (fract(seed * 3.1) - 0.5) * 0.45);

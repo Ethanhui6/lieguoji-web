@@ -89,6 +89,22 @@ struct GamePanelActions {
     let mapShot: () -> Void
 }
 
+extension GameModel {
+    /// The drawn ship may be part-way through a turn when a sheet opens.
+    /// Keep passenger and fleet lookups on the same displayed position.
+    func visibleFleetPoint(id: String) -> (Double, Double)? {
+        guard let fleet = resolveFleet(id: id, fallback: nil)?.fleet else { return nil }
+        if let point = controller.placed?(id), point.0.isFinite, point.1.isFinite { return point }
+        guard fleet.x.isFinite, fleet.y.isFinite else { return nil }
+        return (Double(fleet.x), Double(fleet.y))
+    }
+
+    func locateFleet(id: String) {
+        guard let point = visibleFleetPoint(id: id) else { return }
+        controller.fly(x: point.0, y: point.1)
+    }
+}
+
 struct GameView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceBattleMotion
     @ObservedObject var model: GameModel
@@ -97,7 +113,14 @@ struct GameView: View {
     /// 同盟图例点开的成员表。
     @State private var legendMenu: PressMenu?
     /// Pages the open sheet came from: one sheet stays up and its pages slide in place (返回 goes back).
-    @State private var trail: [Panel] = []
+    private struct TrailPage {
+        let panel: Panel
+        let height: PresentationDetent
+        let world: UUID
+        let epoch: Int
+        let unitID: String?
+    }
+    @State private var trail: [TrailPage] = []
     /// The last page shown, kept while the sheet slides away so it does not go blank.
     @State private var lastPanel: Panel?
     /// Going back slides the page in from the leading edge.
@@ -115,7 +138,6 @@ struct GameView: View {
     static let midDetent = PresentationDetent.fraction(0.52)
     static let highDetent = PresentationDetent.fraction(0.89)
     @State private var sheetDetent: PresentationDetent = GameView.midDetent
-    @State private var trailHeights: [PresentationDetent] = []
     /// The world was paused by a big panel and resumes when it closes.
     @State private var pausedByPanel = false
     /// 等待竖屏原生 `.sheet` 完全收起后再进入山河回放，彻底消除 UIKit 转场竞态与残余遮罩。
@@ -248,7 +270,7 @@ struct GameView: View {
                 hudVisible: hudVisible,
                 sideKey: sideKey,
                 panel: $panel,
-                trail: trail,
+                lastTrail: trail.last?.panel,
                 backward: backward,
                 viewsOpen: $viewsOpen,
                 wallpaper: $wallpaper,
@@ -280,7 +302,7 @@ struct GameView: View {
                     model: model,
                     controller: controller,
                     active: active,
-                    lastTrail: trail.last,
+                    lastTrail: trail.last?.panel,
                     backward: backward,
                     sheetDetent: $sheetDetent,
                     actions: panelActions
@@ -347,7 +369,6 @@ struct GameView: View {
             }
             return
         }
-        trailHeights = []
         trail = []
         sheetDetent = Self.midDetent
         if panel == nil {
@@ -414,9 +435,15 @@ struct GameView: View {
         backward = false
         withAnimation(Motion.sheetSwap) {
             if let panel {
-                trail.append(panel)
-                trailHeights.append(sheetDetent)
-                if trail.count > 8 { trail.removeFirst(); trailHeights.removeFirst() }
+                let unitID: String?
+                switch panel {
+                case .army(let index): unitID = controller.selectedArmyId ?? model.army(index)?.id
+                case .fleet(let index): unitID = controller.selectedFleetId ?? model.fleet(index)?.id
+                default: unitID = nil
+                }
+                trail.append(TrailPage(panel: panel, height: sheetDetent, world: model.worldID,
+                                       epoch: model.worldEpoch, unitID: unitID))
+                if trail.count > 8 { trail.removeFirst() }
             }
             if Self.isModalFullTab(next) { sheetDetent = Self.highDetent }
             panel = next
@@ -449,7 +476,6 @@ struct GameView: View {
             if case .people = next, ShotTour.on { return true }
             return false
         }()
-        trailHeights = []
         if panel == nil {
             trail = []
             sheetDetent = wantHigh ? Self.highDetent : Self.midDetent
@@ -466,18 +492,48 @@ struct GameView: View {
 
     private func back() {
         guard let last = trail.last else { return }
+        guard last.world == model.worldID, last.epoch == model.worldEpoch else {
+            trail = []
+            say("世界已切换，请重新选择。")
+            return
+        }
+        // Switching between a ship and its passenger clears the other selection.
+        // A later Back must resolve the old ID again, even after a roster shuffle.
+        let destination: Panel
+        switch last.panel {
+        case .army:
+            guard let id = last.unitID, let live = model.resolveArmy(id: id, fallback: nil) else {
+                trail.removeLast()
+                say("原军团已不在编。")
+                return
+            }
+            controller.selectedArmyId = id
+            controller.selectedArmy = live.index
+            destination = .army(live.index)
+        case .fleet:
+            guard let id = last.unitID, let live = model.resolveFleet(id: id, fallback: nil) else {
+                trail.removeLast()
+                say("原舰队已不在编。")
+                return
+            }
+            controller.selectedFleetId = id
+            controller.selectedFleet = live.index
+            destination = .fleet(live.index)
+        default: destination = last.panel
+        }
         backward = true
         withAnimation(Motion.sheetSwap) {
             trail.removeLast()
-            if let previous = trailHeights.popLast() { sheetDetent = previous }
-            panel = last
+            sheetDetent = last.height
+            panel = destination
         }
     }
 
     /// The camera to where the army is drawn now.
     private func locate(army: Int) {
         guard let map = model.map, let a = model.resolveArmy(id: controller.selectedArmyId, fallback: army)?.army else { return }
-        let drawn = controller.placed?(a.id)
+        let carrier = model.state.flatMap { PassageManifest($0).carrier(for: a.id) }
+        let drawn = carrier.flatMap { model.visibleFleetPoint(id: $0) } ?? controller.placed?(a.id)
         let x = drawn?.0 ?? Double(a.x)
         let y = drawn?.1 ?? Double(a.y)
         guard x.isFinite && y.isFinite else { return }
@@ -556,7 +612,7 @@ private struct GameRootStage: View {
     let hudVisible: Bool
     let sideKey: String?
     @Binding var panel: Panel?
-    let trail: [Panel]
+    let lastTrail: Panel?
     let backward: Bool
     @Binding var viewsOpen: Bool
     @Binding var wallpaper: Bool
@@ -628,7 +684,7 @@ private struct GameRootStage: View {
                 panel: panel,
                 panelWidth: panelW,
                 customWidth: $customSideWidth,
-                lastTrail: trail.last,
+                lastTrail: lastTrail,
                 backward: backward,
                 actions: actions
             )
@@ -1258,9 +1314,7 @@ private struct GameEntityPanelRouter: View {
         controller.selectedFleetId = id
         controller.selectedFleet = live.index
         actions.open(.fleet(live.index))
-        if live.fleet.x.isFinite, live.fleet.y.isFinite {
-            controller.fly(x: Double(live.fleet.x), y: Double(live.fleet.y))
-        }
+        model.locateFleet(id: id)
     }
 
     var body: some View {
@@ -1335,16 +1389,7 @@ private struct GameEntityPanelRouter: View {
                     controller.selectedArmy = a
                     actions.open(.army(a))
                 },
-                openFleet: { fid in
-                    if let idx = model.state?.fleets?.firstIndex(where: { $0.id == fid }) {
-                        controller.selectedFleetId = fid
-                        controller.selectedFleet = idx
-                        actions.open(.fleet(idx))
-                        if let fl = model.fleet(idx), fl.x.isFinite, fl.y.isFinite {
-                            controller.fly(x: Double(fl.x), y: Double(fl.y))
-                        }
-                    }
-                },
+                openFleet: revealFleet,
                 openPeople: { actions.open(.people(n)) },
                 openWars: { actions.open(.nationWars(n)) },
                 openTalks: { actions.open(.nationTalks(n)) },
@@ -1391,9 +1436,7 @@ private struct GameWorldPanelRouter: View {
                     controller.selectedFleetId = model.fleet(fleet)?.id
                     actions.open(.fleet(fleet))
                     controller.selectedFleet = fleet
-                    if let f = model.fleet(fleet), f.x.isFinite, f.y.isFinite {
-                        controller.fly(x: Double(f.x), y: Double(f.y))
-                    }
+                    if let id = controller.selectedFleetId { model.locateFleet(id: id) }
                 },
                 flyTo: { x, y in if x.isFinite && y.isFinite { controller.fly(x: x, y: y) } },
                 openNation: { n in actions.open(.nation(n)) }

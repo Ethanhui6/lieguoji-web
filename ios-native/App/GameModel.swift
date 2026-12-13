@@ -4402,9 +4402,17 @@ import LieguojiCore
         let groupSet = Set(controller.groupArmies)
         let selected = resolveArmy(id: controller.selectedArmyId,
                                    fallback: controller.marchingArmy ?? controller.selectedArmy)?.index
+        let manifest = PassageManifest(state)
+        let selectedShip = selected.flatMap { manifest.carrier(for: state.armies[$0].id) }
+        var groupShips = Set<String>()
+        for i in groupSet where state.armies.indices.contains(i) {
+            if let id = manifest.carrier(for: state.armies[i].id) { groupShips.insert(id) }
+        }
         var sprites: [MapRenderer.ArmySprite] = state.armies.enumerated().compactMap { i, a in
-            guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite else { return nil }
+            guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite,
+                  manifest.carrier(for: a.id) == nil else { return nil }
             let isSel = i == selected || groupSet.contains(i)
+            let crossing = manifest.crossing(a.id)
             let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
             return MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
                                           tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
@@ -4413,16 +4421,17 @@ import LieguojiCore
                                           fighting: a.status == "fighting",
                                           retreating: a.status == "retreating",
                                           culture: cult,
-                                          embarked: a.embarked ?? false,
-                                          pathHash: a.pathHash ?? 0,
+                                          embarked: manifest.transportIcon(for: a),
+                                          pathHash: crossing ? 0 : (a.pathHash ?? 0),
                                           pathSpeed: a.pathSpeed ?? 0,
                                           pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual,
                                           cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
-                                          travel: a.travel)
+                                          travel: a.travel, crossing: crossing,
+                                          transfer: crossing ? manifest.transfer(for: a) : nil)
         }
         // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
-        let choosing = resolveFleet(id: controller.selectedFleetId,
-                                    fallback: controller.marchingFleet ?? controller.selectedFleet)?.index
+        let choosing = resolveFleet(id: selectedShip ?? controller.selectedFleetId,
+                                    fallback: selectedShip == nil ? (controller.marchingFleet ?? controller.selectedFleet) : nil)?.index
         var anchors = [HarbourAnchor]()
         anchors.reserveCapacity(state.ports?.count ?? 0)
         for p in state.ports ?? [] {
@@ -4433,17 +4442,19 @@ import LieguojiCore
                                                    nation: p.occupier, selected: false, key: anchor.key))
         }
         refreshLanes(anchors)
-        for (i, f) in (state.fleets ?? []).enumerated() {
+        for (i, f) in (state.fleets ?? []).enumerated() where f.ships > 0 && f.status != "lost" {
             // One to three ships on the map for one, two to three, and four or more hulls.
             let cult = state.nations.indices.contains(f.nation) ? (state.nations[f.nation].culture ?? "") : ""
-            sprites.append(MapRenderer.ArmySprite(army: -(i + 1), x: f.x, y: f.y, unit: "Fleet", nation: f.nation, selected: i == choosing, key: f.id,
+            sprites.append(MapRenderer.ArmySprite(army: -(i + 1), x: f.x, y: f.y, unit: "Fleet", nation: f.nation, selected: i == choosing || groupShips.contains(f.id), key: f.id,
                                                   tier: f.ships >= 4 ? 3 : f.ships >= 2 ? 2 : 1,
                                                   banner: (f.ships >= 4 || f.decision == "busy") ? 1 : 0,
                                                   fighting: f.decision == "busy",
                                                   culture: cult,
                                                   pathHash: f.pathHash ?? 0,
                                                   pathSpeed: f.pathSpeed ?? 0,
-                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual))
+                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual,
+                                                  travel: f.travel, crossing: manifest.atBerth(f.id),
+                                                  passenger: manifest.passenger(on: f.id)))
         }
         // v17.1.1 商船航速与零闪烁终极修复：
         // 1) 真实缓慢远洋航速（2.8 图格/秒，完全独立于 64× 倍速）；
@@ -4491,8 +4502,9 @@ import LieguojiCore
         var debugSegs = [MapRenderer.AIDebugSegment]()
         if showAIDebug { debugSegs.reserveCapacity(state.armies.count + (state.fleets?.count ?? 0)) }
         for a in state.armies where a.troops > 0 && a.status != "destroyed" {
+            guard manifest.carrier(for: a.id) == nil else { continue }
             let n = a.troops >= 10000 ? String(format: "%.1f万", Double(a.troops) / 10000) : "\(a.troops)"
-            let baseText = Self.stateMark(a).map { $0 + " " + n } ?? n
+            let baseText = (manifest.mark(for: a.id) ?? Self.stateMark(a)).map { $0 + " " + n } ?? n
             if showAIDebug {
                 let stTag = a.aiStateLabel ?? (a.embarked == true ? "跨海航渡" : (a.status == "fighting" ? "交战中" : (a.status == "retreating" ? "撤退修整" : "待命")))
                 let tPart = a.aiTalent.map { "·T\($0)" } ?? ""
@@ -4508,7 +4520,8 @@ import LieguojiCore
             barColors[a.id] = nationRGB(a.nation)
         }
         for f in state.fleets ?? [] where f.ships > 0 && f.status != "lost" {
-            let mark: String? = f.decision == "busy" ? "海战" : f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil
+            let voyage = manifest.mark(on: f.id)
+            let mark: String? = f.decision == "busy" ? "海战" : voyage ?? (f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil)
             let baseText = (mark.map { $0 + " " } ?? "") + "\(f.ships)艘"
             if showAIDebug {
                 let rolePrefix = f.aiRoleTag.map { "\($0)·" } ?? ""
@@ -4533,7 +4546,7 @@ import LieguojiCore
         controller.troopBarColors = barColors
         controller.armies = sprites
         let activeRouteId: String? = {
-            if let selected, state.armies.indices.contains(selected), state.armies[selected].travel == "moving" {
+            if selectedShip == nil, let selected, state.armies.indices.contains(selected), state.armies[selected].travel == "moving" {
                 return state.armies[selected].id
             }
             if let choosing, let fleets = state.fleets, fleets.indices.contains(choosing), fleets[choosing].travel == "moving" {
@@ -4544,6 +4557,7 @@ import LieguojiCore
         if let id = activeRouteId {
             let nowRoute = CACurrentMediaTime()
             let targetChanged = (id != lastRouteQueryTargetId)
+            if targetChanged && !controller.route.isEmpty { controller.route = [] }
             // v16.4.0：选中行军单位时立即用本地路径契约 0ms 绘制路线，不等远程 RPC 往返！
             if targetChanged || controller.route.isEmpty {
                 if let selected, state.armies.indices.contains(selected), state.armies[selected].id == id {

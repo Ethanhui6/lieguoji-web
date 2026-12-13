@@ -92,6 +92,37 @@ enum ShotTour {
     }
     @MainActor static var scrollSetup: ((String) -> Void)?
 
+    /// Optional close-ups must correspond to water actually present in the
+    /// paused world. An open strait or a decorative dock is never a substitute.
+    private static func waterCameras(_ map: WorldMap, _ state: GameState) -> [(String, SIMD2<Float>, Double)] {
+        var views = [(String, SIMD2<Float>, Double)]()
+        let lakes = InlandWater.lakeCells(map)
+        var area: Float = 0, lake: SIMD2<Float>?
+        for cell in lakes {
+            let begin = Int(map.offsets[cell]), end = Int(map.offsets[cell + 1])
+            let p = SIMD2(map.sites[cell*2], map.sites[cell*2 + 1])
+            var sum: Float = 0, j = end - 1
+            for i in begin..<end {
+                let a = SIMD2(map.vertices[j*2], map.vertices[j*2+1]) - p
+                let b = SIMD2(map.vertices[i*2], map.vertices[i*2+1]) - p
+                sum += a.x*b.y - a.y*b.x
+                j = i
+            }
+            if abs(sum) > area { area = abs(sum); lake = p }
+        }
+        if let lake { views.append(("20d-lake", lake, 17)) }
+        if let mouth = RiverMouth.find(map, lakes: Set(lakes)).focus {
+            views.append(("20d-river-mouth", mouth, 23))
+        }
+        let manifest = PassageManifest(state)
+        if let step = state.armies.lazy.compactMap({ manifest.transfer(for: $0) }).first,
+           let ramp = HarbourGangway(ship: step.ship, land: step.land, province: step.province,
+                                     picker: CellPicker(map: map), map: map) {
+            views.append(("20d-gangway", (ramp.ship + ramp.land) * 0.5, 34))
+        }
+        return views
+    }
+
     /// Inspect the same ridge at three scales. The only inputs are actual generated map cells
     /// and paused army positions. A town with no active front must stay an empty state.
     @MainActor private static func inspectAtlas(_ model: GameModel, show: (Panel?) -> Void) async {
@@ -155,6 +186,12 @@ enum ShotTour {
         model.mapView = .state
         await wait(0.8)
         await frame("20d-shore-political", 23)
+        let water = waterCameras(map, state)
+        report["waterCameras"] = water.map { $0.0 }
+        for (name, point, scale) in water {
+            await move(point)
+            await frame(name, scale)
+        }
 
         var groups = [Int: Int]()
         for army in state.armies where state.owners.indices.contains(army.province) &&

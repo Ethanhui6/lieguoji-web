@@ -84,6 +84,7 @@ def source(root):
         symbol(profiler, "final class FrameStageProfiler:"),
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
+        symbol(read("Render/PassageManifest.swift"), "struct ShoreTransfer:"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
         symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
@@ -127,7 +128,21 @@ func testSeaSurface() {
         precondition(bytes[p...p+2] == source[p...p+2])
         precondition(abs(Double(bytes[p+3])/255 - Double(i)/76) <= 0.5/255)
     }
-    print("PASS sea mask, colour preservation, paused clock and resume")
+    let first = bytes
+    precondition(!SeaSurface.pack(mask, into: &bytes, lakes: [1]) && bytes == first)
+    for lake: UInt8 in [0, 1] {
+        precondition(SeaSurface.pack(mask, into: &bytes, lakes: Array(repeating: lake, count: 77)))
+        var levels = Set<UInt8>()
+        for i in 0...76 {
+            let p = i * 4, a = bytes[p+3]
+            precondition(bytes[p...p+2] == source[p...p+2])
+            precondition(lake == 0 ? a <= 104 : a >= 151)
+            precondition(abs(Double(min(a, 255-a))/104 - Double(i)/76) <= 0.5/104)
+            levels.insert(a)
+        }
+        precondition(levels.count == 77)
+    }
+    print("PASS sea/lake masks, colour preservation, paused clock and resume")
 }
 testSeaSurface()
 
@@ -224,6 +239,24 @@ func testHit() {
     precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).first?.key == "B")
     precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).first?.key == "A")
     precondition(probe.renderedArmies(at: CGPoint(x: 58, y: 80)).isEmpty)
+    var ship = b
+    ship.army = -1
+    ship.unit = "Fleet"
+    let transfer = ShoreTransfer(ship: .zero, land: SIMD2(-0.6, 3), province: 6, landing: true)
+    for heading in [0.0, 1.0, 2.9, -1.4] {
+        probe.camera = probe.camera.oriented(heading: heading, pitch: 0.6)
+        probe.camera.scale = 23
+        let size = HitFixture.iconPoints(23, iconScale: 1)
+        let o = transfer.offset(at: .zero, camera: probe.camera, size: size)
+        let dx = Double(o.x) * size, dy = Double(o.y) * size
+        let coast = probe.camera.screenDelta(-0.6, 3)
+        precondition(abs(dx * coast.y - dy * coast.x) < 0.001 && dx * coast.x + dy * coast.y > 0)
+        precondition(transfer.offset(at: transfer.land, camera: probe.camera, size: size) == .zero)
+        probe.lastEvaluatedSprites = [(0, a, .zero, o), (1, ship, .zero, .zero)]
+        precondition(probe.renderedArmies(at: CGPoint(x: 214+dx, y: 463+dy)).first?.key == a.key)
+        precondition(probe.renderedArmies(at: CGPoint(x: 214, y: 463)).first?.key == ship.key)
+    }
+    probe.camera = probe.camera.oriented(heading: 0, pitch: 0)
     probe.lastEvaluatedSprites.removeAll()
     for i in 0..<60 {
         var s = a
@@ -336,18 +369,18 @@ func testScale() {
 }
 func testRoleBatches() {
     let store = SpriteBatchStore<Int>()
-    let roles = ["Horse", "0plate", "banner", "0fleetwake", "Archer", "Port"]
+    let roles = ["Horse", "0plate", "banner", "0fleetwake", "0stern", "Archer", "Port"]
     for frame in 0..<45 {
         store.begin()
         var reference = [String: [Int]]()
         for i in 0..<(frame * 73) {
-            let key = roles[(i + frame) % max(1, frame % 7)]
+            let key = roles[(i + frame) % max(1, frame % (roles.count + 1))]
             reference[key, default: []].append(i)
             store.append(i, role: key)
         }
         for b in store.ordered { precondition(Array(b.data) == (reference[b.role] ?? [])) }
     }
-    precondition(store.ordered.map(\.role) == ["0fleetwake","banner","0plate","Archer","Horse","Port"])
+    precondition(store.ordered.map(\.role) == ["0fleetwake","0stern","banner","0plate","Archer","Horse","Port"])
     store.reset()
     precondition(store.ordered.isEmpty)
     print("PASS sprite batches 45 frames, layer order and reset")
@@ -427,6 +460,18 @@ func testRouteHandoff() {
         precondition(pt.y == 0 || pt.x == 8 || pt.y == 5 || pt.x == 13 || pt.y == 10 || pt.x == 18)
     }
     precondition(contact.position == SIMD2(18,11))
+    let step = ShoreTransfer(ship: SIMD2(851.27277,338.42667), land: SIMD2(850.6637,341.44556), province: 6, landing: true)
+    let landed = SIMD2<Float>(852.7485,342.81134)
+    let bridge = PathMotionState.landing(step, target: landed, now: 0)!
+    var down = PathMotionState.Arrival(path: bridge, visible: step.ship, target: landed, scale: 23, now: 0, manualStep: true)!
+    var clearedShore = false
+    for i in 1...90 {
+        down.advance(to: Double(i)/120, playing: false)
+        let p = down.position
+        if p.y >= 340.49334 { clearedShore = true }
+        else { precondition(p.x <= step.ship.x) }
+    }
+    precondition(clearedShore && down.position == landed && down.arc > 5.5)
     var single = PathMotionState.Arrival(path: nil, visible: stop, target: end, scale: 8, now: 1, manualStep: true)!
     single.advance(to: 1.01, playing: false)
     precondition(single.position != stop && single.position != end)

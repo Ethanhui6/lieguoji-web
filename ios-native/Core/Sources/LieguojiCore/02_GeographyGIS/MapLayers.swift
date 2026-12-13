@@ -234,7 +234,7 @@ public enum MapLayers {
     }
 
     /// world.bin 只提供有序的双三角河带，宽度沿用原图。沿程仅供水纹取样，不推断流量或通航关系。
-    public static func stylizedRiverMesh(from raw: [Float]) -> [Float] {
+    public static func stylizedRiverMesh(from raw: [Float], outlets: Set<SIMD2<Float>> = []) -> [Float] {
         typealias Point = SIMD2<Float>
         var out = [Float]()
         out.reserveCapacity(raw.count / 12 * 24)
@@ -250,20 +250,30 @@ public enum MapLayers {
             guard !run.isEmpty else { return }
             let last = run.count - 1
             let closed = shore && last > 1 && run[0].center == run[last].center
+            // For actual river mouths, move the phase origin to the end.
+            // This changes only the along-stream coordinate, never the banks.
+            let outlet = !shore && last > 0 && outlets.contains(run[last].center)
+            let end = run[last].along
+            func phase(_ along: Float) -> Float {
+                // Subtract equal distances first so the tip is exactly -1.
+                outlet ? (along - end) - 1 : along
+            }
             Self.limitRiverBends(&run, closed: closed)
             for i in run.indices {
                 let a = run[i]
                 let left = a.center + a.bank, right = a.center - a.bank
+                let u = phase(a.along)
                 // 重合点保留原顶点数，但不推进沿程、不占用收尖段，也不重复着色。
                 for _ in 0..<a.repeats {
-                    vertex(left, -1, a.along); vertex(right, 1, a.along); vertex(left, -1, a.along)
-                    vertex(right, 1, a.along); vertex(right, 1, a.along); vertex(left, -1, a.along)
+                    vertex(left, -1, u); vertex(right, 1, u); vertex(left, -1, u)
+                    vertex(right, 1, u); vertex(right, 1, u); vertex(left, -1, u)
                 }
                 guard i < last else { break }
                 let b = run[i + 1]
                 let nextLeft = b.center + b.bank, nextRight = b.center - b.bank
-                vertex(left, -1, a.along); vertex(right, 1, a.along); vertex(nextLeft, -1, b.along)
-                vertex(right, 1, a.along); vertex(nextRight, 1, b.along); vertex(nextLeft, -1, b.along)
+                let v = phase(b.along)
+                vertex(left, -1, u); vertex(right, 1, u); vertex(nextLeft, -1, v)
+                vertex(right, 1, u); vertex(nextRight, 1, v); vertex(nextLeft, -1, v)
             }
             run.removeAll(keepingCapacity: true)
             shore = false
@@ -1346,6 +1356,7 @@ public enum MapLayers {
         public let provinceLines: [Float], relief: [Float], outlines: [Float], icons: [Float]
         public let sdfCoasts: [Float], sdfFrontiers: [Float]
         public let ornaments: [Float], fine: [Float], sea: [UInt8]
+        public let lakes: [UInt8]
         /// RevealFields.swift.
         public let reveal: [Float]
         public let rivers: [Float]
@@ -1368,6 +1379,9 @@ public enum MapLayers {
         try cancelFlag?.throwIfCancelled()
         _ = cachedCoasts(map)
         try cancelFlag?.throwIfCancelled()
+        let cells = InlandWater.lakeCells(map)
+        let mouths = RiverMouth.find(map, lakes: Set(cells))
+        try cancelFlag?.throwIfCancelled()
         #if canImport(Darwin)
         let lock = NSLock()
         var pLines: [Float] = []
@@ -1378,6 +1392,7 @@ public enum MapLayers {
         var orn: [Float] = []
         var fin: [Float] = []
         var seaMask: [UInt8] = []
+        var lakeMask: [UInt8] = []
         var rev: [Float] = []
         var riv: [Float] = []
         var frame: [Float] = []
@@ -1397,10 +1412,11 @@ public enum MapLayers {
                 let v = cityIcons(map).vertices
                 lock.lock(); ico = v; lock.unlock()
             case 4:
-                let v = ornaments(map).vertices
-                lock.lock(); orn = v; lock.unlock()
+                let v = ornaments(map, lakeCells: cells).vertices
+                let l = InlandWater.mask(map, cells: cells)
+                lock.lock(); orn = v; lakeMask = l; lock.unlock()
             case 5:
-                let v = fineDetail(map).vertices
+                let v = fineDetail(map, mouths: mouths).vertices
                 lock.lock(); fin = v; lock.unlock()
             case 6:
                 let v = waterlines(map)
@@ -1409,7 +1425,7 @@ public enum MapLayers {
                 let v = revealFields(map)
                 lock.lock(); rev = v; lock.unlock()
             case 8:
-                let v = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers)
+                let v = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers, outlets: mouths.tips)
                 lock.lock(); riv = v; lock.unlock()
             case 9:
                 let v = scrollFrame(width: map.width, height: map.height).vertices
@@ -1420,18 +1436,19 @@ public enum MapLayers {
             }
         }
         try cancelFlag?.throwIfCancelled()
-        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, lakes: lakeMask, reveal: rev, rivers: riv, scrollFrame: frame)
         #else
         let pLines = sdfProvinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
         let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
         let ico = cityIcons(map).vertices; try cancelFlag?.throwIfCancelled()
         let coastsSdf = sdfCoastOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
         let frontiersSdf = sdfFrontierOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
-        let orn = ornaments(map).vertices; try cancelFlag?.throwIfCancelled()
-        let fin = fineDetail(map).vertices; try cancelFlag?.throwIfCancelled()
+        let orn = ornaments(map, lakeCells: cells).vertices; try cancelFlag?.throwIfCancelled()
+        let fin = fineDetail(map, mouths: mouths).vertices; try cancelFlag?.throwIfCancelled()
         let seaMask = waterlines(map); try cancelFlag?.throwIfCancelled()
+        let lakeMask = InlandWater.mask(map, cells: cells); try cancelFlag?.throwIfCancelled()
         let rev = revealFields(map); try cancelFlag?.throwIfCancelled()
-        let riv = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers); try cancelFlag?.throwIfCancelled()
+        let riv = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers, outlets: mouths.tips); try cancelFlag?.throwIfCancelled()
         let frame = scrollFrame(width: map.width, height: map.height).vertices
         return Prepared(
             key: k, geometry: GeometryKey(map, includeProvinces: true),
@@ -1444,6 +1461,7 @@ public enum MapLayers {
             ornaments: orn,
             fine: fin,
             sea: seaMask,
+            lakes: lakeMask,
             reveal: rev,
             rivers: riv,
             scrollFrame: frame

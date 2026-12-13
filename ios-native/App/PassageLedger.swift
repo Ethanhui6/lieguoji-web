@@ -16,6 +16,36 @@ import LieguojiCore
         }
     }
 
+    /// A history entry can still mention a ship that has already handed off
+    /// the army. Only today's two-way assignment gets a shortcut.
+    struct Assignment: Equatable {
+        let trip: GameState.Passage
+        let aboard: Bool
+
+        init?(_ state: GameState, scope: Scope) {
+            lazy var manifest = PassageManifest(state)
+            let current: GameState.Passage?
+            switch scope {
+            case .army(let id): current = manifest.trip(for: id)
+            case .fleet(let id): current = manifest.trip(on: id)
+            case .ports: return nil
+            }
+            guard let current, let ship = current.fleetId,
+                  manifest.trip(on: ship) == current, manifest.trip(for: current.armyId) == current else { return nil }
+            trip = current
+            aboard = manifest.carrier(for: current.armyId) == ship && manifest.passenger(on: ship) == current.armyId
+            if current.loaded == true && !aboard { return nil }
+        }
+    }
+
+    private func ordered(_ rows: [GameState.Passage], first: GameState.Passage?) -> [GameState.Passage] {
+        guard let first, let i = rows.firstIndex(of: first), i > 0 else { return rows }
+        var result = rows
+        result.remove(at: i)
+        result.insert(first, at: 0)
+        return result
+    }
+
     // B09.4 航次簿。只按实际记录的泊位关联。没有当日交通快照也可查阅旧航次。
     static func portIDs(_ state: GameState, province: Int) -> [String] {
         guard let trips = state.passages, !trips.isEmpty else { return [] }
@@ -40,13 +70,16 @@ import LieguojiCore
 
     var body: some View {
         if let state = model.state, let trips = state.passages, let map = model.map {
-            let rows = trips.filter { scope.includes($0) }
-            if !rows.isEmpty {
+            let matches = trips.filter { scope.includes($0) }
+            if !matches.isEmpty {
+                let assignment = Assignment(state, scope: scope)
+                let rows = ordered(matches, first: assignment?.trip)
                 LazyVStack(alignment: .leading, spacing: 8) {
                     let shown = older ? rows.count : min(3, rows.count)
                     ForEach(rows.prefix(shown), id: \.ledgerKey) { trip in
                         PassageDocket(model: model, world: model.worldID, epoch: model.worldEpoch,
                                       state: state, map: map, scope: scope, trip: trip,
+                                      assignment: assignment?.trip == trip ? assignment : nil,
                                       openArmy: openArmy, openFleet: openFleet)
                             .id("\(model.worldID)/\(model.worldEpoch)/\(trip.armyId)/\(trip.id ?? "")")
                     }
@@ -76,6 +109,7 @@ import LieguojiCore
     let map: WorldMap
     let scope: PassageLedger.Scope
     let trip: GameState.Passage
+    let assignment: PassageLedger.Assignment?
     let openArmy: ((Int) -> Void)?
     let openFleet: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -86,14 +120,14 @@ import LieguojiCore
         switch key {
         case "requested": return "申请接驳"
         case "gather": return "陆路集结"
-        case "waiting": return "岸上待运"
+        case "waiting": return "岸上候船"
         case "meeting": return "泊位会合"
         case "boarding": return "正在登船"
         case "aboard": return "已登舰"
-        case "sailing": return "航行中"
-        case "returning": return "转往友港"
-        case "offshore": return "海上等待"
-        case "landing": return "正在离舰"
+        case "sailing": return "随船航行"
+        case "returning": return "改泊友港"
+        case "offshore": return "海上候泊"
+        case "landing": return "靠港下船"
         case "paused": return "手令接管"
         case "missing": return "记录待核"
         case "closed": return "已结束"
@@ -102,7 +136,7 @@ import LieguojiCore
     }
 
     private var title: String {
-        let label = trip.stage == "closed" ? "航次存档" : "海运接驳"
+        let label = trip.stage == "closed" ? "航次存档" : formerCarrier ? "曾参与接驳" : "海运接驳"
         guard let key = trip.id, key.hasPrefix("passage-"),
               let serial = Int(key.dropFirst(8)), serial > 0 else { return label }
         return "\(label) · 第 \(serial) 航次"
@@ -140,10 +174,24 @@ import LieguojiCore
         return components.joined(separator: "　")
     }
 
+    private var formerCarrier: Bool {
+        if case .fleet(let id) = scope { return trip.stage != "closed" && trip.fleetId != id }
+        return false
+    }
+
+    private var ledgerLinks: Bool {
+        if case .ports = scope { return true }
+        return trip.stage == "closed"
+    }
+
+    private var unconfirmed: Bool {
+        trip.loaded == true && assignment == nil && !ledgerLinks && !formerCarrier
+    }
+
     private func load(_ army: GameState.Army) -> String {
         let label: String
-        if trip.stage == "missing" { label = "军团" }
-        else if trip.loaded == true { label = "在船" }
+        if trip.stage == "missing" || unconfirmed { label = "军团" }
+        else if trip.loaded == true { label = "随船" }
         else { label = trip.stage == "landing" ? "离舰" : "拟运" }
         let sent = "\(label) \(army.troops) 人"
         guard let capacity = trip.capacity else { return sent }
@@ -153,7 +201,7 @@ import LieguojiCore
     var body: some View {
         let army = state.armies.first { $0.id == trip.armyId && $0.troops > 0 && $0.status != "destroyed" }
         let fleet = trip.fleetId.flatMap { id in
-            state.fleets?.first(where: { $0.id == id && $0.status != "lost" })
+            state.fleets?.first(where: { $0.id == id && $0.ships > 0 && $0.status != "lost" })
         }
         Group2 {
             Button {
@@ -167,16 +215,21 @@ import LieguojiCore
                         InkIcon(glyph: .anchor, size: 17, weight: 1.7).foregroundStyle(Theme.tealInk)
                         Text(title).font(Theme.section).foregroundStyle(Theme.ink)
                         Spacer(minLength: 0)
-                        Text(phase(trip.stage)).font(Theme.body).foregroundStyle(Theme.tealInk)
+                        Text(unconfirmed ? "船位待核" : phase(trip.stage)).font(Theme.body).foregroundStyle(Theme.tealInk)
                         PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
                     }
-                    if scope != .army(trip.armyId) {
+                    if scope != .army(trip.armyId) && (assignment == nil || openArmy == nil) {
                         let name = trip.stage == "closed" ? trip.recordedArmyName : army?.name
                         Text(name ?? "军团编号 " + trip.armyId).font(Theme.body).foregroundStyle(Theme.ink)
                     }
-                    if let army, trip.stage != "closed" {
+                    if let army, trip.stage != "closed", !formerCarrier {
                         Text(load(army)).font(Theme.body).foregroundStyle(Theme.ink2)
+                    }
+                    if assignment != nil, let port = port(trip.destinationPortId),
+                       ["returning", "landing", "sailing"].contains(trip.stage) {
+                        Text(trip.stage == "landing" ? "靠泊 \(port)" : "驶往 \(port)")
+                            .font(Theme.body).foregroundStyle(Theme.ink2)
                     }
                     if let reason = trip.reason, !reason.isEmpty {
                         Text(reason).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -192,6 +245,16 @@ import LieguojiCore
             .accessibilityHint("查看航程、相关部队和接驳经过")
             .accessibilityIdentifier("passage.summary")
 
+            if let assignment {
+                let unloading = trip.stage == "landing"
+                if let army, let openArmy {
+                    armyLink(assignment.aboard ? "随船军团" : unloading ? "下船军团" : "待运军团", army, openArmy)
+                }
+                if let fleet, let openFleet {
+                    fleetLink(assignment.aboard ? "承运舰队" : unloading ? "靠泊舰队" : "接应舰队", fleet, openFleet)
+                }
+            }
+
             if expanded {
                 let itinerary = route
                 if !itinerary.isEmpty { note(itinerary) }
@@ -202,34 +265,42 @@ import LieguojiCore
                         note("舰粮不足一日，乘员改用随军存粮。")
                     }
                 }
-                if let army, let openArmy, trip.id != nil {
-                    link("军团", name: army.name) {
-                        guard current, let live = model.resolveArmy(id: trip.armyId, fallback: nil),
-                              live.army.troops > 0, live.army.status != "destroyed" else { changed = true; return }
-                        openArmy(live.index)
-                    }
+                if ledgerLinks {
+                    if let army, let openArmy, trip.id != nil { armyLink("军团", army, openArmy) }
+                    if let fleet, let openFleet { fleetLink("关联舰队", fleet, openFleet) }
                 }
-                if let fleet, let openFleet {
-                    link("承运舰队", name: fleet.name) {
-                        guard current, let live = model.resolveFleet(id: fleet.id, fallback: nil),
-                              live.fleet.status != "lost" else { changed = true; return }
-                        openFleet(fleet.id)
-                    }
-                }
-                if changed { note("航次已变更，请核对最新记录。") }
                 timeline
             }
+            if changed { note("航次已变更，请核对最新记录。") }
         }
         .monospacedDigit()
+        .onChange(of: trip) { _, _ in changed = false }
+    }
+
+    private func armyLink(_ label: String, _ army: GameState.Army, _ open: @escaping (Int) -> Void) -> some View {
+        link(label, name: army.name) {
+            guard current, let live = model.resolveArmy(id: army.id, fallback: nil) else { changed = true; return }
+            open(live.index)
+        }
+        .accessibilityIdentifier("passage.army")
+    }
+
+    private func fleetLink(_ label: String, _ fleet: GameState.Fleet, _ open: @escaping (String) -> Void) -> some View {
+        link(label, name: fleet.name) {
+            guard current, let live = model.resolveFleet(id: fleet.id, fallback: nil) else { changed = true; return }
+            open(live.fleet.id)
+        }
+        .accessibilityIdentifier("passage.fleet")
     }
 
     /// Recheck the world, voyage, port and both sides of the live assignment
     /// at tap time. Stale links may never dispatch commands or select a new ID.
     private var current: Bool {
         guard model.worldID == world, model.worldEpoch == epoch,
-              let state = model.state, let id = trip.id, !id.isEmpty,
+              let state = model.state, state.day == self.state.day, let id = trip.id, !id.isEmpty,
               let live = state.passages?.first(where: { $0.id == id && $0.armyId == trip.armyId }),
-              live.stage == trip.stage, live.fleetId == trip.fleetId, scope.includes(live) else { return false }
+              live == trip, scope.includes(live) else { return false }
+        if let assignment, PassageLedger.Assignment(state, scope: scope) != assignment { return false }
         if case .ports(let ids) = scope, live.stage != "closed" {
             // B09.4 已核实的旧泊位。LGB3 静态港表没有标识，核对原事件与当前航次。
             // 有港口标识时仍须核实当前港口，不能仅按州名打开别的泊位。

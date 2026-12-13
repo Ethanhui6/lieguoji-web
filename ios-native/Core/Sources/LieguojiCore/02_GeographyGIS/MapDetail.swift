@@ -124,43 +124,19 @@ extension MapLayers {
         }
     }
 
-    /// 识别封闭内陆湖泊：从地图四边水格 BFS 泛洪标记外海，其余被陆地环抱的水格即真实内陆湖泊。
-    private static func inlandLakeCells(_ map: WorldMap) -> [Bool] {
-        let n = map.cellCount
-        guard n > 0 else { return [] }
-        var adj = [[Int]](repeating: [], count: n)
-        for e in map.edges where e.a >= 0 && e.b >= 0 {
-            let a = Int(e.a), b = Int(e.b)
-            if a < n && b < n && !map.isLand(a) && !map.isLand(b) {
-                adj[a].append(b); adj[b].append(a)
-            }
-        }
-        var ocean = [Bool](repeating: false, count: n)
-        var q = [Int](), head = 0
-        let pad: Float = 18
-        for c in 0..<n where !map.isLand(c) {
-            let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
-            if x <= pad || y <= pad || x >= map.width - pad || y >= map.height - pad {
-                ocean[c] = true; q.append(c)
-            }
-        }
-        while head < q.count {
-            let cur = q[head]; head += 1
-            for nb in adj[cur] where !ocean[nb] { ocean[nb] = true; q.append(nb) }
-        }
-        var lakes = [Bool](repeating: false, count: n)
-        for c in 0..<n where !map.isLand(c) && !ocean[c] { lakes[c] = true }
-        return lakes
-    }
-
     /// 浅水和浪沫已写入海面纹理，岸线用同一格网边单独勾墨。
     /// 此层只保留内陆湖水色和图面细节，不再二次平滑海岸或叠多条透明带。
     public static func ornaments(_ map: WorldMap) -> ColoredMesh {
+        ornaments(map, lakeCells: InlandWater.lakeCells(map))
+    }
+
+    static func ornaments(_ map: WorldMap, lakeCells: [Int]) -> ColoredMesh {
         var m = ColoredMesh()
         let lakeShallow = RGB(hex: 0x7EB9B6)
         // 湖岸由同一套轮廓处理，湖区另外保留淡水色。
-        let lakes = inlandLakeCells(map)
-        for c in 0..<map.cellCount where lakes[c] {
+        var lakes = [Bool](repeating: false, count: map.cellCount)
+        for c in lakeCells {
+            lakes[c] = true
             let s0 = Int(map.offsets[c]), s1 = Int(map.offsets[c + 1])
             if s1 - s0 >= 3 {
                 var poly = [Float]()
@@ -254,6 +230,11 @@ extension MapLayers {
     /// highland contour hachures (`山脊刻纹`), woodland ink clusters (`林野点苔`), dunes (`大漠沙丘`) & steppe tufts (`草原微纹`).
     /// 全手绘舆图精细铜版笔触，远观清雅、近看丰富，绝不杂乱遮挡国界与城池。
     public static func fineDetail(_ map: WorldMap) -> ColoredMesh {
+        let lakes = map.rivers.isEmpty ? [] : InlandWater.lakeCells(map)
+        return fineDetail(map, mouths: RiverMouth.find(map, lakes: Set(lakes)))
+    }
+
+    public static func fineDetail(_ map: WorldMap, mouths: RiverMouth) -> ColoredMesh {
         var m = ColoredMesh()
         let road = RGB(hex: 0x5A4223)
         let coastIndex = MapEngraving.CoastIndex(map)
@@ -264,7 +245,6 @@ extension MapLayers {
                                       minX: 0, minY: 0, maxX: Double(map.width), maxY: Double(map.height))
         let duneInk = RGB(hex: 0x9E7A4A)
         let grassInk = RGB(hex: 0x5A6F42)
-        let deltaWater = RGB(hex: 0x5E9FAE)
 
         // 1. 林缘、沙丘与草原。山脊只在高程层绘制，避免叠上无关的折线符号。
         for c in 0..<map.cellCount where map.isLand(c) {
@@ -296,12 +276,8 @@ extension MapLayers {
             }
         }
 
-        // 2. 近岸低洼河口浅滩点纹（沿平缓入海口自然点缀清碧浅沙纹理）
-        for c in 0..<map.cellCount where shore[c] && map.isLand(c) && map.elevation[c] <= 24 && (hash(c &* 53 &+ 11) % 4 == 0) {
-            let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
-            m.disc(x, y, radius: 1.55, deltaWater, alpha: 0.22, sides: 8)
-            m.disc(x + 2.2, y - 0.9, radius: 1.05, deltaWater, alpha: 0.18, sides: 6)
-        }
+        // 2. 只在真实河带入海的地方铺浅沙，避免低地出现无源的蓝斑。
+        mouths.append(to: &m)
 
         // 3. 城际驿道示意
         var firstCity = [Int: (Float, Float)]()

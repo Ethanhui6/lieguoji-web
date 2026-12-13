@@ -3,11 +3,46 @@ import LieguojiCore
 
 /// One port ledger and the fleet list from the same world frame. A delta frame may omit ports.
 struct HarbourTrafficView: View {
+    static let initialRosterLimit = 5
+
     let port: GameState.Port
     let traffic: GameState.PortTraffic
     let state: GameState
     let map: WorldMap
     let openFleet: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var visibleCount = HarbourTrafficView.initialRosterLimit
+    @State private var lastObservedDay: Int?
+
+    private struct ScopeKey: Equatable {
+        let portID: String
+        let province: Int
+        let x: Double
+        let y: Double
+        let cells: Int
+        let provinces: Int
+        let nations: Int
+        let firstProvinceID: String
+    }
+
+    private var scopeKey: ScopeKey {
+        ScopeKey(
+            portID: port.id ?? "",
+            province: port.province,
+            x: Double(port.x),
+            y: Double(port.y),
+            cells: map.cellCount,
+            provinces: map.meta.provinces.count,
+            nations: map.meta.nations.count,
+            firstProvinceID: map.meta.provinces.first?.id ?? ""
+        )
+    }
+
+    private var sharedProvincePorts: Bool {
+        (state.ports?.filter { $0.province == port.province }.count ?? 0) > 1
+    }
 
     private func nation(_ index: Int) -> (name: String, color: Color?) {
         let live = state.nations.indices.contains(index) ? state.nations[index] : nil
@@ -63,19 +98,39 @@ struct HarbourTrafficView: View {
         return "泊位有余"
     }
 
+    private var headerSummary: some View {
+        let heading = Text(current ? "占用泊位" : "上次占泊").font(Theme.body).foregroundStyle(Theme.ink2)
+        let count = Text("\(traffic.used) / \(traffic.capacity)")
+            .font(Theme.serif(21)).monospacedDigit().foregroundStyle(Theme.ink)
+        let stateLabel = Text(current ? status : "待同步")
+            .font(Theme.body).foregroundStyle(port.blockaded == true ? Theme.seal : Theme.ink)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                heading.fixedSize()
+                count.fixedSize()
+                Spacer(minLength: 0)
+                stateLabel.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    heading
+                    count
+                }
+                stateLabel
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel("港务簿", inset: false)
             Group2 {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(current ? "占用泊位" : "上次占泊").font(Theme.body).foregroundStyle(Theme.ink2)
-                    Text("\(traffic.used) / \(traffic.capacity)")
-                        .font(Theme.serif(21)).monospacedDigit().foregroundStyle(Theme.ink)
-                    Spacer(minLength: 0)
-                    Text(current ? status : "待同步").font(Theme.body).foregroundStyle(port.blockaded == true ? Theme.seal : Theme.ink)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .accessibilityElement(children: .combine)
+                headerSummary
                 if traffic.capacity > 0 {
                     GiltRuledProgress(progress: min(1, max(0, Double(traffic.used) / Double(traffic.capacity))), tint: Theme.tealInk)
                         .padding(.horizontal, 14).padding(.bottom, 8)
@@ -93,11 +148,27 @@ struct HarbourTrafficView: View {
                     }
                     line("最近到港 \(event(traffic.lastArrivalDay))　离港 \(event(traffic.lastDepartureDay))")
                     if traffic.queue.isEmpty { line("暂无候泊记录") }
+                    if sharedProvincePorts {
+                        line("本州有多处海港，不会按州猜测在途名单，名册保留已在港与候泊舰队。")
+                    }
                     roster
                 }
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+        .onAppear {
+            lastObservedDay = state.day
+        }
+        .onChange(of: scopeKey) { _, _ in
+            visibleCount = Self.initialRosterLimit
+            lastObservedDay = state.day
+        }
+        .onChange(of: state.day) { _, now in
+            if let previous = lastObservedDay, now < previous {
+                visibleCount = Self.initialRosterLimit
+            }
+            lastObservedDay = now
+        }
     }
 
     private func event(_ day: Int?) -> String {
@@ -152,12 +223,34 @@ struct HarbourTrafficView: View {
     @ViewBuilder private var roster: some View {
         let rows = Self.rosterRows(berthed: traffic.berthed, incoming: Self.inbound(state, port: port), queue: traffic.queue)
         if !rows.isEmpty {
-            let ids = Set(rows.map(\.id))
+            let shownCount = min(visibleCount, rows.count)
+            let shown = Array(rows.prefix(shownCount))
+            let ids = Set(shown.map(\.id))
             let fleets = (state.fleets ?? []).reduce(into: [String: GameState.Fleet]()) { known, fleet in
                 if ids.contains(fleet.id), fleet.status != "lost" { known[fleet.id] = fleet }
             }
-            ForEach(rows) { row in
+            ForEach(shown) { row in
                 entry(row.label, fleet: fleets[row.id])
+            }
+            if rows.count > Self.initialRosterLimit {
+                let more = shownCount < rows.count
+                Divider2()
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(reduceMotion ? nil : GiltMotion.rowSpring) {
+                        visibleCount = more ? shownCount + Self.initialRosterLimit : Self.initialRosterLimit
+                    }
+                } label: {
+                    Text(more ? "再看舰队 · 已列 \(shownCount) / \(rows.count) 支" : "收起舰队名册")
+                        .font(Theme.body).foregroundStyle(Theme.tealInk).monospacedDigit()
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                .accessibilityIdentifier("harbour.roster.toggle")
             }
         }
     }
@@ -166,24 +259,34 @@ struct HarbourTrafficView: View {
         Divider2()
         if let fleet {
             let country = nation(fleet.nation)
+            let detail = VStack(alignment: .leading, spacing: 3) {
+                Text(fleet.name).font(Theme.section).foregroundStyle(Theme.ink)
+                HStack(spacing: 5) {
+                    badge(country.color)
+                    Text("\(country.name) · \(FleetText.status(fleet.status)) · \(FleetText.decision(fleet.decision))")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
             Button { openFleet(fleet.id) } label: {
                 HStack(spacing: 10) {
-                    Text(label).font(Theme.body).foregroundStyle(Theme.ink2).monospacedDigit()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(fleet.name).font(Theme.section).foregroundStyle(Theme.ink)
-                        HStack(spacing: 5) {
-                            badge(country.color)
-                            Text("\(country.name) · \(FleetText.status(fleet.status)) · \(FleetText.decision(fleet.decision))")
-                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(label).font(Theme.body).foregroundStyle(Theme.ink2).monospacedDigit()
+                            detail
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(label).font(Theme.body).foregroundStyle(Theme.ink2).monospacedDigit()
+                        detail
+                        Spacer(minLength: 0)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
                     InkIcon(glyph: .locate, size: 17, weight: 1.7).foregroundStyle(Theme.tealInk)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.vertical, 8).padding(.horizontal, 14)
-                .frame(minHeight: 44).contentShape(Rectangle())
+                .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.giltRow)
             .accessibilityHint("查看舰队并定位到地图")

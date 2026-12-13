@@ -199,12 +199,17 @@ public struct ContactMotion {
             pairs[k] = c
         }
         @inline(__always)
+        func separatedByLake(_ ai: Int, _ bi: Int) -> Bool {
+            forces[ai].kind == .army && forces[bi].kind == .army &&
+                !graph.isSea(cells[ai]) && !graph.isSea(cells[bi]) && graph.crossesLake(pts[ai], pts[bi])
+        }
+        @inline(__always)
         func eligibleIdx(_ ai: Int, _ bi: Int, sea: Bool) -> Bool {
             if !rules.enemy(nations[ai], nations[bi]) { return false }
             if (!sea || physical) && (withdrawing[ai] || withdrawing[bi]) { return false }
             if physical {
                 let dx = pts[ai].x - pts[bi].x, dy = pts[ai].y - pts[bi].y
-                return dx * dx + dy * dy <= reach2
+                return dx * dx + dy * dy <= reach2 && !separatedByLake(ai, bi)
             }
             return true
         }
@@ -237,7 +242,7 @@ public struct ContactMotion {
                     group: group, pts: pts, nations: nations, withdrawing: withdrawing,
                     sea: sea, reach: rules.reach, enemy: rules.enemy
                 )
-                for (ai, bi) in hitPairs {
+                for (ai, bi) in hitPairs where !separatedByLake(ai, bi) {
                     let resolvedArea = name ?? area(cells[ai], rules)
                     if name == nil { name = resolvedArea }
                     war = true
@@ -256,7 +261,7 @@ public struct ContactMotion {
                         if (!sea || physical) && (wa || withdrawing[bi]) { continue }
                         if physical {
                             let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
-                            if dx * dx + dy * dy > reach2 { continue }
+                            if dx * dx + dy * dy > reach2 || separatedByLake(ai, bi) { continue }
                         }
                         let resolvedArea = name ?? area(cells[ai], rules)
                         if name == nil { name = resolvedArea }
@@ -430,13 +435,40 @@ public struct ContactMotion {
         return movers
     }
 
+    // An army may pass the end of a lake while still within reach. The usual
+    // distance test only reports first entry, never a second time inside it.
+    // Search only the blocked part of a genuine close approach, never move a
+    // unit to the opposite bank. contacts() rechecks the actual endpoints.
+    private func shoreMeeting(_ a: TravelPoint, _ va: TravelPoint, _ b: TravelPoint, _ vb: TravelPoint,
+                              entry: Double?, limit: Double, reach: Double) -> Double? {
+        guard let water = graph.lakes else { return entry }
+        let lo = entry ?? 0
+        func at(_ p: TravelPoint, _ velocity: TravelPoint, _ t: Double) -> TravelPoint {
+            TravelPoint(x: (p.x + velocity.x * t) / graph.lakeScale,
+                        y: (p.y + velocity.y * t) / graph.lakeScale)
+        }
+        let first = at(a, va, lo), second = at(b, vb, lo)
+        guard water.blocks(first, second) else { return entry }
+        let x = a.x - b.x, y = a.y - b.y, vx = va.x - vb.x, vy = va.y - vb.y
+        let speed2 = vx * vx + vy * vy
+        var end = limit
+        if speed2 > 0 {
+            let half = x * vx + y * vy
+            let disc = half * half - speed2 * (x * x + y * y - reach * reach)
+            end = min(end, (-half + max(0, disc).squareRoot()) / speed2)
+        }
+        guard end > lo else { return nil }
+        guard let fraction = water.firstClearFraction(from: first, second,
+            to: at(a, va, end), at(b, vb, end)) else { return nil }
+        return lo + fraction * (end - lo)
+    }
+
     @inline(never)
     private func narrowMeetingStep(
         movers: [MotionMover],
         forces: [MovingForce],
         areaOf: ContiguousArray<Int>,
         posArr: ContiguousArray<Position>,
-        heldMask: ContiguousArray<UInt8>,
         landCap: Int,
         landMovingStamp: inout ContiguousArray<Int32>,
         landNationTag: inout ContiguousArray<Int32>,
@@ -540,15 +572,20 @@ public struct ContactMotion {
                 vel[m.f] = TravelPoint(x: (end.x - p.x) / m.time, y: (end.y - p.y) / m.time)
             }
             for group in hotGroups {
-                let gc = group.count
-                for k in 0..<(gc - 1) {
-                    let ai = group[k]
-                    if forces[ai].withdrawing || heldMask[ai] != 0 { continue }
-                    let na = forces[ai].nation, pa = posArr[ai].point, va = vel[ai]
-                    for l in (k + 1)..<gc {
-                        let bi = group[l]
-                        if forces[bi].withdrawing || heldMask[bi] != 0 || !rules.enemy(na, forces[bi].nation) { continue }
-                        if let t = EncounterGeometry.meetingTime(pa, va, posArr[bi].point, vel[bi], limit: dt, reach: rules.reach) {
+                // A held force cannot move, but remains a target. Only sweep
+                // from a moving force and visit two movers once in key order.
+                for ai in group where !forces[ai].withdrawing && vel[ai] != zero {
+                    let pa = posArr[ai].point, va = vel[ai]
+                    for bi in group where bi != ai && !forces[bi].withdrawing {
+                        if bi < ai && vel[bi] != zero { continue }
+                        if !rules.enemy(forces[min(ai, bi)].nation, forces[max(ai, bi)].nation) { continue }
+                        let pb = posArr[bi].point, vb = vel[bi]
+                        var hit = EncounterGeometry.meetingTime(pa, va, pb, vb, limit: dt, reach: rules.reach)
+                        if areaOf[ai] >= 0, forces[ai].kind == .army, forces[bi].kind == .army,
+                           hit != nil || EncounterGeometry.touching(pa, pb, reach: rules.reach) {
+                            hit = shoreMeeting(pa, va, pb, vb, entry: hit, limit: dt, reach: rules.reach)
+                        }
+                        if let t = hit {
                             dt = min(dt, t)
                             meetingHit = true
                         }
@@ -786,7 +823,6 @@ public struct ContactMotion {
                     forces: forces,
                     areaOf: areaOf,
                     posArr: posArr,
-                    heldMask: heldMask,
                     landCap: landCap,
                     landMovingStamp: &landMovingStamp,
                     landNationTag: &landNationTag,

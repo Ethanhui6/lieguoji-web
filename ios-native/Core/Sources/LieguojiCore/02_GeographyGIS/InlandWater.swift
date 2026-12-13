@@ -280,6 +280,74 @@ struct LakeBarrier: Sendable {
         }
     }
 
+    /// Both ends move linearly over one motion step. A segment can enter
+    /// or leave a triangle only at an endpoint/edge or line/vertex event.
+    /// Inspect the resulting intervals, including dry gaps much shorter
+    /// than one frame. Only called for an already obstructed close pair.
+    func firstClearFraction(from a: TravelPoint, _ b: TravelPoint,
+                            to c: TravelPoint, _ d: TravelPoint) -> Double? {
+        let p = D(a.x, a.y), q = D(b.x, b.y), r = D(c.x, c.y), s = D(d.x, d.y)
+        let u = r - p, v = s - q, line = q - p, change = v - u
+        let lo = D(min(p.x,q.x,r.x,s.x), min(p.y,q.y,r.y,s.y))
+        let hi = D(max(p.x,q.x,r.x,s.x), max(p.y,q.y,r.y,s.y))
+        let quadratic = -Self.cross(change, u)
+        var events = [1.0]
+        func append(_ t: Double) {
+            if t > 0 && t < 1 { events.append(t) }
+        }
+        func vertex(_ corner: D) {
+            // cross(line + t * change, corner - p - t * u) == 0
+            let offset = corner - p
+            let linear = Self.cross(change, offset) - Self.cross(line, u)
+            let constant = Self.cross(line, offset)
+            if quadratic == 0 {
+                if linear != 0 { append(-constant / linear) }
+                return
+            }
+            let disc = linear * linear - 4 * quadratic * constant
+            guard disc >= 0 else { return }
+            let root = disc.squareRoot()
+            let z = -0.5 * (linear + (linear < 0 ? -root : root))
+            if z != 0 {
+                append(z / quadratic)
+                append(constant / z)
+            }
+        }
+        func edge(_ x: D, _ y: D) {
+            let segment = y - x
+            let left = Self.cross(segment, u), right = Self.cross(segment, v)
+            if left != 0 { append(Self.cross(segment, x - p) / left) }
+            if right != 0 { append(Self.cross(segment, x - q) / right) }
+        }
+        _ = intersects(lo, hi) { face in
+            let x = D(face.a), y = D(face.b), z = D(face.c)
+            vertex(x); vertex(y); vertex(z)
+            edge(x, y); edge(y, z); edge(z, x)
+            return false
+        }
+        func blocked(_ t: Double) -> Bool {
+            let x = p + u * t, y = q + v * t
+            return blocks(TravelPoint(x: x.x, y: x.y), TravelPoint(x: y.x, y: y.y))
+        }
+        events.sort()
+        var start = 0.0
+        for end in events where end > start {
+            let middle = (start + end) * 0.5
+            if !blocked(middle) {
+                if start > 0 && !blocked(start) { return start }
+                // Roundoff can leave the computed corner just inside water.
+                var lower = start, upper = middle
+                for _ in 0..<32 {
+                    let t = (lower + upper) * 0.5
+                    if blocked(t) { lower = t } else { upper = t }
+                }
+                return upper
+            }
+            start = end
+        }
+        return blocked(1) ? nil : 1
+    }
+
     /// Reject only positive-length crossings of the union's interior.
     /// One bank is walkable, but following a seam with water on both sides
     /// is not. A seam may be subdivided differently on its two sides.

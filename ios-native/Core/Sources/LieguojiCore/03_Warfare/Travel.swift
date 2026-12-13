@@ -76,7 +76,7 @@ public struct TravelGraph: Sendable {
     // another engine. A new coastline needs a fresh route cache as well.
     private(set) var lakeSource: String?
     private(set) var lakeScale: Double = 1
-    private var lakes: LakeBarrier?
+    private(set) var lakes: LakeBarrier?
     // A centre-to-gate segment, a gate-to-centre segment and the last
     // gate-to-city segment can have three different permissions.
     private var lakeLinks = [UInt8]()

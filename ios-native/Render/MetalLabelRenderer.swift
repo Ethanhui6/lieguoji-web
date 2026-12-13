@@ -295,11 +295,22 @@ final class MetalLabelRenderer {
     }
     private var models: [SettlementLayout.Instance] = []
     private var modelRadii: [SIMD2<Float>:Float] = [:]
-    func setSettlementModels(_ items: [SettlementLayout.Instance]) {
-        guard models != items else { return }
+    private var precinctAnchors = Set<SIMD2<Float>>()
+    func setSettlementModels(_ items: [SettlementLayout.Instance], precincts: Set<SIMD2<Float>> = []) {
+        guard models != items || precinctAnchors != precincts else { return }
         models = items
+        precinctAnchors = precincts
         modelRadii.removeAll(keepingCapacity: true)
-        for item in items { modelRadii[item.anchor] = item.labelRadius }
+        for item in items {
+            var radius = item.labelRadius
+            if precincts.contains(item.anchor) {
+                // Bound all pitched views of the outer corner and the highest finial.
+                let delta = item.center - item.anchor
+                let extent: Float = item.shape == 3 ? 5.3 : 4.25
+                radius = max(radius, hypot(delta.x,delta.y) + item.factor * extent)
+            }
+            modelRadii[item.anchor] = radius
+        }
         cityFrame = nil
     }
     private var cityFrame: CityFrame?

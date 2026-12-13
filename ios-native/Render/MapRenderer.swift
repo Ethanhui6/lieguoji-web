@@ -218,6 +218,53 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Static buffers are shared by the title, game and restored worlds on this device.
+    private struct PrecinctAssets {
+        // Every existing centre retains one shared vertex buffer. Each
+        // alternate city uses a draw range in one packed index buffer.
+        let indices: MTLBuffer
+        let plots: MTLBuffer
+        let cuts: [Range<Int>]
+        let pieces: [Range<Int>]
+
+        init?(device: MTLDevice, cores: [MTLBuffer]) {
+            var filtered: [UInt32] = []
+            var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
+            for slot in ranges.indices {
+                let id = slot / 2
+                guard id < 16 || id >= SettlementArt.centres else { continue }
+                let buffer = cores[slot]
+                let count = buffer.length / MemoryLayout<PalaceMesh.Vertex>.stride
+                let source = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
+                                                 count: count)
+                let start = filtered.count
+                filtered.append(contentsOf: SettlementPrecinct.kept(source, palace: id == 3))
+                ranges[slot] = start..<filtered.count
+            }
+            var vertices: [PalaceMesh.Vertex] = []
+            var geometry: [Range<Int>] = []
+            for piece in SettlementPrecinct.Piece.allCases {
+                for palace in [false,true] {
+                    for detail in [false,true] {
+                        let start = vertices.count
+                        vertices.append(contentsOf: SettlementPrecinct.mesh(piece, palace: palace, detail: detail))
+                        geometry.append(start..<vertices.count)
+                    }
+                }
+            }
+            func upload<T>(_ values: [T]) -> MTLBuffer? {
+                values.withUnsafeBytes { raw in
+                    guard let start = raw.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
+                }
+            }
+            guard let indices = upload(filtered), let plots = upload(vertices) else { return nil }
+            self.indices = indices
+            self.plots = plots
+            self.cuts = ranges
+            self.pieces = geometry
+        }
+    }
+
     private struct PalaceAssets {
         static let firstLane = SettlementArt.count * 2
         static let slots = firstLane + 2
@@ -232,6 +279,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let depth: MTLDepthStencilState
         let baseSeaDepth: MTLDepthStencilState
         let meshes: [MTLBuffer]
+        let precincts: PrecinctAssets?
 
         init?(device: MTLDevice, pipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
@@ -268,6 +316,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.baseSeaDepth = sea
             self.pipeline = pipeline
             self.meshes = buffers
+            precincts = PrecinctAssets(device: device, cores: buffers)
         }
     }
 
@@ -299,6 +348,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func invalidateSettlements() {
         layoutGeneration &+= 1
         settlementLayout = nil
+        precinctDirty = true
         approachBuffer = nil
         visibleRoutes = nil
         roadSites.removeAll(keepingCapacity: true)
@@ -320,6 +370,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var settlementCapitals: [Int: Bool]?
     private(set) var drawnSettlements: [SettlementLayout.Instance] = []
     private var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
+    private var precinctIndex: [SIMD2<Float>:SettlementPrecinct.Uses] = [:]
+    private var shownPrecincts = Set<SIMD2<Float>>()
+    private var precinctDirty = false
+    private var lastPrecinctScale = 0.0
+    private var precinctBatches = Array(repeating: [PalaceAssets.Placement](),
+                                        count: PalaceAssets.firstLane + SettlementPrecinct.Piece.allCases.count * 4)
+    private var activePrecinctBatches = [Int]()
+
+    private func queuePrecinct(_ index: Int, _ instance: PalaceAssets.Placement) {
+        if precinctBatches[index].isEmpty { activePrecinctBatches.append(index) }
+        precinctBatches[index].append(instance)
+    }
+
+    private func updatePrecinctPins(_ cities: [SettlementLayout.Instance]) {
+        guard precinctDirty || !precinctIndex.isEmpty || !shownPrecincts.isEmpty else { return }
+        precinctDirty = false
+        var represented = Set<SIMD2<Float>>()
+        if palaceAssets?.precincts != nil {
+            for item in cities where precinctIndex[item.anchor] != nil {
+                guard settlementLayout?.firstCity[item.province] == item.city else { continue }
+                let projected = item.factor * Float(camera.scale)
+                if projected >= (shownPrecincts.contains(item.anchor) ? 5.6 : 6.5) { represented.insert(item.anchor) }
+            }
+        }
+        guard represented != shownPrecincts else { return }
+        shownPrecincts = represented
+        rebuildInfraLandmarks()
+    }
+
     private var marchSites: [Int: SettlementLayout.Instance] = [:]
     private var cityMarches: [String: SettlementMarch] = [:]
     private var nextCityMarches: [String: SettlementMarch] = [:]
@@ -340,7 +419,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if settlementCapitals == nil {
             var capitals: [Int: Bool] = [:]
             for n in map.meta.nations where map.meta.cities.indices.contains(n.capital) {
-                capitals[n.capital] = n.culture == "chinese"
+                // A conqueror's court does not change the original building tradition.
+                let province = map.meta.cities[n.capital].province
+                capitals[n.capital] = openingStyles.indices.contains(province) && openingStyles[province] == 0
             }
             settlementCapitals = capitals
         }
@@ -375,10 +456,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func drawSettlements(_ items: [SettlementLayout.Instance], encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
         drawnSettlements = items
         metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
-        metalLabels?.setSettlementModels(items)
+        metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
         let light = lampLevel
         for i in settlementBatches.indices { settlementBatches[i].removeAll(keepingCapacity: true) }
+        for i in activePrecinctBatches { precinctBatches[i].removeAll(keepingCapacity: true) }
+        activePrecinctBatches.removeAll(keepingCapacity: true)
         for item in items {
             let centre = SettlementArt.centre(item.shape, alternate: item.alternateWard)
             let slot = centre * 2 + (item.detailed ? 1 : 0)
@@ -388,7 +471,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let placement = PalaceAssets.Placement(scene: SIMD4(item.center.x,item.center.y,light,item.factor),
                                                    basis: SIMD4(rotation.x,rotation.y,mirror,rise),
                                                    offset: SIMD4(item.grade.x,item.grade.y,1,1))
-            settlementBatches[slot].append(placement)
+            if !shownPrecincts.isEmpty, shownPrecincts.contains(item.anchor),
+               let uses = precinctIndex[item.anchor], settlementLayout?.firstCity[item.province] == item.city {
+                queuePrecinct(slot, placement)
+                let style = openingStyles.indices.contains(item.province) ? openingStyles[item.province] : item.shape
+                let variant = (item.shape == 3 ? 2 : 0) + (item.detailed ? 1 : 0)
+                SettlementPrecinct.visit(uses, style: style, modern: item.shape == 2) { piece in
+                    queuePrecinct(PalaceAssets.firstLane + piece.rawValue * 4 + variant, placement)
+                }
+            } else {
+                settlementBatches[slot].append(placement)
+            }
             if item.medium {
                 let ward = SettlementArt.ward(item.shape, alternate: item.alternateWard) * 2 + (item.detailed ? 1 : 0)
                 settlementBatches[ward].append(placement)
@@ -425,6 +518,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0,
                                        vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride,
                                        instanceCount: bytes.count / MemoryLayout<PalaceAssets.Placement>.stride)
+            }
+        }
+        if let courts = assets.precincts {
+            for slot in activePrecinctBatches {
+                precinctBatches[slot].withUnsafeBytes { bytes in
+                    guard let start = bytes.baseAddress else { return }
+                    let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
+                    encoder.setVertexBytes(start, length: bytes.count, index: 3)
+                    if slot < PalaceAssets.firstLane {
+                        let range = courts.cuts[slot]
+                        encoder.setVertexBuffer(assets.meshes[slot], offset: 0, index: 0)
+                        encoder.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                                      indexBuffer: courts.indices, indexBufferOffset: range.lowerBound * 4,
+                                                      instanceCount: instances)
+                    } else {
+                        let range = courts.pieces[slot - PalaceAssets.firstLane]
+                        encoder.setVertexBuffer(courts.plots, offset: 0, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound,
+                                               vertexCount: range.count, instanceCount: instances)
+                    }
+                }
             }
         }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
@@ -1366,6 +1480,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         holyKey.removeAll(keepingCapacity: false)
         wonderKey.removeAll(keepingCapacity: false)
         ruinKey.removeAll(keepingCapacity: false)
+        shownPrecincts.removeAll(keepingCapacity: false)
+        precinctIndex.removeAll(keepingCapacity: false)
         scrollFrameMesh = nil
         route = nil
         simDaysPerSecond = 0
@@ -1766,6 +1882,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         instances.reserveCapacity(total)
         func add(_ points: [SIMD2<Float>], _ kind: Float, radius: Float, offset: SIMD2<Float>) {
             for point in points {
+                if kind >= 2 && shownPrecincts.contains(point) { continue }
                 instances.append(GPULandmarkInstance(worldPos: point, radius: radius * u, kind: kind, offset: offset * u))
             }
         }
@@ -1775,6 +1892,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         add(holyKey, 2, radius: 2.35, offset: SIMD2(-2.75, -2.55))
         add(wonderKey, 3, radius: 2.50, offset: SIMD2(0, -5.30))
         add(ruinKey, 4, radius: 2.00, offset: SIMD2(2.55, 2.45))
+        guard !instances.isEmpty else {
+            metalLabels?.landmarkInstances = []
+            infraLandmarks = nil
+            return
+        }
         let bytes = instances.count * MemoryLayout<GPULandmarkInstance>.stride
         if let buf = infraLandmarkPool.write(device: device, length: bytes, capacity: max(bytes, 32 * 64), { dst in
             instances.withUnsafeBytes { raw in
@@ -1834,6 +1956,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var ruinKey: [SIMD2<Float>] = []
     @discardableResult func setForts(_ points: [SIMD2<Float>], holy: [SIMD2<Float>] = [], wonders: [SIMD2<Float>] = [], ruins: [SIMD2<Float>] = []) -> Bool {
         guard points != fortKey || holy != holyKey || wonders != wonderKey || ruins != ruinKey else { return false }
+        if holy != holyKey || wonders != wonderKey || ruins != ruinKey {
+            precinctIndex = SettlementPrecinct.index(holy: holy, wonders: wonders, ruins: ruins)
+            precinctDirty = true
+        }
         fortKey = points; holyKey = holy; wonderKey = wonders; ruinKey = ruins
         rebuildInfraLandmarks()
         return true
@@ -3950,6 +4076,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             approachBuffer = nil
             roadSites.removeAll(keepingCapacity: true)
             armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
+        if precinctDirty || cities != drawnSettlements || lastPrecinctScale != camera.scale {
+            lastPrecinctScale = camera.scale
+            updatePrecinctPins(cities)
         }
         if cities != drawnSettlements {
             marchSites.removeAll(keepingCapacity: true)

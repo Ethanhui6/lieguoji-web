@@ -1433,3 +1433,243 @@ private extension TownKit {
         for i in 0...3 { tree(-2.26+Float(i)*0.46,1.92,0.78) }
     }
 }
+
+/// Only an actual status supplied by the native frame may open a precinct.
+/// A silhouette is a regional building convention, never a claim about
+/// the site's religion, construction date or identity.
+enum SettlementPrecinct {
+    struct Uses: OptionSet {
+        let rawValue: UInt8
+        static let holy = Uses(rawValue: 1)
+        static let wonder = Uses(rawValue: 2)
+        static let ruin = Uses(rawValue: 4)
+    }
+
+    enum Piece: Int, CaseIterable {
+        case lanternTower, ribbedDome, portico, stairCourt, belfry
+        case observatory, glassLantern, excavations
+        case smallWonder, smallRuin
+
+        var name: String {
+            switch self {
+            case .lanternTower: return "重檐塔院"
+            case .ribbedDome: return "鼓座穹顶院"
+            case .portico: return "石柱前廊"
+            case .stairCourt: return "层台祭院"
+            case .belfry: return "钟楼礼堂"
+            case .observatory: return "观象高阁"
+            case .glassLantern: return "玻璃灯厅"
+            case .excavations: return "断柱与基址"
+            case .smallWonder: return "前院华表"
+            case .smallRuin: return "前院遗址"
+            }
+        }
+    }
+
+    static func sanctuary(style: Int) -> Piece {
+        switch style {
+        case 0,3,4,13,15: return .lanternTower
+        case 5,8,9: return .ribbedDome
+        case 6: return .portico
+        case 10,11,12: return .stairCourt
+        default: return .belfry
+        }
+    }
+
+    /// No duplicate monuments when two or three overlays refer to one city.
+    /// Their two smaller courts have their own clear lots beside the gate.
+    static func visit(_ uses: Uses, style: Int, modern: Bool, _ add: (Piece) -> Void) {
+        if uses.contains(.holy) { add(sanctuary(style: style)) }
+        if uses.contains(.wonder) {
+            add(uses.contains(.holy) ? .smallWonder : (modern ? .glassLantern : .observatory))
+        }
+        if uses.contains(.ruin) { add(uses == .ruin ? .excavations : .smallRuin) }
+    }
+
+    static func index(holy: [SIMD2<Float>], wonders: [SIMD2<Float>], ruins: [SIMD2<Float>]) -> [SIMD2<Float>:Uses] {
+        var result = [SIMD2<Float>:Uses]()
+        for p in holy { result[p,default:[]].insert(.holy) }
+        for p in wonders { result[p,default:[]].insert(.wonder) }
+        for p in ruins { result[p,default:[]].insert(.ruin) }
+        return result
+    }
+
+    /// Select whole triangles once during asset preparation. Keep the original
+    /// vertex buffer intact for ordinary towns. The palace has a smaller,
+    /// walled northwest temple yard, independent of its axial halls.
+    static func kept(_ source: UnsafeBufferPointer<PalaceMesh.Vertex>, palace: Bool) -> [UInt32] {
+        var kept = [UInt32]()
+        kept.reserveCapacity(source.count)
+        for i in stride(from: 0, to: source.count, by: 3) {
+            let a = source[i].site, b = source[i+1].site, c = source[i+2].site
+            let center = (a + b + c) / 3
+            if palace {
+                if abs(center.x + 3.11) < 0.79 && abs(center.y + 2.56) < 0.633 { continue }
+            } else if center.x < -0.11 && center.y < -0.10 && max(a.z,b.z,c.z) > 0.017 {
+                continue
+            }
+            let n = UInt32(i)
+            kept.append(n)
+            kept.append(n+1)
+            kept.append(n+2)
+        }
+        return kept
+    }
+
+    static func mesh(_ piece: Piece, palace: Bool, detail: Bool) -> [PalaceMesh.Vertex] {
+        let kit = TownKit(detail: detail)
+        kit.precinct(piece, foot: palace ? -0.062 : 0)
+        if palace {
+            for i in kit.vertices.indices {
+                var p = kit.vertices[i].site
+                p.x = -3.11 + (p.x + 1.48) * 0.56
+                p.y = -2.56 + (p.y + 1.48) * 0.47
+                p.z = max(0, 0.052 + p.z * 0.84)
+                kit.vertices[i].site = p
+            }
+        }
+        return kit.vertices
+    }
+}
+
+private extension TownKit {
+    func precinct(_ piece: SettlementPrecinct.Piece, foot: Float) {
+        let x: Float = -1.48, y: Float = -1.82
+        let bronze = V(0.36,0.49,0.42), pale = plaster * 0.93
+        let segments = detail ? 12 : 6
+        switch piece {
+        case .smallWonder:
+            block(-2.20,-0.72,0.37,0.38,0.04,0.12,pale)
+            block(-2.20,-0.72,0.18,0.18,0.16,0.73,bronze,taper: 0.61)
+            block(-2.20,-0.72,0.24,0.24,0.89,0.08,ochre,glow: 0.39)
+            if detail {
+                ring(-2.20,-0.72,0.97,0.18,0.10,0,bronze,count: 6)
+            }
+            return
+        case .smallRuin:
+            block(-0.74,-0.72,0.45,0.42,0.04,0.05,clay)
+            block(-0.82,-0.79,0.14,0.15,0.09,0.33,pale)
+            block(-0.63,-0.75,0.12,0.12,0.09,0.18,stone)
+            if detail { block(-0.76,-0.58,0.30,0.09,0.09,0.06,stone*1.1) }
+            return
+        default: break
+        }
+
+        // Stagger the entrance, forecourt and main terrace. The fixed gap
+        // between court and road leaves room for the original gate animation.
+        block(x,-1.48,2.31,2.30,foot,0.028-foot,stone*0.93)
+        yard(x,-1.48,2.18,2.16,clay*0.92,z:0.04)
+        yard(x,-0.66,0.34,0.96,pale,z:0.047)
+        for sign in sides {
+            block(x+sign*1.11,-1.50,0.063,2.20,0.035,0.15,stone)
+            block(x+sign*0.72,-0.39,0.82,0.072,0.035,0.12,stone)
+            block(x+sign*0.28,-0.39,0.095,0.090,0.03,0.41,cedar)
+            if detail {
+                block(x+sign*0.28,-0.33,0.06,0.04,0.29,0.095,ochre,glow: 0.94)
+                block(x+sign*1.11,-1.50,0.092,2.22,0.18,0.029,tile)
+            }
+        }
+        block(x,-0.39,0.83,0.18,0.43,0.067,bronze)
+        if piece == .lanternTower { roof(x,-0.39,0.87,0.25,0.49,0.14,tile) }
+        for step in 0..<3 {
+            let h = Float(step)
+            block(x,-1.02-h*0.093,0.64-h*0.06,0.095,0.043,0.047*(h+1),pale)
+        }
+        block(x,y,1.72,1.22,0.041,0.149,stone*1.20,taper: 0.94)
+        switch piece {
+        case .lanternTower:
+            if detail {
+                for side in sides {
+                    block(x+side*0.71,y,0.058,0.69,0.19,0.10,cedar)
+                    for bay in -1...1 {
+                        block(x+side*0.71,y+Float(bay)*0.29,0.056,0.057,0.29,0.14,ochre,glow:0.63)
+                    }
+                }
+            }
+            for tier in 0..<4 {
+                let h = Float(tier), z = 0.19+h*0.385, w = 1.31-h*0.16
+                block(x,y,w*0.61,w*0.59,z,0.266,timber)
+                openings(x,y,w*0.61,w*0.59,z,0.266)
+                roof(x,y,w,w*0.88,z+0.258,0.255,tile*1.14,ridge: 0.27)
+                if detail {
+                    for s in sides {
+                        // Short ridge caps sit directly on the two gable ridges.
+                        block(x+w*s*0.29,y,0.062,0.035,z+0.355,0.090,ochre)
+                    }
+                }
+            }
+            ring(x,y,1.845,0.32,0.07,0,ochre,count: segments)
+        case .ribbedDome:
+            block(x,y,1.19,1.00,0.19,0.60,pale)
+            openings(x,y,1.19,1.00,0.19,0.60,bays: 5)
+            ring(x,y,0.79,0.20,0.51,0.51,bronze,count: segments)
+            ring(x,y,0.99,0.24,0.55,0.49,blue,count: segments)
+            ring(x,y,1.23,0.26,0.49,0.24,blue*1.1,count: segments)
+            ring(x,y,1.49,0.12,0.24,0,blue*1.2,count: segments)
+            for s in sides {
+                let u = x+s*0.695
+                ring(u,y+0.39,0.19,0.98,0.117,0.085,pale,count: 6)
+                ring(u,y+0.39,1.17,0.10,0.145,0.145,bronze,count: 6,close: true)
+                ring(u,y+0.39,1.27,0.31,0.114,0,blue,count: 6)
+            }
+            if detail { block(x,y,1.58,0.037,0.037,0.20,ochre) }
+        case .portico:
+            block(x,y-0.15,1.12,0.56,0.19,0.75,stone)
+            openings(x,y-0.15,1.12,0.56,0.19,0.75)
+            for i in 0..<6 {
+                let u = x+Float(i)*0.26-0.65
+                for s in sides {
+                    ring(u,y+0.45*s,0.19,0.74,0.074,0.058,pale,count:detail ? 8 : 4)
+                    if detail { block(u,y+0.45*s,0.19,0.19,0.87,0.08,pale) }
+                }
+            }
+            block(x,y,1.59,1.12,0.93,0.11,pale)
+            roof(x,y,1.64,1.23,1.04,0.41,brick,ridge: 0.92,across: true)
+        case .stairCourt:
+            for i in 0..<4 {
+                let n = Float(i), w = 1.52-0.24*n, d = 1.02-0.17*n
+                block(x,y-0.09,w,d,0.19+n*0.20,0.20,clay*(1.09-n*0.064),taper:0.90)
+                block(x,y+0.495-n*0.087,0.29,0.09,0.19,0.20*(n+1),pale)
+            }
+            house(x,y-0.09,0.59,0.48,0.36,walls: pale,tiles: brick,rise: 0.16,base: 0.99)
+        case .belfry:
+            house(x,y-0.14,1.44,0.75,0.66,walls: pale,tiles: tile,rise: 0.47,base: 0.19)
+            block(x,y+0.28,0.51,0.50,0.19,1.17,stone*1.1)
+            openings(x,y+0.28,0.51,0.50,0.19,1.17)
+            block(x,y+0.28,0.59,0.56,1.36,0.09,pale)
+            roof(x,y+0.28,0.60,0.60,1.45,0.68,tile,ridge:0.08)
+        case .observatory:
+            for i in 0..<3 {
+                let n = Float(i), r = 0.55-n*0.094, z = 0.19+n*0.39
+                ring(x,y,z,0.31,r,r*0.82,stone*1.12,count: 8)
+                ring(x,y,z+0.31,0.08,r*1.11,r*1.11,bronze,count: 8,close:true)
+            }
+            for s in sides { block(x+0.22*s,y,0.051,0.054,1.36,0.34,timber) }
+            ring(x,y,1.45,0.23,0.025,0.216,ochre,count: segments)
+            ring(x,y,1.68,0.23,0.216,0,ochre,count: segments)
+        case .glassLantern:
+            for s in sides {
+                block(x+0.57*s,y,0.24,0.84,0.19,1.40,pale)
+                if detail {
+                    for i in 0..<6 { block(x+0.57*s,y+0.426,0.18,0.021,0.32+Float(i)*0.21,0.076,blue,glow: 0.54) }
+                }
+            }
+            block(x,y,0.89,0.69,0.19,1.17,blue)
+            block(x,y,1.49,1.02,1.59,0.10,stone)
+            for i in -2...2 {
+                block(x+Float(i)*0.17,y+0.354,0.024,0.03,0.19,1.40,bronze)
+            }
+        case .excavations:
+            // Exposed masonry and varying column heights identify an excavation.
+            for i in 0..<5 {
+                let u = x-0.61+Float(i)*0.30
+                let h: Float = [0.91,0.37,0.23,0.66,1.03][i]
+                ring(u,y-0.28,0.19,h,0.105,0.085,pale,count:segments,close:true)
+                if i == 0 || i == 4 { block(u,y-0.28,0.23,0.22,0.19+h,0.063,stone) }
+                block(u,y+0.31,0.22,0.16,0.19,0.115+Float(i%3)*0.06,stone)
+            }
+            block(x,y+0.08,0.86,0.18,0.19,0.16,bronze)
+        case .smallWonder,.smallRuin: break
+        }
+    }
+}

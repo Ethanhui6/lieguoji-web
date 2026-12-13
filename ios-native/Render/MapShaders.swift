@@ -444,13 +444,38 @@ extension MapRenderer {
             shimmer += glint * stream * centerDepth * smoothstep(5.0, 18.0, in.scale) * 0.095;
         }
         waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
+        // Keep the bed fixed under the moving current. Fade to the original
+        // cross-section on small streams, historic lake rings and the outlet.
+        float bankDetail = u.fxParams2.z > 0.5
+            ? smoothstep(5.0,16.0,in.scale)*stream*(1.0-mouth)*(1.0-smoothstep(0.16,0.48,fw))
+            : 0.0;
+        float sediment = 0.0;
+        if (u.fxParams2.z > 0.5 && in.scale > 4.0 &&
+            (outerEdge > waterMask || (bankDetail > 0.0 && a > 0.30))) {
+            sediment = vnoise(in.world * float2(1.32,1.81)) - 0.5;
+        }
+        float bar = 0.0, damp = 0.0;
+        if (bankDetail > 0.0 && a > 0.30) {
+            // The two banks see opposing phases along one continuous run.
+            // All pigment stays inside the original surveyed strip.
+            float amount = bankDetail*smoothstep(0.30,0.49,a);
+            float bend = in.uv.x*sin(in.uv.y*0.61 + sediment*1.25);
+            float sand = smoothstep(0.19,0.83,0.5+sediment*0.94+bend*0.31);
+            float lip = mix(0.81,0.66,sand);
+            float wetSoil = 1.0-smoothstep(0.78+0.08*sediment-fw,0.96+fw,a);
+            float channel = 1.0-smoothstep(lip-0.055-fw,lip+0.067+fw,a);
+            outerEdge = mix(outerEdge,wetSoil,amount);
+            waterMask = mix(waterMask,min(channel,wetSoil),amount);
+            bar = amount*sand*smoothstep(0.35,0.58,a)*(1.0-smoothstep(lip,lip+0.16,a));
+            damp = amount*(0.42+0.48*sand)*(1.0-smoothstep(lip,0.98,a));
+        }
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
         float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
-        if (u.fxParams2.z > 0.5 && in.scale > 4.0 && bankRing > 0.0) {
-            float sediment = vnoise(in.world * float2(1.32, 1.81)) - 0.5;
-            rimGlow *= 1.0 + sediment * smoothstep(4.0, 16.0, in.scale);
-        }
+        rimGlow *= 1.0 + sediment * smoothstep(4.0, 16.0, in.scale);
         float3 bankTint = clamp(rp.bankColor.rgb + float3(0.18, 0.16, 0.12) * rimGlow, 0.0, 1.0);
+        float3 silt = mix(rp.bankColor.rgb,rp.shallowColor.rgb,0.47) + float3(0.18,0.11,0.025);
+        waterRGB = mix(waterRGB,silt,bar*0.56);
+        bankTint = mix(bankTint,silt,damp*0.61);
         float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
         // Let the dark banks end before the current. Keep water over the
         // land right through the bend, then dissolve it into the shoal.

@@ -5,6 +5,30 @@ import Foundation
 /// 军令 on a live app world: split, merge, reinforce, hold, hand back, rename and disband keep the
 /// run consistent and the simulation keeps running; the new panels' data decodes.
 final class ArmyCommandsTests: XCTestCase {
+    func testBlockedHoldAndStopRetireTheSameRoute() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let data = try Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json"))
+        defer { Session.uninstall(); UnitKinds.enabled = false; DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil }
+        for hold in [true, false] {
+            let engine = try NativeEngine(world: data)
+            engine.enableAppRules()
+            let r = engine.run
+            let unit = try XCTUnwrap(Armies.space(r).first {
+                !$0.travel.isNull && $0.army.status.asString == "idle" && !CarrierTransit.inService(r, $0.army.id.asString)
+            })
+            let id = unit.army.id.asString
+            let bridge = try XCTUnwrap(Armies.bridge)
+            let before = bridge.graph.location(bridge.travel(unit.travel)).point
+            r.armyPositions.records[id].status = JS("blocked")
+            let result = hold ? engine.holdArmy(id) : engine.order(armyId: id, provinceIndex: -1)
+            XCTAssertTrue(result.ok, result.reason)
+            let after = bridge.travel(r.armyPositions.records[id])
+            XCTAssertEqual(after.status, .halted)
+            XCTAssertEqual(bridge.graph.location(after).point, before)
+            XCTAssertTrue(r.voyages.manualArmies.asArray.contains { $0.asString == id })
+        }
+    }
+
     func testArmyOrdersKeepTheRunPlayable() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let resources = dir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")

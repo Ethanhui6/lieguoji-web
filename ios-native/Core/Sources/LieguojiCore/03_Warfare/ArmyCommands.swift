@@ -70,8 +70,12 @@ extension NativeEngine {
     /// 驻守: stop where it stands and stay (the AI no longer moves it).
     public func holdArmy(_ id: String) -> (ok: Bool, reason: String) {
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
-        if !CarrierTransit.inService(run,id) && run.armyPositions.records[id].status.asString == "moving" {
-            _ = order(armyId: id, provinceIndex: -1)
+        let travel = run.armyPositions.records[id].status.asString
+        if !CarrierTransit.inService(run, id) && (travel == "moving" || travel == "blocked") {
+            // Both entry points retire the active route at its current point.
+            // A loaded passenger remains under the carrier's authority.
+            let stop = order(armyId: id, provinceIndex: -1)
+            guard stop.ok else { return stop }
         }
         clearArmyWaypoints(id)
         setManual(id, true)

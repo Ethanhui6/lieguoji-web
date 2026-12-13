@@ -33,6 +33,64 @@ final class LandformMarchTests: XCTestCase {
         return try TravelGraph(data: d)
     }
 
+    private func lakeAcrossUpperPass() -> LakeBarrier {
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        // The upper pass crosses this lake at (5, 2.5), with both
+        // centres on dry ground. The lower valley is completely clear.
+        let tri: [Float] = [4, 1, 6, 1, 5, 4]
+        return LakeBarrier(map, rivers: tri + tri)
+    }
+
+    func testLakeDetourUsesDryGatesAndDoesNotLeakIntoCachedGraph() throws {
+        let original = try diamond()
+        let table: [UInt8] = [1,1,1,1]
+        func route(_ graph: TravelGraph) -> [Int]? {
+            graph.corridorPathCached(from: 0, to: 3, allowTable: table, allowHash: 1)?.nodes
+        }
+        XCTAssertEqual(route(original), [0,3])
+        var wet = original
+        let water = lakeAcrossUpperPass()
+        wet.installLakes(water, scale: 1, source: water.encoded)
+        XCTAssertEqual(route(wet), [0,1,2,3])
+        XCTAssertEqual(route(wet), [0,1,2,3])
+        XCTAssertEqual(route(original), [0,3])
+        XCTAssertNil(wet.path(from: 0, to: 3, allowSea: false, canEnterProvince: { $0 != 1 }))
+        XCTAssertEqual(wet.path(from: 0, to: 3, allowSea: false, canEnterProvince: { _ in true },
+                                aStar: true)?.nodes, [0,1,2,3])
+        XCTAssertTrue(wet.landRouteIsDry([0,1,2,3], origin: wet.centers[0], destination: wet.targets[3]))
+        XCTAssertFalse(wet.landRouteIsDry([0,3], origin: wet.centers[0], destination: wet.targets[3]))
+    }
+
+    func testSavedRouteOnlyChecksRemainingDistanceAndLocalOrdersStopAtDestination() throws {
+        var g = try diamond()
+        let water = lakeAcrossUpperPass()
+        g.installLakes(water, scale: 1, source: water.encoded)
+        let rules = ForceMotion.Rules(canEnter: { _,_ in true }, speed: { _,_ in 1 })
+        var inbound = ArmyTravel(origin: g.centers[0], nodes: [0,3])
+        let leg = try XCTUnwrap(g.segment(inbound))
+        var marches = [inbound]
+        _ = ForceMotion.phase(&marches, graph: g, seconds: 100, rules: rules, stopAtEvent: false)
+        XCTAssertEqual(marches[0].status, .blocked)
+        XCTAssertEqual(g.location(marches[0]).point, inbound.origin)
+        inbound.crossed = true
+        inbound.offset = leg.distance * 0.9
+        XCTAssertTrue(g.remainingLegIsDry(inbound, leg))
+        var local = ArmyTravel(origin: TravelPoint(x: 3, y: 2), nodes: [0])
+        local.status = .moving
+        local.destination = TravelPoint(x: 7, y: 2)
+        XCTAssertFalse(g.landRouteIsDry(local.nodes, origin: local.origin, destination: local.destination))
+        var dry = local
+        dry.destination = TravelPoint(x: 3.5, y: 2)
+        marches = [local,dry,inbound]
+        _ = ForceMotion.phase(&marches, graph: g, seconds: 100, rules: rules, stopAtEvent: false)
+        XCTAssertEqual(marches[0].status, .blocked)
+        XCTAssertEqual(marches[1].status, .arrived)
+        XCTAssertEqual(marches[1].leg, 0)
+        XCTAssertEqual(g.location(marches[1]).point, dry.destination)
+        XCTAssertEqual(marches[2].status, .arrived)
+    }
+
     private func seconds(_ g: TravelGraph, route: [Int]) -> Double {
         var motions = [ArmyTravel(origin: g.centers[0], nodes: route)]
         let rules = ForceMotion.Rules(canEnter: { _,_ in true }, speed: { _, cell in

@@ -99,6 +99,51 @@ public enum ArmyOrders {
         snap.nations[nation] = entry
     }
 
+    /// Validate the untravelled polyline, not the original start-to-end
+    /// chord. Past crossings, ship records and valid current orders stay put.
+    static func recoverLakeRoutes(_ r: JS, bridge: ForceBridge) {
+        let graph = bridge.graph
+        let records = r.armyPositions.records
+        var changed = false
+        for army in r.world.armies.asArray {
+            let id = army.id.asString
+            let rec = records[id]
+            guard rec.status.optionalString == "moving", !CarrierTransit.inService(r, id) else { continue }
+            let old = bridge.travel(rec)
+            guard old.nodes.count == rec.nodes.length, old.nodes.indices.contains(old.leg),
+                  let end = old.nodes.last, let segment = graph.segment(old) else { continue }
+            let here = graph.location(old)
+            let suffix = old.nodes.dropFirst(old.leg)
+            guard !graph.isSea(here.cell), !suffix.contains(where: graph.isSea) else { continue }
+            let last = old.destination ?? graph.centers[end]
+            let tailOK = old.leg+1 >= old.nodes.count-1 ||
+                graph.landRouteIsDry(Array(suffix.dropFirst()), origin: segment.end, destination: last)
+            guard !tailOK || !graph.remainingLegIsDry(old, segment) else { continue }
+            let nation = army.nationId.asString
+            let retreat = army.status.optionalString == "retreating"
+            let table = cachedTraverseTable(r, nation: nation, anchor: nil, retreat: retreat).table
+            let next = rec.clone()
+            if !graph.isLakePoint(here.point),
+               let path = graph.exactPath(from: here.cell, to: end, origin: here.point,
+                    destination: last, allowSea: false,
+                    canEnterProvince: { table.indices.contains($0) && table[$0] != 0 }, allowTable: table) {
+                var fresh = ArmyTravel(origin: here.point, nodes: path.nodes)
+                fresh.destination = last
+                fresh.status = EncounterGeometry.touching(here.point, last) ? .arrived : .moving
+                next.version = JS(2)
+                bridge.write(fresh, to: next)
+            } else {
+                next.status = JS.str("blocked")
+            }
+            records[id] = next
+            changed = true
+        }
+        if changed {
+            bridge.invalidateForcesCache()
+            RunWindow.noteTravelRecordMutation()
+        }
+    }
+
     // MARK: Geography (travelFeatures47, provinceGeography47)
     struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
     static var cache: (weakBridge: WeakBridge, value: Geography)?
@@ -110,14 +155,14 @@ public enum ArmyOrders {
             feature[start] = next; var queue = [start], k = 0
             while k < queue.count {
                 let a = queue[k]; k += 1
-                for l in g.linkStart[a]..<g.linkStart[a + 1] { let b = g.linkTo[l]; if feature[b] < 0 && g.isSea(b) == g.isSea(start) { feature[b] = next; queue.append(b) } }
+                for l in g.linkStart[a]..<g.linkStart[a + 1] { let b = g.linkTo[l]; if feature[b] < 0 && g.isSea(b) == g.isSea(start) && g.landLinkIsDry(l) { feature[b] = next; queue.append(b) } }
             }
             next += 1
         }
         var coasts = Set<Int>(), provinceFeature = [String: Int]()
         for (i, p) in r.world.provinces.asArray.enumerated() {
             if let cell = Armies.homeCells[p.id.asString].flatMap({ g.cell(id: $0) }), cell >= 0 && cell < feature.count { provinceFeature[p.id.asString] = feature[cell] }
-            if g.byProvince.indices.contains(i), g.byProvince[i].contains(where: { c in (g.linkStart[c]..<g.linkStart[c + 1]).contains { g.isSea(g.linkTo[$0]) } }) { coasts.insert(i) }
+            if g.byProvince.indices.contains(i), g.byProvince[i].contains(where: { c in (g.linkStart[c]..<g.linkStart[c + 1]).contains { g.isSea(g.linkTo[$0]) && g.mayBoard($0) } }) { coasts.insert(i) }
         }
         let value = Geography(cellFeature: feature, coasts: coasts, provinceFeature: provinceFeature)
         cache = (WeakBridge(bridge), value)
@@ -267,6 +312,7 @@ public enum ArmyOrders {
                 head += 1
                 for i in g.linkStart[a]..<g.linkStart[a+1] {
                     let b = g.linkTo[i], provinceB = Int(g.provinces[b])
+                    guard g.landLinkIsDry(i) else { continue }
                     guard b != goal else { return [] }
                     if provinceB < 0 {
                         if ports.contains(provinceA) &&
@@ -278,7 +324,7 @@ public enum ArmyOrders {
                     // Bound prefix cost far below the 1e9 forbidden-embark penalty.
                     guard queue.count < 2048,
                           let k = (g.linkStart[b]..<g.linkStart[b+1]).first(where: { g.linkTo[$0] == a }),
-                          (0...1024).contains(g.linkCost[k] * g.appCellTerrainMult[a]
+                          g.landLinkIsDry(k), (0...1024).contains(g.linkCost[k] * g.appCellTerrainMult[a]
                               * (1 + Double(max(0,Int(access[provinceA])-3)) * 1.15)) else { return [] }
                     queue.append(b)
                 }
@@ -616,7 +662,23 @@ public enum ArmyOrders {
                     priority: 2
                 )
             }
+            let point = g.location(travel).point
+            let destination = appFast ? g.targets[province] : g.centers[target]
             var foundPath: (nodes: [Int], cost: Double)? = nil
+            var lakeObstruction = false
+            // A shared route is keyed by cell. A unit may be standing on a
+            // different bank in that same cell, including a mid-leg re-order.
+            func verifyShore(_ sea: Bool) {
+                guard g.lakeSource != nil else { return }
+                if let path = foundPath {
+                    if g.landRouteIsDry(path.nodes, origin: point, destination: destination) { return }
+                    lakeObstruction = true
+                } else if !g.needsExactDeparture(from: here.cell, at: point) { return }
+                foundPath = g.exactPath(from: here.cell, to: target, origin: point, destination: destination,
+                    allowSea: sea, canEnterProvince: { allowTbl.indices.contains($0) && allowTbl[$0] != 0 },
+                    embark: sea ? embark : nil, seaRate: sea && appFast ? (isCampaignAmphibious ? 0.35 : 0.5) : 1,
+                    terrainCost: appFast, allowTable: allowTbl)
+            }
             if sameLandComp && !isCampaignAmphibious {
                 if UnitKinds.enabled {
                     foundPath = g.corridorPathCached(from: here.cell, to: target, allowTable: allowTbl, allowHash: allowEntry.hash, terrainCost: true)
@@ -625,6 +687,9 @@ public enum ArmyOrders {
                         q >= 0 && q < allowTbl.count && allowTbl[q] != 0
                     }, embark: nil, aStar: true, seaRate: 1, terrainCost: true)
                 }
+            }
+            if !isCampaignAmphibious && (sameLandComp || g.needsExactDeparture(from: here.cell, at: point)) {
+                verifyShore(false)
             }
             // Only reuse a passed preflight across this synchronous graph lookup.
             // A later army or a later resolve must see the current reservations.
@@ -656,9 +721,22 @@ public enum ArmyOrders {
                             q >= 0 && q < allowTbl.count && allowTbl[q] != 0
                         }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
                     }
+                    verifyShore(allowSea)
                 }
             }
-            guard let path = foundPath else { return .failure(Refused(reason: allowSea ? "没有符合当前外交通行限制的海陆路线。" : "重编期间保留陆上行军，暂不能进入海域。")) }
+            guard let path = foundPath else {
+                // A blocked direct edge may have been excluded before a route
+                // was built. Only name the lake when this precise leg intersects it.
+                if player, g.lakeSource != nil, !g.isSea(here.cell), !g.isSea(target),
+                   let edge = g.link(from: here.cell, to: target),
+                   g.crossesLake(point, g.gates[edge]) || g.crossesLake(g.gates[edge], destination) {
+                    return .failure(Refused(reason: "直达岸路被湖面阻断，当前没有可通行的绕行路线。请改选同岸地点或安排合法运输。"))
+                }
+                if lakeObstruction {
+                    return .failure(Refused(reason: "湖面阻断当前路线，未找到可通行的岸路。请改选同岸地点或安排合法运输。"))
+                }
+                return .failure(Refused(reason: allowSea ? "未找到可通行的海陆路线，请检查岸路、通行权与可用港口。" : "重编期间保留陆上行军，暂不能进入海域。"))
+            }
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
             if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
                 if let firstWaterIdx = path.nodes.firstIndex(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
@@ -697,7 +775,6 @@ public enum ArmyOrders {
                     }
                 }
             }
-            let point = g.location(travel).point
             let t = JS.object()
             t.version = JS(1); t.armyId = JS(id); t.origin = ForceBridge.json(point); t.nodes = .array(path.nodes.map { JS(Int(g.ids[$0])) })
             t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS(path.nodes.count == 1 ? "arrived" : "moving")

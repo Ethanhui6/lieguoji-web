@@ -1217,6 +1217,10 @@ extension NativeEngine {
                         routeNoteCache[id] = (noteKey, builtNote)
                     }
                 }
+            } else if travelStatus == "blocked", let bridge,
+                      let leg = bridge.graph.segment(bridge.travel(v.travel)),
+                      !bridge.graph.remainingLegIsDry(bridge.travel(v.travel), leg) {
+                routeNote = "前方湖面阻隔，请重新指定可达的岸上目标"
             } else if canExplain && travelStatus == "blocked" {
                 routeNote = autoReason.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(autoReason)"
             } else if canExplain {

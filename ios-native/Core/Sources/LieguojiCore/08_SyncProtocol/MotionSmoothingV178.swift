@@ -53,7 +53,7 @@ public enum MotionSmoothingV178 {
             return r.armyPositions.isNull && r.world.provinces.length == 0 // 纯逻辑运行态无地图。
         }
         let scale = r.scale.optionalNumber ?? 1.0
-        return distance(pa, pb) <= mergeContactRadius(scale: scale)
+        return distance(pa, pb) <= mergeContactRadius(scale: scale) && Armies.bridge?.graph.crossesLake(pa, pb) != true
     }
 
     /// 为 `donor` 下达指向 `anchor` 实时坐标的真实行军路线并登记 `mergingInto` 状态（彻底告别瞬移吸合）。
@@ -73,7 +73,15 @@ public enum MotionSmoothingV178 {
         let nation = donorArmy.nationId.asString
 
         let pathNodes: [Int]
-        if donorLoc.cell == anchorLoc.cell {
+        if g.lakeSource != nil {
+            guard let found = g.exactPath(from: donorLoc.cell, to: anchorLoc.cell,
+                    origin: donorLoc.point, destination: anchorLoc.point, allowSea: false,
+                    canEnterProvince: { q in
+                        guard q >= 0, q < r.world.provinces.length else { return false }
+                        return RunWindow.access(r, nation, r.world.provinces[q].controller.asString)
+                    }) else { return false }
+            pathNodes = found.nodes
+        } else if donorLoc.cell == anchorLoc.cell {
             pathNodes = [donorLoc.cell]
         } else if let found = g.path(from: donorLoc.cell, to: anchorLoc.cell, allowSea: false, canEnterProvince: { q in
             guard q >= 0, q < r.world.provinces.length else { return false }

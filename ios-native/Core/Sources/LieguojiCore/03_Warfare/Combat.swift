@@ -396,7 +396,8 @@ public struct ContactMotion {
                 continue
             }
             guard let seg = graph.segment(s) else { continue }
-            if !seg.local && !s.crossed && (s.offset == 0 || s.offset == seg.toGate) && !rules.canEnter(forces[i], seg.b) {
+            if !graph.remainingLegIsDry(s, seg) ||
+                (!seg.local && !s.crossed && (s.offset == 0 || s.offset == seg.toGate) && !rules.canEnter(forces[i], seg.b)) {
                 forces[i].travel.status = .blocked
                 continue
             }

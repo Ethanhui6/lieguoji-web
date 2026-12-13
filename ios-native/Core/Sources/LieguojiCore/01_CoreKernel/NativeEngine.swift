@@ -351,6 +351,8 @@ public final class NativeEngine {
         // Finish all fallible decoding before touching the active world's global hooks.
         let diplomacy = Data(statics.diplomacy.json.utf8)
         let decodedDiplomacy = try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy)
+        let navalFacts = statics.sea.isNull ? nil : Naval.Sea(statics.sea)
+        if let navalFacts { graph.restrictLakeBoarding(navalFacts) }
         self.travelGraph = graph
         if changed {
             cachedStaticsHash = nil
@@ -372,7 +374,7 @@ public final class NativeEngine {
         War26.ports = statics.seaPorts.asArray.map { ($0[0].asString, $0[1].asInt) }
         Session.engine = DeclarationEngine(statics: decodedDiplomacy)
         ArmyOrders.cache = nil
-        Naval.sea = statics.sea.isNull ? nil : Naval.Sea(statics.sea); Naval.cellsCache = nil
+        Naval.sea = navalFacts; Naval.cellsCache = nil
         RunWindow.afterOccupation = nil
     }
     /// The world map (`{bin, meta}` of the bridge) the statics carry, as JSON.

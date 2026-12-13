@@ -77,6 +77,97 @@ public struct TravelGraph: Sendable {
     private(set) var lakeSource: String?
     private(set) var lakeScale: Double = 1
     private var lakes: LakeBarrier?
+    // A centre-to-gate segment, a gate-to-centre segment and the last
+    // gate-to-city segment can have three different permissions.
+    private var lakeLinks = [UInt8]()
+
+    @inline(__always) func landLinkIsDry(_ k: Int) -> Bool {
+        lakeLinks.isEmpty || lakeLinks[k] & 3 == 0
+    }
+
+    func isLakePoint(_ point: TravelPoint) -> Bool {
+        lakes?.contains(TravelPoint(x: point.x / lakeScale, y: point.y / lakeScale)) == true
+    }
+
+    // Some historical inland seas are intentionally navigable. Keep every
+    // component with an actual port. Only disallow new boarding into a closed
+    // lake basin, never release passengers or rewrite sea node IDs.
+    mutating func restrictLakeBoarding(_ sea: Naval.Sea) {
+        guard lakes != nil else { return }
+        let served = Set(sea.ports.map { sea.component($0.node) })
+        var closed = Set<Int>()
+        for i in centers.indices where isSea(i) {
+            let component = sea.component(Int(faces[i]))
+            guard component >= 0, !served.contains(component), !closed.contains(component) else { continue }
+            if isLakePoint(centers[i]) { closed.insert(component) }
+        }
+        guard !closed.isEmpty else { return }
+        var didChange = false
+        for a in centers.indices where !isSea(a) {
+            for k in linkStart[a]..<linkStart[a+1] {
+                let b = linkTo[k]
+                if isSea(b), closed.contains(sea.component(Int(faces[b]))), lakeLinks[k] & 8 == 0 {
+                    lakeLinks[k] |= 8
+                    didChange = true
+                }
+            }
+        }
+        if didChange {
+            flowStore = FlowFieldStore(landformSource: flowStore.landformSource, landformBands: flowStore.landformBands)
+        }
+    }
+
+    @inline(__always) func mayBoard(_ k: Int) -> Bool {
+        lakeLinks.isEmpty || lakeLinks[k] & 8 == 0
+    }
+
+    func needsExactDeparture(from cell: Int, at point: TravelPoint) -> Bool {
+        guard !lakeLinks.isEmpty, centers.indices.contains(cell), centers[cell] != point else { return false }
+        return (linkStart[cell]..<linkStart[cell+1]).contains { lakeLinks[$0] & 1 != 0 }
+    }
+
+    /// Exact coordinates must not be reused through node-only route caches.
+    /// This also covers orders issued halfway through a previous leg.
+    func landRouteIsDry(_ nodes: [Int], origin: TravelPoint, destination: TravelPoint?) -> Bool {
+        guard let first = nodes.first, centers.indices.contains(first) else { return false }
+        guard lakes != nil else { return true }
+        if nodes.count == 1 {
+            return isSea(first) || !crossesLake(origin, destination ?? origin)
+        }
+        for i in 1..<nodes.count {
+            let a = nodes[i-1], b = nodes[i]
+            guard centers.indices.contains(b), let k = link(from: a, to: b) else { return false }
+            if !mayBoard(k) { return false }
+            if isSea(a) || isSea(b) { continue }
+            if i == 1 {
+                if crossesLake(origin, gates[k]) { return false }
+            } else if lakeLinks[k] & 1 != 0 { return false }
+            if i == nodes.count-1, let destination {
+                if crossesLake(gates[k], destination) { return false }
+            } else if lakeLinks[k] & 2 != 0 { return false }
+        }
+        return true
+    }
+
+    /// Recheck only the untravelled portion of a saved order. Never snap
+    /// back to the starting centre, and leave valid ship legs to transport.
+    func remainingLegIsDry(_ s: ArmyTravel, _ leg: TravelSegment) -> Bool {
+        guard lakes != nil, !isSea(leg.a) else { return true }
+        if isSea(leg.b) {
+            return s.crossed || link(from: leg.a, to: leg.b).map { mayBoard($0) } == true
+        }
+        if leg.local { return !crossesLake(location(s).point, leg.end) }
+        guard let k = link(from: leg.a, to: leg.b) else { return false }
+        if !s.crossed {
+            if leg.start != centers[leg.a] || lakeLinks[k] & 1 != 0 {
+                let at = s.offset == 0 ? leg.start : location(s).point
+                if crossesLake(at, leg.gate) { return false }
+            }
+        }
+        if leg.end == centers[leg.b] && lakeLinks[k] & 2 == 0 { return true }
+        return !crossesLake(s.crossed ? location(s).point : leg.gate, leg.end)
+    }
+
 
     mutating func installLakes(_ water: LakeBarrier, scale: Double, source: String?) {
         guard !water.isEmpty, scale.isFinite, scale > 0 else { return }
@@ -84,6 +175,21 @@ public struct TravelGraph: Sendable {
         lakes = water
         lakeSource = source
         lakeScale = scale
+        var mask = [UInt8](repeating: 0, count: linkTo.count)
+        for a in centers.indices where !isSea(a) {
+            for k in linkStart[a]..<linkStart[a+1] {
+                let b = linkTo[k]
+                guard !isSea(b) else { continue }
+                let q = Int(provinces[b])
+                let gate = gates[k]
+                if crossesLake(centers[a], gate) { mask[k] |= 1 }
+                if crossesLake(gate, centers[b]) { mask[k] |= 2 }
+                if targetCell(province: q) == b, targets.indices.contains(q) {
+                    if crossesLake(gate, targets[q]) { mask[k] |= 4 }
+                } else if mask[k] & 2 != 0 { mask[k] |= 4 }
+            }
+        }
+        lakeLinks = mask
         flowStore = FlowFieldStore(landformSource: flowStore.landformSource, landformBands: flowStore.landformBands)
     }
 
@@ -993,13 +1099,45 @@ public struct TravelGraph: Sendable {
         flowStore.returnScratch(s)
     }
 
+    // A cached candidate may be unsafe from a different point of the
+    // same cell. Re-run with exact endpoints only in that case.
+    func exactPath(from start: Int, to end: Int, origin: TravelPoint, destination: TravelPoint,
+                   allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)? = nil,
+                   seaRate: Double = 1, terrainCost: Bool = true, allowTable: [UInt8]? = nil)
+        -> (nodes: [Int], cost: Double)? {
+        guard centers.indices.contains(start), centers.indices.contains(end) else { return nil }
+        let scratch = borrowScratch()
+        defer { returnScratch(scratch) }
+        func search(_ a: Int, at point: TravelPoint) -> (nodes: [Int], cost: Double)? {
+            path0WithScratch(scratch, from: a, to: end, allowSea: allowSea,
+                canEnterProvince: canEnterProvince, embark: embark, aStar: true, seaRate: seaRate,
+                terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable, origin: point, destination: destination)
+        }
+        if start != end || isSea(start) || !crossesLake(origin, destination) {
+            return search(start, at: origin)
+        }
+        // A single mesh face can straddle a lake. Leave through an actual
+        // dry gate and come back on the destination's side, if possible.
+        var best: (nodes: [Int], cost: Double)?
+        for k in linkStart[start]..<linkStart[start+1] {
+            let a = linkTo[k]
+            guard a != start, !isSea(a), canEnterProvince(Int(provinces[a])),
+                  !crossesLake(origin, gates[k]), !crossesLake(gates[k], centers[a]),
+                  let suffix = search(a, at: centers[a]) else { continue }
+            let cost = suffix.cost + linkCost[k] * (terrainCost ? appCellTerrainMult[a] : 1)
+            if cost < (best?.cost ?? .infinity) { best = ([start] + suffix.nodes, cost) }
+        }
+        return best
+    }
+
     func path0(from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32 = 0, allowTable: [UInt8]? = nil) -> (nodes: [Int], cost: Double)? {
         let scratch = borrowScratch()
         defer { returnScratch(scratch) }
         return path0WithScratch(scratch, from: start, to: end, allowSea: allowSea, canEnterProvince: canEnterProvince, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: corridorGen, allowTable: allowTable)
     }
 
-    private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32, allowTable: [UInt8]? = nil) -> (nodes: [Int], cost: Double)? {
+    private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32, allowTable: [UInt8]? = nil,
+                                  origin: TravelPoint? = nil, destination: TravelPoint? = nil) -> (nodes: [Int], cost: Double)? {
         guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
         let gen = scratch.nextGen()
         let useCorridor = corridorGen != 0
@@ -1051,7 +1189,15 @@ public struct TravelGraph: Sendable {
             scratch.settledStamp[a] = gen
             for k in linkStart[a]..<linkStart[a + 1] {
                 let b = linkTo[k]
-                if scratch.settledStamp[b] == gen || !enter(b) { continue }
+                if scratch.settledStamp[b] == gen || !enter(b) || !mayBoard(k) { continue }
+                if !lakeLinks.isEmpty && aProv >= 0 && provinces[b] >= 0 {
+                    if a == start, let origin {
+                        if crossesLake(origin, gates[k]) { continue }
+                    } else if lakeLinks[k] & 1 != 0 { continue }
+                    if b == end, let destination {
+                        if crossesLake(gates[k], destination) { continue }
+                    } else if lakeLinks[k] & (b == end ? 4 : 2) != 0 { continue }
+                }
                 var step = linkCost[k]
                 let bProv = provinces[b]
                 if seaRate != 1, aProv < 0, bProv < 0 { step *= seaRate }
@@ -1226,7 +1372,10 @@ public enum ForceMotion {
             for i in forces.indices where forces[i].status != .arrived && forces[i].status != .halted {
                 guard let seg = g.segment(forces[i]) else { continue }
                 let s = forces[i]
-                if !s.crossed && (s.offset == 0 || s.offset == seg.toGate) && !rules.canEnter(i, seg.b) { forces[i].status = .blocked; continue }
+                if !g.remainingLegIsDry(s, seg) || (!seg.local && !s.crossed && (s.offset == 0 || s.offset == seg.toGate) && !rules.canEnter(i, seg.b)) {
+                    forces[i].status = .blocked
+                    continue
+                }
                 forces[i].status = .moving
                 let end = s.crossed ? seg.distance : seg.toGate, left = end - s.offset
                 let v = left == 0 ? 0 : rules.speed(i, s.crossed ? seg.b : seg.a)
@@ -1239,7 +1388,11 @@ public enum ForceMotion {
             }
             let reached = movers.filter { $0.time <= dt }
             if remaining == 0 && reached.isEmpty { break }
-            for m in reached where forces[m.f].crossed {
+            for m in reached where m.seg.local {
+                forces[m.f].offset = m.seg.distance
+                forces[m.f].status = .arrived
+            }
+            for m in reached where !m.seg.local && forces[m.f].crossed {
                 forces[m.f].leg += 1; forces[m.f].offset = 0; forces[m.f].crossed = false
                 if forces[m.f].leg == forces[m.f].nodes.count - 1 { forces[m.f].status = .arrived }
             }

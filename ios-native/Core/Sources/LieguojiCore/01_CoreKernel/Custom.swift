@@ -1069,6 +1069,9 @@ extension NativeEngine {
         }
         // 推演帧长 (Tuning.frameTicks): set at a day's start, so every day is a whole number of frames.
         if !wasAlreadyApp && !r.frameLoop.isNull && r.clock.tick.asInt % 120 == 0 { r.frameLoop.ticks = JS(Tuning.current.frameTicks) }
+        if let bridge = Armies.bridge, bridge.graph.lakeSource != nil {
+            ArmyOrders.recoverLakeRoutes(r, bridge: bridge)
+        }
         // Once per world: the opening fleets sail with three ships (one ship of forty hands made sea
         // battles all but invisible); hull, crew and stores follow.
         if !r.regimes.isNull && !r.regimes.navyMustered.isTruthy {
@@ -1524,7 +1527,8 @@ extension NativeEngine {
         guard let g = travelGraph, scale > 0, scale.isFinite,
               point.x >= 0, point.y >= 0, point.x.isFinite, point.y.isFinite else { return nil }
         let x = point.x * scale, y = point.y * scale
-        guard x <= 1000.001, y <= 1000.001 else { return nil }
+        guard x <= 1000.001, y <= 1000.001,
+              !g.isLakePoint(TravelPoint(x: x, y: y)) else { return nil }
         if deploymentCells == nil {
             var buckets = [[Int32]](repeating: [], count: run.world.provinces.length)
             for i in g.provinces.indices {

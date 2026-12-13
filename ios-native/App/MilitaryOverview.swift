@@ -538,13 +538,7 @@ struct MilitaryOverview: View {
                     let pageLimit = (clashNation != nil && clashSummary.activeNation == nil) ? 5 : visibleContacts
                     let shown = clashSummary.clashes.prefix(pageLimit)
                     ForEach(shown) { c in
-                        let a = state.armies[c.first], b = state.armies[c.second]
-                        Button { flyTo(c.x, c.y) } label: {
-                            ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
-                                     right: b, rightNation: country(b.nation), rightColor: color(b.nation),
-                                     place: clashPlace(a, b))
-                        }
-                        .buttonStyle(.giltRow)
+                        clashRow(c)
                         if c.id != shown.last?.id { Divider2() }
                     }
                     if clashSummary.clashes.count > 5 {
@@ -910,6 +904,41 @@ struct MilitaryOverview: View {
         guard map.meta.provinces.indices.contains(province) else { return }
         flyTo(Double(map.meta.provinces[province].x), Double(map.meta.provinces[province].y))
     }
+    /// Re-resolve the two participants only on tap. The frame may have
+    /// reordered the roster or replaced a nearby engagement since layout.
+    static func liveClash(_ a: GameState.Army, _ b: GameState.Army, in state: GameState) -> Clash? {
+        let key = clashID(a.id, b.id)
+        guard let pair = resolveClashes(in: state).first(where: { $0.id == key }) else { return nil }
+        let left = state.armies[pair.first], right = state.armies[pair.second]
+        guard left.id == a.id, left.nation == a.nation, right.id == b.id, right.nation == b.nation else { return nil }
+        return pair
+    }
+
+    private func clashRow(_ pair: Clash) -> some View {
+        let a = state.armies[pair.first], b = state.armies[pair.second]
+        let world = model?.worldID, epoch = model?.worldEpoch
+        return ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
+                        right: b, rightNation: country(b.nation), rightColor: color(b.nation),
+                        place: clashPlace(a, b)) { choice in
+            let latest: GameState
+            if let model {
+                guard world == model.worldID, epoch == model.worldEpoch, let frame = model.state else { return }
+                latest = frame
+            } else {
+                latest = state
+            }
+            guard let live = Self.liveClash(a, b, in: latest) else {
+                onToast?("交锋已结束或参战军团有变化，请查看最新军情")
+                return
+            }
+            switch choice {
+            case .locate: flyTo(live.x, live.y)
+            case .left: select(live.first)
+            case .right: select(live.second)
+            }
+        }
+    }
+
     private func locateBlockedArmy(_ item: BlockedArmy) {
         if let model, !item.id.isEmpty,
            let live = model.resolveArmy(id: item.id, fallback: nil),
@@ -1098,32 +1127,50 @@ private struct ClashRow: View {
     let rightColor: Color
     let place: String
 
+    enum Choice { case locate, left, right }
+    let activate: (Choice) -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                InkIcon(glyph: .war, size: 16).foregroundStyle(Theme.goldDeep)
-                Text(place).font(Theme.section).foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                InkIcon(glyph: .locate, size: 16, weight: 1.75).foregroundStyle(Theme.tealInk)
+        VStack(alignment: .leading, spacing: 0) {
+            Button { activate(.locate) } label: {
+                HStack(spacing: 8) {
+                    InkIcon(glyph: .war, size: 16).foregroundStyle(Theme.goldDeep)
+                    Text(place).font(Theme.section).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    InkIcon(glyph: .locate, size: 16, weight: 1.75).foregroundStyle(Theme.tealInk)
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            participant(left, nation: leftNation, color: leftColor)
-            participant(right, nation: rightNation, color: rightColor)
+            .buttonStyle(.giltRow)
+            .accessibilityLabel("定位交锋地点，\(place)")
+            participant(left, nation: leftNation, color: leftColor, choice: .left)
+            participant(right, nation: rightNation, color: rightColor, choice: .right)
         }
         .multilineTextAlignment(.leading)
-        .padding(.horizontal, 14).padding(.vertical, 12).contentShape(Rectangle())
+        .padding(.horizontal, 14).padding(.vertical, 4)
     }
 
-    private func participant(_ army: GameState.Army, nation: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 5, height: 34)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(nation) · \(army.name)").font(Theme.body).foregroundStyle(Theme.ink)
-                Text(measures(army)).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+    private func participant(_ army: GameState.Army, nation: String, color: Color, choice: Choice) -> some View {
+        Button { activate(choice) } label: {
+            HStack(alignment: .center, spacing: 8) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 5, height: 34)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(nation) · \(army.name)").font(Theme.body).foregroundStyle(Theme.ink)
+                    Text(measures(army)).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                InkIcon(glyph: .chevronRight, size: 15, weight: 1.7).foregroundStyle(Theme.tealInk)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.giltRow)
+        .accessibilityHint("查看这支参战军团的详情")
     }
 
     private func measures(_ army: GameState.Army) -> String {

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.1.2 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】两军在州界迎面交手，双方战损记在同一份战报，两州都能查看。附近同时发生的州内交战单独记账。
+// 41.1.3 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】在军情的「两军交锋」里，点地点能定位战场，点任一方能查看军团详情。交锋结束后会提示名单已变。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

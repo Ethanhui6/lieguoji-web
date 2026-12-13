@@ -17,6 +17,7 @@ struct SettlementRoads: Sendable {
         let rise: Float
         let halfWidth: Float
         let surface: Surface
+        var streetMouth: Float? = nil
         var finalLegOnly: Bool { road.start != road.crossing && points.first == road.crossing }
     }
     let links: [Int:[CityRoad]]
@@ -252,9 +253,40 @@ struct SettlementRoads: Sendable {
         // frontage at both detail levels, even when its pier is culled.
         let paved = site.medium || site.frontageDirection != nil || site.bank != nil
         let surface: Lane.Surface = site.shape == 2 ? (paved ? .stone : .gravel) : .earth
-        return Lane(city:site.city,road:road,gate:side,points:points,bridges:spans,
-                    rise:(door.x-site.center.x)*site.grade.x+(door.y-site.center.y)*site.grade.y,
-                    halfWidth:halfWidth,surface:surface)
+        var lane = Lane(city:site.city,road:road,gate:side,points:points,bridges:spans,
+                        rise:(door.x-site.center.x)*site.grade.x+(door.y-site.center.y)*site.grade.y,
+                        halfWidth:halfWidth,surface:surface)
+        // Match the two actual outer-ward street widths after a quarter turn.
+        // Keep the entire cobbled threshold inside the validated shoulders.
+        if site.medium && site.shape == 2 && site.frontageDirection != nil && spans.isEmpty {
+            let cross = (side == .east || side == .west) == (site.quarterTurn.x != 0)
+            lane.streetMouth = min(halfWidth,site.factor * (cross ? 0.15 : 0.195))
+        }
+        return lane
+    }
+
+    /// Reserve a complete dry square around a real graph node. The curb
+    /// must not merge into the quay, its footpath or an adjacent town.
+    fileprivate func roomForPaving(at p: P, radius r: Float, avoiding sites: [SettlementLayout.Instance]) -> Bool {
+        let x = P(r,0), y = P(0,r)
+        let a = p-x-y, b = p+x-y, c = p+x+y, d = p-x+y
+        guard water.roadway(from:p-x,to:p+x,halfWidth:r)?.isEmpty == true,
+              !coast.crosses(a,b), !coast.crosses(b,c), !coast.crosses(c,d), !coast.crosses(d,a) else { return false }
+        for q in [p,a,b,c,d] {
+            guard let cell = dry.cell(atX:q.x,y:q.y), map.isLand(cell) else { return false }
+        }
+        for site in sites {
+            let delta = p-site.center, half = site.half
+            if abs(delta.x) <= half.x+r && abs(delta.y) <= half.y+r { return false }
+            guard let bank = site.bank else { continue }
+            let offset = bank.point-p
+            let padding = 2.2*site.factor+r
+            if abs(offset.x) <= padding && abs(offset.y) <= padding { return false }
+            let lane = site.quayLane(to:bank), margin = site.factor*0.22+r
+            if abs(delta.x) <= max(abs(lane.start.x-site.center.x),abs(lane.end.x-site.center.x))+margin &&
+               abs(delta.y) <= max(abs(lane.start.y-site.center.y),abs(lane.end.y-site.center.y))+margin { return false }
+        }
+        return true
     }
 }
 
@@ -307,7 +339,7 @@ extension SettlementRoads.Lane {
         }
         func crossSection(_ i: Int) -> P {
             if i == 0 { return normal(0)*width }
-            if i == points.count-1 { return normal(i-1)*width }
+            if i == points.count-1 { return normal(i-1)*(streetMouth.map { $0/0.126 } ?? width) }
             let average = normal(i-1)+normal(i)
             return average*(width/max(1e-5,hypot(average.x,average.y)))
         }
@@ -348,6 +380,9 @@ extension SettlementRoads.Lane {
                     let curb = C(0.81,0.80,0.75,0.96)
                     stripe(s,t,-0.122,-0.106,curb)
                     stripe(s,t,0.106,0.122,curb)
+                    if streetMouth != nil && t == length {
+                        stripe(max(s,t-0.076),t,-0.103,0.103,C(0.75,0.72,0.63,0.92))
+                    }
                     // Three transverse stone joints at the city threshold.
                     // Use whole-lane distances so a bend can't restart them.
                     for row in 1...3 {
@@ -421,6 +456,47 @@ struct SettlementRoutes {
         let checksNeighbours: Bool
     }
     private var byCity: [Int:Entry] = [:]
+    /// A small paved turning space or a common opening between rendered
+    /// roads. It is intentionally absent from movement and path selection.
+    struct StreetEnd {
+        let city: Int
+        let point: P
+        let radius: Float
+        let branches: [P] // unit direction scaled by the road half-width
+
+        func appendMesh(to data: inout [Float]) {
+            typealias C = SIMD4<Float>
+            func vertex(_ p: P, _ color: C) {
+                data.append(p.x); data.append(p.y); data.append(0)
+                data.append(color.x); data.append(color.y); data.append(color.z); data.append(color.w)
+            }
+            let tile = C(0.65,0.65,0.62,0.98)
+            let first = branches[0]
+            let direction = first / hypot(first.x,first.y)
+            let normal = P(-direction.y,direction.x)
+            func radial(_ i: Int) -> P {
+                let a = Float(i)*Float.pi/6
+                return direction*cos(a) + normal*sin(a)
+            }
+            for i in 0..<12 {
+                let a = radial(i), b = radial(i+1), mid = (a+b)*0.5
+                let opening = branches.contains { branch in
+                    let width = branch.x*branch.x+branch.y*branch.y
+                    return branch.x*mid.x+branch.y*mid.y > 0 &&
+                           abs(branch.x*mid.y-branch.y*mid.x)*radius < width*0.8
+                }
+                let u = point+a*radius, v = point+b*radius
+                let inset = radius * (opening ? 1 : 0.84)
+                let l = point+a*inset, r = point+b*inset
+                vertex(point,tile); vertex(l,tile); vertex(r,tile)
+                if opening { continue }
+                let curb = i.isMultiple(of:2) ? C(0.81,0.80,0.75,0.97) : C(0.74,0.73,0.68,0.97)
+                vertex(l,curb); vertex(u,curb); vertex(v,curb)
+                vertex(v,curb); vertex(r,curb); vertex(l,curb)
+            }
+        }
+    }
+    private(set) var streetEnds = [StreetEnd]()
     // A visibility change on one side of the lens does not change the banks,
     // clearance or deck of a city still in frame. Retain only this frame's
     // visible entries. Map edits and world replacement drop the whole cache.
@@ -450,6 +526,53 @@ struct SettlementRoutes {
             byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,drawnGates:gates,
                                       checksNeighbours:checksNeighbours)
         }
+        // Join only coincident starts with the same graph identity. A
+        // boundary-only section is never a junction or an upstream street.
+        let ports = sites.filter { $0.shape == 2 && $0.bank?.sea == true && $0.bank?.lake != true && !$0.displayOnly }
+        guard !ports.isEmpty else { return }
+        var starts = [Int32:[Lane]]()
+        for site in sites {
+            guard let entry = byCity[site.city] else { continue }
+            for lane in entry.lanes where !lane.finalLegOnly {
+                starts[lane.road.fromID,default:[]].append(lane)
+            }
+        }
+        for site in ports {
+            guard let entry = byCity[site.city] else { continue }
+            for lane in entry.lanes where !lane.finalLegOnly {
+                let p = lane.road.start, d = p-site.center
+                guard hypot(d.x,d.y) < 2.5*site.half.x,
+                      let group = starts.removeValue(forKey:lane.road.fromID),
+                      group.allSatisfy({ $0.points.first == p && $0.bridges.isEmpty && $0.surface == .stone }) else { continue }
+                let width = group.map(\.halfWidth).min() ?? 0
+                guard width >= 0.085 else { continue }
+                let rays = group.map { $0.points[1]-p }
+                for ratio: Float in [1.78,1.26] {
+                    let radius = width*ratio
+                    guard rays.allSatisfy({ hypot($0.x,$0.y) > radius*1.5 }),
+                          !touchesUnrelatedRoad(at:p,radius:radius,node:lane.road.fromID),
+                          roads.roomForPaving(at:p,radius:radius,avoiding:sites) else { continue }
+                    let branches = zip(rays,group).map { ray,road in ray*(road.halfWidth/hypot(ray.x,ray.y)) }
+                    streetEnds.append(StreetEnd(city:site.city,point:p,radius:radius,branches:branches))
+                    break
+                }
+            }
+        }
+    }
+
+    private func touchesUnrelatedRoad(at p: P, radius: Float, node: Int32) -> Bool {
+        for entry in byCity.values {
+            for lane in entry.lanes where lane.road.fromID != node || lane.finalLegOnly {
+                let clearance = radius+lane.halfWidth
+                for (a,b) in zip(lane.points,lane.points.dropFirst()) {
+                    let d = b-a, v = p-a
+                    let t = max(0,min(1,(v.x*d.x+v.y*d.y)/(d.x*d.x+d.y*d.y)))
+                    let e = v-d*t
+                    if e.x*e.x+e.y*e.y <= clearance*clearance { return true }
+                }
+            }
+        }
+        return false
     }
 
     /// The apron is already in map axes. Do not rotate it a second time
@@ -466,12 +589,13 @@ struct SettlementRoutes {
 
     func mesh(for sites: [SettlementLayout.Instance]) -> [Float] {
         var data = [Float]()
-        if sites.count == 1, let first = sites.first { return byCity[first.city]?.vertices ?? [] }
+        if streetEnds.isEmpty, sites.count == 1, let first = sites.first { return byCity[first.city]?.vertices ?? [] }
         data.reserveCapacity(byCity.values.reduce(0) { $0+$1.vertices.count })
         for site in sites {
             guard let entry = byCity[site.city] else { continue }
             data.append(contentsOf:entry.vertices)
         }
+        for end in streetEnds where sites.contains(where: { $0.city == end.city }) { end.appendMesh(to:&data) }
         return data
     }
 

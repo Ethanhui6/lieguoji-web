@@ -77,6 +77,7 @@ import LieguojiCore
         var inlandTurns = 0, harbourTurns = 0
         var narrow = 0, tails = 0, restored = [String]()
         var inspected = 0, foreign = 0, drySeats = 0, piers = 0
+        var mouths = 0, turnarounds = 0, junctions = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
             let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
@@ -100,6 +101,28 @@ import LieguojiCore
                     check(tip)
                     precondition(bare.pressProvince(at:tip,map:map,picker:picker) == nil)
                     piers += 1
+                }
+                if modern {
+                    let drawn = SettlementRoutes(visible,roads:roads)
+                    let ends = drawn.streetEnds.filter { $0.city == i }
+                    for end in ends {
+                        precondition((roads.links[i] ?? []).contains { $0.start == end.point })
+                        if end.branches.count == 1 { turnarounds += 1 } else { junctions += 1 }
+                        var curb = [Float]()
+                        end.appendMesh(to:&curb)
+                        precondition(!curb.isEmpty && curb.count.isMultiple(of:21) && curb.allSatisfy(\.isFinite))
+                        for j in stride(from:0,to:curb.count,by:7) {
+                            let p = P(curb[j],curb[j+1]), delta = p-end.point
+                            precondition(hypot(delta.x,delta.y) <= end.radius+0.0002)
+                            precondition(map.isLand(picker.cell(atX:p.x,y:p.y)!))
+                            precondition(roads.drySetback(from:end.point,to:p) || end.point == p)
+                            precondition(!visible.contains(where: { $0.contains(p) }))
+                        }
+                    }
+                    if c.name == "香港" {
+                        precondition(ends.count == 1 && ends[0].branches.count == 1)
+                        print("HK stone turning space",ends[0].point,"radius",ends[0].radius)
+                    }
                 }
             }
             for road in roads.links[i] ?? [] {
@@ -128,11 +151,16 @@ import LieguojiCore
                         drawn?.appendMesh(to:&mesh)
                     }
                     let scene = SettlementRoutes(visible,roads:roads)
+                    for end in scene.streetEnds where end.city == i { end.appendMesh(to:&mesh) }
                     precondition(scene.mesh(for:[site]) == mesh && !mesh.isEmpty)
                     restored.append(c.name)
                     continue
                 }
                 let lane = roads.approach(road,site:site)!
+                if let width = lane.streetMouth {
+                    precondition(modern && site.medium && width > 0 && width <= lane.halfWidth && lane.bridges.isEmpty)
+                    mouths += 1
+                }
                 precondition(lane.road == plain.road && lane.gate == plain.gate && lane.halfWidth == plain.halfWidth)
                 precondition(lane.points.first == plain.points.first && lane.points.suffix(2) == plain.points.suffix(2))
                 if !plain.bridges.isEmpty { precondition(lane == plain); bridges += 1 }
@@ -199,7 +227,10 @@ import LieguojiCore
                 }
             }
         }
-        if modern { precondition(stone > 0 && gravel > 0 && hongKong > 0) }
+        if modern {
+            precondition(stone > 0 && gravel > 0 && hongKong > 0 && mouths > 0 && turnarounds > 0)
+            print("Street mouths",mouths,"turning spaces",turnarounds,"shared node paving",junctions)
+        }
         else { precondition(earth > 0) }
         precondition(eased > 0 && bridges > 0 && shores > 0)
         precondition(foreign > 0 && piers > 0)

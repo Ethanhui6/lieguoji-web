@@ -136,6 +136,21 @@ final class CoastGeometryTests: XCTestCase {
         XCTAssertFalse(mask == MapLayers.waterlines(draft))
     }
 
+    func testHighPlateausKeepTheirBiomeBrushes() throws {
+        var map = try world()
+        let kinds: [UInt8] = [1,2,3,4,10,11]
+        for i in 0..<map.cellCount where map.isLand(i) {
+            map.elevation[i] = 68
+            map.biome[i] = kinds[i % kinds.count]
+        }
+        // The original high-ground branch rendered only the ridge mesh here.
+        let mixed = MapLayers.relief(map).vertices
+        for i in 0..<map.cellCount where map.isLand(i) { map.biome[i] = 0 }
+        let bare = MapLayers.relief(map).vertices
+        XCTAssertGreaterThan(mixed.count,bare.count)
+        XCTAssertTrue(mixed.allSatisfy(\.isFinite))
+    }
+
     func testEngravingIsDeterministicAndRoadsRespectWater() throws {
         let map = try world()
         let coast = MapEngraving.CoastIndex(map)

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 40.9.8 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】查看军团或舰队的调度变化时，原说明和新说明会一起列出，方便回看改动缘由。
+// 40.9.9 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】拉远地图，草原能看出疏密不同的草浪，沙丘、砾地和北境霜纹也会沿着地势展开。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

@@ -604,6 +604,96 @@ public enum MapLayers {
         return stamps
     }
 
+    /// A pair of soft faces meet at each stroke. Fit the whole mark inside
+    /// the original land cell so neither a narrow inlet nor a border leaks ink.
+    private static func terrainWash(_ mesh: inout ColoredMesh, map: WorldMap, cell: Int,
+                                    gradient: SIMD2<Float>, wind: Float, key: UInt32) -> Bool {
+        typealias P = SIMD2<Float>
+        let center = P(map.sites[cell*2],map.sites[cell*2+1])
+        let start = Int(map.offsets[cell]), end = Int(map.offsets[cell+1])
+        guard end-start >= 3, end <= map.vertices.count/2 else { return false }
+        var reach2: Float = 64
+        var a = P(map.vertices[2*end-2],map.vertices[2*end-1])
+        for i in start..<end {
+            let b = P(map.vertices[2*i],map.vertices[2*i+1])
+            let d = b-a, v = center-a
+            let t = max(0,min(1,(v.x*d.x+v.y*d.y)/max(1e-8,d.x*d.x+d.y*d.y)))
+            let r = v-d*t
+            reach2 = min(reach2,r.x*r.x+r.y*r.y)
+            a = b
+        }
+        guard reach2 >= 1.44 else { return false }
+        let biome = map.biome[cell]
+        let broad = Float((key>>8)&255)/255
+        let skew = Float((key>>16)&255)/255 - 0.5
+        let tint = Float((key>>24)&255)/255
+        let size = reach2.squareRoot() * (0.70 + broad*0.21)
+        var axis = P(cos(wind),sin(wind))
+        let rise = hypot(gradient.x,gradient.y)
+        if rise > 0.02 {
+            var contour = P(-gradient.y,gradient.x)/rise
+            if contour.x*axis.x + contour.y*axis.y < 0 { contour = -contour }
+            let weight = min(0.87,rise*0.62)
+            axis += (contour-axis)*weight
+            axis /= max(0.01,hypot(axis.x,axis.y))
+        }
+        let normal = P(-axis.y,axis.x)
+        let anchor = center + normal*(skew*0.16*size)
+        func stroke(_ x: Float, _ y: Float, _ span: Float, _ bend: Float, _ breadth: Float,
+                    _ lit: RGB, _ dark: RGB, strength: Float, steps: Int = 3) {
+            var prev = P.zero, sun = P.zero, shade = P.zero, opacity: Float = 0
+            for j in 0...steps {
+                let t = 2*Float(j)/Float(steps)-1
+                let arch = max(0,1-t*t)
+                let line = x + t*span
+                let fold = y + bend*arch*(1+skew*t) + t*skew*0.15
+                let p = anchor + axis*(line*size) + normal*(fold*size)
+                let width = breadth*size*(0.10+arch)
+                let light = p - normal*width
+                let lee = p + normal*(width*0.58)
+                let alpha = arch*strength
+                if j > 0 {
+                    mesh.slope(prev,p,light,sun,lit,opacity,alpha)
+                    mesh.slope(prev,p,lee,shade,dark,opacity*0.91,alpha*0.91)
+                }
+                prev = p; sun = light; shade = lee; opacity = alpha
+            }
+        }
+        switch biome {
+        case 1:
+            // Paired crescent ridges vary in span and leeward curvature.
+            if key % 13 == 0 && map.elevation[cell] < 48 {
+                // Keep the occasional small oasis from the lowland wash.
+                mesh.disc(anchor.x,anchor.y,radius:size*0.37,RGB(hex:0x68A7B3),alpha:0.36,sides:9)
+                stroke(0,0.29,0.59,-0.09,0.19,RGB(hex:0x739669),RGB(hex:0x4E7454),strength:0.41)
+                break
+            }
+            let sand = RGB(hex:0xDFC796), lee = RGB(hex:0x9C7F52)
+            stroke(0,0.13,0.92,-0.23-tint*0.12,0.31,sand,lee,strength:0.43,steps:4)
+            if key & 4 == 0 { stroke(skew*0.44,0.42,0.43,-0.13,0.16,sand,lee,strength:0.28,steps:2) }
+        case 2:
+            // Fractured ochre shelves on cold stony ground.
+            let dust = RGB(hex:0xBDAA8C), rock = RGB(hex:0x796D5A)
+            stroke(-0.15,0.11,0.68,skew*0.19,0.22,dust,rock,strength:0.43)
+            stroke(0.30,-0.26,0.32+tint*0.15,0.04,0.14,dust,rock,strength:0.35,steps:2)
+        case 3, 4:
+            let meadow = RGB(hex:biome == 3 ? 0xB3AC68 : 0x8BA36B)
+            let grass = RGB(hex:biome == 3 ? 0x807946 : 0x5E784B)
+            stroke(0,0,0.87,skew*0.32,0.24+broad*0.11,meadow,grass,strength:0.32)
+            stroke(0.19,0.30,0.35+tint*0.23,-0.09,0.12,meadow,grass,strength:0.28,steps:2)
+            if biome == 4 && key & 8 == 0 {
+                stroke(-0.22,-0.35,0.41,0.08,0.13,meadow,grass,strength:0.23,steps:2)
+            }
+        case 10, 11:
+            let snow = RGB(hex:biome == 11 ? 0xDFEEF5 : 0xC4D6D6)
+            let slate = RGB(hex:biome == 11 ? 0x89A5B8 : 0x788885)
+            stroke(0,0.1,0.89,-0.12+skew*0.18,biome == 11 ? 0.41 : 0.22,snow,slate,strength:0.46)
+            stroke(-0.18,0.34,0.37+tint*0.19,skew*0.12,0.13,snow,slate,strength:0.34,steps:2)
+        default: return false
+        }
+        return true
+    }
+
     /// 依照实际高程、邻接和生态绘制固定在地表的笔触。坡面与 GPU 连续晕渲叠加。
     public static func relief(_ map: WorldMap) -> ColoredMesh {
         // 收集真实相邻高点及朝向低地的支脉，只算一次，不随镜头重排。
@@ -635,21 +725,26 @@ public enum MapLayers {
             sin(x * 0.011 + 1.2) * sin(y * 0.013 + 0.65) + 0.55 * sin((x + y) * 0.0068 + 2.2)
         }
 
-        // 宣纸矿物淡彩色板（低饱和、半透明、与国色和谐融纸）
-        let forestWash = RGB(hex: 0x4E7454)
-        let forestLit = RGB(hex: 0x739669)
-        let duneWash = RGB(hex: 0xDFC796)
-        let duneLine = RGB(hex: 0x9C7F52)
-        let oasisWater = RGB(hex: 0x68A7B3)
-        let meadowWash = RGB(hex: 0x8BA36B)
-        let grassInk = RGB(hex: 0x5E784B)
+        // A single world-space field sets the broad wind. Where relief is
+        // measurable the local contour takes over. No frame clock or live RNG.
+        let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+        let phase = Float(seed & 1023) * (2*Float.pi/1024)
+        let spacing = max(26,(map.width*map.height/1_536).squareRoot())
+        var grade = [SIMD2<Float>](repeating:.zero,count:map.cellCount)
+        for e in map.edges where e.a >= 0 && e.b >= 0 {
+            let a = Int(e.a), b = Int(e.b)
+            guard map.isLand(a), map.isLand(b), map.elevation[a] != map.elevation[b] else { continue }
+            let d = SIMD2(map.sites[2*b]-map.sites[2*a],map.sites[2*b+1]-map.sites[2*a+1])
+            let rise = Float(map.elevation[b])-Float(map.elevation[a])
+            let slope = d*(rise/max(1,d.x*d.x+d.y*d.y))
+            grade[a] += slope; grade[b] += slope
+        }
         let marshWater = RGB(hex: 0x6A999D)
         let marshReed = RGB(hex: 0x557554)
-        let frostWash = RGB(hex: 0xD4E3EC)
-        let frostLine = RGB(hex: 0x89A5B8)
 
         var woodGrid = Set<Int64>()
         var fineGrid = Set<Int64>()
+        var washGrid = Set<Int64>()
         var m = ColoredMesh()
 
         // 只排序会参加绘制的陆格。以格号打破同纬度的平手。
@@ -666,35 +761,30 @@ public enum MapLayers {
             let jy = (Float(i * 104_729 % 9) - 4) * 0.42
             let x = sx + jx, y = sy + jy
 
-            if h >= 48 {
-                guard field.high[i] >= 0, !nearCity(sx, sy, 54) else { continue }
-                field.draw(&m, map: map, cell: i, variant: v1)
-            } else if h >= 22 && biome >= 5 && biome <= 9 {
+            // High grasslands, cold deserts and tundra keep both their
+            // original hill shading and their own marks on gentler shelves.
+            if h >= 48, field.high[i] >= 0, !nearCity(sx,sy,54) {
+                field.draw(&m,map:map,cell:i,variant:v1)
+            }
+            if h >= 22 && ((1...4).contains(biome) || biome == 10 || biome == 11) {
+                guard !field.steep[i] else { continue }
+                var key = seed ^ (UInt32(truncatingIfNeeded:i) &* 2_654_435_761)
+                key = (key ^ (key >> 16)) &* 2_246_822_519
+                key ^= key >> 13
+                let wave = sin(sy*0.027 + sx*0.011 + phase)
+                let drift = cos(sx*0.019 - sy*0.008 + phase)
+                let chance = Float(key & 255) / 255
+                guard chance < 0.50 + 0.17*wave*drift else { continue }
+                let tile = gridKey(sx+spacing*0.31*wave,sy+spacing*0.29*drift,spacing)
+                guard !washGrid.contains(tile), !nearCity(sx,sy,144) else { continue }
+                let wind = phase + 0.54*wave + 0.32*drift + Float((key>>12)&63)*0.008
+                if terrainWash(&m,map:map,cell:i,gradient:grade[i],wind:wind,key:key) { washGrid.insert(tile) }
+            } else if h >= 22 && h < 48 && biome >= 5 && biome <= 9 {
                 guard grove(sx, sy) > -0.48, pick >= 18, !field.steep[i],
                       !nearCity(sx, sy, 110), woodGrid.insert(gridKey(sx,sy,19)).inserted else { continue }
                 MapEngraving.grove(&m, at: .init(sx,sy), radius: min(4.5, field.step * 0.64),
                                    key: i, pine: biome == 9 || (sy < map.height * 0.26 && pick < 55))
-            } else if h >= Float(WorldMap.seaLevel) + 2 && (biome == 1 || biome == 2) {
-                // 4. 大漠流沙：柔金月牙沙丘波纹 + 极稀碧水微绿洲
-                if pick < 52 { continue }
-                guard fineGrid.insert(gridKey(sx, sy, 34)).inserted else { continue }
-                if nearCity(x, y, 140) { continue }
-                if pick > 92 {
-                    m.disc(x, y + 0.6, radius: 3.2, oasisWater, alpha: 0.40, sides: 9)
-                    m.disc(x - 2.4, y - 1.6, radius: 1.9, forestLit, alpha: 0.38, sides: 7)
-                    m.disc(x + 2.2, y - 1.4, radius: 1.7, forestWash, alpha: 0.34, sides: 7)
-                } else {
-                    m.fill([x - 7.8, y + 1.2, x - 2.8, y - 2.0, x + 1.5, y - 0.5, x + 5.2, y - 1.9, x + 8.0, y + 1.2], duneWash, alpha: 0.24)
-                    m.smoothPolyline([x - 7.6, y + 0.7, x - 2.8, y - 1.8, x + 1.4, y - 0.4, x + 5.2, y - 1.7, x + 7.8, y + 0.2], width: 0.48, duneLine, alpha: 0.34)
-                }
-            } else if h >= Float(WorldMap.seaLevel) + 2 && biome == 3 {
-                // 5. 稀树草原：清透暖橄榄水彩草坡微晕与柔弧草岚（彻底清除旧版生硬 VVV 折线字符感）
-                if pick < 58 { continue }
-                guard fineGrid.insert(gridKey(sx, sy, 34)).inserted else { continue }
-                if nearCity(x, y, 130) { continue }
-                m.disc(x, y + 0.5, radius: 5.2, meadowWash, alpha: 0.13, sides: 10)
-                m.smoothPolyline([x - 4.4, y + 0.8, x - 1.4, y - 0.6, x + 1.8, y + 0.3, x + 4.4, y - 0.5], width: 0.38, grassInk, alpha: 0.20)
-            } else if h >= Float(WorldMap.seaLevel) + 2 && biome == 12 {
+            } else if h >= 22 && h < 48 && biome == 12 {
                 // 6. 江南水乡泽国：半透明青绿水泊 + 纤细水纹
                 if pick < 48 { continue }
                 guard fineGrid.insert(gridKey(sx, sy, 32)).inserted else { continue }
@@ -703,13 +793,6 @@ public enum MapLayers {
                 m.smoothPolyline([x - 5.0, y + 1.2, x, y + 0.6, x + 5.0, y + 1.2], width: 0.42, marshWater, alpha: 0.36)
                 m.disc(x - 2.6, y - 0.8, radius: 1.5, marshReed, alpha: 0.28, sides: 7)
                 m.disc(x + 2.4, y - 0.5, radius: 1.3, marshReed, alpha: 0.26, sides: 7)
-            } else if h >= Float(WorldMap.seaLevel) + 2 && (biome == 10 || biome == 11) {
-                // 7. 极北苔原 / 冰原：轻透冰蓝霜晕 + 柔滑冰脊线
-                if pick < 52 { continue }
-                guard fineGrid.insert(gridKey(sx, sy, 34)).inserted else { continue }
-                if nearCity(x, y, 140) { continue }
-                m.fill([x - 6.0, y + 0.9, x - 1.8, y - 2.0, x + 2.2, y - 1.0, x + 6.0, y + 0.9], frostWash, alpha: 0.26)
-                m.smoothPolyline([x - 5.8, y + 0.2, x - 1.8, y - 1.8, x + 2.0, y - 0.9, x + 5.8, y + 0.4], width: 0.44, frostLine, alpha: 0.36)
             }
         }
         return m

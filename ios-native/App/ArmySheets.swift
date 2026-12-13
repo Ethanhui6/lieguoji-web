@@ -487,6 +487,54 @@ private struct InspectArmyOrders: ViewModifier {
     }
 }
 
+/// 优先读当前对局的实时国名、国色与文化，再回落开局地图资料，兼容新立国。
+private enum LiveNationLookup {
+    static func detail(_ name: String?, _ unit: String, _ status: String) -> String {
+        [name ?? "", unit, status].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private static func clean(_ raw: String?) -> String? {
+        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    static func name(_ index: Int, state: GameState?, map: WorldMap) -> String? {
+        if let nations = state?.nations, nations.indices.contains(index),
+           let live = clean(nations[index].name) {
+            return live
+        }
+        if map.meta.nations.indices.contains(index),
+           let opening = clean(map.meta.nations[index].name) {
+            return opening
+        }
+        return nil
+    }
+
+    static func color(_ index: Int, state: GameState?, map: WorldMap) -> Color {
+        if let nations = state?.nations, nations.indices.contains(index),
+           let live = clean(nations[index].color) {
+            return Names.color(live)
+        }
+        if map.meta.nations.indices.contains(index),
+           let opening = clean(map.meta.nations[index].color) {
+            return Names.color(opening)
+        }
+        return Theme.ink2
+    }
+
+    static func culture(_ index: Int, state: GameState?, map: WorldMap) -> String? {
+        if let nations = state?.nations, nations.indices.contains(index),
+           let live = clean(nations[index].culture) {
+            return live
+        }
+        if map.meta.nations.indices.contains(index),
+           let opening = clean(map.meta.nations[index].culture) {
+            return opening
+        }
+        return nil
+    }
+}
+
 /// 军团详情（重做版）：军牌 + 四格核心指标 + 三页签（军令调度 / 整编队伍 / 履历战绩），整编队伍一触即达不再深埋底部。
 struct ArmySheet: View {
     @ObservedObject var model: GameModel
@@ -620,12 +668,15 @@ struct ArmySheet: View {
            state.armies[armyIndex].troops > 0, state.armies[armyIndex].status != "destroyed" {
             let armies = state.armies
             let a = armies[armyIndex]
-            let nation = a.nation >= 0 && a.nation < map.meta.nations.count ? map.meta.nations[a.nation] : nil
-            let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
+            let openingNation = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation] : nil
+            let livePolity = state.nations.indices.contains(a.nation) ? state.nations[a.nation].polity : nil
+            let nationName = LiveNationLookup.name(a.nation, state: state, map: map)
+            let nationCulture = LiveNationLookup.culture(a.nation, state: state, map: map)
+            let tint = LiveNationLookup.color(a.nation, state: state, map: map)
             let fighting = a.status == "fighting"
             // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
-            let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nation?.culture ?? "", armies: armies)
-            let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex) }
+            let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", armies: armies)
+            let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) }
             let canMerge = tab == .orders && !fighting && a.province >= 0
                 && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
 
@@ -640,13 +691,13 @@ struct ArmySheet: View {
                             HStack(spacing: 6) {
                                 Text(a.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
                                 if a.banner == "ruler" {
-                                    let lexArmy = LocalizationEngine.lexicon(culture: nation?.culture, polity: nation?.polity, style: nil)
+                                    let lexArmy = LocalizationEngine.lexicon(culture: nationCulture, polity: livePolity ?? openingNation?.polity, style: nil)
                                     PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.goldDeep, size: 11)
                                 }
                             }
                             HStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
-                                Text("\(nation?.name ?? "") · \(unitNumber) · \(Names.unit[a.unit] ?? a.unit)")
+                                Text(LiveNationLookup.detail(nationName, unitNumber, Names.unit[a.unit] ?? a.unit))
                                     .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
                             }
                             if let c = a.commander {
@@ -691,7 +742,7 @@ struct ArmySheet: View {
                     let moraleClamped = max(0, min(100, a.morale))
                     let supplyClamped = max(0, min(100, a.supplies))
                     StatStrip(tiles: [
-                        StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nation?.culture ?? "")),
+                        StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nationCulture ?? "")),
                         StatTile(label: "兵力", value: Names.wan(a.troops)),
                         StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
                         StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
@@ -866,7 +917,7 @@ struct ArmySheet: View {
                     }
                 }
                 if let wg = a.warGodAura, !wg.isEmpty {
-                    let armyCul = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : nil
+                    let armyCul = LiveNationLookup.culture(a.nation, state: model.state, map: map)
                     HStack(alignment: .center, spacing: 7) {
                         ArtEmblem(image: BundleArt.warCrest(for: armyCul), size: 22, fallback: .military)
                         Text(wg).font(Theme.caption).foregroundStyle(Theme.tealInk).fixedSize(horizontal: false, vertical: true)
@@ -1293,8 +1344,8 @@ struct FleetSheet: View {
     var body: some View {
         if let map = model.map, let resolved = model.resolveFleet(id: fleetId, fallback: fleetId?.isEmpty == false ? nil : fleet) {
             let f = resolved.fleet
-            let nation = f.nation >= 0 && f.nation < map.meta.nations.count ? map.meta.nations[f.nation] : nil
-            let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
+            let nationName = LiveNationLookup.name(f.nation, state: model.state, map: map)
+            let tint = LiveNationLookup.color(f.nation, state: model.state, map: map)
             let busy = f.decision == "busy" || f.status == "lost"
             let enemies = Set(model.state?.nations.indices.contains(f.nation) == true ? model.state!.nations[f.nation].enemies : [])
             let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
@@ -1320,7 +1371,7 @@ struct FleetSheet: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    ViewBoundary { fleetTopSummary(f: f, nation: nation, tint: tint, rank: rank, cls: cls, curMission: curMission) }
+                    ViewBoundary { fleetTopSummary(f: f, nationName: nationName, tint: tint, rank: rank, cls: cls, curMission: curMission) }
 
                     switch tab {
                     case .orders:
@@ -1360,7 +1411,7 @@ struct FleetSheet: View {
     @ViewBuilder
     private func fleetTopSummary(
         f: GameState.Fleet,
-        nation: WorldMeta.Nation?,
+        nationName: String?,
         tint: Color,
         rank: (text: String, color: Color),
         cls: (h: Int, l: Int, g: Int),
@@ -1383,7 +1434,7 @@ struct FleetSheet: View {
                 HStack(spacing: 6) {
                     let shipProf = MaritimeWarfare.shipClasses(for: HistoricalEra(rawValue: model.state?.historicalEra ?? "") ?? .medieval)
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
-                    Text("\(nation?.name ?? "") · \(shipProf.heavyShort)\(cls.h) / \(shipProf.lightShort)\(cls.l) / \(shipProf.supportShort)\(cls.g) · \(FleetText.status(f.status))")
+                    Text(LiveNationLookup.detail(nationName, "\(shipProf.heavyShort)\(cls.h) / \(shipProf.lightShort)\(cls.l) / \(shipProf.supportShort)\(cls.g)", FleetText.status(f.status)))
                         .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.76)
                 }
             }
@@ -1677,7 +1728,7 @@ struct FleetSheet: View {
     private func enemyPortRow(map: WorldMap, item: EnemyPortItem) -> some View {
         let on = target == item.port.province
         let pName = map.meta.provinces[item.port.province].name + "港"
-        let holderName = map.meta.nations.indices.contains(item.port.occupier) ? map.meta.nations[item.port.occupier].name : "敌军"
+        let holderName = LiveNationLookup.name(item.port.occupier, state: model.state, map: map) ?? "敌军"
         let tagLabel = item.reclaim ? "收复本港" : (item.port.blockaded == true ? "已封锁" : "夺港封锁")
         let tagColor = item.reclaim ? Theme.gold : Theme.danger
         Button {
@@ -1922,7 +1973,7 @@ struct FleetSheet: View {
                 HStack(spacing: 6) {
                     Text(pName).font(Theme.section).foregroundStyle(Theme.ink)
                     if blockaded {
-                        let occName = map.meta.nations.indices.contains(p.occupier) && p.occupier != f.nation ? map.meta.nations[p.occupier].name : "敌舰"
+                        let occName = p.occupier != f.nation ? (LiveNationLookup.name(p.occupier, state: model.state, map: map) ?? "敌舰") : "敌舰"
                         PaperTag(text: "遭\(occName)封锁", color: Theme.danger, size: 10)
                     } else if occupiedEnemy {
                         PaperTag(text: "实控敌港", color: Theme.goldDeep, size: 10)

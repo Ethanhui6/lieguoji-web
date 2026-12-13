@@ -299,9 +299,10 @@ enum Echelon {
     static func level(_ troops: Int) -> Int { thresholds.firstIndex { troops >= $0 } ?? 5 }
     static func name(troops: Int, culture: String) -> String { names(culture)[level(troops)] }
     /// 第N师: the army's place among its state's armies of the same echelon (by strength).
-    static func designation(_ state: GameState, _ map: WorldMap, army i: Int) -> String {
+    static func designation(_ state: GameState, _ map: WorldMap, army i: Int, culture current: String? = nil) -> String {
         guard state.armies.indices.contains(i) else { return "" }
-        let a = state.armies[i], culture = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
+        let a = state.armies[i]
+        let culture = current ?? (map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : "")
         let lvl = level(a.troops)
         // 只需求这一军的名次，不为军牌重排所有友军。等兵力、等 ID 按原数组顺序。
         var n = 1

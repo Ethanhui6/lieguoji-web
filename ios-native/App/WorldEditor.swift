@@ -494,7 +494,7 @@ struct NationExtrasView: View {
                         GameFeel.shared.tap()
                         template = preset.template
                     } label: {
-                        Text(preset.label).font(Theme.caption).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                        Text(preset.label).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                             .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 30)
                             .background(on ? Theme.commandSurface : Theme.paper2, in: Capsule())
                             .overlay(Capsule().stroke(on ? Theme.tealInk : Theme.line))

@@ -29,9 +29,13 @@ enum GiltTokens {
 
     private static func adaptiveUI(
         light l: (CGFloat, CGFloat, CGFloat, CGFloat),
-        dark d: (CGFloat, CGFloat, CGFloat, CGFloat)
+        dark d: (CGFloat, CGFloat, CGFloat, CGFloat),
+        atlas: (CGFloat, CGFloat, CGFloat)? = nil
     ) -> UIColor {
         UIColor { traits in
+            if traits[GameAppearanceTrait.self] == .atlas, let a = atlas {
+                return UIColor(red: a.0, green: a.1, blue: a.2, alpha: l.3)
+            }
             if traits[GameAppearanceTrait.self].resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark) {
                 return UIColor(red: d.0, green: d.1, blue: d.2, alpha: d.3)
             }
@@ -99,6 +103,9 @@ enum GiltTokens {
 
         /// 深色/红底按钮上的恒定高对比暖象牙前景色 `#FBF8F2`
         static let onAccent = SwiftUI.Color(red: 0.984, green: 0.973, blue: 0.949)
+        /// 语义彩底前景色（`Theme.seal` / `Theme.jade` / `Theme.tealInk` 实心按钮与徽章专用）：
+        /// 浅色与青碧主题底色偏深用暖象牙 `#FBF8F2`，深色烟墨金底色偏亮用深墨 `#1A1205`，三套主题全线 ≥5.3:1 对比度。
+        static let onSemanticFill = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.102, 0.071, 0.020, 1.0))
         /// 地图预览/史画上恒定深暖黑压底幕色 `#1A1205`（双主题恒深，防止深色模式下 `Theme.ink` 反白导致白底白字）
         static let mapScrim = amberInk
         /// Solid actions need a dark ground in all themes for the fixed light ink.
@@ -133,9 +140,23 @@ enum GiltTokens {
         static let shadowSoft = adaptive(light: (0.102, 0.086, 0.071, 0.05), dark: (0.0, 0.0, 0.0, 0.0))
         static let shadowLift = adaptive(light: (0.102, 0.086, 0.071, 0.09), dark: (0.0, 0.0, 0.0, 0.32))
 
-        /// UIKit 离线渲染器适配色
-        static let inkUIColor = adaptiveUI(light: (0.102, 0.086, 0.071, 0.95), dark: (0.961, 0.941, 0.906, 0.95))
-        static let paperOutlineUIColor = adaptiveUI(light: (0.965, 0.945, 0.910, 0.94), dark: (0.043, 0.039, 0.031, 0.94))
+        /// UIKit 离线渲染器适配色（含青碧舆图第三主题分支）
+        static let inkUIColor = adaptiveUI(light: (0.102, 0.086, 0.071, 0.95), dark: (0.961, 0.941, 0.906, 0.95), atlas: (0.0824, 0.2157, 0.2078))
+        static let paperOutlineUIColor = adaptiveUI(light: (0.965, 0.945, 0.910, 0.94), dark: (0.043, 0.039, 0.031, 0.94), atlas: (0.9686, 0.9843, 0.9804))
+
+        /// 任意自选国色底面上的高对比前景色（按 sRGB 相对亮度 0.19 拐点自动切换暖象牙或深墨）
+        static func contrastInk(on color: SwiftUI.Color) -> SwiftUI.Color {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else {
+                return onAccent
+            }
+            func lin(_ v: CGFloat) -> Double {
+                let c = min(1.0, max(0.0, Double(v)))
+                return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+            }
+            let lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+            return lum > 0.19 ? amberInk : onAccent
+        }
 
         static func uiColor(_ rgb: RGB, alpha: CGFloat = 1.0) -> UIColor {
             UIColor(red: CGFloat(rgb.r), green: CGFloat(rgb.g), blue: CGFloat(rgb.b), alpha: alpha)

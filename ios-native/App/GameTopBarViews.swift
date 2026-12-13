@@ -748,7 +748,7 @@ struct ComputeRouteSheet: View {
                             } label: {
                                 Text("切回本机")
                                     .font(Theme.caption)
-                                    .foregroundStyle(Theme.onAccent)
+                                    .foregroundStyle(Theme.onSemanticFill)
                                     .frame(width: 72, height: 34)
                                     .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     .frame(minHeight: 44)
@@ -998,7 +998,7 @@ struct GameReconnectBanner: View {
                     .padding(2.5)
                     .allowsHitTesting(false)
             )
-            .shadow(color: Theme.ink.opacity(0.10), radius: 6, y: 2)
+            .shadow(color: Theme.shadowLift, radius: 6, y: 2)
             Spacer(minLength: 0)
         }
         .padding(.leading, leadInset)

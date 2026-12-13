@@ -58,7 +58,7 @@ struct ElasticImageCompare<Leading: View, Trailing: View>: View {
                         .fill(Theme.paperLight)
                         .frame(width: 28, height: 28)
                         .overlay(Circle().strokeBorder(Theme.seal, lineWidth: 1.35))
-                        .shadow(color: Theme.ink.opacity(0.14), radius: 4, y: 1.5)
+                        .shadow(color: Theme.shadowLift, radius: 4, y: 1.5)
                     HStack(spacing: 3) {
                         Capsule().fill(Theme.seal).frame(width: 1.5, height: 9)
                         Capsule().fill(Theme.seal).frame(width: 1.5, height: 9)

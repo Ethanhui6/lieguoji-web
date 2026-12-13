@@ -108,7 +108,7 @@ struct PersonEditor: View {
                                     if on { traits.removeAll { $0 == t } } else if traits.count < 4 { traits.append(t) }
                                 }
                             } label: {
-                                Text(t).font(Theme.body).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                                Text(t).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                                     .frame(maxWidth: .infinity).frame(height: 32)
                                     .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Color.clear : Theme.line))
@@ -212,7 +212,7 @@ struct EditRow: View {
                 .padding(.horizontal, 9).padding(.vertical, 5)
                 .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
-                .shadow(color: Theme.ink.opacity(0.06), radius: 0, y: 1)
+                .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
             }
             .padding(.horizontal, 4).padding(.vertical, 10).contentShape(Rectangle())
         }

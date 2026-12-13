@@ -1,50 +1,59 @@
-# 列国纪 UI / UX 3.2「金线卷首」统一视觉与 60fps 动效规范（V39.3.5+ 现行标准）
+# 列国纪 UI / UX 统一视觉与 60fps 动效规范（V40.4+ 三主题现行标准）
 
-> **强制适用范围**：本规范与仓库根目录 [DESIGN.md](../DESIGN.md)（`Gilt Frontispiece` 含 `## Project overrides`）及 `ios-native/App/{GiltTokens,GiltMotion,GiltComponents}.swift` 互为唯一真相源，全面取代旧版混合宣纸/大胶囊规范，适用于《列国纪》全部页面、开屏、标题页、剧本馆、工坊、抽屉、弹窗与地图浮条。
+> **强制适用范围**：本规范与仓库根目录 [DESIGN.md](../DESIGN.md)（`Brass Fretlight`）及 `ios-native/App/{GiltTokens,AppTheme,GiltMotion,GiltComponents}.swift` 互为唯一真相源，适用于《列国纪》全部页面、开屏、标题页、剧本馆、工坊、行宫、抽屉、弹窗与地图浮条。
 
 ---
 
-## 一、核心升级理念：金线卷首（Gilt Frontispiece）唯一视觉与交互秩序
+## 一、核心升级理念：三套主题与高对比秩序
 
-1. **双外观语义自适应（统一定义于 `GiltTokens.Palette`，`AppTheme` 仅做兼容转发）**：
-   - **金线宣卷（`vellum` · Light 默认）**：`#FFFFFF` 书页纯卡 / `#F8F8F6` 栏底与抽屉底纸 / `#3A3F42` 印刷柔炭墨 / `#6F7578` 次墨 / `#9C9FA0` 弱墨 / `#E3E2DD` 1pt 分割线 / `#C8BB93` 1pt 淡金纯线徽章与发丝装饰 / `#A8996A` 深哑金刻线 / `#62A5C0` 交互青（小字用高对比 `#2E6A83`）/ `#F3ECD3` 淡金荧光底晕。
-   - **青岩金卷（`obsidian` · Dark 夜间观战）**：`#141516` 纯暗书页 / `#1B1C1D` 暗栏 / `#E6E4DE` 暖象牙墨 / `#2C2D2E` 细线 / `#A99C74` 暗淡金线 / `#7DBAD3` 暗交互青，叠加 **`Obsidian Mist` 地图玻璃浮条**（零脏黑投影、`0.9pt` 方向高光描边）。
-   - 切换外观时自动激活 `InkSpreadShape` 120Hz 墨滴破屏涟漪过渡与轻柔触觉反馈（尊重 `accessibilityReduceMotion`）。
-2. **战棋语义克制补充**：牛血暗朱砂 `Theme.seal`（`#8A2B26` / `#C45A50`）仅承载战事预警、宣战、撤退与高危破坏操作，克制青玉 `Theme.jade`（`#2F5D4E` / `#66A891`）承载和平/通航；**淡金严格只画 1pt 细线、盾徽与 2pt 进度刻线，绝不填实为按钮背景或投影**。
-3. **统一干练建筑圆角（告别满屏大胶囊与 20pt 浮岛）**：
-   - 芯片 / 金线重点卡 / 分段滑块：`4pt`（`GiltTokens.Radius.chip` / `card`）；
-   - 批注便签 / 输入框 / 按钮 / 开关：`6pt`（`GiltTokens.Radius.note` / `control`）；
-   - 地图悬浮顶栏、底栏、微操条、横屏侧轨、图层盘：`8pt`（`GiltTokens.Radius.hud`）；
-   - 底部抽屉与横屏侧栏外缘：`18pt`（`GiltTokens.Radius.sheet`）；严禁卡片嵌套卡片、严禁每页顶部左盾右印双标叠压。
+1. **三套外观语义自适应（统一定义于 `GiltTokens.Palette`，`AppTheme` 仅做兼容转发）**：
+   - **烟墨金（`obsidian` · 全新安装默认暗色）**：`#0D0E10` 玄石画布 / `#121315` 栏底 / `#18191C` 浮卡 / `#212226` 凹槽 / `#F4F2EE` 暖象牙主墨 / `#A9A8A6` 次墨 / `#2F3136` 1pt 细线 / `#DDB45E` 香槟锻金主行动色（配 `#1A1205` 深墨字）/ `#EA7460` 战火朱锈 / `#5DBCB1` 天青玉。
+   - **白纸金线（`vellum` · 暖宣日间明调）**：`#F6F1E8` 暖宣画布 / `#FBF8F2` 栏底 / `#FFFFFF` 浮卡 / `#EDE6DA` 凹槽 / `#1A1612` 松烟主墨 / `#6B6358` 次墨 / `#DDD5C7` 1pt 细线 / `#C98C22` 暖金主行动色 / `#9E3629` 暗朱砂 / `#266664` 青玉。
+   - **青碧舆图（`atlas` · 淡青舆图明调）**：`#F7FBFA` 淡青纸面 / `#E8F3F0` 栏底 / `#FFFFFF` 浮卡 / `#D9EEE8` 凹槽 / `#153735` 黛青主墨 / `#3F615C` 次墨 / `#BBD4CE` 1pt 细线 / `#7ADAC1` 碧色主行动色 / `#1D645D` 碧玉。
+   - 另支持 **跟随系统（`system`）**，通过窗口级 `GameAppearanceTrait` 驱动 SwiftUI 与 UIKit 离线渲染器同步切换，切肤时激活约 420ms 墨滴展开过渡（尊重 `accessibilityReduceMotion`）。
+2. **四类实底文字对比铁律（三套主题全线 ≥ 4.5:1，绝不白压白或黑压黑）**：
+   - 恒深底面（`Theme.commandSurface`、`GiltTokens.Palette.mapScrim`、史画暗角）→ 一律用 **`Theme.onAccent`**（恒暖象牙 `#FBF8F2`，6.98–17.5:1）。
+   - 锻金/碧金主按钮（`Theme.amber`、`goldMetallicGradient`）→ 一律用 **`Theme.amberInk`**（恒深墨 `#1A1205`，6.40–11.14:1，永不用白字压金色）。
+   - 主题自适应实心语义底（`Theme.seal` / `Theme.danger` / `Theme.jade` / `Theme.tealInk`）→ 一律用 **`Theme.onSemanticFill`**（浅色/青碧为 `#FBF8F2`，深色烟墨金自动切 `#1A1205`，5.30–11.28:1）。
+   - 玩家自选任意色（如国色调色板）→ 一律用 **`Theme.contrastInk(on:)`** 按 sRGB 相对亮度 0.19 拐点自动切换。
+   - **严禁**拿会随暗色反黑的 `Theme.paper2` / `Theme.paperLight` 做按钮文字，也**严禁**拿会随暗色反白的 `Theme.ink` 做阴影、弹窗压暗幕布或图片暗角。
+3. **统一连续圆角体系（`GiltTokens.Radius`，全站 `style: .continuous`）**：
+   - 轻标签 / 分段芯片：`10pt`（`Radius.chip`）；
+   - 输入框 / 次级按钮：`12pt`（`Radius.control`）；
+   - 横幅 / 批注便签：`16pt`（`Radius.note`）；
+   - 标准浮卡：`18pt`（`Radius.card`）；
+   - 地图悬浮玻璃舱 / 底坞：`22pt`（`Radius.hud`）；
+   - 底部抽屉与侧栏外缘：`24pt`（`Radius.sheet`）；严禁卡片嵌套卡片。
 4. **全站 60fps 物理弹簧与自动触觉（`GiltMotion` + `GiltSpringButtonStyle`）**：
    - 全站按钮统一使用 `.giltStandard` / `.giltPrimary` / `.giltRow` / `.giltSubtle`（`PressStyle` 已桥接至此），彻底清除无手感的 `.buttonStyle(.plain)`；
-   - 页内前后推进统一采用 `GiltTransitions.pageSlide(backward:)` + `GiltMotion.pagePush`，抽屉切档位自动触发 `GiltHaptics.shared.detent()`；
    - 高危确认动作优先使用 `GiltHoldConfirmButton`（长按蓄力防误触），档案列表支持 `GiltSwipeRow` 弹性侧滑操作。
 
 ---
 
 ## 二、核心语义 Token（唯一定义于 `ios-native/App/GiltTokens.swift`）
 
-| 语义角色 | Swift Token | 方案 A · 金线宣卷（Light） | 方案 B · 青岩金卷（Dark） |
-|---|---|---|---|
-| **书页纯卡面** | `GiltTokens.Palette.canvas` (`Theme.folioSurface`) | `#FFFFFF` 素白 | `#141516` 深岩 |
-| **抽屉与栏底** | `GiltTokens.Palette.bar` (`Theme.paper`) | `#F8F8F6` 栏白 | `#1B1C1D` 暗栏 |
-| **浅阶纸衬** | `GiltTokens.Palette.surfaceRaised` (`Theme.paperLight`) | `#FCFCFA` 浅纸 | `#18191B` 暗衬 |
-| **次级凹槽底** | `GiltTokens.Palette.wash` (`Theme.wash`) | `#F2F1EC` 浅绢 | `#222426` 深槽 |
-| **地图悬浮玻璃** | `GiltTokens.Palette.hudSurface` (`Theme.cloudGlass`) | 素白 `88%` + `.ultraThinMaterial` | 深岩 `82%` + `.ultraThinMaterial` |
-| **主 / 副 / 弱墨** | `ink` / `secondary` / `tertiary` | `#3A3F42` / `#6F7578` / `#9C9FA0` | `#E6E4DE` / `#A4A6A4` / `#6E7172` |
-| **1pt 发丝线 / 淡金线** | `hairline` / `gold` / `goldDeep` | `#E3E2DD` / `#C8BB93` / `#A8996A` | `#2C2D2E` / `#A99C74` / `#C8BB93` |
-| **交互青 / 高对比青字** | `teal` / `tealInk` / `mark` | `#62A5C0` / `#2E6A83` / `#F3ECD3` | `#7DBAD3` / `#8AC6DF` / `#3A3524` |
-| **战棋语义色** | `cinnabar` (`Theme.seal`) / `celadon` (`Theme.jade`) | `#8A2B26` / `#2F5D4E` | `#C45A50` / `#66A891` |
-| **强调底前景色** | `onAccent` (`Theme.onAccent`) | `#FBF9F4` 暖象牙（恒定高对比） | `#FBF9F4` 暖象牙（恒定高对比） |
-| **环境轻影** | `shadowSoft` / `shadowLift` | 柔雾黑 `4.5%` / `7.5%` | `0%`（深色严格零脏影） |
+| 语义角色 | Swift Token | 烟墨金（`obsidian` 默认） | 白纸金线（`vellum`） | 青碧舆图（`atlas`） |
+|---|---|---|---|---|
+| **主画布底面** | `GiltTokens.Palette.canvas` (`Theme.folioSurface`) | `#0D0E10` 玄石 | `#F6F1E8` 暖宣 | `#F7FBFA` 淡青 |
+| **抽屉与栏底** | `GiltTokens.Palette.bar` (`Theme.paper`) | `#121315` 暗栏 | `#FBF8F2` 栏白 | `#E8F3F0` 青栏 |
+| **标准浮卡面** | `GiltTokens.Palette.surfaceRaised` (`Theme.paperLight` / `paper2`) | `#18191C` 炭卡 | `#FFFFFF` 纯卡 | `#FFFFFF` 纯卡 |
+| **次级凹槽底** | `GiltTokens.Palette.wash` (`Theme.wash`) | `#212226` 深槽 | `#EDE6DA` 浅绢 | `#D9EEE8` 青槽 |
+| **地图悬浮玻璃** | `GiltTokens.Palette.hudSurface` (`Theme.cloudGlass`) | 深岩 `78%` + 材质 | 暖白 `88%` + 材质 | 淡青 `88%` + 材质 |
+| **主 / 副 / 弱墨** | `ink` / `secondary` / `tertiary` | `#F4F2EE` / `#A9A8A6` / `#78797C` | `#1A1612` / `#6B6358` / `#A0978A` | `#153735` / `#3F615C` / `#587A76` |
+| **1pt 发丝线 / 描边** | `hairline` / `border` | `#2F3136` / `#3F4148` | `#DDD5C7` / `#CEC4B2` | `#BBD4CE` / `#93B4AD` |
+| **主行动金 / 暗墨字** | `amber` / `amberInk` | `#DDB45E` / `#1A1205` | `#C98C22` / `#1A1205` | `#7ADAC1` / `#1A1205` |
+| **交互焦点 / 选中晕** | `tealInk` / `mark` | `#E8C67C` / 金 `16%` | `#915C09` / `#F9EED8` | `#075A50` / `#C0ECE0` |
+| **战棋语义色** | `cinnabar` (`Theme.seal`) / `celadon` (`Theme.jade`) | `#EA7460` / `#5DBCB1` | `#9E3629` / `#266664` | `#9E3629` / `#1D645D` |
+| **恒深命令底 / 压暗幕** | `commandSurface` / `mapScrim` | `#345D53` / `#1A1205` | `#255048` / `#1A1205` | `#0E534A` / `#1A1205` |
+| **实底前景色** | `onAccent` / `onSemanticFill` | `#FBF8F2` / `#1A1205` | `#FBF8F2` / `#FBF8F2` | `#FBF8F2` / `#FBF8F2` |
+| **环境轻影 / 浮层影** | `shadowSoft` / `shadowLift` | `0%`（零脏影）/ 黑 `32%` | 暖墨 `5%` / `9%` | 暖墨 `5%` / `9%` |
 
 ---
 
 ## 三、交互与门禁铁律
 
 1. 【全站纯楷】`ios-native/App` 严禁 `.font(.system(...))`，一律使用 `Theme.*`。
-2. 【Token 唯一】非 `AppTheme.swift` 严禁新增裸 `Color.*` 或内联 RGB；彩色/深色底面文字一律使用 `Theme.onAccent`，禁止混用会随暗色反转的 `Theme.paperLight`。
+2. 【Token 唯一与对比】非 `AppTheme.swift` / `GiltTokens.swift` 严禁新增裸 `Color.*` 或内联 RGB；恒深底面用 `Theme.onAccent`，金底用 `Theme.amberInk`，实心语义彩底用 `Theme.onSemanticFill`，阴影与压暗遮罩一律走 `Theme.shadowSoft` / `Theme.shadowLift` / `GiltTokens.Palette.mapScrim`，禁止混用 `Theme.paper2` 做前景或 `Theme.ink` 做阴影与暗幕。
 3. 【同心连续圆角】严禁内层圆角 ≥ 外层圆角 − 内边距；统一 `style: .continuous`。
 4. 【单层光学材质】悬浮舱走 `.glass(_:)` 或 `CloudFloatingDeck`，内容组走 `FolioCard` / `Group2`。
 5. 【长按按住拖选】地图长按采用 6 扇区拇指防遮挡连续拖拽径向轮盘（`began → changed → ended`），松手即发、死区取消、轻按原地松手驻留点选。

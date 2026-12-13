@@ -239,7 +239,7 @@ struct NationHistoryTab: View {
                         Spacer()
                         InkIcon(glyph: .chevronRight, size: 12, weight: 1.7)
                     }
-                    .foregroundStyle(Theme.paper2)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 12).frame(height: 36)
                     .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
@@ -338,10 +338,12 @@ struct NationHistoryTab: View {
                         }
                         Spacer(minLength: 4)
                         VStack(alignment: .trailing, spacing: 3) {
+                            let isSemanticRank = (reign.powerRank == "盖世雄主" || reign.powerRank == "一代明君" || reign.powerRank == "中兴之主" || reign.powerRank == "丧土之君" || reign.powerRank == "失政之君")
                             Text(reign.powerRank)
-                                .font(Theme.caption).foregroundStyle(Theme.paper2)
+                                .font(Theme.caption).foregroundStyle(isSemanticRank ? Theme.onSemanticFill : Theme.ink)
                                 .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(rColor, in: Capsule())
+                                .background(isSemanticRank ? rColor : Theme.wash, in: Capsule())
+                                .overlay(Capsule().stroke(isSemanticRank ? Color.clear : Theme.line, lineWidth: 0.75))
                             let safePower = reign.powerScore.isFinite ? Int(reign.powerScore.rounded()) : 50
                             Text("强势 \(safePower)").font(Theme.caption).foregroundStyle(rColor).monospacedDigit()
                         }

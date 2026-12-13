@@ -820,7 +820,7 @@ private struct HistoricalScenarioCard: View {
                 )
 
                 LinearGradient(
-                    colors: [Theme.ink.opacity(0.0), Theme.ink.opacity(0.45)],
+                    colors: [GiltTokens.Palette.mapScrim.opacity(0.0), GiltTokens.Palette.mapScrim.opacity(0.45)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -1812,11 +1812,11 @@ struct PlayerWorkshopBrowserView: View {
                         if isDownloading {
                             InkBusy()
                         } else {
-                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.onAccent)
+                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.onSemanticFill)
                         }
                         Text(isDownloading ? "正在下载舆图……" : "下载并启世")
                             .font(Theme.label)
-                            .foregroundStyle(Theme.onAccent)
+                            .foregroundStyle(Theme.onSemanticFill)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 38)

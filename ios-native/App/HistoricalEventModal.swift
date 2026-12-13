@@ -839,10 +839,10 @@ struct HistoricalEventModalOverlay: View {
         return HStack(spacing: 6) {
             Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
                 .font(Theme.sans(10.5, weight: .bold))
-                .foregroundStyle(Theme.onAccent)
+                .foregroundStyle(isResolvedNotice ? Theme.onAccent : Theme.onSemanticFill)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(isResolvedNotice ? Theme.ink.opacity(0.86) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .background(isResolvedNotice ? GiltTokens.Palette.mapScrim.opacity(0.84) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
             Text(modal.dateLabel)
                 .font(Theme.sans(11, weight: .medium))
@@ -951,13 +951,13 @@ struct HistoricalEventModalOverlay: View {
                 cartographicFallbackArt(height: height)
             }
 
-            // 宣纸松烟柔暗角（遵循 UI_DESIGN_SPEC.md：采用松烟墨 Theme.ink，严禁纯黑与高斯模糊）
+            // 恒深松烟柔暗角（采用 GiltTokens.Palette.mapScrim，确保深色模式不反白且标题恒定高对比）
             LinearGradient(
                 stops: [
-                    .init(color: Theme.ink.opacity(0.42), location: 0.0),
-                    .init(color: Theme.ink.opacity(0.06), location: 0.34),
-                    .init(color: Theme.ink.opacity(0.28), location: 0.66),
-                    .init(color: Theme.ink.opacity(img != nil ? 0.86 : 0.72), location: 1.0)
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.46), location: 0.0),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.08), location: 0.34),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(0.32), location: 0.66),
+                    .init(color: GiltTokens.Palette.mapScrim.opacity(img != nil ? 0.88 : 0.76), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -969,7 +969,7 @@ struct HistoricalEventModalOverlay: View {
                 HStack(spacing: 6) {
                     Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
                         .font(Theme.sans(10.5, weight: .bold))
-                        .foregroundStyle(Theme.onAccent)
+                        .foregroundStyle(isResolvedNotice ? Theme.onAccent : Theme.onSemanticFill)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
                         .background(isResolvedNotice ? GiltTokens.Palette.mapScrim.opacity(0.84) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
@@ -1035,9 +1035,9 @@ struct HistoricalEventModalOverlay: View {
         return ZStack {
             LinearGradient(
                 colors: [
-                    GiltTokens.Palette.ink.opacity(0.92),
-                    GiltTokens.Palette.ink.opacity(0.84),
-                    GiltTokens.Palette.ink
+                    GiltTokens.Palette.mapScrim.opacity(0.96),
+                    GiltTokens.Palette.mapScrim.opacity(0.88),
+                    GiltTokens.Palette.mapScrim
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -1197,7 +1197,7 @@ struct HistoricalEventModalOverlay: View {
                 HStack(spacing: 5.5) {
                     Text("历史走向")
                         .font(Theme.sans(10, weight: .semibold))
-                        .foregroundStyle(Theme.onAccent)
+                        .foregroundStyle(Theme.onSemanticFill)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
                         .background(Theme.seal.opacity(0.88), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
@@ -1244,7 +1244,7 @@ struct HistoricalEventModalOverlay: View {
         VStack(spacing: 8) {
             ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
                 let chips = EventEffectChip.parse(ch.effectCode)
-                let accent: Color = ch.isHistorical ? Theme.tealInk : Theme.tealInk
+                let accent: Color = Theme.tealInk
                 let numeral = idx < Self.choiceNumerals.count ? Self.choiceNumerals[idx] : "\(idx + 1)"
                 Button {
                     triggerChoice(idx)
@@ -1252,9 +1252,9 @@ struct HistoricalEventModalOverlay: View {
                     HStack(alignment: .top, spacing: 9) {
                         Text(numeral)
                             .font(Theme.kai(13))
-                            .foregroundStyle(Theme.onAccent)
+                            .foregroundStyle(ch.isHistorical ? Theme.amberInk : Theme.onAccent)
                             .frame(width: 24, height: 24)
-                            .background(accent, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .background(ch.isHistorical ? Theme.amber : Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .padding(.top, 1)
 
                         VStack(alignment: .leading, spacing: 4) {
@@ -1403,7 +1403,7 @@ struct MinimizedHistoricalEventBanner: View {
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim.opacity(0.8), lineWidth: 0.8))
             }
             .buttonStyle(.giltPrimary)

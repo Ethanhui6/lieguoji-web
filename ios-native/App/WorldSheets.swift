@@ -801,10 +801,10 @@ struct DiplomacySheet: View {
                                 }
                             } label: {
                                 HStack(spacing: 5) {
-                                    InkIcon(glyph: .peace, size: 14, weight: 1.85, accent: Theme.paper2.opacity(0.3))
+                                    InkIcon(glyph: .peace, size: 14, weight: 1.85, accent: Theme.onSemanticFill.opacity(0.3))
                                     Text("立即议和")
                                 }
-                                    .font(Theme.label).foregroundStyle(Theme.paper2)
+                                    .font(Theme.label).foregroundStyle(Theme.onSemanticFill)
                                     .padding(.horizontal, 14).frame(height: 36)
                                     .background(Theme.jade, in: Capsule())
                             }
@@ -818,10 +818,10 @@ struct DiplomacySheet: View {
                                 }
                             } label: {
                                 HStack(spacing: 5) {
-                                    InkIcon(glyph: .war, size: 14, weight: 1.85, accent: Theme.paper2.opacity(0.3))
+                                    InkIcon(glyph: .war, size: 14, weight: 1.85, accent: Theme.onSemanticFill.opacity(0.3))
                                     Text("立即宣战")
                                 }
-                                    .font(Theme.label).foregroundStyle(Theme.paper2)
+                                    .font(Theme.label).foregroundStyle(Theme.onSemanticFill)
                                     .padding(.horizontal, 14).frame(height: 36)
                                     .background(Theme.seal, in: Capsule())
                             }

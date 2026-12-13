@@ -4,7 +4,7 @@
 
 ## 本批十版 · 40.9.4 至 41.0.3
 
-**本地已提交 10/10 版，尚未推送。** 上版 [40.9.3 重新打包中](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。[已发布的安装包](https://github.com/Ethanhui6/lieguoji-web/releases/latest)。
+**41.0.3 本地已提交 10/10 版，尚未推送。** 目前可下载 [40.9.3 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v40.9.3/lieguoji-40.9.3-build492-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.9.3) · [构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。
 
 | 版本 | 原计划 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|
@@ -31,22 +31,26 @@
 
 <a id="batch492"></a>
 
-## 已推送 · 40.8.4 至 40.9.3
+## 已发布 · 40.8.4 至 40.9.3
 
-**10/10 版已推送。** [首次归档](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49146070964) 在 45 分钟时超时。已将上限延至 90 分钟，同版补推，游戏内容不变。 [main 提交](https://github.com/Ethanhui6/lieguoji-web/commit/3d0501b0234582bece7c1ad3e8f33ae5e5ecd1b0) · [iOS 构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。上一版下载 [40.8.3 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v40.8.3/lieguoji-40.8.3-build482-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.8.3) · [云端构建和截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49139439454)。
+**40.9.3 已发布，构建 492。** [40.9.3 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v40.9.3/lieguoji-40.9.3-build492-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v40.9.3) · [main 提交](https://github.com/Ethanhui6/lieguoji-web/commit/3d0501b0234582bece7c1ad3e8f33ae5e5ecd1b0) · [构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49151137573)。
+
+[首次归档](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49146070964) 在 45 分钟时超时，放宽到 90 分钟后同版补推成功。安装包已下载，版本号、构建号和 SHA-256 与发布页一致。Swift 核心测试 654 项通过、3 项跳过、0 项失败。
+
+模拟器生成 99 张截图，抽看了列国、军情、水师、军令、史记、州郡、湖岸、香港、临水城镇、接战和雪景共 11 张。军令履历仍显示推演刻数，湖岸仍有明显折角，已安排到 40.9.4 和 40.9.5。截图不能确认实机点按、长按和帧率。
 
 | 版本 | 原计划 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|
-| 40.8.4 | 史记复盘 | 史记定位与回放适应窄屏，切换对局后清除旧纪事，筛选跟随改国名 | 反重力 CLI | 已推送 |
-| 40.8.5 | 景03 | 放大草原能看到随地貌疏密变化的低矮草丛，避开道路与城镇 | Codex 地貌 | 已推送 |
-| 40.8.6 | 路04、路05 | 海运航次按日期和先后显示经过，缺名时用易懂的中文说明 | Codex 海运 | 已推送 |
-| 40.8.7 | 城02、城05 | 临水城镇背向水面的进城路也能自然转弯，保留桥头和码头通路 | Codex 城建 | 已推送 |
-| 40.8.8 | 军情复盘 | 军情列表跟随国名国色，军团增减时仍能点中原来那支部队 | 反重力 CLI、Codex | 已推送 |
-| 40.8.9 | 景04 | 荒漠与戈壁出现沙脊或砾石，近看能分辨干旱地貌 | Codex 地貌 | 已推送 |
-| 40.9.0 | 路04、演01 | 港务簿跟随国名与国色，靠泊和候泊名单随舰队更新 | Codex 主会话 | 已推送 |
-| 40.9.1 | 列国复盘 | 列国和陆海军按现名查找，水师方略防止连点和切局后误显示 | Codex 主会话 | 已推送 |
-| 40.9.2 | 景04 | 北境冻土与雪地补低矮雪石，保留山谷和通路 | Codex 地貌 | 已推送 |
-| 40.9.3 | 城01、城03 | 点按或长按同一街区都选到所属州郡，保留旧城原有进城路和港口 | Codex 城建 | 已推送 |
+| 40.8.4 | 史记复盘 | 史记定位与回放适应窄屏，切换对局后清除旧纪事，筛选跟随改国名 | 反重力 CLI | 已发布 |
+| 40.8.5 | 景03 | 放大草原能看到随地貌疏密变化的低矮草丛，避开道路与城镇 | Codex 地貌 | 已发布 |
+| 40.8.6 | 路04、路05 | 海运航次按日期和先后显示经过，缺名时用易懂的中文说明 | Codex 海运 | 已发布 |
+| 40.8.7 | 城02、城05 | 临水城镇背向水面的进城路也能自然转弯，保留桥头和码头通路 | Codex 城建 | 已发布 |
+| 40.8.8 | 军情复盘 | 军情列表跟随国名国色，军团增减时仍能点中原来那支部队 | 反重力 CLI、Codex | 已发布 |
+| 40.8.9 | 景04 | 荒漠与戈壁出现沙脊或砾石，近看能分辨干旱地貌 | Codex 地貌 | 已发布 |
+| 40.9.0 | 路04、演01 | 港务簿跟随国名与国色，靠泊和候泊名单随舰队更新 | Codex 主会话 | 已发布 |
+| 40.9.1 | 列国复盘 | 列国和陆海军按现名查找，水师方略防止连点和切局后误显示 | Codex 主会话 | 已发布 |
+| 40.9.2 | 景04 | 北境冻土与雪地补低矮雪石，保留山谷和通路 | Codex 地貌 | 已发布 |
+| 40.9.3 | 城01、城03 | 点按或长按同一街区都选到所属州郡，保留旧城原有进城路和港口 | Codex 城建 | 已发布 |
 
 [上一批十版](#batch482) · [对照原计划](#sandbox445) · [玩家更新志](../CHANGELOG.md)
 

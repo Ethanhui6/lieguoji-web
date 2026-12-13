@@ -30,12 +30,31 @@ export function checkNativeTour(directory) {
      !(levels[0].scale < levels[1].scale && levels[1].scale < levels[2].scale)) {
     throw Error('地图巡览缺少同日有效世界或三档不同缩放。');
   }
+  const shots = [...requiredShots];
+  if(![visual.fronts,visual.activeArmies,visual.fleets].every(n => Number.isInteger(n) && n >= 0)
+    || typeof visual.hasLocalRecord !== 'boolean') throw Error('巡览缺少真实部队或战报状态。');
+  if(visual.activeArmies > 0) {
+    if(!Number.isInteger(visual.ordersRead) || visual.ordersRead < 0 || visual.ordersRead > 6) {
+      throw Error('军团调度记录未展开、读取失败或超出六道上限。');
+    }
+    shots.push('13-army','13c-army-orders');
+  }
+  if(visual.fleets > 0) shots.push('13b-fleet');
+  if(visual.hasLocalRecord) shots.push('21c-record');
   if(visual.fronts > 0) {
     for(const side of ['left','right']) {
       const rows=visual[side];
       if(!Array.isArray(rows) || rows.some(x => !Number.isInteger(x) || x < 0) ||
          rows.reduce((a,b) => a+b,0) !== visual[side+'Total']) throw Error('对阵摘要与在场名单不一致。');
     }
+    const state = visual.left.length && visual.right.length ? 'both' : 'partial';
+    if(visual.battleState !== state) throw Error('对阵到场状态与名单不一致。');
+    if(state === 'partial') console.warn('当前一侧未到场，截图仅覆盖单侧战况。');
+  } else {
+    if(visual.battleState !== 'empty' || ['left','right','leftTotal','rightTotal'].some(k => k in visual)) {
+      throw Error('空战况混入旧阵容或状态缺失。');
+    }
+    console.warn('本局无对阵，21a 和 21b 只覆盖空态。');
   }
   const founding = JSON.parse(readFileSync(join(directory,'founding-time.json'),'utf8'));
   if(!founding.swift || founding.swift.error || !(founding.swift.seconds > 0) || founding.web) throw Error('新世界没有由 Swift 建成：' + JSON.stringify(founding));
@@ -108,7 +127,7 @@ export function checkNativeTour(directory) {
   const gap = measured.callbackGapMs || {}, stress = measured.stress || {}, stressGap = stress.callbackGapMs || {};
   console.log(`战争晕染：${measured.encodeMs.samples} 帧，回调 P95 ${Number(gap.p95).toFixed(1)} ms，`
     + `压力 ${stress.provinces} 州 P95 ${Number(stressGap.p95).toFixed(1)} ms，退墨 ${peace.before.toFixed(2)} → ${peace.during.toFixed(2)} → ${peace.after}。`);
-  for(const name of requiredShots) {
+  for(const name of shots) {
     let bytes;
     try { bytes = readFileSync(join(directory,`${name}.png`)); }
     catch { throw Error(`原生试玩缺少必需截图：${name}`); }
@@ -117,7 +136,7 @@ export function checkNativeTour(directory) {
       throw Error(`原生试玩截图损坏：${name}`);
     }
   }
-  return requiredShots.length;
+  return shots.length;
 }
 
 if(process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

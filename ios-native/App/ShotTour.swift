@@ -52,6 +52,10 @@ enum ShotTour {
     static let on = ProcessInfo.processInfo.environment["LGJ_SHOT"] == "1"
     private static var dir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     @MainActor static var heldHeraldText: String?
+    // Only the simulator tour opts into these panels. No generated orders or battles.
+    @MainActor static var inspectionArmy: String?
+    @MainActor static var receivedOrders: Int?
+    @MainActor static var inspectingRecord = false
 
     /// Waits until the workflow has taken the screenshot `name` (or a minute has passed).
     @MainActor static func shoot(_ name: String) async {
@@ -172,7 +176,11 @@ enum ShotTour {
         let battle = ProvinceBattleSnapshot(state: state, province: province)
         report["province"] = province
         report["fronts"] = battle.fronts.count
+        report["battleState"] = "empty"
+        report["fleets"] = state.fleets?.count ?? 0
+        report["activeArmies"] = state.armies.filter { $0.troops > 0 && $0.status != "destroyed" }.count
         if let f = battle.fronts.first {
+            report["battleState"] = f.left.present.isEmpty || f.right.present.isEmpty ? "partial" : "both"
             report["left"] = f.left.present.map(\.troops)
             report["right"] = f.right.present.map(\.troops)
             report["leftTotal"] = f.left.troops
@@ -196,7 +204,40 @@ enum ShotTour {
             show(nil)
             await wait(0.9)
         }
+        let localRecord = await model.provinceInfo(province)
+        let hasRecord = !(localRecord?.recentCampaigns ?? []).isEmpty ||
+            !battle.events.isEmpty || !battle.removals.isEmpty
+        report["hasLocalRecord"] = hasRecord
+        if hasRecord {
+            inspectingRecord = true
+            ProvinceSheet.tourBattle = false
+            show(.province(province))
+            await wait(2.2)
+            await shoot("21c-record")
+            show(nil)
+            await wait(0.9)
+            inspectingRecord = false
+        }
         ProvinceSheet.tourBattle = nil
+
+        // Pick a live army in the same frozen world, preferring one with a route.
+        let live = state.armies.indices.filter { state.armies[$0].troops > 0 && state.armies[$0].status != "destroyed" }
+        if let i = live.first(where: { state.armies[$0].travel == "moving" }) ?? live.first {
+            inspectionArmy = state.armies[i].id
+            receivedOrders = nil
+            show(.army(i))
+            for _ in 0..<25 {
+                await wait(0.2)
+                if receivedOrders != nil { break }
+            }
+            await wait(0.7)
+            report["ordersRead"] = receivedOrders ?? -1
+            await shoot("13c-army-orders")
+            show(nil)
+            await wait(0.7)
+            inspectionArmy = nil
+            receivedOrders = nil
+        }
         report["endDay"] = model.state?.day ?? -1
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
             try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)
@@ -405,8 +446,9 @@ enum ShotTour {
         show(nil); await wait(0.9)
         views(true); await wait(1.0); await shoot("07-views"); views(false); await wait(0.6)
         let nation = model.state?.nations.indices.max { (model.state?.nations[$0].provinces ?? 0) < (model.state?.nations[$1].provinces ?? 0) } ?? 0
+        let liveArmy = model.state?.armies.firstIndex { $0.troops > 0 && $0.status != "destroyed" } ?? 0
         let panels: [(String, Panel)] = [("10-nations", .nations), ("11-nation", .nation(nation)),
-                                         ("12-military", .military), ("13-army", .army(0)), ("14-diplomacy", .diplomacy), ("15-chronicle", .chronicle),
+                                         ("12-military", .military), ("13-army", .army(liveArmy)), ("14-diplomacy", .diplomacy), ("15-chronicle", .chronicle),
                                          ("16-statistics", .statistics), ("17-edicts", .edicts), ("18-menu", .menu), ("19-province", .province(0))]
         for (name, panel) in panels {
             if case .army = panel, model.state?.armies.isEmpty ?? true { continue }

@@ -650,6 +650,18 @@ public enum ArmyOrders {
         row.orderReceipts = .array(history)
     }
 
+    /// A periodic review of a standing assignment is not another order.
+    /// Preserve the clock used by rear rotations, but never inherit a future
+    /// timestamp, a previous objective or a different assignment.
+    static func holdAssignment(_ row: JS, post: String, duty: String, tick: Int, changed: Bool) {
+        if changed || row.targetId.optionalString != post || row.decision.optionalString != duty ||
+            !row.campaignId.isNull || !(0...max(0, tick)).contains(row.issuedTick.safeOptionalInt ?? -1) {
+            row.issuedTick = JS(tick)
+        }
+        row.targetId = JS(post)
+        row.campaignId = .null
+    }
+
     static func annotateOrder(_ row: JS, tick: Int, reason: String) {
         guard row.issuedTick.safeOptionalInt == tick, let target = row.targetId.optionalString,
               let event = row.orderReceipts.asArray.last, event.tick.safeOptionalInt == tick,
@@ -2005,7 +2017,7 @@ public enum ArmyOrders {
                     let mineComing = guardingSet.contains { $0 != id }
                     if hereProvIdx == ci && !mineHere {
                         if ongoing && (targetEnemy != nil || !halt()) { continue }
-                        row.targetId = JS(cap); row.campaignId = .null; row.issuedTick = JS(tick)
+                        holdAssignment(row, post: cap, duty: "guarding", tick: tick, changed: ongoing)
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，留守都城。"); continue
                     }
@@ -2035,11 +2047,12 @@ public enum ArmyOrders {
                     guard at >= 0 && at < pCount && goal >= 0 && goal < pCount else { continue }
                     // 集结: to our own land beside the target, and wait there for the rest of the column.
                     let rallyId = soaProvIds[at]
+                    let goalChanged = row.pledge.optionalString != soaProvIds[goal]
                     row.pledge = provinces[goal].id.clone()
-                    if row.pledgeTick.isNull { row.pledgeTick = JS(tick) }
+                    if goalChanged || row.pledgeTick.isNull { row.pledgeTick = JS(tick) }
                     if hereProvIdx == at {
                         if ongoing && !halt() { continue }
-                        row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
+                        holdAssignment(row, post: rallyId, duty: "staging", tick: tick, changed: ongoing || goalChanged)
                         note("staging", "军机调度：在边境集结，兵力齐备后一同出击。"); continue
                     }
                     if ongoing && row.optFieldString("targetId") == rallyId { row.nextTick = JS(tick + retry); continue }
@@ -2069,7 +2082,7 @@ public enum ArmyOrders {
                 }
                 if ours && hereProvIdx == p && enemyAtIdx(p) == nil {
                     if ongoing && !halt() { continue }
-                    row.targetId = post.id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
+                    holdAssignment(row, post: pid, duty: "guarding", tick: tick, changed: ongoing)
                     note("guarding", why); continue
                 }
                 if ongoing && row.optFieldString("targetId") == pid { row.nextTick = JS(tick + retry); continue }

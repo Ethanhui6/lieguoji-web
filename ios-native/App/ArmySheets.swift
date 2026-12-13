@@ -258,6 +258,11 @@ struct ArmyRecordScope: Hashable {
             .accessibilityIdentifier(observed.reading.key.kind == .army ? "army.orderChanges" : "fleet.orderChanges")
             if expanded { details.transition(.opacity) }
         }
+        .onAppear {
+            if ShotTour.on, observed.reading.key.kind == .army, ShotTour.inspectionArmy == observed.reading.key.id {
+                expanded = true
+            }
+        }
         .onChange(of: observed, initial: true) { old, now in
             if old.session != now.session || old.reading.key != now.reading.key || old.active != now.active {
                 expanded = false
@@ -294,7 +299,11 @@ struct ArmyRecordScope: Hashable {
                     .task(id: Refresh(observation: observed, period: receiveDay / 15)) {
                         guard scope.world == observed.session.world, scope.epoch == observed.session.epoch else { return }
                         await scope.load(model) { service in
-                            book = ArmyOrderBook(service, day: model.state?.day ?? receiveDay)
+                            let result = ArmyOrderBook(service, day: model.state?.day ?? receiveDay)
+                            book = result
+                            if ShotTour.on, ShotTour.inspectionArmy == scope.id, service != nil {
+                                ShotTour.receivedOrders = result.orders.count
+                            }
                         }
                     }
             } else {
@@ -424,6 +433,23 @@ private struct UnitWatchControl: View {
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+    }
+}
+
+private struct InspectArmyOrders: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            ScrollViewReader { reader in
+                content.task {
+                    do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+                    reader.scrollTo("army-dispatch", anchor: .top)
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -662,6 +688,7 @@ struct ArmySheet: View {
                     switch tab {
                     case .orders:
                         ViewBoundary { ordersSection(map: map, a: a, fighting: fighting, canMerge: canMerge) }
+                            .id("army-dispatch")
                     case .reorganize:
                         ViewBoundary { reorganizeSection(a: a) }
                     case .service:
@@ -672,6 +699,7 @@ struct ArmySheet: View {
             }
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(.container, edges: .bottom)
+            .modifier(InspectArmyOrders(enabled: ShotTour.on && ShotTour.inspectionArmy == a.id))
             .onChange(of: a.id) { _, _ in if tab == .reorganize { syncEditor(for: a) } }
             .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
                 Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) { act("disbandArmy", a) }

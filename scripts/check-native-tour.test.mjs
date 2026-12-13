@@ -6,21 +6,22 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkNativeTour,requiredShots} from './check-native-tour.mjs';
 
+const unitShots = ['13-army','13b-fleet','13c-army-orders','21c-record'];
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(),'lieguoji-tour-'));
   t.after(() => {
-    for(const name of ['tour-status.json','visual-review.json','founding-time.json','loading-chrome.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...requiredShots.map(name => `${name}.png`)]) {
+    for(const name of ['tour-status.json','visual-review.json','founding-time.json','loading-chrome.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...[...requiredShots,...unitShots].map(name => `${name}.png`)]) {
       try { unlinkSync(join(directory,name)); } catch(error) { if(error.code !== 'ENOENT') throw error; }
     }
     rmdirSync(directory);
   });
   // A real tiny PNG; the checker only checks the header, not the visual content.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVf8AAAAASUVORK5CYII=','base64');
-  for(const name of requiredShots) writeFileSync(join(directory,`${name}.png`),png);
+  for(const name of [...requiredShots,...unitShots]) writeFileSync(join(directory,`${name}.png`),png);
   writeFileSync(join(directory,'tour-status.json'),JSON.stringify({finished:true}));
   writeFileSync(join(directory,'visual-review.json'),JSON.stringify({version:1,seed:'20261101',cells:19928,day:24,endDay:24,
     cameras:[{name:'20a-ridge-far',scale:1.6},{name:'20b-ridge-mid',scale:4.8},{name:'20c-ridge-near',scale:13}],
-    fronts:1,left:[3000,994,1500,1900],right:[1196,2200,2200,3084],leftTotal:7394,rightTotal:8680}));
+    activeArmies:8,fleets:2,hasLocalRecord:true,ordersRead:6,battleState:'both',fronts:1,left:[3000,994,1500,1900],right:[1196,2200,2200,3084],leftTotal:7394,rightTotal:8680}));
   writeFileSync(join(directory,'founding-time.json'),JSON.stringify({swift:{seconds:2.1,cityCount:140,error:null}}));
   writeFileSync(join(directory,'loading-chrome.json'),JSON.stringify({version:1,passed:true,buttonMinY:67,safeAreaTop:59,hitWidth:88,hitHeight:44,deviceName:'iPhone 16 Pro'}));
   writeFileSync(join(directory,'war-rule-settings.json'),JSON.stringify({newWorld:175,live:125,restored:100}));
@@ -39,7 +40,29 @@ function fixture(t) {
 }
 
 test('a completed tour with every required screen passes (without web-generate)',t => {
-  assert.equal(checkNativeTour(fixture(t)),requiredShots.length);
+  assert.equal(checkNativeTour(fixture(t)),requiredShots.length+unitShots.length);
+});
+test('history, ship and battle captures are required when present in the world',t => {
+  const d=fixture(t), review=join(d,'visual-review.json');
+  for(const name of unitShots) {
+    const path=join(d,name+'.png'), bytes=readFileSync(path);
+    unlinkSync(path);
+    assert.throws(()=>checkNativeTour(d),new RegExp(name));
+    writeFileSync(path,bytes);
+  }
+  const sample=JSON.parse(readFileSync(review,'utf8'));
+  for(const ordersRead of [-1,7,null]) {
+    writeFileSync(review,JSON.stringify({...sample,ordersRead}));
+    assert.throws(()=>checkNativeTour(d),/军团调度/);
+  }
+  sample.fronts=0;
+  sample.battleState='empty';
+  writeFileSync(review,JSON.stringify(sample));
+  assert.throws(()=>checkNativeTour(d),/空战况/);
+  for(const k of ['left','right','leftTotal','rightTotal']) delete sample[k];
+  for(const name of unitShots) unlinkSync(join(d,name+'.png'));
+  writeFileSync(review,JSON.stringify({...sample,activeArmies:0,fleets:0,hasLocalRecord:false}));
+  assert.equal(checkNativeTour(d),requiredShots.length);
 });
 test('a timeout fails even when screenshots exist',t => {
   const d = fixture(t);
@@ -144,7 +167,7 @@ test('v2 measures open and close separately and requires the army panel when pop
   const check=()=>{writeFileSync(join(d,'panel-profile.json'),JSON.stringify(report));return checkNativeTour(d);};
   assert.throws(check,/面板性能/);
   report.panels.push(panel('army'));
-  assert.equal(check(),requiredShots.length);
+  assert.equal(check(),requiredShots.length+unitShots.length);
   report.panels[0].open[0].p99Ms=45;
   assert.throws(check,/面板性能/);
   report.panels[0].open[0]=sample(9);

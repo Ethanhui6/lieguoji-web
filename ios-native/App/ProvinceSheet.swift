@@ -211,6 +211,7 @@ struct ProvinceSheet: View {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
                                                       model: model, world: world, epoch: model.worldEpoch,
                                                       openArmy: openArmy, locate: visitBattle, visiting: battleVisit != nil)
+                                    .id("province-record")
                             }
                         }
                         // 地利战况先呈现攻守双方。人口和税率在同一页继续向下可查。
@@ -1444,7 +1445,10 @@ private struct ProvinceBattleTour: ViewModifier {
                     guard ready else { return }
                     do { try await Task.sleep(nanoseconds: 170_000_000) } catch { return }
                     reader.scrollTo("province-battle", anchor: .top)
-                    if ProvinceSheet.tourBattle == true {
+                    if ShotTour.inspectingRecord {
+                        do { try await Task.sleep(nanoseconds: 360_000_000) } catch { return }
+                        reader.scrollTo("province-record", anchor: .top)
+                    } else if ProvinceSheet.tourBattle == true {
                         // Mount the lazy battle card before seeking its nested roster.
                         do { try await Task.sleep(nanoseconds: 360_000_000) } catch { return }
                         reader.scrollTo("province-roster", anchor: .top)

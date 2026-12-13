@@ -580,6 +580,7 @@ struct ProvinceBattleRecords: View {
                 .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+            .onAppear { if ShotTour.on, ShotTour.inspectingRecord { expanded = true } }
         }
     }
 

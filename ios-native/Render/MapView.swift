@@ -924,6 +924,10 @@ struct MapView: UIViewRepresentable {
         private let metrics = UILabel()
         private let weather = WeatherOverlayView()
         private var shownWeatherRevision = -1
+        // Plague and harvest retain their small local CA accents. Weather
+        // precipitation and wind are drawn exactly once, in the Metal pass.
+        private var weatherMarkers: [WeatherOverlayView.Zone] = []
+        private var weatherInReplay = false
         private var shownWeatherSeasonBucket = -999
         private var thermalObservers: [NSObjectProtocol] = []
         private var lastSimPaused = false
@@ -959,15 +963,15 @@ struct MapView: UIViewRepresentable {
             let active = !controller.drifting && !controller.sheetOpen && !mapFrozenForSheet && controller.reveal >= 1
             renderer.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: active, reduceMotion: UIAccessibility.isReduceMotionEnabled, simPaused: simPaused)
             if active && !simPaused && renderer.hasActiveGPUFx { startLink() }
-            // v39.3.7：当纯 Metal GPU 天象着色器启用且无局部灾区图标时，彻底停用 UIKit WeatherOverlayView，消除重复 CoreAnimation 合成开销。
-            if WeatherOverlayView.useMetalWeather && controller.weatherZones.isEmpty && weather.isZonesEmpty {
-                weather.setPaused(true)
-                return
-            }
-            if purePan && controller.weatherZones.isEmpty && weather.isZonesEmpty { return }
-            let wantUIWeather = active && !simPaused && !(WeatherOverlayView.useMetalWeather && controller.weatherZones.isEmpty)
-            weather.setPaused(!wantUIWeather)
-            weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: wantUIWeather, purePan: purePan)
+            let display = controller.display
+            let markers = WeatherOverlayView.useMetalWeather ? weatherMarkers : controller.weatherZones
+            let showMarkers = active && !simPaused && display.ambientMapFX != false &&
+                display.reducedMapFX != true && !UIAccessibility.isReduceMotionEnabled &&
+                !Energy.hot && !markers.isEmpty
+            weather.setPaused(!showMarkers)
+            guard showMarkers else { return }
+            weather.update(seasonPhase: controller.seasonPhase, zones: markers, camera: renderer.camera,
+                           viewport: mtk.bounds.size, active: true, purePan: purePan)
         }
         private var stats = FrameStatistics()
         private var lastFrame: CFTimeInterval = 0
@@ -1369,6 +1373,7 @@ struct MapView: UIViewRepresentable {
             let sheetOrModal = controller.sheetOpen || controller.modalOpen
             if sheetOrModal {
                 weather.setPaused(true)
+                renderer?.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: false)
                 effects.stopWaves()
                 drift?.invalidate(); drift = nil
                 sheetThrottled = true
@@ -1414,7 +1419,6 @@ struct MapView: UIViewRepresentable {
                 let restoredFPS = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
                 mtk?.preferredFramesPerSecond = restoredFPS
                 effects.setPaused(false)
-                weather.setPaused(false)
                 syncWaves()
                 syncWeather()
                 if controller.drifting { startDrift() }
@@ -2619,9 +2623,13 @@ struct MapView: UIViewRepresentable {
                     dirty = true
                 }
             }
-            if let renderer, shownWeatherRevision != controller.weatherRevision {
+            if let renderer, shownWeatherRevision != controller.weatherRevision || weatherInReplay != controller.replayLocked {
                 shownWeatherRevision = controller.weatherRevision
-                renderer.setWeatherZones(controller.weatherGPUZones)
+                // Replay stores a seasonal clock but no historical disaster
+                // roster. Never paint today's flood over yesterday's battle.
+                weatherInReplay = controller.replayLocked
+                weatherMarkers = weatherInReplay ? [] : controller.weatherZones.filter { $0.kind == 4 || $0.kind == 5 }
+                renderer.setWeatherZones(weatherInReplay ? [] : controller.weatherGPUZones)
                 if !mapFrozenForSheet { syncWeather() }
                 dirty = true
             }
@@ -2879,6 +2887,7 @@ struct MapView: UIViewRepresentable {
                 }
                 if controller.highSpeed != appliedHighSpeed {
                     appliedHighSpeed = controller.highSpeed
+                    if !mapFrozenForSheet { syncWeather() }
                     appliedFrameRange = nil
                     if let l = link, !mapFrozenForSheet {
                         pace(l, to: controller.sheetOpen ? .sheetHalf : linkPace)

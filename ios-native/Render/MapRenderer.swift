@@ -564,6 +564,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var gpuWeatherMode: Float = 0
     private var gpuWeatherIntensity: Float = 0
     private var gpuWeatherActive: Bool = false
+    private var weatherClock = WeatherClock()
+    private var weatherTexture: MTLTexture?
+    private var stormBounds = CGRect.null
+    private var weatherRevision: UInt64 = 0
+    private var weatherPending: [WeatherField.Zone] = []
+    private var weatherPreparing = false
+    private var weatherOnscreen: Bool {
+        guard !stormBounds.isNull, lastViewportSize.width > 0, lastViewportSize.height > 0,
+              camera.isValid else { return false }
+        let half = camera.halfExtents(width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
+        return stormBounds.intersects(CGRect(x: camera.centerX - half.x, y: camera.centerY - half.y,
+                                             width: 2 * half.x, height: 2 * half.y))
+    }
+    private var drawsWeather: Bool {
+        guard gpuWeatherActive, gpuWeatherMode > 0.5, gpuWeatherIntensity > 0.01,
+              display.showRainSnowHeat != false, display.ambientMapFX != false, display.reducedMapFX != true else { return false }
+        // No floating snow in a dry winter. Skip the full-screen pass if
+        // there are no precipitation events or heat zones inside this lens.
+        return gpuWeatherMode != 5 || weatherOnscreen
+    }
     /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
     var activeEra: String = ""
     var hasActiveGPUAir: Bool {
@@ -573,8 +593,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if hasActiveGPUAir { return true }
         if display.reducedMapFX ?? false { return false }
         let battleOn = display.battleAnimations ?? true
-        let ambientOn = display.ambientMapFX ?? true
-        return (battleOn && gpuFxCount > 0) || (ambientOn && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01)
+        return (battleOn && gpuFxCount > 0) || drawsWeather
     }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
@@ -717,6 +736,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         /// v38.9.8 画面微调参数 2：`(borderHaloStrength, weatherIntensity, 0, 0)`。
         var fxParams2: SIMD4<Float> = SIMD4(1, 1, 0, 0)
         var cameraBasis = SIMD4<Float>(1, 0, 1, 0)
+        // Weather field availability, elevation availability, paused phase, rain detail.
+        var weatherState = SIMD4<Float>.zero
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
@@ -1247,6 +1268,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         hasAirbaseRings = false
         gpuAirPool.reset()
         gpuWeatherActive = false
+        clearWeatherField()
     }
 
     /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲与分层等高线贴图（激活 `TerrainComputePipeline`）。
@@ -1408,6 +1430,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuWeatherActive = false
         gpuWeatherMode = 0
         gpuWeatherIntensity = 0
+        clearWeatherField()
     }
 
     /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波、被合围断补给警示圈与宣战闪光全部打包进 GPU Instance Buffer，
@@ -1661,26 +1684,29 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v16.3.0 / v16.10.0：配置纯 Metal GPU 全屏程序化四季大气参数（0 CAEmitterLayer，自动响应暂停 0-GPU 休眠、低功耗与温控阶梯降强度）。
     func setGPUWeather(seasonPhase phase: Float, zones: [WeatherOverlayView.Zone], active: Bool, reduceMotion: Bool = false, simPaused: Bool = false) {
         let thermalScale = Energy.weatherIntensityScale
-        let enabled = active && !simPaused && thermalScale > 0.01 && EffectsView.particles && !Energy.hot && !reduceMotion && phase.isFinite && phase >= 0
-        gpuWeatherActive = enabled
+        let hasSeason = phase.isFinite && phase >= 0
+        let enabled = active && thermalScale > 0.01 && EffectsView.particles && !Energy.hot &&
+            !reduceMotion && (hasSeason || !zones.isEmpty)
+        gpuWeatherActive = enabled && !simPaused
+        if !gpuWeatherActive { weatherClock.suspend() }
         guard enabled else {
             gpuWeatherMode = 0
             gpuWeatherIntensity = 0
             return
         }
-        // v39.0.0 彻底修复「一州暴雪/洪涝就全屏下暴雪暴雨」缺陷：
-        // gpuWeatherMode 仅代表四季清雅氛围，局部暴雪/洪涝/大旱由 gpuWeatherFragment 读取 weatherZones 在真实发生区域有机羽化渲染。
-        let p = phase - floor(phase)
-        let hasActiveZone = zones.contains { $0.kind == 1 || $0.kind == 2 || $0.kind == 3 }
+        // Season chooses the ambient layer only. A distant flood does not
+        // brighten every petal on screen or cause a snowstorm in dry regions.
+        let p = hasSeason ? phase - floor(phase) : 0
         if p < 0.16 || p >= 0.88 {
-            gpuWeatherMode = 5; gpuWeatherIntensity = (hasActiveZone ? 0.82 : 0.56) * thermalScale // 隆冬（仅高纬与雪区飘雪）
+            gpuWeatherMode = 5
         } else if p < 0.42 {
-            gpuWeatherMode = 1; gpuWeatherIntensity = (hasActiveZone ? 0.78 : 0.50) * thermalScale // 仲春樱瓣
+            gpuWeatherMode = 1
         } else if p < 0.67 {
-            gpuWeatherMode = 2; gpuWeatherIntensity = (hasActiveZone ? 0.78 : 0.42) * thermalScale // 盛夏清曦（旱区叠加局部热浪）
+            gpuWeatherMode = 2
         } else {
-            gpuWeatherMode = 4; gpuWeatherIntensity = (hasActiveZone ? 0.80 : 0.52) * thermalScale // 金秋五裂丹枫
+            gpuWeatherMode = 4
         }
+        gpuWeatherIntensity = thermalScale
     }
 
     func setTerrain(_ next: WorldMap, refreshSea: Bool) {
@@ -1688,6 +1714,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let work = workRevision.replaceMap()
         workRevision.installColours(work)
         workRevision.installGeometry(work)
+        proceduralReliefGen &+= 1
+        proceduralReliefTex = nil
         invalidateSettlements()
         openingStyles = SettlementLayout.openingStyles(next)
         if refreshSea || next.rivers != map.rivers {
@@ -2633,6 +2661,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             guard (simDaysPerSecond > 0.001) != (oldValue > 0.001) else { return }
             // 暂停期间即使没有绘制帧，恢复时也不能补走这段墙钟时间。
             let instant = CACurrentMediaTime()
+            weatherClock.suspend()
             for key in Array(cityMarches.keys) { cityMarches[key]?.resetClock(instant) }
             for key in Array(arriving.keys) { arriving[key]?.lastFrame = instant }
             for key in Array(pathMotions.keys) { pathMotions[key]?.lastUpdateTime = instant }
@@ -3657,17 +3686,59 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var iconScale: Float = 1 { didSet { if iconScale != oldValue { rebuildArmies() } } }
     static var prepared: MapLayers.Prepared?
 
-    /// 局部天时灾异地貌着染表（最多 12 处，纯解析距离无噪声，0 处时片元跳过循环零开销）。
-    private var weatherUniforms: [SIMD4<Float>] = Array(repeating: .zero, count: 13)
-    func setWeatherZones(_ zones: [(x: Float, y: Float, radius: Float, kind: Float)]) {
-        var next = [SIMD4<Float>](repeating: .zero, count: 13)
-        let capped = min(12, zones.count)
-        next[0] = SIMD4(Float(capped), 0, 0, 0)
-        for i in 0..<capped {
-            let z = zones[i]
-            next[i + 1] = SIMD4(z.x, z.y, max(24, z.radius), z.kind)
+    private func clearWeatherField() {
+        weatherRevision &+= 1
+        weatherPending = []
+        weatherTexture = nil
+        stormBounds = .null
+        weatherClock = WeatherClock()
+    }
+
+    func setWeatherZones(_ zones: [WeatherField.Zone]) {
+        weatherRevision &+= 1
+        weatherPending = zones
+        if zones.isEmpty {
+            weatherTexture = nil
+            stormBounds = .null
+        } else {
+            prepareWeatherField()
         }
-        weatherUniforms = next
+    }
+
+    /// One bake in flight and at most the newest revision waiting. The old
+    /// immutable texture stays valid for submitted command buffers.
+    private func prepareWeatherField() {
+        guard !released, !weatherPreparing, !weatherPending.isEmpty else { return }
+        weatherPreparing = true
+        let revision = weatherRevision, input = weatherPending
+        let width = map.width, height = map.height
+        weatherPending = []
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let field = WeatherField(width: width, height: height, zones: input)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released else { return }
+                self.weatherPreparing = false
+                guard self.weatherRevision == revision else { self.prepareWeatherField(); return }
+                self.weatherTexture = nil
+                self.stormBounds = .null
+                if let field {
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+                        width: field.columns, height: field.rows, mipmapped: false)
+                    desc.usage = .shaderRead
+                    desc.storageMode = .shared
+                    if let texture = self.device.makeTexture(descriptor: desc) {
+                        field.rgba.withUnsafeBytes { bytes in
+                            guard let start = bytes.baseAddress else { return }
+                            texture.replace(region: MTLRegionMake2D(0, 0, field.columns, field.rows),
+                                            mipmapLevel: 0, withBytes: start, bytesPerRow: 4 * field.columns)
+                        }
+                        self.weatherTexture = texture
+                        self.stormBounds = field.storms
+                    }
+                }
+                self.onOutlines?()
+            }
+        }
     }
 
     private func buffer(_ data: [Float], stride: Int) -> (MTLBuffer, Int)? {
@@ -3834,6 +3905,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             )
         )
         u.cameraBasis = SIMD4<Float>(camera.basis)
+        let showSky = display.ambientMapFX != false && display.reducedMapFX != true
+        let animatedSky = showSky && gpuWeatherActive && simDaysPerSecond > 0.001 &&
+            !UIAccessibility.isReduceMotionEnabled && !Energy.hot
+        weatherClock.tick(frameTime, moving: animatedSky)
+        if !showSky { u.fxParams.z = 0 }
+        u.weatherState = SIMD4(showSky && weatherTexture != nil ? 1 : 0,
+                               proceduralReliefTex != nil ? 1 : 0,
+                               Float(weatherClock.phase.truncatingRemainder(dividingBy: 3600)),
+                               waterDetail && showSky && display.showRainSnowHeat != false ? 1 : 0)
         let uniformLength = MemoryLayout<Uniforms>.stride
         let fullScissor = MTLScissorRect(x: 0, y: 0, width: dw, height: dh)
 
@@ -3952,6 +4032,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         if mapScissor.width > 0 && mapScissor.height > 0 {
             encoder.setScissorRect(mapScissor)
+            // Shaders branch on weatherState before sampling. Bind a valid
+            // fallback during initial loading and on a cloudless map.
+            encoder.setFragmentTexture(weatherTexture ?? sea ?? parchment, index: 7)
+            encoder.setFragmentTexture(proceduralReliefTex ?? sea ?? parchment, index: 8)
             let stage = reveal
             func ramp(_ from: Float) -> Float {
                 let t = min(1, max(0, (stage - from) / 0.14))
@@ -3977,12 +4061,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     prevColorBufferPool.recordRead(in: buffer)
                     encoder.setVertexBytes(&t, length: MemoryLayout<SIMD2<Float>>.stride, index: 4)
                     encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-                    encoder.setFragmentBytes(&weatherUniforms, length: weatherUniforms.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
                 } else {
                     if previousColors != nil { previousColors = nil }
                     encoder.setRenderPipelineState(cellPipeline)
                     encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-                    encoder.setFragmentBytes(&weatherUniforms, length: weatherUniforms.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
                 }
                 // 未启用底图时绑定已存在的缓冲作为合法占位，着色器不会读取。
                 encoder.setVertexBuffer(landscape ?? colors, offset: 0, index: 5)
@@ -4186,7 +4268,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     u.alpha = 1
                 }
             }
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             drawSettlements(cities, encoder: encoder, uniforms: &u)
+            // Rain and snow coat the physical world. Draw labels, standards
+            // and bars afterwards, so even a storm cannot cover them.
+            if stage >= 0.98, drawsWeather, animatedSky {
+                var wu = GPUWeatherUniforms(
+                    mode: gpuWeatherMode,
+                    intensity: min(1.4, gpuWeatherIntensity * u.fxParams2.y),
+                    time: u.weatherState.z,
+                    scale: Float(camera.scale),
+                    viewport: SIMD2(Float(size.width), Float(size.height)),
+                    wind: SIMD2(-0.24, 1.0)
+                )
+                encoder.setRenderPipelineState(gpuWeatherPipeline)
+                encoder.setFragmentBytes(&wu, length: MemoryLayout<GPUWeatherUniforms>.stride, index: 0)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
             if display.cityIcons {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {
@@ -4320,23 +4419,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         }
                     }
                 }
-            }
-            // 6.8. v16.3.0 / v38.9.8 程序化四季大气与天象渲染（受天象开关、雨雪粒子开关与强度滑块控制）
-            let wScale = Float(max(0.2, min(1.5, display.weatherIntensity ?? 1.0)))
-            if !(display.reducedMapFX ?? false) && (display.ambientMapFX ?? true) && (display.showRainSnowHeat ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity * wScale > 0.01 {
-                var wu = GPUWeatherUniforms(
-                    mode: gpuWeatherMode,
-                    intensity: min(1.4, gpuWeatherIntensity * wScale),
-                    time: Float(frameTime.truncatingRemainder(dividingBy: 3600)),
-                    scale: Float(camera.scale),
-                    viewport: SIMD2(Float(size.width), Float(size.height)),
-                    wind: SIMD2(gpuWeatherMode == 7 ? -0.32 : (gpuWeatherMode == 6 ? -0.45 : -0.18), 1.0)
-                )
-                encoder.setRenderPipelineState(gpuWeatherPipeline)
-                encoder.setFragmentBytes(&wu, length: MemoryLayout<GPUWeatherUniforms>.stride, index: 0)
-                encoder.setFragmentBytes(&weatherUniforms, length: weatherUniforms.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
-                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
         }
 

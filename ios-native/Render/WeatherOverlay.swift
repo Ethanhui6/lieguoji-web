@@ -43,6 +43,9 @@ final class WeatherOverlayView: UIView {
     func setPaused(_ paused: Bool) {
         guard isPaused != paused else { return }
         isPaused = paused
+        // A paused CoreAnimation layer normally keeps its last screen
+        // position even while the map underneath is panned or replaced.
+        isHidden = paused
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -171,7 +174,7 @@ final class WeatherOverlayView: UIView {
     func update(seasonPhase: Float, zones: [Zone], camera: MapCamera, viewport: CGSize, active: Bool, purePan: Bool = false) {
         guard !isPaused else { return }
         guard viewport.width.isFinite, viewport.height.isFinite, camera.isValid else { return }
-        if purePan {
+        if purePan && lastAppliedZones.elementsEqual(zones.prefix(6)) {
             // Pure-pan fast path: never touch emitter configs or allocate collections;
             // return immediately when no zone layers exist, otherwise reposition active zone layers only.
             guard !zoneLayers.isEmpty else {

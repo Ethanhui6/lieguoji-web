@@ -26,6 +26,7 @@ extension MapRenderer {
         float4 fxParams;
         float4 fxParams2;
         float4 cameraBasis;
+        float4 weatherState;
     };
     struct QuadUniforms { float2 origin; float2 size; };
     struct ColorOut { float4 position [[position]]; float4 color; };
@@ -44,15 +45,47 @@ extension MapRenderer {
         float2 s = groundDelta(world - u.center, u) * u.scale + u.viewport * 0.5 + offset;
         return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
     }
+    // All materials sample the same immutable map-space field. Dry pixels
+    // do not become rainy when a storm in another province is visible.
+    static float4 localWeather(float2 world, constant Uniforms& u, texture2d<float> field) {
+        if (u.weatherState.x < 0.5) return float4(0.0);
+        constexpr sampler wSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+        float4 weather = field.sample(wSampler, world / float2(u.mapWidth, u.mapHeight), level(0.0));
+        weather.a = (weather.a * 255.0 - 128.0) / 127.0;
+        // Keep rain and snow fronts soft, but never render two full storms
+        // on top of one another. Preserve total intensity near the divide.
+        float snowSide = smoothstep(-0.14, 0.14, weather.r - weather.b);
+        float mixed = min(weather.r, weather.b);
+        weather.r -= mixed * (1.0 - snowSide);
+        weather.b -= mixed * snowSide;
+        weather.g *= 1.0 - max(weather.r, weather.b);
+        return weather;
+    }
+
+    static float weatherShadow(float2 world, float4 weather, constant Uniforms& u) {
+        if (u.fxParams.z < 0.5 || u.lighting < 0.01) return 0.0;
+        float2 swept = world - float2(-1.8, 0.75) * u.weatherState.z;
+        float broad = sin(dot(swept, float2(0.018, 0.009)));
+        float fine = sin(dot(swept, float2(0.037, -0.022)) + broad);
+        float storm = max(weather.r, weather.b);
+        float edge = smoothstep(-0.18, 0.87, broad * 0.62 + fine * 0.38 + storm * 0.45);
+        return (edge * (0.048 + 0.050 * storm) + storm * 0.028) * u.lighting;
+    }
     struct PalaceIn { float4 site; float4 paint; };
+    struct WeatherPalaceOut {
+        float4 position [[position]];
+        float4 color;
+        float3 place;
+        float3 finish;
+    };
     struct PalacePlacement { float4 scene; float4 basis; float4 offset; };
-    vertex ColorOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
+    vertex WeatherPalaceOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
                               constant Uniforms& u [[buffer(2)]], constant PalacePlacement* placements [[buffer(3)]],
                                     uint instance [[instance_id]]) {
         float4 scene = placements[instance].scene;
         float4 turn = placements[instance].basis;
         float4 offset = placements[instance].offset;
-        ColorOut o;
+        WeatherPalaceOut o;
         float4 a = v[id].site;
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
@@ -79,10 +112,46 @@ extension MapRenderer {
         float3 glow = lights * a.w * float3(1.02,0.61,0.22);
         float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);
         o.color = float4(mix(day, evening, scene.z) + glow + bounce, 1.0);
+        o.place = float3(scene.xy + point.xy, point.z);
+        o.finish = float3(a.z, a.w, scene.z);
         return o;
     }
-    fragment float4 palaceFragment(ColorOut in [[stage_in]]) { return in.color; }
+    fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
+                                   texture2d<float> field [[texture(7)]]) {
+        float4 weather = localWeather(in.place.xy, u, field);
+        float shelter = weatherShadow(in.place.xy, weather, u);
+        float lit = saturate(in.finish.y * in.finish.z);
+        float3 rgb = in.color.rgb * (1.0 - shelter * (1.0 - lit));
+        if (u.weatherState.x > 0.5) {
+            // The normals of projected triangles separate roofs from vertical
+            // walls and columns. Lanes and wharves near grade stay uncovered.
+            float3 normal = cross(dfdx(in.place), dfdy(in.place));
+            float up = abs(normal.z) * rsqrt(max(1e-18, dot(normal,normal)));
+            float roof = smoothstep(0.13, 0.32, in.finish.x) * smoothstep(0.46, 0.89, up) * (1.0 - lit);
+            float rain = weather.b * roof * u.fxParams2.y;
+            float runoff = 0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2);
+            rgb *= 1.0 - rain * 0.13;
+            rgb += float3(0.035,0.045,0.054) * runoff * rain * (1.0 - 0.65 * in.finish.z);
+            float3 frost = mix(float3(0.91,0.95,0.97), float3(0.28,0.36,0.47), in.finish.z);
+            rgb = mix(rgb, frost, min(0.79, weather.r * roof * 0.70 * u.fxParams2.y));
+        }
+        return float4(rgb, in.color.a);
+    }
     static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    // A short-lived annulus at fixed ground coordinates. Only water
+    // fragments call this function; roofs and land never receive rings.
+    static float rainContact(float2 world, float weight, constant Uniforms& u) {
+        if (u.weatherState.w < 0.5 || weight < 0.01 || u.scale <= 2.0) return 0.0;
+        float2 p = world * 0.44;
+        float h = hash21(floor(p) + 8.31);
+        float phase = fract(u.weatherState.z * (1.16 + h * 0.68) + 7.0 * h);
+        float2 offset = (fract(float2(17.7, 53.2) * h) - 0.5) * 0.36;
+        float d = length(fract(p) - 0.5 - offset);
+        float width = clamp(0.40 / u.scale, 0.015, 0.055);
+        float ring = 1.0 - smoothstep(width * 0.18, width, abs(d - phase * 0.26));
+        float fade = smoothstep(0.02, 0.14, phase) * (1.0 - smoothstep(0.31, 0.98, phase));
+        return ring * fade * weight * smoothstep(2.0, 9.0, u.scale) * u.fxParams2.y;
+    }
     static float vnoise(float2 p) {
         float2 i = floor(p), f = fract(p), w = f * f * (3.0 - 2.0 * f);
         float a = hash21(i), b = hash21(i + float2(1.0, 0.0)), c = hash21(i + float2(0.0, 1.0)), d = hash21(i + float2(1.0, 1.0));
@@ -139,17 +208,18 @@ extension MapRenderer {
     // v16.0.0 博物馆级解析水文河流着色器：下凹暖褐河岸柔影 + fwidth 丝滑抗锯齿 + 随海面色板联动的深心浅岸渐变 + 顺流微光波纹
     struct RiverVertex { packed_float2 position; packed_float2 uv; };
     struct RiverParams { float4 deepColor; float4 shallowColor; float4 bankColor; };
-    struct RiverOut { float4 position [[position]]; float2 uv; float scale; float alpha; };
+    struct RiverOut { float4 position [[position]]; float2 uv; float2 world; float scale; float alpha; };
     vertex RiverOut riverVertex(uint id [[vertex_id]], const device RiverVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
         RiverVertex rv = v[id];
         RiverOut o;
         o.position = clip(float2(rv.position), u, float2(0.0));
         o.uv = float2(rv.uv);
+        o.world = float2(rv.position);
         o.scale = u.scale;
         o.alpha = u.alpha;
         return o;
     }
-    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]]) {
+    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]], texture2d<float> field [[texture(7)]]) {
         float a = abs(in.uv.x);
         float fw = max(0.032, fwidth(a) * 1.15);
         float outerEdge = 1.0 - smoothstep(0.95 - fw, 0.96 + fw, a);
@@ -181,11 +251,14 @@ extension MapRenderer {
         // land right through the bend, then dissolve it into the shoal.
         float wash = mouth * (0.14 + 0.24 * a);
         finalRGB = mix(finalRGB, float3(0.52, 0.75, 0.71), mouth * (0.68 + 0.20 * a));
+        float4 weather = localWeather(in.world, u, field);
+        finalRGB *= 1.0 - weatherShadow(in.world, weather, u);
+        finalRGB += float3(0.31,0.36,0.37) * rainContact(in.world, weather.b * waterMask, u);
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
         return float4(finalRGB, finalAlpha);
     }
     // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
-    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant float4* weather [[buffer(3)]]) {
+    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
@@ -238,7 +311,6 @@ extension MapRenderer {
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
             float isTerrain = u.pad2;
             float sScale = mix(0.24, 1.0, isTerrain);
-            float wWinter = u.seasonWeights.x;
             float wSpring = u.seasonWeights.y;
             float wSummer = u.seasonWeights.z;
             float wAutumn = u.seasonWeights.w;
@@ -255,58 +327,42 @@ extension MapRenderer {
                 float foliage = (sin(in.world.x * 0.022 + cos(in.world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
                 rgb = mix(rgb, rgb * float3(1.13, 0.94, 0.76) + float3(0.032, 0.012, -0.012), wAutumn * midLat * foliage * 0.36 * sScale * k);
             }
-            if (wWinter > 0.02) {
-                float northBelt = smoothstep(mix(0.56, 0.76, isTerrain), 0.05, mapUV.y);
-                float highlandBelt = smoothstep(mix(0.56, 0.46, isTerrain), 0.82, lum);
-                float organic = (sin(in.world.x * 0.024 + sin(in.world.y * 0.019) * 1.4) * 0.5 + 0.5) * 0.14;
-                float winterCap = mix(0.25, 0.68, isTerrain);
-                float snowCover = wWinter * smoothstep(mix(0.32, 0.18, isTerrain), 0.84, northBelt * 0.64 + highlandBelt * 0.42 + organic) * winterCap * k;
-                rgb = mix(rgb, float3(0.955, 0.976, 1.0), snowCover);
-            }
-
-            // 极轻量解析流云投影（受 fxParams.z 流云投影开关控制）
-            if (u.fxParams.z > 0.5) {
-                float c1 = sin(in.world.x * 0.0085 + in.world.y * 0.0045 - u.time * 0.14);
-                float c2 = sin(in.world.x * 0.0052 - in.world.y * 0.0092 - u.time * 0.09);
-                float cloudShadow = smoothstep(0.32, 0.94, (c1 + c2) * 0.5);
-                rgb *= 1.0 - cloudShadow * mix(0.045, 0.072, isTerrain) * k;
-            }
         }
 
-        // 局部天时灾异与丰年地貌实景着染（v39.0.0：双频域扭曲 fbm2 有机水彩边界 + 大旱龟裂细纹，告别圆形色斑）
-        int wCount = int(weather[0].x + 0.5);
-        if (wCount > 0) {
-            float wzScale = mix(0.46, 1.0, u.pad2) * clamp(u.fxParams2.y, 0.25, 1.45);
-            float2 wp = in.world * 0.018;
-            float2 warp = float2(fbm2(wp + float2(3.1, 7.4)), fbm2(wp + float2(11.7, 2.3))) - 0.5;
-            float orgNoise = (fbm2(in.world * 0.032 + warp * 1.65) - 0.5) * 0.44;
-            for (int i = 1; i <= wCount && i <= 12; i++) {
-                float4 wz = weather[i];
-                float d = length(in.world - wz.xy) / max(1.0, wz.z);
-                if (d >= 1.32) continue;
-                float edge = 1.0 - smoothstep(0.18, 1.08, d + orgNoise);
-                if (edge <= 0.005) continue;
-                int kind = int(wz.w + 0.5);
-                if (kind == 1) {
-                    float slopeBias = 0.72 + 0.36 * smoothstep(0.28, 0.80, lum);
-                    float snowM = clamp(edge * slopeBias * 0.68 * wzScale, 0.0, 0.85);
-                    rgb = mix(rgb, float3(0.952, 0.968, 0.985), snowM);
-                } else if (kind == 2) {
-                    float3 parched = rgb * float3(1.10, 0.93, 0.72) + float3(0.048, 0.020, -0.014);
-                    float cN = abs(fbm2(in.world * 0.14 + warp * 2.2) - 0.5);
-                    float crack = (1.0 - smoothstep(0.0, 0.036, cN)) * smoothstep(0.85, 2.4, in.scale) * 0.18;
-                    rgb = mix(rgb, parched * (1.0 - crack), clamp(edge * 0.56 * wzScale, 0.0, 0.78));
-                } else if (kind == 3) {
-                    float damp = clamp(edge * 0.48 * wzScale, 0.0, 0.68);
-                    float3 wet = rgb * float3(0.79, 0.85, 0.91) + float3(-0.012, 0.006, 0.020);
-                    rgb = mix(rgb, wet, damp);
-                } else if (kind == 4) {
-                    rgb = mix(rgb, float3(lum * 0.86, lum * 0.90, lum * 0.77), clamp(edge * 0.46 * wzScale, 0.0, 0.65));
-                } else {
-                    rgb = mix(rgb, rgb * float3(1.07, 1.03, 0.88) + float3(0.032, 0.024, -0.006), clamp(edge * 0.40 * wzScale, 0.0, 0.60));
-                }
+        float4 weather = localWeather(in.world, u, field);
+        float strength = mix(0.46, 1.0, u.pad2) * u.fxParams2.y;
+        float seasonal = u.seasonWeights.x * u.lighting;
+        if (weather.r > 0.005 || seasonal > 0.02) {
+            // Coverage is reproducible on reload. A light political colour
+            // does not make a plain into a mountain, and no water is painted.
+            float height = 0.0;
+            float shade = 0.0;
+            if (u.weatherState.y > 0.5) {
+                constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                float4 relief = reliefAtlas.sample(hSampler, in.world / float2(u.mapWidth, u.mapHeight), level(0.0));
+                height = relief.a;
+                shade = 1.0 - smoothstep(0.72, 0.99, relief.g);
             }
+            float organic = (vnoise(in.world * 0.12) - 0.5) * 0.14;
+            float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
+            float snow = max(weather.r * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
+            snow *= 1.0 - max(weather.b, weather.g);
+            rgb = mix(rgb, float3(0.95, 0.97, 0.99) - shade * 0.09, min(0.81, snow * strength));
         }
+        if (weather.g > 0.005) {
+            float3 parched = rgb * float3(1.10, 0.93, 0.72) + float3(0.048, 0.020, -0.014);
+            float cN = abs(fbm2(in.world * 0.14) - 0.5);
+            float crack = (1.0 - smoothstep(0.0, 0.036, cN)) * smoothstep(0.85, 2.4, in.scale) * 0.18;
+            rgb = mix(rgb, parched * (1.0 - crack), min(0.78, weather.g * 0.56 * strength));
+        }
+        float3 wet = rgb * float3(0.79, 0.85, 0.91) + float3(-0.012, 0.006, 0.020);
+        rgb = mix(rgb, wet, min(0.68, weather.b * 0.48 * strength));
+        if (weather.a < -0.005) {
+            rgb = mix(rgb, float3(lum * 0.86, lum * 0.90, lum * 0.77), min(0.65, -weather.a * 0.46 * strength));
+        } else if (weather.a > 0.005) {
+            rgb = mix(rgb, rgb * float3(1.07, 1.03, 0.88) + float3(0.032, 0.024, -0.006), min(0.60, weather.a * 0.40 * strength));
+        }
+        rgb *= 1.0 - weatherShadow(in.world, weather, u);
         return float4(clamp(rgb, 0.0, 1.0), in.color.a);
     }
 
@@ -395,7 +451,7 @@ extension MapRenderer {
         o.scale = u.scale;
         return o;
     }
-    fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
+    fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]]) {
         float4 chart = t.sample(s, in.uv);
         float3 base = chart.rgb;
         float detail = clamp((in.scale - 0.28) / 1.10, 0.0, 1.0);
@@ -487,12 +543,10 @@ extension MapRenderer {
                 float iceRim = wWinter * northSea * (0.22 + 0.24 * shallowMask) * k;
                 rgb = mix(rgb, float3(0.86, 0.93, 0.99), iceRim);
             }
-            if (u.fxParams.z > 0.5) {
-                float sc1 = sin(w.x * 0.0085 + w.y * 0.0045 - tm * 0.14);
-                float sc2 = sin(w.x * 0.0052 - w.y * 0.0092 - tm * 0.09);
-                rgb *= 1.0 - smoothstep(0.32, 0.94, (sc1 + sc2) * 0.5) * 0.055 * k;
-            }
         }
+        float4 weather = localWeather(w, u, field);
+        rgb *= 1.0 - weatherShadow(w, weather, u);
+        rgb += float3(0.28,0.33,0.36) * rainContact(w, weather.b, u);
         return float4(clamp(rgb, 0.0, 1.0), 1.0);
     }
 
@@ -911,7 +965,7 @@ extension MapRenderer {
 
     // MARK: - v16.3.0 纯 Metal 零缓冲全屏程序化四季大气与天象着色器（彻底告别 CAEmitterLayer 与离屏合成！）
     struct GPUWeatherUniforms {
-        float mode;        // 1=spring, 2=summer, 3=drought, 4=autumn, 5=winter, 6=blizzard, 7=rain
+        float mode;        // 1=spring, 2=summer, 4=autumn, 5=local events only
         float intensity;
         float time;
         float scale;
@@ -965,7 +1019,7 @@ extension MapRenderer {
     fragment float4 gpuWeatherFragment(
         GPUWeatherOut in [[stage_in]],
         constant GPUWeatherUniforms& w [[buffer(0)]],
-        constant float4* weatherZones [[buffer(1)]],
+        texture2d<float> field [[texture(7)]],
         constant Uniforms& u [[buffer(2)]]
     ) {
         int m = int(w.mode + 0.5);
@@ -978,33 +1032,17 @@ extension MapRenderer {
         float2 delta = (in.uv - 0.5) * u.viewport / (u.scale * float2(1.0, basis.z));
         float2 worldPos = u.center + float2(dot(basis.xy, delta), basis.x * delta.y - basis.y * delta.x);
         if (any(worldPos < float2(0.0)) || any(worldPos > float2(u.mapWidth, u.mapHeight))) discard_fragment();
-        float2 mapUV = clamp(worldPos / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
         float tm = w.time;
-
-        // v39.0.0 区域化灾异掩膜（单州暴雪/洪涝/大旱只在真实发生区域有机羽化呈现，绝不触发全屏风暴）
-        float rainZone = 0.0, blizzardZone = 0.0, heatZone = 0.0;
-        int zCount = int(weatherZones[0].x + 0.5);
-        if (zCount > 0) {
-            float warpN = (fbm2(worldPos * 0.022 + float2(tm * 0.03, -tm * 0.02)) - 0.5) * 0.42;
-            for (int i = 1; i <= zCount && i <= 12; i++) {
-                float4 wz = weatherZones[i];
-                float dz = length(worldPos - wz.xy) / max(18.0, wz.z * 1.45);
-                if (dz >= 1.38) continue;
-                float mask = 1.0 - smoothstep(0.18, 1.18, dz + warpN);
-                int zk = int(wz.w + 0.5);
-                if (zk == 3) rainZone = max(rainZone, mask);
-                else if (zk == 1) blizzardZone = max(blizzardZone, mask);
-                else if (zk == 2) heatZone = max(heatZone, mask);
-            }
-        }
-
+        float4 localSky = localWeather(worldPos, u, field);
+        float rainZone = localSky.b, blizzardZone = localSky.r, heatZone = localSky.g;
+        if (m == 5 && max(max(rainZone, blizzardZone), heatZone) < 0.01) discard_fragment();
         float4 acc = float4(0.0);
         float baseInt = clamp(w.intensity, 0.0, 1.45);
 
         // 1) 潇湘烟雨（3 层世界视差渐细雨丝 + 淡墨云霭 + 近景同心水滴涟漪）
-        if (rainZone > 0.01 || m == 7) {
-            float rWeight = (m == 7) ? max(rainZone, 0.72) : rainZone;
-            float cloudMist = (0.55 + 0.45 * fbm2(worldPos * 0.015 - float2(tm * 0.14, tm * 0.06))) * rWeight;
+        if (rainZone > 0.01) {
+            float rWeight = rainZone;
+            float cloudMist = (0.55 + 0.45 * fbm2((worldPos - float2(-1.8, 0.75) * tm) * 0.015)) * rWeight;
             acc.rgb = float3(0.30, 0.37, 0.42);
             acc.a = clamp(cloudMist * 0.11 * baseInt, 0.0, 0.22);
 
@@ -1012,12 +1050,12 @@ extension MapRenderer {
             for (int layer = 0; layer < 3; layer++) {
                 float fl = float(layer);
                 float parallax = 0.42 + fl * 0.28;
-                float2 wpPx = (worldPos * sc * parallax) + px * (1.0 - parallax);
+                float2 wpPx = px + groundDelta(u.center, u) * sc * parallax;
                 float cellW = (layer == 0) ? 34.0 : ((layer == 1) ? 24.0 : 17.0);
                 float cellH = (layer == 0) ? 102.0 : ((layer == 1) ? 76.0 : 54.0);
-                float tilt = 0.26 + fl * 0.04;
+                float tilt = -w.wind.x + fl * 0.04;
                 float speedY = 390.0 + fl * 175.0;
-                float2 q = float2(wpPx.x + wpPx.y * tilt - tm * (speedY * tilt), wpPx.y - tm * speedY);
+                float2 q = float2(wpPx.x + wpPx.y * tilt, wpPx.y - tm * speedY);
                 float2 cellSz = float2(cellW, cellH);
                 float2 cid = floor(q / cellSz);
                 float2 f = fract(q / cellSz);
@@ -1036,29 +1074,15 @@ extension MapRenderer {
                     }
                 }
             }
-            float ripFade = smoothstep(0.95, 2.20, sc) * rWeight;
-            float ripAcc = 0.0;
-            if (ripFade > 0.02) {
-                float2 rCell = floor(worldPos / 14.0);
-                float2 rF = fract(worldPos / 14.0) - 0.5;
-                float rh = weatherHash21(rCell + 19.3);
-                if (rh > 0.52) {
-                    float rt = fract(tm * (0.85 + fract(rh * 11.1) * 0.5) + rh * 6.28);
-                    float2 ro = (float2(fract(rh * 13.7), fract(rh * 31.3)) - 0.5) * 0.55;
-                    float rd = length(rF - ro);
-                    ripAcc = exp(-pow((rd - rt * 0.36) / 0.028, 2.0)) * (1.0 - rt) * smoothstep(0.0, 0.12, rt) * ripFade * 0.42;
-                }
-            }
-            float ra = clamp((rainAcc * rWeight + ripAcc) * baseInt, 0.0, 0.62);
+            float ra = clamp(rainAcc * rWeight * baseInt, 0.0, 0.62);
             acc.rgb = mix(acc.rgb, float3(0.86, 0.91, 0.93), clamp(ra / max(0.001, acc.a + ra), 0.0, 1.0));
             acc.a = clamp(acc.a + ra * (1.0 - acc.a), 0.0, 0.68);
         }
 
-        // 2) 寒江飞雪（暴雪区 + 隆冬仅在中高纬自然飘落 3 层六出晶雪）
-        float winterLat = (m == 5) ? smoothstep(0.68, 0.12, mapUV.y) * 0.62 : 0.0;
-        float snowWeight = max(blizzardZone, (m == 6 ? 0.85 : winterLat));
+        // Falling snow is driven solely by the engine's actual snow zones.
+        float snowWeight = blizzardZone;
         if (snowWeight > 0.015) {
-            float isStorm = smoothstep(0.35, 0.85, blizzardZone + (m == 6 ? 0.6 : 0.0));
+            float isStorm = smoothstep(0.35, 0.85, blizzardZone);
             float snowAcc = 0.0;
             for (int layer = 0; layer < 3; layer++) {
                 float fl = float(layer);
@@ -1066,7 +1090,8 @@ extension MapRenderer {
                 float spd = (32.0 + fl * 18.0) * (1.0 + isStorm * 0.75);
                 float windX = (18.0 + fl * 14.0) * (1.0 + isStorm * 1.45);
                 float sway = sin(px.y * 0.014 + tm * (1.1 + fl * 0.3) + fl * 2.1) * (14.0 - fl * 3.0);
-                float2 q = float2(px.x + sway - tm * windX, px.y - tm * spd);
+                float2 q = float2(px.x + sway + tm * windX, px.y - tm * spd)
+                         + groundDelta(u.center, u) * sc * (0.25 + 0.18 * fl);
                 float2 cid = floor(q / sz);
                 float2 f = fract(q / sz) - 0.5;
                 float h = weatherHash21(cid + fl * 97.3);
@@ -1087,8 +1112,8 @@ extension MapRenderer {
         }
 
         // 3) 炎热/大旱热浪流岚（扭曲热浪气带 + 稀疏暖赭浮尘）
-        if (heatZone > 0.015 || m == 3) {
-            float hw = max(heatZone, (m == 3 ? 0.55 : 0.0));
+        if (heatZone > 0.015) {
+            float hw = heatZone;
             float shimmer1 = fbm2(worldPos * 0.045 + float2(tm * 0.16, -tm * 0.52));
             float shimmer2 = sin(worldPos.y * 0.24 - tm * 2.8 + shimmer1 * 4.5) * 0.5 + 0.5;
             float mirage = smoothstep(0.45, 0.88, shimmer1) * shimmer2 * 0.11 * hw;
@@ -1109,7 +1134,7 @@ extension MapRenderer {
 
         // 4) 仲春双瓣樱(1) / 金秋五裂枫(4) / 盛夏清曦(2)：独立 SDF + 立体翻飞透视
         if ((m == 1 || m == 4 || m == 2) && rainZone < 0.55 && blizzardZone < 0.55) {
-            float clearM = 1.0 - max(rainZone, blizzardZone) * 0.75;
+            float clearM = (1.0 - max(rainZone, blizzardZone) * 0.75) * (m == 2 ? 0.42 : 0.52);
             float foliageAcc = 0.0;
             float3 fCol = (m == 1) ? float3(0.92, 0.68, 0.71) : ((m == 4) ? float3(0.76, 0.31, 0.18) : float3(0.95, 0.87, 0.62));
             for (int layer = 0; layer < 2; layer++) {

@@ -59,7 +59,7 @@ final class TerrainComputePipeline {
             float depth = clamp(e / max(1.0f, float(u.seaLevel)), 0.0f, 1.0f);
             float shelf = smoothstep(0.0f, 1.0f, depth);
             float shade = (204.0f + shelf * 40.0f) / 255.0f;
-            outTex.write(float4(shade * 0.985f, shade, min(1.0f, shade + 4.5f / 255.0f), 1.0f), uint2(x, y));
+            outTex.write(float4(shade * 0.985f, shade, min(1.0f, shade + 4.5f / 255.0f), 0.0f), uint2(x, y));
             return;
         }
 
@@ -115,7 +115,10 @@ final class TerrainComputePipeline {
         float sunT = clamp((dotM - 0.30f) / 0.58f, 0.0f, 1.0f);
         float3 reliefTint = mix(float3(0.948f, 0.964f, 0.996f), float3(1.036f, 1.012f, 0.962f), sunT);
         float3 paper = clamp(reliefTint * lum, 0.36f, 1.08f) * (238.0f / 255.0f);
-        outTex.write(float4(clamp(paper, 0.0f, 1.0f), 1.0f), uint2(x, y));
+        // RGB still feeds the multiply pass. The unused alpha holds the real
+        // altitude above sea level, independent of political tint or lighting.
+        float aboveSea = max(0.0f, e - float(u.seaLevel)) / max(1.0f, 100.0f - float(u.seaLevel));
+        outTex.write(float4(clamp(paper, 0.0f, 1.0f), clamp(aboveSea, 0.0f, 1.0f)), uint2(x, y));
     }
     """
 

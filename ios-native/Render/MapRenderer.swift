@@ -4343,9 +4343,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 smoothHeading[a.key] = dir
             } else if speed > 0.15 {
                 let targetDir = vel / speed
-                let mixed = dir + (targetDir - dir) * min(1.0, dampFactor * 1.15)
-                let ml = (mixed.x * mixed.x + mixed.y * mixed.y).squareRoot()
-                if ml > 1e-4 { dir = mixed / ml }
+                // Linear blending of opposite headings keeps a flag facing
+                // backwards indefinitely on high refresh rate displays.
+                let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.15)
+                dir = BattleFronts.turn(from: smoothHeading[a.key], to: targetDir, step: step)
                 smoothHeading[a.key] = dir
             }
             let targetBlend: Float = (evaluatedMoving[idx] && !isGhost) ? min(1.0, speed / 2.2) : 0.0

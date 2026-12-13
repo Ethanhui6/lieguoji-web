@@ -129,6 +129,13 @@ func testBattleFronts() {
     precondition(together.facing["A"]!.direction == -together.facing["D"]!.direction)
     let turn = BattleFronts.turn(from: SIMD2(1,0), to: SIMD2(-1,0), step: 0.5)
     precondition(abs(turn.x) < 0.001 && abs(turn.y - 1) < 0.001)
+    var marching = SIMD2<Float>(1, 0)
+    for _ in 0..<90 {
+        let next = BattleFronts.turn(from: marching, to: SIMD2(-1, 0), step: 0.08)
+        precondition(next.x <= marching.x + 0.00001 && abs(hypot(next.x, next.y) - 1) < 0.0001)
+        marching = next
+    }
+    precondition(marching == SIMD2(-1, 0))
     precondition(BattleFronts(pairs: [], previous: held.facing, unit: unit).facing.isEmpty)
     let p = CGPoint(x: 160, y: 90), screen = CGSize(width: 320, height: 640)
     var occupied = [p]

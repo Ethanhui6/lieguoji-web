@@ -302,8 +302,11 @@ extension GameModel {
 
     /// v8.0.0 为指定国家切换军事学说（闪电战 / 大纵深 / 持久游击 / 航母特混 / 狼群等）。
     func setMilitaryDoctrine(nation: Int, doctrineId: String) async -> String? {
+        let epoch = worldEpoch
         let res = await native.setDoctrine(nation: nation, doctrineId: doctrineId)
+        guard epoch == worldEpoch else { return "已切换对局。" }
         if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return "已切换对局。" }
             apply(next)
         }
         forcePublishForAction()

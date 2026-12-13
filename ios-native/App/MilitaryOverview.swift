@@ -1171,8 +1171,14 @@ private struct MilitaryDoctrineQuickCard: View {
     var currentDoctrine: String? = nil
     var onToast: ((String) -> Void)? = nil
 
-    @State private var busy = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     @State private var selectedId: String = ""
+    @State private var activeNation: Int? = nil
+    @State private var activeEpoch: Int? = nil
+    @State private var activeEra: HistoricalEra? = nil
+    @State private var pendingDoctrineId: String? = nil
+    @State private var requestGeneration: UInt64 = 0
 
     private var resolvedEra: HistoricalEra {
         HistoricalEra(rawValue: eraRaw ?? "") ?? .medieval
@@ -1191,87 +1197,236 @@ private struct MilitaryDoctrineQuickCard: View {
         }
     }
 
-    private func syncActiveDoctrine() {
-        if let doc = currentDoctrine, !doc.isEmpty {
-            if let match = specs.first(where: { $0.id.rawValue == doc || $0.name == doc || $0.shortTag == doc }) {
-                selectedId = match.id.rawValue
-                return
-            }
-            selectedId = doc
-        } else if selectedId.isEmpty, let first = specs.first {
-            selectedId = first.id.rawValue
+    private var matchesContext: Bool {
+        activeNation == nation && activeEpoch == model.worldEpoch && activeEra == resolvedEra
+    }
+
+    private var isSubmitting: Bool {
+        pendingDoctrineId != nil && matchesContext
+    }
+
+    private var effectiveSelectedId: String {
+        if matchesContext && !selectedId.isEmpty {
+            return selectedId
         }
+        return Self.resolveSelectedDoctrineId(doctrine: currentDoctrine, specs: specs)
+    }
+
+    private static func resolveSelectedDoctrineId(
+        doctrine: String?,
+        specs: [MilitaryDoctrines.Spec]
+    ) -> String {
+        if let doc = doctrine?.trimmingCharacters(in: .whitespacesAndNewlines), !doc.isEmpty {
+            if let match = specs.first(where: { $0.id.rawValue == doc || $0.name == doc || $0.shortTag == doc }) {
+                return match.id.rawValue
+            }
+            return doc
+        }
+        return specs.first?.id.rawValue ?? ""
+    }
+
+    private func liveDoctrine(for targetNation: Int) -> String? {
+        if let live = model.state, live.nations.indices.contains(targetNation) {
+            return live.nations[targetNation].doctrine
+        }
+        return targetNation == nation ? currentDoctrine : nil
+    }
+
+    private func syncActiveDoctrine(for targetNation: Int) {
+        activeNation = targetNation
+        activeEpoch = model.worldEpoch
+        activeEra = resolvedEra
+        selectedId = Self.resolveSelectedDoctrineId(
+            doctrine: liveDoctrine(for: targetNation),
+            specs: specs
+        )
+    }
+
+    private func resetForContextChange(targetNation: Int) {
+        requestGeneration &+= 1
+        pendingDoctrineId = nil
+        syncActiveDoctrine(for: targetNation)
+    }
+
+    private func selectDoctrine(_ sp: MilitaryDoctrines.Spec) {
+        guard !isSubmitting else { return }
+        GameFeel.shared.tap()
+        let confirmedBefore = effectiveSelectedId
+        let reqEpoch = model.worldEpoch
+        let reqNation = nation
+        let reqEra = resolvedEra
+        let reqSpecs = specs
+        let reqDoctrine = sp.id.rawValue
+        let reqName = sp.name
+
+        requestGeneration &+= 1
+        let token = requestGeneration
+        activeNation = reqNation
+        activeEpoch = reqEpoch
+        activeEra = reqEra
+        selectedId = confirmedBefore
+        pendingDoctrineId = reqDoctrine
+
+        Task { @MainActor in
+            guard reqEpoch == model.worldEpoch, requestGeneration == token else { return }
+            let err = await model.setMilitaryDoctrine(nation: reqNation, doctrineId: reqDoctrine)
+            guard reqEpoch == model.worldEpoch,
+                  activeEpoch == reqEpoch,
+                  activeNation == reqNation,
+                  activeEra == reqEra,
+                  requestGeneration == token else { return }
+            pendingDoctrineId = nil
+            if let err {
+                selectedId = Self.resolveSelectedDoctrineId(
+                    doctrine: liveDoctrine(for: reqNation),
+                    specs: reqSpecs
+                )
+                onToast?(err)
+            } else {
+                selectedId = reqDoctrine
+                onToast?("已切换军事学说：\(reqName)")
+            }
+        }
+    }
+
+    private func doctrineRows(columns: Int) -> [[MilitaryDoctrines.Spec]] {
+        let step = max(1, columns)
+        guard !specs.isEmpty else { return [] }
+        return stride(from: 0, to: specs.count, by: step).map { start in
+            Array(specs[start..<min(start + step, specs.count)])
+        }
+    }
+
+    private func headerTitle(fixedText: Bool) -> some View {
+        HStack(spacing: 6) {
+            InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.ink2)
+            Text("军事学说 · 战术切换")
+                .font(Theme.serif(14.5))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(fixedText ? 1 : 2)
+                .fixedSize(horizontal: fixedText, vertical: !fixedText)
+        }
+    }
+
+    @ViewBuilder
+    private func doctrineGrid(columns: Int, fixedText: Bool) -> some View {
+        let rows = doctrineRows(columns: columns)
+        let hSpacing: CGFloat = columns >= 3 ? 6 : 7
+        VStack(spacing: 7) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: hSpacing) {
+                    ForEach(row, id: \.id) { sp in
+                        doctrineButton(sp, columns: columns, fixedText: fixedText)
+                    }
+                }
+            }
+        }
+    }
+
+    private func doctrineButton(_ sp: MilitaryDoctrines.Spec, columns: Int, fixedText: Bool) -> some View {
+        let on = effectiveSelectedId == sp.id.rawValue
+        let pending = isSubmitting && pendingDoctrineId == sp.id.rawValue
+        let compact = columns >= 3
+        let statsText = compact
+            ? "×\(String(format: "%.2f", sp.marchSpeedMult)) 攻+\(Int(sp.attackBonusPct))%"
+            : "速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%"
+        let strokeColor: Color = on ? Theme.goldRim : (pending ? Theme.tealInk.opacity(0.65) : Theme.hairline)
+
+        return Button {
+            selectDoctrine(sp)
+        } label: {
+            HStack(spacing: compact ? 4 : 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sp.shortTag)
+                        .font(Theme.serif(compact ? 12.6 : 13))
+                        .foregroundStyle(on || pending ? Theme.tealInk : Theme.ink)
+                        .lineLimit(fixedText ? 1 : 2)
+                        .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                    Text(statsText)
+                        .font(Theme.numeral(compact ? 10.2 : 10.8))
+                        .foregroundStyle(on ? Theme.ink : Theme.ink2)
+                        .monospacedDigit()
+                        .lineLimit(fixedText ? 1 : 2)
+                        .fixedSize(horizontal: fixedText, vertical: !fixedText)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if pending {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Theme.tealInk)
+                } else if on {
+                    Circle().fill(Theme.teal).frame(width: 4.5, height: 4.5)
+                }
+            }
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+            .background(
+                on ? Theme.mark : Theme.folioSurface,
+                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    .stroke(strokeColor, lineWidth: (on || pending) ? 1.0 : 0.7)
+            )
+            .contentShape(Rectangle())
+            .opacity(isSubmitting && !pending && !on ? 0.68 : 1.0)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isSubmitting)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityValue(pending ? "切换中" : (on ? "当前生效" : ""))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.ink2)
-                Text("军事学说 · 战术切换")
-                    .font(Theme.serif(14.5))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
-                Spacer(minLength: 6)
-                Text(eraSubtitle)
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    headerTitle(fixedText: true)
+                    Spacer(minLength: 6)
+                    Text(eraSubtitle)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    headerTitle(fixedText: false)
+                    Text(eraSubtitle)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            let threeCol = specs.count == 3
-            let cols = threeCol
-                ? [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
-                : [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
-            LazyVGrid(columns: cols, spacing: 7) {
-                ForEach(specs, id: \.id) { sp in
-                    let on = selectedId == sp.id.rawValue
-                    Button {
-                        guard !busy else { return }
-                        GameFeel.shared.tap()
-                        busy = true
-                        selectedId = sp.id.rawValue
-                        Task {
-                            let err = await model.setMilitaryDoctrine(nation: nation, doctrineId: sp.id.rawValue)
-                            busy = false
-                            onToast?(err ?? "已切换军事学说：\(sp.name)")
-                        }
-                    } label: {
-                        HStack(spacing: threeCol ? 3 : 6) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sp.shortTag)
-                                    .font(Theme.serif(threeCol ? 12.6 : 13))
-                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.76)
-                                Text(threeCol
-                                     ? "×\(String(format: "%.2f", sp.marchSpeedMult)) 攻+\(Int(sp.attackBonusPct))%"
-                                     : "速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
-                                    .font(Theme.numeral(threeCol ? 10.2 : 10.8))
-                                    .foregroundStyle(on ? Theme.ink : Theme.ink2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.74)
-                            }
-                            Spacer(minLength: 0)
-                            if on {
-                                Circle().fill(Theme.teal).frame(width: 4.5, height: 4.5)
-                            }
-                        }
-                        .padding(.horizontal, threeCol ? 8 : 10)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.7))
-                    }
-                    .buttonStyle(PressStyle())
+
+            if typeSize.isAccessibilitySize {
+                doctrineGrid(columns: 1, fixedText: false)
+            } else if typeSize >= .xxLarge {
+                ViewThatFits(in: .horizontal) {
+                    doctrineGrid(columns: 2, fixedText: true)
+                    doctrineGrid(columns: 1, fixedText: false)
+                }
+            } else if specs.count == 3 {
+                ViewThatFits(in: .horizontal) {
+                    doctrineGrid(columns: 3, fixedText: true)
+                    doctrineGrid(columns: 2, fixedText: true)
+                    doctrineGrid(columns: 1, fixedText: false)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    doctrineGrid(columns: 2, fixedText: true)
+                    doctrineGrid(columns: 1, fixedText: false)
                 }
             }
         }
         .padding(12)
         .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
-        .onAppear { syncActiveDoctrine() }
-        .onChange(of: nation) { _, _ in syncActiveDoctrine() }
-        .onChange(of: currentDoctrine) { _, _ in syncActiveDoctrine() }
+        .onAppear { syncActiveDoctrine(for: nation) }
+        .onChange(of: nation) { _, newNation in resetForContextChange(targetNation: newNation) }
+        .onChange(of: model.worldEpoch) { _, _ in resetForContextChange(targetNation: nation) }
+        .onChange(of: resolvedEra) { _, _ in resetForContextChange(targetNation: nation) }
+        .onChange(of: currentDoctrine) { _, _ in syncActiveDoctrine(for: nation) }
     }
 }

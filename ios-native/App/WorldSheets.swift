@@ -189,6 +189,8 @@ struct MilitarySheet: View {
     var flyTo: (Double, Double) -> Void = { _, _ in }
     var openNation: (Int) -> Void = { _ in }
 
+    var openBattle: ((Int, ProvinceBattleFocus) -> Void)? = nil
+
     private var handingBack: Bool { handBackToken != nil }
 
     private func resetForWorldChange() {
@@ -407,7 +409,8 @@ struct MilitarySheet: View {
                                 if map.meta.provinces.indices.contains(pIdx) {
                                     flyTo(Double(map.meta.provinces[pIdx].x), Double(map.meta.provinces[pIdx].y))
                                 }
-                            }
+                            },
+                            onBattle: openBattle
                         )
                     }
                     if filter == "wars" {

@@ -14,6 +14,7 @@ struct ProvinceSheet: View {
     var openFleet: (String) -> Void = { _ in }
     var lower: () -> Void = {}
     var battleDetent: (Int, PresentationDetent?) -> PresentationDetent? = { _, _ in nil }
+    var battleFocus: ProvinceBattleFocus? = nil
     @State private var battleVisit: BattleMapVisit?
 
     private enum Tab: String, CaseIterable {
@@ -372,7 +373,8 @@ struct ProvinceSheet: View {
                         if let s = model.state, let reading {
                             BattleBoard(province: province, state: s, map: map,
                                         openArmy: { revealArmy($0, in: world) }, reading: reading,
-                                        locate: { revealProvince(map) }, showEmpty: tab == .military)
+                                        locate: { revealProvince(map) }, showEmpty: tab == .military,
+                                        battleFocus: battleFocus)
                                 .id("province-battle")
                             if tab == .military || !reading.fronts.isEmpty {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
@@ -462,7 +464,7 @@ struct ProvinceSheet: View {
                     .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
             .onAppear {
-                if ShotTour.on, Self.tourBattle != nil { tab = .military }
+                if battleFocus != nil || (ShotTour.on && Self.tourBattle != nil) { tab = .military }
                 if !bodyReady {
                     Task { @MainActor in
                         await Task.yield()

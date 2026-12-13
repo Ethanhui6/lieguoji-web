@@ -11,12 +11,12 @@ enum Panel: Identifiable, Equatable {
         default: return false
         }
     }
-    case editor, quick(Int, SIMD2<Double>), province(Int), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
+    case editor, quick(Int, SIMD2<Double>), province(Int, focus: ProvinceBattleFocus? = nil), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
     var id: String {
         switch self {
         case .editor: return "editor"
         case .quick(let p, _): return "q\(p)"
-        case .province(let p): return "p\(p)"
+        case .province(let p, let focus): return focus == nil ? "p\(p)" : "battle\(p)"
         case .army(let a): return "a\(a)"
         case .fleet(let f): return "f\(f)"
         case .nation(let n): return "n\(n)"
@@ -240,7 +240,7 @@ struct GameView: View {
             },
             lowerSheet: { withAnimation(Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
             battleDetent: { province, requested in
-                guard panel == .province(province) else { return nil }
+                guard case let .province(open, _)? = panel, open == province else { return nil }
                 if let requested, !landscape, requested != sheetDetent {
                     withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = requested }
                     // Thaw the map before starting a flight. Restore the camera before growing the drawer.
@@ -1335,7 +1335,7 @@ private struct GameEntityPanelRouter: View {
                 openArmy: revealArmy,
                 close: actions.closePage
             )
-        case .province(let p):
+        case .province(let p, let focus):
             ProvinceSheet(
                 model: model,
                 province: p,
@@ -1343,9 +1343,10 @@ private struct GameEntityPanelRouter: View {
                 openArmy: revealArmy,
                 openFleet: revealFleet,
                 lower: actions.lowerSheet,
-                battleDetent: actions.battleDetent
+                battleDetent: actions.battleDetent,
+                battleFocus: focus
             )
-            .id("\(model.worldID)/\(model.worldEpoch)/\(p)")
+            .id("\(model.worldID)/\(model.worldEpoch)/\(panel.id)")
         case .army(let a):
             ArmySheet(
                 model: model,
@@ -1445,7 +1446,10 @@ private struct GameWorldPanelRouter: View {
                     if let id = controller.selectedFleetId { model.locateFleet(id: id) }
                 },
                 flyTo: { x, y in if x.isFinite && y.isFinite { controller.fly(x: x, y: y) } },
-                openNation: { n in actions.open(.nation(n)) }
+                openNation: { n in actions.open(.nation(n)) },
+                openBattle: { province, focus in
+                    actions.open(.province(province, focus: focus))
+                }
             )
         case .diplomacy:
             DiplomacySheet(

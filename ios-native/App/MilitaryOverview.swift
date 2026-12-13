@@ -16,6 +16,7 @@ struct MilitaryOverview: View {
     var model: GameModel? = nil
     var onToast: ((String) -> Void)? = nil
     var onFocusProvince: ((Int) -> Void)? = nil
+    var onBattle: ((Int, ProvinceBattleFocus) -> Void)? = nil
 
     @State private var strategicNation: Int = -1
     @State private var expandedPowerId: Int? = nil
@@ -832,7 +833,7 @@ struct MilitaryOverview: View {
 
     private func siegeRow(_ item: SiegeItem) -> some View {
         let world = model?.worldID, epoch = model?.worldEpoch
-        return Button {
+        let visit: (Bool) -> Void = { showBattle in
             if let model {
                 guard world == model.worldID, epoch == model.worldEpoch else { return }
                 guard let latest = model.state, Self.stillUnderSiege(item, in: latest) else {
@@ -840,13 +841,21 @@ struct MilitaryOverview: View {
                     return
                 }
             }
-            go(province: item.province)
-        } label: {
-            SiegeRow(place: place(item.province), holder: country(item.holder),
-                     color: color(item.holder), share: item.remaining)
+            if showBattle { onBattle?(item.province, .siege(holder: item.holder)) }
+            else { go(province: item.province) }
         }
-        .buttonStyle(.giltRow)
-        .accessibilityHint("在地图查看这座被围的城")
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { visit(false) } label: {
+                SiegeRow(place: place(item.province), holder: country(item.holder),
+                         color: color(item.holder), share: item.remaining)
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityHint("在地图查看这座被围的城")
+            if onBattle != nil {
+                MilitaryBattleLink(place: place(item.province)) { visit(true) }
+                    .padding(.horizontal, 14)
+            }
+        }
     }
 
     private func filterBlocked(_ scope: BlockedScope) {
@@ -1088,7 +1097,9 @@ struct MilitaryOverview: View {
         let world = model?.worldID, epoch = model?.worldEpoch
         return ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
                         right: b, rightNation: country(b.nation), rightColor: color(b.nation),
-                        place: clashPlace(a, b)) { choice in
+                        place: clashPlace(a, b),
+                        canReadBattle: onBattle != nil && a.province == b.province
+                            && map.meta.provinces.indices.contains(a.province)) { choice in
             let latest: GameState
             if let model {
                 guard world == model.worldID, epoch == model.worldEpoch, let frame = model.state else { return }
@@ -1104,6 +1115,15 @@ struct MilitaryOverview: View {
             case .locate: flyTo(live.x, live.y)
             case .left: select(live.first)
             case .right: select(live.second)
+            case .battle:
+                let p = a.province
+                guard p == b.province, latest.armies[live.first].province == p,
+                      latest.armies[live.second].province == p,
+                      latest.owners.indices.contains(p), map.meta.provinces.indices.contains(p) else {
+                    onToast?("交锋地点已有变化，请查看最新军情")
+                    return
+                }
+                onBattle?(p, .contact(a.id, b.id))
             }
         }
     }
@@ -1269,6 +1289,29 @@ private struct ShareBar: View {
     }
 }
 
+private struct MilitaryBattleLink: View {
+    let place: String
+    let visit: () -> Void
+
+    var body: some View {
+        Button(action: visit) {
+            HStack(spacing: 6) {
+                InkIcon(glyph: .war, size: 15, weight: 1.75)
+                Text("查看本州战况与战报")
+                    .font(Theme.label)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                InkIcon(glyph: .chevronRight, size: 13, weight: 1.7)
+            }
+            .foregroundStyle(Theme.tealInk)
+            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityLabel("查看\(place)战况与战报")
+    }
+}
+
 private struct SiegeRow: View {
     let place: String
     let holder: String
@@ -1333,7 +1376,8 @@ private struct ClashRow: View {
     let rightColor: Color
     let place: String
 
-    enum Choice { case locate, left, right }
+    let canReadBattle: Bool
+    enum Choice { case locate, left, right, battle }
     let activate: (Choice) -> Void
 
     var body: some View {
@@ -1354,6 +1398,9 @@ private struct ClashRow: View {
             .accessibilityLabel("定位交锋地点，\(place)")
             participant(left, nation: leftNation, color: leftColor, choice: .left)
             participant(right, nation: rightNation, color: rightColor, choice: .right)
+            if canReadBattle {
+                MilitaryBattleLink(place: place) { activate(.battle) }
+            }
         }
         .multilineTextAlignment(.leading)
         .padding(.horizontal, 14).padding(.vertical, 4)

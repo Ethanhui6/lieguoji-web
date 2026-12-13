@@ -64,6 +64,35 @@ struct ArmyServiceView: View {
     }
 }
 
+/// A route from the military list names an actual pair, never "the first
+/// war in the province". The board remains live while the game advances.
+enum ProvinceBattleFocus: Equatable {
+    case siege(holder: Int)
+    case contact(String, String)
+
+    func preferred(in snapshot: ProvinceBattleSnapshot, state: GameState) -> ProvinceBattleSnapshot.Front? {
+        switch self {
+        case .siege(let holder):
+            guard snapshot.siege != nil, state.owners.indices.contains(snapshot.province),
+                  state.owners[snapshot.province] == holder else { return nil }
+            return snapshot.fronts.first(where: { $0.defendsProvince && $0.phase == .besieged })
+                ?? snapshot.fronts.first(where: { $0.defendsProvince })
+        case .contact(let a, let b):
+            guard let contacts = state.contacts, contacts.contains(where: { pair in
+                guard pair.count == 2, state.armies.indices.contains(pair[0]),
+                      state.armies.indices.contains(pair[1]) else { return false }
+                let x = state.armies[pair[0]], y = state.armies[pair[1]]
+                return x.province == snapshot.province && y.province == snapshot.province
+                    && ((x.id == a && y.id == b) || (x.id == b && y.id == a))
+            }) else { return nil }
+            return snapshot.fronts.first { f in
+                (f.left.engagedIDs.contains(a) && f.right.engagedIDs.contains(b))
+                    || (f.left.engagedIDs.contains(b) && f.right.engagedIDs.contains(a))
+            }
+        }
+    }
+}
+
 /// The province page supplies its existing reading. Army details can also open
 /// the board without holding a second mutable source of military data.
 struct BattleBoard: View {
@@ -75,6 +104,7 @@ struct BattleBoard: View {
     var reading: ProvinceBattleSnapshot? = nil
     var locate: (() -> Void)? = nil
     var showEmpty = false
+    var battleFocus: ProvinceBattleFocus? = nil
     @State private var selectedID: String?
 
     private func name(_ nation: Int) -> String {
@@ -99,9 +129,15 @@ struct BattleBoard: View {
     var body: some View {
         let snapshot = reading ?? ProvinceBattleSnapshot(state: state, province: province, focusNation: focusNation)
         let fronts = snapshot.fronts
-        if let front = fronts.first(where: { $0.id == selectedID }) ?? fronts.first {
+        let preferred = battleFocus?.preferred(in: snapshot, state: state)
+        if let front = fronts.first(where: { $0.id == selectedID }) ?? preferred ?? fronts.first {
             GiltOutlinedCard(padding: 14) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if battleFocus != nil, selectedID == nil, preferred == nil {
+                        Text("原先的战况已有变化，以下为本州当前对阵。")
+                            .font(Theme.label).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack(spacing: 8) {
                         InkIcon(glyph: .war, size: 18, weight: 1.75).foregroundStyle(Theme.goldDeep)
                         VStack(alignment: .leading, spacing: 4) {

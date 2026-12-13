@@ -64,6 +64,52 @@ final class RiverRibbonTests: XCTestCase {
         XCTAssertEqual(both[27], 0)
     }
 
+    func testTaperedSpringAndGrazingBendsStayDistinctWithoutBreakingCrossings() {
+        for sign: Float in [1, -1] {
+            let bank = Point(0, 0.28)
+            let trunk = ribbon([(Point(-9, sign), bank), (Point(-6, sign * 0.8), bank),
+                                (Point(-3, sign * 0.4), bank), (.zero, bank), (Point(3, sign * 0.4), bank)])
+            func creek(_ depth: Float, exit: Float) -> [Float] {
+                ribbon([(Point(2, -sign * 0.6), Point(0, -0.035)),
+                        (Point(1, -sign * 0.4), Point(0, -0.055)),
+                        (Point(0, -sign * depth), Point(0, -0.08)),
+                        (Point(-1, sign * exit), Point(0, -0.10))])
+            }
+            let head = creek(0.23, exit: -0.48)
+            let body = MapLayers.stylizedRiverMesh(from: trunk)
+            let source = MapLayers.stylizedRiverMesh(from: head)
+            let paired = MapLayers.stylizedRiverMesh(from: trunk + head)
+            XCTAssertGreaterThan(abs(source[1] - source[5]), 0.06)
+            XCTAssertEqual(paired.count, body.count + source.count)
+            let swapped = MapLayers.stylizedRiverMesh(from: head + trunk)
+            XCTAssertEqual(paired, Array(swapped.suffix(body.count)) + Array(swapped.prefix(source.count)))
+            // The two outer banks used to cross. Check their separation,
+            // both triangle copies and the original water centerlines.
+            let main = 3 * 24, spring = body.count + 2 * 24
+            for offset in [main, spring] {
+                for k in 0..<4 {
+                    XCTAssertEqual(paired[offset + k], paired[offset - 16 + k])
+                    XCTAssertEqual(paired[offset + k], paired[offset - 4 + k])
+                    XCTAssertEqual(paired[offset + 4 + k], paired[offset - 8 + k])
+                    XCTAssertEqual(paired[offset + 4 + k], paired[offset + 12 + k])
+                }
+                let y = offset == main ? 0 : -sign * 0.23
+                XCTAssertLessThan((paired[offset + 1] - y) * (paired[offset + 5] - y), 0)
+            }
+            let side = sign > 0 ? 5 : 1
+            // The river shader finishes the water blend at |uv.x| ≈ 0.72.
+            // Leave room for smoothing. The translucent banks may still touch.
+            func wetEdge(_ offset: Int) -> Float {
+                paired[offset + side] * 0.9 + paired[offset + 6 - side] * 0.1
+            }
+            XCTAssertGreaterThan(sign * (wetEdge(main) - wetEdge(spring)), 0)
+            for connected in [creek(0, exit: -0.48), creek(0.23, exit: 0.3)] {
+                XCTAssertEqual(MapLayers.stylizedRiverMesh(from: trunk + connected),
+                               body + MapLayers.stylizedRiverMesh(from: connected))
+            }
+        }
+    }
+
     func testLakeFanAndClosedShoreDoNotBorrowRiverTaperOrDirection() {
         let lake: [Float] = [0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 1]
         let a = (Point(0, 0), Point(0.5, 0.5)), b = (Point(4, 0), Point(-0.5, 0.5))

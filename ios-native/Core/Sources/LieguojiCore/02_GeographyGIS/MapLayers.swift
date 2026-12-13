@@ -239,6 +239,7 @@ public enum MapLayers {
         var out = [Float]()
         out.reserveCapacity(raw.count / 12 * 24)
         var run = [RiverSection]()
+        var bends = [RiverCorner]()
         var shore = false
         var lastLeft = Point.zero, lastRight = Point.zero
 
@@ -258,11 +259,28 @@ public enum MapLayers {
                 // Subtract equal distances first so the tip is exactly -1.
                 outlet ? (along - end) - 1 : along
             }
+            // 有些历史河流原始断面已明显渐宽，避免再把泉头压成一根针。
+            // 先比较未缩窄的原断面。常宽源头沿用原渐宽，湖岸全宽。
+            let width2 = RiverCorner.square(run[0].bank)
+            let spring = !shore && last >= 3 && width2 > 0
+                && RiverCorner.square(run[1].bank) > 1.60 * width2
+                && RiverCorner.square(run[2].bank) > 2.00 * width2
+            if !shore {
+                for i in 0..<min(3, run.count) {
+                    let taper = 0.36 + 0.64 * Float(i) / 3
+                    run[i].bank *= 0.71 * (spring ? (1 + taper) * 0.5 : taper)
+                }
+            }
             Self.limitRiverBends(&run, closed: closed)
+            let strip = out.count
             for i in run.indices {
                 let a = run[i]
                 let left = a.center + a.bank, right = a.center - a.bank
                 let u = phase(a.along)
+                if !shore, i > 0, i < last, a.repeats == 0,
+                   let bend = RiverCorner(run, i, strip: strip, offset: out.count, source: spring && i <= 2) {
+                    bends.append(bend)
+                }
                 // 重合点保留原顶点数，但不推进沿程、不占用收尖段，也不重复着色。
                 for _ in 0..<a.repeats {
                     vertex(left, -1, u); vertex(right, 1, u); vertex(left, -1, u)
@@ -290,9 +308,8 @@ public enum MapLayers {
                 }
                 if !shore { along = prior.along + hypot(d.x, d.y) }
             }
-            // 前三段渐宽。闭合湖岸保持全宽，纹理没有河流方向。
-            let taper: Float = shore || run.count >= 3 ? 1 : 0.36 + 0.64 * Float(run.count) / 3
-            run.append(RiverSection(center: center, bank: (left - right) * (0.71 * taper), along: along))
+            let bank = !shore && run.count < 3 ? left - right : (left - right) * 0.71
+            run.append(RiverSection(center: center, bank: bank, along: along))
         }
 
         for q in 0..<(raw.count / 12) {
@@ -326,7 +343,80 @@ public enum MapLayers {
             lastRight = r1
         }
         flush()
+        RiverCorner.separate(bends, in: &out)
         return out
+    }
+
+    /// A narrow spring can graze a wider bend even though the two surveyed
+    /// centerlines never meet. Only bevel opposing outer banks that can be
+    /// strictly separated by a line. Never join rivers or move a saved point.
+    private struct RiverCorner {
+        typealias P = SIMD2<Float>
+        let p, outer, before, after: P
+        let strip, offset: Int
+        let left, source: Bool
+        static func dot(_ a: P, _ b: P) -> Float { a.x * b.x + a.y * b.y }
+        static func square(_ v: P) -> Float { dot(v, v) }
+        init?(_ run: [RiverSection], _ i: Int, strip: Int, offset: Int, source: Bool) {
+            let r = run[i], size = Self.square(r.bank)
+            guard size > 0, size <= 1, source == (size < 0.04) else { return nil }
+            p = r.center
+            before = run[i - 1].center - p
+            after = run[i + 1].center - p
+            // Ignore dense curves, hairpins and nearly straight stretches.
+            let a = Self.square(before), b = Self.square(after)
+            let turn = before.x * after.y - before.y * after.x
+            guard min(a, b) > 16 * size, Self.dot(before, after) < 0,
+                  turn * turn > 0.02 * a * b else { return nil }
+            left = turn > 0
+            outer = left ? r.bank : -r.bank
+            self.strip = strip
+            self.offset = offset
+            self.source = source
+        }
+
+        static func separate(_ bends: [Self], in mesh: inout [Float]) {
+            var heads = [P: [Self]]()
+            func bin(_ p: P) -> P { P(floor(p.x / 2), floor(p.y / 2)) }
+            for b in bends where b.source {
+                // Each candidate can touch at most four bins. Bound work
+                // even for an imported map with many coincident streams.
+                for dx in [-1, 1] as [Float] {
+                    for dy in [-1, 1] as [Float] {
+                        let key = bin(b.p + P(dx, dy))
+                        if (heads[key]?.count ?? 0) < 16 { heads[key, default: []].append(b) }
+                    }
+                }
+            }
+            guard !heads.isEmpty else { return }
+            func bevel(_ bend: Self, _ amount: Float) {
+                let p = bend.p + bend.outer * (1 - amount)
+                // The shared edge appears three times across adjacent quads.
+                // Previous: L R L′ R R′ L′. Current: L′ R′ L″ R′ R″ L″.
+                for j in bend.left ? [-16, -4, 0] : [-8, 4, 12] {
+                    mesh[bend.offset + j] = p.x
+                    mesh[bend.offset + j + 1] = p.y
+                }
+            }
+            for b in bends where !b.source {
+                guard let nearby = heads[bin(b.p)] else { continue }
+                for h in nearby where h.strip != b.strip {
+                    let d = h.p - b.p
+                    let w = square(b.outer), v = square(h.outer)
+                    guard square(d) < 1, w > 4 * v, dot(b.outer, h.outer) < 0,
+                          dot(b.before, b.outer) < 0, dot(b.after, b.outer) < 0,
+                          dot(h.before, b.outer) > 0, dot(h.after, b.outer) > 0 else { continue }
+                    let gap = dot(d, b.outer) / (w + sqrt(w * v))
+                    guard gap > 0.42, gap < 0.72, square(d) < w else { continue }
+                    // The wet core ends at |u| ≈ 0.68, the bank near 0.95.
+                    // Retain at least half of the outer radius so the
+                    // original centerline stays inside the water.
+                    let inset = min(0.48, 0.95 - gap)
+                    bevel(b, inset)
+                    bevel(h, inset)
+                }
+            }
+        }
     }
 
     /// 保留正常河段的原始断面和河宽。急弯若一岸翻到河心对面，先转回弯角的法向，

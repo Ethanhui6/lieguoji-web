@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.0.4 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】军团、舰队详情和敌港名单会跟着改国名、换国色和新立国更新，军团称号也采用当前文化。
+// 41.0.5 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】拉近山口，能看清两侧山肩和中间低谷，谷底少了挡住视线的突起。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

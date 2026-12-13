@@ -3,6 +3,19 @@ import LieguojiCore
 
 @main enum MountainReliefProbe {
     static func main() throws {
+        // A dry channel needs facing shoulders, not just one downhill slope.
+        var ring = MountainRelief.CrossSection()
+        ring.include(SIMD2(1,0),14)
+        ring.include(SIMD2(0,1),-8)
+        precondition(ring.hollow == 0)
+        ring.include(SIMD2(-1,0),10)
+        let valley = ring.hollow
+        ring.include(SIMD2(0,-1),-7)
+        precondition(valley > 0 && valley < ring.hollow && ring.hollow == 1)
+        var closed = MountainRelief.CrossSection()
+        closed.include(SIMD2(-1,1),12)
+        closed.include(SIMD2(1,-1),15)
+        precondition(closed.hollow == 0)
         let args = CommandLine.arguments
         let root = URL(fileURLWithPath:args[1])
         func read(_ p: String) throws -> Data { try Data(contentsOf:root.appendingPathComponent(p)) }

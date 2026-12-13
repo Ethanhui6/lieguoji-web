@@ -72,6 +72,62 @@ import Foundation
             count += found
         }
         print("views",count,"ground",samples)
+        // A world-space move of the display centre must keep the actual
+        // court, gate and quay foundations inside the province at every
+        // camera heading, without rewriting the old road graph.
+        var samplesInProvince = 0
+        let formerlyConnected: [Int:[CityGate]] = [
+            128:[.south,.east], 198:[.east,.south,.north], 281:[.east,.west], 303:[]
+        ]
+        for i in formerlyConnected.keys.sorted() {
+            let city = map.meta.cities[i], anchor = P(city.x,city.y)
+            let links = roads.links[i]!
+            precondition(links.allSatisfy { $0.end == anchor && $0.province == city.province })
+            func check(_ point: P) {
+                guard let cell = picker.cell(atX:point.x,y:point.y) else { preconditionFailure("Outside world") }
+                precondition(map.isLand(cell) && Int(map.province[cell]) == city.province,
+                             "Foreign foundation, city \(i) at \(point)")
+                samplesInProvince += 1
+            }
+            var reference: P?
+            for zoom in [13.0,23.0,34.0] {
+                let cam = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:zoom)
+                for k in 0..<8 {
+                    let lens = cam.oriented(heading:Double(k)*Double.pi/4,pitch:0.61)
+                    let views = layout.visible(camera:lens,viewport:(428,926),modern:false,capitals:capitals,previous:[])
+                    guard let view = views.first(where:{ $0.city == i }) else { preconditionFailure("Lost seat \(i)") }
+                    precondition(view.anchor == anchor && view.province == city.province && view.contains(view.center))
+                    if let reference { precondition(reference == view.center) } else { reference = view.center }
+                    if zoom == 34 { precondition(view.detailed) }
+                    let lanes = links.compactMap { roads.lane($0,site:view) }
+                    let gates = lanes.map { $0.gate }
+                    precondition(formerlyConnected[i]!.allSatisfy { gates.contains($0) })
+                    if i == 303 {
+                        guard let shore = view.bank else { preconditionFailure("Lost quay") }
+                        precondition(view.displayOnly && lanes.isEmpty && shore.sea && !shore.lake)
+                        let n = shore.outward, t = P(n.y,-n.x)
+                        for j in -12...12 {
+                            let x = Float(j)/12 * 1.62
+                            for y: Float in [0.02,0.56,1.12] {
+                                check(shore.point + (t*x - n*y)*view.factor)
+                            }
+                        }
+                        let tip = shore.point + n * view.factor
+                        precondition(!map.isLand(picker.cell(atX:tip.x,y:tip.y)!))
+                    } else {
+                        precondition(view.shape == 3 && !view.displayOnly)
+                        check(view.center + P(0,3.97) * view.factor)
+                    }
+                    for a in -6...6 {
+                        for b in -6...6 {
+                            check(view.center + view.half * P(Float(a)/6,Float(b)/6))
+                        }
+                    }
+                }
+            }
+        }
+        print("Province footprint samples",samplesInProvince)
+
         // Opposite banks, foreign province and missing dry anchor support.
         func hidden(_ test:WorldMap) -> Bool {
             let c = test.meta.cities[190]

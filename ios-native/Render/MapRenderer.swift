@@ -388,6 +388,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        // Normal units share a single vertex buffer. Only a detailed foot
+        // draw changes slot zero; placement bytes live separately at slot 3.
+        var atlasBound = false
         for key in fieldOrder {
             guard let range = atlas.ranges[key], let placements = fieldBatches[key] else { continue }
             placements.withUnsafeBytes { bytes in
@@ -398,10 +401,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                    let foot = studies.detail(.foot,device:device) {
                     encoder.setVertexBytes(base,length:studyFootCount*stride,index:3)
                     foot.draw(encoder,instances:studyFootCount)
+                    atlasBound = false
                     studies.record(.foot)
                     start = studyFootCount
                 }
-                if start < placements.count { encoder.setVertexBuffer(atlas.buffer,offset:0,index:0) }
+                if start < placements.count && !atlasBound {
+                    encoder.setVertexBuffer(atlas.buffer,offset:0,index:0)
+                    atlasBound = true
+                }
                 while start < placements.count {
                     let count = min(64, placements.count - start)
                     encoder.setVertexBytes(base.advanced(by: start*stride), length: count*stride, index: 3)

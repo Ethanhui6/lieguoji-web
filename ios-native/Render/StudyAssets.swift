@@ -10,10 +10,10 @@ final class StudyAssets {
         let indices: MTLBuffer
         let count: Int
 
-        init?(kind: StudyKind, device: MTLDevice) {
+        init?(kind: StudyKind, device: MTLDevice, current: () -> Bool) {
             guard let url = Bundle.main.url(forResource:kind.name,withExtension:"lgm",subdirectory:"Art/Studies"),
                   let data = try? Data(contentsOf:url,options:.mappedIfSafe),
-                  let geometry = StudyGeometry(data,kind:kind) else { return nil }
+                  let geometry = StudyGeometry(data,kind:kind), current() else { return nil }
             func upload<T>(_ values: [T]) -> MTLBuffer? {
                 values.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return nil }
@@ -40,6 +40,10 @@ final class StudyAssets {
     func drew(_ kind: StudyKind) -> Bool { (submitted & (1 << kind.rawValue)) != 0 }
     private var residency = StudyResidency()
     private var draws = [StudyKind:Buffers]()
+    // The render side is the sole owner. Dropping a visit also cancels its
+    // queued read without touching renderer state from the worker thread.
+    private final class Visit {}
+    private var pending = [StudyKind:Visit]()
     private var memoryObserver: NSObjectProtocol?
     var onReady: (() -> Void)?
 
@@ -58,14 +62,16 @@ final class StudyAssets {
     func invalidate(pressure: Bool = false) {
         submitted = 0
         residency.purge(pressure:pressure)
+        pending.removeAll()
         draws.removeAll()
     }
 
     func beginFrame(scale: Double, enabled: Bool) {
         submitted = 0
         residency.beginFrame(scale:scale,enabled:enabled)
-        if !draws.isEmpty {
+        if !draws.isEmpty || !pending.isEmpty {
             for kind in StudyKind.allCases where !residency.contains(kind) {
+                pending[kind] = nil
                 draws[kind] = nil
             }
         }
@@ -73,11 +79,15 @@ final class StudyAssets {
 
     func detail(_ kind: StudyKind, device: MTLDevice) -> Buffers? {
         if let ticket = residency.visit(kind) {
-            queue.async { [weak self] in
-                guard self != nil else { return }
-                let buffers = Buffers(kind:kind,device:device)
+            let visit = Visit()
+            pending[kind] = visit
+            queue.async { [weak self, weak visit] in
+                guard visit != nil else { return }
+                let buffers = Buffers(kind:kind,device:device,current:{ visit != nil })
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.residency.accepts(kind,ticket:ticket), let buffers else { return }
+                    guard let self, self.residency.accepts(kind,ticket:ticket) else { return }
+                    self.pending[kind] = nil
+                    guard let buffers else { return }
                     let used = self.draws.values.reduce(0) { $0 + $1.vertices.length + $1.indices.length }
                     guard used + buffers.vertices.length + buffers.indices.length <= 512*1024 else { return }
                     self.draws[kind] = buffers

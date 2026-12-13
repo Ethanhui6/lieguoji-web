@@ -116,6 +116,21 @@ struct SettlementLayout: Sendable {
     }
 
     private struct Edge {
+        // Minimum rectangular scale meeting a segment. In normalized space
+        // max(|x|,|y|) is piecewise linear. Its minimum is at an endpoint
+        // or where the segment crosses one of the two diagonals.
+        func firstContact(from center: SIMD2<Float>, half: SIMD2<Float>) -> Float {
+            let p = (a-center)/half, v = delta/half
+            func radius(_ t: Float) -> Float { max(abs(p.x+t*v.x),abs(p.y+t*v.y)) }
+            var r = min(radius(0),radius(1))
+            for sign: Float in [-1,1] {
+                let slope = v.x + sign*v.y
+                if slope == 0 { continue }
+                let t = -(p.x + sign*p.y)/slope
+                if t > 0 && t < 1 { r = min(r,radius(t)) }
+            }
+            return r
+        }
         let a: SIMD2<Float>
         let delta: SIMD2<Float>
         let inverse: Float
@@ -130,15 +145,15 @@ struct SettlementLayout: Sendable {
         let index: Int
         let province: Int
         let point: SIMD2<Float>
-        let center: SIMD2<Float>
-        let clearance: Float
-        let neighbor: Float
+        var center: SIMD2<Float>
+        var clearance: Float
+        var neighbor: Float
         let isSeat: Bool
         let largeSeat: Bool
         let localStyle: Int
-        let bank: Bank?
+        var bank: Bank?
         let variation: UInt32
-        let grade: SIMD2<Float>
+        var grade: SIMD2<Float>
         var alternateWard = false
         var alternateQuay = false
         var displayOnly = false
@@ -171,6 +186,128 @@ struct SettlementLayout: Sendable {
             return hypot(pier.x, pier.y) + 1.3 * factor <= lot ? bank : nil
         }
     }
+    // A capital's logical seat in older saves may lie on the other side of
+    // a province boundary. Only relocate its artwork. A disk test at the
+    // centre alone misses corners and concave cuts between the four corners.
+    private static func inlandCourt(_ original: Plot, rims: [Edge], picker: CellPicker,
+                                    map: WorldMap, roads: SettlementRoads?, anchorRoom: Float, lot: Float,
+                                    clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
+        let size = original.scaleClass(capital:true,modern:false)
+        let oldScale = min(1,original.room / size.radius)
+        guard !rims.isEmpty, oldScale > 0,
+              original.frontage(factor:oldScale,radius:size.radius) == nil else { return original }
+        func owns(_ q: SIMD2<Float>) -> Bool {
+            guard let cell = picker.cell(atX:q.x,y:q.y), map.isLand(cell),
+                  map.province.indices.contains(cell) else { return false }
+            return Int(map.province[cell]) == original.province
+        }
+        // Include the projecting gate, corner towers and both LODs.
+        let half = SIMD2<Float>(4.45,4.06)
+        func limit(_ q: SIMD2<Float>) -> Float {
+            var value: Float = 1.01
+            for edge in rims {
+                value = min(value,edge.firstContact(from:q,half:half))
+            }
+            return max(0,value - 0.004)
+        }
+        if owns(original.center), limit(original.center) >= oldScale { return original }
+        func site(_ plot: Plot, _ scale: Float) -> Instance {
+            Instance(city:plot.index,province:plot.province,anchor:plot.point,center:plot.center,
+                     factor:scale,shape:3,detailed:true)
+        }
+        let before = site(original,oldScale)
+        let connected = (roads?.links[original.index] ?? []).filter { roads?.lane($0,site:before) != nil }
+        var best = original, score: Float = 0
+        // Deterministic, bounded setup pass. Never move the anchor, cross a
+        // river or disconnect a previously valid gate to recover a larger lot.
+        func consider(_ q: SIMD2<Float>, distance: Float) {
+            guard owns(q) else { return }
+            let upper = min(oldScale,limit(q),(lot-distance)/5.83)
+            guard upper > score else { return }
+            let (room,_,edge) = clearance(q)
+            guard room + anchorRoom > distance + 0.005 else { return }
+            var candidate = original
+            candidate.center = q
+            candidate.neighbor = lot-distance
+            candidate.bank = edge
+            candidate.clearance = min(room,upper * 5.83)
+            let target = candidate.scaleClass(capital:true,modern:false)
+            let scale = min(1,candidate.room/target.radius)
+            guard scale > score, scale >= min(oldScale,0.30),
+                  candidate.frontage(factor:scale,radius:target.radius) == nil else { return }
+            let after = site(candidate,scale)
+            guard connected.allSatisfy({ roads?.lane($0,site:after) != nil }) else { return }
+            best = candidate
+            score = scale
+        }
+        consider(original.point,distance:0)
+        for ring in 1...18 {
+            let step = Float(ring) * 0.375
+            if score >= oldScale || lot - step <= score * 5.83 { break }
+            for axis in 0..<32 {
+                let angle = Float(axis) * .pi / 16
+                consider(original.point + SIMD2(cos(angle),sin(angle)) * step,distance:step)
+                if score >= oldScale { break }
+            }
+        }
+        return best
+    }
+
+    // The nearest projection of an offshore seat can be at the very end of
+    // its shore. Centre a tight quay on that same shared edge. The real port,
+    // water cell, travel endpoint and display-only status must never change.
+    private static func coastalSeat(_ original: Plot, shore: Edge, dry: Int, wet: Int,
+                                    picker: CellPicker, map: WorldMap,
+                                    clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
+        let size = original.scaleClass(capital:nil,modern:false)
+        let factor = min(size.target,original.room / size.radius)
+        guard let bank = original.frontage(factor:factor,radius:size.radius), bank.sea, !bank.lake,
+              !size.medium, original.displayOnly else { return original }
+        let length = hypot(shore.delta.x,shore.delta.y)
+        let along = shore.delta / length
+        let middle = shore.a + shore.delta * 0.5
+        let off = bank.point - middle
+        guard abs(off.x*along.y-off.y*along.x) < 0.001,
+              abs(off.x*along.x+off.y*along.y) + 1.62*factor > length*0.5 else { return original }
+        var n = SIMD2(-along.y,along.x)
+        if n.x * bank.outward.x + n.y * bank.outward.y < 0 { n = -n }
+        func cell(_ point: SIMD2<Float>) -> Int? { picker.cell(atX:point.x,y:point.y) }
+        // A continuous shore may span two edges of one province. Keep
+        // such frontage untouched if both ends already stand on home land.
+        let tangent = SIMD2(bank.outward.y,-bank.outward.x)
+        let overrun = [-1 as Float,1].contains { side in
+            let end = bank.point + tangent * (side * factor * 1.62)
+            for depth: Float in [0.02,0.56,1.12] {
+                let q = end - bank.outward * (depth*factor)
+                guard let id = cell(q), map.isLand(id), map.province.indices.contains(id),
+                      Int(map.province[id]) == original.province else { return true }
+            }
+            return false
+        }
+        guard overrun, cell(middle + n * 0.04) == wet, cell(middle - n * 0.04) == dry else { return original }
+        let fit = min(factor,(length*0.5-0.012) / 1.62)
+        guard fit >= factor * 0.75 else { return original }
+        let radius = max(4.22,2.72*(abs(n.x)+abs(n.y)) + 1.46)
+        let depth = radius * fit, center = middle - n * depth
+        let offset = center - original.point, old = original.center - original.point
+        let free = original.neighbor + hypot(old.x,old.y) - hypot(offset.x,offset.y)
+        let (space,_,_) = clearance(center)
+        guard cell(center) == dry, free >= depth+1.3*fit, space >= fit*4.22,
+              cell(middle + n*min(1.08,depth*0.255)) == wet else { return original }
+        for side: Float in [-1,0,1] {
+            let end = middle + along * (side * fit * 1.62)
+            guard cell(end - n * 0.005) == dry, cell(end - n * (1.12*fit)) == dry,
+                  cell(end + n * 0.005) == wet else { return original }
+        }
+        var candidate = original
+        candidate.center = center
+        candidate.neighbor = free
+        candidate.bank = Bank(point:middle,outward:n,sea:true,distance:depth)
+        candidate.clearance = min(depth,space)
+        return candidate
+    }
+
+
     let roads: SettlementRoads?
     /// Display points for shore seats. Logical map anchors remain the keys
     /// for identity, hit testing, save files and existing road destinations.
@@ -219,7 +356,9 @@ struct SettlementLayout: Sendable {
         var shorelineCenters = [SIMD2<Float>: SIMD2<Float>]()
         var offshore: [Int: [Int]] = [:]
         var shores: [Int: [(SIMD2<Float>, SIMD2<Float>)]] = [:]
-        var dryLots: [Int: (cell: Int, shore: SIMD2<Float>, gap: Float)] = [:]
+        var dryLots: [Int: (cell: Int, shore: SIMD2<Float>, gap: Float, wet:Int, side:Edge)] = [:]
+        let seats = Set(courts.map { cities[$0].province })
+        var rims = [Int:[Edge]]()
         var origins = [Int?](repeating:nil, count:cities.count)
         var order = cities.indices.filter { i in
             let c = cities[i]
@@ -253,8 +392,20 @@ struct SettlementLayout: Sendable {
         let land = (0..<count).map { map.isLand($0) }
         // Use the actual land mesh, not province ownership. Unclaimed land is still dry.
         for e in map.edges {
-            guard e.a >= 0, e.b >= 0, Int(e.a) < count, Int(e.b) < count,
-                  land[Int(e.a)] != land[Int(e.b)] else { continue }
+            guard e.a >= 0, e.b >= 0, Int(e.a) < count, Int(e.b) < count else { continue }
+            let a = Int(e.a), b = Int(e.b)
+            if land[a] == land[b] {
+                guard !seats.isEmpty, land[a], map.province.indices.contains(a), map.province.indices.contains(b),
+                      map.province[a] != map.province[b] else { continue }
+                let left = Int(map.province[a]), right = Int(map.province[b])
+                guard seats.contains(left) || seats.contains(right) else { continue }
+                let u = SIMD2(e.x1,e.y1), v = SIMD2(e.x2,e.y2)-u, l = Self.square(v)
+                guard l.isFinite, l > 1e-9 else { continue }
+                let boundary = Edge(a:u,delta:v,inverse:1/l)
+                if seats.contains(left) { rims[left,default:[]].append(boundary) }
+                if seats.contains(right) { rims[right,default:[]].append(boundary) }
+                continue
+            }
             add(e.x1,e.y1,e.x2,e.y2)
             if offshore.isEmpty { continue }
             let (wet,dry) = land[Int(e.a)] ? (Int(e.b),Int(e.a)) : (Int(e.a),Int(e.b))
@@ -272,7 +423,7 @@ struct SettlementLayout: Sendable {
                 // limit at sea and never jump over a second water cell.
                 guard gap > 0.001, gap <= (lakes.contains(wet) ? 3.2 : 1.6) else { continue }
                 if let old = dryLots[i], old.gap < gap || (old.gap == gap && old.cell <= dry) { continue }
-                dryLots[i] = (dry, foot, gap)
+                dryLots[i] = (dry, foot, gap, wet, side)
             }
         }
         if bins.isEmpty && map.coast.count >= 4 {
@@ -321,6 +472,9 @@ struct SettlementLayout: Sendable {
         }
         order.append(contentsOf: dryLots.keys)
         order.sort { cities[$0].x == cities[$1].x ? $0 < $1 : cities[$0].x < cities[$1].x }
+        // Local corrections must not flip the alternating ward and quay
+        // variants or change the scale of unrelated neighbouring towns.
+        var artLots = [Int:Plot]()
         var points = [Plot]()
         points.reserveCapacity(order.count)
         for (row,i) in order.enumerated() {
@@ -330,7 +484,7 @@ struct SettlementLayout: Sendable {
                 && approaches?.links[i]?.contains(where: { $0.province == city.province && $0.end == p }) == true
             // A seat almost on the shoreline has to move inland before it
             // can fit a district. Check its actual neighbours over that reach.
-            var nearest2: Float = cramped ? 26 * 26 : 169
+            var nearest2: Float = cramped || courts.contains(i) ? 26 * 26 : 169
             for sign in [-1,1] {
                 var j = row + sign
                 while order.indices.contains(j) {
@@ -341,7 +495,8 @@ struct SettlementLayout: Sendable {
                     j += sign
                 }
             }
-            let neighbor = nearest2.squareRoot() * 0.48
+            let available = nearest2.squareRoot() * 0.48
+            let neighbor = cramped ? available : min(13*0.48,available)
             var center = p, room = min(d,neighbor), bank = initial
             var reclaimedCoast = false
             func consider(_ inward: SIMD2<Float>, _ step: Float) {
@@ -505,13 +660,25 @@ struct SettlementLayout: Sendable {
             }
             if bank?.lake == true { reclaimedCoast = false }
             let large = population[city.province].map { $0 >= median } ?? (room >= 3.3)
-            if center != p && (dryLots[i] != nil || cramped || bank?.lake == true || d == 0) {
-                shorelineCenters[p] = center
+            var plot = Plot(index:i,province:city.province,point:p,center:center,clearance:room,neighbor:free,
+                            isSeat:marks[i] != .city,largeSeat:marks[i] != .city && large,
+                            localStyle:style,bank:bank,variation:seed,grade:.zero,
+                            displayOnly:dryLots[i] != nil,reclaimedCoast:reclaimedCoast)
+            let artLot = plot
+            if let lot = dryLots[i] {
+                plot = Self.coastalSeat(plot,shore:lot.side,dry:lot.cell,wet:lot.wet,picker:picker,map:map,clearance:clearance)
+            } else if courts.contains(i), let rim = rims[city.province] {
+                plot = Self.inlandCourt(plot,rims:rim,picker:picker,map:map,
+                                        roads:approaches,anchorRoom:d,lot:available,clearance:clearance)
             }
-            points.append(Plot(index: i,province: city.province,point: p,center: center,clearance: room,neighbor: free,
-                               isSeat: marks[i] != .city,largeSeat: marks[i] != .city && large,
-                               localStyle: style,bank: bank,variation: seed,
-                               grade: relief.slope(at: center), displayOnly: dryLots[i] != nil, reclaimedCoast: reclaimedCoast))
+            if plot.center != artLot.center || plot.clearance != artLot.clearance {
+                artLots[i] = artLot
+            }
+            plot.grade = relief.slope(at:plot.center)
+            if plot.center != p && (dryLots[i] != nil || cramped || plot.bank?.lake == true || d == 0) {
+                shorelineCenters[p] = plot.center
+            }
+            points.append(plot)
         }
         // Break up repetitions once in world space. A camera pan, change of
         // government or second level of detail must never reshuffle these lots.
@@ -519,7 +686,7 @@ struct SettlementLayout: Sendable {
         var lastWard: [Int: Int] = [:]
         var lastQuay: [Bool: Int] = [:]
         for i in points.indices {
-            let p = points[i]
+            let p = artLots[points[i].index] ?? points[i]
             let (_, wide, target, radius) = p.scaleClass(capital: nil, modern: false)
             points[i].alternateWard = p.variation & 0x100 != 0
             if wide {
@@ -535,8 +702,9 @@ struct SettlementLayout: Sendable {
         // Cap only the neighbouring town footprint in a confined valley.
         // Use a static catchment, independent of viewport and pan direction.
         for (k, court) in points.enumerated() where courts.contains(court.index) && !court.displayOnly {
-            let section = court.scaleClass(capital:true,modern:false)
-            let size = min(1, court.room / section.radius)
+            let lot = artLots[court.index] ?? court
+            let section = lot.scaleClass(capital:true,modern:false)
+            let size = min(1, lot.room / section.radius)
             guard size < 0.88 else { continue }
             for direction in [-1,1] {
                 var j = k + direction

@@ -21,6 +21,7 @@ struct MilitaryOverview: View {
     @State private var expandedPowerId: Int? = nil
     @State private var visibleSieges = 6
     @State private var visibleContacts = 5
+    @State private var visibleBlocked = 5
     @State private var clashNation: Int? = nil
 
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
@@ -45,6 +46,18 @@ struct MilitaryOverview: View {
         let totalClashes: Int
         let armyCount: Int
         let troops: Int
+    }
+    struct BlockedArmy: Identifiable, Equatable {
+        let id: String
+        let index: Int
+        let nation: Int
+        let province: Int
+        let manual: Bool
+        let retreating: Bool
+        let troops: Int
+        let x: Double
+        let y: Double
+        let note: String?
     }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
@@ -178,6 +191,49 @@ struct MilitaryOverview: View {
             troops: troops
         )
     }
+
+    static func resolveBlockedArmies(in state: GameState) -> [BlockedArmy] {
+        var out = [BlockedArmy]()
+        var seen = Set<String>()
+        for (index, army) in state.armies.enumerated() {
+            guard isBlockedArmy(army, in: state) else { continue }
+            let x = Double(army.x), y = Double(army.y)
+            guard x.isFinite, y.isFinite else { continue }
+            guard seen.insert(army.id).inserted else { continue }
+            let rawNote = UnitOrderReading(army: army).note?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let note = (rawNote?.isEmpty == false) ? rawNote : nil
+            out.append(BlockedArmy(
+                id: army.id,
+                index: index,
+                nation: army.nation,
+                province: army.province,
+                manual: army.manual,
+                retreating: army.status == "retreating",
+                troops: army.troops,
+                x: x,
+                y: y,
+                note: note
+            ))
+        }
+        return out.sorted { a, b in
+            if a.manual != b.manual { return a.manual && !b.manual }
+            if a.troops != b.troops { return a.troops > b.troops }
+            if a.nation != b.nation { return a.nation < b.nation }
+            return a.id < b.id
+        }
+    }
+
+    private static func isBlockedArmy(_ army: GameState.Army, in state: GameState) -> Bool {
+        army.travel == "blocked"
+            && !army.id.isEmpty
+            && state.nations.indices.contains(army.nation)
+            && army.troops > 0
+            && army.embarked != true
+            && army.status != "fighting"
+            && army.status != "destroyed"
+            && army.x.isFinite
+            && army.y.isFinite
+    }
     private var strategicPowers: [Int] {
         state.nations.indices
             .filter { state.nations[$0].alive && $0 < map.meta.nations.count }
@@ -194,6 +250,7 @@ struct MilitaryOverview: View {
         let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
         let powers = board.powers, kinds = board.kinds
         let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
+        let blockedArmies = Self.resolveBlockedArmies(in: state)
         let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
@@ -375,6 +432,35 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
+            if !blockedArmies.isEmpty {
+                SectionLabel("行程受阻 \(blockedArmies.count) 支")
+                Group2 {
+                    let shown = blockedArmies.prefix(visibleBlocked)
+                    ForEach(shown) { item in
+                        let army = state.armies[item.index]
+                        BlockedArmyRow(
+                            army: army,
+                            nation: country(item.nation),
+                            color: color(item.nation),
+                            place: place(item.province),
+                            manual: item.manual,
+                            retreating: item.retreating,
+                            note: item.note,
+                            onLocate: { flyTo(item.x, item.y) },
+                            onOpenDetail: { select(item.index) }
+                        )
+                        if item.id != shown.last?.id { Divider2() }
+                    }
+                    if blockedArmies.count > 5 {
+                        let more = blockedArmies.count > visibleBlocked
+                        listControl(more ? "再看受阻 · 已列 \(shown.count) / \(blockedArmies.count) 支" : "收起受阻名单") {
+                            visibleBlocked = more ? visibleBlocked + 5 : 5
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
             if !kinds.isEmpty {
                 SectionLabel("天下兵种")
                 VStack(spacing: 9) {
@@ -462,6 +548,11 @@ struct MilitaryOverview: View {
             if live == nil, clashNation != nil {
                 clashNation = nil
                 visibleContacts = 5
+            }
+        }
+        .onChange(of: blockedArmies.isEmpty) { _, empty in
+            if empty, visibleBlocked != 5 {
+                visibleBlocked = 5
             }
         }
     }
@@ -779,6 +870,147 @@ private struct ClashRow: View {
             parts.append("战力 \(value.formatted())")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct BlockedArmyRow: View {
+    let army: GameState.Army
+    let nation: String
+    let color: Color
+    let place: String
+    let manual: Bool
+    let retreating: Bool
+    let note: String?
+    let onLocate: () -> Void
+    let onOpenDetail: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var stackActions: Bool { typeSize >= .xxLarge }
+
+    var body: some View {
+        if stackActions {
+            VStack(alignment: .leading, spacing: 0) {
+                locateButton
+                Divider2()
+                detailRowButton
+            }
+        } else {
+            HStack(alignment: .center, spacing: 0) {
+                locateButton
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(width: 1, height: 36)
+                detailTrailingButton
+            }
+        }
+    }
+
+    private var locateButton: some View {
+        Button(action: onLocate) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    InkIcon(glyph: .locate, size: 15, weight: 1.75)
+                        .foregroundStyle(Theme.tealInk)
+                    Text(place)
+                        .font(Theme.section)
+                        .foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color)
+                        .frame(width: 5, height: 32)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(nation) · \(army.name)")
+                            .font(Theme.body)
+                            .foregroundStyle(Theme.ink)
+                        statusLine
+                        if let note {
+                            Text(note)
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink2)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.leading, 14)
+            .padding(.trailing, stackActions ? 14 : 10)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityLabel("在地图定位\(nation)\(army.name)")
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        let troopsText = Text("\(army.troops.formatted()) 人")
+            .font(Theme.label)
+            .foregroundStyle(Theme.ink2)
+            .monospacedDigit()
+        if manual || retreating {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    troopsText.fixedSize()
+                    if manual { PaperTag(text: "亲控", color: Theme.tealInk, size: 10) }
+                    if retreating { PaperTag(text: "撤退受阻", color: Theme.seal, size: 10) }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    troopsText
+                    HStack(spacing: 6) {
+                        if manual { PaperTag(text: "亲控", color: Theme.tealInk, size: 10) }
+                        if retreating { PaperTag(text: "撤退受阻", color: Theme.seal, size: 10) }
+                    }
+                }
+            }
+        } else {
+            troopsText
+        }
+    }
+
+    private var detailTrailingButton: some View {
+        Button(action: onOpenDetail) {
+            VStack(spacing: 4) {
+                InkIcon(glyph: .command, size: 15, weight: 1.75)
+                Text("军团详情")
+                    .font(Theme.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(Theme.tealInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .frame(minWidth: 68, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityLabel("打开\(nation)\(army.name)军团详情")
+        .accessibilityHint("进入军团页面修改命令")
+    }
+
+    private var detailRowButton: some View {
+        Button(action: onOpenDetail) {
+            HStack(spacing: 6) {
+                InkIcon(glyph: .command, size: 15, weight: 1.75)
+                Text("打开军团详情")
+                    .font(Theme.body)
+                Spacer(minLength: 0)
+                InkIcon(glyph: .chevronRight, size: 13, weight: 1.8)
+            }
+            .foregroundStyle(Theme.tealInk)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityLabel("打开\(nation)\(army.name)军团详情")
+        .accessibilityHint("进入军团页面修改命令")
     }
 }
 

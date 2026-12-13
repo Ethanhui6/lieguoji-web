@@ -87,8 +87,9 @@ import Foundation
         // court, gate and quay foundations inside the province at every
         // camera heading, without rewriting the old road graph.
         var samplesInProvince = 0
-        let compact: Set<Int> = [19,22,23,30,37,145]
+        let compact: Set<Int> = [19,22,23,30,37,135,145,200]
         let formerlyConnected: [Int:[CityGate]] = [
+            135:[.south,.north], 200:[.west,.north,.south],
             19:[.south,.east], 23:[.south,.west,.north], 145:[.south,.west,.north],
             22:[.west,.south,.east], 30:[.south,.north,.east], 37:[.west,.north,.east],
             128:[.south,.east], 198:[.east,.south,.north], 281:[.east,.west], 303:[]
@@ -118,6 +119,11 @@ import Foundation
                     precondition(formerlyConnected[i]!.allSatisfy { gates.contains($0) })
                     if compact.contains(i) {
                         precondition(!view.medium && !view.displayOnly && view.center != view.anchor)
+                        if i == 135 || i == 200 {
+                            let d = view.center-anchor
+                            precondition(hypot(d.x,d.y) <= 5.6 && view.bank == nil)
+                            precondition(roads.drySetback(from:anchor,to:view.center))
+                        }
                         // Yuezhou originally had two usable land gates. Its
                         // third graph edge did not provide a safe approach.
                         if i == 19 { precondition(lanes.count >= 2 && view.bank == nil) }

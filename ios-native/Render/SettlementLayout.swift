@@ -344,6 +344,87 @@ struct SettlementLayout: Sendable {
         return best
     }
 
+    /// The nearest city may be behind a displaced seat. For a dry remnant
+    /// only, fit a single courtyard against the actual surrounding lots. The
+    /// simulation point stays fixed and no working waterfront is moved.
+    private static func compactInland(_ original: Plot, rims: [Edge], slot: Int, plots: [Plot],
+                                      capital: Bool?, picker: CellPicker, map: WorldMap, roads: SettlementRoads,
+                                      clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?)) -> Plot {
+        guard original.center == original.point, original.room >= 0.64,
+              let links = roads.links[original.index], !links.isEmpty else { return original }
+        let anchor = original.point
+        func site(_ p: Plot, palace: Bool, limit: Float?) -> Instance {
+            let size = p.scaleClass(capital:palace ? true : (capital == nil ? nil : false),modern:false)
+            var scale = min(size.target,p.room/size.radius)
+            if let limit { scale = min(scale,limit/(size.medium ? 4.16 : 2.96)) }
+            return Instance(city:p.index,province:p.province,anchor:p.point,center:p.center,factor:scale,
+                            shape:palace ? 3 : p.localStyle,detailed:true,
+                            bank:p.frontage(factor:scale,radius:size.radius),medium:size.medium)
+        }
+        // Check both a founding court and its modern successor, as well as
+        // any smaller town serving a nearby capital in the ancient view.
+        var views: [(Bool,Float?)] = [(false,nil)]
+        if capital == true { views.append((true,nil)) }
+        if capital == nil, let limit = original.adjacentPalace?.radius { views.append((false,limit)) }
+        var gates: [(Bool,Float?,[CityRoad])] = []
+        for (palace,limit) in views {
+            let before = site(original,palace:palace,limit:limit)
+            guard before.bank == nil else { return original }
+            let served = links.filter { roads.lane($0,site:before) != nil }
+            guard !served.isEmpty else { return original }
+            gates.append((palace,limit,served))
+        }
+        let edges = rims.filter { square($0.closest(anchor)-anchor) < 5.6*5.6 }
+        guard !edges.isEmpty else { return original }
+        var neighbours: [(SIMD2<Float>,Float)] = []
+        for step in [-1,1] {
+            var j = slot + step
+            while plots.indices.contains(j) {
+                let other = plots[j]
+                if abs(other.point.x-anchor.x) > 26 { break }
+                j += step
+                guard abs(other.point.y-anchor.y) <= 26 else { continue }
+                // Protect the neighbour's entire reserved lot including any
+                // offset shoreline, even if that city is currently off screen.
+                let offset = square(other.center-other.point).squareRoot()
+                neighbours.append((other.point,other.neighbor + offset + 0.08))
+            }
+        }
+        for room: Float in [2.3,1.85,1.34,0.94,0.64] where room <= original.room {
+            // Include the projecting palace gate even on a map currently
+            // displaying a modern capital. Both eras use the same position.
+            let half = capital == true ? SIMD2<Float>(4.45,4.06)*(room/5.83)
+                                       : SIMD2<Float>(repeating:2.96*room/4.22)
+            let radius = max(room,hypot(half.x,half.y))
+            for edge in edges {
+                let foot = edge.closest(anchor), v = foot-anchor
+                let t = edge.delta * edge.inverse.squareRoot()
+                var n = SIMD2(-t.y,t.x)
+                if n.x*v.x+n.y*v.y < 0 { n = -n }
+                let inset = abs(n.x)*half.x + abs(n.y)*half.y + 0.035
+                for side: Float in [0,1,-1,2,-2] {
+                    let q = foot + n*inset + t*(side*room)
+                    guard square(q-anchor) <= 5.6*5.6,
+                          let cell = picker.cell(atX:q.x,y:q.y), map.isLand(cell),
+                          map.province.indices.contains(cell), Int(map.province[cell]) == original.province,
+                          !neighbours.contains(where: { square(q-$0.0) < ($0.1+radius)*($0.1+radius) }),
+                          rims.allSatisfy({ $0.firstContact(from:q,half:half) > 1 }),
+                          clearance(q).0 >= radius, roads.drySetback(from:anchor,to:q) else { continue }
+                    var candidate = original
+                    candidate.center = q
+                    candidate.neighbor = radius
+                    candidate.clearance = room
+                    candidate.bank = nil
+                    if gates.allSatisfy({ palace,limit,served in
+                        let after = site(candidate,palace:palace,limit:limit)
+                        return served.allSatisfy { roads.lane($0,site:after) != nil }
+                    }) { return candidate }
+                }
+            }
+        }
+        return original
+    }
+
     // A capital's logical seat in older saves may lie on the other side of
     // a province boundary. Only relocate its artwork. A disk test at the
     // centre alone misses corners and concave cuts between the four corners.
@@ -905,6 +986,20 @@ struct SettlementLayout: Sendable {
                                          roads:approaches,anchorRoom:pending.room,
                                          available:pending.available,clearance:clearance)
                 if shorelineCenters[plot.point] != nil { shorelineCenters[plot.point] = plot.center }
+            }
+            points[slot] = plot
+        }
+        // All standard lots and quays are now settled. A residual foreign
+        // anchor can use the clear side of its lot, once at world setup.
+        for slot in points.indices {
+            var plot = points[slot]
+            let i = plot.index
+            if (borderLots[slot] != nil || courts.contains(i)), plot.center == plot.point,
+               let cell = origins[i], map.province.indices.contains(cell), Int(map.province[cell]) != plot.province,
+               let rim = rims[plot.province], let approaches {
+                plot = Self.compactInland(plot,rims:rim,slot:slot,plots:points,
+                                          capital:capitals.contains(i) ? courts.contains(i) : nil,
+                                          picker:picker,map:map,roads:approaches,clearance:clearance)
             }
             plot.grade = relief.slope(at:plot.center)
             if let approaches, !plot.displayOnly, approaches.links[i] != nil {

@@ -22,7 +22,8 @@ struct MilitaryOverview: View {
     @State private var visibleSieges = 6
     @State private var visibleContacts = 5
     @State private var visibleBlocked = 5
-    @State private var blockedManualOnly = false
+    @State private var blockedScope: BlockedScope = .all
+    @State private var blockedNation: Int? = nil
     @State private var clashNation: Int? = nil
 
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
@@ -65,11 +66,23 @@ struct MilitaryOverview: View {
         let y: Double
         let note: String?
     }
+    enum BlockedScope: Equatable {
+        case all, manual, retreat
+    }
+    struct BlockedNation: Identifiable, Equatable {
+        let id: Int
+        let count: Int
+        let troops: Int
+    }
     struct BlockedSummary: Equatable {
-        let allCount: Int
+        let nations: [BlockedNation]
+        let activeNation: Int?
+        let total: Int
+        let inCountry: Int
         let manualCount: Int
-        let manualOnly: Bool
+        let retreatCount: Int
         let armies: [BlockedArmy]
+        let troops: Int
     }
     struct ArmyListItem: Identifiable, Equatable {
         let id: String
@@ -328,14 +341,30 @@ struct MilitaryOverview: View {
         }
     }
 
-    static func summarizeBlockedArmies(in state: GameState, manualOnly: Bool) -> BlockedSummary {
+    static func summarizeBlockedArmies(in state: GameState, nation: Int?, scope: BlockedScope) -> BlockedSummary {
         let all = resolveBlockedArmies(in: state)
-        let manual = all.filter(\.manual)
+        let groups = Dictionary(grouping: all, by: \.nation)
+        let nations = groups.map { id, armies in
+            BlockedNation(id: id, count: armies.count, troops: armies.reduce(0) { $0 + $1.troops })
+        }.sorted { a, b in
+            if a.count != b.count { return a.count > b.count }
+            if a.troops != b.troops { return a.troops > b.troops }
+            return a.id < b.id
+        }
+        let active = nation.flatMap { groups[$0] == nil ? nil : $0 }
+        let selected = active.flatMap { groups[$0] } ?? all
+        let manual = selected.filter(\.manual)
+        let retreat = selected.filter(\.retreating)
+        let visible: [BlockedArmy]
+        switch scope {
+        case .all: visible = selected
+        case .manual: visible = manual
+        case .retreat: visible = retreat
+        }
         return BlockedSummary(
-            allCount: all.count,
-            manualCount: manual.count,
-            manualOnly: manualOnly,
-            armies: manualOnly ? manual : all
+            nations: nations, activeNation: active, total: all.count, inCountry: selected.count,
+            manualCount: manual.count, retreatCount: retreat.count, armies: visible,
+            troops: visible.reduce(0) { $0 + $1.troops }
         )
     }
 
@@ -368,7 +397,7 @@ struct MilitaryOverview: View {
         let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
         let powers = board.powers, kinds = board.kinds
         let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
-        let blockedSummary = Self.summarizeBlockedArmies(in: state, manualOnly: blockedManualOnly)
+        let blockedSummary = Self.summarizeBlockedArmies(in: state, nation: blockedNation, scope: blockedScope)
         let siegeItems = Self.resolveSiegeItems(in: state.sieges)
         let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
@@ -551,22 +580,21 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if blockedSummary.allCount > 0 {
-                SectionLabel(blockedSummary.manualOnly
-                    ? "行程受阻 · 亲控 \(blockedSummary.manualCount) / \(blockedSummary.allCount) 支"
-                    : "行程受阻 \(blockedSummary.allCount) 支")
+            if blockedSummary.total > 0 {
+                SectionLabel("行程受阻 · \(blockedSummary.armies.count) 支 · \(Names.wan(blockedSummary.troops)) 人")
                 Group2 {
                     blockedControls(blockedSummary)
                     Divider2()
                     if blockedSummary.armies.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("当前无受阻的亲控军团，其余 \(blockedSummary.allCount) 支为自动调度军团。")
+                            Text(blockedScope == .retreat ? "当前范围内没有撤退受阻的军团。" : "当前范围内没有亲控受阻的军团。")
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button {
                                 GameFeel.shared.tap()
-                                blockedManualOnly = false
+                                blockedNation = nil
+                                blockedScope = .all
                                 visibleBlocked = 5
                             } label: {
                                 Text("恢复查看全部受阻")
@@ -708,9 +736,20 @@ struct MilitaryOverview: View {
                 visibleContacts = 5
             }
         }
-        .onChange(of: blockedSummary.allCount == 0) { _, empty in
-            if empty && blockedManualOnly {
-                blockedManualOnly = false
+        .onChange(of: model?.worldEpoch) { _, _ in
+            blockedNation = nil
+            blockedScope = .all
+            visibleBlocked = 5
+        }
+        .onChange(of: blockedSummary.activeNation) { _, live in
+            if live == nil { blockedNation = nil }
+            visibleBlocked = 5
+        }
+        .onChange(of: blockedSummary.total == 0) { _, empty in
+            if empty {
+                blockedNation = nil
+                blockedScope = .all
+                visibleBlocked = 5
             }
         }
         .onChange(of: blockedSummary.armies.count <= 5) { _, compact in
@@ -720,24 +759,64 @@ struct MilitaryOverview: View {
         }
     }
 
+    private func filterBlocked(_ scope: BlockedScope) {
+        GameFeel.shared.tap()
+        blockedScope = scope
+        visibleBlocked = 5
+    }
+
     @ViewBuilder
     private func blockedFilterChoices(_ summary: BlockedSummary, fixedText: Bool) -> some View {
-        blockedFilterButton(title: "全部 · \(summary.allCount)", selected: !summary.manualOnly, fixedText: fixedText) {
-            GameFeel.shared.tap()
-            blockedManualOnly = false
-            visibleBlocked = 5
+        blockedFilterButton(title: "全部 \(summary.inCountry)", selected: blockedScope == .all, fixedText: fixedText) {
+            filterBlocked(.all)
         }
-        blockedFilterButton(title: "仅看亲控 · \(summary.manualCount)", selected: summary.manualOnly, fixedText: fixedText) {
-            GameFeel.shared.tap()
-            blockedManualOnly = true
-            visibleBlocked = 5
+        blockedFilterButton(title: "亲控 \(summary.manualCount)", selected: blockedScope == .manual, fixedText: fixedText) {
+            filterBlocked(.manual)
+        }
+        blockedFilterButton(title: "撤退 \(summary.retreatCount)", selected: blockedScope == .retreat, fixedText: fixedText) {
+            filterBlocked(.retreat)
         }
     }
 
     private func blockedControls(_ summary: BlockedSummary) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { blockedFilterChoices(summary, fixedText: true) }
-            VStack(spacing: 8) { blockedFilterChoices(summary, fixedText: false) }
+        VStack(alignment: .leading, spacing: 6) {
+            if summary.nations.count > 1 || summary.activeNation != nil {
+                Menu {
+                    Button("所有国家 · \(summary.total) 支") {
+                        blockedNation = nil
+                        visibleBlocked = 5
+                    }
+                    ForEach(summary.nations) { entry in
+                        Button("\(country(entry.id)) · \(entry.count) 支 · \(entry.troops.formatted()) 人") {
+                            blockedNation = entry.id
+                            visibleBlocked = 5
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if let nation = summary.activeNation {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(color(nation)).frame(width: 7, height: 12)
+                            Text(country(nation))
+                        } else {
+                            Text("所有国家 · \(summary.nations.count) 国")
+                        }
+                        Spacer(minLength: 0)
+                        Text("按国查看")
+                        InkIcon(glyph: .chevronDown, size: 13, weight: 1.7)
+                    }
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.tealInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { blockedFilterChoices(summary, fixedText: true) }
+                VStack(spacing: 8) { blockedFilterChoices(summary, fixedText: false) }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

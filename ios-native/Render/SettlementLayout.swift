@@ -93,6 +93,24 @@ struct SettlementLayout: Sendable {
             let room = edge.distance - 0.22 * factor
             return (start, delta.x*delta.x + delta.y*delta.y < room*room ? bend : start, end)
         }
+        /// Trim the turn inside the dry approach triangle. A gate at the
+        /// water's edge can have a very short or inward lead: keep it intact.
+        func quayWalk(to edge: Bank) -> (start: SIMD2<Float>, near: SIMD2<Float>, mid: SIMD2<Float>,
+                                         far: SIMD2<Float>, end: SIMD2<Float>) {
+            let lane = quayLane(to: edge)
+            let corner = lane.bend
+            let u = corner - lane.start, v = lane.end - corner
+            let before = hypot(u.x,u.y), after = hypot(v.x,v.y)
+            let advance = v.x * edge.outward.x + v.y * edge.outward.y
+            let cut = min(factor * 0.60, min(before,after) * 0.48)
+            guard factor > 0, cut > factor * 0.18, advance > 0 else {
+                return (lane.start,corner,corner,corner,lane.end)
+            }
+            let a = corner - u * (cut/before)
+            let b = corner + v * (cut/after)
+            let mid = corner + ((a-corner) + (b-corner)) * 0.25
+            return (lane.start,a,mid,b,lane.end)
+        }
         func containsBuilding(_ p: SIMD2<Float>) -> Bool {
             let d = p - center, r = half
             if abs(d.x) <= r.x && abs(d.y) <= r.y { return true }

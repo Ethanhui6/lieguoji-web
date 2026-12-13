@@ -46,7 +46,12 @@ import LieguojiCore
         precondition(abs(arrival.x * t.x + arrival.y * t.y) < 0.001)
         precondition(arrival.x * n.x + arrival.y * n.y > 0)
         var tested = 0
-        for (a, b) in [(lane.start, lane.bend), (lane.bend, lane.end)] where a != b {
+        let walk = item.quayWalk(to: bank)
+        precondition(walk.start == lane.start && walk.end == lane.end)
+        let path = [walk.start,walk.near,walk.mid,walk.far,walk.end]
+        precondition(path.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+        let straight = [(lane.start,lane.bend),(lane.bend,lane.end)]
+        for (a, b) in straight + Array(zip(path,path.dropFirst())) where a != b {
             for step in 0...32 {
                 let p = a + (b - a) * (Float(step) / 32)
                 precondition(dry(p), "Submerged street \(item.city) near \(p)")

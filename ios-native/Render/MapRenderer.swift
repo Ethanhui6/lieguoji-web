@@ -277,7 +277,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private struct PalaceAssets {
         static let firstLane = SettlementArchitecture.count * 2
-        static let slots = firstLane + 2
+        static let laneParts = 4
+        static let slots = firstLane + laneParts * 2
         struct Placement {
             let scene: SIMD4<Float>
             let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
@@ -315,18 +316,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     buffers.append(result)
                 }
             }
-            // Two batches share the same paving quad. Each holds at most
-            // 64 instances (3072 bytes), below Metal's 4 KiB inline limit.
-            let paving = [SIMD2<Float>(-0.16,0), SIMD2(0.16,0), SIMD2(0.16,1),
-                          SIMD2(-0.16,0), SIMD2(0.16,1), SIMD2(-0.16,1)].map {
-                PalaceMesh.Vertex(site: SIMD4($0.x,$0.y,0.012,0),paint: SIMD4(PalaceMesh.stone*1.14,1))
+            // Share one strip per paving material. Separate placements for
+            // the four sections keep each inline draw under Metal's 4 KiB limit.
+            for modern in [false,true] {
+                typealias C = SIMD3<Float>
+                var paving = [PalaceMesh.Vertex]()
+                func band(_ left: Float, _ right: Float, _ color: C) {
+                    for p in [SIMD2<Float>(left,0), SIMD2(right,0), SIMD2(right,1),
+                              SIMD2(left,0), SIMD2(right,1), SIMD2(left,1)] {
+                        paving.append(.init(site: SIMD4(p.x,p.y,0.012,0), paint: SIMD4(color,1)))
+                    }
+                }
+                let edge = modern ? C(0.81,0.80,0.75) : PalaceMesh.stone * 0.92
+                band(-0.16,-0.126,edge)
+                band(0.126,0.16,edge)
+                band(-0.126,0.126,modern ? C(0.65,0.65,0.62) : PalaceMesh.stone * 1.14)
+                guard let strip = paving.withUnsafeBytes({ raw -> MTLBuffer? in
+                    guard let base = raw.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: base,length: raw.count,options: .storageModeShared)
+                }) else { return nil }
+                for _ in 0..<Self.laneParts { buffers.append(strip) }
             }
-            guard let strip = paving.withUnsafeBytes({ raw -> MTLBuffer? in
-                guard let base = raw.baseAddress else { return nil }
-                return device.makeBuffer(bytes: base,length: raw.count,options: .storageModeShared)
-            }) else { return nil }
-            buffers.append(strip)
-            buffers.append(strip)
             self.depth = depth
             self.baseSeaDepth = sea
             self.pipeline = pipeline
@@ -849,17 +859,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let delta = bank.point - item.center
                 queueBuilding(shore,.init(scene: placement.scene, basis: SIMD4(n.y,-n.x,mirror,1),
                                                       offset: SIMD4(delta.x,delta.y,1,0)))
-                let lane = item.quayLane(to: bank)
+                let lane = item.quayWalk(to: bank)
+                let laneBase = PalaceAssets.firstLane + (item.shape == 2 ? PalaceAssets.laneParts : 0)
                 func pave(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ part: Int) {
                     let vector = b-a, length = hypot(vector.x,vector.y)
                     guard length > 0.001 else { return }
                     let along = vector / length, start = a-item.center-along*(item.factor*0.09)
-                    queueBuilding(PalaceAssets.firstLane+part,.init(scene: placement.scene,
+                    queueBuilding(laneBase+part,.init(scene: placement.scene,
                         basis: SIMD4(along.y,-along.x,1,1),
                         offset: SIMD4(start.x,start.y,length/item.factor+0.18,0)))
                 }
-                pave(lane.start,lane.bend,0)
-                pave(lane.bend,lane.end,1)
+                pave(lane.start,lane.near,0)
+                pave(lane.near,lane.mid,1)
+                pave(lane.mid,lane.far,2)
+                pave(lane.far,lane.end,3)
             }
         }
         // Preserve the original stable draw order at shared depth edges.

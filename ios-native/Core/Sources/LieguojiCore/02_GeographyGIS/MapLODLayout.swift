@@ -459,6 +459,7 @@ public enum MapLODLayout {
     /// edge if a pier, neighbouring site, title or control occupies its middle.
     private static func nearDistrict(_ c: CityCandidate, bounds: ScreenRect, grid: SpatialGrid,
                                      width: Float, height: Float, gap: Float, preferred: Int?) -> PlacedLabel? {
+        guard bounds.maxX > 0, bounds.minX < width, bounds.maxY > 0, bounds.minY < height else { return nil }
         let w = c.textWidthPx * 0.5 + 4, h = c.textHeightPx * 0.5 + 2.5
         guard 2 * w + 4 <= width, 2 * h + 4 <= height else { return nil }
         let shiftX = (bounds.maxX - bounds.minX) * 0.36

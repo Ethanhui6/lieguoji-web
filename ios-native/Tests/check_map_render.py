@@ -754,6 +754,16 @@ func testWaterfrontLabels() {
             }
         }
     }
+    // A padded culling range may still contain a town that has left the viewport.
+    for x: Float in [-60, 5] {
+        let edge = L.SettlementFootprint(center: P(x, 420), half: half, turn: P(1, 0), grade: .zero,
+                                         height: 2, scale: 13, basis: SIMD4(1, 0, 1, 0))!
+        let town = L.CityCandidate(id: 1, screenX: x, screenY: 420, textWidthPx: 28, textHeightPx: 13,
+            emblemRadiusPx: 4, tier: .county, priority: 3, forceShow: true, settlement: edge)
+        let labels = L.placeLabels(candidates: [town], preoccupied: [], viewportWidth: 390,
+                                   viewportHeight: 844, lod: .l4Tactical)
+        precondition(labels.count == (x < 0 ? 0 : 1))
+    }
     print("PASS nearby harbour labels, rotated lots, pitched roofs, dock and control clearance", count)
 }
 testWaterfrontLabels()

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.0.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】林地越靠近空地，树木越疏矮。拉近能分清阔叶树的宽冠和针叶树的尖顶，缓坡上也能见到山林。
+// 41.1.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】查看航次时，日期推进后仍能打开同一航次的军团和舰队。若已经换船会提醒你，切换部队或对局会收起旧记录。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

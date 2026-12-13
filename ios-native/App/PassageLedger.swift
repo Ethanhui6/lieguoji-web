@@ -4,7 +4,7 @@ import LieguojiCore
 /// Read-only links between existing details. Never use a province as a proxy
 /// for a berth, a roster index as identity, or today's crew as past passengers.
 @MainActor struct PassageLedger: View {
-    enum Scope: Equatable {
+    enum Scope: Hashable {
         case army(String), fleet(String), ports([String])
 
         func includes(_ trip: GameState.Passage) -> Bool {
@@ -61,6 +61,18 @@ import LieguojiCore
         return ids.sorted()
     }
 
+    // A date rollover alone does not invalidate a link. A new assignment,
+    // handoff, changed history or ambiguous ID does, even on the same day.
+    static func matching(_ trip: GameState.Passage, in state: GameState, scope: Scope) -> GameState.Passage? {
+        guard let id = trip.id, !id.isEmpty, !trip.armyId.isEmpty, let trips = state.passages else { return nil }
+        var match: GameState.Passage?
+        for live in trips where live.id == id {
+            guard match == nil, live == trip, scope.includes(live) else { return nil }
+            match = live
+        }
+        return match
+    }
+
     @ObservedObject var model: GameModel
     @State private var older = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,7 +80,20 @@ import LieguojiCore
     var openArmy: ((Int) -> Void)? = nil
     var openFleet: ((String) -> Void)? = nil
 
+    private struct LedgerContext: Hashable {
+        let world: UUID
+        let epoch: Int
+        let scope: Scope
+    }
+
     var body: some View {
+        let context = LedgerContext(world: model.worldID, epoch: model.worldEpoch, scope: scope)
+        return contents
+            .id(context)
+            .onChange(of: context) { _, _ in older = false }
+    }
+
+    @ViewBuilder private var contents: some View {
         if let state = model.state, let trips = state.passages, let map = model.map {
             let matches = trips.filter { scope.includes($0) }
             if !matches.isEmpty {
@@ -274,8 +299,9 @@ private struct PassageStep: Identifiable {
                             .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
                     }
                     if scope != .army(trip.armyId) && (assignment == nil || openArmy == nil) {
-                        let recorded = trip.stage == "closed" ? trip.recordedArmyName : army?.name
-                        Text(knownName(recorded, id: trip.armyId) ?? "军团名称未记载").font(Theme.body).foregroundStyle(Theme.ink)
+                        let activeName = trip.stage == "closed" ? nil : knownName(army?.name, id: trip.armyId)
+                        let recorded = knownName(trip.recordedArmyName, id: trip.armyId)
+                        Text(activeName ?? recorded ?? "军团名称未记载").font(Theme.body).foregroundStyle(Theme.ink)
                     }
                     if let army, trip.stage != "closed", !formerCarrier {
                         Text(load(army)).font(Theme.body).foregroundStyle(Theme.ink2)
@@ -333,7 +359,8 @@ private struct PassageStep: Identifiable {
 
     private func armyLink(_ label: String, _ army: GameState.Army, _ open: @escaping (Int) -> Void) -> some View {
         link(label, name: knownName(army.name, id: army.id) ?? "军团名称未记载") {
-            guard current, let live = model.resolveArmy(id: army.id, fallback: nil) else { changed = true; return }
+            guard current, let live = model.resolveArmy(id: army.id, fallback: nil),
+                  live.army.nation == army.nation else { changed = true; return }
             open(live.index)
         }
         .accessibilityIdentifier("passage.army")
@@ -341,7 +368,8 @@ private struct PassageStep: Identifiable {
 
     private func fleetLink(_ label: String, _ fleet: GameState.Fleet, _ open: @escaping (String) -> Void) -> some View {
         link(label, name: knownName(fleet.name, id: fleet.id) ?? "舰队名称未记载") {
-            guard current, let live = model.resolveFleet(id: fleet.id, fallback: nil) else { changed = true; return }
+            guard current, let live = model.resolveFleet(id: fleet.id, fallback: nil),
+                  live.fleet.nation == fleet.nation else { changed = true; return }
             open(live.fleet.id)
         }
         .accessibilityIdentifier("passage.fleet")
@@ -351,9 +379,8 @@ private struct PassageStep: Identifiable {
     /// at tap time. Stale links may never dispatch commands or select a new ID.
     private var current: Bool {
         guard model.worldID == world, model.worldEpoch == epoch,
-              let state = model.state, state.day == self.state.day, let id = trip.id, !id.isEmpty,
-              let live = state.passages?.first(where: { $0.id == id && $0.armyId == trip.armyId }),
-              live == trip, scope.includes(live) else { return false }
+              let state = model.state, state.day >= self.state.day,
+              let live = PassageLedger.matching(trip, in: state, scope: scope) else { return false }
         if let assignment, PassageLedger.Assignment(state, scope: scope) != assignment { return false }
         if case .ports(let ids) = scope, live.stage != "closed" {
             // B09.4 已核实的旧泊位。LGB3 静态港表没有标识，核对原事件与当前航次。

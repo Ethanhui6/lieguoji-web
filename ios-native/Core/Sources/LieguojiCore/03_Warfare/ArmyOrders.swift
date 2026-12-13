@@ -99,6 +99,51 @@ public enum ArmyOrders {
         snap.nations[nation] = entry
     }
 
+    /// Only a recorded, continuous land trail can establish the original
+    /// bank. Rewind its progress without changing the saved route or goal.
+    private static func previousBank(_ old: ArmyTravel, graph g: TravelGraph,
+                                     access: [UInt8]) -> ArmyTravel? {
+        guard let water = g.lakes, !old.nodes.contains(where: g.isSea),
+              !g.isLakePoint(old.origin), old.offset.isFinite, old.offset >= 0 else { return nil }
+        for i in 0..<old.leg where g.link(from: old.nodes[i], to: old.nodes[i+1]) == nil { return nil }
+        func scaled(_ p: TravelPoint) -> TravelPoint {
+            TravelPoint(x: p.x / g.lakeScale, y: p.y / g.lakeScale)
+        }
+        var cursor = old
+        var throughWater = false
+        while let leg = g.segment(cursor) {
+            guard cursor.offset <= leg.distance,
+                  cursor.crossed ? (!leg.local && cursor.offset >= leg.toGate) : cursor.offset <= leg.toGate
+            else { return nil }
+            let lower = cursor.crossed ? leg.toGate : 0
+            let prior = cursor.crossed ? leg.gate : leg.start
+            let at = g.location(cursor).point
+            if cursor.offset > lower {
+                if let t = water.firstDryFraction(from: scaled(at), toward: scaled(prior)) {
+                    cursor.offset -= (cursor.offset - lower) * t
+                    let bank = g.location(cursor).point
+                    guard !g.isLakePoint(bank), throughWater || g.crossesLake(at, bank) else { return nil }
+                    return cursor
+                }
+                throughWater = throughWater || g.crossesLake(at, prior)
+            }
+            if cursor.crossed {
+                let province = Int(g.provinces[leg.a])
+                guard province == Int(g.provinces[leg.b]) ||
+                        (access.indices.contains(province) && access[province] != 0) else { return nil }
+                cursor.crossed = false
+                cursor.offset = leg.toGate
+            } else {
+                guard cursor.leg > 0 else { return nil }
+                cursor.leg -= 1
+                guard let previous = g.segment(cursor) else { return nil }
+                cursor.crossed = true
+                cursor.offset = previous.distance
+            }
+        }
+        return nil
+    }
+
     /// Validate the untravelled polyline, not the original start-to-end
     /// chord. Past crossings, ship records and valid current orders stay put.
     static func recoverLakeRoutes(_ r: JS, bridge: ForceBridge) {
@@ -108,21 +153,33 @@ public enum ArmyOrders {
         for army in r.world.armies.asArray {
             let id = army.id.asString
             let rec = records[id]
-            guard rec.status.optionalString == "moving", !CarrierTransit.inService(r, id) else { continue }
+            let blocked = rec.status.optionalString == "blocked"
+            guard (blocked || rec.status.optionalString == "moving"), !CarrierTransit.inService(r, id) else { continue }
             let old = bridge.travel(rec)
             guard old.nodes.count == rec.nodes.length, old.nodes.indices.contains(old.leg),
                   let end = old.nodes.last, let segment = graph.segment(old) else { continue }
-            let here = graph.location(old)
+            var here = graph.location(old)
             let suffix = old.nodes.dropFirst(old.leg)
             guard !graph.isSea(here.cell), !suffix.contains(where: graph.isSea) else { continue }
             let last = old.destination ?? graph.centers[end]
-            let tailOK = old.leg+1 >= old.nodes.count-1 ||
-                graph.landRouteIsDry(Array(suffix.dropFirst()), origin: segment.end, destination: last)
-            guard !tailOK || !graph.remainingLegIsDry(old, segment) else { continue }
+            if blocked {
+                guard graph.isLakePoint(here.point) else { continue }
+            } else {
+                let tailOK = old.leg+1 >= old.nodes.count-1 ||
+                    graph.landRouteIsDry(Array(suffix.dropFirst()), origin: segment.end, destination: last)
+                guard !tailOK || !graph.remainingLegIsDry(old, segment) else { continue }
+            }
             let nation = army.nationId.asString
             let retreat = army.status.optionalString == "retreating"
             let table = cachedTraverseTable(r, nation: nation, anchor: nil, retreat: retreat).table
             let next = rec.clone()
+            if graph.isLakePoint(here.point) {
+                if rec.origin.x.optionalNumber?.isFinite == true, rec.origin.y.optionalNumber?.isFinite == true,
+                   let bank = previousBank(old, graph: graph, access: table) {
+                    here = graph.location(bank)
+                    bridge.writeProgress(bank, to: next)
+                } else if blocked { continue }
+            }
             if !graph.isLakePoint(here.point),
                let path = graph.exactPath(from: here.cell, to: end, origin: here.point,
                     destination: last, allowSea: false,

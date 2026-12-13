@@ -280,6 +280,39 @@ struct LakeBarrier: Sendable {
         }
     }
 
+    /// Follow a saved march backwards. The first dry interval can be a
+    /// narrow strip between two lakes, so a binary search over the whole
+    /// segment, or a fixed step, could put the army on the wrong bank.
+    func firstDryFraction(from a: TravelPoint, toward b: TravelPoint) -> Double? {
+        let p = D(a.x, a.y), q = D(b.x, b.y), delta = q - p
+        let length = max(abs(delta.x), abs(delta.y))
+        guard length.isFinite, length > 1e-9 else { return nil }
+        var cuts = [1.0]
+        func edge(_ x: Point, _ y: Point) {
+            let direction = D(y) - D(x)
+            let divisor = Self.cross(direction, delta)
+            guard divisor != 0 else { return }
+            let t = Self.cross(direction, D(x) - p) / divisor
+            if t > 0 && t < 1 { cuts.append(t) }
+        }
+        _ = intersects(D(min(p.x,q.x),min(p.y,q.y)), D(max(p.x,q.x),max(p.y,q.y))) { face in
+            edge(face.a, face.b); edge(face.b, face.c); edge(face.c, face.a)
+            return false
+        }
+        cuts.sort()
+        var lower = 0.0
+        for upper in cuts where upper > lower {
+            let half = (upper - lower) * 0.5
+            let mid = p + delta * (lower + half)
+            if half * length > 1e-9, !contains(TravelPoint(x: mid.x, y: mid.y)) {
+                // Stay just inside the bank, not exactly on its closed edge.
+                return lower + min(half, 1e-5 / length)
+            }
+            lower = upper
+        }
+        return nil
+    }
+
     /// Both ends move linearly over one motion step. A segment can enter
     /// or leave a triangle only at an endpoint/edge or line/vertex event.
     /// Inspect the resulting intervals, including dry gaps much shorter

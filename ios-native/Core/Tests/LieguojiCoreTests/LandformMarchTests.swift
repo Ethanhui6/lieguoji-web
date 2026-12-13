@@ -137,6 +137,106 @@ final class LandformMarchTests: XCTestCase {
         XCTAssertEqual(marches[2].status, .arrived)
     }
 
+    private func recover(_ travel: ArmyTravel, on g: TravelGraph, denied: Set<Int> = [],
+                         passenger: Bool = false, retreat: Bool = false) -> ArmyTravel {
+        let b = ForceBridge(graph: g), r = JS.object(), army = JS.object(), record = JS.object()
+        r.world = .object()
+        r.regimes = .object()
+        r.regimes.enabled = JS(true)
+        r.armyPositions = .object()
+        r.armyPositions.records = .object()
+        r.world.provinces = .array((0..<4).map { i in
+            let province = JS.object()
+            province.controller = JS(denied.contains(i) ? "foreign" : "home")
+            return province
+        })
+        army.id = JS("army")
+        army.nationId = JS("home")
+        army.status = JS(retreat ? "retreating" : "moving")
+        army.troops = JS(100)
+        r.world.armies = .array([army])
+        if passenger {
+            r.regimes.passages = .object()
+            r.regimes.passages["army"] = .object()
+            r.regimes.passages["army"].loaded = JS(true)
+        }
+        record.version = JS(travel.destination == nil ? 1 : 2)
+        b.write(travel, to: record)
+        r.armyPositions.records["army"] = record
+        ArmyOrders.recoverLakeRoutes(r, bridge: b)
+        let once = b.travel(r.armyPositions.records["army"])
+        XCTAssertEqual(b.travel(record), travel)
+        ArmyOrders.recoverLakeRoutes(r, bridge: b)
+        XCTAssertEqual(b.travel(r.armyPositions.records["army"]), once)
+        XCTAssertEqual(army.status.asString, retreat ? "retreating" : "moving")
+        if passenger { XCTAssertTrue(r.regimes.passages["army"].loaded.isTruthy) }
+        return once
+    }
+
+    func testOldMarchRewindsThroughWetGateAndKeepsOrderAndAccess() throws {
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        var g = try diamond()
+        let tri: [Float] = [4,2, 6,2, 5,4]
+        let water = LakeBarrier(map, rivers: tri + tri)
+        g.installLakes(water, scale: 1, source: water.encoded)
+        var old = ArmyTravel(origin: g.centers[0], nodes: [0,3])
+        let leg = try XCTUnwrap(g.segment(old))
+        for crossed in [false,true] {
+            old.crossed = crossed
+            old.offset = leg.toGate * (crossed ? 1.02 : 0.98)
+            old.status = crossed ? .blocked : .moving
+            XCTAssertTrue(g.isLakePoint(g.location(old).point))
+            let fixed = recover(old, on: g)
+            XCTAssertEqual(fixed.status, .moving)
+            XCTAssertEqual(fixed.nodes, [0,1,2,3])
+            XCTAssertEqual(fixed.destination, g.centers[3])
+            XCTAssertEqual(fixed.origin.x, 4, accuracy: 0.0001)
+            XCTAssertFalse(g.isLakePoint(fixed.origin))
+            XCTAssertFalse(g.crossesLake(old.origin, fixed.origin))
+            XCTAssertTrue(g.landRouteIsDry(fixed.nodes, origin: fixed.origin, destination: fixed.destination))
+            let stopped = recover(old, on: g, denied: [1])
+            XCTAssertEqual(stopped.status, .blocked)
+            XCTAssertEqual(stopped.nodes, old.nodes)
+            XCTAssertEqual(g.location(stopped).cell, 0)
+            XCTAssertEqual(g.location(stopped).point, fixed.origin)
+            XCTAssertEqual(recover(old, on: g, denied: [1], retreat: true), fixed)
+            XCTAssertEqual(recover(old, on: g, passenger: true), old)
+        }
+        XCTAssertEqual(recover(old, on: g, denied: [0]), old)
+        var untraceable = ArmyTravel(origin: g.location(old).point, nodes: [0,3])
+        untraceable.status = .blocked
+        XCTAssertEqual(recover(untraceable, on: g), untraceable)
+        var waterRoute = old
+        waterRoute.nodes += [2,4]
+        XCTAssertEqual(recover(waterRoute, on: g), waterRoute)
+        old.offset = leg.distance * 0.9
+        XCTAssertEqual(recover(old, on: g), old)
+    }
+
+    func testOldLocalMarchReturnsToFirstNarrowDryStripOnly() throws {
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        var g = try diamond()
+        let a: [Float] = [2,1, 4,1, 3,3]
+        let b: [Float] = [3.0001,1, 5.0001,1, 4.0001,3]
+        let water = LakeBarrier(map, rivers: a + a + b + b)
+        g.installLakes(water, scale: 2, source: water.encoded)
+        var old = ArmyTravel(origin: TravelPoint(x: 2, y: 4), nodes: [0])
+        old.destination = TravelPoint(x: 18, y: 4)
+        old.status = .moving
+        old.offset = 6
+        XCTAssertTrue(g.isLakePoint(g.location(old).point))
+        let fixed = recover(old, on: g, denied: [1,2,3])
+        let bank = g.location(fixed).point
+        XCTAssertEqual(fixed.status, .blocked)
+        XCTAssertEqual(fixed.destination, old.destination)
+        XCTAssertGreaterThan(bank.x, 7)
+        XCTAssertLessThan(bank.x, 7.0002)
+        XCTAssertEqual(bank.y, 4)
+        XCTAssertFalse(g.isLakePoint(bank))
+    }
+
     private func seconds(_ g: TravelGraph, route: [Int]) -> Double {
         var motions = [ArmyTravel(origin: g.centers[0], nodes: route)]
         let rules = ForceMotion.Rules(canEnter: { _,_ in true }, speed: { _, cell in

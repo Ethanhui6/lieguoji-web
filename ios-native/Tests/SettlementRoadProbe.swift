@@ -78,10 +78,24 @@ import LieguojiCore
         var narrow = 0, tails = 0, restored = [String]()
         var inspected = 0, foreign = 0, drySeats = 0, piers = 0
         var mouths = 0, turnarounds = 0, junctions = 0
+        var aligned = 0, restoredHome = 0
         for (i,c) in map.meta.cities.enumerated() {
             let lens = MapCamera(centerX:Double(c.x),centerY:Double(c.y),scale:34).oriented(heading:0,pitch:0.61)
             let visible = layout.visible(camera:lens,viewport:(428,926),modern:modern,capitals:stations,previous:[])
             guard let site = visible.first(where: { $0.city == i }) else { continue }
+            let anchor = P(c.x,c.y), distant = layout.lakeCenters[anchor] ?? anchor
+            precondition(site.anchor == anchor && distant == site.center, "Jump on zoom \(c.name)")
+            if distant != anchor {
+                guard let cell = picker.cell(atX:distant.x,y:distant.y), map.isLand(cell) else {
+                    preconditionFailure("Wet emblem \(c.name)")
+                }
+                precondition((roads.links[i] ?? []).allSatisfy { $0.end == anchor })
+                if let prior = picker.cell(atX:anchor.x,y:anchor.y), map.isLand(prior),
+                   Int(map.province[prior]) != c.province && Int(map.province[cell]) == c.province {
+                    restoredHome += 1
+                }
+                aligned += 1
+            }
             let inspection = SettlementLayout.Inspection(camera:lens,sites:visible)
             let bare = SettlementLayout.Inspection(camera:lens,sites:[])
             func check(_ p: P) {
@@ -234,6 +248,7 @@ import LieguojiCore
         else { precondition(earth > 0) }
         precondition(eased > 0 && bridges > 0 && shores > 0)
         precondition(foreign > 0 && piers > 0)
+        print("Same emblem and street centres",inspected,"offset from original target",aligned,"back on home ground",restoredHome)
         print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)
         precondition(tails > 0)

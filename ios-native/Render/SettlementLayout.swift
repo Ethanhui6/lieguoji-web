@@ -641,8 +641,8 @@ struct SettlementLayout: Sendable {
 
 
     let roads: SettlementRoads?
-    /// Display points for shore seats. Logical map anchors remain the keys
-    /// for identity, hit testing, save files and existing road destinations.
+    /// The emblem and name use the same final dry centre as the street model.
+    /// The original anchor remains the key for saves, orders and road targets.
     let lakeCenters: [SIMD2<Float>: SIMD2<Float>]
     private let plots: [Plot]           // west to east, built once per city layout
     // CreationStatics selects the first city in world order, even if its
@@ -685,7 +685,6 @@ struct SettlementLayout: Sendable {
         // a real inbound edge to this exact anchor. Index by the containing
         // water cell once, never search the map while the camera moves.
         let lakes = Set(InlandWater.lakeCells(map))
-        var shorelineCenters = [SIMD2<Float>: SIMD2<Float>]()
         var offshore: [Int: [Int]] = [:]
         var shores: [Int: [(SIMD2<Float>, SIMD2<Float>)]] = [:]
         var dryLots: [Int: (cell: Int, shore: SIMD2<Float>, gap: Float, wet:Int, side:Edge)] = [:]
@@ -1020,9 +1019,6 @@ struct SettlementLayout: Sendable {
             if plot.center != artLot.center || plot.clearance != artLot.clearance {
                 artLots[i] = artLot
             }
-            if plot.center != p && (dryLots[i] != nil || cramped || plot.bank?.lake == true || d == 0) {
-                shorelineCenters[p] = plot.center
-            }
             points.append(plot)
         }
         // Break up repetitions once in world space. A camera pan, change of
@@ -1078,12 +1074,12 @@ struct SettlementLayout: Sendable {
                                          picker:picker,map:map,
                                          roads:approaches,anchorRoom:pending.room,
                                          available:pending.available,clearance:clearance)
-                if shorelineCenters[plot.point] != nil { shorelineCenters[plot.point] = plot.center }
             }
             points[slot] = plot
         }
         // All standard lots and quays are now settled. A residual foreign
         // anchor can use the clear side of its lot, once at world setup.
+        var displayCenters = [SIMD2<Float>: SIMD2<Float>]()
         for slot in points.indices {
             var plot = points[slot]
             let i = plot.index
@@ -1093,6 +1089,11 @@ struct SettlementLayout: Sendable {
                 plot = Self.compactInland(plot,rims:rim,slot:slot,plots:points,
                                           capital:capitals.contains(i) ? courts.contains(i) : nil,
                                           picker:picker,map:map,roads:approaches,clearance:clearance)
+            }
+            // Publish only after the inland, shoreline and compact choices
+            // have finished. Never invent a point for an emblem-only seat.
+            if plot.center != plot.point && plot.room > 0 {
+                displayCenters[plot.point] = plot.center
             }
             plot.grade = relief.slope(at:plot.center)
             if let approaches, !plot.displayOnly, approaches.links[i] != nil {
@@ -1107,7 +1108,7 @@ struct SettlementLayout: Sendable {
             }
             points[slot] = plot
         }
-        lakeCenters = shorelineCenters
+        lakeCenters = displayCenters
         plots = points
     }
 

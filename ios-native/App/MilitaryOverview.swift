@@ -20,6 +20,7 @@ struct MilitaryOverview: View {
     @State private var strategicNation: Int = -1
     @State private var expandedPowerId: Int? = nil
     @State private var visibleSieges = 6
+    @State private var siegeNation: Int? = nil
     @State private var visibleContacts = 5
     @State private var visibleBlocked = 5
     @State private var blockedScope: BlockedScope = .all
@@ -50,8 +51,17 @@ struct MilitaryOverview: View {
         let troops: Int
     }
     struct SiegeItem: Identifiable, Equatable {
-        let id: String
-        let siege: GameState.Siege
+        let province: Int
+        let holder: Int
+        let remaining: Double
+        var id: Int { province }
+    }
+    struct SiegeSummary {
+        let allCount: Int
+        let defenders: [Int]
+        let counts: [Int: Int]
+        let activeNation: Int?
+        let items: [SiegeItem]
     }
     struct BlockedArmy: Identifiable, Equatable {
         let id: String
@@ -188,17 +198,41 @@ struct MilitaryOverview: View {
         let label = map.meta.provinces[destination].name.trimmingCharacters(in: .whitespacesAndNewlines)
         return label.isEmpty ? nil : label
     }
-    static func resolveSiegeItems(in sieges: [GameState.Siege]) -> [SiegeItem] {
-        var counts = [String: Int]()
-        counts.reserveCapacity(sieges.count)
-        return sieges.map { siege in
-            let base = "\(siege.province):\(siege.nation)"
-            let occurrence = counts[base, default: 0]
-            counts[base] = occurrence + 1
-            let id = occurrence == 0 ? base : "\(base)#\(occurrence)"
-            return SiegeItem(id: id, siege: siege)
+    /// Native snapshots carry remaining resistance as a fraction. Older
+    /// reports may give percentages. Reject records from a previous owner.
+    static func sieges(in state: GameState, provinceCount: Int, nation: Int?) -> SiegeSummary {
+        var seen = Set<Int>(), all = [SiegeItem]()
+        var counts = [Int: Int]()
+        for siege in state.sieges {
+            let p = siege.province
+            guard p >= 0, p < provinceCount, state.owners.indices.contains(p),
+                  siege.progress.isFinite else { continue }
+            let holder = state.owners[p]
+            guard state.nations.indices.contains(holder),
+                  siege.nation == holder || siege.nation == -1, seen.insert(p).inserted else { continue }
+            let share = siege.progress > 1 ? siege.progress / 100 : siege.progress
+            all.append(SiegeItem(province: p, holder: holder, remaining: min(1, max(0, share))))
+            counts[holder, default: 0] += 1
+        }
+        let active = nation.flatMap { counts[$0] == nil ? nil : $0 }
+        let items = all.filter { active == nil || $0.holder == active }.sorted { a, b in
+            a.remaining == b.remaining ? a.province < b.province : a.remaining < b.remaining
+        }
+        let defenders = counts.keys.sorted { a, b in
+            let x = counts[a] ?? 0, y = counts[b] ?? 0
+            return x == y ? a < b : x > y
+        }
+        return SiegeSummary(allCount: all.count, defenders: defenders, counts: counts, activeNation: active, items: items)
+    }
+
+    static func stillUnderSiege(_ item: SiegeItem, in state: GameState) -> Bool {
+        guard state.owners.indices.contains(item.province), state.owners[item.province] == item.holder,
+              state.nations.indices.contains(item.holder) else { return false }
+        return state.sieges.contains {
+            $0.province == item.province && ($0.nation == item.holder || $0.nation == -1) && $0.progress.isFinite
         }
     }
+
     private func clashPlace(_ a: GameState.Army, _ b: GameState.Army) -> String {
         if a.province == b.province { return place(a.province) }
         let leftPlace = place(a.province), rightPlace = place(b.province)
@@ -398,7 +432,7 @@ struct MilitaryOverview: View {
         let powers = board.powers, kinds = board.kinds
         let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
         let blockedSummary = Self.summarizeBlockedArmies(in: state, nation: blockedNation, scope: blockedScope)
-        let siegeItems = Self.resolveSiegeItems(in: state.sieges)
+        let siegeSummary = Self.sieges(in: state, provinceCount: map.meta.provinces.count, nation: siegeNation)
         let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
@@ -536,28 +570,7 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if !siegeItems.isEmpty {
-                SectionLabel("围城 \(siegeItems.count) 处")
-                Group2 {
-                    let shown = siegeItems.prefix(visibleSieges)
-                    ForEach(shown) { item in
-                        let s = item.siege
-                        let owner = state.owners.indices.contains(s.province) ? state.owners[s.province] : s.nation
-                        Button { go(province: s.province) } label: {
-                            SiegeRow(place: place(s.province), holder: country(owner), color: color(owner), progress: s.progress)
-                        }
-                        .buttonStyle(.giltRow)
-                        if item.id != shown.last?.id { Divider2() }
-                    }
-                    if siegeItems.count > 6 {
-                        let more = visibleSieges < siegeItems.count
-                        listControl(more ? "再看围城 · 已列 \(shown.count) / \(siegeItems.count) 处" : "收起围城名单") {
-                            visibleSieges = more ? visibleSieges + 6 : 6
-                        }
-                    }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-            }
+            if siegeSummary.allCount > 0 { siegeSection(siegeSummary) }
 
             if !clashSummary.clashes.isEmpty {
                 SectionLabel("两军交锋")
@@ -724,10 +737,14 @@ struct MilitaryOverview: View {
                 visibleContacts = 5
             }
         }
-        .onChange(of: model?.worldEpoch) { _, _ in
-            blockedNation = nil
-            blockedScope = .all
-            visibleBlocked = 5
+        .onChange(of: model?.worldEpoch) { _, _ in resetMilitarySelection() }
+        .onChange(of: model?.worldID) { _, _ in resetMilitarySelection() }
+        .onChange(of: siegeSummary.activeNation) { _, live in
+            if live == nil { siegeNation = nil }
+            visibleSieges = 6
+        }
+        .onChange(of: siegeSummary.items.count <= 6) { _, small in
+            if small { visibleSieges = 6 }
         }
         .onChange(of: blockedSummary.activeNation) { _, live in
             if live == nil { blockedNation = nil }
@@ -745,6 +762,91 @@ struct MilitaryOverview: View {
                 visibleBlocked = 5
             }
         }
+    }
+
+    private func resetMilitarySelection() {
+        strategicNation = -1
+        expandedPowerId = nil
+        siegeNation = nil
+        visibleSieges = 6
+        clashNation = nil
+        visibleContacts = 5
+        blockedNation = nil
+        blockedScope = .all
+        visibleBlocked = 5
+    }
+
+    @ViewBuilder
+    private func siegeSection(_ summary: SiegeSummary) -> some View {
+        SectionLabel("围城 \(summary.items.count) 处 · 城防由低到高")
+        Group2 {
+            if summary.defenders.count > 1 || summary.activeNation != nil {
+                Menu {
+                    Button("全部守方 · \(summary.allCount) 处") {
+                        siegeNation = nil
+                        visibleSieges = 6
+                    }
+                    ForEach(summary.defenders, id: \.self) { nation in
+                        Button("\(country(nation)) · \(summary.counts[nation] ?? 0) 处") {
+                            siegeNation = nation
+                            visibleSieges = 6
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if let nation = summary.activeNation {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(color(nation)).frame(width: 7, height: 12)
+                            Text(country(nation))
+                        } else {
+                            Text("全部守方 · \(summary.defenders.count) 国")
+                        }
+                        Spacer(minLength: 0)
+                        Text("按守方查看")
+                        InkIcon(glyph: .chevronDown, size: 13, weight: 1.7)
+                    }
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.tealInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                Divider2()
+            }
+            let shown = summary.items.prefix(visibleSieges)
+            ForEach(shown) { item in
+                siegeRow(item)
+                if item.id != shown.last?.id { Divider2() }
+            }
+            if summary.items.count > 6 {
+                let more = visibleSieges < summary.items.count
+                listControl(more ? "再看围城 · 已列 \(shown.count) / \(summary.items.count) 处" : "收起围城名单") {
+                    visibleSieges = more ? visibleSieges + 6 : 6
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    private func siegeRow(_ item: SiegeItem) -> some View {
+        let world = model?.worldID, epoch = model?.worldEpoch
+        return Button {
+            if let model {
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                guard let latest = model.state, Self.stillUnderSiege(item, in: latest) else {
+                    onToast?("围城已经解除或守方有变，请查看最新军情")
+                    return
+                }
+            }
+            go(province: item.province)
+        } label: {
+            SiegeRow(place: place(item.province), holder: country(item.holder),
+                     color: color(item.holder), share: item.remaining)
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityHint("在地图查看这座被围的城")
     }
 
     private func filterBlocked(_ scope: BlockedScope) {
@@ -1171,9 +1273,7 @@ private struct SiegeRow: View {
     let place: String
     let holder: String
     let color: Color
-    let progress: Double
-    /// NativeView sends the province controller and the fraction of resistance left.
-    private var share: Double { min(1, max(0, progress > 1 ? progress / 100 : progress)) }
+    let share: Double
     var body: some View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 8, height: 34)

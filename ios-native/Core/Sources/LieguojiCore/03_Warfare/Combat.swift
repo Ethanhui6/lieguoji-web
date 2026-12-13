@@ -178,6 +178,18 @@ public struct ContactMotion {
         return Float(point.x) == Float(city.x) && Float(point.y) == Float(city.y) && owns(force.nation, province)
     }
 
+    /// The same wall and shore block a field encounter and a retreat
+    /// check. The latter must work even while the unit is withdrawing.
+    @inline(__always)
+    func landObstruction(_ a: MovingForce, _ x: Position, _ b: MovingForce, _ y: Position, _ rules: Rules) -> Bool {
+        if let reach = rules.landReach,
+           !EncounterGeometry.touching(x.point, y.point, reach: reach * 0.5 + EncounterGeometry.contactSlack),
+           guardsCity(a, x.point, x.cell, rules) || guardsCity(b, y.point, y.cell, rules) {
+            return true
+        }
+        return graph.crossesLake(x.point, y.point)
+    }
+
     /// contacts(): keep still-valid old pairs, add every hostile pair sharing an area, hold their members.
     /// v14.0.0：UInt64 整型对键去重 + 零内层 JSON 字符串转义拼接 + 预容分区字典，保持 100% 确定性与网页逐字节黄金一致！
     func contacts(_ forces: [MovingForce], _ old: [ForceContact], _ rules: Rules, _ ready: [String: Position]? = nil) -> (contacts: [ForceContact], held: Set<String>, positions: [String: Position]) {
@@ -227,12 +239,8 @@ public struct ContactMotion {
         func obstructed(_ ai: Int, _ bi: Int) -> Bool {
             guard forces[ai].kind == .army, forces[bi].kind == .army,
                   !graph.isSea(cells[ai]), !graph.isSea(cells[bi]) else { return false }
-            if let reach = rules.landReach,
-               !EncounterGeometry.touching(pts[ai], pts[bi], reach: reach * 0.5 + EncounterGeometry.contactSlack),
-               guardsCity(forces[ai], pts[ai], cells[ai], rules) || guardsCity(forces[bi], pts[bi], cells[bi], rules) {
-                return true
-            }
-            return graph.crossesLake(pts[ai], pts[bi])
+            return landObstruction(forces[ai], Position(point: pts[ai], cell: cells[ai]),
+                                   forces[bi], Position(point: pts[bi], cell: cells[bi]), rules)
         }
         @inline(__always)
         func eligibleIdx(_ ai: Int, _ bi: Int, sea: Bool) -> Bool {

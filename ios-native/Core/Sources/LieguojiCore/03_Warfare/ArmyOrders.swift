@@ -259,7 +259,39 @@ public enum ArmyOrders {
     }
     static func safeRetreatEnd(_ r: JS, _ here: Armies.Located, _ space: [Armies.Located]) -> Bool {
         guard let p = here.province, !engaged(r, here.army), RunWindow.access(r, here.army.nationId.asString, p.controller.asString) else { return false }
+        if UnitKinds.enabled, r.regimes.enabled.isTruthy, let bridge = Armies.bridge {
+            let soa = WorldSoA.shared(for: r)
+            guard let mine = soa.nationIndex[here.army.nationId.asString] else { return false }
+            let local = space.filter { $0.province?.id.asString == p.id.asString && $0.army.status.asString != "retreating" }
+            return safeAtRest(r, here, mine, local, bridge, soa, bridge.rules(r, soa: soa))
+        }
         return !space.contains { $0.province?.id.asString == p.id.asString && $0.army.status.asString != "retreating" && RunWindow.atWar(r, here.army.nationId.asString, $0.army.nationId.asString) }
+    }
+
+    /// Withdrawing columns are excluded from normal contact pairs. Check
+    /// where contact would resume if the column stopped withdrawing here.
+    static func safeAtRest(_ r: JS, _ here: Armies.Located, _ mine: Int, _ local: [Armies.Located],
+                           _ bridge: ForceBridge, _ soa: WorldSoA, _ rules: ContactMotion.Rules) -> Bool {
+        let id = here.army.fieldString("id")
+        // A halt may have just replaced the record in the caller's snapshot.
+        let travel = bridge.travel(r.armyPositions.records[id])
+        guard travel.status == .halted || travel.status == .arrived,
+              !travel.nodes.isEmpty else { return false }
+        let g = bridge.graph, motion = ContactMotion(graph: g)
+        let at = g.location(travel)
+        guard !g.isSea(at.cell) else { return false }
+        let reach = rules.contactReach(sea: false) + EncounterGeometry.contactSlack
+        for v in local {
+            guard let them = soa.nationIndex[v.army.fieldString("nationId")], soa.isAtWar(mine, them) else { continue }
+            let enemy = bridge.travel(v.travel)
+            let other = g.location(enemy)
+            guard EncounterGeometry.touching(at.point, other.point, reach: reach) else { continue }
+            let a = MovingForce(kind: .army, id: id, nation: mine, withdrawing: false, travel: travel)
+            let b = MovingForce(kind: .army, id: v.army.fieldString("id"), nation: them, withdrawing: false, travel: enemy)
+            if !motion.landObstruction(a, .init(point: at.point, cell: at.cell),
+                                       b, .init(point: other.point, cell: other.cell), rules) { return false }
+        }
+        return true
     }
     /// The provinces with a harbour, kept until the harbour list changes (every candidate route the
     /// army AI checks asked for it).

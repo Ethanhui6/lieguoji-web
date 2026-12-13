@@ -821,17 +821,24 @@ public enum RunWindow {
                 $0.army.fieldString("status") == "retreating" && ($0.travel.fieldString("status") == "arrived" || $0.travel.fieldString("status") == "halted")
             }
             if hasStoppedRetreater {
-                var standing = [String: Set<Int>]()
+                let appRules = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+                var standing = [String: [Armies.Located]]()
                 for v in space where v.army.fieldString("status") != "retreating" {
-                    if let pid = v.province?.fieldString("id"), let ni = soa.nationIndex[v.army.fieldString("nationId")] { standing[pid, default: []].insert(ni) }
+                    if let pid = v.province?.fieldString("id") { standing[pid, default: []].append(v) }
                 }
-                let appSeaRelease = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
                 for v in space where v.army.fieldString("status") == "retreating" && (v.travel.fieldString("status") == "arrived" || v.travel.fieldString("status") == "halted") {
                     if let p = v.province {
                         let mineStr = v.army.fieldString("nationId")
                         guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
-                        if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
-                    } else if appSeaRelease {
+                        let local = standing[p.fieldString("id")] ?? []
+                        if appRules {
+                            guard ArmyOrders.safeAtRest(r, v, mine, local, bridge, soa, rules) else { continue }
+                        } else if local.contains(where: {
+                            guard let other = soa.nationIndex[$0.army.fieldString("nationId")] else { return false }
+                            return soa.isAtWar(mine, other)
+                        }) { continue }
+                        safe.insert(v.army.fieldString("id"))
+                    } else if appRules {
                         // v39.1.9：海上撤退单位一旦脱离敌方接触并停航，立即解除永久撤退僵直，允许就近返港或海上合编
                         let aid = v.army.fieldString("id")
                         if !out.held.contains(Daily.key("army", aid)) {

@@ -1988,6 +1988,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         smoothSpread.removeAll(keepingCapacity: false)
         stationarySince.removeAll(keepingCapacity: false)
         smoothHeading.removeAll(keepingCapacity: false)
+        combatOpponent.removeAll(keepingCapacity: false)
         smoothMoveBlend.removeAll(keepingCapacity: false)
         spread.removeAll(keepingCapacity: false)
         fresh.removeAll(keepingCapacity: false)
@@ -3549,6 +3550,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var stableSeeds: [String: Float] = [:]
     private var smoothSpread: [String: SIMD2<Float>] = [:]
     private var smoothHeading: [String: SIMD2<Float>] = [:]
+    private var combatOpponent = [String: String]()
     private var smoothMoveBlend: [String: Float] = [:]
     private var lastEvalFrameTime: CFTimeInterval = 0
     private var emaStepInterval: Double = 0.085
@@ -4066,6 +4068,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 退场军团从逐键渲染缓存同步退出，整编/战争运行多年也不会保留全部历史军标。
             if snap {
                 smoothHeading.removeAll(keepingCapacity: true)
+                combatOpponent.removeAll(keepingCapacity: true)
                 smoothMoveBlend.removeAll(keepingCapacity: true)
                 stationarySince.removeAll(keepingCapacity: true)
                 smoothSpread.removeAll(keepingCapacity: true)
@@ -4073,6 +4076,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             } else {
                 for previous in armySprites where nextTraj[previous.key] == nil {
                     smoothHeading.removeValue(forKey: previous.key)
+                    combatOpponent.removeValue(forKey: previous.key)
                     smoothMoveBlend.removeValue(forKey: previous.key)
                     stationarySince.removeValue(forKey: previous.key)
                     stableSeeds.removeValue(forKey: previous.key)
@@ -4354,8 +4358,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         for (idx, a) in sprites.enumerated() {
             let isGhost = ghosts.contains(a.key)
-            let ready = a.facing?.ready { arriving[$0] != nil }
+            let prior = combatOpponent.isEmpty ? nil : combatOpponent[a.key]
+            let ready = a.facing?.ready(preferred: prior) { arriving[$0] != nil }
             let engaged = a.fighting && !isGhost && arriving[a.key] == nil && (a.facing == nil || ready != nil)
+            let opponent = engaged ? ready?.opponent : nil
+            if prior != opponent { combatOpponent[a.key] = opponent }
             let bloom = engaged && awaitingContact.remove(a.key) != nil
             if drawingInk && engaged && a.army > -100_000, let ready {
                 marchInk.track(a.key, against: ready.opponent, at: ready.midpoint, onset: bloom)
@@ -4372,8 +4379,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
             var dir = smoothHeading[a.key] ?? SIMD2(1, 0)
             if engaged, let facing = ready {
-                let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.55)
-                dir = BattleFronts.turn(from: smoothHeading[a.key], to: facing.direction, step: step)
+                dir = BattleFronts.combatTurn(from: smoothHeading[a.key], to: facing.direction,
+                                              elapsed: dt, immediate: calmCombat || rawRate <= 0.001)
+                if dir != facing.direction { armyFramePending = true }
                 smoothHeading[a.key] = dir
             } else if speed > 0.15 {
                 let targetDir = vel / speed
@@ -4381,6 +4389,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // backwards indefinitely on high refresh rate displays.
                 let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.15)
                 dir = BattleFronts.turn(from: smoothHeading[a.key], to: targetDir, step: step)
+                smoothHeading[a.key] = dir
+            } else if !isGhost && a.army >= 0 && smoothHeading[a.key] == nil {
+                // A stationary flag also has a visible bearing before its first fight.
                 smoothHeading[a.key] = dir
             }
             let targetBlend: Float = (evaluatedMoving[idx] && !isGhost) ? min(1.0, speed / 2.2) : 0.0

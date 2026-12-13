@@ -25,7 +25,14 @@ struct BattleFronts {
 
         // The simulated contact can arrive before its final steps have
         // appeared on screen. Keep any already-present opponent in play.
-        func ready(excluding approaching: (String) -> Bool) -> Target? {
+        fileprivate func target(_ id: String) -> Target? {
+            primary.opponent == id ? primary : others.first { $0.opponent == id }
+        }
+
+        func ready(preferred: String? = nil, excluding approaching: (String) -> Bool) -> Target? {
+            // The last opponent actually on screen may be a secondary contact.
+            // A newcomer finishing its approach must not steal that facing.
+            if let preferred, let held = target(preferred), !approaching(preferred) { return held }
             if !approaching(primary.opponent) { return primary }
             var nearest: Target?
             for item in others where !approaching(item.opponent) {
@@ -107,8 +114,7 @@ struct BattleFronts {
         // Coincident anchors have no bearing. Keep the last one for this
         // pair, or let the two symbols face one another in stable ID order.
         let fallback: SIMD2<Float> = id < opponent ? SIMD2(1, 0) : SIMD2(-1, 0)
-        let prior = previous?.opponent == opponent ? previous?.direction : nil
-        let target = Target(opponent: opponent, direction: axis ?? prior ?? fallback,
+        let target = Target(opponent: opponent, direction: axis ?? previous?.target(opponent)?.direction ?? fallback,
                             midpoint: mid, distanceSquared: distance)
         guard let chosen = facing[id]?.primary else {
             facing[id] = Facing(primary: target)
@@ -122,13 +128,23 @@ struct BattleFronts {
 
     /// Rotate along the short arc. A linear blend can get stuck facing away
     /// precisely when the new enemy is directly behind the old one.
-    static func turn(from old: SIMD2<Float>?, to target: SIMD2<Float>, step: Float) -> SIMD2<Float> {
+    static func turn(from old: SIMD2<Float>?, to target: SIMD2<Float>, step: Float,
+                     limit: Float = .infinity) -> SIMD2<Float> {
         guard let old, step < 1 else { return target }
         let dot = max(-1, min(1, old.x * target.x + old.y * target.y))
         if dot > 0.9999 { return target }
         let cross = old.x * target.y - old.y * target.x
-        let angle = atan2(abs(cross) < 0.000001 ? 0 : cross, dot) * max(0, step)
+        let arc = atan2(abs(cross) < 0.000001 ? 0 : cross, dot) * max(0, step)
+        let angle = max(-limit, min(limit, arc))
         let c = cos(angle), s = sin(angle)
         return SIMD2(c * old.x - s * old.y, s * old.x + c * old.y)
+    }
+
+    /// Ease into the final bearing, but cap the initial sweep on a slow frame.
+    static func combatTurn(from old: SIMD2<Float>?, to target: SIMD2<Float>,
+                           elapsed: Double, immediate: Bool) -> SIMD2<Float> {
+        guard !immediate, let old, old != target else { return target }
+        let dt = Float(min(0.05, max(0, elapsed)))
+        return turn(from: old, to: target, step: 1 - exp(-dt * 18), limit: dt * 3.5 * .pi)
     }
 }

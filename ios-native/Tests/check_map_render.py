@@ -587,7 +587,26 @@ func testArrivalAndOffscreenContact() {
         precondition(ready?.midpoint == SIMD2(4, 5))
         precondition(facing.ready { _ in true } == nil)
         precondition(facing.ready { _ in false }?.opponent == "B")
+        let held = facing.ready(preferred: ready?.opponent) { _ in false }
+        precondition(held?.opponent == "C" && held?.direction == SIMD2(-1, 0))
+        precondition(facing.ready(preferred: "C") { $0 == "C" }?.opponent == "B")
+        let overlap = BattleFronts(pairs: [[0,1],[0,2]], previous: frame.facing) {
+            $0 == 2 ? Unit(id: "C", nation: 2, point: units[0].point) : units[$0]
+        }
+        precondition(overlap.facing["A"]!.ready(preferred: "C") { _ in false }?.direction == SIMD2(-1, 0))
     }
+    precondition(single.facing["A"]!.ready(preferred: "C") { _ in false }?.opponent == "B")
+    let west = SIMD2<Float>(-1,0)
+    for fps in [20, 60, 120] {
+        var dir = SIMD2<Float>(1,0)
+        for _ in 0..<fps {
+            let next = BattleFronts.combatTurn(from: dir, to: west, elapsed: 1 / Double(fps), immediate: false)
+            precondition(next.x <= dir.x + 0.00001 && next.x * dir.x + next.y * dir.y > 0.84)
+            dir = next
+        }
+        precondition(dir == west)
+    }
+    precondition(BattleFronts.combatTurn(from: -west, to: west, elapsed: 0, immediate: true) == west)
 
     // No new simulation frame between pans. Hidden starts neither consume
     // the visible budget nor replay when the camera reaches them.

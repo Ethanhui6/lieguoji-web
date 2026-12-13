@@ -2135,7 +2135,12 @@ struct MapView: UIViewRepresentable {
         }
         private var settlementInspection: SettlementLayout.Inspection {
             let inspect = canInspectMap && controller.marchingFleet == nil
-            return .init(camera:camera,sites:inspect ? (renderer?.drawnSettlements ?? []) : [])
+            var snapshot = SettlementLayout.Inspection(camera:camera,sites:inspect ? (renderer?.drawnSettlements ?? []) : [])
+            if inspect, controller.display.cityIcons, let labels = renderer?.metalLabels, labels.showIcons,
+               labels.drawnEmblems.matches(camera,viewport:viewport) {
+                snapshot.emblems = labels.drawnEmblems
+            }
+            return snapshot
         }
         private typealias Press = (origin: MapPressAnchor, inspection: SettlementLayout.Inspection)
         private var pressStart: Press?
@@ -2184,7 +2189,7 @@ struct MapView: UIViewRepresentable {
             }
         }
         @objc private func handleTap(_ g: UITapGestureRecognizer) {
-            guard controller.interactive, let mtk else { return }
+            guard worldID == controller.activeWorldID, controller.interactive, let mtk else { return }
             if pressing || controller.replayLocked { return }
             let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
@@ -2228,15 +2233,16 @@ struct MapView: UIViewRepresentable {
             }
             // Tap the visible city to inspect it. Commands and terrain editing always keep
             // their original ground coordinate, even under the eaves of the gatehouse.
-            if canInspect, controller.marchingFleet == nil,
-               let hit = settlementInspection.cityProvince(at:SIMD2(Float(w.x),Float(w.y)),map:map) {
+            let cityHit = canInspect && controller.marchingFleet == nil
+                ? settlementInspection.cityProvince(at:SIMD2(Float(w.x),Float(w.y)),map:map) : nil
+            if let hit = cityHit {
                 province = hit
                 tappedWasteland = false
             }
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
             // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
             // 2) 若在缩远视图点中大型邻国，但距袖珍飞地（全国 ≤ 2 州）州心不足 11pt，则优先命中该袖珍飞地。
-            if !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
+            if cityHit == nil && !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
                 if province == nil {
                     var bestP: Int? = nil
                     var bestDist = 20.0

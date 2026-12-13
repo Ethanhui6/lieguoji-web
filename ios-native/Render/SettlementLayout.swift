@@ -135,11 +135,53 @@ struct SettlementLayout: Sendable {
         }
     }
 
+    /// Screen-space circles in draw order, shared with a gesture until the
+    /// next label pass. The text bounds and the soft shadow are not targets.
+    struct Emblems {
+        private struct Mark {
+            let center: SIMD2<Float>
+            let radius: Float
+            let province: Int
+        }
+        private var marks = [Mark]()
+        private var lens: MapCamera?
+        private var size = SIMD2<Float>.zero
+
+        mutating func clear() {
+            marks.removeAll(keepingCapacity:true)
+            lens = nil
+        }
+        mutating func begin(_ camera: MapCamera, width: Float, height: Float) {
+            clear()
+            lens = camera
+            size = SIMD2(width,height)
+        }
+        mutating func add(_ province: Int, at center: SIMD2<Float>, radius: Float) {
+            marks.append(Mark(center:center,radius:radius,province:province))
+        }
+        func matches(_ camera: MapCamera, viewport: (width: Double, height: Double)) -> Bool {
+            lens == camera && size == SIMD2(Float(viewport.width),Float(viewport.height))
+        }
+        func province(at raw: SIMD2<Float>, camera: MapCamera, map: WorldMap) -> Int? {
+            guard !marks.isEmpty, lens == camera,
+                  raw.x >= 0, raw.y >= 0, raw.x < map.width, raw.y < map.height else { return nil }
+            let xy = camera.toScreen(x:Double(raw.x),y:Double(raw.y),viewport:(Double(size.x),Double(size.y)))
+            let p = SIMD2(Float(xy.x),Float(xy.y))
+            for mark in marks.reversed() {
+                let d = p-mark.center
+                if d.x*d.x+d.y*d.y <= mark.radius*mark.radius,
+                   map.meta.provinces.indices.contains(mark.province) { return mark.province }
+            }
+            return nil
+        }
+    }
+
     /// A cheap snapshot of the last drawn lots. The array is shared until
     /// the renderer changes it. A drag never needs to run a picking pass.
     struct Inspection {
         let camera: MapCamera
         let sites: [Instance]
+        var emblems = Emblems()
 
         func cityProvince(at raw: SIMD2<Float>, map: WorldMap) -> Int? {
             for site in sites {
@@ -154,7 +196,7 @@ struct SettlementLayout: Sendable {
                 // no authority to create a port, a gate or an army order.
                 return site.province
             }
-            return nil
+            return emblems.province(at:raw,camera:camera,map:map)
         }
 
         func pressProvince(at raw: SIMD2<Float>, map: WorldMap, picker: CellPicker) -> Int? {

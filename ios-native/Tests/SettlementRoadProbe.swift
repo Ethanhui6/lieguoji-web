@@ -31,9 +31,47 @@ import LieguojiCore
         return result
     }
 
+    static func checkEmblems(_ map: WorldMap, layout: SettlementLayout, picker: CellPicker) {
+        let viewport = (width:428.0,height:926.0)
+        var hits = 0, corrected = 0, moved = 0
+        for (i,c) in map.meta.cities.enumerated() where !c.name.isEmpty {
+            let anchor = P(c.x,c.y), center = layout.lakeCenters[anchor] ?? anchor
+            guard let cell = picker.cell(atX:center.x,y:center.y), map.meta.provinces.indices.contains(c.province) else { continue }
+            let lens = MapCamera(centerX:Double(center.x)-0.75,centerY:Double(center.y)+0.5,scale:4)
+                .oriented(heading:Double(i%8)*Double.pi/4,pitch:0)
+            let point = lens.toScreen(x:Double(center.x),y:Double(center.y),viewport:viewport)
+            let xy = P(Float(point.x),Float(point.y))
+            var layer = SettlementLayout.Emblems()
+            layer.begin(lens,width:428,height:926)
+            layer.add(c.province,at:xy,radius:2.5)
+            precondition(layer.matches(lens,viewport:viewport) && !layer.matches(lens,viewport:(926,428)))
+            let atTouch = SettlementLayout.Inspection(camera:lens,sites:[],emblems:layer)
+            layer.clear()
+            precondition(!layer.matches(lens,viewport:viewport))
+            precondition(atTouch.cityProvince(at:center,map:map) == c.province)
+            precondition(atTouch.pressProvince(at:center,map:map,picker:picker) == c.province)
+            let near = lens.toWorld(x:point.x+2.4,y:point.y,viewport:viewport)
+            let outside = lens.toWorld(x:point.x+2.6,y:point.y,viewport:viewport)
+            if near.x >= 0, near.y >= 0, near.x < Double(map.width), near.y < Double(map.height) {
+                precondition(atTouch.cityProvince(at:P(Float(near.x),Float(near.y)),map:map) == c.province)
+            }
+            precondition(atTouch.cityProvince(at:P(Float(outside.x),Float(outside.y)),map:map) == nil)
+            var shifted = lens
+            shifted.centerX += 1
+            precondition(!atTouch.emblems.matches(shifted,viewport:viewport))
+            precondition(layer.province(at:center,camera:lens,map:map) == nil)
+            if Int(map.province[cell]) != c.province { corrected += 1 }
+            if center != anchor { moved += 1 }
+            hits += 1
+        }
+        precondition(hits > 0)
+        print("Flat emblem tap and hold",hits,"offset from anchor",moved,"different underlying province",corrected)
+    }
+
     static func checkApproaches(_ map: WorldMap, modern: Bool) {
         let picker = CellPicker(map:map)
         let layout = SettlementLayout(map,picker:picker), roads = layout.roads!, stations = capitals(map)
+        checkEmblems(map,layout:layout,picker:picker)
         var earth = 0, stone = 0, gravel = 0, hongKong = 0
         var eased = 0, bridges = 0, shores = 0
         var inlandTurns = 0, harbourTurns = 0

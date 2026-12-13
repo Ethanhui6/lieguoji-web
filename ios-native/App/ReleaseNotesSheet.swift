@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.0.6 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】同一舰队在同一片海域同时迎战多支敌舰时，兵力条只计一次。不同舰队即使实力相同，也会各自计入。
+// 41.0.7 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】平视或缩远时，点按、长按城徽都能选中它所属的州郡。岸边城徽不再被脚下的邻州或水面抢走。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

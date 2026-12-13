@@ -330,6 +330,7 @@ final class MetalLabelRenderer {
                      height: roof * rise * k, scale: scale, basis: basis, landing: quay)
     }
     private var cityFrame: CityFrame?
+    private(set) var drawnEmblems = SettlementLayout.Emblems()
     private var cityVertexCount = 0
     private var cityNeedsFrame = false
     private var cityTextGrid = MapLODLayout.SpatialGrid()
@@ -716,6 +717,7 @@ final class MetalLabelRenderer {
     /// v15.0.0 O(C) 二维空间网格哈希城池世界空间 LOD 预排：
     /// 835 座城池由旧版 O(C²) 348,000 次全量两两对比降至 < 0.8 ms，且零字形光栅化阻塞！
     func setCities(map: WorldMap) {
+        drawnEmblems.clear()
         let marks = MapLayers.cityMarks(map)
         struct Candidate {
             let text: String
@@ -1349,8 +1351,12 @@ final class MetalLabelRenderer {
 
     // MARK: - Render Pass 2: v17.7.0 4-Level LOD Adaptive Vector City Emblems + 8-Direction Smart Zero-Overlap Labels
 
-    private func emitCityEmblem(worldX: Float, worldY: Float, radiusPx: Float, mode: Float, alpha: Float) {
+    private func emitCityEmblem(worldX: Float, worldY: Float, radiusPx: Float, mode: Float, alpha: Float,
+                                province: Int, projected: SIMD2<Float>) {
         let half = radiusPx * 1.08
+        // Match labelFragment's outer ink circles, not the whole glyph quad.
+        let rim: Float = mode == 6 ? 0.92 : (mode == 7 ? 0.76 : 0.68)
+        if alpha > 0.004 { drawnEmblems.add(province,at:projected,radius:half*rim) }
         let v00 = LabelVertex(worldX: worldX, worldY: worldY, pxX: -half, pxY: -half, uvX: 0, uvY: 0, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
         let v10 = LabelVertex(worldX: worldX, worldY: worldY, pxX:  half, pxY: -half, uvX: 1, uvY: 0, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
         let v01 = LabelVertex(worldX: worldX, worldY: worldY, pxX: -half, pxY:  half, uvX: 0, uvY: 1, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
@@ -1370,6 +1376,7 @@ final class MetalLabelRenderer {
         _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
         cityNeedsFrame = false
         guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else {
+            drawnEmblems.clear()
             if cityFrame != nil || !cityStickyIds.isEmpty {
                 cityFrame = nil
                 cityTextGrid = MapLODLayout.SpatialGrid()
@@ -1414,6 +1421,7 @@ final class MetalLabelRenderer {
             }
         }
         cityFrame = nil
+        drawnEmblems.begin(camera,width:vpW,height:vpH)
         cityTextGrid = MapLODLayout.SpatialGrid()
         scratchVerts.removeAll(keepingCapacity: true)
         var needsLayout = false
@@ -1510,7 +1518,8 @@ final class MetalLabelRenderer {
             if showIcons && emFade > 0.02 && model == nil {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
-                emitCityEmblem(worldX: origin.x, worldY: origin.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
+                emitCityEmblem(worldX: origin.x, worldY: origin.y, radiusPx: emblemR, mode: emMode,
+                               alpha: emFade * revealAlpha, province: c.province, projected: projected)
                 // 兵力与军团数的避让对象包含城标本身，即使城名被关闭也保留命中空间。
                 let pad = emblemR + 1.5
                 cityTextGrid.insert(.init(minX: sx - pad, maxX: sx + pad, minY: sy - pad, maxY: sy + pad))
@@ -1645,6 +1654,7 @@ final class MetalLabelRenderer {
             cityLabelAlphas.removeAll(keepingCapacity: true)
         }
         let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        if !uploaded { drawnEmblems.clear() }
         if uploaded && !cityNeedsFrame && !needsLayout {
             cityVertexCount = scratchVerts.count
             cityFrame = frame

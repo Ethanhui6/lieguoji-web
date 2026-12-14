@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.6 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】关口已有两军相持时，后到的援军会在本岸迎战，修复了先穿过关口才接敌的问题。
+// 41.5.7 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】长安等古城的进城路越过桥头后会沿陆路接远，减少路面在城外突然中断的情况。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

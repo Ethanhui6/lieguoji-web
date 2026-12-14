@@ -94,15 +94,18 @@ struct SettlementRoads: Sendable {
     /// Only the mesh follows the preceding link. The gate, unit progress
     /// and distance along the authenticated final leg all stay unchanged.
     func countryEnd(_ lane: Lane, at site: SettlementLayout.Instance) -> CountryEnd? {
-        guard lane.surface == .earth, site.shape != 3, !lane.finalLegOnly,
-              !junctions.contains(lane.road.fromID), lane.bridges.isEmpty,
+        guard lane.surface == .earth, !lane.finalLegOnly,
+              !junctions.contains(lane.road.fromID),
               lane.points.count > 1, lane.points.first == lane.road.start else { return nil }
+        // Leave a short dry approach intact in front of a close abutment.
+        // A verified upstream extension may still join the original node.
+        let isolated: CountryEnd? = (lane.bridges.first?.first ?? 1) >= 0.48 ? CountryEnd(upstream:nil) : nil
         let start = lane.road.start, width = lane.halfWidth
         guard let link = lane.road.upstream, !towns.isEmpty,
               clearGround(link.start,link.crossing,width:width,at:site),
-              clearGround(link.crossing,start,width:width,at:site) else { return CountryEnd(upstream:nil) }
+              clearGround(link.crossing,start,width:width,at:site) else { return isolated }
         let a = start-link.crossing, b = lane.points[1]-start
-        guard a.x*b.x+a.y*b.y > 0 else { return CountryEnd(upstream:nil) }
+        guard a.x*b.x+a.y*b.y > 0 else { return isolated }
         return CountryEnd(upstream:link)
     }
 
@@ -396,10 +399,14 @@ extension SettlementRoads.Lane {
         typealias P = SIMD2<Float>
         typealias C = SIMD4<Float>
         let points = countryEnd?.upstream.map { [$0.start,$0.crossing] + self.points } ?? self.points
-        var length: Float = 0
-        for (a,b) in zip(points,points.dropFirst()) {
-            let d = b-a
-            length += hypot(d.x,d.y)
+        // Keep distance zero at the original graph node. Negative distances
+        // belong to the extra dry link, never to a bridge or its entrance.
+        let entrance = points.count-self.points.count
+        var lead: Float = 0, length: Float = 0
+        for i in 0..<(points.count-1) {
+            let d = points[i+1]-points[i]
+            if i < entrance { lead += hypot(d.x,d.y) }
+            else { length += hypot(d.x,d.y) }
         }
         guard length.isFinite, length > 0.2 else { return }
         func vertex(_ p: P, _ h: Float, _ c: C) {
@@ -416,19 +423,22 @@ extension SettlementRoads.Lane {
             return P(-d.y,d.x)/max(1e-6,hypot(d.x,d.y))
         }
         func crossSection(_ i: Int) -> P {
-            if i == 0 { return normal(0)*width }
+            // Never rotate a bridge coping to face a newly attached road.
+            if i == 0 || (i == entrance && !bridges.isEmpty) { return normal(i)*width }
             if i == points.count-1 { return normal(i-1)*(streetMouth.map { $0/0.126 } ?? width) }
             let average = normal(i-1)+normal(i)
             return average*(width/max(1e-5,hypot(average.x,average.y)))
         }
-        var base: Float = 0
+        var base = -lead
         for i in 0..<(points.count-1) {
+            if i == entrance { base = 0 }
             let a = points[i], b = points[i+1]
             let d = b-a, len = hypot(d.x,d.y)
             guard len > 1e-5 else { continue }
             let left = crossSection(i), right = crossSection(i+1)
             let limit = base+len
-            let taper: Float = i == 0 && countryEnd != nil ? min(2.8,len*0.78) : 0
+            let dryLength = (bridges.first?.first ?? .infinity)-0.20-base
+            let taper: Float = i == 0 && countryEnd != nil ? min(2.8,len*0.78,dryLength) : 0
             func stripe(_ s: Float,_ t: Float,_ l: Float,_ r: Float,_ color: C,
                         _ z0: Float = 0, _ z1: Float = 0) {
                 let u = (s-base)/len, v = (t-base)/len
@@ -437,7 +447,7 @@ extension SettlementRoads.Lane {
                 var n = s == base ? left : left+(right-left)*u
                 let m = t == limit ? right : left+(right-left)*v
                 var near = color
-                if taper > 0 && s == 0 {
+                if taper > 0 && s == base {
                     n *= 0.32
                     near.w = 0
                 }
@@ -478,7 +488,7 @@ extension SettlementRoads.Lane {
                 }
             }
             var cursor=base
-            if taper > 0 { track(0,taper); cursor = taper }
+            if taper > 0 { track(base,base+taper); cursor = base+taper }
             for span in bridges {
                 let start = span.first-0.14, end = span.last+0.14
                 let s=max(base,start), t=min(limit,end)

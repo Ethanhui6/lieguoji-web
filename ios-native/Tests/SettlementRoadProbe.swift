@@ -79,6 +79,7 @@ import LieguojiCore
         var inspected = 0, foreign = 0, drySeats = 0, piers = 0
         var mouths = 0, turnarounds = 0, junctions = 0
         var extended = 0, tapered = 0
+        var oldBridges = 0, bridgeExtensions = 0, palaceExtensions = 0
         var sample = [String:Int]()
         var landings = [String](), compact = [String](), remaining = 0
         var walkwayCities = Set<Int>(), rescued = Set<String>()
@@ -252,13 +253,34 @@ import LieguojiCore
                 }
                 let lane = roads.approach(road,site:site)!
                 if let end = roads.countryEnd(lane,at:site) {
-                    precondition(!modern && site.shape != 3 && lane.bridges.isEmpty && !lane.finalLegOnly)
+                    precondition(!modern && !lane.finalLegOnly)
                     var data = [Float]()
                     lane.appendMesh(to:&data,countryEnd:end)
                     precondition(!data.isEmpty && data[6] == 0 && data.allSatisfy(\.isFinite))
                     let outer = (P(data[0],data[1])+P(data[7],data[8]))*0.5
                     precondition(outer == (end.upstream?.start ?? road.start))
                     precondition(lane.points.first == road.start && lane.progress(at:road.start,strict:true) == 0)
+                    if !lane.bridges.isEmpty {
+                        // All timber, coping and joint vertices are opaque.
+                        // The dirt road has translucent edges and wheel tracks.
+                        func deck(_ mesh: [Float]) -> [Float] {
+                            var result = [Float]()
+                            for j in stride(from:0,to:mesh.count,by:7) where mesh[j+6] == 1 {
+                                result.append(contentsOf:mesh[j...j+6])
+                            }
+                            return result
+                        }
+                        var prior = [Float]()
+                        lane.appendMesh(to:&prior)
+                        let original = deck(prior)
+                        precondition(!original.isEmpty && deck(data) == original)
+                        oldBridges += lane.bridges.count
+                        if end.upstream != nil { bridgeExtensions += 1 }
+                    }
+                    if site.shape == 3 && end.upstream != nil { palaceExtensions += 1 }
+                    if c.name == "长安" {
+                        print("Palace entry",lane.gate,"spans",lane.bridges.count,"upstream",end.upstream?.fromID as Any)
+                    }
                     if let leg = end.upstream {
                         precondition(leg == road.upstream && leg.fromID != road.toID && leg.fromID != road.fromID)
                         for (a,b) in [(leg.start,leg.crossing),(leg.crossing,road.start)] {
@@ -345,6 +367,8 @@ import LieguojiCore
         }
         else {
             precondition(earth > 0 && extended > 0 && tapered > 0)
+            precondition(bridgeExtensions > 0 && palaceExtensions > 0 && oldBridges > 0)
+            print("Bridge roads extended",bridgeExtensions,"palace roads extended",palaceExtensions,"unchanged spans",oldBridges)
             print("Real upstream connections",extended,"unextended tapers",tapered,"tour",sample)
         }
         precondition(eased > 0 && bridges > 0 && shores > 0)

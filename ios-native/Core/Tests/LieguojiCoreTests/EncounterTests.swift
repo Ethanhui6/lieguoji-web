@@ -62,6 +62,103 @@ final class EncounterTests: XCTestCase {
         XCTAssertEqual(graph.location(units[1].travel).point.x - center.x, 1.75 * scale - 0.1, accuracy: 1e-8)
     }
 
+    func testAttackClockStartsAtActualContactOrReachableCity() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        let originalSea = Naval.sea, originalBridge = Armies.bridge, homes = Armies.homeCells, borders = CombatReader.borders
+        defer {
+            Session.uninstall()
+            Naval.sea = originalSea
+            Naval.clearCaches()
+            Armies.bridge = originalBridge
+            Armies.homeCells = homes
+            CombatReader.borders = borders
+            UnitKinds.enabled = enabled
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run
+        var g = try XCTUnwrap(Armies.bridge?.graph)
+        let cities = Set(r.world.cities.asArray.map { $0.provinceId.asString })
+        let i = try XCTUnwrap(r.world.provinces.asArray.firstIndex { cities.contains($0.id.asString) })
+        let p = r.world.provinces[i], cell = try XCTUnwrap(g.targetCell(province: i)), city = g.targets[i]
+        let guardArmy = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString == p.controller.asString })
+        let invader = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString != p.controller.asString })
+        var map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        let x = Float(city.x + 4), y = Float(city.y)
+        let tri: [Float] = [x-1,y-2, x+1,y-2, x,y+2]
+        let water = LakeBarrier(map, rivers: tri + tri)
+        g.installLakes(water, scale: 1, source: water.encoded)
+        let b = ForceBridge(graph: g)
+        Armies.bridge = b
+        let relation = JS.object()
+        relation.a = guardArmy.nationId.clone(); relation.b = invader.nationId.clone(); relation.status = JS("war")
+        r.world.statecraft.relations = .array([relation])
+        r.world.armies = .array([guardArmy,invader])
+        r.navy.fleets = .array()
+        r.forceContacts.pairs = .array()
+        r.battles.engagements = .array()
+        r.scale = JS(1)
+        r.forceClock.secondsPerTick = JS(1)
+        r.forceClock.deadlines = .object()
+        r.frameLoop.ticks = JS(1)
+        let start = r.clock.tick.asNumber
+        let a = Daily.key("army", invader.id.asString), d = Daily.key("army", guardArmy.id.asString)
+        func place(_ army: JS, _ dx: Double) {
+            let rec = JS.object()
+            rec.version = JS(1); rec.armyId = army.id.clone()
+            b.write(.stationed(at: TravelPoint(x: city.x + dx, y: city.y), cell: cell), to: rec)
+            r.armyPositions.records[army.id.asString] = rec
+            army.status = JS("idle"); army.troops = JS(1000)
+            RunWindow.noteTravelRecordMutation()
+        }
+        func check(_ now: Double, _ expected: Set<String>) {
+            let frame = Daily.frame(r)
+            Daily.reconcileAttackClock(r, frame.eligible, now: start + now)
+            XCTAssertEqual(Set(r.forceClock.deadlines.objectKeys), expected)
+        }
+        // Entering a hostile province cannot draw even a single empty volley.
+        place(guardArmy, -50); place(invader, 50)
+        let draws = r.forceClock.draws.asNumber
+        XCTAssertTrue(RunWindow.advance(r, ticks: 3).volleys.isEmpty)
+        XCTAssertEqual(r.forceClock.draws.asNumber, draws)
+        check(4, [])
+        let siege = JS.object()
+        siege.provinceId = p.id.clone(); siege.controller = guardArmy.nationId.clone()
+        siege.attacker = invader.nationId.clone(); siege.resistance = JS(8); siege.maximum = JS(10)
+        r.occupation.sieges = .array([siege])
+        place(invader, 10) // Close enough by radius, but across the lake.
+        XCTAssertTrue(g.crossesLake(city, TravelPoint(x: city.x + 10, y: city.y)))
+        check(6, [])
+        place(invader, -10)
+        check(7, [a])
+        XCTAssertEqual(r.forceClock.deadlines[a].optionalNumber, start + 9)
+        place(guardArmy, 0)
+        check(8, [a,d])
+        XCTAssertEqual(r.forceClock.deadlines[a].optionalNumber, start + 9)
+        XCTAssertEqual(r.forceClock.deadlines[d].optionalNumber, start + 10)
+        place(guardArmy, -50); place(invader, 50)
+        check(11, [])
+        // A real meeting outside the perimeter still runs both clocks.
+        place(guardArmy, 52)
+        check(12, [a,d])
+        XCTAssertEqual(Daily.frame(r).held, [a,d])
+        check(13, [a,d])
+        XCTAssertEqual(r.forceClock.deadlines[a].optionalNumber, start + 14)
+        XCTAssertEqual(r.forceClock.deadlines[d].optionalNumber, start + 14)
+        place(guardArmy, -50)
+        check(15, [])
+        UnitKinds.enabled = false
+        Daily.clearFrameCaches()
+        check(16, [a,d])
+    }
+
     func testSiegeRosterUsesTheCityPerimeterAndCurrentAttacker() throws {
         let graph = try encounterGraph(), bridge = ForceBridge(graph: graph)
         let cell = try XCTUnwrap(graph.targetCell(province: 0)), city = graph.targets[0]

@@ -28,13 +28,18 @@ public enum RunWindow {
     /// A column can besiege a city from its perimeter without engaging a
     /// distant garrison. A lake between the column and city blocks the siege.
     static func atCity(_ r: JS, _ force: Armies.Located, bridge: ForceBridge) -> Bool {
-        guard let p = force.province, let cell = Armies.homeCells[p.id.asString].flatMap({ bridge.graph.cell(id: $0) }) else { return false }
-        let index = Int(bridge.graph.provinces[cell])
-        guard bridge.graph.targets.indices.contains(index) else { return false }
+        guard let p = force.province else { return false }
         let position = bridge.graph.location(bridge.travel(force.travel))
-        let city = bridge.graph.targets[index]
-        guard EncounterGeometry.touching(position.point, city, reach: ForceBridge.siegeReach(r)) else { return false }
-        return !bridge.graph.isSea(position.cell) && !bridge.graph.crossesLake(position.point, city)
+        return atCity(r, province: p, point: position.point, cell: position.cell, bridge: bridge)
+    }
+
+    static func atCity(_ r: JS, province: JS, point: TravelPoint, cell: Int, bridge: ForceBridge) -> Bool {
+        let g = bridge.graph
+        guard let home = Armies.homeCells[province.fieldString("id")].flatMap({ g.cell(id: $0) }) else { return false }
+        let index = Int(g.provinces[home])
+        guard g.targets.indices.contains(index), !g.isSea(cell) else { return false }
+        let city = g.targets[index]
+        return EncounterGeometry.touching(point, city, reach: ForceBridge.siegeReach(r)) && !g.crossesLake(point, city)
     }
 
     // MARK: Resistance capacity (occupation resistanceCapacity — v13.0.0/v16.7.0 WeakBox 按世界缓存全图州面积，杜绝每次开围重算 835 多边形！)

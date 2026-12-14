@@ -214,17 +214,25 @@ public enum Daily {
         let hasHeld = !result.held.isEmpty
         let hasAnyWar = soa.warCount > 0
         if hasHeld || hasAnyWar || hasSieging {
+            let requireCity = UnitKinds.enabled && r.regimes.enabled.isTruthy
             for force in forces where !force.withdrawing {
                 let k = force.key
                 if hasHeld && result.held.contains(k) { eligible.insert(k); continue }
                 guard force.kind == .army, hasAnyWar || hasSieging else { continue }
-                let cell = result.positions[k]?.cell ?? bridge.graph.location(force.travel).cell
+                let position = result.positions[k]
+                let cell = position?.cell ?? bridge.graph.location(force.travel).cell
                 guard bridge.graph.provinces.indices.contains(cell) else { continue }
                 let q = Int(bridge.graph.provinces[cell])
                 guard q >= 0 && q < soa.provinceCount && force.nation >= 0 && force.nation < soa.nationCount else { continue }
                 let ctrlIdx = Int(soa.provController[q])
                 if (ctrlIdx >= 0 && soa.isAtWar(force.nation, ctrlIdx))
                     || (hasSieging && sieging.contains((Int64(q) << 32) | Int64(UInt32(bitPattern: Int32(force.nation))))) {
+                    // Field contacts already qualified above. Only armies in actual
+                    // siege range can start a fresh attack or repair clock without one.
+                    if requireCity {
+                        let point = position?.point ?? bridge.graph.location(force.travel).point
+                        guard RunWindow.atCity(r, province: r.world.provinces[q], point: point, cell: cell, bridge: bridge) else { continue }
+                    }
                     eligible.insert(k)
                 }
             }

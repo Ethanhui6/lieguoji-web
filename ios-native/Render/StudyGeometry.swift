@@ -79,7 +79,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
             v.site = SIMD4(0.94 + p.x*1.06, -0.414 + p.y*0.85, 0.105 + p.z, p.w)
         case .cathedral:
             // Rests flush on the CapitalWestern stepped parvis terrace (z = 0.208, y = -1.76, 2.24x1.88).
-            v.site = SIMD4(p.x * 1.56, -1.78 + p.y * 1.56, 0.206 + p.z * 1.56, p.w)
+            v.site = SIMD4(p.x * 1.66, -1.78 + p.y * 1.58, 0.206 + p.z * 1.58, p.w)
         case .mosque:
             // Rests flush on the north sanctuary terrace of CapitalIslamic (z = 0.198, behind the Sahn courtyard).
             v.site = SIMD4(p.x * 1.96, -2.18 + p.y * 1.96, 0.196 + p.z * 1.96, p.w)
@@ -240,19 +240,21 @@ struct StudyGeometry {
                 }
             }
         case .cathedral:
-            // Glowing rose window & twin belfry lancets set inside the carved south (+Y) Gothic facade.
+            // Glowing rose window, twin belfry lancets & overhead belfry/crossing beacons on the Gothic facade.
             let rose = SIMD3<Float>(0.88, 0.36, 0.42)
-            let belfry = SIMD3<Float>(0.92, 0.72, 0.36)
-            let fy: Float = -1.038
-            trim.face(SIMD3(-0.095, fy, 0.755), SIMD3(0.095, fy, 0.755),
-                      SIMD3(0.095, fy, 0.945), SIMD3(-0.095, fy, 0.945), rose, 0, 1.05)
+            let belfry = SIMD3<Float>(0.94, 0.74, 0.36)
+            let fy: Float = -1.030
+            trim.face(SIMD3(-0.102, fy, 0.76), SIMD3(0.102, fy, 0.76),
+                      SIMD3(0.102, fy, 0.96), SIMD3(-0.102, fy, 0.96), rose, 0, 1.05)
             for side in [-1, 1] as [Float] {
-                let tx = side * 0.288
-                trim.face(SIMD3(tx - 0.032, -1.032, 1.04), SIMD3(tx + 0.032, -1.032, 1.04),
-                          SIMD3(tx + 0.032, -1.032, 1.21), SIMD3(tx - 0.032, -1.032, 1.21), belfry, 0, 0.92)
+                let tx = side * 0.304
+                trim.face(SIMD3(tx - 0.034, -1.024, 1.05), SIMD3(tx + 0.034, -1.024, 1.05),
+                          SIMD3(tx + 0.034, -1.024, 1.22), SIMD3(tx - 0.034, -1.024, 1.22), belfry, 0, 0.95)
+                trim.block(tx, -1.087, 1.24, 0.17, 0.17, 0.055, belfry, lamp: 1.04)
             }
-            trim.face(SIMD3(-0.085, -1.034, 0.26), SIMD3(0.085, -1.034, 0.26),
-                      SIMD3(0.085, -1.034, 0.46), SIMD3(-0.085, -1.034, 0.46), belfry * 0.92, 0, 0.82)
+            trim.block(0, -1.78, 1.22, 0.14, 0.14, 0.055, belfry, lamp: 1.02)
+            trim.face(SIMD3(-0.090, -1.026, 0.26), SIMD3(0.090, -1.026, 0.26),
+                      SIMD3(0.090, -1.026, 0.47), SIMD3(-0.090, -1.026, 0.47), belfry * 0.92, 0, 0.85)
         case .mosque:
             // Warm sanctuary lantern glow in the front Pishtaq Iwan archway and minaret sherefe balconies.
             let amber = SIMD3<Float>(0.95, 0.74, 0.34)

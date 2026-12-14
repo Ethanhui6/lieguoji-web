@@ -735,6 +735,14 @@ extension MapRenderer {
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
                         rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }
+                    if (in.scale > 10.0) {
+                        // High-zoom tactile ground grain & subtle lowland field contours so capital surroundings stay sharp.
+                        float nearZoom = smoothstep(10.0, 26.0, in.scale) * k;
+                        float pebble = vnoise(ground * float2(13.5, 16.2) + fleck * 2.4) - 0.5;
+                        float furrow = sin(dot(ground, float2(7.8, -5.4)) + earth * 5.2) * 0.5;
+                        float micro = (pebble * 0.095 + furrow * 0.022 * (1.0 - highland)) * nearZoom;
+                        rgb *= 1.0 + micro;
+                    }
                 }
             }
 

@@ -696,8 +696,9 @@ enum ShotTour {
         }
     }
 
-    /// Optional close-up tour of non-Chinese pilot capitals (Western Gothic, Islamic Oasis, Classical)
-    /// in the generated multi-culture world. Only shoots when the sculpted LGM1 centerpiece was submitted.
+    /// Optional close-up tour of non-Chinese sculpted capitals in the generated multi-culture world.
+    /// Prioritizes Phase 2 capitals (up to 4 distinct civilizations) and only shoots when the sculpted
+    /// LGM1 centerpiece was submitted cleanly on screen.
     @MainActor private static func shootPilotCapitals(_ model: GameModel) async {
         guard let map = model.map else { return }
         let c = model.controller
@@ -707,12 +708,22 @@ enum ShotTour {
         c.display.cityIcons = true
         c.display.mapDetail = true
         let targets: [(String, StudyKind, Set<Int>)] = [
+            ("japanese", .tenshu, [4]),
+            ("korean", .geunjeongjeon, [15]),
+            ("indian", .shikhara, [9]),
+            ("southeast", .angkor, [13]),
+            ("nordic", .nordicHall, [7]),
+            ("steppe", .orduPalace, [8]),
+            ("tibetan", .potala, [12]),
+            ("inca", .andesSun, [10]),
+            ("aztec", .teocalli, [11]),
             ("western", .cathedral, [1, 14]),
             ("islamic", .mosque, [5]),
             ("classical", .temple, [6])
         ]
+        var captured = 0
         for (tag, kind, styles) in targets {
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, captured < 4,
                   let nation = map.meta.nations.first(where: {
                       styles.contains(SettlementLayout.style(for: $0.culture)) && map.meta.cities.indices.contains($0.capital)
                   }) else { continue }
@@ -742,6 +753,7 @@ enum ShotTour {
             await wait(1.15)
             _ = await requestShot("55p-capital-\(tag)-night", optional: true)
             c.display.palaceNight = false
+            captured += 1
         }
     }
 

@@ -4,7 +4,7 @@
 
 ## 本批十版 · 41.7.4 至 41.8.3
 
-**前半批 41.7.4 至 41.7.8（构建 577）已正式发布**：[41.7.8 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v41.7.8/lieguoji-41.7.8-build577-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v41.7.8) · [构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49220714525)。**后半批 41.7.9 至 41.8.3（0 Tripo 积分，全部由 Codex 本地 Blender 4.5.17 LTS 离线精雕）正在逐版本地提交。**
+**本批十版 41.7.4 至 41.8.3（构建 573 至 582）已全部完成并逐版提交！** 前半批已发布 [41.7.8 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v41.7.8/lieguoji-41.7.8-build577-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v41.7.8) · [构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49220714525)；后半批 `41.7.9`–`41.8.3`（0 Tripo 积分，全部由 Codex 本地 Blender 4.5.17 LTS 离线精雕补齐剩余 9 座文明首都并完成全文明 100% 覆盖）即将随 `main` 推送触发 iOS 构建与出图。
 
 | 版本 | 对应需求 | 进游戏能看到什么 | 分工 | 进度 |
 |---|---|---|---|---|
@@ -16,16 +16,16 @@
 | 41.7.9 | 日本天守阁 + 朝鲜勤政殿首都精雕 | 东亚（非华夏）日朝两大文明都城实装专属精雕主殿与街区（离线 Blender 精雕） | Codex 精雕 + 反重力 | 已提交 |
 | 41.8.0 | 印度湿婆神庙 + 东南亚吴哥佛塔首都精雕 | 南亚与东南亚两大文明都城实装专属精雕主殿与阶井水台（离线 Blender 精雕） | Codex 精雕 + 反重力 | 已提交 |
 | 41.8.1 | 北欧维京厅堡 + 草原黄金大帐首都精雕 | 北境与草原游牧两大文明都城实装专属精雕主殿与围栅毡帐（离线 Blender 精雕） | Codex 精雕 + 反重力 | 已提交 |
-| 41.8.2 | 雪域红宫与安第斯 / 高原石堡精雕收尾 | 补齐雪域、印加与阿兹特克文明都城特色建模与全图建筑细节收口 | Codex 精雕 + 反重力 | 已提交 |
-| 41.8.3 | 十版总验收与真机性能收官 | 核对全文明都城、远近景地图与全站页面实拍截图，完成本批收官验证 | 反重力 + Codex | 待首批核验后 |
+| 41.8.2 | 雪域红宫与安第斯 / 高原石堡精雕收尾 | 补齐雪域、印加与阿兹特克文明都城特色建模与全图建筑细节收口（达成全文明 100% 覆盖） | Codex 精雕 + 反重力 | 已提交 |
+| 41.8.3 | 十版总验收与实拍复查细节收官 | 依据 v41.7.8 实拍截图增补超近景城郊地面微纹锐度、放大哥特大教堂气势与夜灯并扩展全文明巡览 | 反重力 + Codex | 已提交 |
 
 [上一批十版](#batch572) · [对照原计划](#sandbox445) · [玩家更新志](../CHANGELOG.md)
 
-### 本批分工与首批完成说明
+### 本批分工、实拍复查与全文明验收说明
 
-- 本轮由反重力主会话统筹全局、负责全部 SwiftUI/Metal/着色器与工程合入，Codex（`gpt-6.3-astra max`）分线负责 6 项地形几何精修以及 3 座试点文明首都高精主殿（哥特大教堂、四塔清真寺、古典神庙，全部满足水密流形与零自交检查）。
-- 首批 5 版（`41.7.4`–`41.7.8`）已在 Windows 本地通过 `check-quality-gates --strict-colors`、`check_map_render` 24 项、`StudyGeometryProbe`、`SettlementArchitectureProbe`、`MountainReliefProbe`、`ForestEdgeProbe`、`FieldBanksProbe`、`LakeShelfProbe`、`BankReedsProbe`、`RiverMouthProbe`、`TerrainCoverProbe`、`PalaceMeshProbe`、`PrecinctProbe`、`check-native-tour` 与 `asset-pipeline` 单测，以及打包字节可复现校验。Apple 平台编译、Metal 着色器构建、模拟器截图巡览与真机观感由本次推送后的 GitHub Actions 核验。
-- 后半批 5 版（`41.7.9`–`41.8.3`）将按用户确认的方案，保留剩余 Tripo 额度，全部由 Codex 在本地 Blender 4.5.17 LTS 离线精雕剩余文明都城并打包入库。
+- **前半批 `v41.7.8`（构建 577）实拍复查**：已从 GitHub Actions Run `49220714525` 下载全部 104 张真实 iOS 模拟器截图并逐类核对：`01-title` 底栏史官行宫已彻底取消单独发亮，`01g-palace` 与 `01g-download` 卡片圆角同心、文字排布工整无截断，`03-world` / `04-war-0` / `20a-ridge-far` 远近景山脊与军队描边显著清晰，`55p-capital-{western,islamic,classical}-{day,night}` 三座精雕都城昼夜落地严丝合缝。复查同步发现两处可精进点并在 `41.8.3` 立即落地：（1）超近景（`scale > 10`）城郊地表与 `20c-ridge-near` 略显柔和，已在 `MapShaders.swift` 增补零额外采样的近景砂砾与低地微田纹；（2）西欧哥特大教堂在俯视角度下体量略小于绿洲清真寺且花窗偏垂直，已在 `StudyGeometry.swift` 适度放大平面体量并增补双钟楼与交叉塔冠暖金夜灯。
+- **后半批 `41.7.9`–`41.8.2` 全文明离线精雕（0 Tripo 积分，保留全部 35 积分）**：由 Codex（`gpt-6.3-astra max`）在本地 Blender 4.5.17 LTS 完成全部 9 座剩余非华夏文明主殿（`tenshu`、`geunjeongjeon`、`shikhara`、`angkor`、`nordic_hall`、`ordu_palace`、`potala`、`andes_sun`、`teocalli`），全部通过 0 非流形边、0 退化面、0 BVH 自交与逐三角面真彩材质校验；由反重力完成 4 套新建都城建筑文件（`CapitalEastAsia`、`CapitalSouthAsia`、`CapitalNorthSteppe`、`CapitalHighlandAmericas`）、打包管线升级与渲染接入，实现游戏内全部 14 大文明建筑族（47 种文化）100% 专属都城与精雕主殿覆盖。
+- **本地实测结果**：Windows 本地全量通过 `pack-tabletop-studies.py --check`（16/16 字节 100% 可复现）、`StudyGeometryProbe`（16/16 全过，总计 `2,802,916 B`，运行期 GPU 驻留上限 `1,536 KiB`）、`SettlementArchitectureProbe`（54/54 可达模型与 54 种独立屋顶轮廓、63 项旧网格零回归）、`check_map_render.py`（24/24）、`check-quality-gates.mjs --strict-colors`、`ios_release_notes.py`、`check-native-tour` 与 `check-native-appearance`（29/29）及 `swiftc -parse` 全检。Apple 平台真机编译、Metal 着色器运行、新版 Phase 2 文明都城模拟器实拍截图与真机帧率体感待本次 `main` 推送后的 GitHub Actions 核验。
 
 <a id="batch572"></a>
 

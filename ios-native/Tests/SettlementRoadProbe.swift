@@ -81,6 +81,8 @@ import LieguojiCore
         var extended = 0, tapered = 0
         var sample = [String:Int]()
         var landings = [String](), compact = [String](), remaining = 0
+        var walkwayCities = Set<Int>(), rescued = Set<String>()
+        var outsideWalks = 0, curvedWalks = 0
         var bounds = [Int:(P,Float)]()
         layout.forEachTownFootprint { city,center,radius in bounds[city] = (center,radius) }
         var aligned = 0, restoredHome = 0
@@ -114,6 +116,33 @@ import LieguojiCore
                     return Int(map.province[cell]) == c.province
                 }
                 let path = site.quayWalk(to:bank)
+                let scale = site.factor*bank.quayScale
+                let steps = [path.start,path.near,path.mid,path.far,path.end]
+                for (a,b) in zip(steps,steps.dropFirst()) where a != b {
+                    let d = b-a, length = hypot(d.x,d.y)
+                    guard length > 0.001 else { continue }
+                    let side = P(-d.y,d.x)*(scale/length)
+                    for t: Float in [0.25,0.5,0.75] {
+                        let p = a+d*t
+                        guard !site.contains(p) else { continue }
+                        let basis = SIMD4<Float>(lens.basis)
+                        let raw = p-P(basis.y,basis.x)*(0.012*scale*basis.w/basis.z)
+                        let ground = SettlementGrade.unproject(raw,around:site.center,slope:site.grade,camera:lens)
+                        guard !site.containsBuilding(ground), !site.containsWaterfront(raw) else { continue }
+                        check(raw)
+                        precondition(site.containsRiverWalk(raw,camera:lens))
+                        walkwayCities.insert(i)
+                        if path.near != path.mid { curvedWalks += 1 }
+                        if home(site.center), !home(raw) { rescued.insert(c.name) }
+                        let clear = raw+side*0.25
+                        if !site.containsRiverWalk(clear,camera:lens), !site.contains(clear),
+                           inspection.cityProvince(at:clear,map:map) == nil {
+                            precondition(inspection.pressProvince(at:clear,map:map,picker:picker) ==
+                                         bare.pressProvince(at:clear,map:map,picker:picker))
+                            outsideWalks += 1
+                        }
+                    }
+                }
                 if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
                 let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜","广州"]
                 if !modern && c.name == "广州" && c.province == 251 {
@@ -322,6 +351,9 @@ import LieguojiCore
         precondition(foreign > 0 && piers > 0)
         print("Same emblem and street centres",inspected,"offset from original target",aligned,"back on home ground",restoredHome)
         print("Home river landings",landings,"compact",compact,"remaining border paths",remaining)
+        precondition(!walkwayCities.isEmpty && curvedWalks > 0 && outsideWalks > 0)
+        print("Walks beyond buildings",walkwayCities.count,"curved samples",curvedWalks,
+              "off-path checks",outsideWalks,"different underlying ground",rescued.sorted())
         precondition(!landings.isEmpty)
         print("Matching tap and press",inspected,"foreign ground",foreign,"display-only seats",drySeats,"pier tips",piers)
         precondition(inlandTurns+harbourTurns > 0)

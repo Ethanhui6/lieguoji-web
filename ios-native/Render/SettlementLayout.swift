@@ -142,6 +142,28 @@ struct SettlementLayout: Sendable {
             }
             return y <= 0 && y >= -1.45 && abs(x) <= (bank.sea ? 1.62 : 1.38)
         }
+
+        /// The walk is flat like the pier, not on the sloping district.
+        /// Match the four actual paving strips, including their small end
+        /// overlaps. A bend never gives the town the whole enclosing box.
+        func containsRiverWalk(_ raw: SIMD2<Float>, camera: MapCamera) -> Bool {
+            guard let bank, !bank.sea, !bank.lake else { return false }
+            let delta = raw-center, reach = bank.distance+2*factor
+            guard abs(delta.x) <= reach, abs(delta.y) <= reach else { return false }
+            let scale = factor*bank.quayScale, b = SIMD4<Float>(camera.basis)
+            guard scale > 0, b.z > 0 else { return false }
+            let p = raw + SIMD2(b.y,b.x)*(0.012*scale*b.w/b.z)
+            func paved(_ a: SIMD2<Float>, _ end: SIMD2<Float>) -> Bool {
+                let d = end-a, v = p-a, length = hypot(d.x,d.y)
+                guard length > 0.001 else { return false }
+                let along = d.x*v.x+d.y*v.y, margin = 0.09*scale*length
+                return along >= -margin && along <= length*length+margin &&
+                       abs(d.x*v.y-d.y*v.x) <= 0.16*scale*length
+            }
+            let path = quayWalk(to:bank)
+            return paved(path.start,path.near) || paved(path.near,path.mid) ||
+                   paved(path.mid,path.far) || paved(path.far,path.end)
+        }
     }
 
     /// Screen-space circles in draw order, shared with a gesture until the
@@ -205,7 +227,16 @@ struct SettlementLayout: Sendable {
                 // no authority to create a port, a gate or an army order.
                 return site.province
             }
-            return emblems.province(at:raw,camera:camera,map:map)
+            if let hit = emblems.province(at:raw,camera:camera,map:map) { return hit }
+            // Existing buildings, quays and emblems keep priority over a
+            // footpath. This fallback is for inspection, never march orders.
+            for site in sites where site.containsRiverWalk(raw,camera:camera) {
+                guard map.meta.cities.indices.contains(site.city),
+                      map.meta.provinces.indices.contains(site.province),
+                      map.meta.cities[site.city].province == site.province else { continue }
+                return site.province
+            }
+            return nil
         }
 
         func pressProvince(at raw: SIMD2<Float>, map: WorldMap, picker: CellPicker) -> Int? {

@@ -2,7 +2,12 @@
 /// beds meet at shared vertices so tilting the camera cannot open cracks.
 enum FieldBanks {
     typealias V = SIMD3<Float>
-    static func mesh() -> [PalaceMesh.Vertex] {
+    static func growth(at scale: Float) -> Float {
+        let f = min(1,max(0,(scale-9.5)/4.5))
+        return f*f*(3-2*f)
+    }
+
+    static func mesh(overview: Bool = false) -> [PalaceMesh.Vertex] {
         var mesh = [PalaceMesh.Vertex]()
         // min x, max x, cross-field position, elevation above the plain.
         let sections: [SIMD4<Float>] = [
@@ -22,10 +27,14 @@ enum FieldBanks {
             if column == 1 { return V(0.08-s.z*0.24,s.z-0.09,s.w) }
             return V(s.y,s.z*0.91+0.07,s.w)
         }
-        for i in 0..<tint.count {
+        // From town height the narrow shoulders share their neighbouring
+        // bed colour. The outside corners and channel never change position.
+        let rows = overview ? [0,2,5,6,8,10] : Array(sections.indices)
+        for k in 0..<(rows.count-1) {
+            let i = rows[k], next = rows[k+1]
             let crop = i == 2 || i == 8
             for j in 0..<2 {
-                let a = point(i,j), b = point(i,j+1), c = point(i+1,j+1), d = point(i+1,j)
+                let a = point(i,j), b = point(i,j+1), c = point(next,j+1), d = point(next,j)
                 let dye = j == 0 ? tint[i] : tint[i] * (crop ? 0.87 : 0.94)
                 let paint = SIMD4<Float>(dye, crop ? 1 : 0)
                 for p in [a,b,c, a,c,d] {

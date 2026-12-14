@@ -169,14 +169,16 @@ extension MapRenderer {
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
         point.x *= turn.z;
-        bool onRidge = offset.w == -0.375;
+        bool terrace = offset.w == -0.4375;
+        bool onRidge = offset.w == -0.375 || terrace;
         point.y *= onRidge ? 1.0 : offset.z;
         point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
         if (onRidge) {
             // Attach to the same world vertex at every zoom and relief setting.
             // Sink the lower rim just below the tangent to bury the base seam.
             float lift = ridgeHeight(float4(scene.xy,offset.z,turn.w),smoothstep(8.0,20.0,u.scale),u);
-            point.z += lift + dot(offset.xy,point.xy)*(lift/max(0.001,offset.z)) - 0.025*scene.w;
+            float footing = terrace ? 0.012 : -0.025;
+            point.z += lift + dot(offset.xy,point.xy)*(lift/max(0.001,offset.z)) + footing*scene.w;
         } else {
             point.z *= turn.w;
         }
@@ -199,7 +201,8 @@ extension MapRenderer {
         float3 day = v[id].paint.xyz;
         // Only the crop beds follow the growing season. The clay banks
         // and the channel keep their materials along the whole bend.
-        if (offset.w == -0.25 && v[id].paint.w > 0.5) {
+        if ((offset.w == -0.25 || terrace) && v[id].paint.w > 0.5) {
+            day *= mix(float3(0.89,0.95,0.84),float3(1.10,1.03,1.02),district);
             day *= mix(float3(1.0), float3(0.81,1.05,0.84), u.seasonWeights.z);
             day = mix(day, float3(0.82,0.66,0.31), u.seasonWeights.w * (0.44 + 0.31 * district));
             day = mix(day, float3(0.55,0.49,0.37), u.seasonWeights.x * 0.74);

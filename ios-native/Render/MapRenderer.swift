@@ -475,6 +475,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private static let groundMeshes = GroundPatch.allCases.map { $0.mesh() }
     private static let bankMesh = BankReeds.mesh()
     private static let fieldMesh = FieldBanks.mesh()
+    private static let townFieldMesh = FieldBanks.mesh(overview:true)
 
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
@@ -508,13 +509,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     private func drawLandscapePlots(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
-        guard u.scale > 14, u.seaTint.w > 0, extraRivers == nil else { return }
+        let fieldGrowth = FieldBanks.growth(at:u.scale)
+        guard fieldGrowth > 0, u.seaTint.w > 0, extraRivers == nil else { return }
         prepareLandscapePlots()
         guard let assets = palaceAssets, let restore = noDepthState else { return }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let x = Float(camera.centerX), y = Float(camera.centerY)
         let w = Float(half.x) + 1.7, h = Float(half.y) + 1.7
-        let close = min(1,(u.scale - 14)/7)
+        let close = max(0,min(1,(u.scale - 14)/7))
         let growth = close * close * (3 - 2*close)
         var bound = false
         @discardableResult
@@ -530,16 +532,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if site.x > x+w || groveBatch.count == limit { break }
                 guard abs(site.y-y) <= h else { continue }
                 let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x*0.17 + site.y*0.32)) : 1
-                let foot = terrain ? landscapePlots.supports[SIMD2(site.x,site.y)] : nil
+                let foot = (terrain || field) ? landscapePlots.supports[SIMD2(site.x,site.y)] : nil
                 let offset: SIMD4<Float>
                 if let foot {
-                    offset = SIMD4(foot.x,foot.y,foot.z,-0.375)
+                    offset = SIMD4(foot.x,foot.y,foot.z,field ? -0.4375 : -0.375)
                 } else {
                     offset = SIMD4(0,0,width,field ? -0.25 : 0)
                 }
                 groveBatch.append(PalaceAssets.Placement(
-                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*growth),
-                    basis:SIMD4(cos(site.w),sin(site.w),1,foot?.w ?? 1),offset:offset))
+                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*(field ? fieldGrowth : growth)),
+                    basis:SIMD4(cos(site.w),sin(site.w),field && foot != nil ? width : 1,foot?.w ?? 1),offset:offset))
             }
             guard !groveBatch.isEmpty else { return 0 }
             // Both inline arguments must fit under Metal's 4 KiB limit.
@@ -560,13 +562,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:groveBatch.count)
             return groveBatch.count
         }
-        var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
-        for i in Self.groundMeshes.indices where remaining > 0 {
-            let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)
-            remaining -= used
+        if growth > 0 {
+            var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
+            for i in Self.groundMeshes.indices where remaining > 0 {
+                let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)
+                remaining -= used
+            }
+            draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
         }
-        draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
-        draw(landscapePlots.fields, mesh:Self.fieldMesh, limit:32, field:true)
+        let beds = u.scale < 14 ? Self.townFieldMesh : Self.fieldMesh
+        draw(landscapePlots.fields, mesh:beds, limit:32, field:true)
         if bound { encoder.setDepthStencilState(restore) }
     }
 

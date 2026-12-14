@@ -228,6 +228,14 @@ struct LandscapePlots {
             // Preserve tree and shore placements before considering any plots.
             return map.biome[i] <= 4 || map.meta.provinces[province].terrain == "plain"
         }
+        // A high river terrace is possible only on a settled, grassy
+        // bench. The final test uses the actual rock mesh and river below.
+        func riverBench(_ i: Int) -> Bool {
+            guard relief != nil, (44...60).contains(map.elevation[i]),
+                  (3...4).contains(map.biome[i]) else { return false }
+            let province = Int(map.province[i])
+            return map.meta.provinces.indices.contains(province) && settled.contains(province)
+        }
         var grades = [P](repeating:.zero,count:n)
         var unsuitable = Set<Int>()
         var cliff = [Bool](repeating:false,count:n)
@@ -253,7 +261,7 @@ struct LandscapePlots {
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
             let rise = Float(map.elevation[b]) - Float(map.elevation[a])
             if abs(rise) > 12 { cliff[a] = true; cliff[b] = true }
-            guard rise != 0 && (plain(a) || plain(b)) else { continue }
+            guard rise != 0 && (plain(a) || plain(b) || riverBench(a) || riverBench(b)) else { continue }
             let d = P(map.sites[b*2]-map.sites[a*2],map.sites[b*2+1]-map.sites[a*2+1])
             let slope = d * (rise / max(1,d.x*d.x+d.y*d.y))
             grades[a] += slope
@@ -294,7 +302,31 @@ struct LandscapePlots {
         }
         let phase = Float(seed & 1023) * (2 * Float.pi / 1024)
         var high = Set<P>()
+        // Reserve candidates before scattering the grass. Reuse the same
+        // ridge vertex scan, and the existing field quota for accepted beds.
+        var terraces = [Int:Site]()
+        if relief != nil && !map.rivers.isEmpty {
+            cells.take(256) { i in
+                guard riverBench(i), !cliff[i] else { return false }
+                let p = P(map.sites[2*i],map.sites[2*i+1])
+                let h = hash(i), g = grades[i]
+                let inclination = hypot(g.x,g.y)
+                let scale = 0.70 + 0.004*Float((h >> 8) & 63)
+                let radius = 1.51*scale
+                guard inclination < 2.1, p.x > radius, p.y > radius,
+                      p.x < map.width-radius, p.y < map.height-radius,
+                      !(woods?.contains(p) ?? blocked.contains(p)),
+                      inside(p,i,radius:radius), let bank = water.nearest(to:p,within:9.5),
+                      hypot(bank.x-p.x,bank.y-p.y) > radius+0.16 else { return false }
+                let jitter = Float((h >> 16) & 255)/255 - 0.5
+                let turn = inclination > 0.035 ? atan2(-g.x,g.y) : atan2(bank.x-p.x,p.y-bank.y)
+                terraces[i] = Site(p.x,p.y,scale,turn+jitter*0.12)
+                high.insert(p)
+                return true
+            }
+        }
         cells.take(2048) { i in
+            guard terraces[i] == nil else { return false }
             let onRidge = map.elevation[i] >= 44
             guard onRidge || !unsuitable.contains(i) else { return false }
             guard let kind = GroundPatch(map,cell:i), map.elevation[i] >= 21 else { return false }
@@ -316,7 +348,11 @@ struct LandscapePlots {
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
                   !reserved, inside(p,i,radius:radius),
                   water.nearest(to:p,within:radius+0.12) == nil else { return false }
-            if onRidge { high.insert(p) }
+            if onRidge {
+                // Terraces and vegetation share the same support budget.
+                guard high.count < 2048 else { return false }
+                high.insert(p)
+            }
             if kind == .pine && !onRidge { result.trees.append(site) }
             else { result.ground[kind.rawValue].append(site) }
             return true
@@ -430,6 +466,15 @@ struct LandscapePlots {
             return true
         }
         cells.take(1024) { i in
+            if let terrace = terraces[i] {
+                let p = P(terrace.x,terrace.y)
+                guard let base = result.supports[p], base.z > 0,
+                      base.x*base.x + base.y*base.y < 0.0225, spaceForField(p) else { return false }
+                result.fields.append(terrace)
+                terraces.removeValue(forKey:i)
+                claim(p)
+                return true
+            }
             guard plain(i), !unsuitable.contains(i) else { return false }
             let h = hash(i)
             guard h & 3 != 0 else { return false }
@@ -437,7 +482,7 @@ struct LandscapePlots {
             let scale = 0.76 + 0.004*Float((h >> 8) & 63)
             let radius = 1.51 * scale
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                  !blocked.contains(p), spaceForField(p),
+                  !blocked.contains(p), woods?.contains(p) != true, spaceForField(p),
                   inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { return false }
             let g = grades[i]
             let inclination = hypot(g.x,g.y)
@@ -447,6 +492,11 @@ struct LandscapePlots {
             result.fields.append(Site(p.x,p.y,scale,turn))
             claim(p)
             return true
+        }
+        // Drop unused supports when a nearby patch or the global field
+        // quota wins. Only confirmed visible landforms survive preparation.
+        for unused in terraces.values {
+            result.supports.removeValue(forKey:P(unused.x,unused.y))
         }
         result.fields.sort(by:ordered)
         return result

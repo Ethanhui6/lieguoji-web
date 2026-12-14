@@ -14,9 +14,13 @@ enum SettlementArchitecture {
         case hillFort, riverFair, promenade
         case courtLane, marketLane, modernMews
         case passMarket, merchantYard
+        case coastalDepot, riverArcade
 
         var id: Int { SettlementArt.count + rawValue }
-        var localTown: Bool { (Self.hillFort.rawValue...Self.modernMews.rawValue).contains(rawValue) }
+        var localTown: Bool {
+            (Self.hillFort.rawValue...Self.modernMews.rawValue).contains(rawValue)
+                || self == .coastalDepot || self == .riverArcade
+        }
         var core: Bool { rawValue <= Self.hillStation.rawValue || rawValue >= Self.hillFort.rawValue }
         /// Catalog captions describe the authored scene, not construction
         /// records, historical landmark claims or a new production bonus.
@@ -62,6 +66,8 @@ enum SettlementArchitecture {
             case .modernMews: return "近现代小城 · 连排砖楼、里巷与转角阳台"
             case .passMarket: return "近代山城 · 石阶、坡顶客栈与低街铺面"
             case .merchantYard: return "近代商镇 · 穿院货栈、横巷与沿街商行"
+            case .coastalDepot: return "古代海城 · 高台仓院、石阶与临港货巷"
+            case .riverArcade: return "古代河镇 · 沿岸廊市、进深窄院与过街小巷"
             }
         }
     }
@@ -146,7 +152,8 @@ enum SettlementArchitecture {
         }
 
         func plan(city: Int, era: String, modern: Bool, capital: Bool, waterfront: Bool, alternate: Bool,
-                  small: Bool = false, grade: SIMD2<Float> = .zero, mainStreet: SIMD2<Float>? = nil) -> Plan {
+                  small: Bool = false, grade: SIMD2<Float> = .zero, mainStreet: SIMD2<Float>? = nil,
+                  shore: SettlementLayout.Shore? = nil) -> Plan {
             guard !capital, sites.indices.contains(city) else { return Plan() }
             let site = sites[city]
             let trading = site.populated || site.junction
@@ -191,6 +198,18 @@ enum SettlementArchitecture {
             }
             switch site.style {
             case 0:
+                // Use the same full-size frontage as the street orientation,
+                // even while the landing is too small to draw. Lakes have
+                // their own bank and never qualify as open-coast depots.
+                if small && waterfront {
+                    let steep = grade.x*grade.x + grade.y*grade.y >= 0.024*0.024
+                    if shore == .sea && (steep || site.reserves || (trading && alternate)) {
+                        return Plan(.coastalDepot, .wares)
+                    }
+                    if shore == .river && (site.populated || site.pattern == 1 || (site.pattern == 2 && site.junction && alternate)) {
+                        return Plan(.riverArcade, .wares)
+                    }
+                }
                 if waterfront { return Plan(alternate && site.junction ? nil : .riverFair, .wares) }
                 if small && !site.upland && site.pattern != 0 {
                     return Plan(site.pattern == 1 ? .courtLane : .marketLane)
@@ -566,6 +585,50 @@ private final class CityMasonry {
                 if detail {
                     for i in 0..<4 { block(s*(0.531+Float(i)*0.416),2.303,0.298,0.169,0.127,0.077,stone) }
                     tree(s*0.624,1.643,0.61,evergreen:true)
+                }
+            case .coastalDepot:
+                // The upper storehouses and their steps open onto the cross
+                // street. Two parallel cargo lanes run down to the dry apron.
+                yard(x,-1.37,2.14,2.23,clay*1.15)
+                block(x,-1.78,0,2.13,1.36,0.227,stone)
+                shop(x,-1.87,2.01,1.03,s < 0 ? 0.66 : 0.47,wall,roof:slate,z:0.227)
+                staircase(x,-0.73,0.93,0.74,0.227)
+                for end in sides {
+                    block(x+end*0.79,-1.216,0.227,0.52,0.14,0.093,limestone)
+                }
+                yard(x,1.39,0.67,2.50,stone*1.18,0.012)
+                bay(s*2.051,1.39,turn:s)
+                shop(0,0,1.96,0.69,0.381,wood,roof:slate)
+                bay(0,0)
+                shop(s*0.741,0.836,0.724,0.927,0.333,limestone,roof:green)
+                block(s*0.761,1.938,0,0.709,0.81,0.107,wood)
+                for t in sides {
+                    block(s*0.761,1.935+t*0.173,0.107,0.51,0.30,0.157,clay)
+                    if detail {
+                        block(s*0.761,1.935+t*0.173,0.264,0.071,0.30,0.014,wood)
+                        block(x+t*0.718,-1.421,0.227,0.41,0.063,0.361,wood)
+                    }
+                }
+            case .riverArcade:
+                // Long narrow lots face a shared courtyard. The transverse
+                // gallery follows the shore and leaves a passage at each end.
+                yard(x,-1.4,0.637,2.40,clay*1.17)
+                for end in sides {
+                    bay(x+end*0.705,-1.423,turn:end)
+                    shop(0,0,2.045,0.77,end == s ? 0.491 : 0.328,wall,roof:end == s ? slate : green)
+                    bay(0,0)
+                }
+                block(x,-2.312,0,0.653,0.133,0.221,limestone)
+                yard(x,1.28,2.179,2.05,stone*1.23)
+                shop(x,0.819,2.094,0.81,0.604,limestone,roof:slate,floors:2)
+                colonnade(x,1.837,1.897,0,0.343,5,beam)
+                hip(x,1.566,0.401,2.132,0.898,0.163,green)
+                for end in sides {
+                    block(x+end*0.663,1.419,0,0.48,0.248,0.189,wood)
+                    if detail {
+                        block(x+end*0.663,1.419,0.189,0.372,0.186,0.077,clay)
+                        block(x+end*0.681,2.146,0,0.59,0.088,0.104,stone)
+                    }
                 }
             case .riverFair:
                 // Deep shop fronts and shallow roadside stalls. All of this

@@ -3,12 +3,14 @@ import LieguojiCore
 
 /// Coordinates used to draw a settlement never replace the city's simulation or route anchor.
 struct SettlementLayout: Sendable {
+    enum Shore: UInt8, Sendable { case sea, river, lake }
     struct Bank: Equatable, Sendable {
         let point: SIMD2<Float>
         let outward: SIMD2<Float>       // from the dry plot towards the water
         let sea: Bool
         let distance: Float
         var lake = false
+        var shore: Shore { lake ? .lake : (sea ? .sea : .river) }
         // A second existing street may reach the same landing without
         // crossing a boundary. The pier itself still faces the river.
         var streetAxis: SIMD2<Float>?
@@ -55,6 +57,7 @@ struct SettlementLayout: Sendable {
         var alternateQuay = false
         // Keep the street direction even before the landing is large enough to draw.
         var frontageDirection: SIMD2<Float>? = nil
+        var frontageKind: Shore? = nil
         // The province's logical centre can be wet on older terrain.
         // A dry rendering of it never creates a gate for the army layer.
         var displayOnly = false
@@ -1465,7 +1468,8 @@ struct SettlementLayout: Sendable {
             if p.x < -extent || p.y < -extent || p.x > viewport.width+extent || p.y > viewport.height+extent { continue }
             // Above the growth band both checks use exactly the same lot.
             let full = min(ceiling,plot.room/radius)
-            let facing = (full == factor ? waterfront : plot.frontage(factor: full, radius: radius))?.outward
+            let frontage = full == factor ? waterfront : plot.frontage(factor: full, radius: radius)
+            let facing = frontage?.outward
             // The same plot must keep its LOD across a change of era,
             // including while the camera is inside the hysteresis band.
             let detailRoom: Float = capital == true ? 3.20 : radius * target
@@ -1480,7 +1484,7 @@ struct SettlementLayout: Sendable {
                                     shape: palace ? 3 : (modern ? 2 : plot.localStyle),detailed: high,
                                     bank: waterfront,variation: plot.variation,grade: plot.grade,medium: medium,
                                     alternateWard: plot.alternateWard,alternateQuay: plot.alternateQuay,
-                                    frontageDirection: facing, displayOnly: plot.displayOnly,
+                                    frontageDirection: facing, frontageKind: frontage?.shore, displayOnly: plot.displayOnly,
                                     mainStreet: plot.mainStreet)
             let rank = palace ? 0 : (capital != nil ? 1 : (plot.isSeat ? 2 : 3))
             candidates.append((rank,instance))

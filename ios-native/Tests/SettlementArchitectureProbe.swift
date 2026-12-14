@@ -128,6 +128,17 @@ import LieguojiCore
             selected.insert(core(street * -0.023,street)!)
             selected.insert(core(.zero,street)!)
         }
+        for shore in [SettlementLayout.Shore.sea, .river, .lake] {
+            func town(_ small: Bool, _ modern: Bool = false) -> Arch.Plan {
+                index.plan(city:0,era:modern ? "ww2" : "medieval",modern:modern,capital:false,
+                           waterfront:true,alternate:false,small:small,grade:SIMD2(0.029,0),shore:shore)
+            }
+            let expected: Model = shore == .sea ? .coastalDepot : (shore == .river ? .riverArcade : .riverFair)
+            precondition(town(true) == Arch.Plan(expected, .wares))
+            precondition(town(false) == Arch.Plan(.riverFair, .wares))
+            precondition(town(true,true) == town(false,true))
+            selected.insert(expected.id)
+        }
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)
     }
@@ -189,7 +200,8 @@ import LieguojiCore
         var rows = ["id\tcity\tstyle\tera\tshore\tjunction\tpopulated\treserves\tcentre\tward\tfactor\tnear\tgrade\tanchor\tdrawn\tlanes"]
         var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
         var smallTowns = [Int: Int]()
-        var samples = [Town]()
+        var depots = [String](), galleries = [String](), lakes = 0
+        var samples = [Town](), shoreline = [Town]()
         var inland = [Town](), stepped = 0, yards = 0
         let gatehouse = Arch.marketGate()
         var walls = 0, entrances = 0, roadsAtWalls = 0, served = 0
@@ -205,14 +217,14 @@ import LieguojiCore
             func plan(_ s:SettlementLayout.Instance) -> Arch.Plan {
                 arch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
                           waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium,
-                          grade:s.grade,mainStreet:s.mainStreet)
+                          grade:s.grade,mainStreet:s.mainStreet,shore:s.frontageKind)
             }
             let p = plan(s)
             let after = secondMap.meta.cities[id]
             precondition(after.id == c.id && after.name == c.name && after.province == c.province)
             precondition(secondArch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
                                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium,
-                                         grade:s.grade,mainStreet:s.mainStreet) == p)
+                                         grade:s.grade,mainStreet:s.mainStreet,shore:s.frontageKind) == p)
             let hasSite = sacred.contains(c.province) && layout.firstCity[c.province] == id
             let original = SettlementArt.centre(s.shape,alternate:s.alternateWard)
             let centre = hasSite ? original : (p.centre ?? original)
@@ -241,6 +253,35 @@ import LieguojiCore
             }
             let live = (layout.roads?.links[id] ?? []).compactMap { layout.roads?.lane($0,site:s) }
             let lanes = live.count
+            if !modern && site.style == 0 && !s.medium && !hasSite && s.shape != 3, let kind = s.frontageKind {
+                precondition(s.bank?.shore == kind && ward == -1)
+                let old = arch.plan(city:id,era:era,modern:false,capital:false,waterfront:true,
+                                    alternate:s.alternateWard,small:true)
+                shoreline.append(Town(style:site.style,at:s.anchor,before:old.centre ?? original,after:centre))
+                if kind == .lake {
+                    precondition(old == p)
+                    lakes += 1
+                }
+                if centre == Model.coastalDepot.id || centre == Model.riverArcade.id {
+                    if centre == Model.coastalDepot.id {
+                        precondition(kind == .sea)
+                        depots.append(c.name)
+                    } else {
+                        precondition(kind == .river)
+                        galleries.append(c.name)
+                    }
+                    let q = s.quarterTurn, mirror: Float = (s.variation & 4) == 0 ? 1 : -1
+                    for v in Arch.mesh(centre,detail:true) where v.paint.w == 0 {
+                        let x = v.site.x*mirror, y = v.site.y
+                        let at = s.center+SIMD2(x*q.x-y*q.y,x*q.y+y*q.x)*s.factor
+                        precondition(s.contains(at) && map.isLand(pick.cell(atX:at.x,y:at.y)!), "Offsite \(c.name)")
+                    }
+                    if let mid = item(11) {
+                        precondition(mid.frontageKind == kind && plan(mid) == p && mid.center == s.center)
+                    }
+                    if s.displayOnly { precondition(lanes == 0) }
+                }
+            }
             if ward == Model.walledMarket.id, let roads = layout.roads {
                 walls += 1
                 let drawn = SettlementRoutes([s],roads:roads)
@@ -319,6 +360,10 @@ import LieguojiCore
             precondition(stepped > 0 && yards > 0)
             compare(inland,label:"Modern inland centres")
             print("Hillside markets",stepped,"merchant yards",yards)
+        } else {
+            compare(shoreline,label:"Waterfront small towns")
+            print("Coastal depots",depots.count,depots,"river galleries",galleries.count,galleries,"lakes retained",lakes)
+            precondition(!depots.isEmpty && !galleries.isEmpty && lakes > 0)
         }
         print("Small towns without an outer ward:",smallTowns)
         print("Archive:",era,"total",total,"palaces",capitals,"road-facing",streetFaces,"new meshes",faces.sorted(),"index ms",indexMS)
@@ -346,7 +391,8 @@ import LieguojiCore
             precondition(profiles.insert(middleProfile).inserted, "Duplicate silhouette \(model)")
             precondition(near.count > mid.count && nearProfile.contains(where:{$0>0}))
             let bytes = (mid.count+near.count)*MemoryLayout<V>.stride
-            if model == .courtLane || model == .marketLane || model == .modernMews {
+            if model == .courtLane || model == .marketLane || model == .modernMews
+                || model == .coastalDepot || model == .riverArcade {
                 precondition(mid.count/3 <= 500 && near.count/3 <= 1250)
             }
             rows.append("\(model.id)\t\(model.caption)\t\(mid.count/3)\t\(near.count/3)\t\(bytes)")

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.6.0 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】州界交锋可从相邻两州分别查看。在军情里选一侧就能找到这场交锋，邻州军团单列，兵力不会算进本州。
+// 41.6.1 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】古代小城随水岸有了不同街景。温州、泉州能见到高台仓院和货巷，夷陵等河镇添了临水廊市与窄院。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

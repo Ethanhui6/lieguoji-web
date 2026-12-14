@@ -433,7 +433,9 @@ struct SettlementLayout: Sendable {
         for step in 0...48 {
             for side: Float in [-1,1] where step != 0 || side < 0 {
                 let probe = bank.point+tangent*(side*Float(step)*f*0.125)-bank.outward*(f*1.4)
-                guard let foot = step == 0 ? bank.point : river.nearest(to:probe,within:f*2.5) else { continue }
+                // Behind the inside of a bend the water can retreat a little
+                // farther from the tangent. Keep all lot and bank limits.
+                guard let foot = step == 0 ? bank.point : river.nearest(to:probe,within:f*3) else { continue }
                 let delta = foot-plot.center, offset = foot-probe
                 let distance = hypot(delta.x,delta.y), gap = hypot(offset.x,offset.y)
                 guard gap > f*0.08, distance >= bank.distance-0.001,
@@ -454,9 +456,21 @@ struct SettlementLayout: Sendable {
         }
         // Keep every existing full-size solution. Reuse the projected
         // shoreline positions instead of searching the river index again.
-        for scale: Float in [0.85,0.70] {
+        for scale: Float in [0.85,0.70,0.58,0.48] {
+            // A smaller shed must still have a usable walk. A turn near
+            // the water can put the dry end beside a different side street
+            // even when the tip of the quay is straight ahead.
+            if scale < 0.70 && f*scale < 0.20 { break }
             for var edge in alternatives {
                 edge.quayScale = scale
+                if accepts(edge) { return (edge,size.radius,full) }
+                guard scale < 0.70, edge.streetAxis == nil else { continue }
+                let n = edge.outward, end = site.quayLane(to:edge).end-plot.center
+                let eastWest = abs(n.x) > abs(n.y)
+                let side = eastWest ? P(0,end.y) : P(end.x,0)
+                let clear = eastWest ? abs(end.x) > site.half.x : abs(end.y) > site.half.y
+                guard clear, square(side) > f*f*0.04 else { continue }
+                edge.streetAxis = side
                 if accepts(edge) { return (edge,size.radius,full) }
             }
         }

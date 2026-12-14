@@ -146,6 +146,24 @@ import LieguojiCore
                 }
                 if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
                 let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜","广州"]
+                if (modern && c.name == "枣庄") || (!modern && c.name == "渝州") {
+                    let gates = (roads.links[i] ?? []).compactMap { roads.approach($0,site:site)?.gate }
+                    print("Narrow bank",c.name,site.center,bank.point,"scale",bank.quayScale,"gates",gates)
+                    precondition(gates.count >= (modern ? 2 : 3) && bank.quayScale < 1)
+                    let n = bank.outward, tangent = P(-n.y,n.x)
+                    for side: Float in [-1,-0.5,0,0.5,1] {
+                        let lip = bank.point+tangent*(1.38*scale*side)
+                        let a = lip-n*(0.06*scale), b = lip-n*(1.45*scale)
+                        precondition(home(a) && home(b) && roads.drySetback(from:a,to:b))
+                    }
+                    for (a,b) in zip(steps,steps.dropFirst()) where a != b {
+                        let d = b-a, side = P(-d.y,d.x)*(0.15*scale/hypot(d.x,d.y))
+                        for offset in [-side,P.zero,side] {
+                            precondition(roads.drySetback(from:a+offset,to:b+offset))
+                            for u: Float in [0,0.25,0.5,0.75,1] { precondition(home(a+offset+d*u)) }
+                        }
+                    }
+                }
                 if !modern && c.name == "广州" && c.province == 251 {
                     precondition(!home(site.anchor) && home(site.center) && home(path.start) && home(path.end))
                     let gates = (roads.links[i] ?? []).compactMap { roads.approach($0,site:site)?.gate.rawValue }

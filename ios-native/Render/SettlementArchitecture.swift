@@ -348,7 +348,7 @@ enum SettlementArchitecture {
         default: break
         }
         let kit = CityMasonry(detail)
-        if model.core { kit.centre(model, marking: marking) } else { kit.outskirts(model) }
+        if model.core { kit.centre(model, marking: marking) } else { kit.outskirts(model, marking: marking) }
         return kit.vertices
     }
 }
@@ -845,7 +845,9 @@ private final class CityMasonry {
                 }
             }
         case .republican:
+            let hallStart = vertices.count
             shop(-1.44,-1.923,1.97,0.83,0.61,limestone,roof:slate,floors:2)
+            if detail { marking?(hallStart..<vertices.count) }
             for x: Float in [-2.154,-0.726] {
                 shop(x,-0.95,0.51,0.97,0.46,wall,roof:slate)
             }
@@ -961,7 +963,7 @@ private final class CityMasonry {
 
     /// Primary and secondary buildings in the two lots opposite the upper
     /// wards. The side streets continue each trade without duplicating a core.
-    private func frontage(_ model: Model, left: Bool) {
+    private func frontage(_ model: Model, left: Bool, marking: ((Range<Int>) -> Void)? = nil) {
         switch model {
         case .shikumen:
             if left { terrace(0,0,2.02,4) }
@@ -977,9 +979,11 @@ private final class CityMasonry {
             } else { arcade(1.948,0,4) }
         case .eastGuild:
             if left {
+                let pagodaStart = vertices.count
                 shop(0,-0.08,1.21,0.577,0.48,beam,roof:green)
-                for s in sides { shop(s*0.831,0,0.386,0.784,0.277,wall,roof:slate) }
                 colonnade(0,0.235,1.10,0,0.417,4,brick)
+                if detail { marking?(pagodaStart..<vertices.count) }
+                for s in sides { shop(s*0.831,0,0.386,0.784,0.277,wall,roof:slate) }
             } else { stalls(green) }
         case .granaries:
             if left { warehouse(false) }
@@ -1277,7 +1281,7 @@ private final class CityMasonry {
         }
     }
 
-    func outskirts(_ model: Model) {
+    func outskirts(_ model: Model, marking: ((Range<Int>) -> Void)? = nil) {
         let paving = stone*1.163
         let industrial = model == .shikumen || model == .hillside || model.rawValue >= Model.steam.rawValue
         for s in sides {
@@ -1295,7 +1299,7 @@ private final class CityMasonry {
         if model == .courtyardBlocks { courtyardBlocks(); return }
         for s in sides {
             bay(s*1.382,-3.543)
-            frontage(model,left:s < 0)
+            frontage(model,left:s < 0, marking: s < 0 ? marking : nil)
             bay(s*3.534,-1.381,turn:s)
             if industrial {
                 if model == .hillside { arcade(1.917,0,3) }

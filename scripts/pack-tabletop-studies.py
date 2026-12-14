@@ -107,6 +107,13 @@ PHASE4_F_UNIT_SOURCES = (
     ("38_merchant_ship/budget-3000.glb", "d2a4331f6d2079595605bbdff79cde1ad3197898bbf3754ae6d50c2b0c49c73a",
      "38_merchant_ship/palette-3000.json", "ca9c0fa5f1d71b0b6ac763bad8073fb7a97b5ae4ca5202baa1b0e019dee9c16e"),
 )
+# Phase 4 Batch G offline Blender 4.5.17 LTS sculpted East Asian & Republican landmarks (LGM2, 0 Tripo credits).
+PHASE4_G_LANDMARK_SOURCES = (
+    ("39_pagoda/budget-4200.glb", "c4016ce7c08211b1f135b5edd141b4e373182e382602baf1f81aeb517cb112fe",
+     "39_pagoda/palette-4200.json", "f13376490178ccbb86429004834327665f77bf64932cbbe5691626edc4fe3fbd", True),
+    ("40_republican_hall/budget-4200.glb", "c96445b42abeb0b03e829cf67cd5a163537d7889c6a3282a746b7e15b242dda4",
+     "40_republican_hall/palette-4200.json", "03e2d2901df33cfd95ec71b8cc506e45b6b9302090e5b3d0b7502d0d3f178e70", False),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -145,7 +152,7 @@ def axes(kind, xyz, is_unit=False):
     return (x, -z, y) if (kind == 0 or is_unit) else (z, x, y)
 
 
-def fit(kind, points, is_unit=False):
+def fit(kind, points, is_unit=False, fit_tall=False):
     if kind == 0:
         # Uniform transform fitted against FieldMiniatures 0-infantry (442).
         # Height 1.12, midpoint of the two soles (0.036, 0). The original
@@ -166,6 +173,10 @@ def fit(kind, points, is_unit=False):
     low = [min(v) for v in zip(*points)]
     high = [max(v) for v in zip(*points)]
     scale = 1 / (high[0] - low[0])
+    if fit_tall:
+        span_z = high[2] - low[2]
+        if span_z * scale > 1.12:
+            scale = 1.12 / span_z
     base = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
     shift = [-b * scale for b in base]
     return [tuple(a * scale + b for a, b in zip(p, shift)) for p in points]
@@ -316,8 +327,8 @@ def read_palette(path, expected_sha=None, is_unit=False):
     return rgbs, dyes, doc["triangleMaterials"], glossy
 
 
-def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1", is_unit=False):
-    points = fit(kind, [axes(kind, p, is_unit=is_unit) for p in points], is_unit=is_unit)
+def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1", is_unit=False, fit_tall=False):
+    points = fit(kind, [axes(kind, p, is_unit=is_unit) for p in points], is_unit=is_unit, fit_tall=fit_tall)
     attrs = {}
     packed = []
     sums = []
@@ -462,6 +473,15 @@ def main():
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p4_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
             products[output] = encode(kind, *read_glb(p4_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
+        p4_landmark_base = p4_base + len(phase4_units)
+        for offset, (name, digest, pal_rel, pal_sha, tall) in enumerate(PHASE4_G_LANDMARK_SOURCES):
+            kind = p4_landmark_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal_path = p4_dir / "04_lod" / pal_rel
+            if not pal_path.is_file():
+                pal_path = p4_dir / "02_review" / pal_rel
+            pal = read_palette(pal_path, expected_sha=pal_sha)
+            products[output] = encode(kind, *read_glb(p4_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", fit_tall=tall)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
     budget = (7_600_000 if p4_dir is not None else (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)))) + extra

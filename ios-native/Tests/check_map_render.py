@@ -88,7 +88,7 @@ def source(root):
         read("Render/BattleFronts.swift"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
-        symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
+        symbol(renderer, "struct PathMotionState {"),
         # 只替代几何点选所需的输入，抽取实际投影、偏移和命中算法。
         """final class HitFixture {
             var showArmies = true

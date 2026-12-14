@@ -12,6 +12,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case mountainFort, clockTower
     case samurai, archer, warElephant
     case rifleman, armoredCar, merchantShip
+    case pagoda, republicanHall
 
     var name: String {
         switch self {
@@ -49,6 +50,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .rifleman: return "rifleman"
         case .armoredCar: return "armored_car"
         case .merchantShip: return "merchant_ship"
+        case .pagoda: return "pagoda"
+        case .republicanHall: return "republican_hall"
         }
     }
 
@@ -59,6 +62,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.bund.id: return .dome
         case SettlementArchitecture.Model.victoria.id: return .clockTower
         case SettlementArchitecture.Model.hillFort.id: return .mountainFort
+        case SettlementArchitecture.Model.eastGuild.id: return .pagoda
+        case SettlementArchitecture.Model.republican.id: return .republicanHall
         case SettlementArt.coast: return .wharf
         case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
         case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
@@ -273,6 +278,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .merchantShip:
             // Deep-water billowing merchant/transport caravel scaled slightly below capital warships (~1.44).
             v.site = SIMD4(p.x * 1.44, p.y * 1.44, p.z * 1.44, p.w)
+        case .pagoda:
+            // Seven-story octagonal pagoda centred in the NW .eastGuild frontage (-1.382, -3.623), clear of side shops (±0.638).
+            v.site = SIMD4(-1.382 + p.x * 1.46875, -3.623 + p.y * 1.46875, p.z * 1.46875, p.w)
+        case .republicanHall:
+            // Nanjing Republican Revival grand municipal hall centred on the .republican main lot (-1.44, -1.923, 1.94x0.86x1.15).
+            v.site = SIMD4(-1.44 + p.x * 1.94, -1.923 + p.y * 1.94, p.z * 1.94, p.w)
         }
     }
 }
@@ -602,6 +613,24 @@ struct StudyGeometry {
                           SIMD3(cx + side * 0.195, cy + 0.085, 1.24), SIMD3(cx + side * 0.195, cy - 0.085, 1.24), dial, 0, 1.06)
             }
             trim.block(cx, cy, 1.56, 0.11, 0.11, 0.06, dial, lamp: 1.04)
+        case .pagoda:
+            // Warm tiered pagoda lantern bays & glowing gilded spire finial visible at night.
+            let lantern = SIMD3<Float>(0.99, 0.78, 0.34)
+            let px: Float = -1.382, py: Float = -3.623
+            for z: Float in [0.34, 0.68, 1.02] {
+                trim.face(SIMD3(px - 0.07, py + 0.28, z), SIMD3(px + 0.07, py + 0.28, z),
+                          SIMD3(px + 0.07, py + 0.28, z + 0.11), SIMD3(px - 0.07, py + 0.28, z + 0.11), lantern, 0, 1.02)
+            }
+            trim.block(px, py, 1.62, 0.09, 0.09, 0.06, lantern, lamp: 1.06)
+        case .republicanHall:
+            // Warm glowing south portico arches, upper hall windows & rooftop cupola lantern at night.
+            let glow = SIMD3<Float>(0.99, 0.84, 0.44)
+            let hx: Float = -1.44, hy: Float = -1.923
+            for dx: Float in [-0.52, 0.0, 0.52] {
+                trim.face(SIMD3(hx + dx - 0.11, hy + 0.435, 0.16), SIMD3(hx + dx + 0.11, hy + 0.435, 0.16),
+                          SIMD3(hx + dx + 0.11, hy + 0.435, 0.38), SIMD3(hx + dx - 0.11, hy + 0.435, 0.38), glow, 0, 1.02)
+            }
+            trim.block(hx, hy, 1.13, 0.16, 0.12, 0.06, glow, lamp: 1.04)
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
         let trimVerts = trim.v

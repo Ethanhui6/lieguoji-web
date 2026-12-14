@@ -263,6 +263,11 @@ extension MapRenderer {
         case .mountainFort:
             return drawnSettlements.contains { $0.center == point && $0.detailed &&
                 architecture.sites.indices.contains($0.city) && architecture.sites[$0.city].upland }
+        case .pagoda:
+            return drawnSettlements.contains { $0.center == point && $0.detailed &&
+                architecture.sites.indices.contains($0.city) && architecture.sites[$0.city].style == 0 }
+        case .republicanHall:
+            return drawnSettlements.contains { $0.center == point && $0.detailed }
         case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .onionCathedral, .orduPalace, .potala, .andesSun, .teocalli:
             return drawnSettlements.contains { item in
                 guard item.shape == 3, item.detailed, item.anchor == point,

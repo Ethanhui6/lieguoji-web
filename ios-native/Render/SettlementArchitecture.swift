@@ -16,10 +16,11 @@ enum SettlementArchitecture {
         case passMarket, merchantYard
         case coastalDepot, riverArcade
         case capitalWestern, capitalIslamic, capitalClassical
+        case capitalJapanese, capitalKorean
 
         var id: Int { SettlementArt.count + rawValue }
         var capital: Bool {
-            self == .capitalWestern || self == .capitalIslamic || self == .capitalClassical
+            rawValue >= Self.capitalWestern.rawValue
         }
         var localTown: Bool {
             (Self.hillFort.rawValue...Self.modernMews.rawValue).contains(rawValue)
@@ -75,6 +76,8 @@ enum SettlementArchitecture {
             case .capitalWestern: return "西欧王都 · 双塔哥特大教堂、护城堡垒与钟楼市集"
             case .capitalIslamic: return "绿洲圣都 · 琉璃穹顶清真寺、四塔宣礼与拱廊巴扎"
             case .capitalClassical: return "古典名都 · 大理石列柱神庙、斗兽场与高架引水渠"
+            case .capitalJapanese: return "东瀛城下町 · 石垣五重天守阁、护城濠池与金阁樱庭"
+            case .capitalKorean: return "汉阳王都 · 双层月台勤政殿、光化门楼与庆会水阁"
             }
         }
     }
@@ -167,8 +170,10 @@ enum SettlementArchitecture {
                 guard !modern else { return Plan() }
                 switch site.style {
                 case 1, 14: return Plan(.capitalWestern)
+                case 4: return Plan(.capitalJapanese)
                 case 5: return Plan(.capitalIslamic)
                 case 6: return Plan(.capitalClassical)
+                case 15: return Plan(.capitalKorean)
                 default: return Plan()
                 }
             }
@@ -276,6 +281,8 @@ enum SettlementArchitecture {
         case .capitalWestern: return CapitalWestern.make(detail: detail, markingCenterpiece: marking)
         case .capitalIslamic: return CapitalIslamic.make(detail: detail, markingCenterpiece: marking)
         case .capitalClassical: return CapitalClassical.make(detail: detail, markingCenterpiece: marking)
+        case .capitalJapanese: return CapitalJapanese.make(detail: detail, markingCenterpiece: marking)
+        case .capitalKorean: return CapitalKorean.make(detail: detail, markingCenterpiece: marking)
         default: break
         }
         let kit = CityMasonry(detail)

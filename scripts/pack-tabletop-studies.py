@@ -29,6 +29,13 @@ PILOT_SOURCES = (
     ("10_mosque/budget-6000.glb", "d016fba2ada16fc5d9f1282b132b064e1fbbf17ec2196a4ec10fbcc55168d228"),
     ("11_temple/budget-6000.glb", "e7d6f21d776c8167aceaf380c3d021f92012fc7cc0b3b6615bd8fdf0561f7577"),
 )
+# Phase 2 offline Blender 4.5.17 LTS sculpted capitals (0 Tripo credits) with per-face palettes.
+PHASE2_A_SOURCES = (
+    ("12_tenshu/budget-6000.glb", "4821400774373f850709440dc4445ed7a6e2dbdf77965ed5b2079e260a0cad40",
+     "12_tenshu/palette-6000.json", "1bf9ee46a26c3bdf0d9ce18879981deab908e09a14e05024cf607fac94015fb2"),
+    ("13_geunjeongjeon/budget-6000.glb", "684dbc3a9ae94264d4df2344db6bd7cd061cace2be0b2f2b348c4ed0bf8197ee",
+     "13_geunjeongjeon/palette-6000.json", "b78c793c2484b03ec9cc038cce6a33efbc5ac8b9016d08062a99a551f973cbb5"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 
@@ -198,14 +205,34 @@ def unit(v):
     return tuple(c / length for c in v)
 
 
-def encode(kind, points, normals, indices):
+def read_palette(path, expected_sha=None):
+    raw = path.read_bytes()
+    if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise ValueError(f"Unreviewed palette {path}")
+    doc = json.loads(raw.decode("utf-8"))
+    names = list(doc["materials"].keys())
+    rgbs = []
+    glossy = set()
+    for name in names:
+        hx = doc["materials"][name].lstrip("#")
+        rgb = (int(hx[0:2], 16) / 255.0, int(hx[2:4], 16) / 255.0, int(hx[4:6], 16) / 255.0)
+        rgbs.append(rgb)
+        if name in ("slate", "tile", "ridge", "jade", "turq", "gold", "bronze", "lightgold", "blue", "aqua", "iron"):
+            glossy.add(rgb)
+    return rgbs, doc["triangleMaterials"], glossy
+
+
+def encode(kind, points, normals, indices, face_palette=None):
     points = fit(kind, [axes(kind, p) for p in points])
     attrs = {}
     packed = []
     sums = []
+    pal_rgbs, pal_tris, pal_glossy = face_palette if face_palette is not None else (None, None, set())
+    if pal_tris is not None and len(pal_tris) * 3 != len(indices):
+        raise ValueError(f"Palette triangle count mismatch for kind {kind}")
     # Weight each surface by area so broad flat walls retain their direction
     # even where many tiny bevels share one vertex. Keep soft detail on cloth.
-    for start in range(0, len(indices), 3):
+    for tri_idx, start in enumerate(range(0, len(indices), 3)):
         face = indices[start:start + 3]
         a, b, c = [points[i] for i in face]
         u = [r - l for l, r in zip(a, b)]
@@ -213,7 +240,10 @@ def encode(kind, points, normals, indices):
         cross = [u[j-2] * v[j-1] - u[j-1] * v[j-2] for j in range(3)]
         centre = [sum(p) / 3 for p in zip(a, b, c)]
         face_normal = unit(cross) if math.hypot(*cross) > 1e-9 else (0.0, 0.0, 1.0)
-        material = pigment(kind, centre, face_normal)
+        if pal_tris is not None:
+            material = (pal_rgbs[pal_tris[tri_idx]], 0)
+        else:
+            material = pigment(kind, centre, face_normal)
         plane = 0
         if kind == 1 and centre[2] < 0.37:
             # Separate the gate piers' corner normals into the six wall planes.
@@ -228,8 +258,9 @@ def encode(kind, points, normals, indices):
             for j in range(3):
                 sums[slot][j] += cross[j]
 
-    if len(attrs) > 4300 or len(packed) > 18000:
-        raise ValueError(f"Native mesh limit exceeded for kind {kind}")
+    max_verts = 6600 if kind >= 7 else 4300
+    if len(attrs) > max_verts or len(packed) > 18000:
+        raise ValueError(f"Native mesh limit exceeded for kind {kind}: {len(attrs)} verts, {len(packed)} indices")
     out = bytearray(HEADER.pack(b"LGM1", kind, len(attrs), len(packed)))
     for (vertex, (colour, dye), _), slot in attrs.items():
         imported = axes(kind, normals[vertex])
@@ -241,7 +272,7 @@ def encode(kind, points, normals, indices):
         light = 0.80 + 0.19 * key_light + 0.116 * max(0., key_light)
         if colour == SKIN:
             light = 0.89 + 0.19 * ny + 0.13 * nz + 0.07 * nx
-        if colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE):
+        if colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE) or colour in pal_glossy:
             light += 0.145 * max(0., -0.29 * nx + 0.46 * ny + 0.84 * nz) ** 14
         rgb = [min(1, c * light) for c in colour]
         out.extend(VERTEX.pack(*points[vertex], 0, *rgb, -dye if dye else 0))
@@ -253,6 +284,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Reviewed Blender 04_lod directory")
     parser.add_argument("--pilot", type=Path, default=None, help="Optional pilot_capitals/04_lod directory")
+    parser.add_argument("--phase2", type=Path, default=None, help="Optional blender_phase2_capitals root directory")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
@@ -269,8 +301,19 @@ def main():
             kind = len(SOURCES) + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             products[output] = encode(kind, *read_glb(pilot_dir / name, digest))
+    p2_dir = args.phase2
+    if p2_dir is None:
+        candidate = args.source.parents[1] / "blender_phase2_capitals"
+        if candidate.is_dir():
+            p2_dir = candidate
+    if p2_dir is not None:
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE2_A_SOURCES):
+            kind = len(SOURCES) + len(PILOT_SOURCES) + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal = read_palette(p2_dir / "02_review" / pal_rel, expected_sha=pal_sha)
+            products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
-    budget = 980_000 if pilot_dir is not None else 480_000
+    budget = 1_650_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

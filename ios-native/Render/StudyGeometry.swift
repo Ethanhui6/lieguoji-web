@@ -4,6 +4,7 @@ import Foundation
 /// placement. Nothing in here can change a city, road, unit or simulation tick.
 enum StudyKind: Int, CaseIterable, Sendable {
     case foot, gate, dome, wharf, cathedral, mosque, temple
+    case tenshu, geunjeongjeon
 
     var name: String {
         switch self {
@@ -14,6 +15,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .cathedral: return "cathedral"
         case .mosque: return "mosque"
         case .temple: return "temple"
+        case .tenshu: return "tenshu"
+        case .geunjeongjeon: return "geunjeongjeon"
         }
     }
 
@@ -26,6 +29,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
         case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
         case SettlementArchitecture.Model.capitalClassical.id: return .temple
+        case SettlementArchitecture.Model.capitalJapanese.id: return .tenshu
+        case SettlementArchitecture.Model.capitalKorean.id: return .geunjeongjeon
         default: return nil
         }
     }
@@ -66,6 +71,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .temple:
             // Rests flush on the CapitalClassical Acropolis crepidoma top tier (z = 0.368, 1.94x1.54).
             v.site = SIMD4(p.x * 1.54, -1.90 + p.y * 1.24, 0.366 + p.z * 1.54, p.w)
+        case .tenshu:
+            // Rests flush on the CapitalJapanese Honmaru Ishigaki plateau (z = 0.220, 2.20x1.86).
+            v.site = SIMD4(p.x * 1.54, -1.86 + p.y * 1.54, 0.218 + p.z * 1.54, p.w)
+        case .geunjeongjeon:
+            // Rests flush on the CapitalKorean Woldae royal forecourt terrace (z = 0.240, 2.30x1.74).
+            v.site = SIMD4(p.x * 1.92, -1.86 + p.y * 1.92, 0.238 + p.z * 1.92, p.w)
         }
     }
 }
@@ -79,13 +90,13 @@ struct StudyGeometry {
     /// LGM1 is a bounded, little-endian indexed mesh. Only bundled files are
     /// permitted. Never bind bytes before validating layout, floats and indices.
     init?(_ data: Data, kind: StudyKind) {
-        guard data.count >= 16, data.count <= 180 * 1024, MemoryLayout<Vertex>.stride == 32 else { return nil }
+        guard data.count >= 16, data.count <= 256 * 1024, MemoryLayout<Vertex>.stride == 32 else { return nil }
         let header = data.withUnsafeBytes { raw in
             (0..<4).map { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset:$0*4, as:UInt32.self))) }
         }
         let n = header[2], count = header[3]
         guard header[0] == 0x314d474c, header[1] == kind.rawValue,
-              n >= 3, n <= 4300, count > 0, count <= 18_000, count.isMultiple(of:3),
+              n >= 3, n <= 6600, count > 0, count <= 18_000, count.isMultiple(of:3),
               16 + n*32 + count*2 == data.count else { return nil }
         var points: [Vertex] = []
         var corners: [UInt16] = []
@@ -222,6 +233,18 @@ struct StudyGeometry {
             let flame = SIMD3<Float>(0.96, 0.73, 0.32)
             trim.face(SIMD3(-0.115, -1.495, 0.50), SIMD3(0.115, -1.495, 0.50),
                       SIMD3(0.115, -1.495, 0.90), SIMD3(-0.115, -1.495, 0.90), flame, 0, 1.04)
+        case .tenshu:
+            // Warm paper-lantern glow at the top belvedere veranda & lower entrance karahafu doorway.
+            let glow = SIMD3<Float>(0.96, 0.76, 0.36)
+            trim.face(SIMD3(-0.14, -1.68, 1.34), SIMD3(0.14, -1.68, 1.34),
+                      SIMD3(0.14, -1.68, 1.48), SIMD3(-0.14, -1.68, 1.48), glow, 0, 1.02)
+            trim.face(SIMD3(-0.11, -1.24, 0.42), SIMD3(0.11, -1.24, 0.42),
+                      SIMD3(0.11, -1.24, 0.58), SIMD3(-0.11, -1.24, 0.58), glow * 0.94, 0, 0.92)
+        case .geunjeongjeon:
+            // Warm golden lattice lantern light glowing across the south royal throne-hall facade.
+            let glow = SIMD3<Float>(0.95, 0.76, 0.38)
+            trim.face(SIMD3(-0.46, -1.42, 0.62), SIMD3(0.46, -1.42, 0.62),
+                      SIMD3(0.46, -1.42, 0.84), SIMD3(-0.46, -1.42, 0.84), glow, 0, 1.02)
         }
         for vertex in trim.v {
             corners.append(UInt16(points.count))

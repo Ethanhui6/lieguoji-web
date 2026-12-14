@@ -89,7 +89,7 @@ final class StudyAssets {
                     self.pending[kind] = nil
                     guard let buffers else { return }
                     let used = self.draws.values.reduce(0) { $0 + $1.vertices.length + $1.indices.length }
-                    guard used + buffers.vertices.length + buffers.indices.length <= 1024*1024 else { return }
+                    guard used + buffers.vertices.length + buffers.indices.length <= 1536*1024 else { return }
                     self.draws[kind] = buffers
                     self.onReady?()
                 }

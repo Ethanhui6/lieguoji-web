@@ -853,8 +853,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     func settlementTourPair() -> (Int, Int)? { settlementLayout?.tourPair() }
 
-    func hasSettlement(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> Bool {
-        !settlements(camera: lens, viewport: vp).isEmpty
+    func lensSettlements(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> [SettlementLayout.Instance] {
+        settlements(camera: lens, viewport: vp)
     }
 
     private func drawSettlements(_ items: [SettlementLayout.Instance], encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {

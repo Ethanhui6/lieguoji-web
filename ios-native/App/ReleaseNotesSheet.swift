@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.6.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】放大看入海口，河水会沿来水方向散入浅滩，两岸先淡去，水心再向海面延伸，减少河道末端的方形断口。
+// 41.7.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】拉近城镇后，回正和昼夜预览按钮会优先让开城墙与街区，方便点选建筑。拖动地图时，按钮会保持原位。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

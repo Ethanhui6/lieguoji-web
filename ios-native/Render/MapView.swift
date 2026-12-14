@@ -1169,6 +1169,7 @@ struct MapView: UIViewRepresentable {
         }
         private let selection = UISelectionFeedbackGenerator()
         private let impact = UIImpactFeedbackGenerator(style: .light)
+        private var lensControlSize = CGSize(width: 44, height: 96)
         private var mountNotified = false
         private var appliedRevealSerial = -1
 
@@ -1356,6 +1357,10 @@ struct MapView: UIViewRepresentable {
                 guard let self, self.worldID == self.controller.activeWorldID,
                       let view = self.mtk, let labels = self.renderer?.metalLabels else { return }
                 let rect = frame.map { view.convert($0, from: nil as UIView?).insetBy(dx: -5, dy: -5) }
+                if let frame, frame.size != self.lensControlSize, let renderer = self.renderer {
+                    self.lensControlSize = frame.size
+                    self.updateLens(for: renderer, viewport: self.viewport)
+                }
                 guard labels.lensBounds != rect else { return }
                 labels.lensBounds = rect
                 self.requestAsyncMetalRedraw()
@@ -1732,8 +1737,13 @@ struct MapView: UIViewRepresentable {
         /// 手势、惯性滑行或飞行动画收尾：单次原子 CATransaction 归零 GPU 变换矩阵并补齐全部延迟刷新（零双算、零回跳）。
         private func updateLens(for renderer: MapRenderer, viewport vp: (width: Double, height: Double)) {
             let lens = renderer.camera
+            let sites = renderer.lensSettlements(camera: lens, viewport: vp)
+            let current = controller.lens.offset
+            // Keep the controls under the finger until the camera settles.
+            let offset = controller.isInteracting ? current : MapLensPlacement.offset(
+                camera: lens, viewport: vp, sites: sites, controls: lensControlSize, previous: current)
             controller.lens.update(visible: lens.pitch > 0.005 || abs(lens.heading) > 0.001,
-                                   palace: renderer.hasSettlement(camera: lens, viewport: vp))
+                                   palace: !sites.isEmpty, offset: offset)
         }
 
         private func settleLabels(cameraOverride: MapCamera? = nil) {
@@ -1763,6 +1773,9 @@ struct MapView: UIViewRepresentable {
             }
             if hadDeferred {
                 sync()
+            }
+            if let renderer, !mapFrozenForSheet {
+                updateLens(for: renderer, viewport: viewport)
             }
             if !mapFrozenForSheet && (overlayCanvas.transform != .identity || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
                 syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: true)

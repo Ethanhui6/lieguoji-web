@@ -687,7 +687,16 @@ public enum ArmyOrders {
             guard province >= 0 && province < r.world.provinces.length else { return .failure(Refused(reason: "目标地区编号超出地图范围。")) }
             let p = r.world.provinces[province]
             guard let target = g.targetCell(province: province) else { return .failure(Refused(reason: "目标不在当前地图的实际海陆网格中。")) }
-            if target == travel.nodes.last && travel.status == .moving { return .failure(Refused(reason: "军队正在前往这个目标。")) }
+            if target == travel.nodes.last && travel.status == .moving {
+                // Changing an ordinary march into a withdrawal changes the entry
+                // rules. Replan from the current point instead of reusing its path.
+                guard UnitKinds.enabled, r.regimes.enabled.isTruthy, v, a.status.asString != "retreating" else {
+                    return .failure(Refused(reason: "军队正在前往这个目标。"))
+                }
+                guard RunWindow.access(r, nation, p.controller.asString) else {
+                    return .failure(Refused(reason: "原目标不在友方控制下，请改选可进入的友方城池撤退。"))
+                }
+            }
             let original = !r.originalArmy47.isNull && r.originalArmy47.paths.optionalNumber == 1
             let anchor: String? = {
                 guard original else { return nil }

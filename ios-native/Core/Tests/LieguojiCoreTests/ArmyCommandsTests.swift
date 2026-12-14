@@ -5,6 +5,68 @@ import Foundation
 /// 军令 on a live app world: split, merge, reinforce, hold, hand back, rename and disband keep the
 /// run consistent and the simulation keeps running; the new panels' data decodes.
 final class ArmyCommandsTests: XCTestCase {
+    func testSwitchToRetreatAtSameCityKeepsCurrentPoint() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = enabled
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run, bridge = try XCTUnwrap(Armies.bridge)
+        let p = try XCTUnwrap(r.world.provinces.asArray.firstIndex { province in
+            r.world.armies.asArray.contains { $0.nationId.asString == province.controller.asString && $0.status.asString == "idle" }
+        })
+        let province = r.world.provinces[p]
+        let army = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString == province.controller.asString && $0.status.asString == "idle" })
+        let id = army.id.asString, city = bridge.graph.targets[p]
+        let cell = try XCTUnwrap(bridge.graph.targetCell(province: p))
+        let start = TravelPoint(x: city.x + 12, y: city.y)
+        let rec = JS.object()
+        rec.version = JS(1); rec.armyId = JS(id)
+        bridge.write(.stationed(at: start, cell: cell), to: rec)
+        r.armyPositions.records[id] = rec
+        RunWindow.noteTravelRecordMutation()
+        let march = engine.order(armyId: id, provinceIndex: p)
+        XCTAssertTrue(march.ok, march.reason)
+        let live = r.armyPositions.records[id]
+        live.offset = JS(5)
+        let current = bridge.graph.location(bridge.travel(live)).point
+        XCTAssertNotEqual(current, start)
+        let before = live.json
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p).ok)
+        army.status = JS("fighting")
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p, retreat: true).ok)
+        army.status = JS("idle")
+        UnitKinds.enabled = false
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p, retreat: true).ok)
+        UnitKinds.enabled = true
+        let other = try XCTUnwrap(r.world.nations.asArray.first { !RunWindow.access(r, army.nationId.asString, $0.id.asString) })
+        province.controller = other.id.clone()
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p, retreat: true).ok)
+        province.controller = army.nationId.clone()
+        XCTAssertEqual(r.armyPositions.records[id].json, before)
+        let switched = engine.order(armyId: id, provinceIndex: p, retreat: true)
+        XCTAssertTrue(switched.ok, switched.reason)
+        let updated = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(army.status.asString, "retreating")
+        XCTAssertEqual(updated.origin, current)
+        XCTAssertEqual(updated.destination, city)
+        XCTAssertEqual(updated.status, .moving)
+        XCTAssertTrue(r.voyages.manualArmies.asArray.contains { $0.asString == id })
+        XCTAssertEqual(r.armyAutonomy.armies[id].orderReceipts.asArray.last?.action.asString, "retreat")
+        let after = r.armyPositions.records[id].json
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p, retreat: true).ok)
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: p).ok)
+        XCTAssertEqual(r.armyPositions.records[id].json, after)
+    }
+
     func testBlockedHoldAndStopRetireTheSameRoute() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let data = try Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json"))

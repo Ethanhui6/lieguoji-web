@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.4.5 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】近看山脊时，朝阳的一侧更亮，山谷越深阴影越明显。山顶仍平滑相接，开阔高原保留原来的明度。
+// 41.4.6 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】军团行进中，可以改为向原先选定的友城撤退。部队会从当前地点重新找路，若城池已易主，会提示改选能进入的友城。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

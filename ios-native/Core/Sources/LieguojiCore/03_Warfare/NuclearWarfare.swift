@@ -331,6 +331,15 @@ public enum NuclearWarfare {
         return clamp(r.regimes.hoi4.worldTension.optionalNumber ?? 0, 0, 100)
     }
 
+    static func displayMetrics(_ run: JS, nationId: String, era: HistoricalEra, provinces: Int?) -> (ic: Double, air: Double) {
+        let row = run.regimes.hoi4.nations[nationId]
+        if row.isNull {
+            let metrics = computeBaseNationMetrics(run, nationId: nationId, era: era, provCountOverride: provinces)
+            return (metrics.ic, metrics.air)
+        }
+        return (clamp(row.optFieldNumber("ic") ?? 30, 10, 500), clamp(row.optFieldNumber("airPower") ?? 0, 0, 100))
+    }
+
     public static func ic(_ r: JS, nationId: String) -> Double {
         guard !r.regimes.isNull, !r.regimes.hoi4.isNull, !r.regimes.hoi4.nations[nationId].isNull else {
             return computeBaseNationMetrics(r, nationId: nationId, era: HistoricalEra.current(r)).ic

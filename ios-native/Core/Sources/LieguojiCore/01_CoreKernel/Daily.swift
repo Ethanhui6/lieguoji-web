@@ -17,17 +17,7 @@ public enum Daily {
     /// count alone, and a frame cached for the old set then undid every contact the new set made.
     /// v36.0.0/v36.2.0：纯对象指针指纹 + `RunWindow.travelRecordEpoch`（零 `armyRecs[aid]` 字符串字典查表，O(1) 捕获 `reorganize` 等原位替换）。
     static func forceStamp(_ r: JS) -> UInt64 {
-        var h: UInt64 = 1469598103934665603 ^ RunWindow.travelRecordEpoch
-        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
-            if a.fieldString("status") == "destroyed" { continue }
-            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-        }
-        if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
-            for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
-                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-            }
-        }
-        return h
+        WorldSoA.forceSummary(from: r, epoch: RunWindow.travelRecordEpoch).hash
     }
     final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
     /// v16.0.0/v36.2.0 零堆分配值类型帧指纹（含 `warSig` 与 `travelEpoch`，零逐军字典查表，全模式通用）。
@@ -61,58 +51,30 @@ public enum Daily {
         frameCache = nil
     }
     /// What a frame's contacts depend on: the forces' places and number, the contacts, the wars, who is retreating.
-    static func contactsSig(_ r: JS, _ forces: Int, soa existingSoA: WorldSoA? = nil) -> ContactsFrameSig {
-        let wars: Int
-        let wSig: UInt64
-        if let soa = existingSoA {
-            wars = soa.warCount
-            wSig = soa.warSig
-        } else {
-            let soa = WorldSoA.shared(for: r)
-            wars = soa.warCount
-            wSig = soa.warSig
-        }
-        var back = 0
-        var fHash: UInt64 = 1469598103934665603
-        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
-            let st = a.fieldString("status")
-            if st == "destroyed" { continue }
-            if st == "retreating" { back += 1 }
-            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-        }
-        if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
-            let tick = r.clock.tick.asNumber
-            let hullsObj = r.maritime.hulls
-            let retObj = r.maritime.retreating
-            for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
-                let fid = f.fieldString("id")
-                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-                if hullsObj.fieldNumber(fid) > 0 && (retObj[fid].optionalNumber ?? 0) > tick {
-                    back += 1
-                }
-            }
-        }
+    static func contactsSig(_ r: JS, _ forces: Int, soa existingSoA: WorldSoA? = nil, snapshot: WorldSoA.ForceSummary? = nil) -> ContactsFrameSig {
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
+        let summary = snapshot ?? WorldSoA.forceSummary(from: r)
         return ContactsFrameSig(
             aRev: r.armyPositions.revision.asNumber,
             fRev: r.fleetPositions.revision.asNumber,
             travelEpoch: RunWindow.travelRecordEpoch,
             pairs: r.forceContacts.pairs.length,
-            wars: wars,
-            warSig: wSig,
-            back: back,
+            wars: soa.warCount,
+            warSig: soa.warSig,
+            back: summary.back + summary.away,
             forces: forces,
-            forceHash: fHash
+            forceHash: summary.hash
         )
     }
     typealias FrameValue = (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position])
     /// The frame already worked out for this very state of the world, if there is one.
-    static func knownFrame(_ r: JS, _ forces: Int, soa existingSoA: WorldSoA? = nil) -> FrameValue? {
-        guard let c = frameCache, c.weakRun.ref === r, c.key == contactsSig(r, forces, soa: existingSoA) else { return nil }
+    static func knownFrame(_ r: JS, _ forces: Int, soa existingSoA: WorldSoA? = nil, snapshot: WorldSoA.ForceSummary? = nil) -> FrameValue? {
+        guard let c = frameCache, c.weakRun.ref === r, c.key == contactsSig(r, forces, soa: existingSoA, snapshot: snapshot) else { return nil }
         return c.value
     }
     /// A march ends knowing the contacts and places the next frame would otherwise rebuild.
-    static func seedFrame(_ r: JS, _ forces: Int, _ value: FrameValue, soa existingSoA: WorldSoA? = nil) {
-        frameCache = (WeakRun(r), contactsSig(r, forces, soa: existingSoA), value)
+    static func seedFrame(_ r: JS, _ forces: Int, _ value: FrameValue, soa existingSoA: WorldSoA? = nil, snapshot: WorldSoA.ForceSummary? = nil) {
+        frameCache = (WeakRun(r), contactsSig(r, forces, soa: existingSoA, snapshot: snapshot), value)
     }
     static var frameCache: (weakRun: WeakRun, key: ContactsFrameSig, value: (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]))?
     @discardableResult
@@ -121,38 +83,22 @@ public enum Daily {
         // v16.0.0/v36.0.0：全模式（App 与原版/基准）零分配值类型 WholeFrameSig + 与 seedFrame 同源的 ContactsFrameSig！
         let tKey = Profile.mark()
         let soa = existingSoA ?? WorldSoA.shared(for: r)
-        var alive = 0, back = 0
-        var fHash: UInt64 = 1469598103934665603
+        let summary = WorldSoA.forceSummary(from: r)
+        let alive = summary.alive, back = summary.back, ships = summary.ships, away = summary.away, fHash = summary.hash
         func mixStr(_ h: inout UInt64, _ s: String) {
             for u in s.utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }
             h = (h ^ 0x2c) &* 1099511628211
         }
-        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
-            let st = a.fieldString("status")
-            if st == "destroyed" { continue }
-            alive += 1
-            if st == "retreating" { back += 1 }
-            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-        }
-        var ships = 0, away = 0
-        let tick = r.clock.tick.asNumber
-        if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
-            let hullsObj = r.maritime.hulls
-            let retObj = r.maritime.retreating
-            for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
-                let fid = f.fieldString("id")
-                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-                if hullsObj.fieldNumber(fid) > 0 {
-                    ships += 1
-                    if (retObj[fid].optionalNumber ?? 0) > tick { away += 1 }
-                }
-            }
-        }
         var h: UInt64 = soa.provControllerHash
+        var siegeKeys = Set<Int64>()
         if r.occupation.sieges.length > 0 {
             for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
-                mixStr(&h, sg.fieldString("provinceId"))
-                mixStr(&h, sg.fieldString("controller"))
+                let province = sg.fieldString("provinceId"), controller = sg.fieldString("controller")
+                mixStr(&h, province)
+                mixStr(&h, controller)
+                if let index = soa.provIndex[province], let nation = soa.nationIndex[controller] {
+                    siegeKeys.insert((Int64(index) << 32) | Int64(UInt32(truncatingIfNeeded: nation)))
+                }
             }
         }
         let wars = soa.warCount
@@ -165,13 +111,13 @@ public enum Daily {
         Profile.since("f.key", tKey)
         if let c = wholeCache, c.weakRun.ref === r, c.key == whole { return c.value }
         let preSig = ContactsFrameSig(aRev: aRev, fRev: fRev, travelEpoch: tEpoch, pairs: pairs0, wars: wars, warSig: wSig, back: back + away, forces: alive + ships, forceHash: fHash)
-        let out = computeWholeFrame(r, bridge, preSig: preSig, soa: soa)
+        let out = computeWholeFrame(r, bridge, preSig: preSig, soa: soa, siegeKeys: siegeKeys)
         let postWhole = WholeFrameSig(aRev: aRev, fRev: fRev, travelEpoch: RunWindow.travelRecordEpoch, pairs: r.forceContacts.pairs.length, wars: wars, warSig: wSig, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
         wholeCache = (WeakRun(r), postWhole, out)
         return out
     }
     static var wholeCache: (weakRun: WeakRun, key: WholeFrameSig, value: (eligible: Set<String>, held: Set<String>))?
-    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preSig: ContactsFrameSig? = nil, soa existingSoA: WorldSoA? = nil) -> (eligible: Set<String>, held: Set<String>) {
+    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preSig: ContactsFrameSig? = nil, soa existingSoA: WorldSoA? = nil, siegeKeys: Set<Int64>? = nil) -> (eligible: Set<String>, held: Set<String>) {
         let soa = existingSoA ?? WorldSoA.shared(for: r)
         let forces = Profile.measure("f.forces") { bridge.forces(r, soa: soa) }
         func computeFrame() -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) {
@@ -201,9 +147,8 @@ public enum Daily {
         let postSig = ContactsFrameSig(aRev: sig.aRev, fRev: sig.fRev, travelEpoch: RunWindow.travelRecordEpoch, pairs: r.forceContacts.pairs.length, wars: sig.wars, warSig: sig.warSig, back: sig.back, forces: forces.count, forceHash: sig.forceHash)
         frameCache = (WeakRun(r), postSig, result)
         var eligible = Set<String>()
-        // Read once per frame: active sieges keyed by packed (provIdx << 32 | nationIdx) with zero String allocations!
-        var sieging = Set<Int64>()
-        if r.occupation.sieges.length > 0 {
+        var sieging = siegeKeys ?? []
+        if siegeKeys == nil && r.occupation.sieges.length > 0 {
             for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
                 if let qi = soa.provIndex[sg.fieldString("provinceId")], let ni = soa.nationIndex[sg.fieldString("controller")] {
                     sieging.insert((Int64(qi) << 32) | Int64(UInt32(bitPattern: Int32(ni))))

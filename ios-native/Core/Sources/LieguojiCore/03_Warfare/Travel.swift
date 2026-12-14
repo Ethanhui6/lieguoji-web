@@ -919,7 +919,7 @@ public struct TravelGraph: Sendable {
 
         func borrowScratch(nodes: Int, provinces: Int) -> PathScratch {
             lock.lock()
-            if let idx = scratchPool.lastIndex(where: { $0.seen.count == nodes && $0.allowedStamp.count == provinces }) {
+            if let idx = scratchPool.lastIndex(where: { $0.search.seen.count == nodes && $0.search.allowedStamp.count == provinces }) {
                 let s = scratchPool.remove(at: idx)
                 lock.unlock()
                 return s
@@ -1027,7 +1027,7 @@ public struct TravelGraph: Sendable {
         }
     }
     /// v11.0.0/v14.0.0 零分配可复用寻路工作区（按世代号 gen O(1) 逻辑清零，支持 2 级 HPA* 州走廊与无 sqrt 弹堆校验）。
-    private final class PathScratch {
+    private struct SearchState {
         var gen: UInt32 = 0
         var seen: [UInt32]
         var settledStamp: [UInt32]
@@ -1037,15 +1037,6 @@ public struct TravelGraph: Sendable {
         var allowedStamp: [UInt32]
         var allowedVal: [UInt8]
         var heap = MinHeap()
-        // 州级 HPA* 复用缓冲
-        var provGen: UInt32 = 0
-        var provSeen: [UInt32]
-        var provSettled: [UInt32]
-        var provCost: [Double]
-        var provPrev: [Int]
-        var provHeap = MinHeap()
-        var corridorGen: UInt32 = 0
-        var corridorStamp: [UInt32]
 
         init(nodes: Int, provinces: Int) {
             seen = [UInt32](repeating: 0, count: nodes)
@@ -1055,14 +1046,9 @@ public struct TravelGraph: Sendable {
             prev = [Int](repeating: -1, count: nodes)
             allowedStamp = [UInt32](repeating: 0, count: provinces)
             allowedVal = [UInt8](repeating: 0, count: provinces)
-            provSeen = [UInt32](repeating: 0, count: provinces)
-            provSettled = [UInt32](repeating: 0, count: provinces)
-            provCost = [Double](repeating: 0, count: provinces)
-            provPrev = [Int](repeating: -1, count: provinces)
-            corridorStamp = [UInt32](repeating: 0, count: provinces)
         }
 
-        func nextGen() -> UInt32 {
+        mutating func nextGen() -> UInt32 {
             if gen == UInt32.max - 1 {
                 for i in seen.indices { seen[i] = 0; settledStamp[i] = 0 }
                 for i in allowedStamp.indices { allowedStamp[i] = 0 }
@@ -1074,6 +1060,28 @@ public struct TravelGraph: Sendable {
             return gen
         }
 
+    }
+
+    private final class PathScratch {
+        var search: SearchState
+        // 州级 HPA* 复用缓冲
+        var provGen: UInt32 = 0
+        var provSeen: [UInt32]
+        var provSettled: [UInt32]
+        var provCost: [Double]
+        var provPrev: [Int]
+        var provHeap = MinHeap()
+        var corridorGen: UInt32 = 0
+        var corridorStamp: [UInt32]
+
+        init(nodes: Int, provinces: Int) {
+            search = SearchState(nodes: nodes, provinces: provinces)
+            provSeen = [UInt32](repeating: 0, count: provinces)
+            provSettled = [UInt32](repeating: 0, count: provinces)
+            provCost = [Double](repeating: 0, count: provinces)
+            provPrev = [Int](repeating: -1, count: provinces)
+            corridorStamp = [UInt32](repeating: 0, count: provinces)
+        }
         func nextProvGen() -> UInt32 {
             if provGen == UInt32.max - 1 {
                 for i in provSeen.indices { provSeen[i] = 0; provSettled[i] = 0 }
@@ -1146,12 +1154,24 @@ public struct TravelGraph: Sendable {
                                   origin: TravelPoint? = nil, destination: TravelPoint? = nil,
                                   canBoard: ((Int, Int) -> Bool)? = nil) -> (nodes: [Int], cost: Double)? {
         guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
+        return searchPath(&scratch.search, from: start, to: end, allowSea: allowSea,
+                          canEnterProvince: canEnterProvince, embark: embark, aStar: aStar,
+                          seaRate: seaRate, terrainCost: terrainCost, corridorGen: corridorGen,
+                          corridorStamp: scratch.corridorStamp, allowTable: allowTable,
+                          origin: origin, destination: destination, canBoard: canBoard)
+    }
+
+    private func searchPath(_ scratch: inout SearchState, from start: Int, to end: Int, allowSea: Bool,
+                            canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool,
+                            seaRate: Double, terrainCost: Bool, corridorGen: UInt32, corridorStamp: [UInt32],
+                            allowTable: [UInt8]?, origin: TravelPoint?, destination: TravelPoint?,
+                            canBoard: ((Int, Int) -> Bool)?) -> (nodes: [Int], cost: Double)? {
         let gen = scratch.nextGen()
         let useCorridor = corridorGen != 0
         @inline(__always)
         func enter(_ i: Int) -> Bool {
             let q = Int(provinces[i]); if q < 0 { return allowSea }
-            if useCorridor && scratch.corridorStamp[q] != corridorGen { return false }
+            if useCorridor && corridorStamp[q] != corridorGen { return false }
             if let tbl = allowTable {
                 return q < tbl.count && tbl[q] != 0
             }
@@ -1352,6 +1372,11 @@ extension TravelGraph {
         let safeLeg = max(0, min(s.nodes.count - 1, s.leg))
         let a = s.nodes[safeLeg]
         guard let l = segment(s) else { return (s.destination ?? (safeLeg == 0 || !centers.indices.contains(a) ? s.origin : centers[a]), a) }
+        return location(s, segment: l)
+    }
+
+    func location(_ s: ArmyTravel, segment l: TravelSegment) -> (point: TravelPoint, cell: Int) {
+        let a = l.a
         if l.local {
             let ratio = l.distance > 0 ? s.offset / l.distance : 1
             return (ratio == 1 ? l.end : ratio == 0 ? l.start : TravelPoint(x: l.start.x + (l.end.x - l.start.x) * ratio, y: l.start.y + (l.end.y - l.start.y) * ratio), a)

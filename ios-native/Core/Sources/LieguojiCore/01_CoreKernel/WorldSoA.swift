@@ -42,6 +42,84 @@ public final class WorldSoA {
     private var lastAccessAlliancesCnt: Int = -1
     private var lastAccessVassalsCnt: Int = -1
     private var lastPortCount: Int = 0
+    struct ForceSummary {
+        var alive = 0, back = 0, ships = 0, away = 0
+        var hash: UInt64 = 1469598103934665603
+
+        mutating func include(_ force: JS) {
+            includeIdentity(UInt64(bitPattern: Int64(ObjectIdentifier(force).hashValue)))
+        }
+
+        mutating func includeIdentity(_ identity: UInt64) {
+            hash = (hash ^ identity) &* 1099511628211
+        }
+
+        mutating func includeFleets(_ run: JS, stampOnly: Bool = false) {
+            let fleets = run.navy.fleets
+            guard !fleets.isNull, fleets.length > 0 else { return }
+            let tick = stampOnly ? 0 : run.clock.tick.asNumber
+            let hulls = stampOnly ? JS.null : run.maritime.hulls
+            let retreats = stampOnly ? JS.null : run.maritime.retreating
+            for fleet in fleets.asArray where fleet.fieldString("status") != "lost" {
+                include(fleet)
+                if stampOnly { continue }
+                let id = fleet.fieldString("id")
+                guard hulls.fieldNumber(id) > 0 else { continue }
+                ships += 1
+                if (retreats.optFieldNumber(id) ?? 0) > tick { away += 1 }
+            }
+        }
+    }
+
+    static func forceSummary(from run: JS, epoch: UInt64? = nil) -> ForceSummary {
+        var result = ForceSummary()
+        result.hash ^= epoch ?? 0
+        for army in run.world.armies.asArray where army.fieldNumber("troops") > 0 {
+            let status = army.fieldString("status")
+            if status == "destroyed" { continue }
+            result.alive += 1
+            if status == "retreating" { result.back += 1 }
+            result.include(army)
+        }
+        result.includeFleets(run, stampOnly: epoch != nil)
+        return result
+    }
+
+    final class OccupationScratch {
+        var heads = [Int]()
+        var tails = [Int]()
+        var links = [Int]()
+        var firstSiege = [JS?]()
+        var candidates = [Int]()
+
+        func prepare(provinces: Int, armies: Int) {
+            if heads.count < provinces {
+                heads = Array(repeating: -1, count: provinces)
+                tails = Array(repeating: -1, count: provinces)
+                firstSiege = Array(repeating: nil, count: provinces)
+            }
+            if links.count < armies { links = Array(repeating: -1, count: armies) }
+        }
+
+        func mark(_ index: Int) {
+            if heads[index] == -1 {
+                heads[index] = -2
+                candidates.append(index)
+            }
+        }
+
+        func clear() {
+            for index in candidates {
+                firstSiege[index] = nil
+                heads[index] = -1
+            }
+            candidates.removeAll(keepingCapacity: true)
+        }
+    }
+
+    var occupationScratch: OccupationScratch? = OccupationScratch()
+
+    private var controllerNames: [String] = []
     private var allianceScratch: [Int] = []
     private var finProvsOwner: WeakBox<JS>? = nil
     private var finProvRefs: ContiguousArray<JS> = []
@@ -546,23 +624,42 @@ public final class WorldSoA {
 
         // 3. 原位刷新州实控/法理归属、各国实控州数与 FNV-1a 哈希（零数组分配）
         let provsArr = world.provinces.asArray
-        var ctrlHash: UInt64 = 1469598103934665603
-        if !nationsChanged {
-            for i in 0..<nationProvCount.count { nationProvCount[i] = 0 }
+        let limit = min(provinceCount, provsArr.count, provController.count, provLegalOwner.count)
+        let rebuild = nationsChanged || controllerNames.count != limit
+        if rebuild {
+            controllerNames = Array(repeating: "", count: limit)
+            for index in nationProvCount.indices { nationProvCount[index] = 0 }
         }
-        let pLimit = min(provinceCount, min(provsArr.count, min(provController.count, provLegalOwner.count)))
-        for i in 0..<pLimit {
-            let p = provsArr[i]
-            let ctrlStr = p.fieldString("controller")
-            for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
-            ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
-            let ci = nationIndex[ctrlStr] ?? -1
-            if ci >= 0 && ci < nationProvCount.count { nationProvCount[ci] &+= 1 }
-            provController[i] = Int32(ci)
-            provLegalOwner[i] = Int32(nationIndex[p.fieldString("legalOwner")] ?? -1)
+        var changed = rebuild
+        for index in 0..<limit {
+            let province = provsArr[index]
+            let controller = province.fieldString("controller")
+            if rebuild || !controllerNames[index].utf8.elementsEqual(controller.utf8) {
+                changed = true
+                controllerNames[index] = controller
+                let previous = Int(provController[index])
+                if !rebuild && previous >= 0 { nationProvCount[previous] &-= 1 }
+                let owner = nationIndex[controller] ?? -1
+                if owner >= 0 { nationProvCount[owner] &+= 1 }
+                provController[index] = Int32(owner)
+            }
+            let legal = province.fieldString("legalOwner")
+            let prior = Int(provLegalOwner[index])
+            if rebuild || prior < 0 || nationIds[prior] != legal {
+                let owner = nationIndex[legal] ?? -1
+                if prior != owner { provLegalOwner[index] = Int32(owner) }
+            }
         }
-        let ctrlChanged = nationsChanged || ctrlHash != provControllerHash
-        provControllerHash = ctrlHash
+        let previousHash = provControllerHash
+        if changed {
+            var hash: UInt64 = 1469598103934665603
+            for name in controllerNames {
+                for byte in name.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+                hash = (hash ^ 0x2c) &* 1099511628211
+            }
+            provControllerHash = hash
+        }
+        let ctrlChanged = nationsChanged || previousHash != provControllerHash
 
         // 4. 精准失效衍生缓存：无疆域变动跨日保留突出部缓存；补给与港口封锁缓存每次同步原位清空（保留容量，避免跨调用方 friendlyOccupiedMask / 海战封锁差异）
         if ctrlChanged {

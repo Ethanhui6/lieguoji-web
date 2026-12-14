@@ -637,8 +637,9 @@ extension NativeEngine {
         Profile.since("s.soa", tSoa)
         let tNations = Profile.mark()
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
-        var nationQuality = [String: (milTech: Int, quality: Double)]()
-        var nationTechSig = [String: UInt64](minimumCapacity: nations.count)
+        typealias NationProjection = (milTech: Int, quality: Double, signature: UInt64, doctrine: String?, talent: Int?)
+        let fallback: NationProjection = (3, 1.0, 0, nil, nil)
+        var projections = Array(repeating: fallback, count: appTechActive ? nations.count : 0)
         // 国力和统帅在跨日时可能改变。保持同日批算和内容指纹，避免读档前后显示不同日期的数据。
         @inline(__always) func mixHashU64(_ h: inout UInt64, _ v: UInt64) {
             h = (h ^ v) &* 1099511628211
@@ -658,7 +659,7 @@ extension NativeEngine {
         var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)]? = (appTechActive && !useCachedTech) ? [:] : nil
         nextTechRows?.reserveCapacity(nations.count)
         let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
-        var doctrineTagByNation = [String: String](minimumCapacity: nations.count)
+
         let civNations = r.civilization.nations
         let finNations = r.finance.nations
         let dstNations = r.destiny.nations
@@ -691,15 +692,15 @@ extension NativeEngine {
                     x.airPower = c.airPower
                     x.doctrine = c.doctrine
                     x.compositePower = c.compositePower
-                    nationQuality[id] = (c.milTech, c.quality)
-                    nationTechSig[id] = c.techSig
-                    doctrineTagByNation[id] = c.doctrine
+                    projections[i] = (c.milTech, c.quality, c.techSig, c.doctrine, nil)
                 } else {
                     let milT = WorldDepth.techLevel(r, nation: id, branch: .military)
                     let navT = WorldDepth.techLevel(r, nation: id, branch: .naval)
-                    let icV = Int(NuclearWarfare.ic(r, nationId: id).rounded())
+                    let metrics = NuclearWarfare.displayMetrics(r, nationId: id, era: eraNow,
+                                                                provinces: !id.isEmpty && ni[id] == i ? ownCount[i] : nil)
+                    let icV = Int(metrics.ic.rounded())
                     let indV = NuclearWarfare.industryIndex(r, nationId: id)
-                    let airV = Int(NuclearWarfare.airPower(r, nationId: id).rounded())
+                    let airV = Int(metrics.air.rounded())
                     let docTag = MilitaryDoctrines.doctrine(r, nationId: id).shortTag
                     let compP = batchCompositePower[id]?.total ?? War26.compositePower(r, id).total
                     x.milTech = milT
@@ -708,7 +709,7 @@ extension NativeEngine {
                     x.airPower = airV
                     x.doctrine = docTag
                     x.compositePower = compP
-                    doctrineTagByNation[id] = docTag
+
                     let techScale = Volley.techGapMultiplier(attackerTech: milT, defenderTech: 3, era: eraNow)
                     let airScale = eraNow.isModernAirEra ? (1.0 + Double(max(0, airV - 25)) / 240.0) : 1.0
                     let indScale = max(0.65, min(1.85, indV.squareRoot()))
@@ -717,8 +718,7 @@ extension NativeEngine {
                     mixHashU64(&tSig, UInt64(bitPattern: Int64(milT)))
                     mixHashU64(&tSig, qVal.bitPattern)
                     mixHashStr(&tSig, docTag)
-                    nationQuality[id] = (milT, qVal)
-                    nationTechSig[id] = tSig
+                    projections[i] = (milT, qVal, tSig, docTag, nil)
                     nextTechRows?[id] = (milT, navT, icV, airV, docTag, compP, qVal, tSig)
                 }
             }
@@ -848,15 +848,12 @@ extension NativeEngine {
                 nationDisplayCache = (dispKey, nationStatic, [:])
             }
         }
-        var nationViewSig = [String: UInt64](minimumCapacity: nations.count)
-        var nationAITalent = [String: Int](minimumCapacity: nations.count)
         if appTechActive {
-            for n in nations {
-                let nid = n.fieldString("id")
-                let tSig = nationTechSig[nid] ?? 0
-                let dSig = slim ? 0 : (nationStatic[nid]?.dispSig ?? 0)
-                nationViewSig[nid] = (tSig ^ (dSig &* 1099511628211)) &+ (slim ? 1 : 0)
-                nationAITalent[nid] = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
+            for index in nations.indices {
+                let nid = stateSoA?.nationIds[index] ?? nations[index].fieldString("id")
+                let display = slim ? 0 : (nationStatic[nid]?.dispSig ?? 0)
+                projections[index].signature = (projections[index].signature ^ (display &* 1099511628211)) &+ (slim ? 1 : 0)
+                projections[index].talent = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
             }
         }
         let tArmiesGroups = Profile.mark()
@@ -942,6 +939,7 @@ extension NativeEngine {
                 provIdx = v.province.flatMap { pi[$0.fieldString("id")] } ?? -1
             }
             let nationIdxVal = ni[nid] ?? -1
+            let projection = projections.indices.contains(nationIdxVal) ? projections[nationIdxVal] : fallback
             let displayStatus = siegeRoster.status(statusStr, nation: nationIdxVal, province: provIdx,
                                                      force: v, run: r, bridge: bridge)
             let safeTroops = max(0, Int(exactly: a.fieldNumber("troops").rounded()) ?? 0)
@@ -1060,8 +1058,8 @@ extension NativeEngine {
                 let gName = grp?.name ?? ""
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
-                let nViewSig = appTechActive ? (nationViewSig[nid] ?? 0) : 0
-                let nTalent: Int? = appTechActive ? nationAITalent[nid] : nil
+                let nViewSig = projection.signature
+                let nTalent = projection.talent
                 @inline(__always) func syncArmyAIDebug(_ target: inout GameState.Army) -> Bool {
                     guard appTechActive else { return false }
                     var newLabel: String? = nil
@@ -1157,6 +1155,7 @@ extension NativeEngine {
             let travel: ArmyTravel?
             var dest = -1
             var verifiedGate: CityGate?
+            var landPoint: TravelPoint?
             let rx: Double
             let ry: Double
             if !moving, clashHit == nil, let prev = prevHit, prev.key.cell == v.cell {
@@ -1183,6 +1182,7 @@ extension NativeEngine {
                     // after contact. The renderer already interpolates along the path.
                     let p = physicalLand ? graph.location(parsed).point
                                          : graph.displayPoint(parsed, window: 4 * safeScale)
+                    if physicalLand { landPoint = p }
                     at = (p.x, p.y)
                 } else { at = (0, 0) }
                 if !physicalLand, let m = clashHit {
@@ -1240,7 +1240,7 @@ extension NativeEngine {
                         }
                         sampleCell(curCell); sampleCell(midCell); sampleCell(endCell)
                         avgSpd /= 3.0
-                        let curPt = g.location(tr).point
+                        let curPt = landPoint ?? g.location(tr).point
                         let dstPt = tr.destination ?? (endCell >= 0 && endCell < g.centers.count ? g.centers[endCell] : curPt)
                         let directDist = jsHypot(dstPt.x - curPt.x, dstPt.y - curPt.y)
                         let estDist = max(directDist * 1.15, Double(remLegs) * 4.2 * sc)
@@ -1293,7 +1293,7 @@ extension NativeEngine {
                 x.commanderMilitary = cmd.military
                 x.tacticTag = cmd.tacticTag
             } else if hasDoctrinesOrScenario {
-                x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
+                x.tacticTag = projection.doctrine ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
             if reviewDays > 0, orderDec == "no-route" || orderDec == "waiting" || orderDec == "staging" || orderDec == "guarding" {
                 let reason = routeNote ?? autoReason
@@ -1369,7 +1369,7 @@ extension NativeEngine {
                     else { br = .field }
                 }
                 x.branch = br.rawValue
-                let nq = nationQuality[nid] ?? (3, 1.0)
+                let nq = projection
                 let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
                 let morScale = max(0.55, min(1.15, Double(safeMorale) / 85.0))
                 x.equipTier = nq.milTech
@@ -1393,7 +1393,7 @@ extension NativeEngine {
                         x.aiLineKind = autoRow.aiLineKind.safeOptionalInt ?? 1
                     }
                 }
-                x.aiTalent = nationAITalent[nid]
+                x.aiTalent = projection.talent
                 if hasArmyTactics {
                     let tRec = armyTacticsObj[id]
                     if !tRec.isNull {
@@ -1477,7 +1477,7 @@ extension NativeEngine {
                 }
             }
             if let k = cacheStaticKey {
-                let nq = nationQuality[nid] ?? (3, 1.0)
+                let nq = projection
                 let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
                 armyViewCache[id] = ArmyViewCacheEntry(
                     travelRecord: v.travel,
@@ -1584,7 +1584,7 @@ extension NativeEngine {
                             flRow.aiLineKind = row.aiLineKind.safeOptionalInt ?? 1
                         }
                     }
-                    flRow.aiTalent = nationAITalent[fnid] ?? Int(AIProfile.evaluate(r, nationId: fnid, soa: stateSoA).militaryTalent.rounded())
+                    flRow.aiTalent = ni[fnid].flatMap { projections.indices.contains($0) ? projections[$0].talent : nil } ?? Int(AIProfile.evaluate(r, nationId: fnid, soa: stateSoA).militaryTalent.rounded())
                     if !slim {
                         let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
                         flRow.mission = meta.mission.rawValue

@@ -357,6 +357,8 @@ public struct ContactMotion {
     private struct MotionMover {
         let f: Int
         let seg: TravelSegment
+        let leg: Int
+        let previousArea: Int
         let speed: Double
         let end: Double
         let time: Double
@@ -423,25 +425,20 @@ public struct ContactMotion {
         heldMask: ContiguousArray<UInt8>,
         credit: inout [Double],
         speedAt: inout [(cell: Int, v: Double)],
-        rules: Rules
-    ) -> [MotionMover] {
-        var movers = [MotionMover]()
-        movers.reserveCapacity(active.count)
+        rules: Rules,
+        movers: inout [MotionMover],
+        areaOf: ContiguousArray<Int>,
+        step: inout Double
+    ) {
+        movers.removeAll(keepingCapacity: true)
         // 零闭包原位紧缩活跃索引（替代 `active.removeAll { forces[$0]... }`，杜绝 `_halfStablePartition` 闭包特化）
         var activeWrite = 0
         for activeRead in 0..<active.count {
-            let fi = active[activeRead]
-            let st = forces[fi].travel.status
-            if st != .arrived && st != .halted {
-                if activeWrite != activeRead { active[activeWrite] = fi }
-                activeWrite += 1
-            }
-        }
-        if activeWrite < active.count {
-            active.removeLast(active.count - activeWrite)
-        }
-        for i in active {
+            let i = active[activeRead]
             let s = forces[i].travel
+            if s.status == .arrived || s.status == .halted { continue }
+            if activeWrite != activeRead { active[activeWrite] = i }
+            activeWrite += 1
             if heldMask[i] != 0 {
                 if !credit.isEmpty { credit[i] = 0 }
                 continue
@@ -476,9 +473,11 @@ public struct ContactMotion {
             }
             let bonus: Double = credit.isEmpty ? 0 : credit[i]
             let time: Double = left == 0 ? 0 : (v > 0 ? left / v : Double.infinity)
-            movers.append(MotionMover(f: i, seg: seg, speed: v, end: end, time: max(0, time - bonus), bonus: bonus))
+            let duration = max(0, time - bonus)
+            if duration < step { step = duration }
+            movers.append(MotionMover(f: i, seg: seg, leg: s.leg, previousArea: areaOf[i], speed: v, end: end, time: duration, bonus: bonus))
         }
-        return movers
+        if activeWrite < active.count { active.removeLast(active.count - activeWrite) }
     }
 
     // An army may pass the end of a lake while still within reach. The usual
@@ -680,15 +679,10 @@ public struct ContactMotion {
                 }
             }
         }
-        var requests = [MotionMover]()
-        for m in movers {
-            let s = forces[m.f].travel
-            if !m.seg.local && m.time <= dt && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate {
-                requests.append(m)
-            }
-        }
         var admitted = [MotionMover]()
-        for m in requests {
+        for m in movers where m.time <= dt {
+            let s = forces[m.f].travel
+            guard !m.seg.local && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate else { continue }
             if rules.canEnter(forces[m.f], m.seg.b) {
                 admitted.append(m)
             } else {
@@ -872,27 +866,26 @@ public struct ContactMotion {
         var movingSeaAreasBuf = Set<Int>()
         var seaNationTagBuf = [Int: Int]()
         var meetGroupsBuf = [Int: [Int]]()
+        var movers = [MotionMover]()
+        movers.reserveCapacity(active.count)
         while remaining > 0 {
             events += 1; if events > 100_000 { break }
             Profile.measure("a.event") {}
             book = current.contacts
             let t0 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            let movers = collectActiveMovers(
+            var dt = remaining
+            collectActiveMovers(
                 active: &active,
                 forces: &forces,
                 heldMask: heldMask,
                 credit: &credit,
                 speedAt: &speedAt,
-                rules: rules
+                rules: rules, movers: &movers, areaOf: areaOf, step: &dt
             )
             if Profile.enabled { Profile.add("a.movers", Date.timeIntervalSinceReferenceDate - t0) }
             if movers.isEmpty {
                 remaining = 0
                 break
-            }
-            var dt = remaining
-            for m in movers {
-                if m.time < dt { dt = m.time }
             }
             if dt < quantum { dt = min(remaining, quantum) }
             var meetingHit = false
@@ -962,9 +955,6 @@ public struct ContactMotion {
             )
             Profile.since("a.reach", tReach)
             let t2 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            var oldArea = [Int]()
-            oldArea.reserveCapacity(movers.count)
-            for m in movers { oldArea.append(areaOf[m.f]) }
             if let end = interiorEnd {
                 posDict = end
                 anyPosDirty = false
@@ -978,7 +968,8 @@ public struct ContactMotion {
                 // v39.0.8：纯 ContiguousArray 原位更新，子步零 String 字典哈希写回！仅在触发 contacts() 或循环结束时按脏掩码刷回 posDict。
                 for m in movers {
                     let fi = m.f
-                    let l = graph.location(forces[fi].travel)
+                    let travel = forces[fi].travel
+                    let l = travel.leg == m.leg ? graph.location(travel, segment: m.seg) : graph.location(travel)
                     posArr[fi] = Position(point: l.point, cell: l.cell)
                     areaOf[fi] = areaKey(l.cell, rules)
                     posDirty[fi] = 1
@@ -1013,7 +1004,7 @@ public struct ContactMotion {
                             shifted = true
                             break
                         }
-                        if oldArea[j] != areaOf[fIdx] {
+                        if movers[j].previousArea != areaOf[fIdx] {
                             let newAr = areaOf[fIdx]
                             if hasSeaContact && newAr < 0 {
                                 shifted = true

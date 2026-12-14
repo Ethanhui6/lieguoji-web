@@ -503,12 +503,13 @@ public enum ArmyOrders {
         if let hit = traverseTableCache?.tables[key] { return hit }
         let regimesOn = r.regimes.enabled.isTruthy
         let encodeEnemyForts = UnitKinds.enabled && regimesOn && !retreat && !r.upperCombat.isNull && !r.upperCombat.provinces.isNull
-        let provsForFort: [JS]? = encodeEnemyForts ? r.world.provinces.asArray : nil
+        let fortRows = encodeEnemyForts ? r.upperCombat.provinces : JS.null
+        let provsForFort = encodeEnemyForts && soa == nil ? r.world.provinces.asArray : []
         @inline(__always)
         func hostilePassCode(_ i: Int) -> UInt8 {
-            guard encodeEnemyForts, let provsForFort, i < provsForFort.count else { return 1 }
-            let pid = provsForFort[i].fieldString("id")
-            let rawDef = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
+            guard encodeEnemyForts else { return 1 }
+            let pid = soa?.provIds[i] ?? provsForFort[i].fieldString("id")
+            let rawDef = fortRows[pid].optFieldNumber("storedDefense") ?? 1.0
             if rawDef >= 4.0 && rawDef.isFinite {
                 return UInt8(min(10, max(4, Int(rawDef.rounded()))))
             }
@@ -732,14 +733,20 @@ public enum ArmyOrders {
         if case .move(_, let v) = action { retreat = v }
         // The occupation gate applies only to legacy, non-retreat orders.
         if !r.regimes.enabled.isTruthy && !retreat {
+            let own = soa?.nationIndex[nation] ?? -1
+            func enemy(_ other: JS) -> Bool {
+                if other.fieldString("status") == "retreating" { return false }
+                let id = other.fieldString("nationId")
+                if let soa { return soa.isAtWar(own, soa.nationIndex[id] ?? -1) }
+                return RunWindow.atWar(r, nation, id)
+            }
             let enemiesHere: Bool
-            if let presentAtIdx, here.cell >= 0 && here.cell < g.provinces.count {
+            if let soa, own < 0 || soa.hasAnyWar[own] == 0 {
+                enemiesHere = false
+            } else if let presentAtIdx, here.cell >= 0 && here.cell < g.provinces.count {
                 let hpIdx = Int(g.provinces[here.cell])
                 if hpIdx >= 0 && hpIdx < presentAtIdx.count {
-                    enemiesHere = presentAtIdx[hpIdx].contains {
-                        $0.fieldString("status") != "retreating"
-                            && (soa?.isAtWar(nation, $0.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.fieldString("nationId")))
-                    }
+                    enemiesHere = presentAtIdx[hpIdx].contains(where: enemy)
                 } else {
                     enemiesHere = false
                 }
@@ -747,12 +754,17 @@ public enum ArmyOrders {
                 enemiesHere = here.province.map { p in
                     let pid = p.fieldString("id")
                     return space.contains {
-                        $0.province?.fieldString("id") == pid && $0.army.fieldString("status") != "retreating"
-                            && (soa?.isAtWar(nation, $0.army.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.army.fieldString("nationId")))
+                        $0.province?.fieldString("id") == pid && enemy($0.army)
                     }
                 } ?? false
             }
             let hostile = here.province.map { p in
+                if let soa, g.provinces.indices.contains(here.cell) {
+                    let index = Int(g.provinces[here.cell])
+                    if soa.provController.indices.contains(index), r.world.provinces[index] === p {
+                        return soa.isAtWar(own, Int(soa.provController[index]))
+                    }
+                }
                 let ctrl = p.fieldString("controller")
                 return soa?.isAtWar(nation, ctrl) ?? RunWindow.atWar(r, nation, ctrl)
             } ?? false
@@ -781,8 +793,13 @@ public enum ArmyOrders {
             let original = !r.originalArmy47.isNull && r.originalArmy47.paths.optionalNumber == 1
             let anchor: String? = {
                 guard original else { return nil }
+                let provinceId = a.fieldString("provinceId")
+                if let soa, let index = soa.provIndex[provinceId] {
+                    let owner = Int(soa.provController[index])
+                    if owner >= 0 { return soa.nationIds[owner] }
+                }
                 let idxById = RunWindow.provinceIndexById(r)
-                if let idx = idxById[a.provinceId.asString], idx < r.world.provinces.length {
+                if let idx = idxById[provinceId], idx < r.world.provinces.length {
                     return r.world.provinces[idx].controller.asString
                 }
                 return nil
@@ -1089,8 +1106,9 @@ public enum ArmyOrders {
         recordOrder(r, id, action, player: player, coordinated: bypassLock)
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)
-        var retreat = a.status.asString == "retreating"
-        if case .move(_, let v) = action { retreat = v }
+        let retreat: Bool
+        if case .move(_, let requested) = action { retreat = requested }
+        else { retreat = a.fieldString("status") == "retreating" }
         let status = value.travel.status.asString
         if retreat && ["arrived", "halted"].contains(status) {
             // 仅在撤退并立即停驻/到达时才需安全核验，免除 99% 常规进军无谓重扫全图 548 支军队！
@@ -1213,6 +1231,8 @@ public enum ArmyOrders {
 
     // MARK: Enemies (regularCampaigns47, stateBorderReader55)
     static func enemies(_ r: JS, _ nation: String, idToNation preIdToNation: [Int: String]? = nil, nationToId preNationToId: [String: Int]? = nil, soa: WorldSoA? = nil) -> [(nation: String, campaign: Int)] {
+        let ownIndex = soa?.nationIndex[nation] ?? -1
+        if let soa, ownIndex < 0 || soa.hasAnyWar[ownIndex] == 0 { return [] }
         let own: Int
         let idToNation: [Int: String]
         if let m1 = preIdToNation, let m2 = preNationToId {
@@ -1241,7 +1261,7 @@ public enum ArmyOrders {
             let mySide = p.side.asInt
             for e in parts where e.side.asInt != mySide {
                 guard let id = idToNation[e.stateId.asInt] else { continue }
-                let warring = soa?.isAtWar(nation, id) ?? RunWindow.atWar(r, nation, id)
+                let warring = soa.map { $0.isAtWar(ownIndex, $0.nationIndex[id] ?? -1) } ?? RunWindow.atWar(r, nation, id)
                 if warring && !out.contains(where: { $0.nation == id }) { out.append((id, c.id.asInt)) }
             }
         }
@@ -1251,11 +1271,16 @@ public enum ArmyOrders {
         var out = [Int](), seen = Set<Int>()
         if let soa, let owned, let myIdx = soa.nationIndex[nation] {
             let pCount = soa.provinceCount, nIds = soa.nationIds, nCount = nIds.count, pCtrl = soa.provController
+            guard !regular.isEmpty && !owned.isEmpty else { return [] }
+            var targets = [Bool](repeating: false, count: nCount)
+            for id in regular { if let index = soa.nationIndex[id] { targets[index] = true } }
+            var visited = [Bool](repeating: false, count: pCount)
             for p in owned {
                 guard CombatReader.borders.indices.contains(p) else { continue }
                 for q in CombatReader.borders[p] where q >= 0 && q < pCount {
                     let qc = Int(pCtrl[q])
-                    if qc >= 0 && qc != myIdx && qc < nCount && regular.contains(nIds[qc]) && seen.insert(q).inserted {
+                    if qc >= 0 && qc != myIdx && qc < nCount && targets[qc] && !visited[q] {
+                        visited[q] = true
                         out.append(q)
                     }
                 }
@@ -1427,13 +1452,15 @@ public enum ArmyOrders {
         live.reserveCapacity(allArmies.count)
         var resumedExits = [String]()
         var nationsWithArmies = Set<String>()
-        for a in allArmies where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
-            live.append(a.fieldString("id"))
+        for a in allArmies where a.fieldNumber("troops") > 0 {
+            let status = a.fieldString("status")
+            if status == "destroyed" { continue }
+            let id = a.fieldString("id")
+            live.append(id)
             // A newly reopened edge can still lead to a lost city. The ordinary
             // fast lane excludes movers and peaceful nations. Recheck up to six
             // such withdrawals per pass, without consuming the normal cursor.
-            if app, resumedExits.count < 6, a.fieldString("status") == "retreating" {
-                let id = a.fieldString("id")
+            if app, resumedExits.count < 6, status == "retreating" {
                 let row = r.armyAutonomy.armies[id]
                 if row.reviewResumedExit.isTruthy {
                     row.delete("reviewResumedExit")

@@ -74,6 +74,11 @@ public final class ForceBridge {
 
     /// actualForces47: live armies, then fleets with hulls.
     public func forces(_ r: JS, soa existingSoA: WorldSoA? = nil) -> [MovingForce] {
+        var snapshot: WorldSoA.ForceSummary?
+        return forces(r, soa: existingSoA, snapshot: &snapshot)
+    }
+
+    func forces(_ r: JS, soa existingSoA: WorldSoA?, snapshot: inout WorldSoA.ForceSummary?) -> [MovingForce] {
         let aRev = r.armyPositions.revision.asNumber
         let fRev = r.fleetPositions.revision.asNumber
         let tEpoch = RunWindow.travelRecordEpoch
@@ -85,6 +90,7 @@ public final class ForceBridge {
         let retObj = r.maritime.retreating
         if let c = forcesCache, c.run.ref === r, c.aRev == aRev, c.fRev == fRev, c.travelEpoch == tEpoch, c.tick == tick,
            c.nations == nationCount, c.armies == armiesArr.count, c.fleets == fleetsArr.count {
+            var cachedSummary = snapshot
             var retCount = 0
             var h: UInt64 = 1469598103934665603
             for a in armiesArr where a.fieldNumber("troops") > 0 {
@@ -92,18 +98,30 @@ public final class ForceBridge {
                 if st == "destroyed" { continue }
                 let isRet = st == "retreating"
                 if isRet { retCount += 1 }
-                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+                let identity = UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))
+                cachedSummary?.includeIdentity(identity)
+                cachedSummary?.alive += 1
+                if isRet { cachedSummary?.back += 1 }
+                h = (h ^ identity) &* 1099511628211
                 if isRet { h ^= 0x9e3779b97f4a7c15 }
             }
             for f in fleetsArr where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
-                if hullsObj.fieldNumber(fid) <= 0 { continue }
-                let isRet = (retObj[fid].optionalNumber ?? 0) > tick
+                let hulls = hullsObj.fieldNumber(fid)
+                let identity = UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))
+                cachedSummary?.includeIdentity(identity)
+                if hulls <= 0 { continue }
+                let isRet = (retObj.optFieldNumber(fid) ?? 0) > tick
+                if hulls > 0 {
+                    cachedSummary?.ships += 1
+                    if isRet { cachedSummary?.away += 1 }
+                }
                 if isRet { retCount += 1 }
-                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                h = (h ^ identity) &* 1099511628211
                 if isRet { h ^= 0x517cc1b727220a95 }
             }
             if retCount == c.retCount && h == c.liveHash {
+                snapshot = cachedSummary
                 return c.value
             }
         }
@@ -122,27 +140,39 @@ public final class ForceBridge {
         let fleetRecs = r.fleetPositions.records
         var retCount = 0
         var h: UInt64 = 1469598103934665603
+        let passages = r.regimes.passages
         parseLock.lock()
         for a in armiesArr where a.fieldNumber("troops") > 0 {
             let st = a.fieldString("status")
             if st == "destroyed" { continue }
-            guard let ni = nation[a.fieldString("nationId")] else { continue }
             let isRet = st == "retreating"
+            let identity = UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))
+            snapshot?.includeIdentity(identity)
+            snapshot?.alive += 1
+            if isRet { snapshot?.back += 1 }
+            guard let ni = nation[a.fieldString("nationId")] else { continue }
             if isRet { retCount += 1 }
-            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            h = (h ^ identity) &* 1099511628211
             if isRet { h ^= 0x9e3779b97f4a7c15 }
             let aid = a.fieldString("id")
-            if r.regimes.passages[aid].loaded.isTruthy { continue }
+            if passages[aid].loaded.isTruthy { continue }
             out.append(MovingForce(kind: .army, id: aid, nation: ni, withdrawing: isRet, travel: travelLocked(armyRecs[aid])))
         }
         if !fleetsArr.isEmpty {
             for f in fleetsArr where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
-                if hullsObj.fieldNumber(fid) <= 0 { continue }
+                let hulls = hullsObj.fieldNumber(fid)
+                let identity = UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))
+                snapshot?.includeIdentity(identity)
+                if hulls <= 0 { continue }
+                let isRet = (retObj.optFieldNumber(fid) ?? 0) > tick
+                if hulls > 0 {
+                    snapshot?.ships += 1
+                    if isRet { snapshot?.away += 1 }
+                }
                 guard let ni = nation[f.fieldString("nationId")] else { continue }
-                let isRet = (retObj[fid].optionalNumber ?? 0) > tick
                 if isRet { retCount += 1 }
-                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                h = (h ^ identity) &* 1099511628211
                 if isRet { h ^= 0x517cc1b727220a95 }
                 out.append(MovingForce(kind: .fleet, id: fid, nation: ni, withdrawing: isRet,
                                        travel: travelLocked(fleetRecs[fid])))

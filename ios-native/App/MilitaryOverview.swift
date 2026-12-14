@@ -425,7 +425,8 @@ struct MilitaryOverview: View {
         let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
         let blockedSummary = Self.summarizeBlockedArmies(in: state, nation: blockedNation, scope: blockedScope)
         let siegeSummary = Self.sieges(in: state, provinceCount: map.meta.provinces.count, nation: siegeNation)
-        let strongest = board.strongest, troubled = board.troubled, counts = board.counts
+        let strongest = board.strongest, troubled = board.troubled
+        let counts = board.counts(besieged: siegeSummary.allCount)
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {

@@ -49,7 +49,16 @@ struct ProvinceReadingKey: Equatable {
 struct ArmyHighlights {
     let strongest: [Int]
     let troubled: [Int]
-    let counts: [(title: String, value: Int, hot: Bool)]
+    private let fightingCount: Int
+    private let movingCount: Int
+    private let restingCount: Int
+
+    /// A siege belongs to a city. Its defenders and attackers can also be
+    /// fighting, so read it from the live ledger outside the army cache.
+    func counts(besieged: Int) -> [(title: String, value: Int, hot: Bool)] {
+        [("交战军团", fightingCount, fightingCount > 0), ("受围州郡", besieged, besieged > 0),
+         ("行军", movingCount, false), ("驻守", restingCount, false)]
+    }
     let powers: [Power]
     let kinds: [Share]
 
@@ -62,7 +71,7 @@ struct ArmyHighlights {
         bad.reserveCapacity(5)
         var byNation = [Int: (troops: Int, count: Int)]()
         var byKind = [String: Int]()
-        var moving = 0, fighting = 0, sieging = 0, resting = 0
+        var moving = 0, fighting = 0, resting = 0
 
         func offer(_ index: Int, to list: inout [Int], limit: Int) {
             let strength = armies[index].troops
@@ -73,14 +82,14 @@ struct ArmyHighlights {
         }
 
         for (index, army) in armies.enumerated() {
+            guard army.troops > 0, army.status != "destroyed" else { continue }
             offer(index, to: &top, limit: 5)
             if army.encircled == true || army.supplies <= 0 || army.status == "retreating" {
                 offer(index, to: &bad, limit: 4)
             }
             if army.status == "fighting" { fighting += 1 }
-            else if army.status == "sieging" { sieging += 1 }
             else if army.travel == "moving" { moving += 1 }
-            else { resting += 1 }
+            else if army.status != "sieging" { resting += 1 }
             var sum = byNation[army.nation] ?? (troops: 0, count: 0)
             sum.troops += army.troops
             sum.count += 1
@@ -89,7 +98,9 @@ struct ArmyHighlights {
         }
         strongest = top
         troubled = bad
-        counts = [("交战", fighting, fighting > 0), ("围城", sieging, sieging > 0), ("行军", moving, false), ("驻守", resting, false)]
+        fightingCount = fighting
+        movingCount = moving
+        restingCount = resting
         powers = Array(byNation.map { Power(id: $0.key, troops: $0.value.troops, armies: $0.value.count) }
             .sorted { $0.troops != $1.troops ? $0.troops > $1.troops : $0.id < $1.id }.prefix(6))
         kinds = Array(byKind.map { Share(id: $0.key, troops: $0.value) }

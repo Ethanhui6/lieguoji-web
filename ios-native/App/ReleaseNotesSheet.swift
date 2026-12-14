@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.6.1 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】古代小城随水岸有了不同街景。温州、泉州能见到高台仓院和货巷，夷陵等河镇添了临水廊市与窄院。
+// 41.6.2 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】跨岛行军每次登船都会看出发港能否通往下一片海。中转港失守，部队先在岸上等候，港口恢复后再走。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

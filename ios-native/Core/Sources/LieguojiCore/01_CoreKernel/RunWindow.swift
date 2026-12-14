@@ -757,7 +757,16 @@ public enum RunWindow {
             let q = Int(g.provinces[cell])
             if force.kind == .fleet { return q < 0 }
             guard let a = entry[force.id] else { return false }
-            if q < 0 { return a.sea }
+            if q < 0 {
+                guard a.sea else { return false }
+                let t = force.travel
+                guard homeward, UnitKinds.enabled, t.nodes.indices.contains(t.leg),
+                      !g.isSea(t.nodes[t.leg]), !CarrierTransit.inService(r, force.id) else { return true }
+                // Recheck the actual departure even after loading a saved route.
+                // Sailing and landing do not require a new embarkation permit.
+                return ArmyOrders.canBoard(r, nation: a.army.fieldString("nationId"),
+                                           from: t.nodes[t.leg], to: cell, bridge: bridge)
+            }
             guard q < soa.provinceCount else { return false }
             let cIdx = Int(soa.provController[q])
             let acc = soa.hasAccess(a.nationIdx, cIdx)

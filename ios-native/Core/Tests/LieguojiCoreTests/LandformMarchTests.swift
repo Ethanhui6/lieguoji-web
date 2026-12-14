@@ -8,15 +8,19 @@ final class LandformMarchTests: XCTestCase {
     private func diamond(seaY: Double = -6) throws -> TravelGraph {
         let xy: [(Double, Double)] = [(0,0), (10,0), (20,0), (10,5), (10,seaY)]
         let edges = [[1,3,4], [0,2], [1,3,4], [0,2], [0,2]]
+        return try graph(xy, edges: edges, faces: [0,1,2,3,1], provinces: [0,1,2,3,-1], targets: [0,1,2,3])
+    }
+
+    private func graph(_ xy: [(Double, Double)], edges: [[Int]], faces: [Int], provinces: [Int], targets: [Int]) throws -> TravelGraph {
         var d = Data()
         func write<T: FixedWidthInteger>(_ x: T) {
             withUnsafeBytes(of: x.littleEndian) { d.append(contentsOf: $0) }
         }
         func real(_ x: Double) { write(x.bitPattern) }
-        for v: Int32 in [0x5654474c, 3, 5, Int32(edges.reduce(0) { $0 + $1.count }), 4, 4] { write(v) }
+        for v: Int32 in [0x5654474c, 3, Int32(xy.count), Int32(edges.reduce(0) { $0 + $1.count }), Int32(targets.count), 4] { write(v) }
         var start: Int32 = 0
         for i in xy.indices {
-            write(Int32(i)); write(Int32(i == 4 ? 1 : i)); write(Int32(i == 4 ? -1 : i))
+            write(Int32(i)); write(Int32(faces[i])); write(Int32(provinces[i]))
             real(xy[i].0); real(xy[i].1); write(start)
             start += Int32(edges[i].count)
         }
@@ -28,9 +32,127 @@ final class LandformMarchTests: XCTestCase {
                 write(Int32(j)); real((x+u)/2); real((y+v)/2); real(distance); real(distance)
             }
         }
-        for (x,y) in xy.prefix(4) { d.append(0); d.append(0); real(x); real(y) }
+        for i in targets { d.append(0); d.append(0); real(xy[i].0); real(xy[i].1) }
         d.append(contentsOf: [4,4,4,4])
         return try TravelGraph(data: d)
+    }
+
+    func testEveryIslandDepartureNeedsItsOwnUsablePort() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        let originalSea = Naval.sea, originalBridge = Armies.bridge, homes = Armies.homeCells, borders = CombatReader.borders
+        defer {
+            Session.uninstall()
+            Naval.sea = originalSea
+            Naval.clearCaches()
+            Armies.bridge = originalBridge
+            Armies.homeCells = homes
+            CombatReader.borders = borders
+            UnitKinds.enabled = enabled
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run
+        let g = try graph([(0,0),(10,0),(20,0),(30,0),(40,0)], edges: [[1],[0,2],[1,3],[2,4],[3]],
+                          faces: [0,0,1,1,2], provinces: [0,-1,1,-1,2], targets: [0,2,4])
+        let bridge = ForceBridge(graph: g)
+        Armies.bridge = bridge
+        let a = try XCTUnwrap(r.world.armies.asArray.first { $0.status.asString == "idle" })
+        let id = a.id.asString, nation = a.nationId.asString, provinces = r.world.provinces.asArray
+        let stranger = try XCTUnwrap(r.world.nations.asArray.first { !RunWindow.access(r, nation, $0.id.asString) })
+        r.world.armies = .array([a])
+        r.navy.fleets = .array()
+        r.forceContacts.pairs = .array()
+        r.battles.engagements = .array()
+        r.portControl.ports = .object()
+        r.regimes.blockadedPorts = .object()
+        a.provinceId = provinces[0].id.clone()
+        for i in 0...2 { provinces[i].controller = JS(nation) }
+        func position(_ t: ArmyTravel) {
+            let rec = JS.object()
+            rec.version = JS(1); rec.armyId = JS(id)
+            bridge.write(t, to: rec)
+            r.armyPositions.records[id] = rec
+            RunWindow.noteTravelRecordMutation()
+        }
+        let sea = JS.object()
+        sea.components = .array([JS(0),JS(1),JS(2)])
+        sea.ports = .array()
+        func open(_ province: Int, _ node: Int) {
+            let pid = provinces[province].id.asString
+            let control = JS.object()
+            control.landOwnerId = JS(nation)
+            control.occupierId = JS(nation)
+            r.portControl.ports[pid] = control
+            sea.ports.push(.array([JS("port-\(province)-\(node)"),JS(pid),JS(node),JS(0),JS(0)]))
+            Naval.sea = Naval.Sea(sea)
+            Vassals.bump(r.portControl)
+        }
+        open(0,0)
+        position(.stationed(at: g.centers[0], cell: 0))
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: 2).ok)
+        position(.stationed(at: g.centers[1], cell: 1))
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: 2).ok)
+        position(.stationed(at: g.centers[0], cell: 0))
+        open(1,0) // A port facing only the first sea cannot serve the second.
+        XCTAssertFalse(engine.order(armyId: id, provinceIndex: 2).ok)
+        position(.stationed(at: g.centers[0], cell: 0))
+        open(1,1)
+        let order = engine.order(armyId: id, provinceIndex: 2)
+        XCTAssertTrue(order.ok, order.reason)
+        let route = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(route.nodes, [0,1,2,3,4])
+        let port = r.portControl.ports[provinces[1].id.asString]
+        port.occupierId = stranger.id.clone()
+        Vassals.bump(r.portControl)
+        func advanceToStop() {
+            for _ in 0..<12 {
+                _ = RunWindow.motion(r, seconds: 2000)
+                if r.armyPositions.records[id].status.asString != "moving" { break }
+            }
+        }
+        advanceToStop()
+        let waiting = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(waiting.status, .blocked)
+        XCTAssertEqual(g.location(waiting).cell, 2)
+        XCTAssertEqual(waiting.nodes, route.nodes)
+        port.occupierId = JS(nation)
+        // No other port on this island. Keep its existing emergency exit.
+        r.regimes.blockadedPorts[provinces[1].id.asString] = JS(true)
+        Vassals.bump(r.portControl)
+        advanceToStop()
+        let landed = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(landed.status, .arrived)
+        XCTAssertEqual(g.location(landed).cell, 4)
+        port.occupierId = stranger.id.clone()
+        Vassals.bump(r.portControl)
+        position(ArmyTravel(origin: g.centers[3], nodes: [3,4]))
+        advanceToStop()
+        XCTAssertEqual(bridge.travel(r.armyPositions.records[id]).status, .arrived)
+        UnitKinds.enabled = false
+        position(route)
+        advanceToStop()
+        XCTAssertEqual(bridge.travel(r.armyPositions.records[id]).status, .arrived)
+
+        // A shorter but disconnected shore must not hide an authorised longer crossing.
+        UnitKinds.enabled = true
+        port.occupierId = JS(nation)
+        r.regimes.blockadedPorts = .object()
+        Vassals.bump(r.portControl)
+        let split = try graph([(0,0),(10,0),(20,0),(30,0),(40,0),(30,15)],
+                              edges: [[1],[0,2],[1,3,5],[2,4],[3,5],[2,4]],
+                              faces: [0,0,1,2,2,1], provinces: [0,-1,1,-1,2,-1], targets: [0,2,4])
+        let alternate = ForceBridge(graph: split)
+        Armies.bridge = alternate
+        position(.stationed(at: g.centers[0], cell: 0))
+        let rerouted = engine.order(armyId: id, provinceIndex: 2)
+        XCTAssertTrue(rerouted.ok, rerouted.reason)
+        XCTAssertEqual(alternate.travel(r.armyPositions.records[id]).nodes, [0,1,2,5,4])
     }
 
     private func lakeAcrossUpperPass() -> LakeBarrier {

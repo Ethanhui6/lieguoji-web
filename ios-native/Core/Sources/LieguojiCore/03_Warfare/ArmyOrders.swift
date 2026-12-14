@@ -573,6 +573,24 @@ public enum ArmyOrders {
         traverseTableCache?.tables[key] = entry
         return entry
     }
+    /// A port grants access to its own sea. The island exception can lift
+    /// a blockade, but cannot restore a captured port or invent a new one.
+    static func canBoard(_ r: JS, nation: String, from dry: Int, to wet: Int, bridge: ForceBridge) -> Bool {
+        guard let sea = Naval.sea, !sea.ports.isEmpty else { return true }
+        let g = bridge.graph
+        guard g.provinces.indices.contains(dry), g.faces.indices.contains(wet) else { return false }
+        let index = Int(g.provinces[dry]), component = sea.component(Int(g.faces[wet]))
+        guard index >= 0, index < r.world.provinces.length, component >= 0 else { return false }
+        let province = r.world.provinces[index], pid = province.fieldString("id")
+        guard RunWindow.access(r, nation, province.fieldString("controller")),
+              sea.ports.contains(where: { $0.provinceId == pid && sea.component($0.node) == component }) else { return false }
+        let control = r.portControl.ports[pid]
+        if control.isNull && r.portControl.ports.objectCount > 0 { return false }
+        if let holder = control.occupierId.optionalString, !holder.isEmpty, !RunWindow.access(r, nation, holder) { return false }
+        let geo = geography(r, bridge)
+        return cachedEmbarkPorts(r, nation: nation, landFeature: geo.cellFeature[dry], geo: geo, graph: g).ports.contains(index)
+    }
+
     private static func cachedEmbarkPorts(_ r: JS, nation: String, landFeature: Int? = nil, geo: Geography? = nil, graph: TravelGraph? = nil) -> (ports: Set<Int>, hash: UInt64) {
         let tick = r.clock.tick.asNumber, rev = r.portControl.isNull ? 0 : r.portControl.revision.asNumber
         if embarkPortCache == nil || embarkPortCache!.weakRun.ref !== r || embarkPortCache!.tick != tick || embarkPortCache!.rev != rev {
@@ -822,7 +840,7 @@ public enum ArmyOrders {
                     verifyShore(allowSea)
                 }
             }
-            guard let path = foundPath else {
+            guard var path = foundPath else {
                 // A blocked direct edge may have been excluded before a route
                 // was built. Only name the lake when this precise leg intersects it.
                 if player, g.lakeSource != nil, !g.isSea(here.cell), !g.isSea(target),
@@ -843,17 +861,28 @@ public enum ArmyOrders {
                 return .failure(Refused(reason: message))
             }
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
-            if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
-                if let firstWaterIdx = path.nodes.firstIndex(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
+            if strictMaritime {
+                func departure(_ i: Int) -> Bool { !g.isSea(path.nodes[i - 1]) && g.isSea(path.nodes[i]) }
+                // Route costs are hints. Check every shore, including the next
+                // departure of a column whose current position is already at sea.
+                if let bad = path.nodes.indices.dropFirst().first(where: {
+                    departure($0) && !canBoard(r, nation: nation, from: path.nodes[$0 - 1], to: path.nodes[$0], bridge: bridge)
+                }) {
+                    guard let other = g.exactPath(from: here.cell, to: target, origin: point, destination: destination,
+                        allowSea: true, canEnterProvince: { allowTbl.indices.contains($0) && allowTbl[$0] != 0 },
+                        seaRate: isCampaignAmphibious ? 0.35 : 0.5, allowTable: allowTbl,
+                        canBoard: { canBoard(r, nation: nation, from: $0, to: $1, bridge: bridge) }) else {
+                        let transfer = path.nodes[..<bad].contains(where: g.isSea)
+                        return .failure(Refused(reason: transfer ? "中转岛没有通往下一片海域的可用港口，请改选航线。" : invalidEmbarkReason))
+                    }
+                    path = other
+                }
+                if let firstWaterIdx = path.nodes.indices.dropFirst().first(where: departure) {
                     let seaCap = seaPreflight?.capacity ?? (MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus)
                     guard seaCap > 0 else {
                         return .failure(Refused(reason: "本国无沿海海港，陆军无法登船渡海（请先夺取沿海良港）。"))
                     }
-                    let embarkLandCell = firstWaterIdx > 0 ? path.nodes[firstWaterIdx - 1] : here.cell
-                    let embarkProv = g.provinces.indices.contains(embarkLandCell) ? Int(g.provinces[embarkLandCell]) : -1
-                    if embarkProv < 0 || !allowedEmbarkPorts.contains(embarkProv) {
-                        return .failure(Refused(reason: invalidEmbarkReason))
-                    }
+                    let embarkProv = Int(g.provinces[path.nodes[firstWaterIdx - 1]])
                     let inUse = seaPreflight?.used ?? MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id)
                     if inUse >= seaCap {
                         return .failure(Refused(reason: "跨海海运运力已满（当前 \(inUse)/\(seaCap) 支船队），请扩建船坞、增造战舰或调高跨海运力规则。"))

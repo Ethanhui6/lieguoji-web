@@ -1107,7 +1107,8 @@ public struct TravelGraph: Sendable {
     // same cell. Re-run with exact endpoints only in that case.
     func exactPath(from start: Int, to end: Int, origin: TravelPoint, destination: TravelPoint,
                    allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)? = nil,
-                   seaRate: Double = 1, terrainCost: Bool = true, allowTable: [UInt8]? = nil)
+                   seaRate: Double = 1, terrainCost: Bool = true, allowTable: [UInt8]? = nil,
+                   canBoard: ((Int, Int) -> Bool)? = nil)
         -> (nodes: [Int], cost: Double)? {
         guard centers.indices.contains(start), centers.indices.contains(end) else { return nil }
         let scratch = borrowScratch()
@@ -1115,7 +1116,8 @@ public struct TravelGraph: Sendable {
         func search(_ a: Int, at point: TravelPoint) -> (nodes: [Int], cost: Double)? {
             path0WithScratch(scratch, from: a, to: end, allowSea: allowSea,
                 canEnterProvince: canEnterProvince, embark: embark, aStar: true, seaRate: seaRate,
-                terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable, origin: point, destination: destination)
+                terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable, origin: point, destination: destination,
+                canBoard: canBoard)
         }
         if start != end || isSea(start) || !crossesLake(origin, destination) {
             return search(start, at: origin)
@@ -1141,7 +1143,8 @@ public struct TravelGraph: Sendable {
     }
 
     private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32, allowTable: [UInt8]? = nil,
-                                  origin: TravelPoint? = nil, destination: TravelPoint? = nil) -> (nodes: [Int], cost: Double)? {
+                                  origin: TravelPoint? = nil, destination: TravelPoint? = nil,
+                                  canBoard: ((Int, Int) -> Bool)? = nil) -> (nodes: [Int], cost: Double)? {
         guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
         let gen = scratch.nextGen()
         let useCorridor = corridorGen != 0
@@ -1237,7 +1240,10 @@ public struct TravelGraph: Sendable {
                         }
                     }
                 }
-                if let embark, bProv < 0, aProv >= 0 { step += embark(Int(aProv)) }
+                if bProv < 0 && aProv >= 0 {
+                    if let canBoard, !canBoard(a, b) { continue }
+                    if let embark { step += embark(Int(aProv)) }
+                }
                 let next = Native.fr(c + step)
                 if scratch.seen[b] != gen || next < scratch.cost[b] {
                     scratch.seen[b] = gen

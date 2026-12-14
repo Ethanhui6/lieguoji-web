@@ -126,19 +126,24 @@ import Foundation
             var replacement: [Vertex]
             if kind.isMiniature {
                 let sampleKey: FieldMiniatures.Key
+                let sampleEra: String
                 switch kind {
-                case .foot: sampleKey = StudyKind.footKey
-                case .heavyCavalry: sampleKey = .init(family: 1, kind: .heavy)
-                case .horseArcher: sampleKey = .init(family: 8, kind: .horseArcher)
-                case .westFoot: sampleKey = .init(family: 1, kind: .infantry)
-                case .islamicFoot: sampleKey = .init(family: 5, kind: .infantry)
-                default: sampleKey = StudyKind.footKey
+                case .foot: sampleKey = StudyKind.footKey; sampleEra = "medieval"
+                case .heavyCavalry: sampleKey = .init(family: 1, kind: .heavy); sampleEra = "medieval"
+                case .horseArcher: sampleKey = .init(family: 8, kind: .horseArcher); sampleEra = "medieval"
+                case .westFoot: sampleKey = .init(family: 1, kind: .infantry); sampleEra = "medieval"
+                case .islamicFoot: sampleKey = .init(family: 5, kind: .infantry); sampleEra = "medieval"
+                case .junkWarship: sampleKey = .init(family: 0, kind: .fleet); sampleEra = "medieval"
+                case .galleon: sampleKey = .init(family: 1, kind: .fleet); sampleEra = "gunpowder"
+                case .tank: sampleKey = .init(family: 17, kind: .tracked); sampleEra = "ww2"
+                case .battleship: sampleKey = .init(family: 17, kind: .fleet); sampleEra = "ww2"
+                default: sampleKey = StudyKind.footKey; sampleEra = "medieval"
                 }
                 base = FieldMiniatures.mesh(sampleKey)
                 replacement = part
                 precondition(part.contains { $0.paint.w < -0.60 }, "Missing faction dye channel in \(kind.name)")
                 precondition(part.map(\.site.z).min() == 0, "Miniature \(kind.name) not grounded at z == 0")
-                precondition(StudyKind.miniature(for: sampleKey, unit: "Infantry", era: "medieval") == kind)
+                precondition(StudyKind.miniature(for: sampleKey, unit: "Infantry", era: sampleEra) == kind)
                 if kind == .foot {
                     precondition(StudyKind.acceptsFoot(StudyKind.footKey,unit:"Infantry",era:"medieval"))
                     for era in ["ww2","modern","coldwar","ww1","gunpowder"] {
@@ -146,6 +151,8 @@ import Foundation
                     }
                     precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
                     precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
+                } else if kind == .tank || kind == .battleship {
+                    precondition(StudyKind.miniature(for: .init(family: 0, kind: sampleKey.kind), unit: "Infantry", era: "medieval") != kind)
                 } else {
                     for era in ["ww2","modern","coldwar","ww1"] {
                         precondition(StudyKind.miniature(for: sampleKey, unit: "Infantry", era: era) == nil)
@@ -226,7 +233,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 5400*1024)
+        precondition(total < 6200*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

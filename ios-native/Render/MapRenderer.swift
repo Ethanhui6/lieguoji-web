@@ -686,7 +686,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return false
         }
         switch kind {
-        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot:
+        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+             .junkWarship, .galleon, .tank, .battleship:
             return false
         case .wharf:
             return drawnSettlements.contains { item in

@@ -8,6 +8,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case potala, andesSun, teocalli
     case imperialHall, onionCathedral
     case heavyCavalry, horseArcher, westFoot, islamicFoot
+    case junkWarship, galleon, tank, battleship
 
     var name: String {
         switch self {
@@ -33,6 +34,10 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .horseArcher: return "horse_archer"
         case .westFoot: return "west_foot"
         case .islamicFoot: return "islamic_foot"
+        case .junkWarship: return "junk_warship"
+        case .galleon: return "galleon"
+        case .tank: return "tank"
+        case .battleship: return "battleship"
         }
     }
 
@@ -87,7 +92,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
 
     var isMiniature: Bool {
         switch self {
-        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot: return true
+        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+             .junkWarship, .galleon, .tank, .battleship:
+            return true
         default: return false
         }
     }
@@ -98,8 +105,20 @@ enum StudyKind: Int, CaseIterable, Sendable {
 
     static func miniature(for key: FieldMiniatures.Key, unit: String, era: String) -> StudyKind? {
         if acceptsFoot(key, unit: unit, era: era) { return .foot }
+        if key.family >= 16 {
+            switch key.kind {
+            case .tracked: return .tank
+            case .fleet: return .battleship
+            default: return nil
+            }
+        }
         let ancient = era.isEmpty || era == "antiquity" || era == "medieval"
-        guard ancient, key.family < 16 else { return nil }
+        if key.kind == .fleet {
+            if ancient && [0, 4, 13, 15].contains(key.family) { return .junkWarship }
+            if (ancient || era == "gunpowder") && [1, 5, 6, 7, 14].contains(key.family) { return .galleon }
+            return nil
+        }
+        guard ancient else { return nil }
         switch key.kind {
         case .heavy, .cavalry:
             return .heavyCavalry
@@ -189,6 +208,18 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .islamicFoot:
             // Oasis turbaned scimitar guard scaled flush with native infantry height (~1.12).
             v.site = SIMD4(p.x * 1.04, p.y * 1.04, p.z * 1.04, p.w)
+        case .junkWarship:
+            // Multi-masted East Asian tower-ship scaled to match native fleet length (~1.52).
+            v.site = SIMD4(p.x * 1.52, p.y * 1.52, p.z * 1.52, p.w)
+        case .galleon:
+            // Three-masted full-rigged galleon scaled to match native fleet length (~1.54).
+            v.site = SIMD4(p.x * 1.54, p.y * 1.54, p.z * 1.54, p.w)
+        case .tank:
+            // Modern tracked main battle tank scaled to match native armored vehicle footprint (~1.48).
+            v.site = SIMD4(p.x * 1.48, p.y * 1.48, p.z * 1.48, p.w)
+        case .battleship:
+            // Steel twin-turret battleship scaled to match native modern warship silhouette (~1.58).
+            v.site = SIMD4(p.x * 1.58, p.y * 1.58, p.z * 1.58, p.w)
         }
     }
 }
@@ -468,7 +499,8 @@ struct StudyGeometry {
                 }
             }
             trim.block(0, -1.86, 1.54, 0.12, 0.12, 0.06, candle, lamp: 1.06)
-        case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot:
+        case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+             .junkWarship, .galleon, .tank, .battleship:
             break
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.

@@ -62,14 +62,25 @@ PHASE3_A_SOURCES = (
 )
 # Phase 3 Batch B offline Blender 4.5.17 LTS sculpted ancient land miniatures (+X heading, dye channel, LGM2).
 PHASE3_B_UNIT_SOURCES = (
-    ("23_heavy_cavalry/budget-2400.glb", "0c39f6e6fd892625e9323cad12ec9bc542c534b9624021b683ae51b42d2c2909",
+    ("23_heavy_cavalry/budget-2400.glb", "7ec7e541453a243532b6f0bd28121b4f85db21171ae5eb37cc367a10ea422ae7",
      "23_heavy_cavalry/palette-2400.json", "e4f5f6cde414ad1a1994d2e64c4085e5e0d0f0e434d8a351166b9de2d7b96ce4"),
-    ("24_horse_archer/budget-2400.glb", "8b64f2bc1dbf6d08c91e9be73234bd346fb225c060c84c3c0c64abe081d7aaea",
+    ("24_horse_archer/budget-2400.glb", "2ba0403217f5590b62dcf3ec9eeb6f4f49d333dca5ba685665482c56b35d301f",
      "24_horse_archer/palette-2400.json", "79cee00597b416a3e7225873d3de934d01b240591c6457f2eb08a6f597616ef6"),
-    ("25_west_foot/budget-2400.glb", "f9adff9513d5a617188832b7744d7113d5924d99ca8b59dd396dcbc43a250dd6",
+    ("25_west_foot/budget-2400.glb", "68155de2c16fb754bbba9b27b5385fd3e3e9db36c43f835bf0619c352ec93da6",
      "25_west_foot/palette-2400.json", "40196275bf19e69ee622d5a70b8610d702dff3a2218fe45dca79d33fa2d34123"),
-    ("26_islamic_foot/budget-2400.glb", "db79131bdc3ed73d6dc2ff5caec95322c0ed256d8951b66d8503f64b7409729a",
+    ("26_islamic_foot/budget-2400.glb", "7392fd275dc3175efae59d2beda16d7323eae7bda5943ab0b0a4d4c46e6a7078",
      "26_islamic_foot/palette-2400.json", "769434f35c3d5e348130fc1efd0eb23aaa0a1d8af85b347324087a3455667723"),
+)
+# Phase 3 Batch C offline Blender 4.5.17 LTS sculpted warships & modern armor (+X heading, dye channel, LGM2).
+PHASE3_C_UNIT_SOURCES = (
+    ("27_junk_warship/budget-3000.glb", "63bc2ca462dd50d402713a2ba08414e40220183a3b3b4905bf4d21d609a2967f",
+     "27_junk_warship/palette-3000.json", "f859e72a69ba8ead844615e134789d5f6331ef17474a1a31ee32315dd964bf90"),
+    ("28_galleon/budget-3000.glb", "f319b805f8287ca797a3014057e3b92330b45757fb4e9dcaccd565290eace00c",
+     "28_galleon/palette-3000.json", "207c80ac665abec8979c4692fd3024ac77167ed39ec335ee18b9854ba0c90b82"),
+    ("29_tank/budget-2400.glb", "6b7c179e7fb633c60259a974e0e3abf961369a9637c641c497a70a7ec8a36269",
+     "29_tank/palette-2400.json", "77a05d4aac68c644cc6d45b0b54da8bf84db1c9edd1e0ab586f41efed147a69c"),
+    ("30_battleship/budget-3000.glb", "1634269308c1bc09b06ee295e8b611fdc99a5e222e0ec4e2765d20daef35f3ff",
+     "30_battleship/palette-3000.json", "d30138644a4cf8a0ebc0cc578d76d2baa589caab0806a5ddb11cd2fff14c3807"),
 )
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
@@ -396,14 +407,14 @@ def main():
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
         unit_base = base_kind + len(PHASE3_A_SOURCES)
-        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_B_UNIT_SOURCES):
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_B_UNIT_SOURCES + PHASE3_C_UNIT_SOURCES):
             kind = unit_base + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (5_200_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
+    budget = (6_000_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

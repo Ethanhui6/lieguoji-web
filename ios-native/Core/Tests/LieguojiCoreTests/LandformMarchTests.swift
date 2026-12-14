@@ -121,10 +121,31 @@ final class LandformMarchTests: XCTestCase {
         XCTAssertEqual(waiting.status, .blocked)
         XCTAssertEqual(g.location(waiting).cell, 2)
         XCTAssertEqual(waiting.nodes, route.nodes)
+        func readOrder() throws -> GameState.Army {
+            try XCTUnwrap(engine.gameState(includeLabels: false).armies.first { $0.id == id })
+        }
+        let recordBeforeReading = r.armyPositions.records[id].json
+        let stranded = try readOrder()
+        XCTAssertEqual(stranded.destination, 2)
+        XCTAssertTrue(stranded.routeNote?.contains("出发港已被占领") == true, stranded.routeNote ?? "missing")
+        // The ship can no longer reach the next sea. Do not reuse the old reason for this stationary unit.
+        let disconnected = sea.clone()
+        disconnected.ports = .array(Array(sea.ports.asArray.prefix(2)))
+        Naval.sea = Naval.Sea(disconnected)
+        XCTAssertTrue(try readOrder().routeNote?.contains("不通往下一片海域") == true)
+        disconnected.ports = .array(Array(sea.ports.asArray.prefix(1)))
+        Naval.sea = Naval.Sea(disconnected)
+        XCTAssertTrue(try readOrder().routeNote?.contains("本州没有出发港") == true)
+        Naval.sea = Naval.Sea(sea)
+        XCTAssertEqual(r.armyPositions.records[id].json, recordBeforeReading)
         port.occupierId = JS(nation)
         // No other port on this island. Keep its existing emergency exit.
         r.regimes.blockadedPorts[provinces[1].id.asString] = JS(true)
         Vassals.bump(r.portControl)
+        let restored = try readOrder()
+        XCTAssertFalse(restored.routeNote?.contains("出发港") == true)
+        XCTAssertFalse(restored.routeNote?.contains("封锁") == true)
+        XCTAssertEqual(r.armyPositions.records[id].json, recordBeforeReading)
         advanceToStop()
         let landed = bridge.travel(r.armyPositions.records[id])
         XCTAssertEqual(landed.status, .arrived)
@@ -179,6 +200,10 @@ final class LandformMarchTests: XCTestCase {
         XCTAssertEqual(stopped.status, .blocked)
         XCTAssertEqual(island.location(stopped).point, before.point)
         let saved = r.armyPositions.records[id].json
+        let retreat = try readOrder()
+        XCTAssertEqual(retreat.destination, 2)
+        XCTAssertTrue(retreat.routeNote?.contains("出发港已被占领") == true)
+        XCTAssertEqual(r.armyPositions.records[id].json, saved)
         _ = RunWindow.motion(r, seconds: 0.25)
         XCTAssertEqual(shore.travel(r.armyPositions.records[id]), stopped)
         second.occupierId = JS(nation)

@@ -3,6 +3,39 @@ import Foundation
 /// The compact state the app's views read (src/native-bridge/engine.ts state()), from the Swift run.
 extension NativeEngine {
 
+    /// Only explain a rejected departure at the current shore. Reading a frame
+    /// must never change the itinerary or reserve a different port.
+    private static func blockedPortNote(_ r: JS, army: JS, travel: ArmyTravel, bridge: ForceBridge) -> String? {
+        let g = bridge.graph
+        guard ArmyOrders.blockedDeparture(r, army: army, travel: travel, bridge: bridge),
+              let leg = g.segment(travel), let sea = Naval.sea,
+              g.provinces.indices.contains(leg.a), g.faces.indices.contains(leg.b) else { return nil }
+        let index = Int(g.provinces[leg.a])
+        guard index >= 0, index < r.world.provinces.length else { return nil }
+        let province = r.world.provinces[index], nation = army.fieldString("nationId")
+        let pid = province.fieldString("id"), control = r.portControl.ports[pid]
+        if !RunWindow.access(r, nation, province.fieldString("controller")) {
+            return "受阻停步 · 当前岸段已无法通行，等待可用的出海路线"
+        }
+        if !sea.ports.contains(where: { $0.provinceId == pid }) {
+            return "受阻停步 · 本州没有出发港，需从有港口的岸边登船"
+        }
+        let component = sea.component(Int(g.faces[leg.b]))
+        guard component >= 0, sea.ports.contains(where: { $0.provinceId == pid && sea.component($0.node) == component }) else {
+            return "受阻停步 · 本州港口不通往下一片海域，等待可用航路"
+        }
+        if control.isNull && r.portControl.ports.objectCount > 0 {
+            return "受阻停步 · 本州港口暂不可用，留在岸上等候"
+        }
+        if let holder = control.occupierId.optionalString, !holder.isEmpty, !RunWindow.access(r, nation, holder) {
+            return "受阻停步 · 出发港已被占领，留在岸上等候换港或收复"
+        }
+        if r.regimes.blockadedPorts[pid].isTruthy {
+            return "受阻停步 · 出发港遭到封锁，等待换港或解封"
+        }
+        return "受阻停步 · 当前港口无法登船，留在岸上等候"
+    }
+
     /// state-line fmsStateLineColor: AdjustColor(AdjustColor(colour, +0.1 s, −0.05 v), +0.2 s, −0.2 v).
     /// ColorUtils.AdjustColor (RGB → HSV, saturation + ds, value − dv, back), on 0…1 components.
     public static func adjustColor(_ c: (Double, Double, Double), _ ds: Double, _ dv: Double) -> (Double, Double, Double) {
@@ -888,9 +921,11 @@ extension NativeEngine {
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelStatus = v.travel.fieldString("status")
+            // Port access can change without moving the unit or replacing its travel record.
+            let blocked = appTechActive && travelStatus == "blocked"
             let prevHit: ArmyViewCacheEntry?
             let watched = a.fieldBool("watchedByPlayer")
-            if let cached = armyViewCache[id], (cached.row.watched == true) == watched,
+            if !blocked, let cached = armyViewCache[id], (cached.row.watched == true) == watched,
                cached.travelRecord === v.travel, cached.key.travelStatus == travelStatus {
                 prevHit = cached
             } else {
@@ -993,7 +1028,7 @@ extension NativeEngine {
             }
             let armyName = a.fieldString("name")
             let isKernelEncircled = appTechActive && !kernelEncircled.isEmpty && kernelEncircled.contains(id)
-            if !moving && !isKernelEncircled && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
+            if !blocked && !moving && !isKernelEncircled && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
                 let bInfo = hasBanners ? banners[id] : nil
                 let cmdRec = (UnitKinds.enabled && hasArmyCommanders) ? armyCommandersObj[id] : JS.null
                 let tacRec = (appTechActive && hasArmyTactics) ? armyTacticsObj[id] : JS.null
@@ -1138,10 +1173,10 @@ extension NativeEngine {
                 // apart by the map instead.
                 if let bridge, let parsed {
                     let graph = bridge.graph
-                    if moving, let last = parsed.nodes.last, graph.provinces.indices.contains(last) {
+                    if moving || blocked, let last = parsed.nodes.last, graph.provinces.indices.contains(last) {
                         let q = Int(graph.provinces[last])
                         if provinces.indices.contains(q) { dest = q }
-                        verifiedGate = cityGate(dest, parsed)
+                        if moving { verifiedGate = cityGate(dest, parsed) }
                     }
                     // ContactMotion holds the real point even when the travel record
                     // still says moving. Use that same coordinate before, during and
@@ -1225,12 +1260,17 @@ extension NativeEngine {
                         routeNoteCache[id] = (noteKey, builtNote)
                     }
                 }
+            } else if blocked, let bridge, let travel,
+                      let reason = Self.blockedPortNote(r, army: a, travel: travel, bridge: bridge) {
+                routeNote = reason
             } else if travelStatus == "blocked", let bridge,
                       let leg = bridge.graph.segment(bridge.travel(v.travel)),
                       !bridge.graph.remainingLegIsDry(bridge.travel(v.travel), leg) {
                 routeNote = "前方湖面阻隔，请重新指定可达的岸上目标"
             } else if canExplain && travelStatus == "blocked" {
                 routeNote = autoReason.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(autoReason)"
+            } else if blocked && statusStr != "fighting" {
+                routeNote = "前方受阻，部队暂时停在原地"
             } else if canExplain {
                 if orderDec == "staging" { routeNote = "边境集结待发，兵力齐备后出击" }
                 else if orderDec == "no-route" { routeNote = autoReason.isEmpty ? "暂缺符合通行权的路线，原地待命" : autoReason }

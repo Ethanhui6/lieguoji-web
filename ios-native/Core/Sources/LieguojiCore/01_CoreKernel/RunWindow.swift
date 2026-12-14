@@ -783,7 +783,13 @@ public enum RunWindow {
             var wroteAnyTravel = false
             Profile.measure("m.write") {
                 for item in activeMovers {
-                    let m = moving[item.idx]
+                    var m = moving[item.idx]
+                    if m.kind == .army, m.travel.status == .blocked, !out.held.contains(m.key),
+                       let army = entry[m.id]?.army,
+                       let path = ArmyOrders.rerouteDeparture(r, army: army, travel: m.travel, bridge: bridge, soa: soa) {
+                        m.travel = path
+                        moving[item.idx].travel = path
+                    }
                     if item.prev == m.travel { continue }
                     let book = m.kind == .army ? r.armyPositions : r.fleetPositions
                     let t = book.records[m.id].shallowClone()

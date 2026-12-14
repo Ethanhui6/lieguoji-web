@@ -153,6 +153,51 @@ final class LandformMarchTests: XCTestCase {
         let rerouted = engine.order(armyId: id, provinceIndex: 2)
         XCTAssertTrue(rerouted.ok, rerouted.reason)
         XCTAssertEqual(alternate.travel(r.armyPositions.records[id]).nodes, [0,1,2,5,4])
+
+        // A retreat already at the gate must keep its exact position and final order.
+        let island = try graph([(0,0),(10,0),(20,0),(30,0),(40,0),(20,8),(30,8)],
+                               edges: [[1],[0,2],[1,3,5],[2,4],[3,6],[2,6],[5,4]],
+                               faces: [0,0,1,1,2,3,1], provinces: [0,-1,1,-1,2,3,-1], targets: [0,2,4,5])
+        let shore = ForceBridge(graph: island)
+        Armies.bridge = shore
+        provinces[3].controller = JS(nation)
+        open(3,1)
+        let second = r.portControl.ports[provinces[3].id.asString]
+        port.occupierId = stranger.id.clone()
+        second.occupierId = stranger.id.clone()
+        Vassals.bump(r.portControl)
+        a.status = JS("retreating")
+        var passage = ArmyTravel(origin: island.centers[0], nodes: [0,1,2,3,4])
+        passage.leg = 2
+        passage.offset = try XCTUnwrap(island.segment(passage)).toGate
+        passage.destination = TravelPoint(x: 41, y: 1)
+        let before = island.location(passage)
+        position(passage)
+        r.armyPositions.records[id].version = JS(2)
+        _ = RunWindow.motion(r, seconds: 0.25)
+        let stopped = shore.travel(r.armyPositions.records[id])
+        XCTAssertEqual(stopped.status, .blocked)
+        XCTAssertEqual(island.location(stopped).point, before.point)
+        let saved = r.armyPositions.records[id].json
+        _ = RunWindow.motion(r, seconds: 0.25)
+        XCTAssertEqual(shore.travel(r.armyPositions.records[id]), stopped)
+        second.occupierId = JS(nation)
+        Vassals.bump(r.portControl)
+        _ = RunWindow.motion(r, seconds: 0.25)
+        let detour = shore.travel(r.armyPositions.records[id])
+        XCTAssertEqual(detour.status, .moving)
+        XCTAssertEqual(detour.nodes, [2,5,6,4])
+        XCTAssertEqual(island.location(detour).point, before.point)
+        XCTAssertEqual(detour.destination, passage.destination)
+        XCTAssertEqual(a.status.asString, "retreating")
+        r.armyPositions.records[id] = try JS.parse(Data(saved.utf8))
+        RunWindow.noteTravelRecordMutation()
+        ArmyOrders.clearWarPlanCache()
+        _ = RunWindow.motion(r, seconds: 0.25)
+        XCTAssertEqual(shore.travel(r.armyPositions.records[id]), detour)
+        advanceToStop()
+        XCTAssertEqual(island.location(shore.travel(r.armyPositions.records[id])).point, passage.destination)
+
     }
 
     private func lakeAcrossUpperPass() -> LakeBarrier {

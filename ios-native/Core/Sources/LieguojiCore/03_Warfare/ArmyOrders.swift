@@ -32,6 +32,7 @@ public enum ArmyOrders {
     private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
     public static func clearWarPlanCache() {
         warPlanCache = nil
+        failedDepartures = nil
         lastResolve = nil
         engagedCache = nil
         embarkPortCache = nil
@@ -589,6 +590,68 @@ public enum ArmyOrders {
         if let holder = control.occupierId.optionalString, !holder.isEmpty, !RunWindow.access(r, nation, holder) { return false }
         let geo = geography(r, bridge)
         return cachedEmbarkPorts(r, nation: nation, landFeature: geo.cellFeature[dry], geo: geo, graph: g).ports.contains(index)
+    }
+
+    /// Shared by movement and the order readout. Never replan while reading a save or a frame.
+    static func blockedDeparture(_ r: JS, army: JS, travel: ArmyTravel, bridge: ForceBridge) -> Bool {
+        let g = bridge.graph, id = army.fieldString("id")
+        guard UnitKinds.enabled, r.regimes.enabled.isTruthy, travel.status == .blocked, !travel.crossed,
+              r.reorganization.active[id].isNull, !CarrierTransit.inService(r, id),
+              let leg = g.segment(travel), !leg.local, !g.isSea(leg.a), g.isSea(leg.b),
+              g.remainingLegIsDry(travel, leg) else { return false }
+        return !canBoard(r, nation: army.fieldString("nationId"), from: leg.a, to: leg.b, bridge: bridge)
+    }
+
+    private struct FailedDeparture: Equatable {
+        let travel: ArmyTravel
+        let access: UInt64
+        let ports: Set<Int>
+    }
+    private static var failedDepartures: (run: WeakRun, bridge: WeakBridge, rows: [String: FailedDeparture])?
+
+    /// Repair just the interrupted crossing. Keep the booked landfall, later legs and
+    /// exact final destination. A missing dry route is retried only when access changes.
+    static func rerouteDeparture(_ r: JS, army: JS, travel: ArmyTravel, bridge: ForceBridge, soa: WorldSoA) -> ArmyTravel? {
+        guard blockedDeparture(r, army: army, travel: travel, bridge: bridge), let sea = Naval.sea else { return nil }
+        let g = bridge.graph, here = g.location(travel), wet = travel.nodes[travel.leg + 1]
+        guard let landing = travel.nodes.indices.dropFirst(travel.leg + 2).first(where: { !g.isSea(travel.nodes[$0]) }) else { return nil }
+        let geo = geography(r, bridge), island = geo.cellFeature[here.cell], component = sea.component(Int(g.faces[wet]))
+        let id = army.fieldString("id"), nation = army.fieldString("nationId")
+        let ports = cachedEmbarkPorts(r, nation: nation, landFeature: island, geo: geo, graph: g).ports.filter { index in
+            guard g.byProvince.indices.contains(index),
+                  let dry = g.byProvince[index].first(where: { geo.cellFeature[$0] == island }) else { return false }
+            return canBoard(r, nation: nation, from: dry, to: wet, bridge: bridge)
+        }
+        guard !ports.isEmpty else { return nil }
+        var anchor: String?
+        if r.originalArmy47.paths.optionalNumber == 1, let q = soa.provIndex[army.fieldString("provinceId")] {
+            anchor = r.world.provinces[q].controller.asString
+        }
+        let access = cachedTraverseTable(r, nation: nation, anchor: anchor,
+                                         retreat: army.fieldString("status") == "retreating", soa: soa)
+        if failedDepartures?.run.ref !== r || failedDepartures?.bridge.ref !== bridge {
+            failedDepartures = (WeakRun(r), WeakBridge(bridge), [:])
+        }
+        let key = FailedDeparture(travel: travel, access: access.hash, ports: ports)
+        if failedDepartures?.rows[id] == key { return nil }
+        let end = travel.nodes[landing], last = landing == travel.nodes.count - 1
+        let point = last ? (travel.destination ?? g.centers[end]) : g.centers[end]
+        let amphibious = r.regimes.campaignOrders[id].amphibious.isTruthy
+        guard let path = g.exactPath(from: here.cell, to: end, origin: here.point, destination: point,
+            allowSea: true, canEnterProvince: { access.table.indices.contains($0) && access.table[$0] != 0 },
+            seaRate: amphibious ? 0.35 : 0.5, allowTable: access.table,
+            canBoard: { dry, water in
+                geo.cellFeature[dry] == island && ports.contains(Int(g.provinces[dry])) &&
+                    sea.component(Int(g.faces[water])) == component
+            }) else {
+            if (failedDepartures?.rows.count ?? 0) >= 512 { failedDepartures?.rows.removeAll(keepingCapacity: true) }
+            failedDepartures?.rows[id] = key
+            return nil
+        }
+        failedDepartures?.rows[id] = nil
+        var fresh = ArmyTravel(origin: here.point, nodes: path.nodes + travel.nodes.dropFirst(landing + 1))
+        fresh.destination = travel.destination
+        return fresh
     }
 
     private static func cachedEmbarkPorts(_ r: JS, nation: String, landFeature: Int? = nil, geo: Geography? = nil, graph: TravelGraph? = nil) -> (ports: Set<Int>, hash: UInt64) {

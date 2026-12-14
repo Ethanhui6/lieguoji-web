@@ -661,6 +661,8 @@ public struct ContactMotion {
     private func resolveGateCrossings(
         movers: [MotionMover],
         forces: inout [MovingForce],
+        contacts: [ForceContact],
+        forceIdxByKey: [String: Int],
         areaOf: ContiguousArray<Int>,
         dt: Double,
         rules: Rules
@@ -708,6 +710,26 @@ public struct ContactMotion {
                         let hiId = idA < idB ? idB : idA
                         meetings.append((fa.key, fb.key, "gate/\(loId)/\(hiId)"))
                     }
+                }
+            }
+        }
+        // A force held at a border is no longer in the movers list. A later
+        // arrival must meet it at that gate before changing province.
+        if rules.physicalContact && rules.hasAnyWar && !admitted.isEmpty && !contacts.isEmpty {
+            for c in contacts where c.area.hasPrefix("gate/") {
+                for m in admitted {
+                    let from = m.seg.a, to = m.seg.b, f = forces[m.f]
+                    guard !f.withdrawing, f.kind == .army, !graph.isSea(from), !graph.isSea(to),
+                          graph.provinces[from] != graph.provinces[to] else { continue }
+                    let x = Int(graph.ids[from]), y = Int(graph.ids[to])
+                    guard (c.cellA == x && c.cellB == y) || (c.cellA == y && c.cellB == x),
+                          EncounterGeometry.touching(c.pointA, m.seg.gate),
+                          EncounterGeometry.touching(c.pointB, m.seg.gate),
+                          let j = forceIdxByKey[c.cellA == y ? c.a : c.b] else { continue }
+                    let other = forces[j]
+                    guard other.kind == .army, !other.withdrawing, rules.enemy(f.nation, other.nation) else { continue }
+                    stopped.insert(f.key)
+                    meetings.append((f.key, other.key, c.area))
                 }
             }
         }
@@ -932,6 +954,8 @@ public struct ContactMotion {
             let meetings = resolveGateCrossings(
                 movers: movers,
                 forces: &forces,
+                contacts: current.contacts,
+                forceIdxByKey: forceIdxByKey,
                 areaOf: areaOf,
                 dt: dt,
                 rules: rules

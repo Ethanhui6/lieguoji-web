@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.5 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】放大看海岸，岬角的碎石和海湾的湿沙会顺着岸线转弯，岛屿轮廓和登陆位置保持原样。
+// 41.5.6 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】关口已有两军相持时，后到的援军会在本岸迎战，修复了先穿过关口才接敌的问题。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

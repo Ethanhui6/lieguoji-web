@@ -180,6 +180,62 @@ final class EncounterTests: XCTestCase {
         }
     }
 
+    func testLateReinforcementJoinsTheSameGateFromItsOwnBank() throws {
+        let g = try encounterGraph(), motion = ContactMotion(graph: g)
+        var found: (Int, Int, TravelPoint)?
+        for a in g.centers.indices where !g.isSea(a) {
+            for k in g.linkStart[a]..<g.linkStart[a + 1] {
+                let b = g.linkTo[k]
+                if !g.isSea(b), g.provinces[a] != g.provinces[b],
+                   let back = g.link(from: b, to: a), g.gates[k] == g.gates[back] {
+                    found = (a, b, g.gates[k])
+                    break
+                }
+            }
+            if found != nil { break }
+        }
+        let (a, b, gate) = try XCTUnwrap(found)
+        var rules = ContactMotion.Rules(enemy: { $0 != $1 && $0 != 2 && $1 != 2 },
+                                        canEnter: { _, _ in true }, speed: { _, _ in 1 },
+                                        seaRegion: { $0 }, provinceID: { String($0) })
+        rules.physicalContact = true
+        rules.landReach = 0.25
+        func march(_ id: String, _ nation: Int, from cell: Int, distance: Double) -> MovingForce {
+            let start = TravelPoint(x: gate.x + (cell == a ? -distance : distance), y: gate.y)
+            let t = ArmyTravel(origin: start, nodes: [cell, cell == a ? b : a])
+            return MovingForce(kind: .army, id: id, nation: nation, withdrawing: false, travel: t)
+        }
+        var lead = [march("left", 0, from: a, distance: 1), march("right", 1, from: b, distance: 1)]
+        let first = motion.advance(&lead, previous: [], seconds: 4, rules: rules, stopAtEvent: true)
+        let gatePair = try XCTUnwrap(first.contacts.first)
+        XCTAssertTrue(gatePair.area.hasPrefix("gate/"))
+        XCTAssertEqual(first.elapsed, 1, accuracy: 1e-9)
+        for side in 0...1 {
+            let bank = side == 0 ? a : b
+            let extra = march("relief", side, from: bank, distance: 3)
+            var group = side == 0 ? lead + [extra] : [extra] + lead.reversed()
+            let hit = motion.advance(&group, previous: first.contacts, seconds: 5, rules: rules, stopAtEvent: true)
+            XCTAssertEqual(hit.elapsed, 3, accuracy: 1e-9)
+            XCTAssertEqual(hit.contacts.count, 2)
+            XCTAssertTrue(hit.contacts.allSatisfy { $0.area == gatePair.area })
+            let latest = try XCTUnwrap(group.first { $0.key == extra.key })
+            XCTAssertEqual(g.location(latest.travel).cell, bank)
+            XCTAssertEqual(g.location(latest.travel).point, gate)
+            XCTAssertFalse(latest.travel.crossed)
+            let again = motion.advance(&group, previous: hit.contacts, seconds: 1, rules: rules, stopAtEvent: true)
+            XCTAssertEqual(again.contacts, hit.contacts)
+            XCTAssertEqual(again.elapsed, 1)
+        }
+        for neutral in [true, false] {
+            var passer = march("passer", neutral ? 2 : 0, from: a, distance: 3)
+            passer.withdrawing = !neutral
+            var group = lead + [passer]
+            let pass = motion.advance(&group, previous: first.contacts, seconds: 3, rules: rules, stopAtEvent: true)
+            XCTAssertEqual(pass.contacts, first.contacts)
+            XCTAssertEqual(g.location(group[2].travel).cell, b)
+        }
+    }
+
     func testOpposingGarrisonMeetsArrivingColumnAtTheBorderTime() throws {
         let graph = try encounterGraph()
         var crossing: (Int, Int, TravelPoint)?

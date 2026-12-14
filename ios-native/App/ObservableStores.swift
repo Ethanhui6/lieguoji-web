@@ -20,6 +20,9 @@ final class CloudLinkStore {
     var offlineManual: Bool = false
     var connectionDetail: String = ""
     var probingRoutes: Bool = false
+    var computeRoutes: [ComputeRouteInfo] = ComputeRouteInfo.builtInRoutes
+    var lastRouteSwitchError: String? = nil
+    var routeSwitchBusy: Bool = false
 
     func reset() {
         address = nil
@@ -193,6 +196,8 @@ final class SelectionRTSStore {
     var groupArmiesCount: Int = 0
     var rtsChainMode: Bool = false
     var recentUndoLabel: String? = nil
+    var recentUndoOrder: GameModel.RecentMilitaryOrder? = nil
+    var rtsControlGroups: [Int: [String]] = [:]
 
     func reset() {
         selectedProvince = nil
@@ -202,6 +207,8 @@ final class SelectionRTSStore {
         groupArmiesCount = 0
         rtsChainMode = false
         recentUndoLabel = nil
+        recentUndoOrder = nil
+        rtsControlGroups = [:]
     }
 }
 
@@ -213,12 +220,16 @@ final class BannerToastStore {
     var isUrgent: Bool = false
     var pendingEventTitle: String? = nil
     var pendingEventCount: Int = 0
+    var notice: String? = nil
+    var herald: GameModel.Herald? = nil
 
     func reset() {
         message = nil
         isUrgent = false
         pendingEventTitle = nil
         pendingEventCount = 0
+        notice = nil
+        herald = nil
     }
 }
 
@@ -231,12 +242,40 @@ final class MapOverlayStore {
     var maritimeEnabled: Bool = true
     var encircledArmyCount: Int = 0
     var activeTradeRouteCount: Int = 0
+    var legendSpotlightColor: String? = nil
+    var viewLegend: [MapViewData.Entry] = []
+    var customImages: [MapImage] = []
+    var customLabels: [MapLabel] = []
+    var catalog = Catalog()
+    var previewInputsRevision: Int = 0
 
     func reset() {
         activeModeRaw = "state"
         encircledArmyCount = 0
         activeTradeRouteCount = 0
+        legendSpotlightColor = nil
     }
+}
+
+/// 9. v41.9.2 历史大事件与剧本路线隔离 Store（彻底消除事件弹窗/快讯条/路线状态触发 GameModel 全树重绘）。
+@MainActor
+@Observable
+final class EventHUDStore {
+    var pendingHistoricalModal: HistoricalEvents.PendingModal? = nil
+    var eventRetryGeneration: Int = 0
+    var eventModalMinimized: Bool = false
+    var expressEventToast: HistoricalEvents.PendingModal? = nil
+    var activeHistoricalRoute: String = "historical"
+    var activeHistoricalFreedom: String = "dynamic"
+}
+
+/// 10. v41.9.2 历史检查点与行宫云端恢复状态隔离 Store（存档抽屉与恢复横幅独立刷新，零连带地图重绘）。
+@MainActor
+@Observable
+final class ArchiveHUDStore {
+    var checkpoints: [WorldCheckpoint] = []
+    var legacyCheckpoints: [WorldCheckpoint] = []
+    var palaceRecovery: PalaceRecovery = PalaceRecovery.initial
 }
 
 /// 8. v38.2.6 山河回放隔离 Store（移除 GameModel 9 个 `@Published replay*`，30Hz 回放拖轴仅刷新回放叠层，0 次连带全屏重绘）。

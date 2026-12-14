@@ -1048,8 +1048,9 @@ actor NativeHost {
     private let rttBox = RTTBox()
     nonisolated var liveRTTMs: Int? { rttBox.value }
     private var cloudHandingOff = false
-    /// v33.0.0 阶段 A3：读写分离无锁面板查询缓存（仅本机权威在线时启用，任一状态改写/步进/换局立即原子递增 epoch 失效）。
-    private let readCache = EngineReadCache(capacity: 128)
+    /// v33.0.0 / v41.9.2 读写分离无锁面板查询缓存 + 同键单飞合并（仅本机权威在线时启用，任一状态改写/步进/换局立即原子递增 epoch 失效）。
+    private let readCache = EngineReadCache(capacity: 256)
+    private var inFlightReads: [String: (epoch: UInt64, task: Task<Data?, Never>)] = [:]
 
     private var isLocalAuthoritative: Bool {
         !parked && !lost && (remote == nil || !worldSyncedToRemote)
@@ -1057,6 +1058,7 @@ actor NativeHost {
 
     private func invalidateReadCache() {
         readCache.invalidate(enabled: isLocalAuthoritative)
+        inFlightReads.removeAll(keepingCapacity: true)
     }
 
     private func syncReadCacheAuthority() {
@@ -1066,7 +1068,7 @@ actor NativeHost {
     private static let readOnlyOps: Set<String> = [
         "health", "worldInfo", "ping", "isOpen", "state", "save", "profileReport",
         "province", "nationInfo", "nationProvinces", "throneCandidates", "diplomacyInfo",
-        "tradeInfo", "armyRecord", "financeInfo", "regionInfo", "generals", "chronicle",
+        "tradeInfo", "strategicFlows", "armyRecord", "financeInfo", "regionInfo", "generals", "chronicle",
         "familyTree", "view", "worldSettings", "worldRules", "nationHistory", "nationReigns",
         "nationBreakdown", "grandInfo", "provinceBreakdown", "warCompare", "replayTimeline",
         "statistics", "route", "regime", "posts", "postCandidates", "officeCandidates",
@@ -1101,12 +1103,23 @@ actor NativeHost {
     private func executeCachedRead(op: String, key: String, arg: CachedReadArg) async -> Data? {
         if let hit = readCache.lookup(key) { return hit }
         let expectedEpoch = readCache.currentEpoch
-        let canStore = isLocalAuthoritative
-        let reply = await call(op, arg.dict)
-        if canStore && isLocalAuthoritative && reply.ok, let d = reply.data {
-            readCache.store(key, data: d, expectedEpoch: expectedEpoch)
+        if let existing = inFlightReads[key], existing.epoch == expectedEpoch {
+            return await existing.task.value
         }
-        return reply.data
+        let canStore = isLocalAuthoritative
+        let task = Task<Data?, Never> {
+            let reply = await self.call(op, arg.dict)
+            if canStore && self.isLocalAuthoritative && reply.ok, let d = reply.data {
+                self.readCache.store(key, data: d, expectedEpoch: expectedEpoch)
+            }
+            return reply.data
+        }
+        inFlightReads[key] = (expectedEpoch, task)
+        let data = await task.value
+        if inFlightReads[key]?.epoch == expectedEpoch {
+            inFlightReads.removeValue(forKey: key)
+        }
+        return data
     }
 
     /// One request, on the computer when connected, else in process.

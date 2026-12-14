@@ -381,12 +381,21 @@ extension MapRenderer {
     // v16.0.0 博物馆级解析水文河流着色器：下凹暖褐河岸柔影 + fwidth 丝滑抗锯齿 + 随海面色板联动的深心浅岸渐变 + 顺流微光波纹
     struct RiverVertex { packed_float2 position; packed_float2 uv; };
     struct RiverParams { float4 deepColor; float4 shallowColor; float4 bankColor; };
-    struct RiverOut { float4 position [[position]]; float2 uv; float2 world; float scale; float alpha; };
+    struct RiverOut { float4 position [[position]]; float2 uv; float2 world; float scale; float alpha; float2 turns; };
     vertex RiverOut riverVertex(uint id [[vertex_id]], const device RiverVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
         RiverVertex rv = v[id];
         RiverOut o;
         o.position = clip(float2(rv.position), u, float2(0.0));
         o.uv = float2(rv.uv);
+        // River strips stay in [-1,1]. A sea triangle may have two
+        // surveyed ends, always at slots 0 and 1. Keep their weights
+        // separate so two nearby capes do not bow the whole segment.
+        o.turns = float2(0.0);
+        if (abs(o.uv.x) > 1.5) {
+            float tip = o.uv.x*0.25;
+            o.turns = id%3u == 0u ? float2(tip,0.0) : float2(0.0,tip);
+            o.uv.x = 0.0;
+        }
         o.world = float2(rv.position);
         o.scale = u.scale;
         o.alpha = u.alpha;
@@ -406,10 +415,17 @@ extension MapRenderer {
         float wash = 1.0-smoothstep(0.30,1.0,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
         if (tidal) {
-            // Signed distance is zero on both surveyed banks. At this seam
-            // the same wet grit covers the original land/water colour jump.
-            float across = (2.0*wet-1.0)*t;
-            float channel = (bay-0.5)*0.27 + (grain-0.5)*0.17;
+            // Each fan meets its neighbours with the same weight at the
+            // corner and zero slope before the midpoint. Bend the wet grit,
+            // never the polygons. Shingle at a headland, sand inside a bay.
+            float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(1.0),abs(in.turns));
+            float curl = profile.x + profile.y;
+            float reach = abs(curl);
+            t = in.uv.x/mix(span,1.0,reach*0.88);
+            wash = 1.0-smoothstep(0.30,1.0,t);
+            sand = saturate(sand-0.29*curl);
+            float across = (2.0*wet-1.0)*t + 0.52*curl;
+            float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.56*reach);
             float tide = smoothstep(-0.27,0.29,across+channel);
             float3 stones = mix(float3(0.36,0.34,0.27),float3(0.80,0.69,0.46),sand);
             float3 shallows = mix(float3(0.27,0.44,0.42),float3(0.68,0.77,0.58),sand);
@@ -1657,7 +1673,7 @@ extension MapRenderer {
                 // Only the coast draw carries the sea bit. Province lines,
                 // frontiers and the old distant chart keep their full ink.
                 float focus = smoothstep(5.0,16.0,u.scale);
-                alpha *= 1.0 - 0.88*focus;
+                alpha *= 1.0 - 0.98*focus;
                 nib *= 1.0 - 0.27*focus;
             }
             float cov = min(clamp((nib - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * nib / fw);

@@ -5,7 +5,7 @@ import LieguojiCore
 /// Opposite sides share the surveyed edge. No cell is repainted as water.
 enum LakeShelf {
     typealias Point = SIMD2<Float>
-    typealias Vertex = SIMD4<Float> // position, inward fraction, signed bank type
+    typealias Vertex = SIMD4<Float> // position, inward fraction or signed turn, signed bank type
     static let maxVertices = 98_304   // 1.5 MiB at 16 bytes per vertex
 
     struct Mesh: Equatable {
@@ -32,6 +32,40 @@ enum LakeShelf {
         return result
     }
 
+    // A shared land site marks a headland. A shared water site marks
+    // an inlet. Give both sides exactly the same turn, independently of
+    // winding order. Leave junctions, pinched passages and slivers alone.
+    private struct Join {
+        let dry, wet: Int
+        let tangent: Point
+        let clearance: Float
+        var turn: Float?
+    }
+
+    // Keep the original colour at a town anchor and where the last
+    // sections of a river cross the strand. This runs once per map.
+    private static func protectedCorners(_ map: WorldMap, joins: [Point:Join]) -> Set<Point> {
+        func bin(_ p: Point) -> Point { (p / 1.6).rounded(.down) }
+        var occupied = Set<Point>()
+        for city in map.meta.cities { occupied.insert(bin(Point(city.x,city.y))) }
+        let river = map.rivers
+        for i in stride(from:0,to:river.count - 11,by:12) {
+            let a = Point(river[i+4],river[i+5]), b = Point(river[i+8],river[i+9])
+            if a.x >= 0 && b.x >= 0 { occupied.insert(bin((a+b)*0.5)) }
+        }
+        var blocked = Set<Point>()
+        for (p,join) in joins where (join.turn ?? 0) != 0 {
+            let k = bin(p)
+            outer: for x: Float in [-1,0,1] {
+                for y: Float in [-1,0,1] where occupied.contains(k + Point(x,y)) {
+                    blocked.insert(p)
+                    break outer
+                }
+            }
+        }
+        return blocked
+    }
+
     private static func append(_ map: WorldMap, lakes: Set<Int>, sea: Bool,
                                to mesh: inout [Vertex]) -> Bool {
         let n = map.cellCount, start = mesh.count
@@ -43,6 +77,30 @@ enum LakeShelf {
         }
         var banks = Set<Vertex>(), slope = [Point:Float]()
         var cells = Set<Int>()
+        let turns = sea && map.rivers.count <= 1_200_000 && map.meta.cities.count <= 90_000
+        var joins = [Point:Join]()
+        func record(_ p: Point, _ q: Point, dry: Int, wet: Int) {
+            let d = q-p, size = hypot(d.x,d.y)
+            let tangent = d / max(0.001,size)
+            func depth(_ i: Int) -> Float {
+                let v = Point(map.sites[2*i],map.sites[2*i+1]) - p
+                return abs(tangent.x*v.y - tangent.y*v.x)
+            }
+            let room = min(size*0.38,depth(dry),depth(wet))
+            guard let other = joins[p] else {
+                joins[p] = Join(dry:dry,wet:wet,tangent:tangent,clearance:room)
+                return
+            }
+            let cosine = tangent.x*other.tangent.x + tangent.y*other.tangent.y
+            let width = min(room,other.clearance)
+            guard other.turn == nil, (other.dry == dry) != (other.wet == wet),
+                  width > 0.38, cosine > -0.91, cosine < 0.78 else {
+                joins[p]?.turn = 0
+                return
+            }
+            let strength = min(1,(cosine+0.91)/0.84) * min(1,(width-0.38)/1.12)
+            joins[p]?.turn = (other.dry == dry ? 1 : -1) * (0.50+0.50*strength)
+        }
         for edge in map.edges {
             let i = Int(edge.a), j = Int(edge.b)
             guard i >= 0, j >= 0, i < n, j < n, map.isLand(i) != map.isLand(j) else { continue }
@@ -50,8 +108,12 @@ enum LakeShelf {
             guard lakes.contains(wet) != sea else { continue }
             let a = Point(edge.x1,edge.y1), b = Point(edge.x2,edge.y2)
             guard a != b, a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { continue }
-            banks.insert(key(a,b))
+            guard banks.insert(key(a,b)).inserted else { continue }
             if banks.count > capacity { return false }
+            if turns {
+                record(a,b,dry:dry,wet:wet)
+                record(b,a,dry:dry,wet:wet)
+            }
             cells.insert(dry)
             cells.insert(wet)
             let grade = min(1,Float(map.elevation[dry]-WorldMap.seaLevel)/28)
@@ -60,6 +122,9 @@ enum LakeShelf {
         }
 
         guard !banks.isEmpty else { return false }
+        if turns {
+            for p in protectedCorners(map,joins:joins) { joins[p]?.turn = 0 }
+        }
         var sides = 0
         mesh.reserveCapacity(min(maxVertices,start+24*banks.count))
         func corner(_ i: Int) -> Point { Point(map.vertices[i*2],map.vertices[i*2+1]) }
@@ -83,7 +148,12 @@ enum LakeShelf {
                 let grade = slope[p] ?? 0
                 // Magnitude 1...2 for inland water, 3...4 for tidal shores.
                 let material = (wet ? 1 : -1) * ((sea ? 3 : 1)+grade)
-                guard let q else { return Vertex(p.x,p.y,0,material) }
+                guard let q else {
+                    // The actual distance at either end is zero. Encode a
+                    // turn outside the shared river vertex range [-1,1].
+                    let bend = joins[p]?.turn ?? 0
+                    return Vertex(p.x,p.y,4*bend,material)
+                }
                 let d = q-p
                 let reach: Float = sea ? (wet ? 2.92 : 1.84) : (wet ? 2.45 : 1.52)
                 let width = reach * (1-(sea ? 0.59 : 0.42)*grade)

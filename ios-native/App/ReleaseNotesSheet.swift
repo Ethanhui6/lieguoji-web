@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.4 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】多支军团混战时，每队先列出两支交手部队和对手总数，展开可看完整名单。
+// 41.5.5 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】放大看海岸，岬角的碎石和海湾的湿沙会顺着岸线转弯，岛屿轮廓和登陆位置保持原样。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

@@ -345,6 +345,146 @@ extension MapRenderer {
         }
         return float4(clamp(rgb, 0.0, 1.0), in.color.a);
     }
+    struct StudyPalaceOut {
+        float4 position [[position]];
+        float4 color;
+        float3 place;
+        float3 finish;
+        float3 smoothNormal;
+        float gloss;
+    };
+    vertex StudyPalaceOut studyVertex(uint id [[vertex_id]],
+                                      const device PalaceIn* v [[buffer(0)]],
+                                      const device char4* normGloss [[buffer(1)]],
+                                      constant Uniforms& u [[buffer(2)]],
+                                      constant PalacePlacement* placements [[buffer(3)]],
+                                      uint instance [[instance_id]]) {
+        float4 scene = placements[instance].scene;
+        float4 turn = placements[instance].basis;
+        float4 offset = placements[instance].offset;
+        StudyPalaceOut o;
+        float4 a = v[id].site;
+        char4 ng = normGloss[id];
+        float3 nrm = float3(ng.xyz) / 127.0;
+        o.gloss = saturate(float(ng.w) / 127.0);
+        if (offset.w < -0.5) {
+            float presence = smoothstep(11.0, 17.0, u.scale);
+            float px = scene.w * u.iconZoom;
+            float factor = px * offset.z / max(u.scale, 0.001);
+            float3 loc = a.xyz * factor;
+            loc.xy = float2(loc.x*turn.x - loc.y*turn.y, loc.x*turn.y + loc.y*turn.x);
+            bool mooring = offset.w < -1.5;
+            float2 anchor = scene.xy + (mooring ? offset.xy * smoothstep(13.0, 23.0, u.scale) : float2(0.0));
+            float2 shift = mooring ? float2(0.0) : offset.xy*px;
+            o.position = clip(anchor + loc.xy, u, shift + float2(0.0,-loc.z*u.cameraBasis.w*u.scale));
+            o.position.z = 0.67 + min(0.29,loc.z*0.051);
+            float4 pigment = v[id].paint;
+            float3 livery = saturate(float3(turn.z,turn.w,scene.z)*0.86+0.135);
+            float3 day = mix(pigment.xyz, livery*(0.57 + pigment.y*0.55), saturate(-pigment.w));
+            float night = saturate(u.landTint.w);
+            float3 lamps = a.w*night*float3(0.96,0.55,0.15);
+            o.color = float4(day * mix(float3(1.0),float3(0.53,0.62,0.77),night) + lamps, presence);
+            o.place = float3(anchor + loc.xy, loc.z);
+            o.finish = float3(a.z,a.w,night);
+            float3 wn = float3(nrm.x*turn.x - nrm.y*turn.y, nrm.x*turn.y + nrm.y*turn.x, nrm.z);
+            o.smoothNormal = normalize(wn + float3(0.0, 0.0, 1e-5));
+            return o;
+        }
+        float4 b = u.cameraBasis;
+        float3 point = a.xyz * scene.w;
+        point.x *= turn.z;
+        point.y *= offset.z;
+        point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
+        point.z *= turn.w;
+        if (offset.w >= 1.0) {
+            point.z += dot(offset.xy, point.xy);
+        } else {
+            point.xy += offset.xy;
+        }
+        o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
+        o.position.z = 0.45 + point.z * 0.055;
+        float district = fract(dot(scene.xy, float2(0.037,0.079)));
+        float shift = clamp(0.11 + district * 0.12 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y), 0.08, 0.79);
+        float lights = smoothstep(shift, shift + 0.17, scene.z);
+        float3 day = v[id].paint.xyz;
+        float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);
+        float3 glow = lights * a.w * float3(1.02,0.61,0.22);
+        float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);
+        o.color = float4(mix(day, evening, scene.z) + glow + bounce, 1.0);
+        o.place = float3(scene.xy + point.xy, point.z);
+        o.finish = float3(a.z,a.w,scene.z);
+        float3 wn = float3(nrm.x * (turn.z < 0.0 ? -1.0 : 1.0), nrm.y / max(0.05, abs(offset.z)), nrm.z / max(0.05, turn.w));
+        wn.xy = float2(wn.x * turn.x - wn.y * turn.y, wn.x * turn.y + wn.y * turn.x);
+        o.smoothNormal = normalize(wn + float3(0.0, 0.0, 1e-5));
+        return o;
+    }
+    fragment float4 studyFragment(StudyPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
+                                  texture2d<float> field [[texture(7)]]) {
+        float4 weather = localWeather(in.place.xy, u, field);
+        float shelter = weatherShadow(in.place.xy, weather, u);
+        float lit = saturate(in.finish.y * in.finish.z);
+        float night = saturate(in.finish.z);
+        float4 cb = u.cameraBasis;
+        float3 viewDir = normalize(float3(cb.y * cb.w, cb.x * cb.w, max(0.05, cb.z)));
+        float nLen = length(in.smoothNormal);
+        float3 gNormal;
+        if (nLen > 0.01) {
+            gNormal = in.smoothNormal / nLen;
+            // Thin double-sided trim (pennants, lanterns) lights cleanly from either side.
+            if (dot(gNormal, viewDir) < -0.25) gNormal = -gNormal;
+        } else {
+            float3 rawNormal = cross(dfdx(in.place), dfdy(in.place));
+            gNormal = rawNormal * rsqrt(max(1e-18, dot(rawNormal, rawNormal)));
+            if (dot(gNormal, viewDir) < 0.0) gNormal = -gNormal;
+        }
+        float up = abs(gNormal.z);
+        float gloss = in.gloss;
+
+        float3 rgb = in.color.rgb;
+        if (u.lighting > 0.01) {
+            float3 sunDir = normalize(float3(-0.62, -0.58, 0.53));
+            float ndl = saturate(dot(gNormal, sunDir) * 0.5 + 0.5);
+            float3 sunTint = mix(float3(0.84, 0.89, 0.97), float3(1.15, 1.08, 0.96), ndl);
+            float shadeBlend = 0.44 * u.lighting * (1.0 - night * 0.68) * (1.0 - lit);
+            rgb *= mix(float3(1.0), sunTint, shadeBlend);
+
+            // Material-driven Blinn-Phong specular highlight on smooth domes, glazed tiles & armour.
+            float3 halfVec = normalize(sunDir + viewDir);
+            float specExp = mix(14.0, 38.0, gloss);
+            float spec = pow(max(0.0, dot(gNormal, halfVec)), specExp);
+            float glossWeight = mix(0.035, 0.24, gloss) * (0.42 + 0.58 * smoothstep(0.08, 0.86, up));
+            rgb += float3(1.0, 0.96, 0.87) * (spec * glossWeight * u.lighting * (1.0 - night * 0.78) * (1.0 - lit));
+
+            // Crisp Fresnel rim light separates curved towers, domes & figurines from terrain.
+            float rim = pow(1.0 - saturate(dot(gNormal, viewDir)), 3.2);
+            float3 rimTint = mix(float3(0.95, 0.90, 0.78), float3(0.42, 0.58, 0.84), night);
+            rgb += rimTint * (rim * (0.042 + 0.072 * gloss) * u.lighting * (1.0 - lit));
+
+            // Contact AO at plinth/base joins keeps landmarks grounded on terraces.
+            float verticalWall = 1.0 - smoothstep(0.76, 0.96, up);
+            float baseAO = mix(0.76, 1.0, smoothstep(0.015, 0.22, in.finish.x));
+            rgb *= mix(1.0, baseAO, verticalWall * (1.0 - lit * 0.85));
+
+            // Near-zoom stone & tile micro-grain, attenuated on sleek glossy gold/turquoise domes.
+            if (u.scale > 11.0 && u.fxParams2.z > 0.5) {
+                float texFade = smoothstep(11.0, 22.0, u.scale) * (1.0 - lit * 0.90) * (1.0 - gloss * 0.62) * u.lighting;
+                float grain = fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5;
+                float masonry = sin(in.finish.x * 68.0) * verticalWall * smoothstep(0.04, 0.18, in.finish.x);
+                rgb *= 1.0 + (grain * 0.078 + masonry * 0.022) * texFade;
+            }
+        }
+        rgb *= (1.0 - shelter * (1.0 - lit));
+        if (u.weatherState.x > 0.5) {
+            float roof = smoothstep(0.13, 0.32, in.finish.x) * smoothstep(0.46, 0.89, up) * (1.0 - lit);
+            float rain = weather.b * roof * u.fxParams2.y;
+            float runoff = 0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2);
+            rgb *= 1.0 - rain * 0.13;
+            rgb += float3(0.038,0.048,0.058) * runoff * rain * (1.0 - 0.65 * night);
+            float3 frost = mix(float3(0.91,0.95,0.97), float3(0.28,0.36,0.47), night);
+            rgb = mix(rgb, frost, min(0.79, weather.r * roof * 0.70 * u.fxParams2.y));
+        }
+        return float4(clamp(rgb, 0.0, 1.0), in.color.a);
+    }
     static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     // A short-lived annulus at fixed ground coordinates. Only water
     // fragments call this function; roofs and land never receive rings.

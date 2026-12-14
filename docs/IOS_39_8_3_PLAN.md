@@ -1,8 +1,84 @@
 # 《列国纪》开发主计划
 
+<a id="batch592"></a>
+
+## 本批十版 · 41.8.4 至 41.9.3（精细建模 × 120Hz 渲染提速 × 内核与代码重构）
+
+**排期基线**：基于最新 `main` 提交 `d40ed24f`（`v41.8.3`，构建 `582`；GitHub Actions 构建与全文明实拍截图 `Run 49230654852` 打包中）。本批覆盖 **41.8.4 至 41.9.3（构建 583 至 592）** 连续十版，严格遵循十进制逐级递增与「零 Tripo 积分（全量 Codex 本地 Blender 4.5.17 LTS 离线精雕）」原则，围绕 **全系细致建模补全、Metal 120Hz 渲染与 Core 推演性能优化、巨型源码模块化代码重构** 三条主线由 **反重力（Antigravity）与 Codex 并行协同**推进。
+
+> **发布闸门红线**：本批在本地逐版完成、提交与验证，**严禁在 `v41.8.3`（Run `49230654852`）发布页生成未签名 IPA 前向 `main` 提前推进**，避免上一批打包产物失去发布资格。
+
+| 版本 | 对应需求 | 进游戏能看到什么 | 分工 | 进度 |
+|---|---|---|---|---|
+| 41.8.4 | 建模底座与曲顶高光质变 | 升级精雕资产池为真 LRU 显存回收与同城多部件替换，连续跨越多个都城不再漏载；引入平滑逐顶点法线与材质光泽通道，穹顶、金瓦与甲胄呈现柔和立体高光与轮廓光 | 反重力渲染底座 | 已提交 |
+| 41.8.5 | 华夏皇城主殿 + 斯拉夫圣堂双都城精雕 | 华夏都城（长安/洛阳/北京）主殿升级为三重白玉须弥台精雕重檐正殿（与精雕南门同框）；斯拉夫文明（莫斯科/基辅）独立出红砖克里姆林与五彩洋葱顶大教堂专属都城，不再借用北欧木厅 | Codex 精雕 + 反重力城建 | 待启动 |
+| 41.8.6 | 古代陆军多兵种精雕军模上线 | 近景战场不再只有中原步兵是精雕，铁甲重骑、草原游牧弓骑、西欧长剑盾兵与绿洲弯刀卫士全部实装立体精雕兵模，战袍、马衣与旗帜精准随各国国色染色 | Codex 精雕 + 反重力接入 | 待启动 |
+| 41.8.7 | 古今战舰与近现代重器精雕上线 | 古代海战实装东亚楼船与西洋三桅风帆战舰精雕模型，近现代战场实装履带主战坦克与钢铁战列舰精雕模型，炮塔、甲板与风帆在近景海天中层次分明 | Codex 精雕 + 反重力接入 | 待启动 |
+| 41.8.8 | 雄关钟楼名城地标 + 41.8.3 实图回修 | 山地要塞城镇实装精雕雄关箭楼，近代港城实装红砖大钟楼（夜间亮表盘与烽火）；并对照 `41.8.3` 模拟器全文明实拍截图，精修 9 座新都城的体量比例、接地暗部与夜灯层次 | Codex 精雕 + 反重力复盘 | 待启动 |
+| 41.8.9 | 城建懒加载 + 零帧内分配 120Hz 提速 | 进图和切剧本首次加载明显更快、峰值显存大降；6×–10× 连续缩放与近景拖屏消除城批重复重建与道路缓冲临时分配，Metal 着色器启用 `half` 半精度提速与无天象早退 | 反重力渲染优化 | 待启动 |
+| 41.9.0 | 巨型渲染器解耦重构 + 标签片元降耗 | 将 5,700 行巨型 `MapRenderer` 拆为清晰独立渲染模块，优化高密城标裁剪与山脊片元开销，长时间游玩高密城池战区帧时更稳、机身更凉 | 反重力架构重构 | 待启动 |
+| 41.9.1 | 核心推演热循环全 SoA 去字典化提速 | 每日行军接战校验、围城结算与军队命令解析彻底改用连续内存数组与整型索引，削减高频字符串查表，千城百军中后期高倍速看海单日推演耗时再降一档 | Codex 内核主控 | 待启动 |
+| 41.9.2 | 主线程状态隔离 + `GameModel` 代码减负 | 将高频界面状态迁入 `@Observable` 独立轻量仓，拆解 4,800 行 `GameModel` 并收口 `NativeHost` 只读快照路径，高倍速推演期间点选州郡、军团与面板更跟手零卡顿 | 反重力界面 + Codex 宿主 | 待启动 |
+| 41.9.3 | 十版全精雕巡览与性能红线总验收 | 模拟器自动巡览扩充覆盖华夏正殿、斯拉夫圣堂、古今精雕海陆兵模与雄关钟楼，跑通全量黄金确定性测试、推演基准与质量门禁，整理玩家更新志后十版合推 | Codex 主会话 + 反重力联验 | 待启动 |
+
+[上一批十版](#batch582) · [对照原计划](#sandbox445) · [玩家更新志](../CHANGELOG.md)
+
+### 一、基于 `v41.8.3`（`d40ed24f`）源码实证的问题审计
+
+本批所有条目均来自对当前工作树真实源码的逐行核查，而非拍脑袋规划：
+
+1. **精细建模四大真实短板**：
+   - **华夏皇城主殿仍是程序化方块**：`ios-native/Render/PalaceMesh.swift`（L298–308）的太和/含元正殿仍用基础 `block()`/`hall()` 堆叠，仅南城门接入了 `gate.lgm`；同时 `MapRenderer.swift` 的 `PalaceAssets.replacements`（L297）当前仅支持单槽位单段 `Range<Int>`，无法在同城同时替换南门与正殿。
+   - **斯拉夫/东正教文明缺失独立都城**：`ios-native/Render/SettlementLayout.swift`（L28）把 `"slavic"` 与 `"norse"` 并入 `style == 7`（维京木厅堡），尽管 `MapArt.swift`（L24、L113）早已单独区分 `.slavic` 与 `capital-slavic.png`。通过在 `SettlementArchitecture.Site` 增加文化族字段（**严禁改动 `SettlementArt` 既有 `0...15` 槽位编号，保护 `SettlementArt.river = 16` 与 63 项旧网格零回归**），即可无痛落地独立 `CapitalSlavic` 都城与五彩洋葱顶圣堂。
+   - **近景兵模仅 1/18 精雕覆盖**：`FieldMiniatures.swift` 定义了 18 种海陆兵种与 17 个文化/时代族，但 `StudyGeometry.swift`（L53–57）目前仅替换 `foot.lgm`（中原古代步兵，且上限 24 个），重骑、游牧弓骑、西欧/绿洲步兵、古代战船与近现代坦克/战列舰全为低模程序化几何。
+   - **精雕资产池存在静默丢载与平面切面感**：`StudyAssets.swift`（L38）`submitted: UInt32` 最多支撑 32 种模型，L92 在接近 `1536 KiB` 显存预算时直接 `return` 静默放弃新模型加载而非按 LRU 淘汰最久未用模型；`MapShaders.swift`（L296）对所有模型统一用 `cross(dfdx, dfdy)` 算平面三角法线，导致圆顶清真寺、吴哥莲塔、马身与船体出现明显多边形棱面。
+2. **渲染性能与内存三大真实热点**：
+   - **`PalaceAssets.init` 同步一口气构造 250 个 Metal 缓冲**：`MapRenderer.swift`（L308–321）在初始化时遍历全部 `125` 种城建模型 × 粗/细 2 档同步生成 `250` 个未去重 `MTLBuffer`（含未出现在本局/本时代的文明与时代模型），造成启动与切图 CPU/显存尖峰。
+   - **缩放与拖屏期间残留每帧/高频重建**：`MapRenderer.swift`（L896）将 `light`（随 `scale 6→10` 连续变化）写入 `placedLight`，导致双指缩放 6×–10× 期间每帧全量重跑 `prepareCityBatches`；L5004 `approachBuffer = self.buffer(...)` 在 `scale > 13` 拖屏跨城时直接在主线程调用 `device.makeBuffer`；L5029 `lastPrecinctScale != camera.scale` 在缩放期间每帧重跑 `updatePrecinctPins`。
+   - **片元着色器 ALU 冗余**：`MapShaders.swift`（L228–347）`palaceFragment` 对高频建筑物片元全程使用 `float` 运算并在非雨雪/非云影条件下仍构造完整分支与微纹采样。
+3. **推演内核与巨型源码两大真实债务**：
+   - **Core 热循环残留字典与字符串开销**：`Daily.swift`（L19–31、L77–94、L130–157）每帧 `contactsSig`/`frame`/`forceStamp` 仍反复遍历 `r.world.armies.asArray` 调用 `fieldNumber("troops")`、`fieldString("status")`、`fieldString("id")`；`RunWindow.swift`（L102–211）围城占领内循环仍频繁构造 `Set<String>` 并做字符串排序；`ArmyOrders.swift`（3,014 行）仍有多处 `fieldString`/`provinces` 线性扫描。
+   - **单文件膨胀与 `@Published` 广播抖动**：`MapRenderer.swift`（5,709 行）、`GameModel.swift`（4,844 行、仍残留 44 个 `@Published`）、`MapView.swift`（4,125 行）、`NativeHost.swift`（3,554 行）单文件体量过大，拖慢 `swiftc` 类型检查并放大 SwiftUI 视图树 Diff 范围。
+
+### 二、Codex ↔ 反重力 并行分工契约（单文件单归属，零冲突协作）
+
+双方严格按文件归属并行施工；**同一版本内绝不让两边同时编辑同一个 `.swift` 文件**。由 Codex 负责本地 Blender 4.5.17 LTS 精雕出模、`LieguojiCore` 内核性能调优、最终合入 `main` 与发包；由反重力在分支 `detailed_modeling_optimization` 负责 Metal 渲染底座、城建/兵模代码接入、渲染与 SwiftUI 性能重构及 `v41.8.3` 实拍截图复盘。
+
+#### 阶段 1：建模引擎升级 + 12 座全新 Blender 4.5.17 LTS 离线精雕（`41.8.4`–`41.8.8`）
+
+| 批次版本 | Codex 独占交付（Blender 资产 + 检验清单） | 反重力独占交付（Swift/Metal/Python 接入） | 联调接口契约 |
+|---|---|---|---|
+| **41.8.4** | 同步先行启动 `41.8.5` 阶段 Blender 建模（`21_imperial_hall`、`22_onion_cathedral`），本版不改动 Swift 源码 | `ios-native/Render/StudyAssets.swift`（`UInt64` 位掩码、真 LRU 淘汰、2048 KiB 上限）、`StudyGeometry.swift`（兼容 `LGM1`+`LGM2` 含 `snorm8x3` 平滑法线与光泽位、多部件替换表）、`MapShaders.swift`（`studyVertex`/`studyFragment` 平滑高光+边缘光）、`scripts/pack-tabletop-studies.py`（支持 `--lgm2` 与新资产槽位）、`ios-native/Tests/StudyGeometryProbe.swift` | 保持既有 16 个 `.lgm` 100% 兼容不回归；`LGM2` 魔数 `0x324d474c`，36 字节顶点步长（`site: float4` + `paint: float4` + `normalGloss: char4`） |
+| **41.8.5** | 本地 Blender 4.5.17 LTS 产出 `21_imperial_hall/budget-6000.glb` + `palette-6000.json`（华夏重檐庑殿正殿：三层须弥汉白玉台基、朱红廊柱、鎏金琉璃重檐庑殿顶、正脊螭吻与御路丹陛）与 `22_onion_cathedral/budget-6000.glb` + `palette-6000.json`（斯拉夫洋葱顶圣堂：中央高耸鎏金帐篷顶+周边彩绘螺旋洋葱穹顶+红砖白石拱廊），提供双文件 SHA-256 与 0 缺陷报告 | 新建 `ios-native/Render/CapitalSlavic.swift`（克里姆林红砖燕尾垛墙、圣瓦西里主台基、莫斯科河木栈商街、雪松与暖金灯火，兼容 NW 圣殿裁剪）；改造 `PalaceMesh.swift`（标出正殿替换区间，与南门双跨度共存）、`SettlementArchitecture.swift`（`Site.culture` 路由 `.capitalSlavic`，不触碰 `0...15` 编号）、`MapRenderer.swift`（支持单城多部件替换）、`pack-tabletop-studies.py` | 坐标系与 `41.7.9`–`41.8.2` 严格一致：`x ∈ [-0.5, 0.5]`、`y ∈ [-0.85, 0.85]`、`z ∈ [0, 1.15]`、正面朝 `+Y`（`pack` 自动转置）；`StudyGeometryProbe` 18/18 全过 |
+| **41.8.6** | 本地 Blender 4.5.17 LTS 产出 4 套古代兵种（每套 `budget-2400.glb` + `palette-2400.json`，带 `dye` 染色材质标签，朝向 `+X`、脚底/马蹄严贴 `z=0`）：`23_heavy_cavalry`（具装甲骑+长枪）、`24_horse_archer`（游牧轻骑拉弓）、`25_west_foot`（西欧锁甲长剑盾兵）、`26_islamic_foot`（绿洲头巾弯刀盾卫） | `StudyGeometry.swift`（新增 4 个 `StudyKind` + 文化/兵种匹配函数 `acceptsMiniature`）、`MapRenderer.swift`（`drawMiniatures` 泛化支持任意 `StudyKind` 兵模批量实例化，保留上限保护与降级回退）、`pack-tabletop-studies.py`、`FieldMiniaturesProbe.swift` / `StudyGeometryProbe.swift` | 兵模 `paint.w = -dye`（衣甲/马衣/盾面含 `dye ∈ [0.65, 0.95]`，皮肤/铁甲/马毛 `dye = 0`）；打包后 `StudyAssets` 22/22 零越界 |
+| **41.8.7** | 本地 Blender 4.5.17 LTS 产出 4 套古今舰艇与装甲（朝向 `+X`，船底水线/履带严贴 `z=0`，带 `dye` 船帆/旗标染色）：`27_junk_warship`（东亚多帆楼船战舰，`budget-3000`）、`28_galleon`（西洋三桅盖伦帆船，`budget-3000`）、`29_tank`（近现代履带主战坦克，`budget-2400`）、`30_battleship`（近代双联炮塔钢铁战列舰，`budget-3000`） | `StudyGeometry.swift`（新增 4 个 `StudyKind` 与时代/海陆映射：`fleet` 东亚→楼船、非东亚古代→风帆战舰、`ww1/ww2/modern` `tracked`→坦克、`fleet`→战列舰）、`MapRenderer.swift`（海上舰队与现代陆军近景自动切换精雕并保留尾波与压水偏移）、`pack-tabletop-studies.py` | 全部 4 套通过 0 非流形/0 退化面/0 BVH 自交校验；28 个 `.lgm` 总磁盘体积上限 `≤ 4.6 MB`，GPU 运行期真 LRU 驻留严格 `≤ 2,048 KiB` |
+| **41.8.8** | 本地 Blender 4.5.17 LTS 产出 2 套战略地标（`budget-4200` + `palette`）：`31_mountain_fort`（雄关石砌双层箭楼与烽火台，替换 `.hillFort` 主堡）与 `32_clock_tower`（近代维多利亚红砖大钟楼，替换 `.victoria` 香港主塔） | 下载并逐张审阅 `v41.8.3`（Run `49230654852`）模拟器 9 座新都城昼夜截图，形成问题清单并在本版同步回修 `Capital*.swift` / `StudyGeometry.swift` 的体量比例、接地暗部与夜灯，同时接入 `mountain_fort.lgm` 与 `clock_tower.lgm` | 全部 28 个 `.lgm`（16 旧 + 12 新）100% 字节确定性复现；`v41.8.3` 实拍发现的视觉瑕疵 100% 闭环 |
+
+#### 阶段 2：Metal 渲染加速 + 架构解耦 + Core/SwiftUI 性能跃升 + 总验收（`41.8.9`–`41.9.3`）
+
+| 批次版本 | Codex 独占交付 | 反重力独占交付 | 验收指标（硬红线） |
+|---|---|---|---|
+| **41.8.9** | 协助核验 Metal 着色器离线检查脚本，提前为 `41.9.1` 跑通 `LieguojiBench` 基线采集（保存优化前 `ms/day` 与分段 Profile） | 1. `MapRenderer.swift`：`PalaceAssets` 改为按当前世界 `openingStyles` + 当前时代异步懒构建（首进延迟与启动显存直降 ≥55%），合并零碎城建缓冲为 Mega-Buffer；<br>2. 昼夜灯效改为 `palaceVertex` 直读 `u.landTint.w`，消除 `scale 6–10` 缩放期间每帧重建 `prepareCityBatches`；<br>3. `approachBuffer` 接入 `MapBufferPool` 三缓冲复用（近景拖屏 0 次 `device.makeBuffer`）；`updatePrecinctPins` 改为按 `cities` 集合变化触发；<br>4. `MapShaders.swift`：`palaceFragment` / `seaFragment` / `cellFragment` 关键色度与光照算术降为 `half3`/`half4` 并前置天气/云影早退 | `check_map_render.py` 全过；缩放 `6×→34×` 期间 `prepareCityBatches` 触发次降 ≥85%、帧内 `device.makeBuffer` 严格为 0；`swiftc -parse` 与 Metal 语法门禁通过 |
+| **41.9.0** | 持续准备 `41.9.1` 内核补丁分支（互不碰 `ios-native/Render/`） | 1. 拆解 5,709 行 `MapRenderer.swift` 为 `MapRenderer.swift`（核心生命周期与管线状态）+ `MapRenderer+Settlements.swift` + `MapRenderer+Miniatures.swift` + `MapRenderer+Landscape.swift` + `MapRenderer+DrawPass.swift`（单文件严格 ≤1,800 行，无行为变更）；<br>2. 优化 `MetalLabelRenderer.swift`（预分配草稿缓冲、视锥早剔高密城标与冗余 `makeBuffer` 池化） | `ios-native/project.yml` 自动收录 `Render/` 文件夹零配置遗漏；全部 Render 探针（`StudyGeometryProbe`、`SettlementArchitectureProbe`、`TabletopProbe` 等）100% 零回归 |
+| **41.9.1** | `LieguojiCore` 核心热路径深度提速：<br>1. `WorldSoA.swift` 扩展常驻活跃军团/舰队精简只读槽位（`troops`/`status`/`retreatTick`/`objHash`），让 `Daily.swift` 的 `contactsSig` / `frame` / `forceStamp` 彻底告别每帧逐军 `fieldNumber`/`fieldString` 字典查表；<br>2. `RunWindow.swift` 围城占领 `occupy()` 改用 `ContiguousArray` + 整型州下标替代 `Set<String>` / `[String: [JS]]`；<br>3. `ArmyOrders.swift` 高频寻路/封锁/敌人筛选热路径复用 `WorldSoA` 整型缓冲 | 本版仅审阅 `LieguojiCore` 变更接口并准备 `41.9.2` `GameModel` 拆分方案（不碰 `LieguojiCore`） | `swift test --package-path ios-native/Core` 全量 100% 通过（含全部 Golden 确定性对照零分歧）；`LieguojiBench`（`big-world` + `ww2_europe_1939` + `sengoku_1560` + `china_1931`）单日平均耗时较 `41.8.3` 基线再降 **≥15%–25%** |
+| **41.9.2** | `ios-native/App/NativeHost.swift` 收口只读快照缓存与 `stepState` 热路径锁粒度，清理冗余旧兼容分支与未使用 JSON 往返路径 | `ios-native/App/ObservableStores.swift` 扩充 `SelectionOverlayStore` / `EventModalStore` / `MilitaryHudStore`；将 `GameModel.swift` 残留的 44 个 `@Published` 压降至 **≤18 个**，并拆分 `GameModel.swift` 巨型文件为按职责划分的扩展文件；同步更新 `GameView.swift` / `WorldSheets.swift` 订阅点，严守 `docs/UI_DESIGN_SPEC.md` 规范 | `check-quality-gates.mjs --strict-colors` 0 错误、`inlineRgb`/`smallFrames` 指标只降不升；高倍速播放期间无关 UI 视图重绘次数显著下降 |
+| **41.9.3** | 主会话合入全部十版提交，运行全量 Swift Core 测试 + `LieguojiBench` + `check-quality-gates.mjs` + `ios_release_notes.py` + `secret-scan.mjs`，按十进制递增补齐 `project.yml`（`41.9.3` / `592`）、`CHANGELOG.md`、`ReleaseNotesSheet.swift`，待 `v41.8.3` 发布页有安装包后推送 `main` 触发云端构建与出图 | 扩充 `ios-native/App/ShotTour.swift` 与 `scripts/check-native-tour.mjs` 新增华夏正殿、斯拉夫圣堂、古今兵模/战舰、雄关/钟楼巡览机位并完成本地全量探针回归复核 | 全仓静态门禁 + 全部 Core/Render 探针 + 28/28 `StudyGeometryProbe` + 6 剧本平衡审计 100% 通过；真机 120Hz 帧率与新截图效果在 CI 完成后核验 |
+
+### 三、Blender 4.5.17 LTS 离线精雕统一铁律（Codex 执行红线）
+
+- **零 Tripo 积分**：全部 12 座新模型由 Codex 在本地 Blender 4.5.17 LTS 通过 Python 建模脚本从零程序化精雕生成，保留全部剩余 Tripo 积分。
+- **拓扑与渲染零缺陷门禁**（每座模型导出前必须在 Blender 内用 `bmesh` + `BVHTree` 自检通过）：
+  1. `0` 非流形边、`0` 退化零面积面、`0` 重合孤立顶点、`0` BVH 明显自交穿模；
+  2. 全封闭水密或接地底部对齐 `z = 0.0`（杜绝悬空或底座穿出下方台基）；
+  3. 输出对应 `palette-*.json` 逐三角面真彩材质表；**兵模与战舰必须在衣甲/马衣/战旗/风帆面标注 `dye` 权重（`0.65–0.95`）**，其余金属/石材/木材/肤色 `dye = 0`；
+  4. 保留清晰平滑组/折痕边法线（`auto_smooth` / 加权法线），供 `41.8.4` 升级后的 `LGM2` 管线直接提取高质量逐顶点平滑法线；
+  5. 交付产物固定归档于 `D:/lgj-art/blender_phase3_units_landmarks/{02_review,04_lod}/`（不把大体积源 `.glb` 提交进 git，仅把 `pack-tabletop-studies.py` 校验编译后的小体积 `.lgm` 与 SHA-256 摘要入库）。
+
+---
+
 <a id="batch582"></a>
 
-## 本批十版 · 41.7.4 至 41.8.3
+## 待发布验收 · 41.7.4 至 41.8.3
 
 **本批十版 41.7.4 至 41.8.3（构建 573 至 582）已全部完成并逐版提交！** 前半批已发布 [41.7.8 未签名 IPA](https://github.com/Ethanhui6/lieguoji-web/releases/download/v41.7.8/lieguoji-41.7.8-build577-unsigned.ipa) · [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v41.7.8) · [构建与截图](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49220714525)；后半批 `41.7.9`–`41.8.3`（0 Tripo 积分，全部由 Codex 本地 Blender 4.5.17 LTS 离线精雕补齐剩余 9 座文明首都并完成全文明 100% 覆盖）即将随 `main` 推送触发 iOS 构建与出图。
 

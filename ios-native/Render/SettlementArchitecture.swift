@@ -279,6 +279,18 @@ enum SettlementArchitecture {
         return kit.vertices
     }
 
+    /// Reports all replaceable triangle-list spans for a supported close-up.
+    /// Single-span meshes route directly through `marking:`; multi-span meshes (e.g. Imperial
+    /// Capital South Gate + Main Hall) emit multiple sorted non-overlapping `StudyReplacement` entries.
+    static func meshParts(_ id: Int, detail: Bool, marking: ((StudyReplacement) -> Void)? = nil) -> [PalaceMesh.Vertex] {
+        let slot = id * 2 + (detail ? 1 : 0)
+        return mesh(id, detail: detail) { span in
+            if let kind = StudyKind.building(slot: slot) {
+                marking?(StudyReplacement(kind: kind, span: span))
+            }
+        }
+    }
+
     /// Reports a single replaceable span of triangle-list vertices for a supported
     /// close-up. The returned mesh is complete even if no replacement is available.
     static func mesh(_ id: Int, detail: Bool, marking: ((Range<Int>) -> Void)? = nil) -> [PalaceMesh.Vertex] {

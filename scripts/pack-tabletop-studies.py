@@ -55,6 +55,7 @@ PHASE2_B_SOURCES = (
 )
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
+NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
 
 
 def read_glb(path, expected):
@@ -239,7 +240,7 @@ def read_palette(path, expected_sha=None):
     return rgbs, doc["triangleMaterials"], glossy
 
 
-def encode(kind, points, normals, indices, face_palette=None):
+def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1"):
     points = fit(kind, [axes(kind, p) for p in points])
     attrs = {}
     packed = []
@@ -278,7 +279,9 @@ def encode(kind, points, normals, indices, face_palette=None):
     max_verts = 6600 if kind >= 7 else 4300
     if len(attrs) > max_verts or len(packed) > 18000:
         raise ValueError(f"Native mesh limit exceeded for kind {kind}: {len(attrs)} verts, {len(packed)} indices")
-    out = bytearray(HEADER.pack(b"LGM1", kind, len(attrs), len(packed)))
+    magic = b"LGM2" if lgm_format == "lgm2" else b"LGM1"
+    out = bytearray(HEADER.pack(magic, kind, len(attrs), len(packed)))
+    normal_stream = bytearray() if lgm_format == "lgm2" else None
     for (vertex, (colour, dye), _), slot in attrs.items():
         imported = axes(kind, normals[vertex])
         surface = unit(sums[slot])
@@ -289,10 +292,17 @@ def encode(kind, points, normals, indices, face_palette=None):
         light = 0.80 + 0.19 * key_light + 0.116 * max(0., key_light)
         if colour == SKIN:
             light = 0.89 + 0.19 * ny + 0.13 * nz + 0.07 * nx
-        if colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE) or colour in pal_glossy:
+        is_glossy = colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE) or colour in pal_glossy
+        if is_glossy:
             light += 0.145 * max(0., -0.29 * nx + 0.46 * ny + 0.84 * nz) ** 14
         rgb = [min(1, c * light) for c in colour]
         out.extend(VERTEX.pack(*points[vertex], 0, *rgb, -dye if dye else 0))
+        if normal_stream is not None:
+            gloss = 108 if is_glossy else (22 if dye else 30)
+            q = lambda val: max(-127, min(127, int(round(val * 127.0))))
+            normal_stream.extend(NORMAL_GLOSS.pack(q(nx), q(ny), q(nz), gloss))
+    if normal_stream is not None:
+        out.extend(normal_stream)
     out.extend(struct.pack(f"<{len(packed)}H", *packed))
     return out
 
@@ -302,12 +312,13 @@ def main():
     parser.add_argument("source", type=Path, help="Reviewed Blender 04_lod directory")
     parser.add_argument("--pilot", type=Path, default=None, help="Optional pilot_capitals/04_lod directory")
     parser.add_argument("--phase2", type=Path, default=None, help="Optional blender_phase2_capitals root directory")
+    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format (lgm1 or lgm2 smooth normals)")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
     for kind, (name, digest) in enumerate(SOURCES):
         output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
-        products[output] = encode(kind, *read_glb(args.source / name, digest))
+        products[output] = encode(kind, *read_glb(args.source / name, digest), lgm_format=args.format)
     pilot_dir = args.pilot
     if pilot_dir is None:
         candidate = args.source.parent / "pilot_capitals/04_lod"
@@ -317,7 +328,7 @@ def main():
         for offset, (name, digest) in enumerate(PILOT_SOURCES):
             kind = len(SOURCES) + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
-            products[output] = encode(kind, *read_glb(pilot_dir / name, digest))
+            products[output] = encode(kind, *read_glb(pilot_dir / name, digest), lgm_format=args.format)
     p2_dir = args.phase2
     if p2_dir is None:
         candidate = args.source.parents[1] / "blender_phase2_capitals"
@@ -329,9 +340,10 @@ def main():
             kind = len(SOURCES) + len(PILOT_SOURCES) + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p2_dir / "02_review" / pal_rel, expected_sha=pal_sha)
-            products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal)
+            products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal, lgm_format=args.format)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
-    budget = 3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
+    extra = 450_000 if args.format == "lgm2" else 0
+    budget = (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

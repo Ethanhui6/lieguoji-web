@@ -50,6 +50,24 @@ enum StudyKind: Int, CaseIterable, Sendable {
         }
     }
 
+    static func buildings(slot: Int) -> [Self] {
+        building(slot: slot).map { [$0] } ?? []
+    }
+
+    /// Inverse of the linear scale applied in `place(_:)` so LGM2 normals stay unit-accurate.
+    var normalInverseScale: SIMD3<Float> {
+        switch self {
+        case .dome: return SIMD3(1 / 2.05, 1 / 2.80, 1 / 2.05)
+        case .wharf: return SIMD3(1 / 1.06, 1 / 0.85, 1)
+        case .cathedral: return SIMD3(1 / 1.66, 1 / 1.58, 1 / 1.58)
+        case .temple: return SIMD3(1 / 1.54, 1 / 1.24, 1 / 1.54)
+        case .shikhara: return SIMD3(1 / 1.44, 1 / 1.26, 1 / 1.44)
+        case .andesSun: return SIMD3(1 / 1.72, 1 / 1.56, 1 / 1.72)
+        case .teocalli: return SIMD3(1 / 1.58, 1 / 1.46, 1 / 1.60)
+        default: return SIMD3(1, 1, 1)
+        }
+    }
+
     static let footKey = FieldMiniatures.Key(family: 0, kind: .infantry)
     static let maxFigures = 24
     static func acceptsFoot(_ key: FieldMiniatures.Key, unit: String, era: String) -> Bool {
@@ -117,26 +135,52 @@ enum StudyKind: Int, CaseIterable, Sendable {
     }
 }
 
+/// A single replaceable triangle-list vertex span inside a settlement mesh.
+struct StudyReplacement: Equatable, Sendable {
+    let kind: StudyKind
+    let span: Range<Int>
+}
+
 struct StudyGeometry {
     typealias Vertex = PalaceMesh.Vertex
+    static let lgm1Magic: Int = 0x314d474c
+    static let lgm2Magic: Int = 0x324d474c
     let vertices: [Vertex]
+    /// Packed snorm8x3 outward smooth normal ([-127, 127]) + unorm7 glossiness ([0, 127]).
+    let normals: [SIMD4<Int8>]
     let indices: [UInt16]
-    var byteCount: Int { vertices.count * MemoryLayout<Vertex>.stride + indices.count * 2 }
+    var byteCount: Int {
+        vertices.count * (MemoryLayout<Vertex>.stride + MemoryLayout<SIMD4<Int8>>.stride)
+            + indices.count * 2
+    }
 
-    /// LGM1 is a bounded, little-endian indexed mesh. Only bundled files are
+    /// LGM1 / LGM2 are bounded, little-endian indexed meshes. Only bundled files are
     /// permitted. Never bind bytes before validating layout, floats and indices.
     init?(_ data: Data, kind: StudyKind) {
-        guard data.count >= 16, data.count <= 256 * 1024, MemoryLayout<Vertex>.stride == 32 else { return nil }
+        guard data.count >= 16, data.count <= 320 * 1024,
+              MemoryLayout<Vertex>.stride == 32,
+              MemoryLayout<SIMD4<Int8>>.stride == 4 else { return nil }
         let header = data.withUnsafeBytes { raw in
             (0..<4).map { Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset:$0*4, as:UInt32.self))) }
         }
-        let n = header[2], count = header[3]
-        guard header[0] == 0x314d474c, header[1] == kind.rawValue,
+        let magic = header[0], n = header[2], count = header[3]
+        let isLGM2: Bool
+        if magic == Self.lgm1Magic {
+            isLGM2 = false
+        } else if magic == Self.lgm2Magic {
+            isLGM2 = true
+        } else {
+            return nil
+        }
+        let normalBytes = isLGM2 ? n * 4 : 0
+        guard header[1] == kind.rawValue,
               n >= 3, n <= 6600, count > 0, count <= 18_000, count.isMultiple(of:3),
-              16 + n*32 + count*2 == data.count else { return nil }
+              16 + n*32 + normalBytes + count*2 == data.count else { return nil }
         var points: [Vertex] = []
+        var packedNormals: [SIMD4<Int8>] = []
         var corners: [UInt16] = []
         points.reserveCapacity(n+100)
+        if isLGM2 { packedNormals.reserveCapacity(n+100) }
         corners.reserveCapacity(count+100)
         let valid = data.withUnsafeBytes { raw -> Bool in
             for i in 0..<n {
@@ -150,14 +194,32 @@ struct StudyGeometry {
                 kind.place(&vertex)
                 points.append(vertex)
             }
+            if isLGM2 {
+                let normalBase = 16 + n*32
+                let invScale = kind.normalInverseScale
+                for i in 0..<n {
+                    let rawN = raw.loadUnaligned(fromByteOffset:normalBase + i*4, as:SIMD4<Int8>.self)
+                    guard rawN.w >= 0 else { return false }
+                    var nf = SIMD3<Float>(Float(rawN.x), Float(rawN.y), Float(rawN.z)) * invScale
+                    let len = hypot(hypot(nf.x, nf.y), nf.z)
+                    guard len > 0.01 else { return false }
+                    nf /= len
+                    packedNormals.append(Self.packNormal(nf, gloss: rawN.w))
+                }
+            }
+            let indexBase = 16 + n*32 + normalBytes
             for i in 0..<count {
-                let index = raw.loadUnaligned(fromByteOffset:16+n*32+i*2, as:UInt16.self)
+                let index = raw.loadUnaligned(fromByteOffset:indexBase+i*2, as:UInt16.self)
                 guard index < n else { return false }
                 corners.append(index)
             }
             return true
         }
         guard valid else { return nil }
+        if !isLGM2 || kind == .gate {
+            // Reconstruct crease-preserving smooth normals directly in placed geometry space.
+            packedNormals = Self.buildSmoothNormals(vertices: points, indices: corners, kind: kind, existingGloss: isLGM2 ? packedNormals : nil)
+        }
         let trim = FieldMiniatures.Sculpt()
         switch kind {
         case .foot:
@@ -329,12 +391,125 @@ struct StudyGeometry {
                 trim.block(sx * 1.4, -1.18, 0.42, 0.09, 0.09, 0.08, torch, lamp: 0.98)
             }
         }
-        for vertex in trim.v {
-            corners.append(UInt16(points.count))
-            points.append(vertex)
+        // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
+        let trimVerts = trim.v
+        var ti = 0
+        while ti + 2 < trimVerts.count {
+            let a = trimVerts[ti], b = trimVerts[ti + 1], c = trimVerts[ti + 2]
+            let pa = SIMD3<Float>(a.site.x, a.site.y, a.site.z)
+            let pb = SIMD3<Float>(b.site.x, b.site.y, b.site.z)
+            let pc = SIMD3<Float>(c.site.x, c.site.y, c.site.z)
+            let u = pb - pa, v = pc - pa
+            let cross = SIMD3<Float>(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)
+            let len = hypot(hypot(cross.x, cross.y), cross.z)
+            let nrm = len > 1e-8 ? cross / len : SIMD3<Float>(0, 0, 1)
+            for vertex in [a, b, c] {
+                let gloss: Int8 = vertex.site.w > 0.05 ? 0 : 42
+                corners.append(UInt16(points.count))
+                points.append(vertex)
+                packedNormals.append(Self.packNormal(nrm, gloss: gloss))
+            }
+            ti += 3
         }
         vertices = points
+        normals = packedNormals
         indices = corners
+    }
+
+    static func packNormal(_ n: SIMD3<Float>, gloss: Int8) -> SIMD4<Int8> {
+        let len = hypot(hypot(n.x, n.y), n.z)
+        let u = len > 1e-6 ? n / len : SIMD3<Float>(0, 0, 1)
+        func q(_ v: Float) -> Int8 { Int8(max(-127, min(127, Int((v * 127).rounded())))) }
+        return SIMD4<Int8>(q(u.x), q(u.y), q(u.z), max(0, gloss))
+    }
+
+    private struct PosBucket: Hashable {
+        let x: Int32
+        let y: Int32
+        let z: Int32
+    }
+
+    /// Reconstructs smooth area-weighted vertex normals across welded positions while
+    /// preserving hard architectural creases (> ~53 deg dihedral) and inferring material gloss.
+    private static func buildSmoothNormals(
+        vertices: [Vertex],
+        indices: [UInt16],
+        kind: StudyKind,
+        existingGloss: [SIMD4<Int8>]?
+    ) -> [SIMD4<Int8>] {
+        let n = vertices.count
+        var local = [SIMD3<Float>](repeating: .zero, count: n)
+        var t = 0
+        while t + 2 < indices.count {
+            let ia = Int(indices[t]), ib = Int(indices[t + 1]), ic = Int(indices[t + 2])
+            let pa = vertices[ia].site, pb = vertices[ib].site, pc = vertices[ic].site
+            let ux = pb.x - pa.x, uy = pb.y - pa.y, uz = pb.z - pa.z
+            let vx = pc.x - pa.x, vy = pc.y - pa.y, vz = pc.z - pa.z
+            let fn = SIMD3<Float>(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+            local[ia] += fn
+            local[ib] += fn
+            local[ic] += fn
+            t += 3
+        }
+        var unitLocal = [SIMD3<Float>](repeating: SIMD3<Float>(0, 0, 1), count: n)
+        var buckets = [PosBucket: [Int]]()
+        buckets.reserveCapacity(n)
+        for i in 0..<n {
+            let v = local[i]
+            let len = hypot(hypot(v.x, v.y), v.z)
+            if len > 1e-9 { unitLocal[i] = v / len }
+            let p = vertices[i].site
+            let key = PosBucket(
+                x: Int32((p.x * 2000).rounded()),
+                y: Int32((p.y * 2000).rounded()),
+                z: Int32((p.z * 2000).rounded())
+            )
+            buckets[key, default: []].append(i)
+        }
+        var out = [SIMD4<Int8>]()
+        out.reserveCapacity(n)
+        let creaseCos: Float = 0.60
+        for i in 0..<n {
+            let p = vertices[i].site
+            let key = PosBucket(
+                x: Int32((p.x * 2000).rounded()),
+                y: Int32((p.y * 2000).rounded()),
+                z: Int32((p.z * 2000).rounded())
+            )
+            let ref = unitLocal[i]
+            var acc = local[i]
+            if let siblings = buckets[key], siblings.count > 1 {
+                for j in siblings where j != i {
+                    let other = unitLocal[j]
+                    if ref.x * other.x + ref.y * other.y + ref.z * other.z >= creaseCos {
+                        acc += local[j]
+                    }
+                }
+            }
+            let gloss: Int8 = existingGloss?[i].w ?? inferGloss(vertex: vertices[i], normal: ref, kind: kind)
+            out.append(packNormal(acc, gloss: gloss))
+        }
+        return out
+    }
+
+    private static func inferGloss(vertex: Vertex, normal: SIMD3<Float>, kind: StudyKind) -> Int8 {
+        if vertex.site.w > 0.05 { return 0 }
+        let r = vertex.paint.x, g = vertex.paint.y, b = vertex.paint.z
+        let mx = max(r, max(g, b)), mn = min(r, min(g, b))
+        let sat = mx > 0.001 ? (mx - mn) / mx : 0
+        if kind == .foot {
+            // Armour & brass gleam; cloth and skin stay matte.
+            if vertex.paint.w < -0.1 { return 24 }
+            if r > 0.62 && g > 0.44 && b < 0.36 { return 108 } // brass buckle/crest
+            if b >= r && mx < 0.56 { return 94 }               // iron helm/cuirass
+            return 22
+        }
+        // Glazed ceramic roofs, turquoise/lapis domes, slate tiles & gilded finials.
+        if r > 0.66 && g > 0.46 && b < 0.36 && sat > 0.32 { return 112 } // gold/bronze
+        if b > r + 0.05 && g > r * 0.85 { return 104 }                   // turquoise/lapis/glazed tile
+        if b > r + 0.03 && mx < 0.52 { return 86 }                       // blue slate roof
+        if normal.z > 0.45 && vertex.site.z > 0.36 { return 64 }         // sunlit roof slope
+        return 26                                                         // carved stone/masonry/timber
     }
 
     /// Precincts already draw through sorted retained indices. Never cut a
@@ -344,6 +519,13 @@ struct StudyGeometry {
               first+span.count <= kept.count,
               kept[first+span.count-1] == UInt32(span.upperBound-1) else { return nil }
         return first..<(first+span.count)
+    }
+
+    /// Maps all non-overlapping replacement spans for a single mesh into the NW-retained index stream.
+    static func retainedSpans(_ spans: [StudyReplacement], in kept: [UInt32]) -> [StudyReplacement] {
+        spans.compactMap { entry in
+            retainedSpan(entry.span, in: kept).map { StudyReplacement(kind: entry.kind, span: $0) }
+        }.sorted { $0.span.lowerBound < $1.span.lowerBound }
     }
 }
 
@@ -389,4 +571,39 @@ struct StudyResidency {
 
     func contains(_ kind: StudyKind) -> Bool { requests[kind] != nil }
     func accepts(_ kind: StudyKind, ticket: Int) -> Bool { requests[kind]?.token == ticket }
+    func lastUsed(_ kind: StudyKind) -> Int { requests[kind]?.last ?? Int.min }
+    mutating func evict(_ kind: StudyKind) { requests[kind] = nil }
+
+    /// Computes minimal least-recently-used evictions so `incomingBytes` fits inside `budget`.
+    /// Active studies drawn in the current frame (`activeMask`) are protected from eviction.
+    static func lruEvictions(
+        cachedLastUsed: [StudyKind: Int],
+        cachedBytes: [StudyKind: Int],
+        activeMask: UInt64,
+        incomingKind: StudyKind,
+        incomingBytes: Int,
+        budget: Int
+    ) -> [StudyKind]? {
+        let currentUsed = cachedBytes.values.reduce(0, +)
+        if currentUsed + incomingBytes <= budget { return [] }
+        let candidates = cachedBytes.keys
+            .filter { kind in
+                kind != incomingKind && (activeMask & (UInt64(1) << UInt64(kind.rawValue))) == 0
+            }
+            .sorted { a, b in
+                let la = cachedLastUsed[a] ?? Int.min
+                let lb = cachedLastUsed[b] ?? Int.min
+                return la != lb ? la < lb : a.rawValue < b.rawValue
+            }
+        var freed = 0
+        var victims: [StudyKind] = []
+        for candidate in candidates {
+            victims.append(candidate)
+            freed += cachedBytes[candidate] ?? 0
+            if currentUsed - freed + incomingBytes <= budget {
+                return victims
+            }
+        }
+        return nil
+    }
 }

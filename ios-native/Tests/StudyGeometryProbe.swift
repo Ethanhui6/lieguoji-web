@@ -53,12 +53,67 @@ import Foundation
         _ = shelf.visit(.wharf)
         shelf.beginFrame(scale:30,enabled:false)
         precondition(!shelf.contains(.wharf))
-        print("PASS zoom, offscreen expiry, memory warning, stale callbacks and detail switch")
+        // Verify true LRU eviction protects active frame studies and evicts oldest inactive ones first.
+        let cachedLast: [StudyKind: Int] = [.cathedral: 10, .mosque: 25, .temple: 5, .tenshu: 40]
+        let cachedBytes: [StudyKind: Int] = [.cathedral: 600_000, .mosque: 600_000, .temple: 600_000, .tenshu: 600_000]
+        let activeMask: UInt64 = (1 << StudyKind.temple.rawValue) | (1 << StudyKind.tenshu.rawValue)
+        let victims = StudyResidency.lruEvictions(
+            cachedLastUsed: cachedLast, cachedBytes: cachedBytes,
+            activeMask: activeMask, incomingKind: .angkor, incomingBytes: 500_000, budget: 2_000_000
+        )
+        // temple is oldest (5) but active -> protected; cathedral (10) then mosque (25) evicted to fit.
+        precondition(victims == [.cathedral, .mosque])
+        // When all cached items are active and cannot fit, return nil safely without corrupting cache.
+        let allActive: UInt64 = cachedBytes.keys.reduce(0) { $0 | (1 << $1.rawValue) }
+        precondition(StudyResidency.lruEvictions(
+            cachedLastUsed: cachedLast, cachedBytes: cachedBytes,
+            activeMask: allActive, incomingKind: .angkor, incomingBytes: 500_000, budget: 2_000_000
+        ) == nil)
+        // Verify multi-span retainedSpans maps multiple non-overlapping spans in sorted order.
+        let syntheticKept: [UInt32] = [0, 1, 2, 10, 11, 12, 20, 21, 22, 23, 24, 25]
+        let multi = StudyGeometry.retainedSpans([
+            StudyReplacement(kind: .mosque, span: 20..<26),
+            StudyReplacement(kind: .gate, span: 10..<13),
+            StudyReplacement(kind: .dome, span: 3..<6)
+        ], in: syntheticKept)
+        precondition(multi == [
+            StudyReplacement(kind: .gate, span: 3..<6),
+            StudyReplacement(kind: .mosque, span: 6..<12)
+        ])
+        // Verify LGM2 native smooth normal & gloss round-trip + invalid gloss/zero-normal rejection.
+        var lgm2 = Data()
+        func appendU32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { lgm2.append(contentsOf: $0) } }
+        func appendF32(_ v: Float) { var x = v.bitPattern.littleEndian; withUnsafeBytes(of: &x) { lgm2.append(contentsOf: $0) } }
+        appendU32(UInt32(StudyGeometry.lgm2Magic))
+        appendU32(UInt32(StudyKind.mosque.rawValue))
+        appendU32(3)
+        appendU32(3)
+        let triPts: [(Float, Float, Float)] = [(-0.2, -0.2, 0.0), (0.2, -0.2, 0.0), (0.0, 0.2, 0.5)]
+        for (px, py, pz) in triPts {
+            for f in [px, py, pz, 0, 0.2, 0.6, 0.65, 0] { appendF32(f) }
+        }
+        for _ in 0..<3 {
+            let ng = SIMD4<Int8>(0, -64, 109, 104)
+            withUnsafeBytes(of: ng) { lgm2.append(contentsOf: $0) }
+        }
+        for idx: UInt16 in [0, 1, 2] { var x = idx.littleEndian; withUnsafeBytes(of: &x) { lgm2.append(contentsOf: $0) } }
+        guard let decodedLgm2 = StudyGeometry(lgm2, kind: .mosque) else { fatalError("LGM2 decode failed") }
+        precondition(decodedLgm2.normals.count == decodedLgm2.vertices.count)
+        precondition(decodedLgm2.normals[0].w == 104 && decodedLgm2.normals[0].z > 90)
+        var badGloss = lgm2
+        badGloss[16 + 3 * 32 + 3] = UInt8(bitPattern: Int8(-5))
+        precondition(StudyGeometry(badGloss, kind: .mosque) == nil)
+        print("PASS zoom, offscreen expiry, memory warning, stale callbacks, LRU eviction, multi-span and LGM2")
         var total = 0
         for kind in StudyKind.allCases {
             let file = assets.appendingPathComponent(kind.name+".lgm")
             let data = try Data(contentsOf:file)
             guard let detail = StudyGeometry(data,kind:kind) else { fatalError(kind.name) }
+            precondition(detail.normals.count == detail.vertices.count)
+            for ng in detail.normals {
+                let len = hypot(hypot(Float(ng.x), Float(ng.y)), Float(ng.z)) / 127.0
+                precondition(len >= 0.85 && len <= 1.06 && ng.w >= 0, "Invalid smooth normal in \(kind.name): \(ng)")
+            }
             total += detail.byteCount
             precondition(StudyGeometry(data.dropLast(),kind:kind) == nil)
             for offset in [0,4,8,12,16,32,data.count-4] {
@@ -141,7 +196,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 3400*1024)
-        print("PASS studies",total,"bytes, intact fallback / malformed data / dye / gate / bank / quay / sculpted capitals")
+        precondition(total < 3800*1024)
+        print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

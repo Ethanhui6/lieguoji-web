@@ -229,10 +229,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let plots: MTLBuffer
         let cuts: [Range<Int>]
         let pieces: [Range<Int>]
-        let studySpans: [Int: Range<Int>]
+        let studySpans: [Int: [StudyReplacement]]
 
-        init?(device: MTLDevice, cores: [MTLBuffer], replacements: [Int: Range<Int>]) {
-            var retainedStudies = [Int: Range<Int>]()
+        init?(device: MTLDevice, cores: [MTLBuffer], replacements: [Int: [StudyReplacement]]) {
+            var retainedStudies = [Int: [StudyReplacement]]()
             var filtered: [UInt32] = []
             var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
             for slot in ranges.indices {
@@ -245,8 +245,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                                  count: count)
                 let start = filtered.count
                 let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
-                if let repl = replacements[slot], let span = StudyGeometry.retainedSpan(repl, in: kept) {
-                    retainedStudies[slot] = (start + span.lowerBound)..<(start + span.upperBound)
+                if let repl = replacements[slot] {
+                    let mapped = StudyGeometry.retainedSpans(repl, in: kept).map {
+                        StudyReplacement(kind: $0.kind, span: (start + $0.span.lowerBound)..<(start + $0.span.upperBound))
+                    }
+                    if !mapped.isEmpty { retainedStudies[slot] = mapped }
                 }
                 filtered.append(contentsOf:kept)
                 ranges[slot] = start..<filtered.count
@@ -290,13 +293,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var offset = SIMD4<Float>(0,0,1,0)
         }
         let pipeline: MTLRenderPipelineState
+        let studyPipeline: MTLRenderPipelineState
         let depth: MTLDepthStencilState
         let baseSeaDepth: MTLDepthStencilState
         let meshes: [MTLBuffer]
         let precincts: PrecinctAssets?
-        let replacements: [Int:Range<Int>]
+        let replacements: [Int: [StudyReplacement]]
 
-        init?(device: MTLDevice, pipeline: MTLRenderPipelineState) {
+        init?(device: MTLDevice, pipeline: MTLRenderPipelineState, studyPipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
             ds.depthCompareFunction = .greaterEqual
             ds.isDepthWriteEnabled = true
@@ -304,12 +308,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             ds.depthCompareFunction = .less
             guard let sea = device.makeDepthStencilState(descriptor: ds) else { return nil }
             var buffers: [MTLBuffer] = []
-            var spans = [Int:Range<Int>]()
+            var spans = [Int: [StudyReplacement]]()
             for shape in 0..<(Self.firstLane / 2) {
                 for detail in [false,true] {
                     let slot = buffers.count
-                    let vertices = SettlementArchitecture.mesh(shape, detail: detail) { span in
-                        spans[slot] = span
+                    var slotParts = [StudyReplacement]()
+                    let vertices = SettlementArchitecture.meshParts(shape, detail: detail) { part in
+                        slotParts.append(part)
+                    }
+                    if !slotParts.isEmpty {
+                        slotParts.sort { $0.span.lowerBound < $1.span.lowerBound }
+                        spans[slot] = slotParts
                     }
                     let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                         guard let p = bytes.baseAddress else { return nil }
@@ -352,6 +361,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.depth = depth
             self.baseSeaDepth = sea
             self.pipeline = pipeline
+            self.studyPipeline = studyPipeline
             self.meshes = buffers
             replacements = spans
             precincts = PrecinctAssets(device:device,cores:buffers,replacements:spans)
@@ -410,9 +420,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
-        // Normal units share a single vertex buffer. Only a detailed foot
-        // draw changes slot zero; placement bytes live separately at slot 3.
+        // Normal units share a single vertex buffer. Detailed study figures use
+        // the smooth-normal studyPipeline and bind vertices + normals on slots 0/1.
         var atlasBound = false
+        var studyBound = false
         for key in fieldOrder {
             guard let range = atlas.ranges[key], let placements = fieldBatches[key] else { continue }
             placements.withUnsafeBytes { bytes in
@@ -421,15 +432,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 var start = 0
                 if key == StudyKind.footKey, studyFootCount > 0, studyFootCount <= placements.count,
                    let foot = studies.detail(.foot,device:device) {
+                    if !studyBound {
+                        encoder.setRenderPipelineState(assets.studyPipeline)
+                        studyBound = true
+                    }
                     encoder.setVertexBytes(base,length:studyFootCount*stride,index:3)
                     foot.draw(encoder,instances:studyFootCount)
                     atlasBound = false
                     studies.record(.foot)
                     start = studyFootCount
                 }
-                if start < placements.count && !atlasBound {
-                    encoder.setVertexBuffer(atlas.buffer,offset:0,index:0)
-                    atlasBound = true
+                if start < placements.count {
+                    if studyBound {
+                        encoder.setRenderPipelineState(assets.pipeline)
+                        studyBound = false
+                    }
+                    if !atlasBound {
+                        encoder.setVertexBuffer(atlas.buffer,offset:0,index:0)
+                        atlasBound = true
+                    }
                 }
                 while start < placements.count {
                     let count = min(64, placements.count - start)
@@ -441,6 +462,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        if studyBound { encoder.setRenderPipelineState(assets.pipeline) }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
     }
 
@@ -982,34 +1004,59 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         encoder.setDepthStencilState(assets.depth)
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        var studyBound = false
+        func usePalace() {
+            if studyBound {
+                encoder.setRenderPipelineState(assets.pipeline)
+                studyBound = false
+            }
+        }
+        func useStudy() {
+            if !studyBound {
+                encoder.setRenderPipelineState(assets.studyPipeline)
+                studyBound = true
+            }
+        }
         for slot in activeCityBatches {
             let mesh = assets.meshes[slot]
-            encoder.setVertexBuffer(mesh, offset: 0, index: 0)
             settlementBatches[slot].withUnsafeBytes { bytes in
                 guard let start = bytes.baseAddress else { return }
                 encoder.setVertexBytes(start, length: bytes.count, index: 3)
                 let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
                 let total = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
+                var meshBound = false
                 func draw(_ range: Range<Int>) {
-                    if !range.isEmpty {
-                        encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
-                                               vertexCount:range.count,instanceCount:instances)
+                    guard !range.isEmpty else { return }
+                    usePalace()
+                    if !meshBound {
+                        encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+                        meshBound = true
                     }
+                    encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
+                                           vertexCount:range.count,instanceCount:instances)
                 }
-                if let span = assets.replacements[slot], let kind = StudyKind.building(slot:slot),
-                   let study = studies.detail(kind,device:device) {
-                    draw(0..<span.lowerBound)
-                    draw(span.upperBound..<total)
-                    study.draw(encoder,instances:instances)
-                    studies.record(kind)
+                if let parts = assets.replacements[slot], !parts.isEmpty {
+                    var cursor = 0
+                    for part in parts {
+                        if let study = studies.detail(part.kind, device: device) {
+                            draw(cursor..<part.span.lowerBound)
+                            useStudy()
+                            study.draw(encoder, instances: instances)
+                            studies.record(part.kind)
+                            meshBound = false
+                            cursor = part.span.upperBound
+                        }
+                    }
+                    draw(cursor..<total)
                 } else {
                     draw(0..<total)
                 }
                 if let trim = settlementTrim.detail(slot, device:device) {
+                    usePalace()
                     encoder.setVertexBuffer(trim, offset:0, index:0)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,
                                            vertexCount:trim.length / MemoryLayout<PalaceMesh.Vertex>.stride,
-                                           instanceCount:bytes.count / MemoryLayout<PalaceAssets.Placement>.stride)
+                                           instanceCount:instances)
                 }
             }
         }
@@ -1021,23 +1068,36 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     encoder.setVertexBytes(start, length: bytes.count, index: 3)
                     if slot < PalaceAssets.firstLane {
                         let range = courts.cuts[slot]
-                        encoder.setVertexBuffer(assets.meshes[slot], offset: 0, index: 0)
+                        let mesh = assets.meshes[slot]
+                        var meshBound = false
                         func retained(_ slice: Range<Int>) {
-                            if !slice.isEmpty {
-                                encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
-                                    indexBuffer:courts.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
+                            guard !slice.isEmpty else { return }
+                            usePalace()
+                            if !meshBound {
+                                encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+                                meshBound = true
                             }
+                            encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
+                                indexBuffer:courts.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
                         }
-                        if let span = courts.studySpans[slot], let kind = StudyKind.building(slot: slot),
-                           let study = studies.detail(kind, device: device) {
-                            retained(range.lowerBound..<span.lowerBound)
-                            retained(span.upperBound..<range.upperBound)
-                            study.draw(encoder, instances: instances)
-                            studies.record(kind)
+                        if let parts = courts.studySpans[slot], !parts.isEmpty {
+                            var cursor = range.lowerBound
+                            for part in parts {
+                                if let study = studies.detail(part.kind, device: device) {
+                                    retained(cursor..<part.span.lowerBound)
+                                    useStudy()
+                                    study.draw(encoder, instances: instances)
+                                    studies.record(part.kind)
+                                    meshBound = false
+                                    cursor = part.span.upperBound
+                                }
+                            }
+                            retained(cursor..<range.upperBound)
                         } else {
                             retained(range)
                         }
                     } else {
+                        usePalace()
                         let range = courts.pieces[slot - PalaceAssets.firstLane]
                         encoder.setVertexBuffer(courts.plots, offset: 0, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound,
@@ -1046,6 +1106,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        usePalace()
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
     }
 
@@ -1722,7 +1783,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     approachPipeline: try pipeline("approachVertex", "colorFragment", .alpha),
                     borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
                     gpuLandmarkPipeline: try pipeline("gpuLandmarkVertex", "gpuLandmarkFragment", .alpha),
-                    palaceAssets: PalaceAssets(device: device, pipeline: try pipeline("palaceVertex", "palaceFragment", .alpha)),
+                    palaceAssets: PalaceAssets(
+                        device: device,
+                        pipeline: try pipeline("palaceVertex", "palaceFragment", .alpha),
+                        studyPipeline: try pipeline("studyVertex", "studyFragment", .alpha)
+                    ),
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     mountPipeline: try pipeline("mountVertex", "mountFragment", .alpha),
                     mountTextures: ScrollTextures(device: device),

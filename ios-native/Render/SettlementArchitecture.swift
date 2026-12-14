@@ -13,10 +13,11 @@ enum SettlementArchitecture {
         case walledMarket, courtyardBlocks
         case hillFort, riverFair, promenade
         case courtLane, marketLane, modernMews
+        case passMarket, merchantYard
 
         var id: Int { SettlementArt.count + rawValue }
-        var localTown: Bool { rawValue >= Self.hillFort.rawValue }
-        var core: Bool { rawValue <= Self.hillStation.rawValue || localTown }
+        var localTown: Bool { (Self.hillFort.rawValue...Self.modernMews.rawValue).contains(rawValue) }
+        var core: Bool { rawValue <= Self.hillStation.rawValue || rawValue >= Self.hillFort.rawValue }
         /// Catalog captions describe the authored scene, not construction
         /// records, historical landmark claims or a new production bonus.
         var caption: String {
@@ -59,6 +60,8 @@ enum SettlementArchitecture {
             case .courtLane: return "东亚小城 · 短垣、双厢院与树下小径"
             case .marketLane: return "东亚小城 · 错落铺舍、横巷与井亭"
             case .modernMews: return "近现代小城 · 连排砖楼、里巷与转角阳台"
+            case .passMarket: return "近代山城 · 石阶、坡顶客栈与低街铺面"
+            case .merchantYard: return "近代商镇 · 穿院货栈、横巷与沿街商行"
             }
         }
     }
@@ -143,7 +146,7 @@ enum SettlementArchitecture {
         }
 
         func plan(city: Int, era: String, modern: Bool, capital: Bool, waterfront: Bool, alternate: Bool,
-                  small: Bool = false) -> Plan {
+                  small: Bool = false, grade: SIMD2<Float> = .zero, mainStreet: SIMD2<Float>? = nil) -> Plan {
             guard !capital, sites.indices.contains(city) else { return Plan() }
             let site = sites[city]
             let trading = site.populated || site.junction
@@ -166,9 +169,21 @@ enum SettlementArchitecture {
                                 waterfront ? .marina : (site.junction ? .turbine : .courtyardBlocks))
                 }
                 if promenade { return Plan(.promenade, .freight) }
-                let core: Model? = site.upland ? .hillStation :
+                var core: Model? = site.upland ? .hillStation :
                     (site.style == 0 && waterfront && alternate ? .arcade : nil)
                 if waterfront { return Plan(core, .freight) }
+                // Local +Y is the verified entrance after the quarter-turn.
+                // Only put rising terraces behind a lower approach. A level
+                // trading town has room for a through yard and loading bay.
+                if !small, trading, let front = mainStreet, era == "ww1" || era == "ww2" {
+                    let approach = front.x*grade.x + front.y*grade.y
+                    if site.upland && approach < -0.007 {
+                        core = .passMarket
+                    } else if grade.x*grade.x + grade.y*grade.y < 0.014*0.014,
+                              site.populated || site.reserves || site.pattern != 0 {
+                        core = .merchantYard
+                    }
+                }
                 if era == "ww1" && site.junction { return Plan(core, .steam) }
                 if site.upland || (site.populated && !site.junction) { return Plan(core, .courtyardBlocks) }
                 if trading { return Plan(core, alternate ? .textile : .exchange) }
@@ -694,6 +709,53 @@ private final class CityMasonry {
                 terrace(0,0.842,1.64,3)
                 arcade(2.067,1.883,4)
             }
+        case .passMarket:
+            // An inn looks over a landing halfway up the west stair.
+            // The shorter flight comes in from the side alley below it.
+            block(-1.41,-1.96,0,2.04,1.01,0.38,stone,0.965)
+            shop(-1.41,-2.04,1.82,0.68,0.63,wall,roof:slate,z:0.38,floors:2)
+            colonnade(-1.41,-1.61,1.71,0.38,0.32,5,limestone)
+            block(-1.45,-1.28,0,1.96,0.37,0.19,stone)
+            staircase(-0.67,-0.76,0.37,0.70,0.19)
+            staircase(-2.12,-1.26,0.36,0.40,0.38)
+            shop(-1.59,-0.71,1.10,0.54,0.31,brick,roof:clay)
+            for i in 0..<3 {
+                let y = -0.72-Float(i)*0.68, z = 0.10+Float(i)*0.13
+                block(1.60,y,0,1.62,0.65,z,stone)
+                shop(1.60,y,1.49,0.57,0.32,limestone,roof:i == 1 ? green : slate,z:z)
+                staircase(0.572,y,0.28,0.65,z)
+            }
+            bay(-1.42,0.85)
+            arcade(1.92,0,3)
+            bay(0,0)
+            shop(1.77,0.88,1.12,0.86,0.64,brick,roof:slate,floors:2)
+            yard(1.38,1.53,2.18,0.25,limestone)
+            terrace(1.39,2.02,1.56,3)
+            shop(-1.98,1.98,0.76,0.74,0.43,clay,roof:green)
+            if detail { tree(-1.09,1.94,0.48,evergreen:false) }
+        case .merchantYard:
+            // Two facing loading sheds leave a straight service court.
+            // Across the cross street the open entrances split a shop row.
+            for side in sides {
+                let x = side*1.42
+                yard(x,-1.38,0.64,2.37,limestone,0.014)
+                shop(x-0.68,-1.45,0.57,1.94,0.44,brick,roof:slate)
+                shop(x+0.68,-1.45,0.57,1.94,0.54,wall,roof:green)
+                block(x,-1.872,0,0.60,0.265,0.132,wood)
+                if detail {
+                    for shift: Float in [-0.151,0.119] {
+                        block(x+shift,-1.87,0.132,0.184,0.21,0.135,clay)
+                    }
+                }
+                yard(x,1.45,0.38,2.10,stone*1.27,0.013)
+                shop(x-0.61,1.88,0.73,0.81,0.68,limestone,floors:2)
+                shop(x+0.61,1.88,0.73,0.81,0.87,brick,floors:3)
+                block(x,2.085,0.47,0.54,0.15,0.094,wall)
+                if detail { block(x,2.17,0.491,0.41,0.025,0.061,gold) }
+            }
+            mill(-1.41,0.85,1.85,0.78,0.50,3)
+            shop(1.43,0.80,1.93,0.70,0.52,wall,roof:slate)
+            colonnade(1.43,1.16,1.72,0,0.37,5,limestone)
         default: preconditionFailure("Expected a city centre")
         }
     }

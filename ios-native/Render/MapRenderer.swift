@@ -872,7 +872,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let hasSite = precinctIndex[item.anchor] != nil && settlementLayout?.firstCity[item.province] == item.city
             let plan = architecture.plan(city: item.city, era: architectureEra, modern: item.shape == 2,
                                          capital: item.shape == 3, waterfront: item.frontageDirection != nil,
-                                         alternate: item.alternateWard, small: !item.medium)
+                                         alternate: item.alternateWard, small: !item.medium,
+                                         grade: item.grade, mainStreet: item.mainStreet)
             let centre = hasSite ? original : (plan.centre ?? original)
             let slot = centre * 2 + (item.detailed ? 1 : 0)
             let rotation = item.quarterTurn

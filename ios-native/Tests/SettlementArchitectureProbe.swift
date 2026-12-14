@@ -115,6 +115,19 @@ import LieguojiCore
                 }
             }
         }
+        index.sites = [.init(style:0,place:.ordinary,upland:true,junction:true,populated:true,reserves:false)]
+        for street in [SIMD2<Float>(1,0),SIMD2(-1,0),SIMD2(0,1),SIMD2(0,-1)] {
+            func core(_ grade: SIMD2<Float>, _ street: SIMD2<Float>?) -> Int? {
+                index.plan(city:0,era:"ww2",modern:true,capital:false,waterfront:false,
+                           alternate:false,grade:grade,mainStreet:street).centre
+            }
+            precondition(core(street * -0.023,street) == Model.passMarket.id)
+            precondition(core(street * 0.023,street) == Model.hillStation.id)
+            precondition(core(.zero,street) == Model.merchantYard.id)
+            precondition(core(.zero,nil) == Model.hillStation.id)
+            selected.insert(core(street * -0.023,street)!)
+            selected.insert(core(.zero,street)!)
+        }
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)
     }
@@ -126,7 +139,7 @@ import LieguojiCore
         let at: SIMD2<Float>
         let before, after: Int
     }
-    static func compare(_ towns: [Town]) {
+    static func compare(_ towns: [Town], label: String = "Small towns") {
         var pairs = Set<Int>(), before = 0, after = 0
         for (a,town) in towns.enumerated() {
             var nearest = -1, best = Float.infinity
@@ -140,7 +153,7 @@ import LieguojiCore
             if town.before == towns[nearest].before { before += 1 }
             if town.after == towns[nearest].after { after += 1 }
         }
-        print("Small towns",towns.count,"changed",towns.filter { $0.before != $0.after }.count,
+        print(label,towns.count,"changed",towns.filter { $0.before != $0.after }.count,
               "same-style pairs",pairs.count,"identical centres",before,"->",after)
         precondition(after < before, "Repeated centres \(before) -> \(after) among \(pairs.count) pairs")
     }
@@ -177,6 +190,7 @@ import LieguojiCore
         var matched = Set<String>(), faces = Set<Int>(), total = 0, capitals = 0, streetFaces = 0
         var smallTowns = [Int: Int]()
         var samples = [Town]()
+        var inland = [Town](), stepped = 0, yards = 0
         let gatehouse = Arch.marketGate()
         var walls = 0, entrances = 0, roadsAtWalls = 0, served = 0
         var directions = Set<Int>()
@@ -190,16 +204,27 @@ import LieguojiCore
             let site = arch.sites[id]
             func plan(_ s:SettlementLayout.Instance) -> Arch.Plan {
                 arch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
-                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium)
+                          waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium,
+                          grade:s.grade,mainStreet:s.mainStreet)
             }
             let p = plan(s)
             let after = secondMap.meta.cities[id]
             precondition(after.id == c.id && after.name == c.name && after.province == c.province)
             precondition(secondArch.plan(city:id,era:era,modern:s.shape == 2,capital:s.shape == 3,
-                                         waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium) == p)
+                                         waterfront:s.frontageDirection != nil,alternate:s.alternateWard,small:!s.medium,
+                                         grade:s.grade,mainStreet:s.mainStreet) == p)
             let hasSite = sacred.contains(c.province) && layout.firstCity[c.province] == id
             let original = SettlementArt.centre(s.shape,alternate:s.alternateWard)
             let centre = hasSite ? original : (p.centre ?? original)
+            if modern && s.medium && s.frontageDirection == nil && !hasSite {
+                let old = arch.plan(city:id,era:era,modern:true,capital:false,waterfront:false,alternate:s.alternateWard)
+                inland.append(Town(style:site.style,at:s.anchor,before:old.centre ?? original,after:centre))
+                if centre == Model.passMarket.id || centre == Model.merchantYard.id {
+                    precondition(s.mainStreet != nil && old.ward == p.ward)
+                    if let mid = item(13) { precondition(plan(mid) == p && mid.center == s.center) }
+                    if centre == Model.passMarket.id { stepped += 1 } else { yards += 1 }
+                }
+            }
             if !s.medium && !hasSite && s.shape != 3 {
                 let old = arch.plan(city:id,era:era,modern:s.shape == 2,capital:false,
                                     waterfront:s.frontageDirection != nil,alternate:s.alternateWard)
@@ -290,6 +315,11 @@ import LieguojiCore
         precondition(streetFaces > 0)
         precondition(!smallTowns.isEmpty)
         compare(samples)
+        if modern {
+            precondition(stepped > 0 && yards > 0)
+            compare(inland,label:"Modern inland centres")
+            print("Hillside markets",stepped,"merchant yards",yards)
+        }
         print("Small towns without an outer ward:",smallTowns)
         print("Archive:",era,"total",total,"palaces",capitals,"road-facing",streetFaces,"new meshes",faces.sorted(),"index ms",indexMS)
         let file = out.appendingPathComponent(modern ? "cities-1931.tsv" : "cities-tang.tsv")

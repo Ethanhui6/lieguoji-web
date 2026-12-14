@@ -132,78 +132,84 @@ struct BattleBoard: View {
         let fronts = snapshot.fronts
         let preferred = battleFocus?.preferred(in: snapshot, state: state)
         let border = battleFocus?.border(in: snapshot)
-        if !snapshot.borderContacts.isEmpty, border != nil || fronts.isEmpty {
-            ProvinceBorderDetail(snapshot: snapshot, preferred: border, map: map, name: name,
-                                 tint: tint, openArmy: openArmy,
-                                 showChange: battleFocus != nil && border == nil)
-                .id(province)
-        }
-        if let front = fronts.first(where: { $0.id == selectedID }) ?? preferred ?? fronts.first {
-            GiltOutlinedCard(padding: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if battleFocus != nil, selectedID == nil, preferred == nil, border == nil {
-                        Text("原先的战况已有变化，以下为本州当前对阵。")
-                            .font(Theme.label).foregroundStyle(Theme.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 8) {
-                        InkIcon(glyph: .war, size: 18, weight: 1.75).foregroundStyle(Theme.goldDeep)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(place)
-                                .font(Theme.kai(18)).foregroundStyle(Theme.ink)
+        Group {
+            if !snapshot.borderContacts.isEmpty, border != nil || fronts.isEmpty {
+                ProvinceBorderDetail(snapshot: snapshot, preferred: border, map: map, place: place,
+                                     name: name, tint: tint, openArmy: openArmy, locate: locate,
+                                     showChange: battleFocus != nil && border == nil)
+                    .id(province)
+            }
+            if let front = fronts.first(where: { $0.id == selectedID }) ?? preferred ?? fronts.first {
+                GiltOutlinedCard(padding: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if battleFocus != nil, selectedID == nil, preferred == nil, border == nil {
+                            Text("原先的战况已有变化，以下为本州当前对阵。")
+                                .font(Theme.label).foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
-                            let date = snapshot.day == state.day ? state.pureDateText : "第 \(snapshot.day) 日"
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 8) {
-                                    Text(phase(front)).foregroundStyle(Theme.ink)
-                                    Text(date).foregroundStyle(Theme.ink2)
-                                }
-                                .fixedSize(horizontal: true, vertical: false)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(phase(front)).foregroundStyle(Theme.ink)
-                                    Text(date).foregroundStyle(Theme.ink2)
-                                }
-                            }
-                            .font(Theme.label)
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if let locate {
-                            Button(action: locate) {
-                                HStack(spacing: 5) {
-                                    InkIcon(glyph: .locate, size: 16, weight: 1.75)
-                                    Text("定位").font(Theme.body)
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .war, size: 18, weight: 1.75).foregroundStyle(Theme.goldDeep)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(place)
+                                    .font(Theme.kai(18)).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                let date = snapshot.day == state.day ? state.pureDateText : "第 \(snapshot.day) 日"
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 8) {
+                                        Text(phase(front)).foregroundStyle(Theme.ink)
+                                        Text(date).foregroundStyle(Theme.ink2)
+                                    }
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(phase(front)).foregroundStyle(Theme.ink)
+                                        Text(date).foregroundStyle(Theme.ink2)
+                                    }
                                 }
-                                .foregroundStyle(Theme.tealInk).frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
+                                .font(Theme.label)
                             }
-                            .buttonStyle(.giltSubtle)
-                            .accessibilityLabel("在地图查看\(place)")
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if let locate {
+                                Button(action: locate) {
+                                    HStack(spacing: 5) {
+                                        InkIcon(glyph: .locate, size: 16, weight: 1.75)
+                                        Text("定位").font(Theme.body)
+                                    }
+                                    .foregroundStyle(Theme.tealInk).frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.giltSubtle)
+                                .accessibilityLabel("在地图查看\(place)")
+                            }
                         }
+                        if fronts.count > 1 {
+                            conflictPicker(fronts, current: front)
+                        }
+                        ProvinceFrontDetail(front: front, day: snapshot.day, name: name, tint: tint, openArmy: openArmy)
+                            .id("\(snapshot.province)/\(front.id)")
                     }
-                    if fronts.count > 1 {
-                        conflictPicker(fronts, current: front)
-                    }
-                    ProvinceFrontDetail(front: front, day: snapshot.day, name: name, tint: tint, openArmy: openArmy)
-                        .id("\(snapshot.province)/\(front.id)")
                 }
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-            .onChange(of: province) { _, _ in selectedID = nil }
-            .onChange(of: battleFocus) { _, _ in selectedID = nil }
-            .onChange(of: fronts.map(\.id)) { _, ids in
-                if let chosen = selectedID, !ids.contains(chosen) { selectedID = nil }
-            }
-        } else if showEmpty && snapshot.borderContacts.isEmpty {
-            Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
-                .font(Theme.body).foregroundStyle(Theme.ink2)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Theme.Layout.pageInset)
+            } else if showEmpty && snapshot.borderContacts.isEmpty {
+                Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
+                    .font(Theme.body).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            if !fronts.isEmpty, !snapshot.borderContacts.isEmpty, border == nil {
+                ProvinceBorderDetail(snapshot: snapshot, preferred: nil, map: map, place: place,
+                                     name: name, tint: tint, openArmy: openArmy, locate: nil,
+                                     showChange: false)
+                    .id(province)
+            }
         }
-        if !fronts.isEmpty, !snapshot.borderContacts.isEmpty, border == nil {
-            ProvinceBorderDetail(snapshot: snapshot, preferred: nil, map: map, name: name,
-                                 tint: tint, openArmy: openArmy, showChange: false)
-                .id(province)
+        .onChange(of: province) { _, _ in selectedID = nil }
+        .onChange(of: battleFocus) { _, _ in selectedID = nil }
+        .onChange(of: snapshot.day) { before, now in
+            if now < before { selectedID = nil }
+        }
+        .onChange(of: fronts.map(\.id)) { _, ids in
+            if let chosen = selectedID, !ids.contains(chosen) { selectedID = nil }
         }
     }
 
@@ -246,9 +252,11 @@ private struct ProvinceBorderDetail: View {
     let snapshot: ProvinceBattleSnapshot
     let preferred: ProvinceBattleSnapshot.BorderContact?
     let map: WorldMap
+    let place: String
     let name: (Int) -> String
     let tint: (Int) -> Color
     let openArmy: ((GameState.Army) -> Void)?
+    let locate: (() -> Void)?
     let showChange: Bool
     @State private var expanded = false
 
@@ -257,7 +265,7 @@ private struct ProvinceBorderDetail: View {
         if let first = preferred ?? pairs.first {
             GiltOutlinedCard(padding: 14) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("州界交锋 · \(pairs.count) 组").font(Theme.kai(18)).foregroundStyle(Theme.ink)
+                    header(count: pairs.count)
                     if showChange {
                         Text("原先的交锋已有变化，以下是当前战况。")
                             .font(Theme.label).foregroundStyle(Theme.ink2)
@@ -287,6 +295,7 @@ private struct ProvinceBorderDetail: View {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: snapshot.province) { _, _ in expanded = false }
                 .onChange(of: snapshot.day) { before, now in
                     if now < before { expanded = false }
                 }
@@ -294,6 +303,42 @@ private struct ProvinceBorderDetail: View {
                 .onChange(of: pairs.count) { _, count in if count <= 1 { expanded = false } }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+        }
+    }
+
+    @ViewBuilder
+    private func header(count: Int) -> some View {
+        let title = Text("州界交锋 · \(count) 组")
+            .font(Theme.kai(18)).foregroundStyle(Theme.ink)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        if let locate {
+            let locateButton = Button(action: locate) {
+                HStack(spacing: 5) {
+                    InkIcon(glyph: .locate, size: 16, weight: 1.75)
+                    Text("定位").font(Theme.body)
+                }
+                .foregroundStyle(Theme.tealInk)
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltSubtle)
+            .accessibilityLabel("在地图查看\(place)")
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    title.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    locateButton.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    title
+                    locateButton
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            title
         }
     }
 
@@ -437,10 +482,10 @@ private struct ProvinceFrontDetail: View {
             if current == 0 { engagedOnly = false }
         }
         .onChange(of: front.id) { _, _ in
-            expandedOpponents.removeAll()
+            resetRosterState()
         }
         .onChange(of: day) { old, now in
-            if now < old { expandedOpponents.removeAll() }
+            if now < old { resetRosterState() }
         }
         .onChange(of: expanded) { _, open in
             if !open { expandedOpponents.removeAll() }
@@ -448,6 +493,13 @@ private struct ProvinceFrontDetail: View {
         .onChange(of: collapsibleOpponentKeys) { _, valid in
             expandedOpponents.formIntersection(valid)
         }
+    }
+
+    private func resetRosterState() {
+        expanded = ShotTour.on ? (ProvinceSheet.tourBattle ?? false) : false
+        filter = 0
+        engagedOnly = false
+        expandedOpponents.removeAll()
     }
 
     private func summary(_ side: Side, title: String) -> some View {
@@ -570,6 +622,69 @@ private struct ProvinceFrontDetail: View {
         return "\(name(foe.nation))·\(unit.isEmpty ? "军团" : unit)"
     }
 
+    private func resolvedOpponentArmy(_ foe: ProvinceBattleSnapshot.Opponent, opposing army: GameState.Army) -> GameState.Army? {
+        let id = foe.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id != army.id, foe.nation != army.nation else { return nil }
+        let matches = (front.left.present + front.right.present).filter {
+            $0.id == id
+                && $0.nation == foe.nation
+                && $0.troops > 0
+                && $0.status != "destroyed"
+                && $0.embarked != true
+                && $0.status != "embarked"
+        }
+        guard matches.count == 1 else { return nil }
+        return matches.first
+    }
+
+    @ViewBuilder
+    private func opponentRow(_ foe: ProvinceBattleSnapshot.Opponent, from army: GameState.Army) -> some View {
+        let target = openArmy == nil ? nil : resolvedOpponentArmy(foe, opposing: army)
+        let rowContent = HStack(alignment: .center, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(tint(foe.nation))
+                .frame(width: 6, height: target != nil ? 16 : 10)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(opponentTitle(foe))
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.ink)
+                if let target {
+                    Text("\(target.troops.formatted()) 人")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .monospacedDigit()
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if openArmy != nil, target != nil {
+                InkIcon(glyph: .chevronRight, size: 13, weight: 1.7)
+                    .foregroundStyle(Theme.tealInk)
+            }
+        }
+        if let openArmy, let target {
+            Button { openArmy(target) } label: {
+                rowContent
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityLabel(opponentTitle(foe))
+            .accessibilityValue("\(target.troops.formatted()) 人")
+            .accessibilityHint("查看交手军团详情")
+            .accessibilityIdentifier("battle.opponent.\(army.id).\(foe.id)")
+        } else {
+            rowContent
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     @ViewBuilder private func armyRow(_ army: GameState.Army, action: String) -> some View {
         let foes = front.opponents[army.id] ?? []
         let opponentKey = OpponentKey(frontID: front.id, armyID: army.id)
@@ -631,27 +746,22 @@ private struct ProvinceFrontDetail: View {
             .accessibilityIdentifier("battle.opponents.toggle.\(army.id)")
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(foes) { foe in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(tint(foe.nation))
-                                .frame(width: 6, height: 10)
-                                .accessibilityHidden(true)
-                            Text(opponentTitle(foe))
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.ink)
-                                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(foes.enumerated()), id: \.element.id) { index, foe in
+                        if index > 0 {
+                            Rectangle().fill(Theme.hairline).frame(height: 1)
+                                .padding(.horizontal, 10)
                         }
+                        opponentRow(foe, from: army)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 2)
                 .background(
                     Theme.paper.opacity(0.68),
                     in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                 )
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                         .stroke(Theme.hairline, lineWidth: 0.75)
@@ -806,6 +916,12 @@ private struct ProvinceFrontDetail: View {
 /// Province events lack a war identifier. Keep them outside any particular
 /// side's roster. Closed campaigns only use archived figures, never today's army.
 struct ProvinceBattleRecords: View {
+    private struct Scope: Equatable {
+        let world: UUID
+        let epoch: Int
+        let province: Int
+    }
+
     let reading: ProvinceBattleSnapshot
     let records: [ProvinceInfo.CampaignRecord]
     let model: GameModel
@@ -824,84 +940,102 @@ struct ProvinceBattleRecords: View {
         return (events + exits).sorted { $0.day > $1.day }
     }
 
+    private func resetRecordsState() {
+        expanded = ShotTour.on && ShotTour.inspectingRecord
+        showAllNews = false
+    }
+
     var body: some View {
         let news = recent
-        if !news.isEmpty || !records.isEmpty {
-            Group2 {
-                VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        withAnimation(reduced ? nil : Motion.fade) { expanded.toggle() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            InkIcon(glyph: .chronicle, size: 17).foregroundStyle(Theme.goldDeep)
-                            Text("本地战报").font(Theme.section).foregroundStyle(Theme.ink)
-                            Spacer(minLength: 0)
-                            Text(expanded ? "收起" : "展开").font(Theme.label).foregroundStyle(Theme.tealInk)
-                            InkIcon(glyph: .chevronDown, size: 14).foregroundStyle(Theme.tealInk)
-                                .rotationEffect(.degrees(expanded ? 180 : 0))
-                        }
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.giltRow)
-                    .accessibilityValue(expanded ? "已展开" : "已收起")
-                    if let latest = news.first, !expanded {
-                        newsLine(latest.day, latest.text)
-                    } else if !expanded, let last = records.first {
-                        newsLine(last.end, "\(last.title)结案")
-                    }
-                    if expanded {
-                        ForEach(records.indices, id: \.self) { i in
-                            let r = records[i]
-                            Rectangle().fill(Theme.hairline).frame(height: 1)
-                            Text(r.title).font(Theme.section).foregroundStyle(Theme.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("第 \(r.start) 日开战 · 第 \(r.end) 日结案")
-                                .font(Theme.label).foregroundStyle(Theme.ink2)
-                            Text("曾参战 \(r.armies) 支 · 同时交战峰值 \(r.peak.formatted()) 人")
-                                .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
-                                .fixedSize(horizontal: false, vertical: true)
-                            CampaignTransferRoster(model: model, world: world, epoch: epoch, record: r, openArmy: openArmy)
-                                .id("\(world)/\(epoch)/\(reading.province)/\(r.start)/\(r.end)/\(r.title)")
-                        }
-                        if !news.isEmpty {
-                            Rectangle().fill(Theme.hairline).frame(height: 1)
-                            Text("本省军情 · 各场合列").font(Theme.section).foregroundStyle(Theme.ink)
-                            ForEach(0..<(showAllNews ? news.count : min(3, news.count)), id: \.self) { i in
-                                newsLine(news[i].day, news[i].text)
+        let scope = Scope(world: world, epoch: epoch, province: reading.province)
+        Group {
+            if !news.isEmpty || !records.isEmpty {
+                Group2 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            withAnimation(reduced ? nil : Motion.fade) { expanded.toggle() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                InkIcon(glyph: .chronicle, size: 17).foregroundStyle(Theme.goldDeep)
+                                Text("本地战报").font(Theme.section).foregroundStyle(Theme.ink)
+                                Spacer(minLength: 0)
+                                Text(expanded ? "收起" : "展开").font(Theme.label).foregroundStyle(Theme.tealInk)
+                                InkIcon(glyph: .chevronDown, size: 14).foregroundStyle(Theme.tealInk)
+                                    .rotationEffect(.degrees(expanded ? 180 : 0))
                             }
-                            if news.count > 3 {
-                                Button {
-                                    withAnimation(reduced ? nil : Motion.fade) { showAllNews.toggle() }
-                                } label: {
-                                    Text(showAllNews ? "收起军情" : "查看全部 \(news.count) 条军情")
-                                        .font(Theme.body).foregroundStyle(Theme.tealInk)
-                                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.giltRow)
-                            }
-                        }
-                        Button { locate(world, epoch) } label: {
-                            HStack(spacing: 6) {
-                                InkIcon(glyph: .locate, size: 16)
-                                Text(visiting ? "已定位战场" : "在当前地图看战场").font(Theme.body)
-                            }
-                            .foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
+                            .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.giltRow)
-                        .disabled(visiting)
-                        .accessibilityIdentifier("battle.locateCurrent")
-                        Text("定位显示当下的地图。战报按本省交战记录归档，连续三日无交战后结案。")
-                            .font(Theme.label).foregroundStyle(Theme.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityValue(expanded ? "已展开" : "已收起")
+                        if let latest = news.first, !expanded {
+                            newsLine(latest.day, latest.text)
+                        } else if !expanded, let last = records.first {
+                            newsLine(last.end, "\(last.title)结案")
+                        }
+                        if expanded {
+                            ForEach(records.indices, id: \.self) { i in
+                                let r = records[i]
+                                Rectangle().fill(Theme.hairline).frame(height: 1)
+                                Text(r.title).font(Theme.section).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("第 \(r.start) 日开战 · 第 \(r.end) 日结案")
+                                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                                Text("曾参战 \(r.armies) 支 · 同时交战峰值 \(r.peak.formatted()) 人")
+                                    .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                CampaignTransferRoster(model: model, world: world, epoch: epoch, record: r, openArmy: openArmy)
+                                    .id("\(world)/\(epoch)/\(reading.province)/\(r.start)/\(r.end)/\(r.title)")
+                            }
+                            if !news.isEmpty {
+                                Rectangle().fill(Theme.hairline).frame(height: 1)
+                                Text("本省军情 · 各场合列").font(Theme.section).foregroundStyle(Theme.ink)
+                                ForEach(0..<(showAllNews ? news.count : min(3, news.count)), id: \.self) { i in
+                                    newsLine(news[i].day, news[i].text)
+                                }
+                                if news.count > 3 {
+                                    Button {
+                                        withAnimation(reduced ? nil : Motion.fade) { showAllNews.toggle() }
+                                    } label: {
+                                        Text(showAllNews ? "收起军情" : "查看全部 \(news.count) 条军情")
+                                            .font(Theme.body).foregroundStyle(Theme.tealInk)
+                                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.giltRow)
+                                }
+                            }
+                            Button { locate(world, epoch) } label: {
+                                HStack(spacing: 6) {
+                                    InkIcon(glyph: .locate, size: 16)
+                                    Text(visiting ? "已定位战场" : "在当前地图看战场").font(Theme.body)
+                                }
+                                .foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.giltRow)
+                            .disabled(visiting)
+                            .accessibilityIdentifier("battle.locateCurrent")
+                            Text("定位显示当下的地图。战报按本省交战记录归档，连续三日无交战后结案。")
+                                .font(Theme.label).foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
+                .padding(.horizontal, Theme.Layout.pageInset)
+                .onAppear { if ShotTour.on, ShotTour.inspectingRecord { expanded = true } }
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
-            .onAppear { if ShotTour.on, ShotTour.inspectingRecord { expanded = true } }
+        }
+        .onChange(of: scope) { _, _ in resetRecordsState() }
+        .onChange(of: reading.day) { before, now in
+            if now < before { resetRecordsState() }
+        }
+        .onChange(of: expanded) { _, open in
+            if !open { showAllNews = false }
+        }
+        .onChange(of: news.count <= 3) { _, compact in
+            if compact { showAllNews = false }
         }
     }
 

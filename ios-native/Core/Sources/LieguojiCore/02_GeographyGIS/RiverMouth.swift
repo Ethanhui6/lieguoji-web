@@ -5,7 +5,7 @@ import Foundation
 public struct RiverMouth: Sendable {
     private struct Outlet: Sendable {
         let origin, inward: SIMD2<Float>
-        let reach, lean: Float
+        let reach, lean, opening: Float
     }
     private var outlets: [Outlet] = []
     public private(set) var tips: Set<SIMD2<Float>> = []
@@ -22,7 +22,7 @@ public struct RiverMouth: Sendable {
 
     public func append(to mesh: inout ColoredMesh) {
         for hit in outlets {
-            Self.paint(&mesh, origin: hit.origin, inward: hit.inward, reach: hit.reach, lean: hit.lean)
+            Self.paint(&mesh, origin: hit.origin, inward: hit.inward, reach: hit.reach, lean: hit.lean, opening: hit.opening)
         }
     }
 
@@ -79,13 +79,16 @@ public struct RiverMouth: Sendable {
             }
             guard let hit = best else { return }
             if used[hit.edge]?.contains(where: { dot($0 - hit.p, $0 - hit.p) < 0.25 }) == true { return }
-            let span = min(4.8, 0.75 + width * 1.9)
-            let reach = clearance(map, cell: hit.water, origin: hit.p, inward: hit.n, limit: span)
+            // The last section can project past the coast. Follow the
+            // incoming jet into the sea, subject to the same cell clearance.
+            let extensionLength = min(1.2,max(0,dot(tip-hit.p,hit.n)))
+            let span = min(4.8,0.75 + width*1.9 + extensionLength*0.5)
+            let (reach,opening) = clearance(map,cell:hit.water,origin:hit.p,inward:hit.n,limit:span,halfWidth:width*0.62)
             guard reach > 0.18 else { return }
             used[hit.edge, default: []].append(hit.p)
             let lean = dot(delta / length, normal(hit.n))
             result.tips.insert(tip)
-            result.outlets.append(Outlet(origin: hit.p, inward: hit.n, reach: reach, lean: lean))
+            result.outlets.append(Outlet(origin: hit.p, inward: hit.n, reach: reach, lean: lean, opening: opening))
         }
 
         var shore = false, previousLeft = Point.zero, previousRight = Point.zero
@@ -123,30 +126,37 @@ public struct RiverMouth: Sendable {
 
     /// Fit the whole fan, not just its centre, into the inward half-planes
     /// of the receiving Voronoi cell. Leave space in narrow bays and straits.
-    private static func clearance(_ map: WorldMap, cell: Int, origin: Point, inward: Point, limit: Float) -> Float {
+    private static func clearance(_ map: WorldMap, cell: Int, origin: Point, inward: Point,
+                                  limit: Float, halfWidth: Float) -> (reach: Float, opening: Float) {
         let first = Int(map.offsets[cell]), end = Int(map.offsets[cell + 1])
-        guard end - first >= 3, end <= map.vertices.count / 2 else { return 0 }
+        guard end - first >= 3, end <= map.vertices.count / 2 else { return (0,0) }
         let site = Point(map.sites[cell*2], map.sites[cell*2+1])
         func vertex(_ i: Int) -> Point { Point(map.vertices[i*2], map.vertices[i*2+1]) }
-        var reach = limit, a = vertex(end - 1)
+        var reach = limit, opening = halfWidth, a = vertex(end - 1)
         for i in first..<end {
             let b = vertex(i), edge = b - a
             let len = hypot(edge.x, edge.y)
-            guard len.isFinite, len > 0 else { return 0 }
+            guard len.isFinite, len > 0 else { return (0,0) }
             var n = normal(edge / len)
             if dot(site - a, n) < 0 { n = -n }
             let margin = dot(origin - a, n)
-            guard margin >= -0.001 else { return 0 }
-            let closing = abs(dot(normal(inward), n)) - dot(inward, n)
+            guard margin >= -0.001 else { return (0,0) }
+            // Intersect the opening with the same water half-planes as
+            // the outer fan. Its base may not cross either end of an inlet.
+            let across = abs(dot(normal(inward),n))
+            if across > 0.0001 { opening = min(opening,0.77*max(0,margin)/across) }
+            let closing = across - dot(inward, n)
             if closing > 0 { reach = min(reach, 0.77 * margin / closing) }
             a = b
         }
-        return reach
+        return (reach,opening)
     }
 
-    private static func paint(_ mesh: inout ColoredMesh, origin: Point, inward: Point, reach: Float, lean: Float) {
+    private static func paint(_ mesh: inout ColoredMesh, origin: Point, inward: Point, reach: Float,
+                              lean: Float, opening: Float) {
         let axis = normal(inward)
         let spread = min(1, reach / 4.2)
+        let throat = min(0.38,opening/reach)
         let drift = lean * 0.74 + inward.x * 0.16 + inward.y * 0.10
         let lee: Float = drift < 0 ? -1 : 1
         // The wash spreads first. The two banks of silt appear farther out,
@@ -154,22 +164,24 @@ public struct RiverMouth: Sendable {
         for layer in 0...2 {
             let wash = layer == 0, long = layer == 1
             let side: Float = long ? lee : -lee
-            let start: Float = wash ? 0.016 : (long ? 0.11 + 0.07 * spread : 0.28 + 0.12 * abs(drift))
+            let start: Float = wash ? 0.004 : (long ? 0.11 + 0.07 * spread : 0.28 + 0.12 * abs(drift))
             let end: Float = wash ? 1 : (long ? 0.79 + 0.18 * spread : 0.73 - 0.15 * abs(drift))
-            let tint = RGB(hex: wash ? 0x38868C : (long ? 0xDEECD2 : 0xC9E5CE))
+            let tint = RGB(hex: wash ? 0x418D8E : (long ? 0xDFE2B6 : 0xC3D4B7))
             var previous = Point.zero, radius = Point.zero, alpha: Float = 0
             for i in 0...5 {
-                let u = Float(i) * 0.2, t = start + (end - start) * u
+                let u = Float(i) * 0.2, t = start + (end - start) * (wash ? u*(0.62+0.38*u) : u)
                 let arch = 4 * u * (1 - u)
-                let flow = drift * t * (0.34 - 0.40 * t)
+                let flow = drift * t * (0.58 - 0.44*t)
                 let turn = long ? t * (0.46 - 0.30 * u) + 0.085 * arch : 0.16 + 0.075 * arch
                 let bar = side * min(t * 0.57, turn * (0.78 + 0.28 * spread))
                 let offset = wash ? flow : flow + bar
-                // Constrain every vertex to the same cone tested by clearance.
-                let width: Float = wash ? 0.28 + 0.22 * arch : (long ? 0.17 : 0.13) * (0.54 + 0.46 * arch)
-                let r = axis * (reach * min(width, 0.98 * t - abs(offset)))
+                // Blend between the safe mouth and the two tested outer
+                // corners. Every intermediate cross-section lies in water.
+                let room = 0.98*t + (wash ? throat*(1-t) : 0)
+                let width: Float = wash ? 0.38 + 0.16*arch : (long ? 0.18 : 0.14)*(0.54+0.46*arch)
+                let r = axis * (reach * min(width,max(0,room-abs(offset))))
                 let center = origin + (inward * t + axis * offset) * reach
-                let strength: Float = wash ? 0.34 * (1 - u * u) * min(1, 0.34 + 2.8 * u) : (long ? 0.29 : 0.18) * arch
+                let strength: Float = wash ? 0.44*(1-u*u)*(0.80+0.20*arch) : (long ? 0.36 : 0.24)*arch
                 if i > 0 {
                     mesh.slope(previous, center, center - r, previous - radius, tint, alpha, strength)
                     mesh.slope(previous, center, center + r, previous + radius, tint, alpha, strength)

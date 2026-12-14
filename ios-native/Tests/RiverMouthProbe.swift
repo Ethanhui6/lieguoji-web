@@ -24,6 +24,10 @@ import LieguojiCore
         let river = strip(Point(1.6, 2.5), Point(1, 2.5))
         let fan = draw(sample, river)
         precondition(!fan.isEmpty && fan.count <= 180 * 6 && reference.count.isMultiple(of: fan.count))
+        // Match the entering ribbon instead of pinching to a needle at
+        // the contact. Test the first transparent shoulder against its core.
+        let opening = hypot(fan[0]-fan[30],fan[1]-fan[31])
+        precondition(opening > 0.08 && opening < 0.18 && fan[5] > 0.30)
         let strengths = Set(stride(from: 5, to: fan.count, by: 6).map { fan[$0] })
         precondition(strengths.count >= 6 && strengths.min() == 0 && strengths.max()! < 0.5)
         let outlets = reference.count / fan.count
@@ -55,7 +59,7 @@ import LieguojiCore
                 receivers.insert(cell)
             }
         }
-        print("Outlets", outlets, "receiving sea cells", receivers.count, "vertices", reference.count/6,
+        print("Outlets", outlets, "fixture half-width",opening, "receiving sea cells", receivers.count, "vertices", reference.count/6,
               "samples", reference.count/18*7, "median ms including classification", times[5])
 
         // Only a strip entering an exterior cell counts.

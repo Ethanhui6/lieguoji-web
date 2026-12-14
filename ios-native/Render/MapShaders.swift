@@ -499,6 +499,15 @@ extension MapRenderer {
         float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
         return float4(inMoonlight(color,u.landTint.w,wet),alpha);
     }
+    // Negative stationing is exclusive to a surveyed sea outlet. Its
+    // banks disperse first and the narrow central thread reaches furthest.
+    static float outletCoverage(float along, float across, float scale, float detail) {
+        if (along >= 0.0 || along <= -2.0 || detail < 0.5 || scale <= 4.0) return 1.0;
+        float side = smoothstep(0.0,0.88,across);
+        float threadLength = 0.14 + 0.78*side;
+        float tail = smoothstep(0.0,threadLength,max(0.0,-1.0-along));
+        return mix(1.0,tail,smoothstep(4.0,12.0,scale));
+    }
     fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                   constant RiverParams& rp [[buffer(3)]], texture2d<float> field [[texture(7)]],
                                   texture2d<float> reliefAtlas [[texture(8)]], texture2d<float> drifts [[texture(10)]]) {
@@ -572,6 +581,7 @@ extension MapRenderer {
         finalRGB *= 1.0 - weatherShadow(in.world, weather, u);
         finalRGB += float3(0.31,0.36,0.37) * rainContact(in.world, weather.b * waterMask, u);
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
+        if (mouth > 0.0) finalAlpha *= outletCoverage(in.uv.y,a,in.scale,u.fxParams2.z);
         return float4(inMoonlight(finalRGB, u.landTint.w, waterMask), finalAlpha);
     }
     // Biome weights are interpolated independently. Reuse the existing two

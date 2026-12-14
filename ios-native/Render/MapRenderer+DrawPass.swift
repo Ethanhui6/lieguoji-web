@@ -1,0 +1,868 @@
+import UIKit
+import MetalKit
+import LieguojiCore
+
+extension MapRenderer {
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    /// 在 CPU 单次预算出四季色温系数与四季权重 `(winter, spring, summer, autumn)`，海陆片元零三角函数、零噪声运算。
+    /// 政区模式下陆地色温严格克制（≤ ±3.5%），杜绝秋冬白雪/赭染把列国国色盖灰或混色；地形模式保留饱满四季色貌。
+    private static func seasonalTints(phase: Float, lighting: Float, terrainMode: Bool) -> (land: SIMD4<Float>, sea: SIMD4<Float>, weights: SIMD4<Float>) {
+        guard lighting.isFinite, phase.isFinite, lighting > 0.01, phase >= 0 else { return (SIMD4(1, 1, 1, 1), SIMD4(1, 1, 1, 1), SIMD4(0, 0, 0, 0)) }
+        let ang = phase * Float.pi * 2
+        func smooth(_ a: Float, _ b: Float, _ x: Float) -> Float {
+            let t = max(0, min(1, (x - a) / (b - a)))
+            return t * t * (3 - 2 * t)
+        }
+        let wWinter = smooth(-0.14, 0.84, cos(ang))
+        let wSpring = smooth(-0.14, 0.84, sin(ang))
+        let wSummer = smooth(-0.14, 0.84, -cos(ang))
+        let wAutumn = smooth(-0.14, 0.84, -sin(ang))
+        let wSum = max(0.001, wWinter + wSpring + wSummer + wAutumn)
+        let nW = wWinter / wSum, nSp = wSpring / wSum, nSu = wSummer / wSum, nA = wAutumn / wSum
+
+        let landS = SIMD3<Float>(0.956, 1.058, 0.980) * nSp
+            + SIMD3<Float>(1.052, 1.028, 0.924) * nSu
+            + SIMD3<Float>(1.118, 0.982, 0.846) * nA
+            + SIMD3<Float>(0.916, 0.962, 1.074) * nW
+        let seaS = SIMD3<Float>(0.946, 1.052, 1.024) * nSp
+            + SIMD3<Float>(1.024, 1.044, 0.978) * nSu
+            + SIMD3<Float>(1.054, 0.974, 0.916) * nA
+            + SIMD3<Float>(0.896, 0.950, 1.078) * nW
+        let kLand = min(1, lighting) * (terrainMode ? 0.92 : 0.28)
+        let kSea = min(1, lighting) * 0.88
+        let lt = SIMD3<Float>(1, 1, 1) + (landS - SIMD3<Float>(1, 1, 1)) * kLand
+        let st = SIMD3<Float>(1, 1, 1) + (seaS - SIMD3<Float>(1, 1, 1)) * kSea
+        return (SIMD4(lt.x, lt.y, lt.z, 1), SIMD4(st.x, st.y, st.z, 1), SIMD4(nW, nSp, nSu, nA))
+    }
+
+    private func finishOpening(at time: CFTimeInterval, presented: Bool) {
+        guard let ready = onOpeningFrame else { return }
+        onOpeningFrame = nil
+        ready(time, presented)
+    }
+
+    func draw(in view: MTKView) {
+        let tDrawStart = CACurrentMediaTime()
+        defer { PerfLog.stages.record(.draw, ms: (CACurrentMediaTime() - tDrawStart) * 1000) }
+        guard !released else { return }
+        let size = view.bounds.size
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
+        lastViewportSize = size
+        let tWait = CACurrentMediaTime()
+        // 三帧均未完成时只保留最新的镜头与部队状态。不要阻塞主线程 32 ms 后继续提交第四帧。
+        guard inFlightSemaphore.wait(timeout: .now()) == .success else {
+            PerfLog.stages.recordGPUBackpressure()
+            if !redrawPending {
+                redrawPending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak view] in
+                    guard let self, self.redrawPending else { return }
+                    self.redrawPending = false
+                    if !self.released, view?.window != nil { view?.setNeedsDisplay() }
+                }
+            }
+            return
+        }
+        redrawPending = false
+        var submitted = false
+        defer { if !submitted { inFlightSemaphore.signal() } }
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else { return }
+        PerfLog.stages.record(.gpuWait, ms: (CACurrentMediaTime() - tWait) * 1000)
+        buffer.addCompletedHandler { [semaphore = inFlightSemaphore] _ in semaphore.signal() }
+        let now = CACurrentMediaTime()
+        if let pinned = pinnedFrameTime, pinned.isFinite, abs(now - pinned) < 0.05 {
+            frameTime = pinned
+        } else {
+            frameTime = now
+        }
+        pinnedFrameTime = nil
+        combatClock.tick(frameTime, moving: simDaysPerSecond > 0.001)
+        if gpuAirCount > 0 { flights.tick(frameTime, playing: simDaysPerSecond > 0.001) }
+        let probe = Self.frameProbe
+        var spriteProgress: Float = advanceChase(at: frameTime)
+        if !camera.isValid {
+            camera = MapCamera.cover(map: (Double(map.width), Double(map.height)), viewport: (Double(size.width), Double(size.height)))
+        }
+        let targetTex = pass.colorAttachments[0].texture ?? drawable.texture
+        let dw = min(targetTex.width, drawable.texture.width), dh = min(targetTex.height, drawable.texture.height)
+        guard dw > 0, dh > 0 else { return }
+
+        let lightStrength: Float = (display.lighting ?? true) ? (Energy.hot ? 0.55 : 1.0) : 0.0
+        let isTerrainMode = (mode == .terrain)
+        let ready = landscape.map { $0.length >= vertexCount * 4 } ?? false
+        let weight = baseBlend.advance(enabled: ready && wantsLandscape, now: frameTime,
+                                        reducedMotion: UIAccessibility.isReduceMotionEnabled)
+        // 外交、经济等专题填色必须可辨，地形专题仍沿用自己的材质。
+        let landscapeWeight: Float = ready && mode == .political && fills == nil && viewKey.isEmpty ? weight : 0
+        let tints = Self.seasonalTints(phase: seasonPhase, lighting: lightStrength, terrainMode: isTerrainMode)
+        let waterDetail = (display.mapDetail ?? true) && !(display.reducedMapFX ?? false) && !Energy.hot
+        seaSurface.tick(frameTime, animate: simDaysPerSecond > 0.001 && waterDetail &&
+                        (display.ambientMapFX ?? true) && !UIAccessibility.isReduceMotionEnabled)
+        var u = Uniforms(
+            viewport: SIMD2(Float(size.width), Float(size.height)),
+            center: SIMD2(Float(camera.centerX), Float(camera.centerY)),
+            scale: Float(camera.scale),
+            halfWidth: 0,
+            alpha: 1,
+            time: Float(frameTime.truncatingRemainder(dividingBy: 3600)),
+            lighting: lightStrength,
+            mapWidth: max(1, map.width),
+            mapHeight: max(1, map.height),
+            pad: seasonPhase,
+            iconZoom: Float(Self.iconZoom(camera.scale)),
+            pad2: isTerrainMode ? 1.0 : landscapeWeight,
+            pad3: landscapeWeight,
+            seaDepthBias: 0,
+            landTint: tints.land,
+            seaTint: tints.sea,
+            seasonWeights: tints.weights,
+            fxParams: SIMD4(
+                Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0))),
+                (display.bathymetryLines ?? true) ? 1.0 : 0.0,
+                (display.cloudShadows ?? true) ? 1.0 : 0.0,
+                Float(max(0.6, min(1.6, display.borderWidthScale ?? 1.0)))
+            ),
+            fxParams2: SIMD4(
+                Float(max(0.0, min(1.6, display.borderHaloStrength ?? 1.0))),
+                Float(max(0.2, min(1.5, display.weatherIntensity ?? 1.0))),
+                waterDetail ? (shorePacked ? (lakeMask.isEmpty ? 2 : 3) : 1) : 0,
+                Float(seaSurface.time)
+            )
+        )
+        u.cameraBasis = SIMD4<Float>(camera.basis)
+        // The sea uses RGB only. Keep the CPU/Metal uniform layout unchanged.
+        let allowCover = waterDetail && wantsTerrainCover && fills == nil &&
+            (isTerrainMode || (mode == .political && viewKey.isEmpty))
+        if allowCover && deferredTerrainCover { bakeProceduralReliefAsync(for: map) }
+        u.seaTint.w = allowCover ? (terrainCover?.phase ?? 0) : 0
+        // One phase for the city, terrain and water. The spare tint lane
+        // keeps the existing Metal layout and the political overview intact.
+        let dusk = Float(min(1, max(0, (camera.scale - 6) / 4)))
+        u.landTint.w = display.tabletop == false || !display.cityIcons
+            ? 0 : lampLevel * dusk * dusk * (3 - 2 * dusk)
+        let showSky = display.ambientMapFX != false && display.reducedMapFX != true
+        let animatedSky = showSky && gpuWeatherActive && simDaysPerSecond > 0.001 &&
+            !UIAccessibility.isReduceMotionEnabled && !Energy.hot
+        weatherClock.tick(frameTime, moving: animatedSky)
+        if !showSky { u.fxParams.z = 0 }
+        u.weatherState = SIMD4(showSky && weatherTexture != nil ? 1 : 0,
+                               proceduralReliefTex != nil ? 1 : 0,
+                               Float(weatherClock.phase.truncatingRemainder(dividingBy: 3600)),
+                               waterDetail && showSky && display.showRainSnowHeat != false ? 1 : 0)
+        if snowTexture != nil {
+            if allowsSnowMelt, let age = groundSnow.age(on:snowTimeline.day) {
+                u.snowState = SIMD2(age,Float(GroundSnow.duration))
+            } else {
+                groundSnow.forgetDrifts()
+                snowTexture = nil
+            }
+        }
+        let uniformLength = MemoryLayout<Uniforms>.stride
+        let fullScissor = MTLScissorRect(x: 0, y: 0, width: dw, height: dh)
+
+        let vpW = Double(size.width), vpH = Double(size.height)
+        let box = camera.screenBounds(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH))
+        let mapTL = (x: box.minX, y: box.minY), mapBR = (x: box.maxX, y: box.maxY)
+        let pxScaleX = Double(dw) / max(1, vpW), pxScaleY = Double(dh) / max(1, vpH)
+        let rawX0 = (mapTL.x * pxScaleX).isFinite ? mapTL.x * pxScaleX : 0
+        let rawY0 = (mapTL.y * pxScaleY).isFinite ? mapTL.y * pxScaleY : 0
+        let rawX1 = (mapBR.x * pxScaleX).isFinite ? mapBR.x * pxScaleX : Double(dw)
+        let rawY1 = (mapBR.y * pxScaleY).isFinite ? mapBR.y * pxScaleY : Double(dh)
+        let sx0 = Int(max(0, min(Double(dw), floor(rawX0))))
+        let sy0 = Int(max(0, min(Double(dh), floor(rawY0))))
+        let sx1 = Int(max(Double(sx0), min(Double(dw), ceil(rawX1))))
+        let sy1 = Int(max(Double(sy0), min(Double(dh), ceil(rawY1))))
+        let mapScissor = MTLScissorRect(x: sx0, y: sy0, width: sx1 - sx0, height: sy1 - sy0)
+        let deskVisible = camera.exposesDesk(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH))
+        let minColorBytes = vertexCount * 16
+        let minFieldBytes = vertexCount * 8
+        let canDrawLand = indexCount > 0 && vertexCount > 0 && positions.length >= minFieldBytes && colors.length >= minColorBytes
+        let cities = reveal >= 1 && canDrawLand && mapScissor.width > 0 && mapScissor.height > 0
+            ? settlements(camera: camera, viewport: (vpW, vpH)) : []
+        // Match the draw list before projecting the army or performing picks.
+        if camera.scale > 13, !cities.isEmpty, let roads = settlementLayout?.roads {
+            if cities != roadSites {
+                let visible = SettlementRoutes(cities, roads: roads, previous: visibleRoutes)
+                visibleRoutes = visible
+                let mesh = visible.mesh(for: cities)
+                if !mesh.isEmpty {
+                    let byteLen = mesh.count * MemoryLayout<Float>.stride
+                    if approachBufferPool.write(device: device, length: byteLen, capacity: max(4096, byteLen * 3 / 2), { buf in
+                        mesh.withUnsafeBytes { raw in
+                            if let base = raw.baseAddress { memcpy(buf.contents(), base, byteLen) }
+                        }
+                    }) != nil {
+                        approachVertexCount = mesh.count / 7
+                    } else {
+                        approachVertexCount = 0
+                    }
+                } else {
+                    approachVertexCount = 0
+                }
+                roadSites = cities
+                armyFramePending = !armySprites.isEmpty || armyFramePending
+            }
+        } else if visibleRoutes != nil {
+            visibleRoutes = nil
+            approachVertexCount = 0
+            roadSites.removeAll(keepingCapacity: true)
+            armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
+        let showRidges = (display.mapDetail ?? true) && display.tabletop != false && camera.scale > 8
+            && canDrawLand && palaceAssets != nil && landDepthState != nil && seaDepthState != nil
+        if showRidges { prepareRidges() }
+        drewSummit = false
+        updateFieldDetail(enabled: showArmies && !armySprites.isEmpty && display.tabletop != false &&
+            canDrawLand && reveal >= 1 && camera.pitch > 0.02 && camera.scale > 10 &&
+            palaceAssets != nil && landDepthState != nil && seaDepthState != nil && noDepthState != nil)
+        studies.beginFrame(scale:camera.scale,enabled:canDrawLand && display.tabletop != false &&
+            display.mapDetail != false && reveal >= 1 && camera.pitch > 0.02)
+        let closeToPier = camera.scale >= 13
+        if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
+            pierMagnified = closeToPier
+            alignPierPins(closeToPier ? cities : [])
+            if drawFigures { armyFramePending = true }
+        }
+        if precinctDirty || cities != drawnSettlements ||
+            (!precinctIndex.isEmpty && !cities.isEmpty && abs(camera.scale - lastPrecinctScale) >= 0.25) {
+            lastPrecinctScale = camera.scale
+            updatePrecinctPins(cities)
+        }
+        if cities != drawnSettlements {
+            marchSites.removeAll(keepingCapacity: true)
+            for site in cities where settlementLayout?.firstCity[site.province] == site.city {
+                marchSites[site.province] = site
+            }
+            if !armySprites.isEmpty { armyFramePending = true }
+            if cities.isEmpty {
+                drawnSettlements = []
+                metalLabels?.palaceCenter = nil
+                metalLabels?.setSettlementModels([])
+            }
+        }
+
+        // v14.0.0/v16.4.0：每帧动画态按 VSync 实时推进 120Hz 路径航位推演/单调三次 Hermite；若平移动态移出视锥裁剪安全区亦立即补齐可见军团！
+        if showArmies && !armySprites.isEmpty {
+            if !cityMarches.isEmpty && formationBasis != camera.basis { armyFramePending = true }
+            if !gangways.isEmpty && (gangwayBasis != camera.basis || gangwayScale != camera.scale) {
+                armyFramePending = true
+            }
+            let needsFrustumRefill: Bool = {
+                guard !culledWorldRect.isNull else { return false }
+                let vis = currentVisibleWorldRect(paddingMultiplier: 1.0)
+                return !vis.isNull && !culledWorldRect.contains(vis)
+            }()
+            // advanceChase 已按当前帧统一计算路径是否仍在推进，无需再次扫描 pathMotions。
+            if armyFramePending || chasing || !dying.isEmpty || needsFrustumRefill || usesCompactArmies != compactArmies {
+                // 手势帧的时间可能早于刚收到的数据。即使动画已经结束，仍须提交最后一次变更。
+                rebuildArmies(at: armyFramePending ? max(legStart, frameTime) : frameTime)
+            }
+        }
+        metalLabels?.flushMipmapsIfNeeded(commandBuffer: buffer, now: frameTime)
+
+        // 深度缓冲纯片上 SRAM 暂态使用（.dontCare 零 DRAM 带宽写回）
+        pass.depthAttachment.clearDepth = 1.0
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+
+        // 只有露出画心外缘时才绘制背景。
+        if deskVisible {
+            encoder.setScissorRect(fullScissor)
+            encoder.setRenderPipelineState(deskPipeline)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        }
+
+        func quad(_ texture: MTLTexture?, _ pipeline: MTLRenderPipelineState, x: Float, y: Float, width: Float, height: Float, seaPass: Bool = false) {
+            guard let texture else { return }
+            var q = QuadUniforms(origin: SIMD2(x, y), size: SIMD2(width, height))
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+            encoder.setFragmentTexture(texture, index: 0)
+            encoder.setFragmentSamplerState(sampler, index: 0)
+            var cells = 1
+            if seaPass {
+                let patch = waterDetail && shorePacked && reveal >= 1 && display.tabletop != false
+                    ? OceanPatch.visible(camera, width: vpW, height: vpH, mapWidth: width, mapHeight: height) : nil
+                cells = patch?.cells ?? 1
+                var grid = patch?.descriptor ?? .zero
+                encoder.setVertexBytes(&grid, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
+                encoder.setVertexTexture(texture, index: 0)
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6*cells)
+        }
+        func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
+            guard let layer, layer.count > 0, alpha > 0 else { return }
+            u.alpha = alpha
+            encoder.setRenderPipelineState(coloredPipeline)
+            encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+            u.alpha = 1
+        }
+        func cartographicStrokes(_ layer: (buffer: MTLBuffer, count: Int)?, start: Int = 0,
+                                  alpha: Float, cap: Float) {
+            guard let layer, start >= 0, start < layer.count, (layer.count-start).isMultiple(of:6),
+                  alpha > 0 else { return }
+            var strokes = u
+            strokes.alpha = alpha
+            strokes.pad3 = -cap
+            encoder.setRenderPipelineState(coloredPipeline)
+            encoder.setVertexBuffer(layer.buffer,offset:start*6*MemoryLayout<Float>.stride,index:0)
+            encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
+        }
+        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, shelf: Float = 0) {
+            guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
+            var ink = u
+            ink.alpha = alpha
+            ink.pad3 = shelf
+            encoder.setRenderPipelineState(borderSdfPipeline)
+            encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&ink, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&ink, length: uniformLength, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+        }
+
+        if mapScissor.width > 0 && mapScissor.height > 0 {
+            encoder.setScissorRect(mapScissor)
+            // Shaders branch on weatherState before sampling. Bind a valid
+            // fallback during initial loading and on a cloudless map.
+            encoder.setFragmentTexture(weatherTexture ?? sea ?? parchment, index: 7)
+            encoder.setFragmentTexture(proceduralReliefTex ?? sea ?? parchment, index: 8)
+            encoder.setFragmentTexture(terrainCover?.texture ?? sea ?? parchment, index: 9)
+            encoder.setFragmentTexture(snowTexture ?? sea ?? parchment, index: 10)
+            let stage = reveal
+            func ramp(_ from: Float) -> Float {
+                let t = min(1, max(0, (stage - from) / 0.14))
+                return t * t * (3 - 2 * t)
+            }
+
+            // 1 & 2. v11.0.0 Early-Z 深度零过绘顺序：
+            // 常规模式（stage >= 1）先绘不透明陆地写深度 z=0，再绘海面做 depth < 1.0 硬件早剔，跳过 60–80% 陆下无效海面片元！
+            // 开卷动画阶段（stage < 1）维持海面先绘、陆地渐现。
+
+            func drawLandPass() {
+                guard canDrawLand else { return }
+                if stage < 1, let rb = revealBuffers(), rb.terrain.length >= minColorBytes, rb.fields.length >= minFieldBytes {
+                    var r = SIMD4<Float>(Self.paper.r, Self.paper.g, Self.paper.b, stage)
+                    encoder.setRenderPipelineState(revealPipeline)
+                    encoder.setVertexBuffer(rb.terrain, offset: 0, index: 3)
+                    encoder.setVertexBuffer(rb.fields, offset: 0, index: 4)
+                    encoder.setFragmentBytes(&r, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+                } else if fading, let previous = previousColors, previous.length >= minColorBytes {
+                    var t = SIMD2<Float>(clock(frameTime), LandFade.duration)
+                    encoder.setRenderPipelineState(fadePipeline)
+                    encoder.setVertexBuffer(previous, offset: 0, index: 3)
+                    prevColorBufferPool.recordRead(in: buffer)
+                    encoder.setVertexBytes(&t, length: MemoryLayout<SIMD2<Float>>.stride, index: 4)
+                    encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                } else {
+                    if previousColors != nil { previousColors = nil }
+                    encoder.setRenderPipelineState(cellPipeline)
+                    encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                }
+                // 未启用底图时绑定已存在的缓冲作为合法占位，着色器不会读取。
+                encoder.setVertexBuffer(landscape ?? colors, offset: 0, index: 5)
+                encoder.setVertexBuffer(positions, offset: 0, index: 0)
+                encoder.setVertexBuffer(colors, offset: 0, index: 1)
+                colorBufferPool.recordRead(in: buffer)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
+            }
+
+            if stage >= 1 && canDrawLand, let landDepthState, let seaDepthState {
+                encoder.setDepthStencilState(landDepthState)
+                drawLandPass()
+                // Land is 0. Only the map sea writes 1/32, leaving the desk at 1.
+                // Buildings can now project eaves over water without punching through the scroll.
+                // Restore read-only comparison before maritime borders and relief.
+                if let assets = palaceAssets, !cities.isEmpty || drawFigures {
+                    u.seaDepthBias = 1.0 / 32.0
+                    encoder.setDepthStencilState(assets.baseSeaDepth)
+                } else {
+                    encoder.setDepthStencilState(seaDepthState)
+                }
+                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height, seaPass: true)
+                u.seaDepthBias = 0
+                encoder.setDepthStencilState(seaDepthState)
+                // v38.0.7 真实海上领土图层（严格复用 Early-Z 海域深度测试，仅画在海面上零压盖陆地）
+                if let mFill = maritimeOverlay, mFill.count > 0 {
+                    let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
+                    colored(mFill, alpha: fillAlpha)
+                }
+                if let mBorder = maritimeBorderLines, mBorder.count > 0 {
+                    let lineAlpha: Float = (viewKey == "maritime") ? 0.92 : 0.42
+                    borderSdf(mBorder, alpha: lineAlpha)
+                }
+                if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+            } else {
+                quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height, seaPass: true)
+                if let mFill = maritimeOverlay, mFill.count > 0 {
+                    let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
+                    colored(mFill, alpha: fillAlpha)
+                }
+                if let mBorder = maritimeBorderLines, mBorder.count > 0 {
+                    let lineAlpha: Float = (viewKey == "maritime") ? 0.92 : 0.42
+                    borderSdf(mBorder, alpha: lineAlpha)
+                }
+                drawLandPass()
+            }
+
+            // 2.5. 8K–16K 真实卫星地貌 GPU 瓦片金字塔叠层（v38.9.5：复用 Early-Z 陆地深度严格裁切于实绘陆面内，绝不溢出海域投出重影）
+            var drewSatelliteRelief = false
+            if stage >= 1 && canDrawLand && !activeHistoricalRegion.isEmpty && (display.mapDetail ?? true),
+               let landOnlyDepthState {
+                let tiles = MapTileStreamer.shared.visibleTiles(
+                    region: activeHistoricalRegion,
+                    device: device,
+                    camera: camera,
+                    viewport: size,
+                    mapWidth: map.width,
+                    mapHeight: map.height
+                )
+                if !tiles.isEmpty {
+                    drewSatelliteRelief = true
+                    u.alpha = isTerrainMode ? 0.48 : (fills == nil ? 0.20 : 0.12)
+                    encoder.setDepthStencilState(landOnlyDepthState)
+                    encoder.setRenderPipelineState(reliefTilePipeline)
+                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                    encoder.setFragmentSamplerState(sampler, index: 0)
+                    for tile in tiles {
+                        var q = QuadUniforms(origin: SIMD2(tile.x, tile.y), size: SIMD2(tile.w, tile.h))
+                        encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+                        encoder.setFragmentTexture(tile.texture, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                    }
+                    if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+                    u.alpha = 1
+                }
+            }
+
+            // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）
+            let reliefDepth = Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0)))
+            if stage >= 1 && canDrawLand && (display.lighting ?? true) && (display.mapDetail ?? true) && reliefDepth > 0.05 && (!drewSatelliteRelief || isTerrainMode),
+               let pTex = proceduralReliefTex,
+               let landOnlyDepthState {
+                let baseMix: Float = isTerrainMode ? (drewSatelliteRelief ? 0.34 : 0.68) : (fills == nil ? 0.42 : 0.22)
+                u.alpha = min(0.92, baseMix * reliefDepth)
+                var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
+                encoder.setDepthStencilState(landOnlyDepthState)
+                encoder.setRenderPipelineState(proceduralReliefPipeline)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentTexture(pTex, index: 0)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+                u.alpha = 1
+            }
+
+            // The band follows the exact shared edge, below roads and city
+            // furniture. The borders toggle controls ink only, not the beach.
+            var drewShelf: Float = 0
+            if stage >= 1 && canDrawLand && waterDetail && fills == nil &&
+                u.scale > 3.8 && u.fxParams2.z > 1.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
+                prepareLakeShelf()
+                if let shelf = lakeShelf {
+                    encoder.setRenderPipelineState(lakeShelfPipeline)
+                    encoder.setVertexBuffer(shelf.buffer,offset:0,index:0)
+                    encoder.setVertexBytes(&u,length:uniformLength,index:2)
+                    encoder.setFragmentBytes(&u,length:uniformLength,index:2)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:shelf.count)
+                    drewShelf = shelf.inkMask
+                }
+            }
+
+            // Let the new slope cover the ink wash continuously rather than
+            // cutting a hard hole in the old vegetation layer with its depth.
+            if display.vegetation { colored(relief, alpha:ramp(0.44)*0.94) }
+            // Relief precedes roads, rivers, borders and flags so even at a steep
+            // pass their domain coordinates and the corresponding taps stay legible.
+            if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
+                drawRidges(encoder, uniforms:&u)
+                drawLandscapePlots(encoder, uniforms:&u)
+            }
+
+            // 3. 接战留淡墨，停战收墨。只有易主才铺国色。
+            if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
+            if stage >= 1 && (display.battleGround ?? true) && fills == nil {
+                let t0 = CACurrentMediaTime()
+                drawWashes(encoder, &u, command: buffer)
+                if marchInk.active {
+                    if inkProjectionCamera != camera || inkProjectionSize != size { projectCombatInk() }
+                    let traits = view.traitCollection
+                    let appearance = traits[GameAppearanceTrait.self]
+                    marchInk.compose(now: combatClock.phase, scale: Float(max(0.001, camera.scale)),
+                                     atlas: appearance == .atlas,
+                                     dark: appearance.resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark))
+                    let length = marchInk.vertices.count * MemoryLayout<Float>.stride
+                    if length > 0, let marks = marchInkPool.write(device: device, length: length, capacity: max(8192, length + length / 4), { target in
+                        marchInk.vertices.withUnsafeBytes { data in
+                            if let base = data.baseAddress { target.contents().copyMemory(from: base, byteCount: length) }
+                        }
+                    }) {
+                        let intensity = Float(max(0.3, min(1.4, display.inkWashIntensity ?? 1.0)))
+                        colored((marks, marchInk.vertices.count / 6), alpha: intensity)
+                        marchInkPool.recordRead(in: buffer)
+                    }
+                }
+                probe?.wash.append((CACurrentMediaTime() - t0) * 1000)
+            }
+
+            // 4. 矢量图层（1 指令 colorFragment / flatFragment）
+            if display.provinceLines { borderSdf(provinceLines, alpha: ramp(0.71)) }
+            if let rivers, rivers.count > 0, stage > 0.18 {
+                // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
+                struct RiverParams {
+                    var deepColor: SIMD4<Float>
+                    var shallowColor: SIMD4<Float>
+                    var bankColor: SIMD4<Float>
+                }
+                let pal = MapPalette.ocean(display.ocean)
+                // v17.2.0 四季水文微调：春汛清碧、夏盛深青、秋澄淡蓝、冬寒霜蓝（零片元开销，CPU 预算）
+                let sw = u.seasonWeights
+                let wWinter = sw.x, wSpring = sw.y, wAutumn = sw.w
+                let sr: Float = 1.0 + wWinter * 0.14 - wSpring * 0.04 + wAutumn * 0.02
+                let sg: Float = 1.0 + wWinter * 0.16 + wSpring * 0.06
+                let sb: Float = 1.0 + wWinter * 0.18 + wSpring * 0.02 + wAutumn * 0.04
+                let deep = SIMD4<Float>(
+                    min(1, max(0, (pal.deep.r * 0.78 + MapLayers.river.r * 0.24) * sr)),
+                    min(1, max(0, (pal.deep.g * 0.80 + MapLayers.river.g * 0.22) * sg)),
+                    min(1, max(0, (pal.deep.b * 0.84 + MapLayers.river.b * 0.20) * sb)),
+                    1
+                )
+                let shallow = SIMD4<Float>(
+                    min(1, max(0, (pal.shallow.r * 0.56 + MapLayers.river.r * 0.44) * sr + wWinter * 0.06)),
+                    min(1, max(0, (pal.shallow.g * 0.58 + MapLayers.river.g * 0.42) * sg + wWinter * 0.07)),
+                    min(1, max(0, (pal.shallow.b * 0.60 + MapLayers.river.b * 0.40) * sb + wWinter * 0.08)),
+                    1
+                )
+                let bank = SIMD4<Float>(0.34 + wWinter * 0.08, 0.27 + wWinter * 0.07, 0.19 + wWinter * 0.07, 1)
+                var rp = RiverParams(deepColor: deep, shallowColor: shallow, bankColor: bank)
+                u.alpha = ramp(0.18)
+                encoder.setRenderPipelineState(riverPipeline)
+                encoder.setVertexBuffer(rivers.buffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&rp, length: MemoryLayout<RiverParams>.stride, index: 3)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: rivers.count)
+                u.alpha = 1
+            }
+            if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
+            if display.seaRoutes {
+                cartographicStrokes(seaLanes,alpha:ramp(0.7)*0.74,cap:2.0)
+            }
+            if let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
+                let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42
+                borderSdf(sFlow, alpha: flowAlpha)
+                strategicFlowPool.recordRead(in: buffer)
+            }
+            if let arrows = gpuArrows, arrows.count > 0, stage >= 0.95 {
+                u.alpha = 0.94
+                encoder.setRenderPipelineState(gpuArrowPipeline)
+                encoder.setVertexBuffer(arrows.buffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: arrows.count)
+                gpuArrowsPool.recordRead(in: buffer)
+                u.alpha = 1
+            }
+            if maritimeOverlay != nil { maritimeFillPool.recordRead(in: buffer) }
+            if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
+            if display.gridLines == true && stage >= 1 { colored(gridLines) }
+            let chart = display.mapDetail ?? true
+            if chart { colored(ornaments, alpha: ramp(0.44)) }
+            let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
+            if chart && fineFade > 0.01, let fine = fineDetail {
+                let strength = ramp(0.44)*fineFade
+                colored((fine.buffer,min(postRoadStart,fine.count)), alpha:strength)
+                let focus = display.tabletop == false ? 0 : max(0,min(1,(u.scale-8)/6))
+                cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45)
+            }
+            // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
+            borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68), shelf:drewShelf)
+            if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
+            // At 13× model footprints have settled. Cache until visible sites
+            // change. Camera heading, pitch and the day clock are uniforms.
+            if chart, camera.scale > 13, !cities.isEmpty {
+                if approachVertexCount > 0, let approachBuf = approachBufferPool.buffer {
+                    u.alpha = Float(min(1, (camera.scale-13)/2))
+                    encoder.setRenderPipelineState(approachPipeline)
+                    encoder.setVertexBuffer(approachBuf, offset: 0, index: 0)
+                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: approachVertexCount)
+                    approachBufferPool.recordRead(in: buffer)
+                    u.alpha = 1
+                }
+            }
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+            drawSettlements(cities, encoder: encoder, uniforms: &u)
+            if showArmies && !armySprites.isEmpty && camera.scale > 11 {
+                drawMiniatures(encoder, uniforms: &u)
+            }
+            // Rain and snow coat the physical world. Draw labels, standards
+            // and bars afterwards, so even a storm cannot cover them.
+            if stage >= 0.98, drawsWeather, animatedSky {
+                var wu = GPUWeatherUniforms(
+                    mode: gpuWeatherMode,
+                    intensity: min(1.4, gpuWeatherIntensity * u.fxParams2.y),
+                    time: u.weatherState.z,
+                    scale: Float(camera.scale),
+                    viewport: SIMD2(Float(size.width), Float(size.height)),
+                    wind: SIMD2(-0.24, 1.0)
+                )
+                encoder.setRenderPipelineState(gpuWeatherPipeline)
+                encoder.setFragmentBytes(&wu, length: MemoryLayout<GPUWeatherUniforms>.stride, index: 0)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+            if display.cityIcons {
+                // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
+                if metalLabels == nil {
+                    colored(icons, alpha: ramp(0.85))
+                }
+                let infraFade = HarbourDetail.opacity(at: camera.scale)
+                if infraFade > 0.02, let lm = infraLandmarks, lm.count > 0 {
+                    u.alpha = ramp(0.85) * infraFade
+                    encoder.setRenderPipelineState(gpuLandmarkPipeline)
+                    encoder.setVertexBuffer(lm.buffer, offset: 0, index: 0)
+                    var landmarkUniforms = u
+                    landmarkUniforms.pad3 = drawFigures && fieldOrder.contains(where: { $0.kind == .pier || $0.kind == .beacon }) ? 1 : 0
+                    encoder.setVertexBytes(&landmarkUniforms, length: uniformLength, index: 2)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: lm.count)
+                    infraLandmarkPool.recordRead(in: buffer)
+                    u.alpha = 1
+                }
+            }
+
+            // 5. 军队、舰队与行军线（v4.1 雕漆军牌 + 航向踏步倾身冲锋微韵，单 Pass 零重复阴影绘制）
+            if stage >= 1 {
+                if showArmies && display.tabletop != false && display.mapDetail != false && camera.scale > 6 {
+                    colored(gangwayBuffer, alpha: min(1, Float((camera.scale - 6) / 5)))
+                }
+                colored(route)
+                if aiDebugMesh != nil { colored(aiDebugMesh, alpha: 0.92) }
+                if showArmies && !units.isEmpty {
+                    var clock = Float(combatClock.phase.truncatingRemainder(dividingBy: 3600))
+                    encoder.setRenderPipelineState(spritePipeline)
+                    var spriteUniforms = u
+                    // 和近景栈桥徽共享同一条曲线，避免两个锚标在同位置同时满亮。
+                    spriteUniforms.halfWidth = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
+                    encoder.setVertexBytes(&spriteUniforms, length: uniformLength, index: 2)
+                    encoder.setVertexBytes(&spriteProgress, length: MemoryLayout<Float>.stride, index: 4)
+                    encoder.setVertexBytes(&clock, length: MemoryLayout<Float>.stride, index: 5)
+                    encoder.setFragmentSamplerState(sampler, index: 0)
+                    for unit in units where unit.count > 0 {
+                        encoder.setVertexBuffer(unit.buffer, offset: 0, index: 0)
+                        encoder.setFragmentTexture(unit.texture, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: unit.count)
+                        unit.pool.recordRead(in: buffer)
+                    }
+                }
+            }
+
+            // 5.2. v16.3.0 / v38.9.6 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（受战场动画与精简动效开关控制）
+            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
+                encoder.setRenderPipelineState(gpuFxPipeline)
+                encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuFxCount)
+                gpuFxPool.recordRead(in: buffer)
+            }
+
+            // 5.3. v38.5.5 / v38.9.8 纯 Metal GPU Instanced 立体空军（受 airRouteMode 开关控制）
+            if (display.airRouteMode ?? "contrail") != "off", stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
+                var airUniforms = u
+                airUniforms.time = flights.time
+                encoder.setRenderPipelineState(gpuAirPipeline)
+                encoder.setVertexBuffer(airBuf, offset: 0, index: 0)
+                encoder.setVertexBytes(&airUniforms, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&airUniforms, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuAirCount)
+                gpuAirPool.recordRead(in: buffer)
+            }
+
+            // 5.5. v15.0.0 HOI4/AoH3 纯 Metal 世界空间曲线国名（位于羊皮纸之前，随展卷渐隐绽放，0.00ms 滑屏 CPU！）
+            if let ml = metalLabels {
+                let lblRaw = Float(max(0, min(1, (Double(stage) - 0.72) / 0.26)))
+                ml.revealAlpha = lblRaw * lblRaw * (3.0 - 2.0 * lblRaw)
+                ml.drawNations(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, now: frameTime)
+            }
+
+            // 6. 原作羊皮纸正片叠底 + 高倍缩放双尺度无缝宣纸纤维（远景单采样、近景纤毫毕现无糊块）
+            if display.parchment, let parchment {
+                var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
+                encoder.setRenderPipelineState(multiplyPipeline)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentTexture(parchment, index: 0)
+                encoder.setFragmentTexture(paperDetail ?? parchment, index: 1)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.setFragmentSamplerState(repeatSampler ?? sampler, index: 1)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            }
+
+            // 6.5. v14.0.0/v20.0.0 纯 Metal 都城/城名 + 120Hz 零延迟军牌兵力条（移除已弃用的每帧 160 军团 armyObstacles 投影空循环）
+            if let ml = metalLabels {
+                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
+                if stage >= 0.99 && showArmies && showTroopBadges && !compactArmies && !lastEvaluatedSprites.isEmpty {
+                    let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
+                    if iconPx >= 15.8 && camera.scale >= 1.15 {
+                        rebuildBadgeCacheIfNeeded()
+                        scratchTroopBadges.removeAll(keepingCapacity: true)
+                        if scratchTroopBadges.capacity < min(lastEvaluatedSprites.count, 160) {
+                            scratchTroopBadges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
+                        }
+                        let badgeVis = currentVisibleWorldRect(paddingMultiplier: 1.12)
+                        let bvMinX = Float(badgeVis.minX), bvMaxX = Float(badgeVis.maxX)
+                        let bvMinY = Float(badgeVis.minY), bvMaxY = Float(badgeVis.maxY)
+                        let badgeCount = spriteBadgeCache.count
+                        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
+                            if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
+                                continue
+                            }
+                            guard item.spriteIdx >= 0, item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
+                            let ratio = b.ratio
+                            let barC: RGB
+                            if ratio < 0.25 { barC = RGB(0.84, 0.24, 0.18) }
+                            else if ratio < 0.48 { barC = RGB(0.88, 0.68, 0.22) }
+                            else if let cc = b.color { barC = cc }
+                            else { barC = RGB(0.32, 0.66, 0.36) }
+                            let markerSize = item.sprite.selected ? iconPx * 1.3 : iconPx
+                            let isFl = item.sprite.unit == "Fleet" || item.sprite.embarked
+                            scratchTroopBadges.append(MetalLabelRenderer.TroopBadgeInput(
+                                worldX: item.pos.x,
+                                worldY: item.pos.y,
+                                spreadPxX: item.spread.x * markerSize,
+                                spreadPxY: item.spread.y * markerSize,
+                                text: b.text,
+                                ratio: ratio,
+                                barR: barC.r,
+                                barG: barC.g,
+                                barB: barC.b,
+                                isFleet: isFl,
+                                priority: item.sprite.selected ? 2 : (item.sprite.fighting ? 1 : 0)
+                            ))
+                        }
+                        if !scratchTroopBadges.isEmpty {
+                            ml.drawTroopBadges(scratchTroopBadges, encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, iconPixels: iconPx)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. 边框全部位于画心之外，画心铺满时跳过。
+        encoder.setScissorRect(fullScissor)
+        if deskVisible && (display.scrollMount ?? display.darkEdges) {
+            if let art = mountTextures.current(), let sampler {
+                var bands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, scale: u.scale)
+                let fade = UIAccessibility.isReduceMotionEnabled ? Float(1) : min(1, max(0, Float((frameTime - art.readyAt) / 0.18)))
+                if fade < 1 { colored(scrollFrameMesh, alpha: 1 - fade) }
+                u.alpha = fade
+                encoder.setRenderPipelineState(mountPipeline)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+                encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+                encoder.setFragmentTexture(art.silk, index: 0)
+                encoder.setFragmentTexture(art.roller, index: 1)
+                encoder.setFragmentTexture(art.corner, index: 2)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6 * 120, instanceCount: 4)
+                u.alpha = 1
+            } else {
+                colored(scrollFrameMesh)
+            }
+        }
+
+        encoder.endEncoding()
+        if let probe {
+            let encodeMs = (CACurrentMediaTime() - frameTime) * 1000
+            if encodeMs.isFinite && encodeMs >= 0 { probe.encode.append(encodeMs) }
+            buffer.addCompletedHandler { [weak probe] b in
+                let g = (b.gpuEndTime - b.gpuStartTime) * 1000
+                guard g.isFinite && g >= 0 else { return }
+                DispatchQueue.main.async { [weak probe] in
+                    probe?.gpu.append(g)
+                }
+            }
+            #if !targetEnvironment(simulator)
+            drawable.addPresentedHandler { [weak probe] d in
+                let t = d.presentedTime
+                guard t.isFinite && t > 0 else { return }
+                DispatchQueue.main.async { [weak probe] in
+                    guard let probe else { return }
+                    if probe.lastPresent > 0 {
+                        let gap = (t - probe.lastPresent) * 1000
+                        if gap.isFinite && gap >= 0 { probe.presented.append(gap) }
+                    }
+                    probe.lastPresent = t
+                }
+            }
+            #endif
+        }
+        if let sample = sampledGesture {
+            sampledGesture = nil
+            PerfLog.stages.record(.gestureToSubmit, ms: (CACurrentMediaTime() - sample) * 1000)
+            #if !targetEnvironment(simulator)
+            drawable.addPresentedHandler { presented in
+                let time = presented.presentedTime
+                if time > 0 { PerfLog.stages.record(.gestureToPresent, ms: (time - sample) * 1000) }
+            }
+            #endif
+        }
+        if onOpeningFrame != nil {
+            #if targetEnvironment(simulator)
+            buffer.addCompletedHandler { [weak self] command in
+                guard command.status == .completed else { return }
+                let time = CACurrentMediaTime()
+                DispatchQueue.main.async { [weak self] in self?.finishOpening(at: time, presented: false) }
+            }
+            #else
+            drawable.addPresentedHandler { [weak self] target in
+                let time = target.presentedTime
+                guard time.isFinite, time > 0 else { return }
+                DispatchQueue.main.async { [weak self] in self?.finishOpening(at: time, presented: true) }
+            }
+            #endif
+        }
+        submitted = true
+        if view.presentsWithTransaction {
+            buffer.commit()
+            buffer.waitUntilScheduled()
+            drawable.present()
+        } else {
+            buffer.present(drawable)
+            buffer.commit()
+        }
+        // v16.1.0：按合并节拍安排单次闲时 Mipmap 补帧（绝不忙等 120Hz 空转，也不连续帧触发 16MB GPU Blit）
+        if let ml = metalLabels, ml.hasDirtyMipmaps && !ml.isInteracting && !mipmapFollowUpScheduled {
+            mipmapFollowUpScheduled = true
+            let delay = ml.mipmapFlushDelay(now: frameTime)
+            if delay <= 0.005 {
+                DispatchQueue.main.async { [weak self, weak view] in
+                    self?.mipmapFollowUpScheduled = false
+                    view?.setNeedsDisplay()
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01) { [weak self, weak view] in
+                    self?.mipmapFollowUpScheduled = false
+                    view?.setNeedsDisplay()
+                }
+            }
+        }
+        onDraw?(CACurrentMediaTime())
+    }
+}

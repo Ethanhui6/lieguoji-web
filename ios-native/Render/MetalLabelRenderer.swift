@@ -100,49 +100,49 @@ final class MetalLabelRenderer {
             float dCirc = length(p);
             float aa = max(0.05, fwidth(dCirc) * 1.25);
             int emMode = int(in.extra.y + 0.5);
-            float3 colInk   = float3(0.141, 0.114, 0.090); // #241D17 松烟主墨
-            float3 colIvory = float3(0.980, 0.969, 0.941); // #FAF7F0 亮宣纸面
-            float3 colGold  = float3(0.820, 0.690, 0.431); // #D1B06E 浅鎏金丝
-            float3 colBronze= float3(0.459, 0.357, 0.180); // #755B2E 沉古金
-            float3 colHi    = float3(0.968, 0.894, 0.651); // 鎏金高光
+            half3 colInk   = half3(0.141h, 0.114h, 0.090h); // #241D17 松烟主墨
+            half3 colIvory = half3(0.980h, 0.969h, 0.941h); // #FAF7F0 亮宣纸面
+            half3 colGold  = half3(0.820h, 0.690h, 0.431h); // #D1B06E 浅鎏金丝
+            half3 colBronze= half3(0.459h, 0.357h, 0.180h); // #755B2E 沉古金
+            half3 colHi    = half3(0.968h, 0.894h, 0.651h); // 鎏金高光
 
             float shDist = length(p - float2(0.08, 0.10));
-            float shA = (1.0 - smoothstep(0.64, 0.92, shDist)) * 0.22;
-            float3 rgb = colInk;
-            float alpha = shA;
+            half shA = half((1.0 - smoothstep(0.64, 0.92, shDist)) * 0.22);
+            half3 rgb = colInk;
+            half alpha = shA;
 
             if (emMode == 3 || emMode == 6) {
                 // 都城沿用双环，中心用一枚四芒金针，与普通州治的实心圆区分。
-                float outer   = 1.0 - smoothstep(0.92 - aa, 0.92 + aa, dCirc);
-                float goldRim = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc);
-                float center  = 1.0 - smoothstep(0.60 - aa, 0.60 + aa, dCirc);
+                half outer   = half(1.0 - smoothstep(0.92 - aa, 0.92 + aa, dCirc));
+                half goldRim = half(1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc));
+                half center  = half(1.0 - smoothstep(0.60 - aa, 0.60 + aa, dCirc));
                 float2 q = abs(p);
                 float tip = max(q.x, q.y) + 2.05 * min(q.x, q.y);
-                float needle = 1.0 - smoothstep(0.46 - aa, 0.46 + aa, tip);
+                half needle = half(1.0 - smoothstep(0.46 - aa, 0.46 + aa, tip));
                 rgb = mix(colInk, colGold, goldRim);
                 rgb = mix(rgb, colInk, center);
                 rgb = mix(rgb, colHi, needle);
                 alpha = max(alpha, outer);
             } else if (emMode == 4 || emMode == 7) {
                 // 统一州治/都会圆点：纤细墨圈 + 温润亮宣纸芯 + 沉古金小轴心（全剧本一致，绝不再现方圆割裂）
-                float outer = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc);
-                float ivory = 1.0 - smoothstep(0.56 - aa, 0.56 + aa, dCirc);
-                float core  = 1.0 - smoothstep(0.28 - aa, 0.28 + aa, dCirc);
+                half outer = half(1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc));
+                half ivory = half(1.0 - smoothstep(0.56 - aa, 0.56 + aa, dCirc));
+                half core  = half(1.0 - smoothstep(0.28 - aa, 0.28 + aa, dCirc));
                 rgb = mix(rgb, colInk, outer);
                 rgb = mix(rgb, colIvory, ivory);
                 rgb = mix(rgb, colBronze, core);
                 alpha = max(alpha, outer);
             } else {
                 // mode == 5 郡县小点：极简轻雅墨圈 + 亮宣微心
-                float outer = 1.0 - smoothstep(0.68 - aa, 0.68 + aa, dCirc);
-                float ivory = 1.0 - smoothstep(0.42 - aa, 0.42 + aa, dCirc);
+                half outer = half(1.0 - smoothstep(0.68 - aa, 0.68 + aa, dCirc));
+                half ivory = half(1.0 - smoothstep(0.42 - aa, 0.42 + aa, dCirc));
                 rgb = mix(rgb, colInk, outer);
                 rgb = mix(rgb, colIvory, ivory);
                 alpha = max(alpha, outer);
             }
-            float finalA = alpha * aMaster;
+            float finalA = float(alpha) * aMaster;
             if (finalA <= 0.004) discard_fragment();
-            return float4(rgb, finalA);
+            return float4(float3(rgb), finalA);
         }
         if (in.extra.y > 0.5 && in.extra.y < 1.5) {
             // 实际宽高比下的圆角距离场，避免窄进度条与长数字两端被裁掉。
@@ -210,7 +210,8 @@ final class MetalLabelRenderer {
     private let cityPool = MapBufferPool()
     private let troopPool = MapBufferPool()
     private var scratchVerts: [LabelVertex] = []
-    private var bakedNationBuffer: MTLBuffer?
+    private let bakedNationPool = MapBufferPool()
+    private var bakedNationBuffer: MTLBuffer? { bakedNationPool.buffer }
     private var bakedNationVertexCount: Int = 0
     private var bakedNationDirty: Bool = true
     private var bakedNationScale: Float = 1.0
@@ -1296,11 +1297,13 @@ final class MetalLabelRenderer {
                 bakedNationVertexCount = scratchVerts.count
                 if !scratchVerts.isEmpty {
                     let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
-                    if let buf = device.makeBuffer(bytes: scratchVerts, length: byteLen, options: .storageModeShared) {
-                        bakedNationBuffer = buf
+                    if bakedNationPool.write(device: device, length: byteLen, capacity: max(4096, byteLen * 3 / 2), { buf in
+                        scratchVerts.withUnsafeBytes { raw in
+                            if let base = raw.baseAddress { memcpy(buf.contents(), base, byteLen) }
+                        }
+                    }) == nil {
+                        bakedNationVertexCount = 0
                     }
-                } else {
-                    bakedNationBuffer = nil
                 }
                 bakedNationScale = nameScale
                 bakedNationDirty = false
@@ -1308,13 +1311,8 @@ final class MetalLabelRenderer {
             guard let buf = bakedNationBuffer, bakedNationVertexCount > 0 else { return }
             // 静态烘焙路径：worldEm 已含 nameScale，GPU 侧 nameScale 传 1.0 避免重复相乘！
             params.nameScale = 1.0
-            encoder.setRenderPipelineState(pipeline)
-            encoder.setVertexBuffer(buf, offset: 0, index: 0)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<MapRenderer.Uniforms>.stride, index: 2)
-            encoder.setVertexBytes(&params, length: MemoryLayout<PassParams>.stride, index: 3)
-            encoder.setFragmentTexture(atlasTexture, index: 0)
-            encoder.setFragmentSamplerState(sampler, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: bakedNationVertexCount)
+            drawBuffer(buf, count: bakedNationVertexCount, pool: bakedNationPool, encoder: encoder,
+                       commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
             return
         }
 
@@ -1397,8 +1395,9 @@ final class MetalLabelRenderer {
         let halfScreenW = vpW * 0.5
         let halfScreenH = vpH * 0.5
         let e = camera.halfExtents(width: Double(vpW), height: Double(vpH))
-        let halfW = Float(e.x) + 64
-        let halfH = Float(e.y) + 64
+        let cullPad = min(64 as Float, max(16 as Float, 120 / max(0.5, scale)))
+        let halfW = Float(e.x) + cullPad
+        let halfH = Float(e.y) + cullPad
         let b = SIMD4<Float>(camera.basis)
         func project(_ x: Float, _ y: Float) -> SIMD2<Float> {
             SIMD2(halfScreenW + (b.x*x - b.y*y)*scale, halfScreenH + (b.y*x + b.x*y)*scale*b.z)
@@ -1440,6 +1439,8 @@ final class MetalLabelRenderer {
             let baseEm = n.targetEm * nameScale
             let rawPx = baseEm * scale
             if rawPx < n.minPoints || rawPx > 88.0 { continue }
+            let nationMargin = max(baseEm * Float(max(2, n.text.count)) * 1.25, 48.0)
+            if abs(n.targetX - cx) > halfW + nationMargin || abs(n.targetY - cy) > halfH + nationMargin { continue }
             let lines = MapLODLayout.buildNationLabelLines(
                 text: n.text,
                 centerX: n.targetX, centerY: n.targetY,

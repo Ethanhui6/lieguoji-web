@@ -1,0 +1,650 @@
+import UIKit
+import MetalKit
+import LieguojiCore
+
+extension MapRenderer {
+
+    /// Static buffers are shared by the title, game and restored worlds on this device.
+    /// Built lazily per visible slot so cold launch allocates zero unused settlement buffers.
+    private final class PrecinctAssets {
+        struct SlotCut {
+            let mesh: MTLBuffer
+            let indices: MTLBuffer
+            let count: Int
+            let studySpans: [StudyReplacement]?
+        }
+        struct PlotAtlas {
+            let buffer: MTLBuffer
+            let pieces: [Range<Int>]
+        }
+
+        private let device: MTLDevice
+        private var slotCuts = [Int: SlotCut]()
+        private var failedSlots = Set<Int>()
+        private var plotAtlas: PlotAtlas?
+
+        init(device: MTLDevice) {
+            self.device = device
+        }
+
+        func cut(for slot: Int, mesh: MTLBuffer, replacements: [StudyReplacement]?) -> SlotCut? {
+            if let cached = slotCuts[slot] { return cached }
+            if failedSlots.contains(slot) { return nil }
+            let id = slot / 2
+            let isCapitalModel = SettlementArchitecture.Model(rawValue: id - SettlementArt.count)?.capital == true
+            guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) || isCapitalModel else {
+                failedSlots.insert(slot)
+                return nil
+            }
+            let count = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
+            let source = UnsafeBufferPointer(
+                start: mesh.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
+                count: count
+            )
+            let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
+            guard !kept.isEmpty else {
+                failedSlots.insert(slot)
+                return nil
+            }
+            let mapped = replacements.map { StudyGeometry.retainedSpans($0, in: kept) }
+            let spans = (mapped?.isEmpty == false) ? mapped : nil
+            let indexBuf = kept.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let start = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
+            }
+            guard let indexBuf else { return nil }
+            let entry = SlotCut(mesh: mesh, indices: indexBuf, count: kept.count, studySpans: spans)
+            slotCuts[slot] = entry
+            return entry
+        }
+
+        func plots() -> PlotAtlas? {
+            if let plotAtlas { return plotAtlas }
+            var vertices: [PalaceMesh.Vertex] = []
+            var geometry: [Range<Int>] = []
+            for piece in SettlementPrecinct.Piece.allCases {
+                for palace in [false, true] {
+                    for detail in [false, true] {
+                        let start = vertices.count
+                        vertices.append(contentsOf: SettlementPrecinct.mesh(piece, palace: palace, detail: detail))
+                        geometry.append(start..<vertices.count)
+                    }
+                }
+            }
+            let buffer = vertices.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let start = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
+            }
+            guard let buffer else { return nil }
+            let atlas = PlotAtlas(buffer: buffer, pieces: geometry)
+            self.plotAtlas = atlas
+            return atlas
+        }
+    }
+
+    final class PalaceAssets {
+        static let firstLane = SettlementArchitecture.count * 2
+        static let laneParts = 4
+        static let firstGate = firstLane + laneParts * 2
+        static let slots = firstGate + SettlementRoutes.gateCount
+        struct Placement {
+            let scene: SIMD4<Float>
+            let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
+            // w >= 1 for buildings (xy = world slope), 0 for waterfront (xy = translation).
+            // Preserve the 48-byte stride and 3072-byte maximum per 64 placements.
+            var offset = SIMD4<Float>(0,0,1,0)
+        }
+        private let device: MTLDevice
+        private let lock = NSLock()
+        let pipeline: MTLRenderPipelineState
+        let studyPipeline: MTLRenderPipelineState
+        let depth: MTLDepthStencilState
+        let baseSeaDepth: MTLDepthStencilState
+        private var cachedMeshes: [MTLBuffer?]
+        private var cachedReplacements = [Int: [StudyReplacement]]()
+        private var laneStrips = [Bool: MTLBuffer]()
+        private var marketGateMesh: MTLBuffer?
+        private let precincts: PrecinctAssets
+
+        init?(device: MTLDevice, pipeline: MTLRenderPipelineState, studyPipeline: MTLRenderPipelineState) {
+            let ds = MTLDepthStencilDescriptor()
+            ds.depthCompareFunction = .greaterEqual
+            ds.isDepthWriteEnabled = true
+            guard let depth = device.makeDepthStencilState(descriptor: ds) else { return nil }
+            ds.depthCompareFunction = .less
+            guard let sea = device.makeDepthStencilState(descriptor: ds) else { return nil }
+            self.device = device
+            self.depth = depth
+            self.baseSeaDepth = sea
+            self.pipeline = pipeline
+            self.studyPipeline = studyPipeline
+            self.cachedMeshes = Array(repeating: nil, count: Self.slots)
+            self.precincts = PrecinctAssets(device: device)
+        }
+
+        private func makeLaneStrip(modern: Bool) -> MTLBuffer? {
+            if let existing = laneStrips[modern] { return existing }
+            typealias C = SIMD3<Float>
+            var paving = [PalaceMesh.Vertex]()
+            func band(_ left: Float, _ right: Float, _ color: C) {
+                for p in [SIMD2<Float>(left,0), SIMD2(right,0), SIMD2(right,1),
+                          SIMD2(left,0), SIMD2(right,1), SIMD2(left,1)] {
+                    paving.append(.init(site: SIMD4(p.x,p.y,0.012,0), paint: SIMD4(color,1)))
+                }
+            }
+            let edge = modern ? C(0.81,0.80,0.75) : PalaceMesh.stone * 0.92
+            band(-0.16,-0.126,edge)
+            band(0.126,0.16,edge)
+            band(-0.126,0.126,modern ? C(0.65,0.65,0.62) : PalaceMesh.stone * 1.14)
+            let strip = paving.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let base = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+            }
+            if let strip { laneStrips[modern] = strip }
+            return strip
+        }
+
+        private func makeMarketGate() -> MTLBuffer? {
+            if let marketGateMesh { return marketGateMesh }
+            let gate = SettlementArchitecture.marketGate().withUnsafeBytes { bytes -> MTLBuffer? in
+                guard let start = bytes.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: bytes.count, options: .storageModeShared)
+            }
+            marketGateMesh = gate
+            return gate
+        }
+
+        private func meshUnlocked(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
+            guard (0..<Self.slots).contains(slot) else { return nil }
+            if let cached = cachedMeshes[slot] {
+                return (cached, cachedReplacements[slot])
+            }
+            if slot < Self.firstLane {
+                let shape = slot / 2
+                let detail = slot % 2 == 1
+                var slotParts = [StudyReplacement]()
+                let vertices = SettlementArchitecture.meshParts(shape, detail: detail) { part in
+                    slotParts.append(part)
+                }
+                if !slotParts.isEmpty {
+                    slotParts.sort { $0.span.lowerBound < $1.span.lowerBound }
+                    cachedReplacements[slot] = slotParts
+                }
+                let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
+                    guard let p = bytes.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
+                }
+                guard let result else { return nil }
+                cachedMeshes[slot] = result
+                return (result, cachedReplacements[slot])
+            }
+            if slot < Self.firstGate {
+                let modern = slot >= Self.firstLane + Self.laneParts
+                guard let strip = makeLaneStrip(modern: modern) else { return nil }
+                cachedMeshes[slot] = strip
+                return (strip, nil)
+            }
+            guard let gate = makeMarketGate() else { return nil }
+            cachedMeshes[slot] = gate
+            return (gate, nil)
+        }
+
+        func mesh(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return meshUnlocked(for: slot)
+        }
+
+        func precinctCut(for slot: Int) -> PrecinctAssets.SlotCut? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = meshUnlocked(for: slot) else { return nil }
+            return precincts.cut(for: slot, mesh: entry.buffer, replacements: entry.replacements)
+        }
+
+        func precinctPlots() -> PrecinctAssets.PlotAtlas? {
+            lock.lock()
+            defer { lock.unlock() }
+            return precincts.plots()
+        }
+    }
+    // Camera-independent targets in the current world. These queries are for
+    // the paused simulator tour only. Never inject units or fabricate a port.
+    func studyTarget(_ kind: StudyKind) -> SIMD2<Float>? {
+        if kind == .wharf { return settlementLayout?.tourHoist() }
+        guard kind.isMiniature else { return nil }
+        for item in placedSprites() {
+            let a = item.sprite
+            guard a.army >= 0, !a.crossing else { continue }
+            let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
+            let style = SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
+            let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : a.role
+            let key = FieldMiniatures.choose(style: style, era: activeEra, role: modelRole, unit: a.unit, landing: false)
+            if !key.kind.water && a.embarked { continue }
+            if StudyKind.miniature(for: key, unit: a.unit, era: activeEra) == kind {
+                return SIMD2(item.x, item.y)
+            }
+        }
+        return nil
+    }
+    func submittedStudy(_ kind: StudyKind, near point: SIMD2<Float>) -> Bool {
+        guard studies.drew(kind) else { return false }
+        if kind.isMiniature {
+            for (key, entry) in studyMiniatureCounts where entry.kind == kind && entry.count > 0 {
+                if let entries = fieldBatches[key],
+                   entries.prefix(entry.count).contains(where: { hypot($0.scene.x - point.x, $0.scene.y - point.y) < 0.65 }) {
+                    return true
+                }
+            }
+            return false
+        }
+        switch kind {
+        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+             .junkWarship, .galleon, .tank, .battleship:
+            return false
+        case .wharf:
+            return drawnSettlements.contains { item in
+                guard let bank = item.bank, item.detailed, bank.sea, !bank.lake else { return false }
+                return bank.point == point && SettlementArt.quay(item.shape,sea:true,lake:false,
+                    alternate:item.alternateQuay) == SettlementArt.coast
+            }
+        case .gate, .imperialHall:
+            return drawnSettlements.contains { $0.shape == 3 && $0.detailed && $0.anchor == point }
+        case .dome:
+            return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
+                architecture.sites[$0.city].place == .shanghai }
+        case .clockTower:
+            return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
+                architecture.sites[$0.city].place == .hongKong }
+        case .mountainFort:
+            return drawnSettlements.contains { $0.center == point && $0.detailed &&
+                architecture.sites.indices.contains($0.city) && architecture.sites[$0.city].upland }
+        case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .onionCathedral, .orduPalace, .potala, .andesSun, .teocalli:
+            return drawnSettlements.contains { item in
+                guard item.shape == 3, item.detailed, item.anchor == point,
+                      architecture.sites.indices.contains(item.city) else { return false }
+                let site = architecture.sites[item.city]
+                if kind == .onionCathedral { return site.slavic }
+                if site.slavic { return false }
+                let style = site.style
+                switch kind {
+                case .cathedral: return style == 1 || style == 14
+                case .mosque: return style == 5
+                case .temple: return style == 6
+                case .tenshu: return style == 4
+                case .geunjeongjeon: return style == 15
+                case .shikhara: return style == 9
+                case .angkor: return style == 13
+                case .nordicHall: return style == 7
+                case .orduPalace: return style == 8
+                case .potala: return style == 12
+                case .andesSun: return style == 10
+                case .teocalli: return style == 11
+                default: return false
+                }
+            }
+        }
+    }
+
+    func submittedTown(_ index: Int) -> Bool {
+        guard let item = drawnSettlements.first(where: { $0.city == index }),
+              architecture.sites.indices.contains(index) else { return false }
+        let model: SettlementArchitecture.Model
+        switch architecture.sites[index].place {
+        case .shanghai: model = .bund
+        case .hongKong: model = .victoria
+        default: return false
+        }
+        let slot = model.id*2 + (item.detailed ? 1 : 0)
+        return activeCityBatches.contains(slot) && settlementBatches[slot].contains {
+            $0.scene.x == item.center.x && $0.scene.y == item.center.y
+        }
+    }
+    func fieldFocus(water: Bool) -> SIMD2<Float>? {
+        tourTarget = nil
+        for item in placedSprites() where item.sprite.army > -100_000 {
+            let role = UnitArt.role(item.sprite.unit)
+            if role == "Port" || role == "Merchant" { continue }
+            let sailing = item.sprite.embarked || role == "Fleet" || role == "Transport"
+            if sailing == water && item.x.isFinite && item.y.isFinite {
+                tourTarget = SIMD2(item.x,item.y)
+                break
+            }
+        }
+        return tourTarget
+    }
+    func submittedFigures(water: Bool) -> Bool {
+        guard drawFigures, let point = tourTarget,
+              abs(camera.centerX-Double(point.x)) < 0.65, abs(camera.centerY-Double(point.y)) < 0.65 else { return false }
+        return fieldOrder.contains { key in
+            let kind = key.kind
+            guard kind != .pier, kind != .beacon, kind != .merchant, kind.water == water,
+                  let batch = fieldBatches[key] else { return false }
+            return batch.contains { abs($0.scene.x-point.x) < 0.5 && abs($0.scene.y-point.y) < 0.5 }
+        }
+    }
+
+    // Build static shoreline and neighbour distances off the gesture thread. At most one worker
+    // holds a map. An editor burst collapses to the most recent layout when that worker returns.
+    func prepareSettlementLayout() {
+        guard !released, !layoutBuilding, palaceAssets != nil, settlementLayout == nil else { return }
+        let target = map, generation = layoutGeneration, picker = settlementPicker, styles = openingStyles
+        layoutBuilding = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let layout = SettlementLayout(target, picker: picker, openingStyles: styles)
+            let index = SettlementArchitecture.Index(map: target, styles: styles)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released else { return }
+                self.layoutBuilding = false
+                guard generation == self.layoutGeneration else { self.prepareSettlementLayout(); return }
+                self.settlementLayout = layout
+                self.architecture = index
+                self.metalLabels?.lakeCenters = layout.lakeCenters
+                self.settlementFrame = nil
+                if self.camera.scale > 8 || !layout.lakeCenters.isEmpty { self.onOutlines?() }
+            }
+        }
+    }
+
+    func invalidateSettlements() {
+        layoutGeneration &+= 1
+        ridges = nil
+        landscapePlots = LandscapePlots()
+        drewSummit = false
+        pierPinsDirty = true
+        settlementLayout = nil
+        architecture = SettlementArchitecture.Index()
+        metalLabels?.lakeCenters = [:]
+        placedCities.removeAll()
+        precinctDirty = true
+        approachVertexCount = 0
+        approachBufferPool.reset()
+        visibleRoutes = nil
+        roadSites.removeAll(keepingCapacity: true)
+        settlementModels.removeAll(keepingCapacity: true)
+        drawnSettlements.removeAll(keepingCapacity: true)
+        marchSites.removeAll(keepingCapacity: true)
+        cityMarches.removeAll(keepingCapacity: true)
+        gateAnimating = false
+        armyFramePending = !armySprites.isEmpty
+        settlementFrame = nil
+        settlementCapitals = nil
+    }
+
+    private func queueBuilding(_ slot: Int, _ building: PalaceAssets.Placement) {
+        if settlementBatches[slot].isEmpty { activeCityBatches.append(slot) }
+        settlementBatches[slot].append(building)
+    }
+
+    private func queuePrecinct(_ index: Int, _ instance: PalaceAssets.Placement) {
+        if precinctBatches[index].isEmpty { activePrecinctBatches.append(index) }
+        precinctBatches[index].append(instance)
+    }
+
+    func updatePrecinctPins(_ cities: [SettlementLayout.Instance]) {
+        guard precinctDirty || (!precinctIndex.isEmpty && !cities.isEmpty) || !shownPrecincts.isEmpty else { return }
+        precinctDirty = false
+        scratchPrecincts.removeAll(keepingCapacity: true)
+        if palaceAssets != nil {
+            for item in cities where precinctIndex[item.anchor] != nil {
+                guard settlementLayout?.firstCity[item.province] == item.city else { continue }
+                let projected = item.factor * Float(camera.scale)
+                if projected >= (shownPrecincts.contains(item.anchor) ? 5.6 : 6.5) { scratchPrecincts.insert(item.anchor) }
+            }
+        }
+        guard scratchPrecincts != shownPrecincts else { return }
+        placedCities.removeAll(keepingCapacity:true)
+        swap(&shownPrecincts, &scratchPrecincts)
+        rebuildInfraLandmarks()
+    }
+
+    /// The lens toolbar and Metal draw pass use one visibility query. Keep the last actually
+    /// drawn list separate so taps cannot pick an instance that has not reached a frame.
+    func settlements(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> [SettlementLayout.Instance] {
+        guard palaceAssets != nil, landDepthState != nil, seaDepthState != nil, noDepthState != nil,
+              let labels = metalLabels, display.cityIcons, display.tabletop != false,
+              lens.pitch > 0.02, lens.scale > 8 else { return [] }
+        let modern = labels.isModernEra
+        if let f = settlementFrame, f.camera == lens, f.width == vp.width, f.height == vp.height, f.modern == modern {
+            return settlementModels
+        }
+        guard settlementLayout != nil else { prepareSettlementLayout(); return [] }
+        if settlementCapitals == nil {
+            var capitals: [Int: Bool] = [:]
+            for n in map.meta.nations where map.meta.cities.indices.contains(n.capital) {
+                // A conqueror's court does not change the original building tradition.
+                let province = map.meta.cities[n.capital].province
+                capitals[n.capital] = openingStyles.indices.contains(province)
+            }
+            settlementCapitals = capitals
+        }
+        guard let settlementLayout, let settlementCapitals else { return [] }
+        settlementModels = settlementLayout.visible(camera: lens, viewport: vp, modern: modern,
+                                                    capitals: settlementCapitals, previous: settlementModels)
+        settlementFrame = (lens, vp.width, vp.height, modern)
+        return settlementModels
+    }
+
+    private func nearestPalace(_ items: [SettlementLayout.Instance], camera lens: MapCamera) -> SIMD2<Float>? {
+        var winner: SIMD2<Float>?
+        var best = Double.infinity
+        for item in items where item.shape == 3 {
+            let d = lens.screenDelta(Double(item.anchor.x)-lens.centerX, Double(item.anchor.y)-lens.centerY)
+            let r = d.x*d.x + d.y*d.y
+            if r < best { best = r; winner = item.anchor }
+        }
+        return winner
+    }
+
+    func settlementTourSites() -> (town: Int?, shore: Int?, river: Int?, medium: Int?) {
+        settlementLayout?.tourSites(excluding: Set(map.meta.nations.map(\.capital))) ?? (nil, nil, nil, nil)
+    }
+
+    func settlementTourPair() -> (Int, Int)? { settlementLayout?.tourPair() }
+
+    func lensSettlements(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> [SettlementLayout.Instance] {
+        settlements(camera: lens, viewport: vp)
+    }
+
+    func drawSettlements(_ items: [SettlementLayout.Instance], encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        drawnSettlements = items
+        metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
+        metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
+        guard !items.isEmpty, let assets = palaceAssets else { return }
+        let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachVertexCount > 0
+        if placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
+            showsMarketGates = gates
+            architectureEra = activeEra
+            prepareCityBatches(items)
+        }
+        encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
+    }
+
+    private func prepareCityBatches(_ items: [SettlementLayout.Instance]) {
+        placedCities = items
+        for i in activeCityBatches { settlementBatches[i].removeAll(keepingCapacity:true) }
+        activeCityBatches.removeAll(keepingCapacity:true)
+        for i in activePrecinctBatches { precinctBatches[i].removeAll(keepingCapacity: true) }
+        activePrecinctBatches.removeAll(keepingCapacity: true)
+        for item in items {
+            let original = SettlementArt.centre(item.shape, alternate: item.alternateWard)
+            let hasSite = precinctIndex[item.anchor] != nil && settlementLayout?.firstCity[item.province] == item.city
+            let plan = architecture.plan(city: item.city, era: architectureEra, modern: item.shape == 2,
+                                         capital: item.shape == 3, waterfront: item.frontageDirection != nil,
+                                         alternate: item.alternateWard, small: !item.medium,
+                                         grade: item.grade, mainStreet: item.mainStreet, shore: item.frontageKind)
+            let centre = (hasSite && item.shape != 3) ? original : (plan.centre ?? original)
+            let slot = centre * 2 + (item.detailed ? 1 : 0)
+            let rotation = item.quarterTurn
+            let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1
+            let rise: Float = item.shape == 3 ? 1 : 0.91 + Float((item.variation >> 3) % 7) * 0.025
+            let placement = PalaceAssets.Placement(scene: SIMD4(item.center.x,item.center.y,0,item.factor),
+                                                   basis: SIMD4(rotation.x,rotation.y,mirror,rise),
+                                                   offset: SIMD4(item.grade.x,item.grade.y,1,1))
+            if !shownPrecincts.isEmpty, shownPrecincts.contains(item.anchor),
+               let uses = precinctIndex[item.anchor], settlementLayout?.firstCity[item.province] == item.city {
+                queuePrecinct(slot, placement)
+                let style = openingStyles.indices.contains(item.province) ? openingStyles[item.province] : item.shape
+                let variant = (item.shape == 3 ? 2 : 0) + (item.detailed ? 1 : 0)
+                SettlementPrecinct.visit(uses, style: style, modern: item.shape == 2) { piece in
+                    queuePrecinct(PalaceAssets.firstLane + piece.rawValue * 4 + variant, placement)
+                }
+            } else {
+                var centrePlacement = placement
+                if item.shape == 0 && (precinctIndex[item.anchor] == nil || settlementLayout?.firstCity[item.province] != item.city) {
+                    centrePlacement.offset.w = SettlementArt.townLayout(item.shape, variation: item.variation)
+                }
+                queueBuilding(slot,centrePlacement)
+            }
+            if item.medium {
+                let ward = (plan.ward ?? SettlementArt.ward(item.shape, alternate: item.alternateWard)) * 2 + (item.detailed ? 1 : 0)
+                queueBuilding(ward,placement)
+                if showsMarketGates && plan.ward == SettlementArchitecture.Model.walledMarket.id {
+                    visibleRoutes?.marketEntrances(at:item) { side,axis in
+                        queueBuilding(PalaceAssets.firstGate+side,
+                                      .init(scene:placement.scene,basis:SIMD4(axis.x,axis.y,mirror,rise),
+                                            offset:placement.offset))
+                    }
+                }
+            }
+            if let bank = item.bank {
+                let quay = SettlementArt.quay(item.shape, sea: bank.sea, lake: bank.lake, alternate: item.alternateQuay)
+                let shore = quay * 2 + (item.detailed ? 1 : 0)
+                let n = bank.outward
+                let delta = bank.point - item.center
+                var shoreScene = placement.scene
+                shoreScene.w *= bank.quayScale
+                queueBuilding(shore,.init(scene: shoreScene, basis: SIMD4(n.y,-n.x,mirror,1),
+                                                      offset: SIMD4(delta.x,delta.y,1,0)))
+                let lane = item.quayWalk(to: bank)
+                let laneBase = PalaceAssets.firstLane + (item.shape == 2 ? PalaceAssets.laneParts : 0)
+                func pave(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ part: Int) {
+                    let vector = b-a, length = hypot(vector.x,vector.y)
+                    guard length > 0.001 else { return }
+                    let along = vector / length, start = a-item.center-along*(shoreScene.w*0.09)
+                    queueBuilding(laneBase+part,.init(scene: shoreScene,
+                        basis: SIMD4(along.y,-along.x,1,1),
+                        offset: SIMD4(start.x,start.y,length/shoreScene.w+0.18,0)))
+                }
+                pave(lane.start,lane.near,0)
+                pave(lane.near,lane.mid,1)
+                pave(lane.mid,lane.far,2)
+                pave(lane.far,lane.end,3)
+            }
+        }
+        // Preserve the original stable draw order at shared depth edges.
+        activeCityBatches.sort()
+    }
+
+    private func encodeCityBatches(_ assets: PalaceAssets, encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        encoder.setDepthStencilState(assets.depth)
+        encoder.setRenderPipelineState(assets.pipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        var studyBound = false
+        func usePalace() {
+            if studyBound {
+                encoder.setRenderPipelineState(assets.pipeline)
+                studyBound = false
+            }
+        }
+        func useStudy() {
+            if !studyBound {
+                encoder.setRenderPipelineState(assets.studyPipeline)
+                studyBound = true
+            }
+        }
+        for slot in activeCityBatches {
+            guard let entry = assets.mesh(for: slot) else { continue }
+            let mesh = entry.buffer
+            settlementBatches[slot].withUnsafeBytes { bytes in
+                guard let start = bytes.baseAddress else { return }
+                encoder.setVertexBytes(start, length: bytes.count, index: 3)
+                let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
+                let total = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
+                var meshBound = false
+                func draw(_ range: Range<Int>) {
+                    guard !range.isEmpty else { return }
+                    usePalace()
+                    if !meshBound {
+                        encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+                        meshBound = true
+                    }
+                    encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
+                                           vertexCount:range.count,instanceCount:instances)
+                }
+                if let parts = entry.replacements, !parts.isEmpty {
+                    var cursor = 0
+                    for part in parts {
+                        if let study = studies.detail(part.kind, device: device) {
+                            draw(cursor..<part.span.lowerBound)
+                            useStudy()
+                            study.draw(encoder, instances: instances)
+                            studies.record(part.kind)
+                            meshBound = false
+                            cursor = part.span.upperBound
+                        }
+                    }
+                    draw(cursor..<total)
+                } else {
+                    draw(0..<total)
+                }
+                if let trim = settlementTrim.detail(slot, device:device) {
+                    usePalace()
+                    encoder.setVertexBuffer(trim, offset:0, index:0)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,
+                                           vertexCount:trim.length / MemoryLayout<PalaceMesh.Vertex>.stride,
+                                           instanceCount:instances)
+                }
+            }
+        }
+        if !activePrecinctBatches.isEmpty {
+            let plotAtlas = assets.precinctPlots()
+            for slot in activePrecinctBatches {
+                precinctBatches[slot].withUnsafeBytes { bytes in
+                    guard let start = bytes.baseAddress else { return }
+                    let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
+                    encoder.setVertexBytes(start, length: bytes.count, index: 3)
+                    if slot < PalaceAssets.firstLane {
+                        guard let cut = assets.precinctCut(for: slot) else { return }
+                        let mesh = cut.mesh
+                        var meshBound = false
+                        func retained(_ slice: Range<Int>) {
+                            guard !slice.isEmpty else { return }
+                            usePalace()
+                            if !meshBound {
+                                encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+                                meshBound = true
+                            }
+                            encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
+                                indexBuffer:cut.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
+                        }
+                        if let parts = cut.studySpans, !parts.isEmpty {
+                            var cursor = 0
+                            for part in parts {
+                                if let study = studies.detail(part.kind, device: device) {
+                                    retained(cursor..<part.span.lowerBound)
+                                    useStudy()
+                                    study.draw(encoder, instances: instances)
+                                    studies.record(part.kind)
+                                    meshBound = false
+                                    cursor = part.span.upperBound
+                                }
+                            }
+                            retained(cursor..<cut.count)
+                        } else {
+                            retained(0..<cut.count)
+                        }
+                    } else if let plotAtlas {
+                        usePalace()
+                        let range = plotAtlas.pieces[slot - PalaceAssets.firstLane]
+                        encoder.setVertexBuffer(plotAtlas.buffer, offset: 0, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound,
+                                               vertexCount: range.count, instanceCount: instances)
+                    }
+                }
+            }
+        }
+        usePalace()
+        if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+    }
+}

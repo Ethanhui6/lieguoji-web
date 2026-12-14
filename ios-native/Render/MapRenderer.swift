@@ -223,65 +223,84 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Static buffers are shared by the title, game and restored worlds on this device.
-    private struct PrecinctAssets {
-        // Every existing centre retains one shared vertex buffer. Each
-        // alternate city uses a draw range in one packed index buffer.
-        let indices: MTLBuffer
-        let plots: MTLBuffer
-        let cuts: [Range<Int>]
-        let pieces: [Range<Int>]
-        let studySpans: [Int: [StudyReplacement]]
+    /// Built lazily per visible slot so cold launch allocates zero unused settlement buffers.
+    private final class PrecinctAssets {
+        struct SlotCut {
+            let mesh: MTLBuffer
+            let indices: MTLBuffer
+            let count: Int
+            let studySpans: [StudyReplacement]?
+        }
+        struct PlotAtlas {
+            let buffer: MTLBuffer
+            let pieces: [Range<Int>]
+        }
 
-        init?(device: MTLDevice, cores: [MTLBuffer], replacements: [Int: [StudyReplacement]]) {
-            var retainedStudies = [Int: [StudyReplacement]]()
-            var filtered: [UInt32] = []
-            var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
-            for slot in ranges.indices {
-                let id = slot / 2
-                let isCapitalModel = SettlementArchitecture.Model(rawValue: id - SettlementArt.count)?.capital == true
-                guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) || isCapitalModel else { continue }
-                let buffer = cores[slot]
-                let count = buffer.length / MemoryLayout<PalaceMesh.Vertex>.stride
-                let source = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
-                                                 count: count)
-                let start = filtered.count
-                let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
-                if let repl = replacements[slot] {
-                    let mapped = StudyGeometry.retainedSpans(repl, in: kept).map {
-                        StudyReplacement(kind: $0.kind, span: (start + $0.span.lowerBound)..<(start + $0.span.upperBound))
-                    }
-                    if !mapped.isEmpty { retainedStudies[slot] = mapped }
-                }
-                filtered.append(contentsOf:kept)
-                ranges[slot] = start..<filtered.count
+        private let device: MTLDevice
+        private var slotCuts = [Int: SlotCut]()
+        private var failedSlots = Set<Int>()
+        private var plotAtlas: PlotAtlas?
+
+        init(device: MTLDevice) {
+            self.device = device
+        }
+
+        func cut(for slot: Int, mesh: MTLBuffer, replacements: [StudyReplacement]?) -> SlotCut? {
+            if let cached = slotCuts[slot] { return cached }
+            if failedSlots.contains(slot) { return nil }
+            let id = slot / 2
+            let isCapitalModel = SettlementArchitecture.Model(rawValue: id - SettlementArt.count)?.capital == true
+            guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) || isCapitalModel else {
+                failedSlots.insert(slot)
+                return nil
             }
+            let count = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
+            let source = UnsafeBufferPointer(
+                start: mesh.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
+                count: count
+            )
+            let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
+            guard !kept.isEmpty else {
+                failedSlots.insert(slot)
+                return nil
+            }
+            let mapped = replacements.map { StudyGeometry.retainedSpans($0, in: kept) }
+            let spans = (mapped?.isEmpty == false) ? mapped : nil
+            let indexBuf = kept.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let start = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
+            }
+            guard let indexBuf else { return nil }
+            let entry = SlotCut(mesh: mesh, indices: indexBuf, count: kept.count, studySpans: spans)
+            slotCuts[slot] = entry
+            return entry
+        }
+
+        func plots() -> PlotAtlas? {
+            if let plotAtlas { return plotAtlas }
             var vertices: [PalaceMesh.Vertex] = []
             var geometry: [Range<Int>] = []
             for piece in SettlementPrecinct.Piece.allCases {
-                for palace in [false,true] {
-                    for detail in [false,true] {
+                for palace in [false, true] {
+                    for detail in [false, true] {
                         let start = vertices.count
                         vertices.append(contentsOf: SettlementPrecinct.mesh(piece, palace: palace, detail: detail))
                         geometry.append(start..<vertices.count)
                     }
                 }
             }
-            func upload<T>(_ values: [T]) -> MTLBuffer? {
-                values.withUnsafeBytes { raw in
-                    guard let start = raw.baseAddress else { return nil }
-                    return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
-                }
+            let buffer = vertices.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let start = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
             }
-            guard let indices = upload(filtered), let plots = upload(vertices) else { return nil }
-            self.indices = indices
-            self.plots = plots
-            self.cuts = ranges
-            self.pieces = geometry
-            self.studySpans = retainedStudies
+            guard let buffer else { return nil }
+            let atlas = PlotAtlas(buffer: buffer, pieces: geometry)
+            self.plotAtlas = atlas
+            return atlas
         }
     }
 
-    private struct PalaceAssets {
+    private final class PalaceAssets {
         static let firstLane = SettlementArchitecture.count * 2
         static let laneParts = 4
         static let firstGate = firstLane + laneParts * 2
@@ -293,13 +312,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // Preserve the 48-byte stride and 3072-byte maximum per 64 placements.
             var offset = SIMD4<Float>(0,0,1,0)
         }
+        private let device: MTLDevice
+        private let lock = NSLock()
         let pipeline: MTLRenderPipelineState
         let studyPipeline: MTLRenderPipelineState
         let depth: MTLDepthStencilState
         let baseSeaDepth: MTLDepthStencilState
-        let meshes: [MTLBuffer]
-        let precincts: PrecinctAssets?
-        let replacements: [Int: [StudyReplacement]]
+        private var cachedMeshes: [MTLBuffer?]
+        private var cachedReplacements = [Int: [StudyReplacement]]()
+        private var laneStrips = [Bool: MTLBuffer]()
+        private var marketGateMesh: MTLBuffer?
+        private let precincts: PrecinctAssets
 
         init?(device: MTLDevice, pipeline: MTLRenderPipelineState, studyPipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
@@ -308,64 +331,99 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             guard let depth = device.makeDepthStencilState(descriptor: ds) else { return nil }
             ds.depthCompareFunction = .less
             guard let sea = device.makeDepthStencilState(descriptor: ds) else { return nil }
-            var buffers: [MTLBuffer] = []
-            var spans = [Int: [StudyReplacement]]()
-            for shape in 0..<(Self.firstLane / 2) {
-                for detail in [false,true] {
-                    let slot = buffers.count
-                    var slotParts = [StudyReplacement]()
-                    let vertices = SettlementArchitecture.meshParts(shape, detail: detail) { part in
-                        slotParts.append(part)
-                    }
-                    if !slotParts.isEmpty {
-                        slotParts.sort { $0.span.lowerBound < $1.span.lowerBound }
-                        spans[slot] = slotParts
-                    }
-                    let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
-                        guard let p = bytes.baseAddress else { return nil }
-                        return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
-                    }
-                    guard let result else { return nil }
-                    buffers.append(result)
-                }
-            }
-            // Share one strip per paving material. Separate placements for
-            // the four sections keep each inline draw under Metal's 4 KiB limit.
-            for modern in [false,true] {
-                typealias C = SIMD3<Float>
-                var paving = [PalaceMesh.Vertex]()
-                func band(_ left: Float, _ right: Float, _ color: C) {
-                    for p in [SIMD2<Float>(left,0), SIMD2(right,0), SIMD2(right,1),
-                              SIMD2(left,0), SIMD2(right,1), SIMD2(left,1)] {
-                        paving.append(.init(site: SIMD4(p.x,p.y,0.012,0), paint: SIMD4(color,1)))
-                    }
-                }
-                let edge = modern ? C(0.81,0.80,0.75) : PalaceMesh.stone * 0.92
-                band(-0.16,-0.126,edge)
-                band(0.126,0.16,edge)
-                band(-0.126,0.126,modern ? C(0.65,0.65,0.62) : PalaceMesh.stone * 1.14)
-                guard let strip = paving.withUnsafeBytes({ raw -> MTLBuffer? in
-                    guard let base = raw.baseAddress else { return nil }
-                    return device.makeBuffer(bytes: base,length: raw.count,options: .storageModeShared)
-                }) else { return nil }
-                for _ in 0..<Self.laneParts { buffers.append(strip) }
-            }
-            // One optional mesh, one placement batch per side. Even a full
-            // viewport of walled towns stays within Metal's inline byte limit.
-            let gate = SettlementArchitecture.marketGate().withUnsafeBytes { bytes -> MTLBuffer? in
-                guard let start = bytes.baseAddress else { return nil }
-                return device.makeBuffer(bytes:start,length:bytes.count,options:.storageModeShared)
-            }
-            if let gate {
-                for _ in 0..<SettlementRoutes.gateCount { buffers.append(gate) }
-            }
+            self.device = device
             self.depth = depth
             self.baseSeaDepth = sea
             self.pipeline = pipeline
             self.studyPipeline = studyPipeline
-            self.meshes = buffers
-            replacements = spans
-            precincts = PrecinctAssets(device:device,cores:buffers,replacements:spans)
+            self.cachedMeshes = Array(repeating: nil, count: Self.slots)
+            self.precincts = PrecinctAssets(device: device)
+        }
+
+        private func makeLaneStrip(modern: Bool) -> MTLBuffer? {
+            if let existing = laneStrips[modern] { return existing }
+            typealias C = SIMD3<Float>
+            var paving = [PalaceMesh.Vertex]()
+            func band(_ left: Float, _ right: Float, _ color: C) {
+                for p in [SIMD2<Float>(left,0), SIMD2(right,0), SIMD2(right,1),
+                          SIMD2(left,0), SIMD2(right,1), SIMD2(left,1)] {
+                    paving.append(.init(site: SIMD4(p.x,p.y,0.012,0), paint: SIMD4(color,1)))
+                }
+            }
+            let edge = modern ? C(0.81,0.80,0.75) : PalaceMesh.stone * 0.92
+            band(-0.16,-0.126,edge)
+            band(0.126,0.16,edge)
+            band(-0.126,0.126,modern ? C(0.65,0.65,0.62) : PalaceMesh.stone * 1.14)
+            let strip = paving.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let base = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+            }
+            if let strip { laneStrips[modern] = strip }
+            return strip
+        }
+
+        private func makeMarketGate() -> MTLBuffer? {
+            if let marketGateMesh { return marketGateMesh }
+            let gate = SettlementArchitecture.marketGate().withUnsafeBytes { bytes -> MTLBuffer? in
+                guard let start = bytes.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: bytes.count, options: .storageModeShared)
+            }
+            marketGateMesh = gate
+            return gate
+        }
+
+        private func meshUnlocked(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
+            guard (0..<Self.slots).contains(slot) else { return nil }
+            if let cached = cachedMeshes[slot] {
+                return (cached, cachedReplacements[slot])
+            }
+            if slot < Self.firstLane {
+                let shape = slot / 2
+                let detail = slot % 2 == 1
+                var slotParts = [StudyReplacement]()
+                let vertices = SettlementArchitecture.meshParts(shape, detail: detail) { part in
+                    slotParts.append(part)
+                }
+                if !slotParts.isEmpty {
+                    slotParts.sort { $0.span.lowerBound < $1.span.lowerBound }
+                    cachedReplacements[slot] = slotParts
+                }
+                let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
+                    guard let p = bytes.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
+                }
+                guard let result else { return nil }
+                cachedMeshes[slot] = result
+                return (result, cachedReplacements[slot])
+            }
+            if slot < Self.firstGate {
+                let modern = slot >= Self.firstLane + Self.laneParts
+                guard let strip = makeLaneStrip(modern: modern) else { return nil }
+                cachedMeshes[slot] = strip
+                return (strip, nil)
+            }
+            guard let gate = makeMarketGate() else { return nil }
+            cachedMeshes[slot] = gate
+            return (gate, nil)
+        }
+
+        func mesh(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return meshUnlocked(for: slot)
+        }
+
+        func precinctCut(for slot: Int) -> PrecinctAssets.SlotCut? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = meshUnlocked(for: slot) else { return nil }
+            return precincts.cut(for: slot, mesh: entry.buffer, replacements: entry.replacements)
+        }
+
+        func precinctPlots() -> PrecinctAssets.PlotAtlas? {
+            lock.lock()
+            defer { lock.unlock() }
+            return precincts.plots()
         }
     }
 
@@ -812,7 +870,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.lakeCenters = [:]
         placedCities.removeAll()
         precinctDirty = true
-        approachBuffer = nil
+        approachVertexCount = 0
+        approachBufferPool.reset()
         visibleRoutes = nil
         roadSites.removeAll(keepingCapacity: true)
         settlementModels.removeAll(keepingCapacity: true)
@@ -829,14 +888,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var settlementModels: [SettlementLayout.Instance] = []
     private var roadSites: [SettlementLayout.Instance] = []
     private var visibleRoutes: SettlementRoutes?
-    private var approachBuffer: (buffer: MTLBuffer, count: Int)?
+    private let approachBufferPool = MapBufferPool()
+    private var approachVertexCount = 0
     private var settlementCapitals: [Int: Bool]?
     private(set) var drawnSettlements: [SettlementLayout.Instance] = []
     private var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
-    // Placements are in world coordinates. A pan or a passing unit needs only
-    // new uniforms. Keep the previous arrays until geometry, pins or light change.
+    // Placements are in world coordinates. A pan, zoom or dawn/dusk change needs only
+    // new uniforms. Keep the previous arrays until visible cities, era or gates change.
     private var placedCities: [SettlementLayout.Instance] = []
-    private var placedLight: Float = -1
     private var showsMarketGates = false
     private var activeCityBatches: [Int] = []
 
@@ -862,7 +921,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard precinctDirty || (!precinctIndex.isEmpty && !cities.isEmpty) || !shownPrecincts.isEmpty else { return }
         precinctDirty = false
         scratchPrecincts.removeAll(keepingCapacity: true)
-        if palaceAssets?.precincts != nil {
+        if palaceAssets != nil {
             for item in cities where precinctIndex[item.anchor] != nil {
                 guard settlementLayout?.firstCity[item.province] == item.city else { continue }
                 let projected = item.factor * Float(camera.scale)
@@ -934,19 +993,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
-        let light = uniforms.landTint.w
-        let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachBuffer != nil
-            && assets.meshes.count == PalaceAssets.slots
-        if placedLight != light || placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
+        let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachVertexCount > 0
+        if placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
             showsMarketGates = gates
             architectureEra = activeEra
-            prepareCityBatches(items, light:light)
+            prepareCityBatches(items)
         }
         encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
     }
 
-    private func prepareCityBatches(_ items: [SettlementLayout.Instance], light: Float) {
-        placedLight = light
+    private func prepareCityBatches(_ items: [SettlementLayout.Instance]) {
         placedCities = items
         for i in activeCityBatches { settlementBatches[i].removeAll(keepingCapacity:true) }
         activeCityBatches.removeAll(keepingCapacity:true)
@@ -964,7 +1020,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let rotation = item.quarterTurn
             let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1
             let rise: Float = item.shape == 3 ? 1 : 0.91 + Float((item.variation >> 3) % 7) * 0.025
-            let placement = PalaceAssets.Placement(scene: SIMD4(item.center.x,item.center.y,light,item.factor),
+            let placement = PalaceAssets.Placement(scene: SIMD4(item.center.x,item.center.y,0,item.factor),
                                                    basis: SIMD4(rotation.x,rotation.y,mirror,rise),
                                                    offset: SIMD4(item.grade.x,item.grade.y,1,1))
             if !shownPrecincts.isEmpty, shownPrecincts.contains(item.anchor),
@@ -1040,7 +1096,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         for slot in activeCityBatches {
-            let mesh = assets.meshes[slot]
+            guard let entry = assets.mesh(for: slot) else { continue }
+            let mesh = entry.buffer
             settlementBatches[slot].withUnsafeBytes { bytes in
                 guard let start = bytes.baseAddress else { return }
                 encoder.setVertexBytes(start, length: bytes.count, index: 3)
@@ -1057,7 +1114,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
                                            vertexCount:range.count,instanceCount:instances)
                 }
-                if let parts = assets.replacements[slot], !parts.isEmpty {
+                if let parts = entry.replacements, !parts.isEmpty {
                     var cursor = 0
                     for part in parts {
                         if let study = studies.detail(part.kind, device: device) {
@@ -1082,15 +1139,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
-        if let courts = assets.precincts {
+        if !activePrecinctBatches.isEmpty {
+            let plotAtlas = assets.precinctPlots()
             for slot in activePrecinctBatches {
                 precinctBatches[slot].withUnsafeBytes { bytes in
                     guard let start = bytes.baseAddress else { return }
                     let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
                     encoder.setVertexBytes(start, length: bytes.count, index: 3)
                     if slot < PalaceAssets.firstLane {
-                        let range = courts.cuts[slot]
-                        let mesh = assets.meshes[slot]
+                        guard let cut = assets.precinctCut(for: slot) else { return }
+                        let mesh = cut.mesh
                         var meshBound = false
                         func retained(_ slice: Range<Int>) {
                             guard !slice.isEmpty else { return }
@@ -1100,10 +1158,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 meshBound = true
                             }
                             encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
-                                indexBuffer:courts.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
+                                indexBuffer:cut.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
                         }
-                        if let parts = courts.studySpans[slot], !parts.isEmpty {
-                            var cursor = range.lowerBound
+                        if let parts = cut.studySpans, !parts.isEmpty {
+                            var cursor = 0
                             for part in parts {
                                 if let study = studies.detail(part.kind, device: device) {
                                     retained(cursor..<part.span.lowerBound)
@@ -1114,14 +1172,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                     cursor = part.span.upperBound
                                 }
                             }
-                            retained(cursor..<range.upperBound)
+                            retained(cursor..<cut.count)
                         } else {
-                            retained(range)
+                            retained(0..<cut.count)
                         }
-                    } else {
+                    } else if let plotAtlas {
                         usePalace()
-                        let range = courts.pieces[slot - PalaceAssets.firstLane]
-                        encoder.setVertexBuffer(courts.plots, offset: 0, index: 0)
+                        let range = plotAtlas.pieces[slot - PalaceAssets.firstLane]
+                        encoder.setVertexBuffer(plotAtlas.buffer, offset: 0, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound,
                                                vertexCount: range.count, instanceCount: instances)
                     }
@@ -2229,6 +2287,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         units.removeAll(keepingCapacity: false)
         colorBufferPool.reset()
         prevColorBufferPool.reset()
+        approachBufferPool.reset()
+        approachVertexCount = 0
         sweepVertexPool.reset()
         sweepIndexPool.reset()
         gpuFxPool.reset()
@@ -5096,13 +5156,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if cities != roadSites {
                 let visible = SettlementRoutes(cities, roads: roads, previous: visibleRoutes)
                 visibleRoutes = visible
-                approachBuffer = self.buffer(visible.mesh(for: cities), stride: 7)
+                let mesh = visible.mesh(for: cities)
+                if !mesh.isEmpty {
+                    let byteLen = mesh.count * MemoryLayout<Float>.stride
+                    if approachBufferPool.write(device: device, length: byteLen, capacity: max(4096, byteLen * 3 / 2), { buf in
+                        mesh.withUnsafeBytes { raw in
+                            if let base = raw.baseAddress { memcpy(buf.contents(), base, byteLen) }
+                        }
+                    }) != nil {
+                        approachVertexCount = mesh.count / 7
+                    } else {
+                        approachVertexCount = 0
+                    }
+                } else {
+                    approachVertexCount = 0
+                }
                 roadSites = cities
                 armyFramePending = !armySprites.isEmpty || armyFramePending
             }
         } else if visibleRoutes != nil {
             visibleRoutes = nil
-            approachBuffer = nil
+            approachVertexCount = 0
             roadSites.removeAll(keepingCapacity: true)
             armyFramePending = !armySprites.isEmpty || armyFramePending
         }
@@ -5121,7 +5195,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             alignPierPins(closeToPier ? cities : [])
             if drawFigures { armyFramePending = true }
         }
-        if precinctDirty || cities != drawnSettlements || lastPrecinctScale != camera.scale {
+        if precinctDirty || cities != drawnSettlements ||
+            (!precinctIndex.isEmpty && !cities.isEmpty && abs(camera.scale - lastPrecinctScale) >= 0.25) {
             lastPrecinctScale = camera.scale
             updatePrecinctPins(cities)
         }
@@ -5490,12 +5565,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // At 13× model footprints have settled. Cache until visible sites
             // change. Camera heading, pitch and the day clock are uniforms.
             if chart, camera.scale > 13, !cities.isEmpty {
-                if let approachBuffer {
+                if approachVertexCount > 0, let approachBuf = approachBufferPool.buffer {
                     u.alpha = Float(min(1, (camera.scale-13)/2))
                     encoder.setRenderPipelineState(approachPipeline)
-                    encoder.setVertexBuffer(approachBuffer.buffer, offset: 0, index: 0)
+                    encoder.setVertexBuffer(approachBuf, offset: 0, index: 0)
                     encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: approachBuffer.count)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: approachVertexCount)
+                    approachBufferPool.recordRead(in: buffer)
                     u.alpha = 1
                 }
             }

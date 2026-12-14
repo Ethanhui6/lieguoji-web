@@ -103,6 +103,8 @@ extension GameModel {
             remoteRTTMs = ms
         }
     }
+    /// 手动或自动切换至指定 ID 的推流专线（`tencent-8765` / `tencent-8443` / `tencent-443` / `lan-udp`）。返回是否切换成功。
+    @discardableResult
     func switchComputeRoute(_ routeId: String) async -> Bool {
         guard !routeSwitchBusy else {
             lastRouteSwitchError = "正在切换算力线路，请稍候…"

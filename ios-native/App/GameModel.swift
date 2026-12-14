@@ -291,8 +291,6 @@ import LieguojiCore
         set { if cloudLink.routeSwitchBusy != newValue { cloudLink.routeSwitchBusy = newValue } }
     }
 
-    /// 手动或自动切换至指定 ID 的推流专线（`tencent-8765` / `tencent-8443` / `tencent-443` / `lan-udp`）。返回是否切换成功。
-    @discardableResult
     /// v19.0.0 默认回归「纯本机原生算力优先（0ms 零延迟）」，彻底告别 3Mbps 云服带宽整形与 RTT 抖动卡顿；
     /// 远程计算降级为显式手动开启的实验项（使用独立 v19 键，确保旧版本自动升上来立刻恢复丝滑本机推演）。
     var autoRemote: Bool {

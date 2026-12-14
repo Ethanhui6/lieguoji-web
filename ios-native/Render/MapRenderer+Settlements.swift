@@ -6,7 +6,7 @@ extension MapRenderer {
 
     /// Static buffers are shared by the title, game and restored worlds on this device.
     /// Built lazily per visible slot so cold launch allocates zero unused settlement buffers.
-    private final class PrecinctAssets {
+    final class PrecinctAssets {
         struct SlotCut {
             let mesh: MTLBuffer
             let indices: MTLBuffer
@@ -218,7 +218,9 @@ extension MapRenderer {
             guard a.army >= 0, !a.crossing else { continue }
             let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
             let style = SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
-            let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : a.role
+            let role = UnitArt.role(a.unit)
+            let resolvedRole: String = (a.embarked || a.unit == "Transport") ? "Transport" : role
+            let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : resolvedRole
             let key = FieldMiniatures.choose(style: style, era: activeEra, role: modelRole, unit: a.unit, landing: false)
             if !key.kind.water && a.embarked { continue }
             if StudyKind.miniature(for: key, unit: a.unit, era: activeEra) == kind {

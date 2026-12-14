@@ -4,7 +4,7 @@ import LieguojiCore
 
 /// v16.4.0：三缓冲环形池（3-Slot Triple-Buffered Ring Pool），彻底消除 120Hz ProMotion 连续两帧未完工时的 CPU-GPU 竞态重分配抖动。
 final class MapBufferPool {
-    private struct Slot {
+    struct Slot {
         let buffer: MTLBuffer
         var lastRead: MTLCommandBuffer?
     }
@@ -125,7 +125,7 @@ struct ScrollMountLayout {
     }
 }
 
-private final class ScrollTextures: @unchecked Sendable {
+final class ScrollTextures: @unchecked Sendable {
     struct Set {
         let silk: MTLTexture
         let roller: MTLTexture
@@ -172,7 +172,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 易主逐顶点平滑渐变（LieguojiCore.LandFade）。
     let fadePipeline: MTLRenderPipelineState
     var previousColors: MTLBuffer?
-    private(set) var landFade = LandFade()
+    var landFade = LandFade()
     var fadeOnRecolor = false
     /// 统一单调渲染时钟（秒）。
     let clockStart = CACurrentMediaTime()
@@ -455,7 +455,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
-    private struct DenseBadge {
+    struct DenseBadge {
         let ratio: Float
         let text: String
         let color: RGB?
@@ -1856,7 +1856,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     /// v16.4.0：客户端 120Hz 路径参数化航位推演器（Path-Parametric Dead Reckoner）
-    private struct PathMotionState {
+    struct PathMotionState {
         var hash: UInt32
         var points: [SIMD2<Float>]
         var cumDist: [Float]

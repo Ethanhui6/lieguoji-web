@@ -244,9 +244,9 @@ final class MapOverlayStore {
     var activeTradeRouteCount: Int = 0
     var legendSpotlightColor: String? = nil
     var viewLegend: [MapViewData.Entry] = []
-    var customImages: [MapImage] = []
-    var customLabels: [MapLabel] = []
-    var catalog = Catalog()
+    var customImages: [GameModel.MapImage] = []
+    var customLabels: [GameModel.MapLabel] = []
+    var catalog = GameModel.Catalog()
     var previewInputsRevision: Int = 0
 
     func reset() {

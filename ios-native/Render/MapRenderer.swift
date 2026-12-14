@@ -682,16 +682,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return bank.point == point && SettlementArt.quay(item.shape,sea:true,lake:false,
                     alternate:item.alternateQuay) == SettlementArt.coast
             }
-        case .gate:
+        case .gate, .imperialHall:
             return drawnSettlements.contains { $0.shape == 3 && $0.detailed && $0.anchor == point }
         case .dome:
             return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
                 architecture.sites[$0.city].place == .shanghai }
-        case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .orduPalace, .potala, .andesSun, .teocalli:
+        case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .onionCathedral, .orduPalace, .potala, .andesSun, .teocalli:
             return drawnSettlements.contains { item in
                 guard item.shape == 3, item.detailed, item.anchor == point,
                       architecture.sites.indices.contains(item.city) else { return false }
-                let style = architecture.sites[item.city].style
+                let site = architecture.sites[item.city]
+                if kind == .onionCathedral { return site.slavic }
+                if site.slavic { return false }
+                let style = site.style
                 switch kind {
                 case .cathedral: return style == 1 || style == 14
                 case .mosque: return style == 5

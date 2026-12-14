@@ -66,7 +66,11 @@ enum PalaceMesh {
         }
     }
 
-    static func make(detail: Bool, markingSouthGate: ((Range<Int>) -> Void)? = nil) -> [Vertex] {
+    static func make(
+        detail: Bool,
+        markingSouthGate: ((Range<Int>) -> Void)? = nil,
+        markingMainHall: ((Range<Int>) -> Void)? = nil
+    ) -> [Vertex] {
         var out = [Vertex]()
         out.reserveCapacity(detail ? 72000 : 20000)
         func face(_ a: V, _ b: V, _ c: V, _ d: V, _ color: V, lamp: Float = 0, kind: Float = 0) {
@@ -295,6 +299,7 @@ enum PalaceMesh {
         }
         floor(0,-1.68,3.44,2.91,0.06,stone*1.04)
         // Three terraces and a double-eaved hall above the north court.
+        let hallStart = out.count
         for step in 0..<3 {
             let k = Float(step)
             block(0,-2.12,1.93-k*0.12,1.38-k*0.10,0.06+k*0.087,0.087,stone*1.27)
@@ -305,6 +310,7 @@ enum PalaceMesh {
             let k = Float(step)
             block(0,-1.46+k*0.095,0.69,0.13,0.06,0.245-k*0.038,stone*1.35)
         }
+        if detail { markingMainHall?(hallStart..<out.count) }
         hall(0,-0.43,1.29,0.46,0.06,0.39,ochre,grand:true)
         return out
     }

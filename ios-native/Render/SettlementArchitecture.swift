@@ -17,7 +17,7 @@ enum SettlementArchitecture {
         case coastalDepot, riverArcade
         case capitalWestern, capitalIslamic, capitalClassical
         case capitalJapanese, capitalKorean, capitalIndian, capitalSoutheastAsia
-        case capitalNordic, capitalSteppe, capitalTibetan, capitalInca, capitalAztec
+        case capitalNordic, capitalSlavic, capitalSteppe, capitalTibetan, capitalInca, capitalAztec
 
         var id: Int { SettlementArt.count + rawValue }
         var capital: Bool {
@@ -82,6 +82,7 @@ enum SettlementArchitecture {
             case .capitalIndian: return "天竺圣都 · 砂岩锡卡拉神庙、阶井水池与大理石穹亭"
             case .capitalSoutheastAsia: return "南洋水都 · 吴哥五塔莲花佛殿、护城圣池与金塔藏经阁"
             case .capitalNordic: return "北境厅堡 · 维京龙头木石大殿、圆塔木栅与鎏金教堂"
+            case .capitalSlavic: return "罗斯圣都 · 红砖克里姆林燕尾城垣、彩绘洋葱顶大教堂与钟楼商廊"
             case .capitalSteppe: return "草原汗庭 · 八角御台黄金大帐、苏鲁锭旗阵与仪仗毡帐"
             case .capitalTibetan: return "雪域日光城 · 阶梯白台布达拉红宫、金顶佛殿与白塔群"
             case .capitalInca: return "安第斯太阳都 · 巨石梯田太阳神庙、圆形梯井与石渠"
@@ -120,6 +121,7 @@ enum SettlementArchitecture {
         let populated: Bool
         let reserves: Bool
         var pattern: Int = 0
+        var slavic: Bool = false
     }
     struct Index: Sendable {
         var sites = [Site]()
@@ -146,6 +148,13 @@ enum SettlementArchitecture {
                 let terrain = map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].terrain : ""
                 let mountain = terrain == "mountain" || terrain == "highland" || terrain == "hills"
                 let style = styles.indices.contains(p) ? styles[p] : 1
+                let culture: String = {
+                    guard map.meta.provinces.indices.contains(p) else { return "" }
+                    let nid = map.meta.provinces[p].nation
+                    guard map.meta.nations.indices.contains(nid) else { return "" }
+                    return map.meta.nations[nid].culture.lowercased()
+                }()
+                let isSlavic = culture == "slavic" || culture == "russian" || culture == "polish"
                 let seed = city.id.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
                 var pattern = Int((seed >> 12) % 3)
                 if !mountain, abs(city.x) < 1e7, abs(city.y) < 1e7 {
@@ -165,7 +174,8 @@ enum SettlementArchitecture {
                 sites.append(Site(style: style,
                                   place: Place(city.name), upland: mountain, junction: roads[i] >= 3,
                                   populated: (trade?.population ?? 0) >= urban,
-                                  reserves: (trade?.grain ?? 0) >= reserve, pattern: pattern))
+                                  reserves: (trade?.grain ?? 0) >= reserve, pattern: pattern,
+                                  slavic: isSlavic))
             }
         }
 
@@ -176,6 +186,7 @@ enum SettlementArchitecture {
             let site = sites[city]
             if capital {
                 guard !modern else { return Plan() }
+                if site.slavic { return Plan(.capitalSlavic) }
                 switch site.style {
                 case 1, 14: return Plan(.capitalWestern)
                 case 4: return Plan(.capitalJapanese)
@@ -283,6 +294,22 @@ enum SettlementArchitecture {
     /// Single-span meshes route directly through `marking:`; multi-span meshes (e.g. Imperial
     /// Capital South Gate + Main Hall) emit multiple sorted non-overlapping `StudyReplacement` entries.
     static func meshParts(_ id: Int, detail: Bool, marking: ((StudyReplacement) -> Void)? = nil) -> [PalaceMesh.Vertex] {
+        if id == 3 {
+            var spans = [StudyReplacement]()
+            let original = PalaceMesh.make(
+                detail: detail,
+                markingSouthGate: { spans.append(StudyReplacement(kind: .gate, span: $0)) },
+                markingMainHall: { spans.append(StudyReplacement(kind: .imperialHall, span: $0)) }
+            )
+            let court = CityMasonry(detail)
+            court.imperialSteps()
+            if detail {
+                for item in spans.sorted(by: { $0.span.lowerBound < $1.span.lowerBound }) {
+                    marking?(item)
+                }
+            }
+            return original + court.vertices
+        }
         let slot = id * 2 + (detail ? 1 : 0)
         return mesh(id, detail: detail) { span in
             if let kind = StudyKind.building(slot: slot) {
@@ -313,6 +340,7 @@ enum SettlementArchitecture {
         case .capitalIndian: return CapitalIndian.make(detail: detail, markingCenterpiece: marking)
         case .capitalSoutheastAsia: return CapitalSoutheastAsia.make(detail: detail, markingCenterpiece: marking)
         case .capitalNordic: return CapitalNordic.make(detail: detail, markingCenterpiece: marking)
+        case .capitalSlavic: return CapitalSlavic.make(detail: detail, markingCenterpiece: marking)
         case .capitalSteppe: return CapitalSteppe.make(detail: detail, markingCenterpiece: marking)
         case .capitalTibetan: return CapitalTibetan.make(detail: detail, markingCenterpiece: marking)
         case .capitalInca: return CapitalInca.make(detail: detail, markingCenterpiece: marking)

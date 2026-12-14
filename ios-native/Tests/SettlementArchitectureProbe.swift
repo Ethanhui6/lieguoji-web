@@ -170,6 +170,12 @@ import LieguojiCore
             let modCap = index.plan(city: 0, era: "ww2", modern: true, capital: true, waterfront: false, alternate: false)
             precondition(modCap == Arch.Plan())
         }
+        // Slavic / Orthodox civilizations route to bespoke Kremlin & Onion-Dome Capital without shifting SettlementArt IDs.
+        index.sites = [.init(style: 7, place: .ordinary, upland: false, junction: false, populated: true, reserves: false, slavic: true)]
+        let slavicCap = index.plan(city: 0, era: "ancient", modern: false, capital: true, waterfront: false, alternate: false)
+        precondition(slavicCap == Arch.Plan(.capitalSlavic), "Capital route mismatch for slavic")
+        selected.insert(Model.capitalSlavic.id)
+        precondition(index.plan(city: 0, era: "ww2", modern: true, capital: true, waterfront: false, alternate: false) == Arch.Plan())
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)
     }

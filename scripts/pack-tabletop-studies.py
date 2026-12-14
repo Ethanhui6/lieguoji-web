@@ -53,6 +53,13 @@ PHASE2_B_SOURCES = (
     ("20_teocalli/budget-6000.glb", "2cf0f2b8dc60533bbf0dadcde8e20a921e569069399f9b138ea0f48b741799cd",
      "20_teocalli/palette-6000.json", "a7db5bf18caa37a25a5e3e08abddf29a5dec520324d46a5fea88b62bae07c708"),
 )
+# Phase 3 Batch A offline Blender 4.5.17 LTS sculpted capitals (LGM2 smooth normals, 0 Tripo credits).
+PHASE3_A_SOURCES = (
+    ("21_imperial_hall/budget-6000.glb", "0279211ac5aa15dde3cf7efbe06638b11adb92bb768c8f92cb3a0284650d50ea",
+     "21_imperial_hall/palette-6000.json", "13dc6ee198d29a0ce3c76827a8af97e417378815bbdc0713c748afb008b6c608"),
+    ("22_onion_cathedral/budget-6000.glb", "2abd3c580c6bcc690a0d4a1395c9c7450fd6dcdb653f1a706ccf51842abe04b5",
+     "22_onion_cathedral/palette-6000.json", "7d2b38e0d9ffe43c5f8f6280664ae2a8b83fbb4240673f881a3a2a2f926423fd"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -312,7 +319,8 @@ def main():
     parser.add_argument("source", type=Path, help="Reviewed Blender 04_lod directory")
     parser.add_argument("--pilot", type=Path, default=None, help="Optional pilot_capitals/04_lod directory")
     parser.add_argument("--phase2", type=Path, default=None, help="Optional blender_phase2_capitals root directory")
-    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format (lgm1 or lgm2 smooth normals)")
+    parser.add_argument("--phase3", type=Path, default=None, help="Optional blender_phase3_units_landmarks root directory")
+    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format for Phase 1-2 (Phase 3 always uses lgm2)")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
@@ -341,9 +349,21 @@ def main():
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p2_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal, lgm_format=args.format)
+    p3_dir = args.phase3
+    if p3_dir is None:
+        candidate = args.source.parents[1] / "blender_phase3_units_landmarks"
+        if candidate.is_dir():
+            p3_dir = candidate
+    if p3_dir is not None:
+        base_kind = len(SOURCES) + len(PILOT_SOURCES) + len(PHASE2_A_SOURCES) + len(PHASE2_B_SOURCES)
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_A_SOURCES):
+            kind = base_kind + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
+            products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)) + extra
+    budget = (4_200_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

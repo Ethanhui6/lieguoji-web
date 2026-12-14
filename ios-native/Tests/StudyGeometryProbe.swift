@@ -136,40 +136,54 @@ import Foundation
                 precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
                 precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
             } else {
-                let ids = (0..<SettlementArchitecture.count).filter { StudyKind.building(slot:$0*2+1) == kind }
-                precondition(ids.count == 1)
+                let ids = (0..<SettlementArchitecture.count).filter { StudyKind.buildings(slot:$0*2+1).contains(kind) }
+                precondition(ids.count == 1, "Expected 1 settlement slot for \(kind.name), got \(ids)")
                 let id = ids[0]
-                precondition(StudyKind.building(slot:id*2) == nil)
-                var spans = [Range<Int>]()
-                _ = SettlementArchitecture.mesh(id,detail:false) { _ in fatalError("low-detail cut") }
-                base = SettlementArchitecture.mesh(id,detail:true) { spans.append($0) }
-                precondition(spans.count == 1)
-                let span = spans[0]
+                precondition(StudyKind.buildings(slot:id*2).isEmpty)
+                var parts = [StudyReplacement]()
+                _ = SettlementArchitecture.meshParts(id,detail:false) { _ in fatalError("low-detail cut") }
+                base = SettlementArchitecture.meshParts(id,detail:true) { parts.append($0) }
+                let matched = parts.filter { $0.kind == kind }
+                precondition(matched.count == 1, "Missing span for \(kind.name)")
+                let span = matched[0].span
                 precondition(span.lowerBound % 3 == 0 && span.count % 3 == 0 && span.upperBound <= base.count)
                 replacement = base
                 replacement.replaceSubrange(span,with:part)
-                if kind == .gate {
+                if kind == .gate || kind == .imperialHall {
+                    precondition(parts.count == 2 && parts[0].span.upperBound <= parts[1].span.lowerBound)
                     let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }
-                    guard let cut = StudyGeometry.retainedSpan(span,in:kept) else { fatalError("temple yard") }
+                    let retained = StudyGeometry.retainedSpans(parts, in: kept)
+                    precondition(retained.count == 2)
+                    guard let cut = StudyGeometry.retainedSpan(span,in:kept) else { fatalError("\(kind.name) temple yard") }
                     precondition(kept[cut].map(Int.init) == Array(span))
                     precondition(StudyGeometry.retainedSpan(span,in:[]) == nil)
-                    // Clip every triangle to the entire lower arch, not just a
-                    // sample at ground level, and keep the full street unobstructed.
-                    var clearance: Float = 1
-                    for i in stride(from:0,to:part.count,by:3) {
-                        var left = Float.infinity, right = -Float.infinity
-                        for j in 0..<3 {
-                            let a = part[i+j].site, b = part[i+(j+1)%3].site
-                            if a.z <= 0.57 { left = min(left,a.x); right = max(right,a.x) }
-                            if (a.z <= 0.57) != (b.z <= 0.57) {
-                                let x = a.x + (b.x-a.x)*(0.57-a.z)/(b.z-a.z)
-                                left = min(left,x); right = max(right,x)
+                    if kind == .gate {
+                        // Clip every triangle to the entire lower arch, not just a
+                        // sample at ground level, and keep the full street unobstructed.
+                        var clearance: Float = 1
+                        for i in stride(from:0,to:part.count,by:3) {
+                            var left = Float.infinity, right = -Float.infinity
+                            for j in 0..<3 {
+                                let a = part[i+j].site, b = part[i+(j+1)%3].site
+                                if a.z <= 0.57 { left = min(left,a.x); right = max(right,a.x) }
+                                if (a.z <= 0.57) != (b.z <= 0.57) {
+                                    let x = a.x + (b.x-a.x)*(0.57-a.z)/(b.z-a.z)
+                                    left = min(left,x); right = max(right,x)
+                                }
                             }
+                            if left <= right { clearance = min(clearance,max(left,-right)) }
                         }
-                        if left <= right { clearance = min(clearance,max(left,-right)) }
+                        print("arch clear half width",clearance,"height 0.57")
+                        precondition(clearance >= 0.31)
+                    } else {
+                        // Imperial Hall sits on the z = 0.06 north court clear of side halls (±0.955) and foregate (-0.66).
+                        precondition(part.allSatisfy { v in
+                            let p = v.site
+                            let r = hypot(hypot(p.x, p.y), p.z)
+                            return abs(p.x) <= 0.97 && p.y >= -2.85 && p.y <= -1.05 && p.z >= 0.05 && p.z < 1.85 && r < 5.83
+                        })
+                        precondition(part.contains { $0.site.w > 0.75 })
                     }
-                    print("arch clear half width",clearance,"height 0.57")
-                    precondition(clearance >= 0.31)
                 } else if kind == .wharf {
                     let feet = part.filter { $0.site.z < 0.125 }
                     precondition(!feet.isEmpty && feet.allSatisfy {
@@ -180,7 +194,7 @@ import Foundation
                 } else if kind == .dome {
                     precondition(part.allSatisfy { $0.site.x > 0.39 && $0.site.x < 2.47 && $0.site.y > 0.53 && $0.site.y < 2.1 })
                 } else {
-                    // Pilot sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
+                    // Sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
                     let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }
                     guard let cut = StudyGeometry.retainedSpan(span,in:kept) else { fatalError("\(kind.name) precinct") }
                     precondition(kept[cut].map(Int.init) == Array(span))
@@ -196,7 +210,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 3800*1024)
+        precondition(total < 4600*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

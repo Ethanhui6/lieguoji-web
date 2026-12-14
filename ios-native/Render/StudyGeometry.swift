@@ -6,6 +6,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case foot, gate, dome, wharf, cathedral, mosque, temple
     case tenshu, geunjeongjeon, shikhara, angkor, nordicHall, orduPalace
     case potala, andesSun, teocalli
+    case imperialHall, onionCathedral
 
     var name: String {
         switch self {
@@ -25,6 +26,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .potala: return "potala"
         case .andesSun: return "andes_sun"
         case .teocalli: return "teocalli"
+        case .imperialHall: return "imperial_hall"
+        case .onionCathedral: return "onion_cathedral"
         }
     }
 
@@ -42,6 +45,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.capitalIndian.id: return .shikhara
         case SettlementArchitecture.Model.capitalSoutheastAsia.id: return .angkor
         case SettlementArchitecture.Model.capitalNordic.id: return .nordicHall
+        case SettlementArchitecture.Model.capitalSlavic.id: return .onionCathedral
         case SettlementArchitecture.Model.capitalSteppe.id: return .orduPalace
         case SettlementArchitecture.Model.capitalTibetan.id: return .potala
         case SettlementArchitecture.Model.capitalInca.id: return .andesSun
@@ -51,7 +55,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
     }
 
     static func buildings(slot: Int) -> [Self] {
-        building(slot: slot).map { [$0] } ?? []
+        guard slot % 2 == 1 else { return [] }
+        if slot / 2 == 3 { return [.gate, .imperialHall] }
+        return building(slot: slot).map { [$0] } ?? []
     }
 
     /// Inverse of the linear scale applied in `place(_:)` so LGM2 normals stay unit-accurate.
@@ -64,6 +70,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .shikhara: return SIMD3(1 / 1.44, 1 / 1.26, 1 / 1.44)
         case .andesSun: return SIMD3(1 / 1.72, 1 / 1.56, 1 / 1.72)
         case .teocalli: return SIMD3(1 / 1.58, 1 / 1.46, 1 / 1.60)
+        case .imperialHall: return SIMD3(1 / 1.90, 1 / 2.02, 1 / 1.94)
+        case .onionCathedral: return SIMD3(1 / 1.58, 1 / 1.58, 1 / 1.60)
         default: return SIMD3(1, 1, 1)
         }
     }
@@ -131,6 +139,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .teocalli:
             // Rests flush on the CapitalAztec Sacred Precinct terrace (z = 0.220, 2.24x1.84).
             v.site = SIMD4(p.x * 1.58, -1.88 + p.y * 1.46, 0.218 + p.z * 1.60, p.w)
+        case .imperialHall:
+            // Rests flush on the PalaceMesh north court stone pavement (z = 0.060, clear of side halls ±0.955 and foregate y = -0.66).
+            v.site = SIMD4(p.x * 1.90, -1.96 + p.y * 2.02, 0.058 + p.z * 1.94, p.w)
+        case .onionCathedral:
+            // Rests flush on the CapitalSlavic Red-Square sanctuary terrace (z = 0.220, 2.24x1.84) with circular onion domes.
+            v.site = SIMD4(p.x * 1.58, -1.86 + p.y * 1.58, 0.218 + p.z * 1.60, p.w)
         }
     }
 }
@@ -390,6 +404,26 @@ struct StudyGeometry {
                 trim.block(sx, -1.68, 1.32, 0.12, 0.12, 0.08, torch, lamp: 1.06)
                 trim.block(sx * 1.4, -1.18, 0.42, 0.09, 0.09, 0.08, torch, lamp: 0.98)
             }
+        case .imperialHall:
+            // Warm palace veranda lanterns, grand throne-hall lattice glow & flanking imperial bronze braziers.
+            let imperial = SIMD3<Float>(0.99, 0.78, 0.34)
+            trim.face(SIMD3(-0.52, -1.52, 0.64), SIMD3(0.52, -1.52, 0.64),
+                      SIMD3(0.52, -1.52, 0.90), SIMD3(-0.52, -1.52, 0.90), imperial, 0, 1.04)
+            for sx in [-0.62, 0.62] as [Float] {
+                trim.block(sx, -1.32, 0.48, 0.11, 0.11, 0.08, imperial, lamp: 1.05)
+                trim.block(sx * 0.72, -1.96, 1.34, 0.12, 0.12, 0.05, imperial, lamp: 0.98)
+            }
+        case .onionCathedral:
+            // Warm candlelit sanctuary portal & overhead golden cupola lanterns visible from tabletop zoom.
+            let candle = SIMD3<Float>(0.99, 0.76, 0.32)
+            trim.face(SIMD3(-0.14, -1.24, 0.30), SIMD3(0.14, -1.24, 0.30),
+                      SIMD3(0.14, -1.24, 0.56), SIMD3(-0.14, -1.24, 0.56), candle, 0, 1.04)
+            for sx in [-0.46, 0.46] as [Float] {
+                for sy in [-2.28, -1.44] as [Float] {
+                    trim.block(sx, sy, 0.92, 0.10, 0.10, 0.05, candle, lamp: 1.02)
+                }
+            }
+            trim.block(0, -1.86, 1.54, 0.12, 0.12, 0.06, candle, lamp: 1.06)
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
         let trimVerts = trim.v

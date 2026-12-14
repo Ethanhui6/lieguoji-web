@@ -49,6 +49,17 @@ struct ProvinceSheet: View {
         case found(war: Bool)
         case holy
         case grant(to: Int)
+        case transferOccupation(to: Int)
+    }
+
+    private struct SovereignInfo {
+        let nation: Int
+        let name: String
+        let color: Color
+        let polity: String?
+        let culture: String?
+        let capitalCity: Int?
+        let alive: Bool
     }
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
@@ -75,23 +86,63 @@ struct ProvinceSheet: View {
         GameFeel.shared.notify(e == nil ? .success : .error)
     }
 
+    private func cleanText(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
     private func liveNationName(_ index: Int, map: WorldMap) -> String? {
         if let live = model.state?.nations, live.indices.contains(index),
-           let name = live[index].name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+           let name = cleanText(live[index].name) {
             return name
         }
         guard map.meta.nations.indices.contains(index) else { return nil }
-        let fallback = map.meta.nations[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return fallback.isEmpty ? nil : fallback
+        return cleanText(map.meta.nations[index].name)
     }
 
     private func liveNationColor(_ index: Int, map: WorldMap) -> Color? {
         if let live = model.state?.nations, live.indices.contains(index),
-           let css = live[index].color?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
+           let css = cleanText(live[index].color) {
             return Names.color(css)
         }
-        guard map.meta.nations.indices.contains(index) else { return nil }
-        return Names.color(map.meta.nations[index].color)
+        guard map.meta.nations.indices.contains(index),
+              let fallback = cleanText(map.meta.nations[index].color) else { return nil }
+        return Names.color(fallback)
+    }
+
+    private func resolveSovereign(_ owner: Int, map: WorldMap) -> SovereignInfo? {
+        guard owner >= 0 else { return nil }
+        let live = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
+        let opening = map.meta.nations.indices.contains(owner) ? map.meta.nations[owner] : nil
+        guard live != nil || opening != nil else { return nil }
+        let name = liveNationName(owner, map: map) ?? "国名待定"
+        return SovereignInfo(
+            nation: owner,
+            name: name,
+            color: liveNationColor(owner, map: map) ?? Theme.ink2,
+            polity: cleanText(live?.polity) ?? cleanText(opening?.polity),
+            culture: cleanText(live?.culture) ?? cleanText(opening?.culture),
+            capitalCity: live?.capital ?? opening?.capital,
+            alive: live?.alive ?? true
+        )
+    }
+
+    private func grantCandidates(in state: GameState, map: WorldMap, owner: Int) -> [Int] {
+        state.nations.indices.filter { idx in
+            state.nations[idx].alive && idx != owner && MilitaryOverview.resolvedNationName(idx, state: state, map: map) != nil
+        }
+    }
+
+    private func transferOccupationCandidates(in state: GameState, map: WorldMap, owner: Int) -> [Int] {
+        let enemies: Set<Int> = (owner >= 0 && state.nations.indices.contains(owner))
+            ? Set(state.nations[owner].enemies)
+            : []
+        return state.nations.indices.filter { idx in
+            state.nations[idx].alive
+                && idx != owner
+                && !enemies.contains(idx)
+                && MilitaryOverview.resolvedNationName(idx, state: state, map: map) != nil
+        }
     }
 
     private func startRename(_ target: RenameTarget, current: String) {
@@ -178,25 +229,48 @@ struct ProvinceSheet: View {
 
     private func enact(_ decree: Decree) {
         guard decreeRequest == nil else { return }
-        let request = UUID(), world = model.worldID, epoch = model.worldEpoch
+        let request = UUID(), world = model.worldID, epoch = model.worldEpoch, targetProvince = province
         decreeRequest = request
         Task { @MainActor in
             @MainActor func active() -> Bool {
-                decreeRequest == request && model.worldID == world && model.worldEpoch == epoch
+                decreeRequest == request
+                    && model.worldID == world
+                    && model.worldEpoch == epoch
+                    && province == targetProvince
             }
             guard active() else { return }
             defer { if decreeRequest == request { decreeRequest = nil } }
             let error: String?, success: String
             switch decree {
             case let .found(war):
-                error = await model.foundNation(province, war: war)
+                error = await model.foundNation(targetProvince, war: war)
                 success = war ? "已举兵" : "新国已立"
             case .holy:
-                error = await model.setHolyProvince(province)
+                error = await model.setHolyProvince(targetProvince)
                 success = "已定为圣地"
             case let .grant(nation):
-                error = await model.grant(province: province, to: nation)
+                guard let state = model.state, let map = model.map,
+                      state.owners.indices.contains(targetProvince),
+                      grantCandidates(in: state, map: map, owner: state.owners[targetProvince]).contains(nation) else {
+                    report("所选国家已变更，请重新选择。", "")
+                    return
+                }
+                error = await model.grant(province: targetProvince, to: nation)
                 success = "已划入所选国家"
+            case let .transferOccupation(nation):
+                guard let state = model.state, let map = model.map, state.owners.indices.contains(targetProvince) else {
+                    report("当前状态已变更，请重试。", "")
+                    return
+                }
+                let liveOwner = state.owners[targetProvince]
+                guard let liveInfo = info, liveInfo.owner != liveInfo.controller,
+                      liveInfo.controller == liveOwner,
+                      transferOccupationCandidates(in: state, map: map, owner: liveOwner).contains(nation) else {
+                    report("所选国家或占领状态已变更，请重新选择。", "")
+                    return
+                }
+                error = await model.edit("transferOccupation", ["province": targetProvince, "to": nation])
+                success = "已移交占领权"
             }
             guard active() else { return }
             report(error, success)
@@ -317,7 +391,7 @@ struct ProvinceSheet: View {
         if let map = model.map, map.meta.provinces.indices.contains(province) {
             let p = map.meta.provinces[province]
             let owner = model.state.flatMap { $0.owners.indices.contains(province) ? $0.owners[province] : nil } ?? p.nation
-            let nation = owner >= 0 && owner < map.meta.nations.count ? map.meta.nations[owner] : nil
+            let sovereign = resolveSovereign(owner, map: map)
             let world = model.worldID
             let reading: ProvinceBattleSnapshot? = bodyReady ? model.state.map { state in
                 let attacker = ProvinceSiegeReport(state: state, province: province, info: info)?.siege.attacker
@@ -329,22 +403,23 @@ struct ProvinceSheet: View {
             let siege = reading?.siege
             let port = model.state?.ports?.first(where: { $0.province == province })
             let holyOf = model.state?.holy?.first(where: { $0.province == province })
-            let isCapital = nation.map { map.meta.cities.indices.contains($0.capital) && map.meta.cities[$0.capital].province == province } ?? false
+            let isCapital = sovereign?.capitalCity.map {
+                map.meta.cities.indices.contains($0) && map.meta.cities[$0].province == province
+            } ?? false
 
-            let ownerState = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
-            let lex = LocalizationEngine.lexicon(culture: ownerState?.culture ?? nation?.culture, polity: ownerState?.polity ?? nation?.polity, style: nil)
+            let lex = LocalizationEngine.lexicon(culture: sovereign?.culture, polity: sovereign?.polity, style: nil)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     SheetHeader(
                         title: p.name,
                         subtitle: [Self.terrainLine(info, p.terrain, port: port != nil), region?.name].compactMap { $0 }.joined(separator: " · "),
-                        color: owner >= 0 ? liveNationColor(owner, map: map) : nil,
+                        color: sovereign?.color ?? (owner >= 0 ? liveNationColor(owner, map: map) : nil),
                         seal: lex.adminUnit
                     )
 
                     // 1. 置顶主权国家大卡：第 0 帧即呈现，点击任意处直达「国家详情」
-                    ViewBoundary { sovereignHeroCard(map: map, provinceName: p.name, owner: owner, nation: nation, info: info) }
+                    ViewBoundary { sovereignHeroCard(map: map, provinceName: p.name, owner: owner, sovereign: sovereign, info: info) }
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                     // 2. 三页签清晰分层：概览与快捷 / 地利战况 / 政区编辑
@@ -428,11 +503,11 @@ struct ProvinceSheet: View {
 
                         switch tab {
                         case .overview:
-                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf) }
+                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, sovereign: sovereign, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf) }
                         case .military:
                             ViewBoundary { militarySection(map: map, owner: owner) }
                         case .admin:
-                            ViewBoundary { adminSection(map: map, p: p, owner: owner, nation: nation, port: port, isCapital: isCapital, holyOf: holyOf) }
+                            ViewBoundary { adminSection(map: map, p: p, owner: owner, sovereign: sovereign, port: port, isCapital: isCapital, holyOf: holyOf) }
                         }
                     }
                 }
@@ -541,11 +616,14 @@ struct ProvinceSheet: View {
                 nameEditor(target, provinceName: p.name)
             }
             .onChange(of: "\(world)-\(model.worldEpoch)-\(province)") { _, _ in
+                battleVisit = nil
                 nameRequest = nil
                 decreeRequest = nil
                 pressMenu = nil
                 granting = false
                 grantTarget = -1
+                transferringOcc = false
+                transferOccTarget = -1
                 renameTarget = nil
                 nameDraft = ""
                 nameFailure = nil
@@ -623,23 +701,26 @@ struct ProvinceSheet: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         SheetHeader(title: "划入他国", subtitle: "\(p.name)划入所选国家，法理与实控同时转移", seal: "绘")
                         if let state = model.state {
+                            let candidates = grantCandidates(in: state, map: map, owner: owner)
+                            let validTarget = candidates.contains(grantTarget)
                             Group2 {
-                                NationGrid(map: map, nations: state.nations.indices.filter { state.nations[$0].alive && $0 != owner && $0 < map.meta.nations.count }, selection: $grantTarget).padding(14)
+                                liveNationGrid(map: map, state: state, nations: candidates, selection: $grantTarget)
                                 Divider2()
                                 Button {
-                                    guard grantTarget >= 0, decreeRequest == nil else { return }
+                                    guard validTarget, decreeRequest == nil else { return }
+                                    let target = grantTarget
                                     granting = false
-                                    enact(.grant(to: grantTarget))
+                                    enact(.grant(to: target))
                                 } label: {
                                     HStack(spacing: 6) {
                                         InkIcon(glyph: .brush, size: 15, weight: 1.8)
                                         Text("确认划入")
                                     }
-                                        .font(Theme.section)
-                                        .frame(maxWidth: .infinity).padding(.vertical, 13)
-                                        .foregroundStyle(grantTarget < 0 ? Theme.ink2 : Theme.seal)
+                                    .font(Theme.section)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 13)
+                                    .foregroundStyle(!validTarget || decreeRequest != nil ? Theme.ink2 : Theme.seal)
                                 }
-                                .buttonStyle(.giltPrimary).disabled(grantTarget < 0 || decreeRequest != nil)
+                                .buttonStyle(.giltPrimary).disabled(!validTarget || decreeRequest != nil)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -653,20 +734,16 @@ struct ProvinceSheet: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         SheetHeader(title: "移交占领权", subtitle: "仅移交\(p.name)战时实控权，法理归属保留至和约裁定", seal: "交")
                         if let state = model.state {
-                            let enemies: Set<Int> = (owner >= 0 && state.nations.indices.contains(owner)) ? Set(state.nations[owner].enemies) : []
-                            let candidates = state.nations.indices.filter {
-                                state.nations[$0].alive && $0 != owner && !enemies.contains($0) && $0 < map.meta.nations.count
-                            }
+                            let candidates = transferOccupationCandidates(in: state, map: map, owner: owner)
+                            let validTarget = candidates.contains(transferOccTarget)
                             Group2 {
-                                NationGrid(map: map, nations: candidates, selection: $transferOccTarget).padding(14)
+                                liveNationGrid(map: map, state: state, nations: candidates, selection: $transferOccTarget)
                                 Divider2()
                                 Button {
-                                    let t = transferOccTarget; transferringOcc = false
-                                    Task {
-                                        let err = await model.edit("transferOccupation", ["province": province, "to": t])
-                                        report(err, "已移交占领权")
-                                        await reloadNow()
-                                    }
+                                    guard validTarget, decreeRequest == nil else { return }
+                                    let t = transferOccTarget
+                                    transferringOcc = false
+                                    enact(.transferOccupation(to: t))
                                 } label: {
                                     HStack(spacing: 6) {
                                         InkIcon(glyph: .brush, size: 15, weight: 1.8)
@@ -674,9 +751,9 @@ struct ProvinceSheet: View {
                                     }
                                     .font(Theme.section)
                                     .frame(maxWidth: .infinity).padding(.vertical, 13)
-                                    .foregroundStyle(transferOccTarget < 0 ? Theme.ink2 : Theme.seal)
+                                    .foregroundStyle(!validTarget || decreeRequest != nil ? Theme.ink2 : Theme.seal)
                                 }
-                                .buttonStyle(.giltPrimary).disabled(transferOccTarget < 0)
+                                .buttonStyle(.giltPrimary).disabled(!validTarget || decreeRequest != nil)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -796,28 +873,93 @@ struct ProvinceSheet: View {
         .buttonStyle(PressStyle())
     }
 
+    @ViewBuilder
+    private func liveNationGrid(map: WorldMap, state: GameState, nations: [Int], selection: Binding<Int>) -> some View {
+        if nations.isEmpty {
+            Text("当前无可选择的存世国家")
+                .font(Theme.body)
+                .foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+        } else {
+            let columns = Array(
+                repeating: GridItem(.flexible(), spacing: 8),
+                count: typeSize >= .xxLarge ? 1 : 2
+            )
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(nations, id: \.self) { idx in
+                    let on = selection.wrappedValue == idx
+                    let title = MilitaryOverview.resolvedNationName(idx, state: state, map: map) ?? "未明"
+                    let tint = MilitaryOverview.resolvedNationColor(idx, state: state, map: map)
+                    Button {
+                        GameFeel.shared.tap()
+                        selection.wrappedValue = idx
+                    } label: {
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(tint)
+                                .frame(width: 6, height: 18)
+                                .accessibilityHidden(true)
+                            Text(title)
+                                .font(Theme.body)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
+                                .lineLimit(typeSize >= .xxLarge ? 2 : 1)
+                                .minimumScaleFactor(0.8)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if on {
+                                PhosphorIcon(glyph: .check, size: 13, weight: .fill)
+                                    .foregroundStyle(Theme.tealInk)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                        .background(
+                            on ? Theme.mark : Theme.folioSurface,
+                            in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                .stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.75)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(14)
+        }
+    }
+
     // MARK: - 置顶所属国家主权大卡
 
     @ViewBuilder
-    private func sovereignHeroCard(map: WorldMap, provinceName: String, owner: Int, nation: WorldMeta.Nation?, info: ProvinceInfo?) -> some View {
-        if let n = nation {
-            let tint = liveNationColor(owner, map: map) ?? Names.color(n.color)
-            let ownerName = liveNationName(owner, map: map) ?? n.name
-            let liveOwner = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
-            let polityKey = liveOwner?.polity ?? n.polity
-            let cultureKey = liveOwner?.culture ?? n.culture
-            Button {
+    private func sovereignHeroCard(map: WorldMap, provinceName: String, owner: Int, sovereign: SovereignInfo?, info: ProvinceInfo?) -> some View {
+        if let sovereign {
+            let metaParts = [
+                sovereign.polity.map { Names.polity[$0] ?? $0 },
+                sovereign.culture.map { Names.culture[$0] ?? $0 }
+            ].compactMap { $0 }.filter { !$0.isEmpty }
+            let baseMeta = metaParts.isEmpty ? (sovereign.alive ? "当前存世政权" : "已亡政权") : metaParts.joined(separator: " · ")
+            Button { [world = model.worldID, epoch = model.worldEpoch] in
+                guard model.worldID == world, model.worldEpoch == epoch else { return }
                 GameFeel.shared.tap()
-                openNation(owner)
+                openNation(sovereign.nation)
             } label: {
                 GiltOutlinedCard(padding: 13) {
                     HStack(spacing: 12) {
                         Rectangle()
-                            .fill(tint)
+                            .fill(sovereign.color)
                             .frame(width: 3, height: 38)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 7) {
-                                Text(ownerName).font(Theme.serif(18.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                                Text(sovereign.name).font(Theme.serif(18.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                                if !sovereign.alive {
+                                    PaperTag(text: "已亡", color: Theme.ink2, size: 10.5)
+                                }
                                 if let info, info.core == true {
                                     Text("核心")
                                         .font(Theme.sans(10.8))
@@ -831,7 +973,7 @@ struct ProvinceSheet: View {
                                 }
                                 return ""
                             }()
-                            Text("\(Names.polity[polityKey] ?? polityKey) · \(Names.culture[cultureKey] ?? cultureKey)\(legalNote)")
+                            Text("\(baseMeta)\(legalNote)")
                                 .font(Theme.caption).foregroundStyle(Theme.ink2)
                                 .lineLimit(typeSize >= .xxLarge ? 3 : 2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -850,7 +992,7 @@ struct ProvinceSheet: View {
                 }
             }
             .buttonStyle(.giltStandard)
-            if let info, info.owner != info.controller {
+            if sovereign.alive, let info, info.owner != info.controller {
                 HStack(spacing: 8) {
                     Text("战时占领")
                         .font(Theme.sans(11))
@@ -858,9 +1000,11 @@ struct ProvinceSheet: View {
                         .giltMarkHighlight()
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "移交占领权", icon: .crown, compact: true) {
-                        transferOccTarget = (info.owner >= 0 && info.owner != owner) ? info.owner : -1
+                        let eligible = model.state.map { transferOccupationCandidates(in: $0, map: map, owner: owner) } ?? []
+                        transferOccTarget = eligible.contains(info.owner) ? info.owner : -1
                         transferringOcc = true
                     }
+                    .disabled(decreeRequest != nil)
                 }
                 .padding(.top, 2)
             }
@@ -897,9 +1041,9 @@ struct ProvinceSheet: View {
     // MARK: - 概览与驻军
 
     @ViewBuilder
-    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
+    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, sovereign: SovereignInfo?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
         // 一屏直达的 4 项触感快捷按钮
-        if nation != nil {
+        if sovereign?.alive == true {
             Group {
                 if typeSize.isAccessibilitySize {
                     VStack(spacing: 8) {
@@ -974,7 +1118,7 @@ struct ProvinceSheet: View {
                 Group2 {
                     ForEach(armies) { army in
                         Button { [epoch = model.worldEpoch] in revealArmy(army, in: world, epoch: epoch) } label: {
-                            ArmyRow(map: map, army: army)
+                            ArmyRow(map: map, army: army, liveTint: liveNationColor(army.nation, map: map))
                         }
                         .buttonStyle(.giltRow)
                         if army.id != armies.last?.id { Divider2() }
@@ -1497,11 +1641,10 @@ struct ProvinceSheet: View {
     // MARK: - 政区与编辑（全对齐 AlignedMetaRow）
 
     @ViewBuilder
-    private func adminSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, port: GameState.Port?, isCapital: Bool, holyOf: GameState.Holy?) -> some View {
+    private func adminSection(map: WorldMap, p: WorldMeta.Province, owner: Int, sovereign: SovereignInfo?, port: GameState.Port?, isCapital: Bool, holyOf: GameState.Holy?) -> some View {
         let legalOwnerIndex = (info?.owner).flatMap { $0 >= 0 ? $0 : nil } ?? owner
         let legalNationName = legalOwnerIndex >= 0 ? liveNationName(legalOwnerIndex, map: map) : nil
-        let ownerName = owner >= 0 ? liveNationName(owner, map: map) : nil
-        let liveOwner = (model.state?.nations.indices.contains(owner) == true) ? model.state?.nations[owner] : nil
+        let ownerName = sovereign?.name ?? (owner >= 0 ? liveNationName(owner, map: map) : nil)
         let capitalStatus = isCapital ? "国都" : (region?.center == province ? "区域中心" : "普通州郡")
         let canAdjustCapitalRole = (owner >= 0 && !isCapital && map.meta.cities.contains(where: { $0.province == province })) || (region != nil && region?.center != province)
 
@@ -1560,13 +1703,15 @@ struct ProvinceSheet: View {
                 Divider2()
                 AlignedMetaRow(label: "圣地归属", value: (Names.religion[h.religion] ?? h.religion) + "圣地", icon: .religion, valueColor: Theme.seal)
             }
-            if let n = nation {
-                let polityKey = liveOwner?.polity ?? n.polity
-                let cultureKey = liveOwner?.culture ?? n.culture
-                Divider2()
-                AlignedMetaRow(label: "所属政体", value: Names.polity[polityKey] ?? polityKey, icon: .polity)
-                Divider2()
-                AlignedMetaRow(label: "主体文化", value: Names.culture[cultureKey] ?? cultureKey, icon: .culture)
+            if let sovereign {
+                if let polityKey = sovereign.polity {
+                    Divider2()
+                    AlignedMetaRow(label: "所属政体", value: Names.polity[polityKey] ?? polityKey, icon: .polity)
+                }
+                if let cultureKey = sovereign.culture {
+                    Divider2()
+                    AlignedMetaRow(label: "主体文化", value: Names.culture[cultureKey] ?? cultureKey, icon: .culture)
+                }
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)

@@ -234,15 +234,24 @@ extension MapRenderer {
             float zBand = alt*0.17 + ridge*1.6 + debris*0.42;
             float gouge = 1.0-smoothstep(0.035,0.18,abs(fract(zBand)-0.5));
             float slope = saturate(length(normal.xy)*1.72 + grade*0.31);
-            float cover = smoothstep(41.0,57.0,alt) * in.finish.y;
+            // Reveal relief with the same continuous grades as the mesh.
+            // Its height and the supports for trees never change here.
+            float close = in.finish.y;
+            float rise = smoothstep(0.04,0.49,slope)*smoothstep(0.05,0.90,u.fxParams.x);
+            float cover = smoothstep(41.0,57.0,alt) * (close + 0.68*close*(1.0-close)*rise);
             if (cover < 0.003) discard_fragment();
             float facet = (ridge-0.5)*0.26 + (debris-0.5)*0.13;
-            float litFace = saturate(dot(normal,float3(-0.65,-0.63,0.426))+facet);
+            // Reinforce broad shoulders using only shared vertex normals.
+            // The narrow per-triangle rock highlights stay independently capped.
+            float facing = dot(in.color.xy,float2(-0.7071,-0.7071));
+            float aspect = facing*rsqrt(0.029+facing*facing);
+            float light = dot(normal,float3(-0.65,-0.63,0.426)) + facet;
+            float litFace = saturate(light + aspect*rise*0.19);
             float3 woodland = mix(float3(0.22,0.315,0.226),float3(0.52,0.55,0.338),ridge);
             float3 slate = mix(float3(0.245,0.287,0.316),float3(0.63,0.539,0.404),ridge);
             float3 rock = mix(woodland,slate,saturate(smoothstep(52.0,73.0,alt)*0.90+slope*0.54));
             rock *= 0.94+(debris-0.47)*0.35-gouge*slope*0.23;
-            float residue = meltingSnow(xy,smoothstep(32.0,85.0,alt),1.0-litFace,u,drifts);
+            float residue = meltingSnow(xy,smoothstep(32.0,85.0,alt),1.0-saturate(light),u,drifts);
             float drift = max(weather.r,residue*(1.0-max(weather.b,weather.g)))*u.fxParams2.y;
             float snowline = alt + 9.0*ridge + 4.0*debris - slope*8.0 + 19.0*drift;
             float snow = smoothstep(74.0,88.0,snowline) * smoothstep(0.46,0.91,normal.z);

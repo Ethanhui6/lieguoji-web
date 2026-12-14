@@ -164,6 +164,9 @@ extension MapEngraving {
             let drop = k < 0 ? 0 : h - Float(map.elevation[k])
             let gain = Float(map.elevation[j]) - h
             let depth = min(1, 0.14 + (h - 48) * 0.016 + min(drop+gain,22) * 0.012)
+            // A long, shallow saddle needs less separation than a short
+            // descent into a gorge. Equal-height plateaus keep the old wash.
+            let cut = min(1,(drop+gain)/max(8,0.76*distance+0.24*step))
             let bright = RGB(hex: h >= 75 ? 0xF8F1DE : 0xECDCBB)
             let dark = RGB(hex: 0x38433E)
             // Both shoulders start at one stone colour. Warm and cool
@@ -176,7 +179,17 @@ extension MapEngraving {
                 guard length > 0.05 else { return }
                 let side = Point(-v.y, v.x) / length
                 let sun = side.x + side.y > 0 ? -side : side
+                let aspect = min(1,abs(side.x+side.y)*0.70710678)
                 let strength = (0.54 + abs(side.x + side.y) * 0.32) * opacity
+                // Colour and coverage interpolate separately. Their product
+                // peaks halfway down each shoulder. Recover that peak with
+                // the measured relief, keeping the crest and foot continuous.
+                let separation = cut*(0.66+0.34*aspect)
+                let light = RGB(bright.r+(1-bright.r)*separation,
+                                bright.g+(1-bright.g)*separation*0.82,
+                                bright.b+(1-bright.b)*separation*0.62)
+                let shade = RGB(dark.r*(1-0.58*separation),dark.g*(1-0.45*separation),
+                                dark.b*(1-0.26*separation))
                 var last = start, day = start, night = start
                 var prev: Float = 0
                 for t in 1...steps {
@@ -186,9 +199,9 @@ extension MapEngraving {
                     let extent = width * (0.17 + profile * (1.27 - f * 0.49))
                     let lit = center + sun * (extent * 0.84)
                     let lee = center - sun * extent
-                    let alpha = profile * strength * 0.43
-                    m.slope(last, center, lit, day, bright, prev, alpha, crest:stone)
-                    m.slope(last, center, lee, night, dark, prev, alpha, crest:stone)
+                    let alpha = profile * strength * (0.43 + 0.27*separation)
+                    m.slope(last, center, lit, day, light, prev, alpha, crest:stone)
+                    m.slope(last, center, lee, night, shade, prev, alpha, crest:stone)
                     last = center
                     day = lit
                     night = lee

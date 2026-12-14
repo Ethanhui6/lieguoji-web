@@ -171,6 +171,26 @@ final class CoastGeometryTests: XCTestCase {
         XCTAssertGreaterThan(lit,0)
     }
 
+    func testGorgeShouldersRespondToTheActualDrop() throws {
+        var map = try world()
+        map.biome = [UInt8](repeating:0,count:map.cellCount)
+        // Keep the same high spine on each run. Only alter its dry neighbours.
+        func strongest(_ map: WorldMap) -> Float {
+            let v = MapLayers.relief(map).vertices
+            var peak: Float = 0
+            for i in stride(from:0,to:v.count,by:72) {
+                let difference = (v[i+14]-v[i+50])*v[i+11]*0.25
+                peak = max(peak,difference)
+            }
+            return peak
+        }
+        for i in 0..<map.cellCount where map.isLand(i) { map.elevation[i] = 76 }
+        let shelf = strongest(map)
+        for i in 0..<map.cellCount where map.isLand(i) && i.isMultiple(of:3) { map.elevation[i] = 46 }
+        XCTAssertGreaterThan(shelf,0)
+        XCTAssertGreaterThan(strongest(map),shelf*1.5)
+    }
+
     func testEngravingIsDeterministicAndRoadsRespectWater() throws {
         let map = try world()
         let coast = MapEngraving.CoastIndex(map)

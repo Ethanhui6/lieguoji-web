@@ -4,7 +4,7 @@ import Foundation
 /// placement. Nothing in here can change a city, road, unit or simulation tick.
 enum StudyKind: Int, CaseIterable, Sendable {
     case foot, gate, dome, wharf, cathedral, mosque, temple
-    case tenshu, geunjeongjeon
+    case tenshu, geunjeongjeon, shikhara, angkor
 
     var name: String {
         switch self {
@@ -17,6 +17,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .temple: return "temple"
         case .tenshu: return "tenshu"
         case .geunjeongjeon: return "geunjeongjeon"
+        case .shikhara: return "shikhara"
+        case .angkor: return "angkor"
         }
     }
 
@@ -31,6 +33,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.capitalClassical.id: return .temple
         case SettlementArchitecture.Model.capitalJapanese.id: return .tenshu
         case SettlementArchitecture.Model.capitalKorean.id: return .geunjeongjeon
+        case SettlementArchitecture.Model.capitalIndian.id: return .shikhara
+        case SettlementArchitecture.Model.capitalSoutheastAsia.id: return .angkor
         default: return nil
         }
     }
@@ -77,6 +81,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .geunjeongjeon:
             // Rests flush on the CapitalKorean Woldae royal forecourt terrace (z = 0.240, 2.30x1.74).
             v.site = SIMD4(p.x * 1.92, -1.86 + p.y * 1.92, 0.238 + p.z * 1.92, p.w)
+        case .shikhara:
+            // Rests flush on the CapitalIndian sandstone Jagati sanctuary platform (z = 0.240, 2.20x1.78).
+            v.site = SIMD4(p.x * 1.44, -1.88 + p.y * 1.26, 0.238 + p.z * 1.44, p.w)
+        case .angkor:
+            // Rests flush on the CapitalSoutheastAsia cruciform gallery plinth (z = 0.220, 2.24x1.84).
+            v.site = SIMD4(p.x * 1.80, -1.88 + p.y * 1.80, 0.218 + p.z * 1.80, p.w)
         }
     }
 }
@@ -245,6 +255,16 @@ struct StudyGeometry {
             let glow = SIMD3<Float>(0.95, 0.76, 0.38)
             trim.face(SIMD3(-0.46, -1.42, 0.62), SIMD3(0.46, -1.42, 0.62),
                       SIMD3(0.46, -1.42, 0.84), SIMD3(-0.46, -1.42, 0.84), glow, 0, 1.02)
+        case .shikhara:
+            // Warm sanctuary diya oil-lamp glow inside the south pillared mandapa entrance.
+            let glow = SIMD3<Float>(0.98, 0.74, 0.30)
+            trim.face(SIMD3(-0.14, -1.28, 0.44), SIMD3(0.14, -1.28, 0.44),
+                      SIMD3(0.14, -1.28, 0.68), SIMD3(-0.14, -1.28, 0.68), glow, 0, 1.04)
+        case .angkor:
+            // Warm sanctuary lantern glow at the south gopura shrine entrance.
+            let glow = SIMD3<Float>(0.96, 0.75, 0.32)
+            trim.face(SIMD3(-0.14, -1.18, 0.52), SIMD3(0.14, -1.18, 0.52),
+                      SIMD3(0.14, -1.18, 0.76), SIMD3(-0.14, -1.18, 0.76), glow, 0, 1.02)
         }
         for vertex in trim.v {
             corners.append(UInt16(points.count))

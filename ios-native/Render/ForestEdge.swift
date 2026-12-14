@@ -177,7 +177,7 @@ struct LandscapePlots {
     // Lots are indexed by city. XY is the corrected dry centre, Z the
     // maximum district and landing radius across eras. Zero means unknown.
     static func prepare(_ map: WorldMap, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil,
-                        lots: [SIMD3<Float>] = []) -> Self {
+                        lots: [SIMD3<Float>] = [], historical: Bool = false) -> Self {
         let n = map.cellCount
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
@@ -197,12 +197,14 @@ struct LandscapePlots {
                   p.z > 0, p.z.isFinite else { return nil }
             return p
         }
+        var seats = [Int:P]()
         for (i,city) in map.meta.cities.enumerated() {
             let p = P(city.x,city.y)
             blocked.reserve(p,p,margin:15)
             bankReserve?.reserveTown(p,radius:15)
             if let lot = footprint(i) {
                 let at = P(lot.x,lot.y)
+                if historical, seats[city.province] == nil { seats[city.province] = at }
                 // A crown fits in one unit. Keep an additional margin at
                 // the wall, plus the link back to the true order anchor.
                 woods?.reserveTown(at,radius:lot.z+1.55)
@@ -306,7 +308,7 @@ struct LandscapePlots {
         // ridge vertex scan, and the existing field quota for accepted beds.
         var terraces = [Int:Site]()
         if relief != nil && !map.rivers.isEmpty {
-            cells.take(256) { i in
+            cells.take(historical && woods != nil && !seats.isEmpty ? 128 : 256) { i in
                 guard riverBench(i), !cliff[i] else { return false }
                 let p = P(map.sites[2*i],map.sites[2*i+1])
                 let h = hash(i), g = grades[i]
@@ -325,6 +327,44 @@ struct LandscapePlots {
                 return true
             }
         }
+        // A high, level river basin may be classified as a continuous
+        // snowfield by the coarse climate grid, even under an occupied
+        // town. Reserve only a few nearby dry earthen beds. Never reuse
+        // this exception for an uninhabited slope or a distant summit.
+        var basins = [SIMD2<Int>:[Int]]()
+        func bucket(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/8),Int(p.y/8)) }
+        var catchment = [Int:P]()
+        if historical, relief != nil, woods != nil, !seats.isEmpty, !map.rivers.isEmpty {
+            // At close zoom the visible valley can cross a provincial
+            // boundary. Keep the actual capital in reach on either bank.
+            var capitals = [SIMD2<Int>:[P]]()
+            func district(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/20),Int(p.y/20)) }
+            for nation in map.meta.nations.prefix(1024) {
+                guard let lot = footprint(nation.capital) else { continue }
+                let p = P(lot.x,lot.y), key = district(p)
+                for x in -1...1 { for y in -1...1 {
+                    capitals[SIMD2(key.x+x,key.y+y),default:[]].append(p)
+                } }
+            }
+            func reserve(_ i: Int, capital: Bool, range: Float = 20) -> Bool {
+                let province = Int(map.province[i])
+                guard terraces[i] == nil, catchment[i] == nil, seats[province] != nil,
+                      map.elevation[i] >= 44, !cliff[i],
+                      (3...8).contains(map.biome[i]) || (10...11).contains(map.biome[i]) else { return false }
+                let c = P(map.sites[2*i],map.sites[2*i+1])
+                let seat = capital ? capitals[district(c)]?.first(where:{ hypot(c.x-$0.x,c.y-$0.y) < 20 }) : seats[province]
+                guard let town = seat, hypot(c.x-town.x,c.y-town.y) < range, water.nearest(to:c,within:14) != nil else { return false }
+                let key = bucket(c)
+                for x in -1...1 { for y in -1...1 { basins[SIMD2(key.x+x,key.y+y),default:[]].append(i) } }
+                catchment[i] = town
+                return true
+            }
+            let quota = min(128,256-terraces.count)
+            cells.take(min(quota,96)) { reserve($0,capital:true,range:12) }
+            cells.take(min(quota,112)-catchment.count) { reserve($0,capital:true) }
+            cells.take(quota-catchment.count) { reserve($0,capital:false) }
+        }
+        var seatsLeft = catchment.count
         cells.take(2048) { i in
             guard terraces[i] == nil else { return false }
             let onRidge = map.elevation[i] >= 44
@@ -336,7 +376,7 @@ struct LandscapePlots {
             }
             // Keep the settled plots already earmarked for crop beds.
             let center = P(map.sites[i*2],map.sites[i*2+1])
-            if plain(i) && hash(i) & 3 != 0 && !blocked.contains(center) { return false }
+            if plain(i) && hash(i) & 3 != 0 && !(woods?.contains(center) ?? blocked.contains(center)) { return false }
             guard var site = kind.placement(center,biome:map.biome[i],roll:hash(i+90_001),
                                             phase:phase,cover:cover[i],onRidge:onRidge)
             else { return false }
@@ -350,7 +390,7 @@ struct LandscapePlots {
                   water.nearest(to:p,within:radius+0.12) == nil else { return false }
             if onRidge {
                 // Terraces and vegetation share the same support budget.
-                guard high.count < 2048 else { return false }
+                guard high.count < 2048-seatsLeft else { return false }
                 high.insert(p)
             }
             if kind == .pine && !onRidge { result.trees.append(site) }
@@ -360,13 +400,34 @@ struct LandscapePlots {
         func ordered(_ a: Site, _ b: Site) -> Bool { a.x == b.x ? a.y < b.y : a.x < b.x }
         // Scan the already uploaded, CPU-readable mesh once off the main
         // thread. Store only chosen supports, never a second terrain mesh.
-        if let relief, !high.isEmpty {
+        if let relief, !high.isEmpty || seatsLeft > 0 {
             for vertex in relief where vertex.site.w >= 44 && vertex.paint.z > 0.94 {
                 let p = P(vertex.site.x,vertex.site.y)
-                guard high.remove(p) != nil else { continue }
                 let grade = -P(vertex.paint.x,vertex.paint.y) / vertex.paint.z
+                if high.remove(p) == nil {
+                    // Include actual subdivision points between sites. These
+                    // have the same height and normal as the visible ridge.
+                    guard seatsLeft > 0, vertex.paint.z > 0.990, vertex.site.z > 0,
+                          p.x >= 0, p.y >= 0, p.x < map.width, p.y < map.height,
+                          let choices = basins[bucket(p)], woods?.contains(p) == false else { continue }
+                    var found = false
+                    for i in choices where terraces[i] == nil {
+                        let h = hash(i), scale = 0.86+0.002*Float((h >> 8) & 63)
+                        let radius = 1.51*scale
+                        guard let town = catchment[i],
+                              hypot(town.x-p.x,town.y-p.y) <= 18,
+                              inside(p,i,radius:radius), let bank = water.nearest(to:p,within:8.5),
+                              hypot(bank.x-p.x,bank.y-p.y) > radius+0.25 else { continue }
+                        let turn = hypot(grade.x,grade.y) > 0.03 ? atan2(-grade.x,grade.y) : atan2(bank.x-p.x,p.y-bank.y)
+                        terraces[i] = Site(p.x,p.y,scale,turn)
+                        seatsLeft -= 1
+                        found = true
+                        break
+                    }
+                    if !found { continue }
+                }
                 result.supports[p] = SIMD4(grade.x,grade.y,vertex.site.z,vertex.site.w)
-                if high.isEmpty { break }
+                if high.isEmpty && seatsLeft == 0 { break }
             }
             // No underlying triangle or a steep normal: leave the pass clear.
             if !high.isEmpty {
@@ -482,7 +543,7 @@ struct LandscapePlots {
             let scale = 0.76 + 0.004*Float((h >> 8) & 63)
             let radius = 1.51 * scale
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                  !blocked.contains(p), woods?.contains(p) != true, spaceForField(p),
+                  !(woods?.contains(p) ?? blocked.contains(p)), spaceForField(p),
                   inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { return false }
             let g = grades[i]
             let inclination = hypot(g.x,g.y)

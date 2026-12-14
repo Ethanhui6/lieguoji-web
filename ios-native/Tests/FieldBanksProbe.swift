@@ -25,17 +25,30 @@ import LieguojiCore
                 lots[city] = SIMD3(center.x,center.y,radius)
             }
             let relief = MountainRelief(map)
+            let historical = file.contains("sui_tang_618") || file.contains("china_1931")
             func build() -> LandscapePlots {
-                relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots) }
+                relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots,historical:historical) }
             }
             let plots = build()
             precondition(plots.fields == build().fields && plots.fields.count <= 1024 && plots.supports.count <= 2048)
             var benches = 0
             if let nation = map.meta.nations.first(where: { $0.culture == "chinese" && map.meta.cities.indices.contains($0.capital) }) {
                 let city = map.meta.cities[nation.capital]
-                let halfHeight = Float(2622/24.0 / cos(MapCamera.tabletopPitch(at:12)))
-                let visible = plots.fields.filter { abs($0.x-city.x) <= 1206/24.0 && abs($0.y-city.y) <= halfHeight }
-                print("capital",city.name,"fields in 1206x2622 at scale 12",min(32,visible.count))
+                // MapCamera.scale measures screen points, not pixels. Use
+                // the actual gate and daylight headings from the phone tour.
+                for (scale,heading) in [(12.0,0.0),(34.0,-0.43)] {
+                    let camera = MapCamera(centerX:Double(city.x),centerY:Double(city.y),scale:scale)
+                        .oriented(heading:heading,pitch:MapCamera.tabletopPitch(at:scale))
+                    let visible = plots.fields.filter { site in
+                        let p = camera.toScreen(x:Double(site.x),y:Double(site.y),viewport:(402,874))
+                        let height = Double(plots.supports[SIMD2(site.x,site.y)]?.z ?? 0)
+                        let f = min(1,max(0,(scale-8)/12))
+                        let y = p.y - height*f*f*(3-2*f)*camera.basis.w*scale
+                        return p.x >= 0 && p.x < 402 && y >= 0 && y < 874
+                    }
+                    if file.hasSuffix("sui_tang_618.lgj"), city.name == "长安" { precondition(!visible.isEmpty) }
+                    print("capital",city.name,"fields in 402x874 pt at scale",scale,min(32,visible.count))
+                }
             }
             let settled = Set(map.meta.cities.map(\.province))
             for site in plots.fields {
@@ -44,8 +57,13 @@ import LieguojiCore
                 if onBench {
                     benches += 1
                     let anchor = plots.supports[p]!
-                    precondition((3...4).contains(map.biome[cell]) && (44...60).contains(map.elevation[cell]))
-                    precondition(anchor.z > 0 && anchor.w == Float(map.elevation[cell]) && hypot(anchor.x,anchor.y) < 0.15)
+                    precondition((3...8).contains(map.biome[cell]) || (10...11).contains(map.biome[cell]))
+                    precondition(anchor.z > 0 && anchor.w >= 44 && hypot(anchor.x,anchor.y) < 0.15)
+                    if map.elevation[cell] > 60 || map.biome[cell] > 4 {
+                        precondition(historical)
+                        precondition(lots.contains { $0.z > 0 && hypot($0.x-p.x,$0.y-p.y) <= 18 })
+                        precondition(water.nearest(to:p,within:8.5) != nil)
+                    }
                     precondition(water.nearest(to:p,within:9.5) != nil)
                 } else {
                     precondition((3...8).contains(map.biome[cell]) && (21...34).contains(map.elevation[cell]))
@@ -56,7 +74,7 @@ import LieguojiCore
                 for (i,city) in map.meta.cities.enumerated() {
                     let lot = lots[i]
                     if lot.z > 0 { precondition(hypot(lot.x-p.x,lot.y-p.y) > lot.z+1.55) }
-                    precondition(hypot(city.x-p.x,city.y-p.y) > (onBench && lot.z > 0 ? 2 : 15))
+                    precondition(hypot(city.x-p.x,city.y-p.y) > (lot.z > 0 ? 2 : 15))
                 }
                 let dx = SIMD2(cos(site.w),sin(site.w))*site.z
                 let dy = SIMD2(-dx.y,dx.x)

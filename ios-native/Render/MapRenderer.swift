@@ -470,6 +470,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var drewSummit = false
     private var landscapePlots = LandscapePlots()
     private var groveAttempt: UInt?
+    private var groveRegion = ""
     private var groveBatch = [PalaceAssets.Placement]()
     private static let groveMesh = ForestEdge.mesh()
     private static let groundMeshes = GroundPatch.allCases.map { $0.mesh() }
@@ -479,6 +480,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
+        // A loaded map can receive its region after its first frame.
+        // Never keep a completed (or in-flight) layout for the old region.
+        let region = activeHistoricalRegion
+        if groveRegion != region {
+            groveRegion = region
+            groveAttempt = nil
+            landscapePlots = LandscapePlots()
+        }
         guard !released, !ridgeBusy, groveAttempt != layoutGeneration else { return }
         guard settlementLayout != nil || map.meta.cities.isEmpty else { prepareSettlementLayout(); return }
         let generation = layoutGeneration, source = map, relief = ridges?.vertices
@@ -494,14 +503,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if let relief {
                 sites = withExtendedLifetime(relief) {
                     let bytes = UnsafeRawBufferPointer(start:relief.contents(),count:relief.length)
-                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self),lots:lots)
+                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self),
+                                                  lots:lots,historical:!region.isEmpty && region != "custom")
                 }
             } else {
                 sites = LandscapePlots.prepare(source,lots:lots)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.layoutGeneration == generation,
-                      self.groveAttempt == generation else { return }
+                      self.groveAttempt == generation, self.activeHistoricalRegion == region else { return }
                 self.landscapePlots = sites
                 self.onOutlines?()
             }
@@ -510,7 +520,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private func drawLandscapePlots(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
         let fieldGrowth = FieldBanks.growth(at:u.scale)
-        guard fieldGrowth > 0, u.seaTint.w > 0, extraRivers == nil else { return }
+        // The beds already have surveyed sites and materials. They need
+        // no biome texture, even when that optional atlas is unavailable.
+        guard fieldGrowth > 0, wantsTerrainCover, u.fxParams2.z > 0.5, extraRivers == nil,
+              mode == .terrain || (mode == .political && viewKey.isEmpty) else { return }
         prepareLandscapePlots()
         guard let assets = palaceAssets, let restore = noDepthState else { return }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
@@ -562,7 +575,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:groveBatch.count)
             return groveBatch.count
         }
-        if growth > 0 {
+        if growth > 0 && u.seaTint.w > 0 {
             var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
             for i in Self.groundMeshes.indices where remaining > 0 {
                 let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)

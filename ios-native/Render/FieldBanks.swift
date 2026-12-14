@@ -3,7 +3,7 @@
 enum FieldBanks {
     typealias V = SIMD3<Float>
     static func growth(at scale: Float) -> Float {
-        let f = min(1,max(0,(scale-9.5)/4.5))
+        let f = min(1,max(0,(scale-9)/4))
         return f*f*(3-2*f)
     }
 
@@ -13,13 +13,13 @@ enum FieldBanks {
         let sections: [SIMD4<Float>] = [
             SIMD4(-0.83, 0.96,-0.83,0.000), SIMD4(-0.88, 1.04,-0.75,0.054),
             SIMD4(-0.93, 1.07,-0.66,0.024), SIMD4(-1.15, 1.17,-0.21,0.027),
-            SIMD4(-1.17, 1.19,-0.14,0.078), SIMD4(-1.18, 1.20,-0.082,0.011),
-            SIMD4(-1.19, 1.20,0.042,0.011), SIMD4(-1.18, 1.19,0.11,0.075),
+            SIMD4(-1.17, 1.19,-0.14,0.114), SIMD4(-1.18, 1.20,-0.095,0.011),
+            SIMD4(-1.19, 1.20,0.060,0.011), SIMD4(-1.18, 1.19,0.127,0.108),
             SIMD4(-1.16, 1.16,0.18,0.026), SIMD4(-1.03, 0.94,0.69,0.024),
             SIMD4(-0.95, 0.91,0.78,0.000)
         ]
-        let soil = V(0.54,0.42,0.26), rim = V(0.75,0.64,0.38)
-        let ink = V(0.31,0.34,0.22), channel = V(0.33,0.54,0.53)
+        let soil = V(0.48,0.37,0.22), rim = V(0.80,0.69,0.42)
+        let ink = V(0.26,0.27,0.18), channel = V(0.25,0.47,0.47)
         let tint = [soil,rim,V(0.61,0.68,0.33),rim,ink,channel,soil,rim,V(0.47,0.59,0.29),soil]
         func point(_ i: Int, _ column: Int) -> V {
             let s = sections[i]

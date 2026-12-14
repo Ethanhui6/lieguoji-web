@@ -201,18 +201,27 @@ extension MapRenderer {
         float3 day = v[id].paint.xyz;
         // Only the crop beds follow the growing season. The clay banks
         // and the channel keep their materials along the whole bend.
-        if ((offset.w == -0.25 || terrace) && v[id].paint.w > 0.5) {
+        bool planted = (offset.w == -0.25 || terrace) && v[id].paint.w > 0.5;
+        if (planted) {
             day *= mix(float3(0.89,0.95,0.84),float3(1.10,1.03,1.02),district);
             day *= mix(float3(1.0), float3(0.81,1.05,0.84), u.seasonWeights.z);
             day = mix(day, float3(0.82,0.66,0.31), u.seasonWeights.w * (0.44 + 0.31 * district));
             day = mix(day, float3(0.55,0.49,0.37), u.seasonWeights.x * 0.74);
+            // Above the ordinary crop belt, show earthwork and drainage
+            // beside the settlement, never a green crop across the summit.
+            if (terrace && turn.w > 60.0) {
+                day = mix(float3(0.49,0.38,0.24),float3(0.70,0.59,0.38),district);
+                day = mix(day,float3(0.78,0.77,0.68),u.seasonWeights.x*0.68);
+            }
         }
         float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);
         float3 glow = lights * a.w * float3(1.02,0.61,0.22);
         float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);
         o.color = float4(mix(day, evening, scene.z) + glow + bounce, 1.0);
         o.place = float3(scene.xy + point.xy, point.z);
-        o.finish = float3(a.z, a.w, scene.z);
+        // The two bent panels meet along a common furrow phase.
+        o.finish = planted ? float3(a.y+0.09-0.159*abs(a.x),-2.0,scene.z)
+                           : float3(a.z,a.w,scene.z);
         return o;
     }
     static float fbm2(float2 p);
@@ -273,6 +282,14 @@ extension MapRenderer {
             rock *= mix(float3(1.0),shade,u.lighting)*(1.0-shelter);
             rock *= u.landTint.rgb;
             return float4(inMoonlight(rock, u.landTint.w, 0.0),cover*mix(0.43,0.94,u.pad2));
+        }
+        if (in.finish.y < -1.5) {
+            float row = in.finish.x*5.65;
+            float detail = 1.0-smoothstep(0.20,0.48,fwidth(row));
+            float furrow = cos(6.2831853*row);
+            float3 soil = in.color.rgb*(1.0+detail*(0.14*furrow-0.082*max(0.0,-furrow)));
+            soil = mix(soil,float3(0.90,0.93,0.94),weather.r*0.48*(1.0-in.finish.z));
+            return float4(soil*(1.0-shelter),in.color.a);
         }
         float lit = saturate(in.finish.y * in.finish.z);
         float3 rgb = in.color.rgb * (1.0 - shelter * (1.0 - lit));

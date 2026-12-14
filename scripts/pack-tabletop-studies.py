@@ -89,6 +89,15 @@ PHASE3_D_LANDMARK_SOURCES = (
     ("32_clock_tower/budget-4200.glb", "57f0ce98924d189da19c7d9c0771e183484154195327547f64280ea10b32fc00",
      "32_clock_tower/palette-4200.json", "f3bd1a8b50ffebe29d669bd935869d068a54e192c0d9ca2b962c68afb21b3e0a"),
 )
+# Phase 4 Batch E offline Blender 4.5.17 LTS sculpted ancient units (+X heading, dye channel, LGM2, 0 Tripo credits).
+PHASE4_E_UNIT_SOURCES = (
+    ("33_samurai/budget-2400.glb", "96394692c3e0952043376312e85900081d601387dc813fcb9e5c266ec6b98a37",
+     "33_samurai/palette-2400.json", "ba8653fd8973e052f324c4bcdaa0db68ebc2e2d6cf151098fe3f2999f29658a3"),
+    ("34_archer/budget-2400.glb", "dc3cf22f6f359bf1aea4bec22bca628cffb2d8a16e21773fd91e755ab3d8535b",
+     "34_archer/palette-2400.json", "8a0b0a6e1d66221c43af9987a220305fdd87145895b4ac370e5c0ff2a1ada779"),
+    ("35_war_elephant/budget-3000.glb", "1677f7cb33802ff165f903148781786261cdfa3acc51564ca03df0c00b7d8709",
+     "35_war_elephant/palette-3000.json", "7764ec1d1db1228b99794a6381b9e6e1c299aa3bdbf88aa5ab91bd315c1b5fa8"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -372,7 +381,8 @@ def main():
     parser.add_argument("--pilot", type=Path, default=None, help="Optional pilot_capitals/04_lod directory")
     parser.add_argument("--phase2", type=Path, default=None, help="Optional blender_phase2_capitals root directory")
     parser.add_argument("--phase3", type=Path, default=None, help="Optional blender_phase3_units_landmarks root directory")
-    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format for Phase 1-2 (Phase 3 always uses lgm2)")
+    parser.add_argument("--phase4", type=Path, default=None, help="Optional blender_phase4_expanded root directory")
+    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format for Phase 1-2 (Phase 3-4 always use lgm2)")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
@@ -426,9 +436,25 @@ def main():
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
+    p4_dir = args.phase4
+    if p4_dir is None:
+        candidate = args.source.parents[1] / "blender_phase4_expanded"
+        if candidate.is_dir():
+            p4_dir = candidate
+    if p4_dir is not None:
+        p4_base = (
+            len(SOURCES) + len(PILOT_SOURCES) + len(PHASE2_A_SOURCES) + len(PHASE2_B_SOURCES)
+            + len(PHASE3_A_SOURCES) + len(PHASE3_B_UNIT_SOURCES) + len(PHASE3_C_UNIT_SOURCES)
+            + len(PHASE3_D_LANDMARK_SOURCES)
+        )
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE4_E_UNIT_SOURCES):
+            kind = p4_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal = read_palette(p4_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
+            products[output] = encode(kind, *read_glb(p4_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
+    budget = (7_600_000 if p4_dir is not None else (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

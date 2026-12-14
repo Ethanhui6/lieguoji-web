@@ -10,6 +10,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case heavyCavalry, horseArcher, westFoot, islamicFoot
     case junkWarship, galleon, tank, battleship
     case mountainFort, clockTower
+    case samurai, archer, warElephant
 
     var name: String {
         switch self {
@@ -41,6 +42,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .battleship: return "battleship"
         case .mountainFort: return "mountain_fort"
         case .clockTower: return "clock_tower"
+        case .samurai: return "samurai"
+        case .archer: return "archer"
+        case .warElephant: return "war_elephant"
         }
     }
 
@@ -102,7 +106,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
     var isMiniature: Bool {
         switch self {
         case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-             .junkWarship, .galleon, .tank, .battleship:
+             .junkWarship, .galleon, .tank, .battleship,
+             .samurai, .archer, .warElephant:
             return true
         default: return false
         }
@@ -133,8 +138,13 @@ enum StudyKind: Int, CaseIterable, Sendable {
             return .heavyCavalry
         case .horseArcher:
             return .horseArcher
+        case .archer, .crossbow:
+            return .archer
+        case .elephant:
+            return .warElephant
         case .infantry, .spear, .shield, .elite:
             if [1, 6, 7, 14].contains(key.family) { return .westFoot }
+            if [4, 15].contains(key.family) { return .samurai }
             if key.family == 5 { return .islamicFoot }
             return nil
         default:
@@ -235,6 +245,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .clockTower:
             // Rests flush on the .victoria granite clock-tower plinth (-0.936, 1.612, z = 0.155, 0.78x0.74).
             v.site = SIMD4(-0.936 + p.x * 0.66, 1.612 + p.y * 0.66, 0.152 + p.z * 1.36, p.w)
+        case .samurai:
+            // Sengoku O-yoroi samurai scaled to match native elite infantry stature (~1.12) with tall sashimono.
+            v.site = SIMD4(p.x * 1.12, p.y * 1.12, p.z * 1.12, p.w)
+        case .archer:
+            // Ancient composite-bow archer scaled flush with native foot soldiers (~1.08).
+            v.site = SIMD4(p.x * 1.08, p.y * 1.08, p.z * 1.08, p.w)
+        case .warElephant:
+            // South/Southeast Asian armored war elephant with howdah scaled to imposing battlefield stature (~1.62).
+            v.site = SIMD4(p.x * 1.62, p.y * 1.62, p.z * 1.62, p.w)
         }
     }
 }
@@ -543,7 +562,8 @@ struct StudyGeometry {
             }
             trim.block(0, -1.86, 1.54, 0.12, 0.12, 0.06, candle, lamp: 1.06)
         case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-             .junkWarship, .galleon, .tank, .battleship:
+             .junkWarship, .galleon, .tank, .battleship,
+             .samurai, .archer, .warElephant:
             break
         case .mountainFort:
             // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.

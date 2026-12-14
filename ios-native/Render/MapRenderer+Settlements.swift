@@ -242,7 +242,8 @@ extension MapRenderer {
         }
         switch kind {
         case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-             .junkWarship, .galleon, .tank, .battleship:
+             .junkWarship, .galleon, .tank, .battleship,
+             .samurai, .archer, .warElephant:
             return false
         case .wharf:
             return drawnSettlements.contains { item in

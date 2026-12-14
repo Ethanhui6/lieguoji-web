@@ -137,6 +137,9 @@ import Foundation
                 case .galleon: sampleKey = .init(family: 1, kind: .fleet); sampleEra = "gunpowder"
                 case .tank: sampleKey = .init(family: 17, kind: .tracked); sampleEra = "ww2"
                 case .battleship: sampleKey = .init(family: 17, kind: .fleet); sampleEra = "ww2"
+                case .samurai: sampleKey = .init(family: 4, kind: .infantry); sampleEra = "medieval"
+                case .archer: sampleKey = .init(family: 0, kind: .archer); sampleEra = "medieval"
+                case .warElephant: sampleKey = .init(family: 9, kind: .elephant); sampleEra = "medieval"
                 default: sampleKey = StudyKind.footKey; sampleEra = "medieval"
                 }
                 base = FieldMiniatures.mesh(sampleKey)
@@ -239,7 +242,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 6800*1024)
+        precondition(total < 7600*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

@@ -140,6 +140,9 @@ import Foundation
                 case .samurai: sampleKey = .init(family: 4, kind: .infantry); sampleEra = "medieval"
                 case .archer: sampleKey = .init(family: 0, kind: .archer); sampleEra = "medieval"
                 case .warElephant: sampleKey = .init(family: 9, kind: .elephant); sampleEra = "medieval"
+                case .rifleman: sampleKey = .init(family: 17, kind: .infantry); sampleEra = "ww2"
+                case .armoredCar: sampleKey = .init(family: 17, kind: .motor); sampleEra = "ww2"
+                case .merchantShip: sampleKey = .init(family: 1, kind: .merchant); sampleEra = "medieval"
                 default: sampleKey = StudyKind.footKey; sampleEra = "medieval"
                 }
                 base = FieldMiniatures.mesh(sampleKey)
@@ -154,7 +157,7 @@ import Foundation
                     }
                     precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
                     precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
-                } else if kind == .tank || kind == .battleship {
+                } else if kind == .tank || kind == .battleship || kind == .rifleman || kind == .armoredCar {
                     precondition(StudyKind.miniature(for: .init(family: 0, kind: sampleKey.kind), unit: "Infantry", era: "medieval") != kind)
                 } else {
                     for era in ["ww2","modern","coldwar","ww1"] {

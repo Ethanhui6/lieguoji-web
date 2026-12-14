@@ -11,6 +11,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case junkWarship, galleon, tank, battleship
     case mountainFort, clockTower
     case samurai, archer, warElephant
+    case rifleman, armoredCar, merchantShip
 
     var name: String {
         switch self {
@@ -45,6 +46,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .samurai: return "samurai"
         case .archer: return "archer"
         case .warElephant: return "war_elephant"
+        case .rifleman: return "rifleman"
+        case .armoredCar: return "armored_car"
+        case .merchantShip: return "merchant_ship"
         }
     }
 
@@ -107,7 +111,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         switch self {
         case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship,
-             .samurai, .archer, .warElephant:
+             .samurai, .archer, .warElephant,
+             .rifleman, .armoredCar, .merchantShip:
             return true
         default: return false
         }
@@ -123,10 +128,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
             switch key.kind {
             case .tracked: return .tank
             case .fleet: return .battleship
+            case .motor, .scout: return .armoredCar
+            case .infantry, .spear, .shield, .elite, .archer, .crossbow: return .rifleman
             default: return nil
             }
         }
         let ancient = era.isEmpty || era == "antiquity" || era == "medieval"
+        if key.kind == .merchant || key.kind == .transport {
+            return (ancient || era == "gunpowder") ? .merchantShip : nil
+        }
         if key.kind == .fleet {
             if ancient && [0, 4, 13, 15].contains(key.family) { return .junkWarship }
             if (ancient || era == "gunpowder") && [1, 5, 6, 7, 14].contains(key.family) { return .galleon }
@@ -254,6 +264,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .warElephant:
             // South/Southeast Asian armored war elephant with howdah scaled to imposing battlefield stature (~1.62).
             v.site = SIMD4(p.x * 1.62, p.y * 1.62, p.z * 1.62, p.w)
+        case .rifleman:
+            // WW1/WW2/Modern steel-helmeted rifleman scaled cleanly to native infantry stature (~1.10).
+            v.site = SIMD4(p.x * 1.10, p.y * 1.10, p.z * 1.10, p.w)
+        case .armoredCar:
+            // Six-wheel motorized armored reconnaissance car scaled alongside native armor (~1.42).
+            v.site = SIMD4(p.x * 1.42, p.y * 1.42, p.z * 1.42, p.w)
+        case .merchantShip:
+            // Deep-water billowing merchant/transport caravel scaled slightly below capital warships (~1.44).
+            v.site = SIMD4(p.x * 1.44, p.y * 1.44, p.z * 1.44, p.w)
         }
     }
 }
@@ -563,7 +582,8 @@ struct StudyGeometry {
             trim.block(0, -1.86, 1.54, 0.12, 0.12, 0.06, candle, lamp: 1.06)
         case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship,
-             .samurai, .archer, .warElephant:
+             .samurai, .archer, .warElephant,
+             .rifleman, .armoredCar, .merchantShip:
             break
         case .mountainFort:
             // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.

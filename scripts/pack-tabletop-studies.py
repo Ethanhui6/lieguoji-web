@@ -98,6 +98,15 @@ PHASE4_E_UNIT_SOURCES = (
     ("35_war_elephant/budget-3000.glb", "1677f7cb33802ff165f903148781786261cdfa3acc51564ca03df0c00b7d8709",
      "35_war_elephant/palette-3000.json", "7764ec1d1db1228b99794a6381b9e6e1c299aa3bdbf88aa5ab91bd315c1b5fa8"),
 )
+# Phase 4 Batch F offline Blender 4.5.17 LTS sculpted modern land & maritime units (+X heading, dye channel, LGM2).
+PHASE4_F_UNIT_SOURCES = (
+    ("36_rifleman/budget-2400.glb", "3f27fce8f763febd82cec4839ee500c2d00e429552293b0afba39ec5818292f7",
+     "36_rifleman/palette-2400.json", "77a6d4169233a383820f826c73a4001a2b4f3f51734144d4dd8cf625c9218838"),
+    ("37_armored_car/budget-2400.glb", "18529b983a63c7ba5fbc9a9c14bd7192bb0c11ff61b28d5a46a70e739138d6ce",
+     "37_armored_car/palette-2400.json", "52d3a784264fa0f77f905fe05e46e3f58867a3cef91eff69fd399344b4b68096"),
+    ("38_merchant_ship/budget-3000.glb", "d2a4331f6d2079595605bbdff79cde1ad3197898bbf3754ae6d50c2b0c49c73a",
+     "38_merchant_ship/palette-3000.json", "ca9c0fa5f1d71b0b6ac763bad8073fb7a97b5ae4ca5202baa1b0e019dee9c16e"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -447,7 +456,8 @@ def main():
             + len(PHASE3_A_SOURCES) + len(PHASE3_B_UNIT_SOURCES) + len(PHASE3_C_UNIT_SOURCES)
             + len(PHASE3_D_LANDMARK_SOURCES)
         )
-        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE4_E_UNIT_SOURCES):
+        phase4_units = PHASE4_E_UNIT_SOURCES + PHASE4_F_UNIT_SOURCES
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(phase4_units):
             kind = p4_base + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p4_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)

@@ -1917,28 +1917,44 @@ public enum ArmyOrders {
                             r.regimes.campaignOrders.delete(id)
                         } else if !isHeldNow && aStatNow != "fighting" && aStatNow != "retreating" {
                             let isMovingNow = here.travel.fieldString("status") == "moving"
-                            if hereProvIdx == cIdx {
-                                if cRole == "reinforce" {
-                                    row.targetId = JS(cTargetPid)
-                                    note("guarding", "已奉命驰援抵达预定战区，就地固守迎敌。")
+                            let relief = cRole == "reinforce"
+                            // Entering a province can leave a whole march to the city.
+                            // Preserve the real last leg even if the order label is stale.
+                            if relief {
+                                if !r.reorganization.active[id].isNull {
+                                    note("busy", "正在整编，保留驰援任务。")
                                     continue
                                 }
-                            } else if isMovingNow && row.optFieldString("targetId") == cTargetPid {
+                                if isMovingNow, let city = g.targetCell(province: cIdx),
+                                   bridge.travel(here.travel).nodes.last == city {
+                                    row.targetId = JS(cTargetPid)
+                                    note("supporting", "正沿原路赶往受援城池。")
+                                    continue
+                                }
+                                if !isMovingNow && hereProvIdx == cIdx && RunWindow.atCity(r, here, bridge: bridge) {
+                                    row.targetId = JS(cTargetPid)
+                                    camp.fails = JS(0)
+                                    note("guarding", "援军已到城下，就地固守迎敌。")
+                                    continue
+                                }
+                                if camp.fails.asInt > 0 && row.decision.asString == "no-route" && tick < row.nextTick.asInt { continue }
+                            } else if isMovingNow && hereProvIdx != cIdx && row.optFieldString("targetId") == cTargetPid {
                                 row.nextTick = JS(tick + nationRetry)
                                 continue
-                            } else {
+                            }
+                            if relief || hereProvIdx != cIdx {
                                 if issue(r, id, .move(province: cIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
                                     row.targetId = JS(cTargetPid)
                                     row.issuedTick = JS(tick)
-                                    note(cRole == "reinforce" ? "guarding" : "attacking", cRole == "reinforce" ? "奉命跨省驰援预定战区。" : "执行战役进攻指令，直扑目标要地。")
+                                    if relief { camp.fails = JS(0) }
+                                    note(relief ? "supporting" : "attacking", relief ? "奉命赶往受援城池。" : "执行战役进攻指令，直扑目标要地。")
                                     continue
-                                } else {
-                                    let fails = (camp.fails.optionalNumber.map(Int.init) ?? 0) + 1
-                                    if fails >= 3 {
-                                        r.regimes.campaignOrders.delete(id)
-                                    } else {
-                                        camp.fails = JS(fails)
-                                    }
+                                }
+                                let fails = camp.fails.asInt + 1
+                                if fails >= 3 { r.regimes.campaignOrders.delete(id) } else { camp.fails = JS(fails) }
+                                if relief {
+                                    note("no-route", fails >= 3 ? "驰援连续受阻，等待重新调遣。" : "驰援受阻，稍后再寻进城路线。", clear: fails >= 3)
+                                    continue
                                 }
                             }
                         }

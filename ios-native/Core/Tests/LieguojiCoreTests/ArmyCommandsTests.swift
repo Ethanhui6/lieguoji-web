@@ -5,11 +5,11 @@ import Foundation
 /// 军令 on a live app world: split, merge, reinforce, hold, hand back, rename and disband keep the
 /// run consistent and the simulation keeps running; the new panels' data decodes.
 final class ArmyCommandsTests: XCTestCase {
-    func testSwitchToRetreatAtSameCityKeepsCurrentPoint() throws {
+    private func cityArmy() throws -> (NativeEngine, ForceBridge, Int, JS) {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
         let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
-        defer {
+        addTeardownBlock {
             Session.uninstall()
             UnitKinds.enabled = enabled
             DeclarationEngine.temper = temper
@@ -25,6 +25,12 @@ final class ArmyCommandsTests: XCTestCase {
         })
         let province = r.world.provinces[p]
         let army = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString == province.controller.asString && $0.status.asString == "idle" })
+        return (engine, bridge, p, army)
+    }
+
+    func testSwitchToRetreatAtSameCityKeepsCurrentPoint() throws {
+        let (engine, bridge, p, army) = try cityArmy()
+        let r = engine.run, province = r.world.provinces[p]
         let id = army.id.asString, city = bridge.graph.targets[p]
         let cell = try XCTUnwrap(bridge.graph.targetCell(province: p))
         let start = TravelPoint(x: city.x + 12, y: city.y)
@@ -65,6 +71,83 @@ final class ArmyCommandsTests: XCTestCase {
         XCTAssertFalse(engine.order(armyId: id, provinceIndex: p, retreat: true).ok)
         XCTAssertFalse(engine.order(armyId: id, provinceIndex: p).ok)
         XCTAssertEqual(r.armyPositions.records[id].json, after)
+    }
+
+    func testCampaignReliefFinishesTheLastLegAndWaitsAcrossALake() throws {
+        let (engine, bridge, p, army) = try cityArmy()
+        let r = engine.run, id = army.id.asString, pid = r.world.provinces[p].id.asString
+        let city = bridge.graph.targets[p], cell = try XCTUnwrap(bridge.graph.targetCell(province: p))
+        r.world.armies = .array([army])
+        r.scale = JS(1)
+        r.voyages.manualArmies = .array()
+        r.forceContacts.pairs = .array()
+        r.battles.engagements = .array()
+        HistoricalEvents.registerCampaignOrder(r, armyId: id, targetProvinceId: pid,
+                                                untilDay: r.world.day.asInt + 20, amphibious: false, role: "reinforce")
+        let row = r.armyAutonomy.armies[id]
+        row.targetId = JS(pid)
+        func stop(_ distance: Double) {
+            let rec = JS.object()
+            rec.version = JS(1); rec.armyId = JS(id)
+            let start = TravelPoint(x: city.x + distance, y: city.y)
+            bridge.write(.stationed(at: start, cell: cell), to: rec)
+            rec.status = JS("halted")
+            r.armyPositions.records[id] = rec
+            RunWindow.noteTravelRecordMutation()
+        }
+        stop(34)
+        let before = r.armyPositions.records[id].json
+        army.status = JS("fighting")
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].json, before)
+        army.status = JS("idle")
+        ArmyOrders.selection(r, [id])
+        let live = r.armyPositions.records[id]
+        XCTAssertEqual(live.status.asString, "moving")
+        XCTAssertEqual(bridge.travel(live).origin, TravelPoint(x: city.x + 34, y: city.y))
+        XCTAssertEqual(bridge.travel(live).destination, city)
+        XCTAssertEqual(row.decision.asString, "supporting")
+        live.offset = JS(7)
+        let proceeding = live.json
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].json, proceeding)
+        XCTAssertEqual(row.decision.asString, "supporting")
+        stop(0)
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(row.decision.asString, "guarding")
+        XCTAssertEqual(r.armyPositions.records[id].status.asString, "halted")
+
+        // Both banks are inside the siege radius, in the same land cell.
+        var g = bridge.graph, map = WorldMapTests.map
+        map.elevation = [Int16](repeating: 50, count: map.cellCount)
+        let x = Float(city.x + 3), y = Float(city.y)
+        let tri: [Float] = [x - 1,y - 1, x + 1,y - 1, x,y + 1]
+        let water = LakeBarrier(map, rivers: tri + tri)
+        g.installLakes(water, scale: 1, source: water.encoded)
+        Armies.bridge = ForceBridge(graph: g)
+        stop(6)
+        let blocked = r.armyPositions.records[id].json
+        XCTAssertTrue(g.crossesLake(TravelPoint(x: city.x + 6, y: city.y), city))
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].json, blocked)
+        XCTAssertEqual(row.decision.asString, "no-route")
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.regimes.campaignOrders[id].fails.asInt, 1)
+        r.clock.tick = row.nextTick.clone()
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].json, blocked)
+        XCTAssertEqual(r.regimes.campaignOrders[id].fails.asInt, 2)
+        Armies.bridge = bridge
+        r.clock.tick = row.nextTick.clone()
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(row.decision.asString, "guarding")
+        XCTAssertEqual(r.armyPositions.records[id].json, blocked)
+        XCTAssertEqual(r.regimes.campaignOrders[id].fails.asInt, 0)
+        r.voyages.manualArmies = .array([JS(id)])
+        stop(34)
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(row.decision.asString, "manual")
+        XCTAssertEqual(r.armyPositions.records[id].status.asString, "halted")
     }
 
     func testBlockedHoldAndStopRetireTheSameRoute() throws {

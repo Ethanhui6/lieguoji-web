@@ -6,7 +6,7 @@ import LieguojiCore
 struct TerrainCover {
     let weights: [SIMD4<UInt8>]
     let phase: Float
-    static let maximumPixels = 512 * 1024
+    static let maximumPixels = 2048 * 1024
 
     init?(_ atlas: PixelMapAtlas, seed: String) {
         let count = atlas.pixelCount
@@ -43,10 +43,10 @@ struct TerrainCover {
 import Metal
 
 extension TerrainCover {
-    static func upload(_ atlas: PixelMapAtlas, seed: String, device: MTLDevice) -> (texture: MTLTexture, phase: Float)? {
+    static func upload(_ atlas: PixelMapAtlas, seed: String, device: MTLDevice, commandBuffer: MTLCommandBuffer? = nil) -> (texture: MTLTexture, phase: Float)? {
         guard let cover = TerrainCover(atlas, seed: seed) else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
-            width: atlas.width, height: atlas.height, mipmapped: false)
+            width: atlas.width, height: atlas.height, mipmapped: commandBuffer != nil)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
@@ -55,6 +55,10 @@ extension TerrainCover {
                 texture.replace(region: MTLRegionMake2D(0, 0, atlas.width, atlas.height),
                                 mipmapLevel: 0, withBytes: start, bytesPerRow: atlas.width * 4)
             }
+        }
+        if let commandBuffer, texture.mipmapLevelCount > 1, let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
         }
         return (texture, cover.phase)
     }

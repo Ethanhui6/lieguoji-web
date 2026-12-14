@@ -82,21 +82,21 @@ final class TerrainComputePipeline {
         float ambient = u.toneParams.x;
         float contourInterval = u.toneParams.y;
         float contourStrength = u.toneParams.z;
-        float dzdx = ((eTR + 2.0f * eMR + eBR) - (eTL + 2.0f * eML + eBL)) * 0.125f * exaggeration * 0.085f;
-        float dzdy = ((eBL + 2.0f * eBC + eBR) - (eTL + 2.0f * eTC + eTR)) * 0.125f * exaggeration * 0.085f;
+        float dzdx = ((eTR + 2.0f * eMR + eBR) - (eTL + 2.0f * eML + eBL)) * 0.125f * exaggeration * 0.095f;
+        float dzdy = ((eBL + 2.0f * eBC + eBR) - (eTL + 2.0f * eTC + eTR)) * 0.125f * exaggeration * 0.095f;
         float3 n = normalize(float3(-dzdx, -dzdy, 1.0f));
         float3 lMain = normalize(u.lightAndExag.xyz);
         float3 lWest = normalize(float3(-0.88f, -0.18f, 0.44f));
         float3 lNorth = normalize(float3(-0.18f, -0.88f, 0.44f));
-        float dotM = max(0.0f, dot(n, lMain)) * 0.52f
+        float dotM = max(0.0f, dot(n, lMain)) * 0.54f
                    + max(0.0f, dot(n, lWest)) * 0.24f
-                   + max(0.0f, dot(n, lNorth)) * 0.16f
-                   + n.z * 0.08f;
+                   + max(0.0f, dot(n, lNorth)) * 0.15f
+                   + n.z * 0.07f;
 
-        // Gentle ridge highlight / concave valley ambient occlusion for legible mountain chains.
+        // Crisp ridge highlights & concave valley ambient occlusion for legible mountain chains at all zooms.
         float eAvg = (eTL + eTC + eTR + eML + eMR + eBL + eBC + eBR) * 0.125f;
-        float cavity = clamp((e - eAvg) / 14.0f, -1.0f, 1.0f);
-        float shade = clamp(dotM * 1.18f + cavity * 0.058f, 0.0f, 1.24f);
+        float cavity = clamp((e - eAvg) / 11.5f, -1.0f, 1.0f);
+        float shade = clamp(dotM * 1.22f + cavity * 0.092f, 0.0f, 1.28f);
         float lum = ambient + (1.0f - ambient) * shade;
 
         // Smooth anti-aliased elevation contours with subtle emphasis on every 5th index band.
@@ -111,10 +111,10 @@ final class TerrainComputePipeline {
             lum *= 1.0f - cLine * slopeMask * isIndex * clamp(contourStrength * 0.66f, 0.0f, 0.38f);
         }
 
-        // Imhof-inspired warm sunlit rag-paper highs balanced against restrained cool slate valleys.
-        float sunT = clamp((dotM - 0.30f) / 0.58f, 0.0f, 1.0f);
-        float3 reliefTint = mix(float3(0.948f, 0.964f, 0.996f), float3(1.036f, 1.012f, 0.962f), sunT);
-        float3 paper = clamp(reliefTint * lum, 0.36f, 1.08f) * (238.0f / 255.0f);
+        // Imhof-inspired warm sunlit rag-paper highs balanced against cool slate-indigo valleys.
+        float sunT = clamp((dotM - 0.26f) / 0.62f, 0.0f, 1.0f);
+        float3 reliefTint = mix(float3(0.905f, 0.942f, 1.012f), float3(1.068f, 1.028f, 0.942f), sunT);
+        float3 paper = clamp(reliefTint * lum, 0.34f, 1.12f) * (238.0f / 255.0f);
         // RGB still feeds the multiply pass. The unused alpha holds the real
         // altitude above sea level, independent of political tint or lighting.
         float aboveSea = max(0.0f, e - float(u.seaLevel)) / max(1.0f, 100.0f - float(u.seaLevel));
@@ -138,7 +138,7 @@ final class TerrainComputePipeline {
             pixelFormat: .rgba8Unorm,
             width: max(1, width),
             height: max(1, height),
-            mipmapped: false
+            mipmapped: true
         )
         desc.usage = [.shaderWrite, .shaderRead]
         desc.storageMode = .shared
@@ -207,5 +207,9 @@ final class TerrainComputePipeline {
             enc.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
         }
         enc.endEncoding()
+        if targetTexture.mipmapLevelCount > 1, let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: targetTexture)
+            blit.endEncoding()
+        }
     }
 }

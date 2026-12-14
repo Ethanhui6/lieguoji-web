@@ -29,7 +29,30 @@ enum LakeShelf {
             result.lakes = append(map, lakes:lakes, sea:false, to:&result.vertices)
         }
         result.sea = append(map, lakes:lakes, sea:true, to:&result.vertices)
+        roundFans(&result.vertices)
         return result
+    }
+
+    private static func ease(_ value: Float) -> Float {
+        let progress = min(1,max(0,value))
+        return progress*progress*(3-2*progress)
+    }
+
+    private static func roundFans(_ mesh: inout [Vertex]) {
+        for index in stride(from:0,to:mesh.count,by:3) {
+            guard mesh.count+3 <= maxVertices else { break }
+            let tip = mesh[index], left = mesh[index+1], right = mesh[index+2]
+            guard tip.z != 1, left.z == 1, right.z == 1, tip.z != 0 || abs(tip.w) < 2.5 else { continue }
+            let first = Point(left.x-tip.x,left.y-tip.y), second = Point(right.x-tip.x,right.y-tip.y)
+            let short = hypot(first.x,first.y), long = hypot(second.x,second.y)
+            let chord = first + second
+            let span = hypot(chord.x,chord.y)
+            guard min(short,long) > 0.24, span > 0.35*(short+long), span < 0.94*(short+long) else { continue }
+            let arc = chord * min(0.64,0.5*(short+long)/span)
+            let middle = Vertex(tip.x+arc.x,tip.y+arc.y,1,tip.w)
+            mesh[index+2] = middle
+            mesh.append(contentsOf:[tip,middle,right])
+        }
     }
 
     // A shared land site marks a headland. A shared water site marks
@@ -75,9 +98,9 @@ enum LakeShelf {
             p.x < q.x || (p.x == q.x && p.y < q.y)
                 ? Vertex(p.x,p.y,q.x,q.y) : Vertex(q.x,q.y,p.x,p.y)
         }
-        var banks = Set<Vertex>(), slope = [Point:Float]()
+        var banks = Set<Vertex>(), grades = [Point:SIMD2<Float>]()
         var cells = Set<Int>()
-        let turns = sea && map.rivers.count <= 1_200_000 && map.meta.cities.count <= 90_000
+        let turns = map.rivers.count <= 1_200_000 && map.meta.cities.count <= 90_000
         var joins = [Point:Join]()
         func record(_ p: Point, _ q: Point, dry: Int, wet: Int) {
             let d = q-p, size = hypot(d.x,d.y)
@@ -86,7 +109,7 @@ enum LakeShelf {
                 let v = Point(map.sites[2*i],map.sites[2*i+1]) - p
                 return abs(tangent.x*v.y - tangent.y*v.x)
             }
-            let room = min(size*0.38,depth(dry),depth(wet))
+            let room = min(size*0.42,depth(dry),depth(wet))
             guard let other = joins[p] else {
                 joins[p] = Join(dry:dry,wet:wet,tangent:tangent,clearance:room)
                 return
@@ -94,11 +117,12 @@ enum LakeShelf {
             let cosine = tangent.x*other.tangent.x + tangent.y*other.tangent.y
             let width = min(room,other.clearance)
             guard other.turn == nil, (other.dry == dry) != (other.wet == wet),
-                  width > 0.38, cosine > -0.91, cosine < 0.78 else {
+                  width > 0.26, cosine > -0.965, cosine < 0.83 else {
                 joins[p]?.turn = 0
                 return
             }
-            let strength = min(1,(cosine+0.91)/0.84) * min(1,(width-0.38)/1.12)
+            let arc = ease((cosine+0.965)/0.90) * ease((0.83-cosine)/0.35)
+            let strength = arc * ease((width-0.26)/1.06)
             joins[p]?.turn = (other.dry == dry ? 1 : -1) * (0.50+0.50*strength)
         }
         for edge in map.edges {
@@ -117,13 +141,19 @@ enum LakeShelf {
             cells.insert(dry)
             cells.insert(wet)
             let grade = min(1,Float(map.elevation[dry]-WorldMap.seaLevel)/28)
-            slope[a] = max(slope[a] ?? 0,grade)
-            slope[b] = max(slope[b] ?? 0,grade)
+            let weight = min(4,max(0.25,hypot(b.x-a.x,b.y-a.y)))
+            let sample = Point(grade*weight,weight)
+            grades[a,default:.zero] += sample
+            grades[b,default:.zero] += sample
         }
 
         guard !banks.isEmpty else { return false }
         if turns {
             for p in protectedCorners(map,joins:joins) { joins[p]?.turn = 0 }
+        }
+        let slope = grades.mapValues { sample -> Float in
+            let mean = min(1,sample.x/sample.y)
+            return 0.56*mean + 0.44*ease(mean)
         }
         var sides = 0
         mesh.reserveCapacity(min(maxVertices,start+24*banks.count))
@@ -146,21 +176,26 @@ enum LakeShelf {
             let wet = !map.isLand(cell)
             func point(_ p: Point, toward q: Point? = nil) -> Vertex {
                 let grade = slope[p] ?? 0
+                let bend = joins[p]?.turn ?? 0
                 // Magnitude 1...2 for inland water, 3...4 for tidal shores.
                 let material = (wet ? 1 : -1) * ((sea ? 3 : 1)+grade)
                 guard let q else {
                     // The actual distance at either end is zero. Encode a
                     // turn outside the shared river vertex range [-1,1].
-                    let bend = joins[p]?.turn ?? 0
-                    return Vertex(p.x,p.y,4*bend,material)
+                    return Vertex(p.x,p.y,sea ? 4*bend : 0,material)
                 }
                 let d = q-p
                 let reach: Float = sea ? (wet ? 2.92 : 1.84) : (wet ? 2.45 : 1.52)
-                let width = reach * (1-(sea ? 0.59 : 0.42)*grade)
+                let exposure = (wet ? -bend : bend) * max(0,2*abs(bend)-1)
+                let width = reach * (1-(sea ? 0.56 : 0.42)*grade) * (1+0.18*exposure)
                 // Leave a central dry core even on one-cell islands.
                 let fraction: Float = sea && !wet ? 0.36 : 0.46
-                let f = min(fraction,width/max(0.001,hypot(d.x,d.y)))
-                let v = p + d*f
+                let distance = max(0.001,hypot(d.x,d.y))
+                let limit = fraction*distance
+                let softness = 0.36*min(limit,width)
+                let overlap = max(0,softness-abs(limit-width))
+                let length = min(limit,width) - overlap*overlap/(4*softness)
+                let v = p + d*(length/distance)
                 return Vertex(v.x,v.y,1,material)
             }
             for k in first..<end {

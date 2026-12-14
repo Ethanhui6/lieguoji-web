@@ -3,7 +3,7 @@
 enum FieldBanks {
     typealias V = SIMD3<Float>
     static func growth(at scale: Float) -> Float {
-        let f = min(1,max(0,(scale-9)/4))
+        let f = min(1,max(0,(scale-9)/3))
         return f*f*(3-2*f)
     }
 
@@ -11,35 +11,42 @@ enum FieldBanks {
         var mesh = [PalaceMesh.Vertex]()
         // min x, max x, cross-field position, elevation above the plain.
         let sections: [SIMD4<Float>] = [
-            SIMD4(-0.83, 0.96,-0.83,0.000), SIMD4(-0.88, 1.04,-0.75,0.054),
-            SIMD4(-0.93, 1.07,-0.66,0.024), SIMD4(-1.15, 1.17,-0.21,0.027),
-            SIMD4(-1.17, 1.19,-0.14,0.114), SIMD4(-1.18, 1.20,-0.095,0.011),
-            SIMD4(-1.19, 1.20,0.060,0.011), SIMD4(-1.18, 1.19,0.127,0.108),
-            SIMD4(-1.16, 1.16,0.18,0.026), SIMD4(-1.03, 0.94,0.69,0.024),
+            SIMD4(-0.83, 0.96,-0.83,0.000), SIMD4(-0.88, 1.04,-0.75,0.076),
+            SIMD4(-0.93, 1.07,-0.66,0.043), SIMD4(-1.14, 1.16,-0.25,0.048),
+            SIMD4(-1.17, 1.19,-0.16,0.134), SIMD4(-1.18, 1.20,-0.094,0.018),
+            SIMD4(-1.19, 1.20,0.082,0.018), SIMD4(-1.18, 1.19,0.154,0.116),
+            SIMD4(-1.15, 1.16,0.23,0.033), SIMD4(-1.03, 0.94,0.69,0.029),
             SIMD4(-0.95, 0.91,0.78,0.000)
         ]
-        let soil = V(0.48,0.37,0.22), rim = V(0.80,0.69,0.42)
-        let ink = V(0.26,0.27,0.18), channel = V(0.25,0.47,0.47)
-        let tint = [soil,rim,V(0.61,0.68,0.33),rim,ink,channel,soil,rim,V(0.47,0.59,0.29),soil]
+        let soil = V(0.49,0.37,0.23), rim = V(0.81,0.69,0.43)
+        let damp = V(0.29,0.30,0.21), channel = V(0.24,0.48,0.48)
+        let grain = V(0.65,0.69,0.34), shoots = V(0.46,0.59,0.30)
+        let near = [soil,rim,grain*1.05,soil*1.17,soil*0.60+rim*0.40,channel*0.86,damp,rim,shoots*0.86,soil*1.08]
+        let far = [rim,soil,grain*0.88,rim,damp,channel+V(0.17,0.16,0.12),rim*0.85,soil,shoots*1.11,soil*0.75]
         func point(_ i: Int, _ column: Int) -> V {
             let s = sections[i]
-            if column == 0 { return V(s.x,s.z+0.10,s.w) }
-            if column == 1 { return V(0.08-s.z*0.24,s.z-0.09,s.w) }
-            return V(s.y,s.z*0.91+0.07,s.w)
+            let shoulder = i == 4 || i == 7
+            let fall: Float = s.w == 0 ? 0 : (shoulder ? 0.014 : 0.006)
+            if column == 0 { return V(s.x,s.z+0.10,s.w+fall) }
+            if column == 1 { return V(0.08-s.z*0.24,s.z-0.09,s.w+(shoulder ? 0.017 : 0)) }
+            return V(s.y,s.z*0.94+0.07,s.w-fall)
         }
         // From town height the narrow shoulders share their neighbouring
         // bed colour. The outside corners and channel never change position.
-        let rows = overview ? [0,2,5,6,8,10] : Array(sections.indices)
-        for k in 0..<(rows.count-1) {
-            let i = rows[k], next = rows[k+1]
-            let crop = i == 2 || i == 8
-            for j in 0..<2 {
-                let a = point(i,j), b = point(i,j+1), c = point(next,j+1), d = point(next,j)
-                let dye = j == 0 ? tint[i] : tint[i] * (crop ? 0.87 : 0.94)
-                let paint = SIMD4<Float>(dye, crop ? 1 : 0)
-                for p in [a,b,c, a,c,d] {
-                    mesh.append(PalaceMesh.Vertex(site:SIMD4(p,0),paint:paint))
-                }
+        let rows = overview ? [0,4,5,6,7,10] : Array(sections.indices)
+        mesh.reserveCapacity((rows.count-1)*12)
+        for (start,end) in zip(rows,rows.dropFirst()) {
+            let material = overview && start == 0 ? 2 : (overview && start == 7 ? 8 : start)
+            let crop = material == 2 || material == 8
+            let light: [Float] = crop ? [0.94,1.04,0.87] : [0.95,1.03,0.92]
+            func vertex(_ row: Int, _ column: Int) -> PalaceMesh.Vertex {
+                let dye = row == start ? near[material] : far[material]
+                return PalaceMesh.Vertex(site:SIMD4(point(row,column),0),paint:SIMD4(dye*light[column],crop ? 1 : 0))
+            }
+            for column in 0..<2 {
+                let left = vertex(start,column), right = vertex(start,column+1)
+                let upper = vertex(end,column+1), lower = vertex(end,column)
+                mesh.append(contentsOf:[left,right,upper,left,upper,lower])
             }
         }
         return mesh

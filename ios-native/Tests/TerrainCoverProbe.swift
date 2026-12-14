@@ -25,9 +25,13 @@ import LieguojiCore
         world.biomes = ContiguousArray(repeating: 7, count: world.pixelCount)
         let field = TerrainCover(world, seed: "大陆")!
         precondition(field.weights.count * MemoryLayout<SIMD4<UInt8>>.stride == 921_600)
-        var large = PixelMapAtlas(width: 1024, height: 513, defaultElevation: 26)
+        var hiRes = PixelMapAtlas(width: 1536, height: 864, defaultElevation: 45)
+        hiRes.biomes = ContiguousArray(repeating: 6, count: hiRes.pixelCount)
+        let hiField = TerrainCover(hiRes, seed: "九州")!
+        precondition(hiField.weights.count == 1536 * 864)
+        var large = PixelMapAtlas(width: 2048, height: 1025, defaultElevation: 26)
         large.biomes[0] = 2
         precondition(TerrainCover(large, seed: "over budget") == nil)
-        print("PASS terrain cover: 12 land biomes, water, missing data, seed, 640×360, size cap")
+        print("PASS terrain cover: 12 land biomes, water, missing data, seed, 640×360, 1536×864, 2M size cap")
     }
 }

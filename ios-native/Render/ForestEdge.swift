@@ -54,6 +54,22 @@ struct LandscapeClearance {
         return bits[i >> 6] & (1 << (i & 63)) != 0
     }
 
+    func openness(at point: P, within reach: Float) -> Float {
+        var nearest = reach*reach
+        for row in bin(point.y-reach,rows)...bin(point.y+reach,rows) {
+            let vertical = max(0,Float(row)*step-point.y,point.y-Float(row+1)*step)
+            guard vertical*vertical < nearest else { continue }
+            for column in bin(point.x-reach,columns)...bin(point.x+reach,columns) {
+                let index = row*columns+column
+                guard bits[index >> 6] & (1 << (index & 63)) != 0 else { continue }
+                let horizontal = max(0,Float(column)*step-point.x,point.x-Float(column+1)*step)
+                nearest = min(nearest,horizontal*horizontal+vertical*vertical)
+            }
+        }
+        let distance = sqrt(nearest)/reach
+        return distance*distance*(3-2*distance)
+    }
+
     mutating func reserve(_ road: CityRoad) {
         if let upstream = road.upstream {
             reserve(upstream.start,upstream.crossing,margin:2)
@@ -209,6 +225,12 @@ struct LandscapePlots {
                 // the wall, plus the link back to the true order anchor.
                 woods?.reserveTown(at,radius:lot.z+1.55)
                 woods?.reserve(p,at,margin:2)
+                bankReserve?.reserveTown(at,radius:lot.z+1.55)
+                if woods == nil {
+                    blocked.reserveTown(at,radius:lot.z+1.55)
+                    blocked.reserve(p,at,margin:2)
+                    bankReserve?.reserve(p,at,margin:2)
+                }
             } else {
                 woods?.reserveTown(p,radius:15)
             }
@@ -217,8 +239,15 @@ struct LandscapePlots {
             blocked.reserve(road)
             bankReserve?.reserve(road)
             woods?.reserve(road)
-            if let lot = footprint(road.city) { woods?.reserveEntrances(road,lot:lot) }
+            if let lot = footprint(road.city) {
+                woods?.reserveEntrances(road,lot:lot)
+                if woods == nil {
+                    blocked.reserveEntrances(road,lot:lot)
+                    bankReserve?.reserveEntrances(road,lot:lot)
+                }
+            }
         }
+        let forestReserve = woods ?? bankReserve ?? blocked
         // Follow the local contour instead of lining fields up on a screen grid.
         // Use settled lowland plains and grassland. This marks no economic land use.
         let settled = Set(map.meta.cities.map(\.province))
@@ -241,9 +270,8 @@ struct LandscapePlots {
         var grades = [P](repeating:.zero,count:n)
         var unsuitable = Set<Int>()
         var cliff = [Bool](repeating:false,count:n)
-        // Count forest and total neighbours in the existing edge pass.
-        // Lakes, meadows and clearings thin the canopy on their actual side.
         var cover = [SIMD2<UInt8>](repeating:.zero,count:n)
+        let edgeScale = 12 / sqrt(max(0.001,map.width*map.height/Float(n)))
         func wooded(_ i: Int) -> Bool {
             map.province[i] >= 0 && map.isLand(i) && (5...9).contains(map.biome[i])
         }
@@ -251,13 +279,19 @@ struct LandscapePlots {
             let a = Int(edge.a), b = Int(edge.b)
             guard a >= 0, a < n, b >= 0, b < n else { continue }
             let treeA = wooded(a), treeB = wooded(b)
-            if treeA && cover[a].y < 255 {
-                cover[a].y += 1
-                if treeB { cover[a].x += 1 }
-            }
-            if treeB && cover[b].y < 255 {
-                cover[b].y += 1
-                if treeA { cover[b].x += 1 }
+            if treeA || treeB {
+                let length = hypot(edge.x2-edge.x1,edge.y2-edge.y1)
+                let weight = UInt8(min(16,max(1,(length*edgeScale).rounded())))
+                if treeA {
+                    let amount = min(weight,255-cover[a].y)
+                    cover[a].y += amount
+                    if treeB { cover[a].x += amount }
+                }
+                if treeB {
+                    let amount = min(weight,255-cover[b].y)
+                    cover[b].y += amount
+                    if treeA { cover[b].x += amount }
+                }
             }
             if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable.insert(b) }
             if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
@@ -384,10 +418,16 @@ struct LandscapePlots {
             // coordinate, even when the flatland kit uses lateral jitter.
             if onRidge { site.x = center.x; site.y = center.y }
             let p = P(site.x,site.y), radius = max(kind.forest ? 1 : 0,kind.radius*site.z)
-            let reserved = (kind.forest ? woods : nil)?.contains(p) ?? bankReserve?.contains(p) ?? blocked.contains(p)
+            let reserved = kind.forest ? forestReserve.contains(p) : (bankReserve ?? blocked).contains(p)
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
                   !reserved, inside(p,i,radius:radius),
                   water.nearest(to:p,within:radius+0.12) == nil else { return false }
+            if kind.forest {
+                let openness = forestReserve.openness(at:p,within:5.5)
+                let fringe = Float(hash(i+180_002) >> 16)/65536
+                guard fringe < 0.64 + 0.36*openness else { return false }
+                site.z *= 0.78 + 0.22*openness
+            }
             if onRidge {
                 // Terraces and vegetation share the same support budget.
                 guard high.count < 2048-seatsLeft else { return false }
@@ -616,9 +656,10 @@ enum GroundPatch: Int, CaseIterable {
             // and density at a clearing, keeping exposed slopes more open.
             let woods = Float(cover.x)/Float(max(1,cover.y))
             let damp: Float = biome == 7 || biome == 8 ? 1 : 0
-            let density = 0.11 + 0.42*woods + 0.09*damp + 0.12*band
+            let canopy = woods*woods*(3-2*woods)
+            let density = 0.10 + 0.47*canopy + 0.095*damp + (0.07+0.06*canopy)*band
             guard chance < density * (onRidge ? 0.68 : 1) else { return nil }
-            let scale = 0.63 + 0.23*woods + 0.19*size + 0.055*damp
+            let scale = 0.61 + 0.265*canopy + 0.19*size + 0.052*damp + 0.042*band
             return SIMD4(spot.x,spot.y,scale*(onRidge ? 0.88 : 1),bearing)
         case .grass:
             let dry = biome == 3
@@ -643,9 +684,25 @@ enum GroundPatch: Int, CaseIterable {
 
     func mesh() -> [PalaceMesh.Vertex] {
         var out = [PalaceMesh.Vertex]()
-        func face(_ a: V, _ b: V, _ c: V, _ dye: V) {
-            for p in [a,b,c] {
-                out.append(PalaceMesh.Vertex(site:SIMD4(p,0),paint:SIMD4(dye,0)))
+        out.reserveCapacity(72)
+        func face(_ a: V, _ b: V, _ c: V, _ dye: V, _ tip: V? = nil) {
+            out.append(PalaceMesh.Vertex(site:SIMD4(a,0),paint:SIMD4(dye,0)))
+            out.append(PalaceMesh.Vertex(site:SIMD4(b,0),paint:SIMD4(dye,0)))
+            out.append(PalaceMesh.Vertex(site:SIMD4(c,0),paint:SIMD4(tip ?? dye,0)))
+        }
+        func mantle(_ skirt: [V], _ rim: [V], shade: V, sun: V) {
+            let center = (skirt[0]+skirt[3])*0.5
+            let light = skirt.map { point -> Float in
+                let offset = point-center
+                return 0.90 - 0.135*(offset.x+offset.y)/max(0.001,hypot(offset.x,offset.y))
+            }
+            for index in rim.indices {
+                let next = (index+1)%3, start = 2*index, middle = start+1, end = 2*next
+                let first = (light[start]+light[middle])*0.5
+                let last = (light[middle]+light[end])*0.5
+                face(skirt[start],skirt[middle],rim[index],shade*first,sun*light[start])
+                face(skirt[middle],skirt[end],rim[next],shade*last,sun*light[end])
+                face(rim[next],rim[index],skirt[middle],sun*((first+last)*0.5),shade*light[middle])
             }
         }
         switch self {
@@ -654,29 +711,24 @@ enum GroundPatch: Int, CaseIterable {
         case .broadleaf:
             // Two uneven, overhanging crowns. The shaded underside wraps
             // down to the trunk, leaving a broad shoulder above the gap.
-            func tree(_ root: V, _ scale: Float, _ leaves: V, _ sides: Int) {
-                func point(_ i: Int, _ n: Int, _ r: Float, _ z: Float) -> V {
-                    let angle = Float(i)*(2 * Float.pi / Float(n)) + 0.35
-                    return root + V(cos(angle)*r,sin(angle)*r*0.90,z)*scale
+            func tree(_ root: V, _ scale: Float, _ leaves: V, _ turn: Float) {
+                let axis = V(cos(turn),sin(turn),0)*scale
+                let side = V(-axis.y,axis.x,0)
+                func point(_ across: Float, _ depth: Float, _ lift: Float) -> V {
+                    root + axis*across + side*depth + V(0,0,lift*scale)
                 }
-                for i in 0..<3 {
-                    let wood = V(0.38,0.27,0.17) * (0.78 + 0.17*Float(i))
-                    face(point(i,3,0.09,0),point(i+1,3,0.09,0),root+V(0.03,0,0.50)*scale,wood)
-                }
-                let rim = (0..<sides).map { i in
-                    point(i,sides,i.isMultiple(of:2) ? 0.39 : 0.34,0.54+Float(i%3)*0.042)
-                }
-                let peak = root + V(-0.068,0.034,0.81)*scale
-                let base = root + V(0,0,0.18)*scale
-                for i in rim.indices {
-                    let a = rim[i], b = rim[(i+1)%sides]
-                    let sun = 1 - (a.x+b.x-2*root.x+a.y+b.y-2*root.y)*0.21
-                    face(b,a,base,leaves*(0.63*sun))
-                    face(a,b,peak,leaves*(1.12*sun))
-                }
+                let skirt = [point(-0.373,-0.026,0.48),point(-0.181,-0.272,0.414),point(0.195,-0.29,0.51),
+                             point(0.378,0.018,0.457),point(0.139,0.301,0.39),point(-0.207,0.247,0.49)]
+                let rim = [point(-0.191,-0.032,0.802),point(0.123,-0.145,0.755),point(0.095,0.145,0.692)]
+                let fork = (rim[0]+rim[1]+rim[2])/3
+                face(root-axis*0.070,root+axis*0.070,fork,V(0.39,0.29,0.18),V(0.24,0.21,0.14))
+                face(root-side*0.064,root+side*0.064,fork,V(0.29,0.23,0.15))
+                let shadow = leaves*V(0.68,0.78,0.91), sun = leaves + V(0.14,0.105,0.041)
+                mantle(skirt,rim,shade:shadow,sun:sun)
+                face(rim[0],rim[1],rim[2],sun*1.045,leaves)
             }
-            tree(V(-0.27,0.09,0),1.13,V(0.31,0.48,0.22),5)
-            tree(V(0.27,-0.15,0),0.81,V(0.43,0.55,0.26),4)
+            tree(V(-0.25,0.10,0),1.12,V(0.30,0.49,0.25),0.14)
+            tree(V(0.27,-0.155,0),0.83,V(0.42,0.55,0.25),-0.55)
         case .grass:
             // Three asymmetric tussocks. Each leaf bends away from the root
             // along its own crease, exposing the lighter side at the tip.
@@ -684,13 +736,14 @@ enum GroundPatch: Int, CaseIterable {
                 for i in 0..<4 {
                     let angle = turn + Float(i)*2.39
                     let axis = V(cos(angle),sin(angle),0)
-                    let side = V(-axis.y,axis.x,0) * (0.064*scale)
-                    let root = center + axis * (0.06*scale)
-                    let knee = root - side*0.66 + (axis*0.056 + V(0,0,0.15))*scale
-                    let lift = 0.31 + 0.046*Float((i*3)%4)
-                    let tip = root + (axis*0.19 + V(0.081,0.024,lift))*scale
-                    face(root-side,root+side,knee,dye*0.76)
-                    face(knee,root+side,tip,dye*(0.95+Float(i)*0.071))
+                    let side = V(-axis.y,axis.x,0) * ((0.036+0.008*Float(i%3))*scale)
+                    let root = center + axis * (0.038*scale)
+                    let lift = 0.28 + 0.055*Float((i*3)%4)
+                    let knee = root - side*0.55 + (axis*0.073 + V(0.019,0,lift*0.62))*scale
+                    let tip = root + (axis*(0.31-lift*0.35) + V(0.073,0.032,lift))*scale
+                    let light = dye*(0.92+Float(i)*0.046)
+                    face(root-side,root+side,knee,dye*V(0.63,0.71,0.74),light)
+                    face(knee,root+side,tip,light*0.88,light+V(0.18,0.13,0.054))
                 }
             }
             tuft(V(-0.27,0.11,0),0.87,0.63,V(0.40,0.51,0.22))
@@ -700,41 +753,46 @@ enum GroundPatch: Int, CaseIterable {
             // A broad windward face, steep slip face and a second low tail.
             // Both horns curve down to the ground instead of ending in a wall.
             func dune(_ base: V, _ scale: Float) {
-                let crest = [V(-1.10,0.27,0),V(-0.62,-0.04,0.21),V(-0.14,-0.16,0.33),
-                             V(0.51,-0.065,0.25),V(1.09,0.35,0)]
+                let crest = [V(-1.10,0.31,0),V(-0.64,-0.032,0.17),V(-0.106,-0.15,0.345),
+                             V(0.48,-0.047,0.26),V(1.06,0.42,0)]
                 for i in 0..<(crest.count-1) {
                     let a = base + crest[i]*scale, b = base + crest[i+1]*scale
-                    let windA = V(a.x,a.y-a.z*1.62,0), windB = V(b.x,b.y-b.z*1.62,0)
-                    let leeA = V(a.x,a.y+a.z*0.71,0), leeB = V(b.x,b.y+b.z*0.71,0)
-                    let light = V(0.88,0.73,0.47) * (0.92+0.037*Float(i))
-                    let lee = V(0.66,0.48,0.28) * (1.07-0.047*Float(i))
+                    let windA = a - V(0.32,1.83,1)*a.z, windB = b - V(0.32,1.83,1)*b.z
+                    let leeA = a + V(0.17,0.76,-1)*a.z, leeB = b + V(0.17,0.76,-1)*b.z
+                    let light = V(0.86,0.72,0.48) * (0.93+0.025*Float(i))
+                    let lee = V(0.66,0.49,0.315) * (1.04-0.038*Float(i))
+                    let rim = light + V(0.084,0.082,0.066)
                     if a.z > 0 {
-                        face(windA,b,a,light)
-                        face(leeA,a,b,lee)
+                        face(b,a,windA,rim,light*0.90)
+                        face(a,b,leeA,lee*1.06,lee*0.84)
                     }
                     if b.z > 0 {
-                        face(windA,windB,b,light*1.04)
-                        face(leeA,b,leeB,lee*0.92)
+                        face(windA,windB,b,light*0.90,rim)
+                        face(leeB,leeA,b,lee*0.84,lee*1.06)
                     }
                 }
             }
             dune(.zero,1)
-            dune(V(0.29,0.52,0),0.46)
+            dune(V(0.32,0.64,0),0.43)
         case .gravel:
             // Isolated flints on a colder, grey ochre desert floor.
-            func flint(_ base: V, _ scale: Float, _ dye: V) {
-                let rim = [V(-0.23,-0.03,0),V(-0.09,-0.16,0),V(0.16,-0.11,0),
-                           V(0.24,0.04,0),V(0.04,0.14,0),V(-0.18,0.08,0)]
-                let shade: [Float] = [1.09,1.24,1.02,0.78,0.66,0.83]
-                let peak = base + V(-0.045,-0.052,0.23)*scale
-                for i in rim.indices {
-                    face(base+rim[i]*scale,base+rim[(i+1)%rim.count]*scale,peak,dye*shade[i])
-                }
+            func flint(_ base: V, _ scale: V, _ dye: V) {
+                let foot = [V(-0.23,-0.055,0),V(0.018,-0.16,0),V(0.24,0.04,0),V(-0.053,0.14,0)]
+                    .map { base + $0*scale }
+                let edge = base + V(-0.113,-0.036,0.201)*scale
+                let lip = base + V(0.102,0.014,0.131)*scale
+                let sun = dye + V(0.14,0.11,0.068), shade = dye*V(0.68,0.73,0.81)
+                face(foot[0],foot[1],edge,dye,sun)
+                face(foot[1],lip,edge,dye*1.10,sun)
+                face(foot[1],foot[2],lip,dye*0.93,dye*1.02)
+                face(foot[2],foot[3],lip,shade*0.89,shade)
+                face(foot[3],edge,lip,shade,dye*0.88)
+                face(foot[3],foot[0],edge,dye*0.81,dye*1.08)
             }
-            flint(V(-0.36,0.12,0),1.12,V(0.48,0.42,0.35))
-            flint(V(0.08,-0.22,0),0.74,V(0.61,0.53,0.42))
-            flint(V(0.41,0.03,0),0.94,V(0.43,0.40,0.36))
-            flint(V(0.18,0.36,0),0.48,V(0.69,0.56,0.40))
+            flint(V(-0.36,0.12,0),V(1.18,1.08,1.18),V(0.48,0.42,0.35))
+            flint(V(0.08,-0.22,0),V(0.83,0.66,0.54),V(0.61,0.53,0.42))
+            flint(V(0.41,0.03,0),V(0.72,1.14,0.93),V(0.43,0.40,0.36))
+            flint(V(0.18,0.36,0),V(0.55,0.42,0.36),V(0.69,0.56,0.40))
         case .tundra, .snowfield:
             // The cap wraps down one shoulder of each glacial stone. In the
             // tundra, the same wind direction leaves more dark rock exposed.
@@ -747,18 +805,19 @@ enum GroundPatch: Int, CaseIterable {
                     let y = v.x*sin(turn) + v.y*cos(turn)
                     return base + V(x,y,v.z)*scale
                 }
-                let foot = [V(-0.34,-0.13,0),V(0.14,-0.23,0),V(0.32,0.12,0),V(-0.13,0.26,0)].map(place)
+                let foot = [V(-0.341,-0.067,0),V(-0.127,-0.211,0),V(0.14,-0.23,0),
+                            V(0.33,0.041,0),V(0.115,0.219,0),V(-0.153,0.174,0)].map(place)
                 let rim = ice
-                    ? [V(-0.30,-0.12,0.13),V(0.13,-0.21,0.08),V(0.30,0.10,0.12),V(-0.12,0.23,0.17)]
-                    : [V(-0.25,-0.10,0.24),V(0.11,-0.14,0.20),V(0.21,0.07,0.18),V(-0.09,0.19,0.29)]
+                    ? [V(-0.295,-0.053,0.16),V(0.126,-0.20,0.091),V(0.112,0.205,0.043)]
+                    : [V(-0.234,-0.046,0.254),V(0.115,-0.15,0.191),V(0.092,0.17,0.115)]
                 let shoulder = rim.map(place)
-                let top = place(V(-0.09,-0.04,ice ? 0.31 : 0.38))
-                let shade: [Float] = [1.07,0.93,0.73,0.86]
-                for i in foot.indices {
-                    let j = (i+1)%4
-                    face(foot[i],foot[j],shoulder[j],rock*shade[i])
-                    face(foot[i],shoulder[j],shoulder[i],rock*(shade[i]+0.08))
-                    face(shoulder[i],shoulder[j],top,snow*(0.23+0.72*shade[i]))
+                let top = place(V(-0.060,-0.033,ice ? 0.295 : 0.348))
+                let frost = rock + (snow-rock)*(ice ? 0.64 : 0.24)
+                mantle(foot,shoulder,shade:rock*0.85,sun:frost)
+                let shade: [Float] = [0.99,0.80,0.92]
+                let drift = snow*V(0.90,0.94,0.98)
+                for index in shoulder.indices {
+                    face(shoulder[index],shoulder[(index+1)%3],top,drift*shade[index],snow)
                 }
             }
             block(V(-0.25,-0.09,0),1.10,-0.13)
@@ -782,21 +841,39 @@ enum ForestEdge {
 
     static func mesh() -> [PalaceMesh.Vertex] {
         var out = [PalaceMesh.Vertex]()
-        func crown(_ center: V, _ r: Float, _ h: Float, _ dye: V) {
-            let ring = [V(-r,0,0),V(0,-r,0),V(r,0,0),V(0,r,0)]
-            let top = center + V(-0.04*r,0,h)
-            for i in 0..<4 {
-                let color = dye * ([1.19,0.96,0.69,0.84] as [Float])[i]
-                for v in [center + ring[i],center + ring[(i+1)%4],top] {
-                    out.append(PalaceMesh.Vertex(site:SIMD4(v,0),paint:SIMD4(color,0)))
+        out.reserveCapacity(72)
+        func vertex(_ point: V, _ dye: V) {
+            out.append(PalaceMesh.Vertex(site:SIMD4(point,0),paint:SIMD4(dye,0)))
+        }
+        func pine(_ root: V, _ scale: Float, _ turn: Float, _ lean: Float) {
+            let fork = root + V(lean,0.012,0.52)*scale
+            for axis in [V(0.067,0,0),V(0,0.063,0)] {
+                vertex(root-axis*scale,V(0.41,0.30,0.19))
+                vertex(root+axis*scale,V(0.33,0.24,0.16))
+                vertex(fork,V(0.20,0.20,0.14))
+            }
+            func crown(_ level: Float, _ radius: Float, _ height: Float, _ phase: Float, _ dye: V) {
+                let center = root + V(lean*level,0.012*level,level)*scale
+                let tip = root + V(lean*height,0.021*height,height)*scale
+                let ring = (0..<5).map { index -> V in
+                    let angle = phase + Float(index)*(2*Float.pi/5)
+                    let spread = radius*(0.95+0.093*cos(angle*3+turn))
+                    return V(cos(angle)*spread,sin(angle)*spread*0.92,0.037*sin(angle*2+turn))*scale
+                }
+                for index in ring.indices {
+                    let first = ring[index], second = ring[(index+1)%ring.count]
+                    let sun = 0.5 - (first.x+second.x+first.y+second.y)/(5*radius*scale)
+                    let shade = dye*V(0.63,0.72,0.86) + V(0.16,0.14,0.032)*sun
+                    vertex(center+first,shade)
+                    vertex(center+second,shade*1.045)
+                    vertex(tip,dye + V(0.115,0.092,0.021)*sun)
                 }
             }
+            crown(0.157,0.306,0.686,turn,V(0.215,0.395,0.272))
+            crown(0.402,0.224,0.954,turn+0.58,V(0.30,0.49,0.305))
         }
-        for (x,y,k) in [(-0.23,0.11,1),(0.23,-0.17,0.74)] as [(Float,Float,Float)] {
-            crown(V(x,y,0),0.085*k,0.47*k,V(0.39,0.29,0.19))
-            crown(V(x,y,0.13*k),0.29*k,0.55*k,V(0.21,0.39,0.26))
-            crown(V(x,y,0.38*k),0.22*k,0.53*k,V(0.34,0.52,0.31))
-        }
+        pine(V(-0.228,0.108,0),1,0.18,-0.041)
+        pine(V(0.238,-0.166,0),0.762,-0.33,0.064)
         return out
     }
 }

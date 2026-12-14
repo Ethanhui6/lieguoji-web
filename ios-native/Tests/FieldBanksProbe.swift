@@ -10,6 +10,12 @@ import LieguojiCore
         let mesh = FieldBanks.mesh(), town = FieldBanks.mesh(overview:true)
         precondition(town.count == 60 && town.allSatisfy { hypot($0.site.x,$0.site.y) < 1.51 })
         precondition(FieldBanks.growth(at:9) == 0 && FieldBanks.growth(at:12) > 0.50 && FieldBanks.growth(at:14) == 1)
+        precondition(FieldBanks.growth(at:12) == 1 && FieldBanks.growth(at:10.5) == 0.5)
+        precondition(town.contains { $0.site.z > 0.10 } && town.contains { $0.paint.w == 1 })
+        let canal = town.filter { $0.paint.w == 0 }
+        precondition(canal.count == 36 && canal.allSatisfy { sample in
+            mesh.contains { $0.site == sample.site && $0.paint == sample.paint }
+        })
         precondition(town.allSatisfy { v in mesh.contains { $0.site == v.site } })
         precondition(mesh.count == 120 && mesh.count * MemoryLayout<PalaceMesh.Vertex>.stride <= 4096)
         precondition(mesh.allSatisfy { hypot($0.site.x,$0.site.y) < 1.51 && $0.site.z >= 0 })

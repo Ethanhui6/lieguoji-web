@@ -8,6 +8,10 @@ struct MountainRelief {
     typealias XY = SIMD2<Float>
     typealias V = SIMD3<Float>
     typealias Vertex = PalaceMesh.Vertex
+    private static func ease(_ value: Float) -> Float {
+        let progress = min(1,max(0,value))
+        return progress*progress*(3-2*progress)
+    }
     struct Tile {
         let bounds: CGRect
         let range: Range<Int>
@@ -52,9 +56,10 @@ struct MountainRelief {
                 let left = min(rise[(i+1)&7],rise[(i+2)&7],rise[(i+3)&7])
                 let right = min(rise[(i+5)&7],rise[(i+6)&7],rise[(i+7)&7])
                 guard min(left,right) < -1 else { continue }
-                let saddle: Float = max(left,right) < -1 ? 1 : 0.76
-                let depth = min(1,Float(-min(left,right))/7)
-                best = max(best,min(1,Float(sides-1)/9) * (0.40 + 0.60*depth) * saddle)
+                let saddle = 0.74 + 0.26*MountainRelief.ease(Float(-max(left,right))/7)
+                let depth = MountainRelief.ease(Float(-min(left,right))/7)
+                let walls = MountainRelief.ease(Float(sides-1)/9)
+                best = max(best,walls * (0.40 + 0.60*depth) * saddle)
             }
             return best
         }
@@ -113,19 +118,19 @@ struct MountainRelief {
             }
             let pos = (xy(a)+xy(b))*0.5
             let elevation = Float(Int(h[a])+Int(h[b]))*0.5
-            let base = max(0,min(1,(elevation-39)/48))
+            let base = Self.ease((elevation-39)/53)
             // Saddle and spur lift is symmetric in both endpoints. Do not
             // create a random spike over an otherwise level tableland.
-            let difference = min(1,abs(Float(h[a])-Float(h[b]))/16)
-            let fold = sin(pos.x*0.79+pos.y*0.43)*cos(pos.y*0.39-pos.x*0.18)
+            let difference = Self.ease(abs(Float(h[a])-Float(h[b]))/19)
+            let fold = sin(pos.x*0.34+pos.y*0.19)*cos(pos.y*0.27-pos.x*0.11)
             // Break a broad crown into spurs without lifting the low passes.
-            let crest = abs(sin(pos.x*0.24+pos.y*0.16+sin(pos.y*0.32)))
-            let shoulder = 0.99 - base*(0.30*crest + 0.07*cos(pos.y*0.69-pos.x*0.3))
+            let crest = sin(pos.x*0.16+pos.y*0.11+sin(pos.y*0.21))
+            let shoulder = 0.96 - base*(0.27*crest*crest + 0.038*cos(pos.y*0.37-pos.x*0.18))
             // A continuous low point between two flanks. Preserve the true
             // elevation for snow, slope supports and travel classification.
-            let hollow = (hollows[a]+hollows[b])*0.5
-            let ripple = fold*difference*0.22*(1-0.90*hollow)
-            let lift = amplitude * base * (0.38 + 0.62*base + ripple)*shoulder*(1-0.29*hollow)
+            let hollow = Self.ease((hollows[a]+hollows[b])*0.5)
+            let ripple = fold*difference*0.085*(1-base)*(1-0.90*hollow)
+            let lift = amplitude * base * (0.72 + 0.28*base + ripple)*shoulder*(1-0.25*hollow)
             let id = UInt32(mesh.count)
             points[key] = id
             // Temporary until the normal pass. No additional GPU attribute.
@@ -135,13 +140,19 @@ struct MountainRelief {
             counts.append(1)
             return id
         }
+        func unit(_ vector: V) -> V {
+            guard vector.z > 0 else { return V(0,0,1) }
+            return vector / sqrt(vector.x*vector.x+vector.y*vector.y+vector.z*vector.z)
+        }
         func face(_ a: UInt32, _ b: UInt32, _ c: UInt32, _ tile: Int) {
             let p = mesh[Int(a)].site, u = mesh[Int(b)].site-p, v = mesh[Int(c)].site-p
             let normal = V(u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x)
             let up = normal.z < 0 ? -normal : normal
-            normals[Int(a)] += up
-            normals[Int(b)] += up
-            normals[Int(c)] += up
+            let lengthSquared = up.x*up.x + up.y*up.y + up.z*up.z
+            let weighted = up * sqrt(up.z/max(1e-12,lengthSquared))
+            normals[Int(a)] += weighted
+            normals[Int(b)] += weighted
+            normals[Int(c)] += weighted
             groups[tile, default:[]].append(a)
             groups[tile, default:[]].append(b)
             groups[tile, default:[]].append(c)
@@ -171,27 +182,36 @@ struct MountainRelief {
         }
         // A second subdivision only for maps whose coarse grid would expose
         // large triangular facets up close. Large maps already sample densely.
-        if n <= 25_000 && mesh.count < 67_000 {
+        let refine = n <= 25_000 && mesh.count < 67_000
+        if refine {
+            for index in mesh.indices {
+                let guide = unit(normals[index])
+                mesh[index].paint = SIMD4(mesh[index].paint.x,guide.x,guide.y,guide.z)
+                normals[index] = .zero
+            }
             var half = [UInt64:UInt32]()
             func split(_ i: UInt32, _ j: UInt32) -> UInt32 {
                 let a = min(i,j), b = max(i,j), key = UInt64(a)<<32 | UInt64(b)
                 if let id = half[key] { return id }
                 let p = mesh[Int(a)].site, q = mesh[Int(b)].site
                 var m = (p+q)*0.5
-                let crossing = min(1,abs(q.z-p.z)*0.83)
-                let capacity = min(min(m.z,6.52-m.z),0.64)
-                let fold = sin(m.x*1.13+m.y*0.29+sin(m.y*0.58))*cos(m.y*1.29-m.x*0.33)
-                let hollow = (mesh[Int(a)].paint.x + mesh[Int(b)].paint.x)*0.5
-                m.z += max(0,capacity)*fold*(0.27+crossing*0.73)*(1-0.94*hollow)
+                let from = mesh[Int(a)].paint, to = mesh[Int(b)].paint
+                let guide = (from+to)*0.5
+                let delta = q-p
+                func tangent(_ end: SIMD4<Float>) -> Float {
+                    -(end.y*delta.x + end.z*delta.y) / max(0.18,end.w)
+                }
+                let correction = (tangent(from)-tangent(to))*0.125
+                let limit = abs(delta.z)*0.24
+                m.z += max(-limit,min(limit,correction))
                 let id = UInt32(mesh.count)
                 half[key] = id
-                mesh.append(Vertex(site:m,paint:SIMD4(hollow,0,0,0)))
+                mesh.append(Vertex(site:m,paint:guide))
                 gradeSum.append(gradeSum[Int(a)]/counts[Int(a)] + gradeSum[Int(b)]/counts[Int(b)])
                 counts.append(2)
                 normals.append(.zero)
                 return id
             }
-            normals = [V](repeating:.zero,count:mesh.count)
             for key in groups.keys.sorted() {
                 guard let list = groups.removeValue(forKey:key) else { continue }
                 groups[key] = []
@@ -207,12 +227,16 @@ struct MountainRelief {
             }
         }
         for i in mesh.indices {
-            let n = normals[i]
-            let len = max(0.00001,sqrt(n.x*n.x+n.y*n.y+n.z*n.z))
+            let guide = mesh[i].paint
+            var normal = unit(normals[i])
+            if refine {
+                let weight = 0.35 + 0.16*guide.x + 0.08*normal.z
+                normal = unit(normal*(1-weight) + V(guide.y,guide.z,guide.w)*weight)
+            }
             // Fewer exposed rock ledges in the sheltered bottom. The flanks
             // retain their own normals and the original route grade is intact.
-            let roughness = gradeSum[i]/counts[i] * (1-0.65*mesh[i].paint.x)
-            mesh[i].paint = SIMD4(n/len,roughness)
+            let roughness = gradeSum[i]/counts[i] * (1-0.65*guide.x)
+            mesh[i].paint = SIMD4(normal,roughness)
         }
         vertices = mesh
         for tile in groups.keys.sorted() {

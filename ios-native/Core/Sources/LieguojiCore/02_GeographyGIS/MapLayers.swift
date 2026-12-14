@@ -261,24 +261,44 @@ public enum MapLayers {
             // For actual river mouths, move the phase origin to the end.
             // This changes only the along-stream coordinate, never the banks.
             let outlet = !shore && last > 0 && outlets.contains(run[last].center)
-            let end = run[last].along
-            func phase(_ along: Float) -> Float {
-                // Subtract equal distances first so the tip is exactly -1.
-                outlet ? (along - end) - 1 : along
-            }
             // 有些历史河流原始断面已明显渐宽，避免再把泉头压成一根针。
             // 先比较未缩窄的原断面。常宽源头沿用原渐宽，湖岸全宽。
             let width2 = RiverCorner.square(run[0].bank)
             let spring = !shore && last >= 3 && width2 > 0
                 && RiverCorner.square(run[1].bank) > 1.60 * width2
                 && RiverCorner.square(run[2].bank) > 2.00 * width2
-            if !shore {
-                for i in 0..<min(3, run.count) {
-                    let taper = 0.36 + 0.64 * Float(i) / 3
-                    run[i].bank *= 0.71 * (spring ? (1 + taper) * 0.5 : taper)
+            if !shore && last > 0 {
+                let head = min(3, last)
+                let length = max(0.0001, run[head].along)
+                for index in 0..<head {
+                    let progress = 0.35 * Float(index) / Float(head) + 0.65 * run[index].along / length
+                    let taper = 0.36 + 0.64 * progress * progress * (3 - 2 * progress)
+                    run[index].bank *= spring ? (1 + taper) * 0.5 : taper
+                }
+                var previous = sqrt(RiverCorner.square(run[0].bank))
+                for index in 1..<last {
+                    let section = run[index], next = run[index + 1]
+                    let width = sqrt(RiverCorner.square(section.bank))
+                    let following = sqrt(RiverCorner.square(next.bank))
+                    if width > max(previous, following), min(previous, following) > 0 {
+                        let start = run[index - 1].along
+                        let fraction = (section.along - start) / max(0.0001, next.along - start)
+                        let target = previous + (following - previous) * fraction
+                        run[index].bank *= max(0.82, 0.56 + 0.44 * target / width)
+                    }
+                    previous = width
                 }
             }
             Self.limitRiverBends(&run, closed: closed)
+            let end = run[last].along
+            let fadeLength = outlet ? max(3.2, 2 * (end - run[last - 1].along)) : 1
+            let spread = outlet ? min(0.38, 0.52 * sqrt(RiverCorner.square(run[last].bank))) : 0
+            func phase(_ along: Float) -> Float {
+                guard outlet else { return along }
+                let remaining = end - along
+                let weight = max(0, 1 - remaining / fadeLength)
+                return -1 - remaining * (1 - spread * weight * weight * (3 - 2 * weight))
+            }
             let strip = out.count
             for i in run.indices {
                 let a = run[i]
@@ -315,7 +335,7 @@ public enum MapLayers {
                 }
                 if !shore { along = prior.along + hypot(d.x, d.y) }
             }
-            let bank = !shore && run.count < 3 ? left - right : (left - right) * 0.71
+            let bank = (left - right) * 0.71
             run.append(RiverSection(center: center, bank: bank, along: along))
         }
 

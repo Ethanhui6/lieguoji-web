@@ -401,7 +401,33 @@ extension MapRenderer {
         o.alpha = u.alpha;
         return o;
     }
-    fragment float4 lakeShelfFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+    // Exposed damp soil loses its thin coat first. Only use snow that is
+    // falling here or remains in the same dated deposit as the ground.
+    static float bankDusting(float dry, float grain, float fresh, float deposited, float cleared, float gain) {
+        float retained = max(0.0,deposited-(1.0-dry)*0.58*(1.0-deposited));
+        float snow = max(fresh,retained)*(1.0-cleared);
+        float crust = smoothstep(0.27,0.76,grain+snow*0.17);
+        return min(0.74,snow*dry*(0.46+0.25*crust)*gain);
+    }
+    static float3 snowOnBank(float3 rgb, float2 world, float dry, float grain, float4 weather,
+                             constant Uniforms& u, texture2d<float> reliefAtlas, texture2d<float> drifts) {
+        if (dry <= 0.0 || u.weatherState.w < 0.5 ||
+            (weather.r <= 0.005 && u.snowState.x < 0.0)) return rgb;
+        float height = 0.0, shade = 0.0;
+        if (u.snowState.x >= 0.0 && u.weatherState.y > 0.5) {
+            constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+            float4 relief = reliefAtlas.sample(s,world/float2(u.mapWidth,u.mapHeight),level(0.0));
+            height = relief.a;
+            shade = 1.0-smoothstep(0.72,0.99,relief.g);
+        }
+        float old = meltingSnow(world,height,shade,u,drifts);
+        float gain = mix(0.55,1.0,u.pad2)*u.fxParams2.y;
+        float dust = bankDusting(dry,grain,weather.r,old,max(weather.g,weather.b),gain);
+        return mix(rgb,float3(0.95,0.97,0.99)-shade*0.09,dust);
+    }
+    fragment float4 lakeShelfFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
+                                      texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
+                                      texture2d<float> drifts [[texture(10)]]) {
         // A stable sand tongue on a shallow bank, shingle under steeper
         // slopes. Neighbouring triangles sample the same world-space grains.
         float wet = step(0.0,in.uv.y);
@@ -434,6 +460,10 @@ extension MapRenderer {
             float lace = smoothstep(0.53,0.80,grain+bay*0.15)
                        * (1.0-smoothstep(0.02,0.10,abs(across+channel-0.24)));
             beach = beach*(1.0-0.19*damp) + (grain-0.50)*0.18 + lace*0.16;
+            if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
+                float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-tide)*(1.0-0.68*damp);
+                beach = snowOnBank(beach,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
+            }
             float full = 1.0-0.48*smoothstep(0.0,0.74,t);
             return float4(inMoonlight(beach,u.landTint.w,tide),smoothstep(5.0,16.0,in.scale)*wash*full);
         }
@@ -444,11 +474,17 @@ extension MapRenderer {
         color = mix(color,float3(0.39,0.40,0.28)+sand*0.17,fringe*0.76);
         color += (grain-0.50)*0.21;
         color *= mix(u.landTint.xyz,u.seaTint.xyz,wet);
+        if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
+            float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-0.68*fringe);
+            color = snowOnBank(color,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
+        }
         float focus = smoothstep(5.0,16.0,in.scale);
         float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
         return float4(inMoonlight(color,u.landTint.w,wet),alpha);
     }
-    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]], texture2d<float> field [[texture(7)]]) {
+    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
+                                  constant RiverParams& rp [[buffer(3)]], texture2d<float> field [[texture(7)]],
+                                  texture2d<float> reliefAtlas [[texture(8)]], texture2d<float> drifts [[texture(10)]]) {
         float a = abs(in.uv.x);
         float fw = max(0.032, fwidth(a) * 1.15);
         float outerEdge = 1.0 - smoothstep(0.95 - fw, 0.96 + fw, a);
@@ -504,12 +540,18 @@ extension MapRenderer {
         float3 silt = mix(rp.bankColor.rgb,rp.shallowColor.rgb,0.47) + float3(0.18,0.11,0.025);
         waterRGB = mix(waterRGB,silt,bar*0.56);
         bankTint = mix(bankTint,silt,damp*0.61);
+        float4 weather = localWeather(in.world, u, field);
+        if (bankDetail > 0.0 && bankRing > 0.0 && a > 0.64) {
+            // Colour the outer soil only. The existing channel, outlet,
+            // historical lake fills and the ribbon's opacity stay intact.
+            float dry = bankDetail*smoothstep(0.64,0.88,a)*(1.0-waterMask)*(1.0-0.76*damp);
+            bankTint = snowOnBank(bankTint,in.world,dry,sediment+0.5,weather,u,reliefAtlas,drifts);
+        }
         float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
         // Let the dark banks end before the current. Keep water over the
         // land right through the bend, then dissolve it into the shoal.
         float wash = mouth * (0.14 + 0.24 * a);
         finalRGB = mix(finalRGB, float3(0.52, 0.75, 0.71), mouth * (0.68 + 0.20 * a));
-        float4 weather = localWeather(in.world, u, field);
         finalRGB *= 1.0 - weatherShadow(in.world, weather, u);
         finalRGB += float3(0.31,0.36,0.37) * rainContact(in.world, weather.b * waterMask, u);
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;

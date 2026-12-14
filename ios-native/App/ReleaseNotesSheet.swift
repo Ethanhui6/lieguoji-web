@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.8 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】在军团的战况里点其他部队就能看详情，点本队可定位。渡海时，军令会列出已知的去向和承运舰队，返航、停航也有提示。
+// 41.5.9 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】雪后的河堤、湖岸和沙滩会留下薄雪。靠水的湿泥先露出来，干燥的高处积雪能多留一阵。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

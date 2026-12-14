@@ -122,15 +122,26 @@ import Foundation
                     })
                     precondition(part.contains { $0.site.y > 0.25 })
                     precondition(part.allSatisfy { $0.site.y <= 0 || ($0.site.y <= 0.33 && $0.site.z >= 0.44) })
-                } else {
+                } else if kind == .dome {
                     precondition(part.allSatisfy { $0.site.x > 0.39 && $0.site.x < 2.47 && $0.site.y > 0.53 && $0.site.y < 2.1 })
+                } else {
+                    // Pilot sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
+                    let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }
+                    guard let cut = StudyGeometry.retainedSpan(span,in:kept) else { fatalError("\(kind.name) precinct") }
+                    precondition(kept[cut].map(Int.init) == Array(span))
+                    precondition(part.allSatisfy { v in
+                        let p = v.site
+                        let r = hypot(hypot(p.x, p.y), p.z)
+                        return abs(p.x) <= 1.24 && p.y >= -2.92 && p.y <= -0.78 && p.z >= 0.18 && p.z < 1.98 && r < 5.83
+                    })
+                    precondition(part.contains { $0.site.w > 0.75 })
                 }
             }
             try export(kind.name+"-old",base)
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 512*1024)
-        print("PASS studies",total,"bytes, intact fallback / malformed data / dye / gate / bank / quay")
+        precondition(total < 1024*1024)
+        print("PASS studies",total,"bytes, intact fallback / malformed data / dye / gate / bank / quay / pilot capitals")
     }
 }

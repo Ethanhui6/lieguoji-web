@@ -636,6 +636,7 @@ enum ShotTour {
         }
         await wait(1.0)
         show(nil); await wait(1)
+        await shootPilotCapitals(model)
         if let tang = HistoricalScenarios.scenario(id: "sui_tang_618") {
             capturingScenario = true
             scenarioStage = -1
@@ -692,6 +693,55 @@ enum ShotTour {
         if world == model.worldID {
             c.weatherGPUZones = before
             c.weatherRevision &+= 1
+        }
+    }
+
+    /// Optional close-up tour of non-Chinese pilot capitals (Western Gothic, Islamic Oasis, Classical)
+    /// in the generated multi-culture world. Only shoots when the sculpted LGM1 centerpiece was submitted.
+    @MainActor private static func shootPilotCapitals(_ model: GameModel) async {
+        guard let map = model.map else { return }
+        let c = model.controller
+        let old = c.display
+        defer { c.display = old }
+        c.display.tabletop = true
+        c.display.cityIcons = true
+        c.display.mapDetail = true
+        let targets: [(String, StudyKind, Set<Int>)] = [
+            ("western", .cathedral, [1, 14]),
+            ("islamic", .mosque, [5]),
+            ("classical", .temple, [6])
+        ]
+        for (tag, kind, styles) in targets {
+            guard !Task.isCancelled,
+                  let nation = map.meta.nations.first(where: {
+                      styles.contains(SettlementLayout.style(for: $0.culture)) && map.meta.cities.indices.contains($0.capital)
+                  }) else { continue }
+            let city = map.meta.cities[nation.capital]
+            let point = SIMD2<Float>(city.x, city.y)
+            c.display.palaceNight = false
+            c.fly(x: Double(city.x), y: Double(city.y))
+            await wait(1.1)
+            if let current = c.cameraScale?(), current.scale > 0 { c.zoom(34 / current.scale) }
+            c.face(-0.43)
+            let settle = Date().addingTimeInterval(2.5)
+            await wait(0.85)
+            var ready = false
+            while !Task.isCancelled, Date() < settle {
+                if let renderer = c.renderer?(),
+                   abs(renderer.camera.scale - 34) < 0.35,
+                   renderer.camera.pitch > 0.02,
+                   renderer.submittedStudy(kind, near: point) {
+                    ready = true
+                    break
+                }
+                await wait(0.12)
+            }
+            guard ready, !Task.isCancelled else { continue }
+            _ = await requestShot("55p-capital-\(tag)-day", optional: true)
+            c.display.palaceNight = true
+            await wait(1.15)
+            _ = await requestShot("55p-capital-\(tag)-night", optional: true)
+            c.display.palaceNight = false
         }
     }
 

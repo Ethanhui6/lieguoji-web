@@ -24,6 +24,11 @@ SOURCES = (
     ("05_dome/budget-6000.glb", "8e1339d6029357dbcf5972602a16d1fb8283a0cbd1d9e36615b2f86a05576bae"),
     ("08_wharf/budget-6000.glb", "f3a23ff2627953a69b180e6cd8e986d4f952428121c3a58c93a4adcbc6b1d7d8"),
 )
+PILOT_SOURCES = (
+    ("09_cathedral/budget-6000.glb", "babf31f1e727ee9b9f3cd3fcf3f4de0e0352cf4a78ec2d568d66ea369004201d"),
+    ("10_mosque/budget-6000.glb", "d016fba2ada16fc5d9f1282b132b064e1fbbf17ec2196a4ec10fbcc55168d228"),
+    ("11_temple/budget-6000.glb", "e7d6f21d776c8167aceaf380c3d021f92012fc7cc0b3b6615bd8fdf0561f7577"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 
@@ -86,10 +91,23 @@ TIMBER = (0.56, 0.315, 0.185)
 BRASS = (0.835, 0.63, 0.32)
 IRON = (0.34, 0.405, 0.44)
 SKIN = (0.875, 0.655, 0.475)
+# Pilot capital architectural pigments (matching CapitalWestern/Islamic/Classical).
+LIMESTONE = (0.835, 0.79, 0.70)
+ASHLAR = (0.715, 0.67, 0.59)
+SLATE = (0.285, 0.34, 0.42)
+CREAM_STONE = (0.915, 0.85, 0.72)
+SANDSTONE = (0.80, 0.69, 0.52)
+TURQUOISE = (0.15, 0.60, 0.64)
+LAPIS = (0.17, 0.36, 0.64)
+MARBLE = (0.925, 0.895, 0.835)
+TRAVERTINE = (0.825, 0.765, 0.655)
+TERRACOTTA = (0.745, 0.375, 0.24)
+AZURE = (0.24, 0.44, 0.64)
 
 
-def pigment(kind, centre):
+def pigment(kind, centre, normal=(0.0, 0.0, 1.0)):
     x, y, z = centre
+    nz = normal[2]
     if kind == 0:
         h, side = z / 1.12, abs(y) / 1.12
         if h < 0.095:
@@ -121,13 +139,58 @@ def pigment(kind, centre):
         if z < 0.046:
             return STONE, 0
         return (0.885, 0.825, 0.71), 0
-    if z < 0.061:
-        return STONE, 0
-    if y > 0.27:
-        return (0.725, 0.49, 0.255), 0
-    if z > 0.793 and y < 0.255:
-        return TILE, 0
-    return TIMBER, 0
+    if kind == 3:
+        if z < 0.061:
+            return STONE, 0
+        if y > 0.27:
+            return (0.725, 0.49, 0.255), 0
+        if z > 0.793 and y < 0.255:
+            return TILE, 0
+        return TIMBER, 0
+    if kind == 4:
+        # 09_cathedral: French Gothic limestone, blue-slate spires & pitched roofs, gilded tips.
+        if z > 1.045 or (z > 0.795 and y < 0.12 and abs(x) < 0.07):
+            return BRASS, 0
+        if z > 0.79 and y > 0.24:
+            return SLATE, 0
+        if z > 0.685 and y < 0.24:
+            return SLATE, 0
+        if z > 0.45 and nz > 0.42 and y < 0.34:
+            return SLATE, 0
+        if z < 0.075:
+            return ASHLAR, 0
+        return LIMESTONE, 0
+    if kind == 5:
+        # 10_mosque: warm cream sandstone, glazed turquoise domes, lapis pishtaq & drum, brass finials.
+        if (abs(x) < 0.08 and z >= 0.735) or (abs(x) > 0.34 and z >= 0.80):
+            return BRASS, 0
+        if abs(x) > 0.34 and (0.42 < z < 0.465 or 0.62 < z < 0.665):
+            return BRASS, 0
+        if abs(x) > 0.34 and z >= 0.68:
+            return TURQUOISE, 0
+        if abs(x) < 0.30 and -0.31 < y < 0.19 and z > 0.46:
+            return TURQUOISE, 0
+        if abs(x) < 0.27 and -0.29 < y < 0.17 and 0.39 < z <= 0.46:
+            return LAPIS, 0
+        if abs(x) < 0.36 and y < 0.24 and 0.26 < z <= 0.44 and nz > 0.28:
+            return TURQUOISE, 0
+        if abs(x) < 0.145 and y > 0.22 and 0.06 <= z < 0.395:
+            return LAPIS, 0
+        if z < 0.065:
+            return SANDSTONE, 0
+        return CREAM_STONE, 0
+    # kind == 6: 11_temple: Pentelic marble columns/pediments, terracotta roof slopes, azure frieze, bronze ridge.
+    if z > 0.702:
+        return BRASS, 0
+    if z > 0.552 and nz > 0.28 and abs(y) < 0.505:
+        return TERRACOTTA, 0
+    if 0.49 < z < 0.53 and abs(nz) < 0.45 and (abs(x) > 0.35 or abs(y) > 0.44):
+        return AZURE, 0
+    if z < 0.085:
+        return TRAVERTINE, 0
+    if 0.085 <= z < 0.46 and abs(x) < 0.27 and abs(y) < 0.37:
+        return TRAVERTINE, 0
+    return MARBLE, 0
 
 
 def unit(v):
@@ -149,7 +212,8 @@ def encode(kind, points, normals, indices):
         v = [r - l for l, r in zip(a, c)]
         cross = [u[j-2] * v[j-1] - u[j-1] * v[j-2] for j in range(3)]
         centre = [sum(p) / 3 for p in zip(a, b, c)]
-        material = pigment(kind, centre)
+        face_normal = unit(cross) if math.hypot(*cross) > 1e-9 else (0.0, 0.0, 1.0)
+        material = pigment(kind, centre, face_normal)
         plane = 0
         if kind == 1 and centre[2] < 0.37:
             # Separate the gate piers' corner normals into the six wall planes.
@@ -177,7 +241,7 @@ def encode(kind, points, normals, indices):
         light = 0.80 + 0.19 * key_light + 0.116 * max(0., key_light)
         if colour == SKIN:
             light = 0.89 + 0.19 * ny + 0.13 * nz + 0.07 * nx
-        if colour in (IRON, BRASS, TILE):
+        if colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE):
             light += 0.145 * max(0., -0.29 * nx + 0.46 * ny + 0.84 * nz) ** 14
         rgb = [min(1, c * light) for c in colour]
         out.extend(VERTEX.pack(*points[vertex], 0, *rgb, -dye if dye else 0))
@@ -188,15 +252,27 @@ def encode(kind, points, normals, indices):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Reviewed Blender 04_lod directory")
+    parser.add_argument("--pilot", type=Path, default=None, help="Optional pilot_capitals/04_lod directory")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
     for kind, (name, digest) in enumerate(SOURCES):
         output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
         products[output] = encode(kind, *read_glb(args.source / name, digest))
+    pilot_dir = args.pilot
+    if pilot_dir is None:
+        candidate = args.source.parent / "pilot_capitals/04_lod"
+        if candidate.is_dir():
+            pilot_dir = candidate
+    if pilot_dir is not None:
+        for offset, (name, digest) in enumerate(PILOT_SOURCES):
+            kind = len(SOURCES) + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            products[output] = encode(kind, *read_glb(pilot_dir / name, digest))
     # Leave room in the native budget for scene-specific flags, panes and cargo.
-    if sum(map(len, products.values())) > 480_000:
-        raise ValueError("Tabletop study pack exceeds budget")
+    budget = 980_000 if pilot_dir is not None else 480_000
+    if sum(map(len, products.values())) > budget:
+        raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():
         if not args.check:
             output.parent.mkdir(parents=True, exist_ok=True)

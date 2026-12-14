@@ -229,10 +229,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let plots: MTLBuffer
         let cuts: [Range<Int>]
         let pieces: [Range<Int>]
-        let southGate: Range<Int>?
+        let studySpans: [Int: Range<Int>]
 
-        init?(device: MTLDevice, cores: [MTLBuffer], gate: Range<Int>?) {
-            var south: Range<Int>?
+        init?(device: MTLDevice, cores: [MTLBuffer], replacements: [Int: Range<Int>]) {
+            var retainedStudies = [Int: Range<Int>]()
             var filtered: [UInt32] = []
             var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
             for slot in ranges.indices {
@@ -245,8 +245,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                                  count: count)
                 let start = filtered.count
                 let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
-                if slot == 7, let gate, let span = StudyGeometry.retainedSpan(gate,in:kept) {
-                    south = (start+span.lowerBound)..<(start+span.upperBound)
+                if let repl = replacements[slot], let span = StudyGeometry.retainedSpan(repl, in: kept) {
+                    retainedStudies[slot] = (start + span.lowerBound)..<(start + span.upperBound)
                 }
                 filtered.append(contentsOf:kept)
                 ranges[slot] = start..<filtered.count
@@ -273,7 +273,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.plots = plots
             self.cuts = ranges
             self.pieces = geometry
-            self.southGate = south
+            self.studySpans = retainedStudies
         }
     }
 
@@ -354,7 +354,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.pipeline = pipeline
             self.meshes = buffers
             replacements = spans
-            precincts = PrecinctAssets(device:device,cores:buffers,gate:spans[7])
+            precincts = PrecinctAssets(device:device,cores:buffers,replacements:spans)
         }
     }
 
@@ -665,6 +665,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         case .dome:
             return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
                 architecture.sites[$0.city].place == .shanghai }
+        case .cathedral, .mosque, .temple:
+            return drawnSettlements.contains { item in
+                guard item.shape == 3, item.detailed, item.anchor == point,
+                      architecture.sites.indices.contains(item.city) else { return false }
+                let style = architecture.sites[item.city].style
+                switch kind {
+                case .cathedral: return style == 1 || style == 14
+                case .mosque: return style == 5
+                case .temple: return style == 6
+                default: return false
+                }
+            }
         }
     }
 
@@ -1008,11 +1020,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                     indexBuffer:courts.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
                             }
                         }
-                        if slot == 7, let span = courts.southGate, let gate = studies.detail(.gate,device:device) {
+                        if let span = courts.studySpans[slot], let kind = StudyKind.building(slot: slot),
+                           let study = studies.detail(kind, device: device) {
                             retained(range.lowerBound..<span.lowerBound)
                             retained(span.upperBound..<range.upperBound)
-                            gate.draw(encoder,instances:instances)
-                            studies.record(.gate)
+                            study.draw(encoder, instances: instances)
+                            studies.record(kind)
                         } else {
                             retained(range)
                         }

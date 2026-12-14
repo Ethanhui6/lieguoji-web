@@ -3,7 +3,7 @@ import Foundation
 /// Hand-fitted Blender exports. They only replace a drawn part at the same
 /// placement. Nothing in here can change a city, road, unit or simulation tick.
 enum StudyKind: Int, CaseIterable, Sendable {
-    case foot, gate, dome, wharf
+    case foot, gate, dome, wharf, cathedral, mosque, temple
 
     var name: String {
         switch self {
@@ -11,6 +11,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .gate: return "gate"
         case .dome: return "dome"
         case .wharf: return "wharf"
+        case .cathedral: return "cathedral"
+        case .mosque: return "mosque"
+        case .temple: return "temple"
         }
     }
 
@@ -20,6 +23,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case 3: return .gate
         case SettlementArchitecture.Model.bund.id: return .dome
         case SettlementArt.coast: return .wharf
+        case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
+        case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
+        case SettlementArchitecture.Model.capitalClassical.id: return .temple
         default: return nil
         }
     }
@@ -51,6 +57,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
             // The arm may overhang the water. All feet stand on the right of
             // the stone deck, leaving its gangway on x = 0 untouched.
             v.site = SIMD4(0.94 + p.x*1.06, -0.414 + p.y*0.85, 0.105 + p.z, p.w)
+        case .cathedral:
+            // Rests flush on the CapitalWestern stepped parvis terrace (z = 0.208, y = -1.76, 2.24x1.88).
+            v.site = SIMD4(p.x * 1.56, -1.78 + p.y * 1.56, 0.206 + p.z * 1.56, p.w)
+        case .mosque:
+            // Rests flush on the north sanctuary terrace of CapitalIslamic (z = 0.198, behind the Sahn courtyard).
+            v.site = SIMD4(p.x * 1.96, -2.18 + p.y * 1.96, 0.196 + p.z * 1.96, p.w)
+        case .temple:
+            // Rests flush on the CapitalClassical Acropolis crepidoma top tier (z = 0.368, 1.94x1.54).
+            v.site = SIMD4(p.x * 1.54, -1.90 + p.y * 1.24, 0.366 + p.z * 1.54, p.w)
         }
     }
 }
@@ -177,6 +192,36 @@ struct StudyGeometry {
                     pane(0.570,0.680,w,light*0.85)
                 }
             }
+        case .cathedral:
+            // Glowing rose window & twin belfry lancets set inside the carved south (+Y) Gothic facade.
+            let rose = SIMD3<Float>(0.88, 0.36, 0.42)
+            let belfry = SIMD3<Float>(0.92, 0.72, 0.36)
+            let fy: Float = -1.038
+            trim.face(SIMD3(-0.095, fy, 0.755), SIMD3(0.095, fy, 0.755),
+                      SIMD3(0.095, fy, 0.945), SIMD3(-0.095, fy, 0.945), rose, 0, 1.05)
+            for side in [-1, 1] as [Float] {
+                let tx = side * 0.288
+                trim.face(SIMD3(tx - 0.032, -1.032, 1.04), SIMD3(tx + 0.032, -1.032, 1.04),
+                          SIMD3(tx + 0.032, -1.032, 1.21), SIMD3(tx - 0.032, -1.032, 1.21), belfry, 0, 0.92)
+            }
+            trim.face(SIMD3(-0.085, -1.034, 0.26), SIMD3(0.085, -1.034, 0.26),
+                      SIMD3(0.085, -1.034, 0.46), SIMD3(-0.085, -1.034, 0.46), belfry * 0.92, 0, 0.82)
+        case .mosque:
+            // Warm sanctuary lantern glow in the front Pishtaq Iwan archway and minaret sherefe balconies.
+            let amber = SIMD3<Float>(0.95, 0.74, 0.34)
+            trim.face(SIMD3(-0.125, -1.585, 0.24), SIMD3(0.125, -1.585, 0.24),
+                      SIMD3(0.125, -1.585, 0.62), SIMD3(-0.125, -1.585, 0.62), amber, 0, 0.98)
+            for sx in [-1, 1] as [Float] {
+                for sy in [-0.275, 0.185] as [Float] {
+                    let mx = sx * 0.43 * 1.96, my = -2.18 + sy * 1.96
+                    trim.block(mx, my, 1.06, 0.14, 0.14, 0.045, amber, lamp: 1.02)
+                }
+            }
+        case .temple:
+            // Warm sacred hearth glow inside the front cella doorway behind the Doric colonnade.
+            let flame = SIMD3<Float>(0.96, 0.73, 0.32)
+            trim.face(SIMD3(-0.115, -1.495, 0.50), SIMD3(0.115, -1.495, 0.50),
+                      SIMD3(0.115, -1.495, 0.90), SIMD3(-0.115, -1.495, 0.90), flame, 0, 1.04)
         }
         for vertex in trim.v {
             corners.append(UInt16(points.count))

@@ -237,13 +237,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var ranges = Array(repeating: 0..<0, count: PalaceAssets.firstLane)
             for slot in ranges.indices {
                 let id = slot / 2
-                guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) else { continue }
+                let isCapitalModel = SettlementArchitecture.Model(rawValue: id - SettlementArt.count)?.capital == true
+                guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) || isCapitalModel else { continue }
                 let buffer = cores[slot]
                 let count = buffer.length / MemoryLayout<PalaceMesh.Vertex>.stride
                 let source = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: PalaceMesh.Vertex.self),
                                                  count: count)
                 let start = filtered.count
-                let kept = SettlementPrecinct.kept(source, palace: id == 3)
+                let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
                 if slot == 7, let gate, let span = StudyGeometry.retainedSpan(gate,in:kept) {
                     south = (start+span.lowerBound)..<(start+span.upperBound)
                 }
@@ -831,7 +832,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for n in map.meta.nations where map.meta.cities.indices.contains(n.capital) {
                 // A conqueror's court does not change the original building tradition.
                 let province = map.meta.cities[n.capital].province
-                capitals[n.capital] = openingStyles.indices.contains(province) && openingStyles[province] == 0
+                let style = openingStyles.indices.contains(province) ? openingStyles[province] : -1
+                capitals[n.capital] = style == 0 || style == 1 || style == 5 || style == 6 || style == 14
             }
             settlementCapitals = capitals
         }
@@ -893,7 +895,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                          capital: item.shape == 3, waterfront: item.frontageDirection != nil,
                                          alternate: item.alternateWard, small: !item.medium,
                                          grade: item.grade, mainStreet: item.mainStreet, shore: item.frontageKind)
-            let centre = hasSite ? original : (plan.centre ?? original)
+            let centre = (hasSite && item.shape != 3) ? original : (plan.centre ?? original)
             let slot = centre * 2 + (item.detailed ? 1 : 0)
             let rotation = item.quarterTurn
             let mirror: Float = item.shape != 3 && (item.variation & 4) != 0 ? -1 : 1

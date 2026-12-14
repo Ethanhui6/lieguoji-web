@@ -16,10 +16,17 @@ import LieguojiCore
             func pos(_ j: Int) -> P {
                 let v = vertices[i+j], x = v.site.x, y = v.site.y, z = v.site.z
                 precondition(v.paint.x.isFinite && v.paint.y.isFinite && v.paint.z.isFinite)
-                precondition(z >= 0 && z < 2.5 && (0...1.1).contains(v.site.w))
-                precondition(max(abs(x),abs(y)) <= (model.core ? 2.961 : 4.161))
+                precondition(z >= 0 && z < (model.capital ? 2.0 : 2.5) && (0...1.1).contains(v.site.w))
+                let maxExtent: Float = model.capital ? PalaceMesh.extent : (model.core ? 2.961 : 4.161)
+                precondition(max(abs(x),abs(y)) <= maxExtent + 0.001, "Extent exceeded \(model) at \(v.site)")
+                if model.capital {
+                    let r = hypot(hypot(x, y), z)
+                    precondition(r < 5.83 && 0.45 - r * 0.055 > 1.0 / 32.0 && 0.45 + r * 0.055 < 1, "Depth bound \(model)")
+                }
                 if v.paint.w == 0 {
-                    precondition(abs(x) > 0.195 && abs(y) > 0.15, "Street obstruction \(model) at \(v.site)")
+                    if !model.capital {
+                        precondition(abs(x) > 0.195 && abs(y) > 0.15, "Street obstruction \(model) at \(v.site)")
+                    }
                     if model.localTown && model != .promenade && y < 0 {
                         // A northern courtyard can turn into the adjacent lot.
                         precondition(y < -0.2 && abs(x) > 0.2 && abs(x) < 2.6, "Turn cuts through \(model) at \(v.site)")
@@ -29,7 +36,7 @@ import LieguojiCore
                         if y > 3 { precondition(abs(x)>1.35, "Landing obstruction \(model)") }
                     }
                     let key = Int(48+x*10)+96*Int(48+y*10)
-                    profile[key] = max(profile[key],UInt8(z*80))
+                    profile[key] = max(profile[key],UInt8(min(255, z*80)))
                 }
                 return P(x,y,z)
             }
@@ -37,8 +44,17 @@ import LieguojiCore
             let u = b-a, v = c-a
             let cross = P(u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x)
             precondition(abs(cross.x)+abs(cross.y)+abs(cross.z)>0.0000005, "Zero area \(model) triangle \(i/3)")
-            if vertices[i].paint.w == 0 {
+            if vertices[i].paint.w == 0 && !model.capital {
                 precondition(a.x*b.x > 0 && a.x*c.x > 0 && a.y*b.y > 0 && a.y*c.y > 0)
+            }
+            if vertices[i].paint.w == 0 && model.capital && min(a.z, b.z, c.z) < 0.42 {
+                // Verify all four capital gate archways remain clear below arch springline z = 0.42.
+                let minX = min(a.x, b.x, c.x), maxX = max(a.x, b.x, c.x)
+                let minY = min(a.y, b.y, c.y), maxY = max(a.y, b.y, c.y)
+                if maxY > 3.25 && minY < 4.05 { precondition(maxX <= -0.30 || minX >= 0.30, "Blocked south gate \(model)") }
+                if minY < -3.35 && maxY > -4.05 { precondition(maxX <= -0.30 || minX >= 0.30, "Blocked north gate \(model)") }
+                if maxX > 3.75 && minY < 0.66 && maxY > 0.16 { precondition(maxY <= 0.16 || minY >= 0.66, "Blocked east gate \(model)") }
+                if minX < -3.75 && minY < 0.66 && maxY > 0.16 { precondition(maxY <= 0.16 || minY >= 0.66, "Blocked west gate \(model)") }
             }
         }
         return profile
@@ -138,6 +154,14 @@ import LieguojiCore
             precondition(town(false) == Arch.Plan(.riverFair, .wares))
             precondition(town(true,true) == town(false,true))
             selected.insert(expected.id)
+        }
+        for (style, expected) in [(0, nil as Model?), (1, .capitalWestern), (14, .capitalWestern), (5, .capitalIslamic), (6, .capitalClassical)] {
+            index.sites = [.init(style: style, place: .ordinary, upland: false, junction: false, populated: true, reserves: false)]
+            let capPlan = index.plan(city: 0, era: "ancient", modern: false, capital: true, waterfront: false, alternate: false)
+            precondition(capPlan == Arch.Plan(expected), "Capital route mismatch for style \(style)")
+            if let expected { selected.insert(expected.id) }
+            let modCap = index.plan(city: 0, era: "ww2", modern: true, capital: true, waterfront: false, alternate: false)
+            precondition(modCap == Arch.Plan())
         }
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)

@@ -15,8 +15,12 @@ enum SettlementArchitecture {
         case courtLane, marketLane, modernMews
         case passMarket, merchantYard
         case coastalDepot, riverArcade
+        case capitalWestern, capitalIslamic, capitalClassical
 
         var id: Int { SettlementArt.count + rawValue }
+        var capital: Bool {
+            self == .capitalWestern || self == .capitalIslamic || self == .capitalClassical
+        }
         var localTown: Bool {
             (Self.hillFort.rawValue...Self.modernMews.rawValue).contains(rawValue)
                 || self == .coastalDepot || self == .riverArcade
@@ -68,6 +72,9 @@ enum SettlementArchitecture {
             case .merchantYard: return "近代商镇 · 穿院货栈、横巷与沿街商行"
             case .coastalDepot: return "古代海城 · 高台仓院、石阶与临港货巷"
             case .riverArcade: return "古代河镇 · 沿岸廊市、进深窄院与过街小巷"
+            case .capitalWestern: return "西欧王都 · 双塔哥特大教堂、护城堡垒与钟楼市集"
+            case .capitalIslamic: return "绿洲圣都 · 琉璃穹顶清真寺、四塔宣礼与拱廊巴扎"
+            case .capitalClassical: return "古典名都 · 大理石列柱神庙、斗兽场与高架引水渠"
             }
         }
     }
@@ -154,8 +161,17 @@ enum SettlementArchitecture {
         func plan(city: Int, era: String, modern: Bool, capital: Bool, waterfront: Bool, alternate: Bool,
                   small: Bool = false, grade: SIMD2<Float> = .zero, mainStreet: SIMD2<Float>? = nil,
                   shore: SettlementLayout.Shore? = nil) -> Plan {
-            guard !capital, sites.indices.contains(city) else { return Plan() }
+            guard sites.indices.contains(city) else { return Plan() }
             let site = sites[city]
+            if capital {
+                guard !modern else { return Plan() }
+                switch site.style {
+                case 1, 14: return Plan(.capitalWestern)
+                case 5: return Plan(.capitalIslamic)
+                case 6: return Plan(.capitalClassical)
+                default: return Plan()
+                }
+            }
             let trading = site.populated || site.junction
             if modern {
                 if era == "ww2" {
@@ -255,6 +271,12 @@ enum SettlementArchitecture {
             let court = CityMasonry(detail)
             court.imperialSteps()
             return original + court.vertices
+        }
+        switch model {
+        case .capitalWestern: return CapitalWestern.make(detail: detail, markingCenterpiece: marking)
+        case .capitalIslamic: return CapitalIslamic.make(detail: detail, markingCenterpiece: marking)
+        case .capitalClassical: return CapitalClassical.make(detail: detail, markingCenterpiece: marking)
+        default: break
         }
         let kit = CityMasonry(detail)
         if model.core { kit.centre(model, marking: marking) } else { kit.outskirts(model) }

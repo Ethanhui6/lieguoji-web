@@ -70,6 +70,11 @@ enum ProvinceBattleFocus: Equatable {
     case siege(holder: Int)
     case contact(String, String)
 
+    func border(in snapshot: ProvinceBattleSnapshot) -> ProvinceBattleSnapshot.BorderContact? {
+        guard case .contact(let a, let b) = self else { return nil }
+        return snapshot.borderContacts.first { $0.involves(a, b) }
+    }
+
     func preferred(in snapshot: ProvinceBattleSnapshot, state: GameState) -> ProvinceBattleSnapshot.Front? {
         switch self {
         case .siege(let holder):
@@ -126,10 +131,17 @@ struct BattleBoard: View {
         let snapshot = reading ?? ProvinceBattleSnapshot(state: state, province: province, focusNation: focusNation)
         let fronts = snapshot.fronts
         let preferred = battleFocus?.preferred(in: snapshot, state: state)
+        let border = battleFocus?.border(in: snapshot)
+        if !snapshot.borderContacts.isEmpty, border != nil || fronts.isEmpty {
+            ProvinceBorderDetail(snapshot: snapshot, preferred: border, map: map, name: name,
+                                 tint: tint, openArmy: openArmy,
+                                 showChange: battleFocus != nil && border == nil)
+                .id(province)
+        }
         if let front = fronts.first(where: { $0.id == selectedID }) ?? preferred ?? fronts.first {
             GiltOutlinedCard(padding: 14) {
                 VStack(alignment: .leading, spacing: 10) {
-                    if battleFocus != nil, selectedID == nil, preferred == nil {
+                    if battleFocus != nil, selectedID == nil, preferred == nil, border == nil {
                         Text("原先的战况已有变化，以下为本州当前对阵。")
                             .font(Theme.label).foregroundStyle(Theme.ink2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -182,11 +194,16 @@ struct BattleBoard: View {
             .onChange(of: fronts.map(\.id)) { _, ids in
                 if let chosen = selectedID, !ids.contains(chosen) { selectedID = nil }
             }
-        } else if showEmpty {
+        } else if showEmpty && snapshot.borderContacts.isEmpty {
             Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
                 .font(Theme.body).foregroundStyle(Theme.ink2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Theme.Layout.pageInset)
+        }
+        if !fronts.isEmpty, !snapshot.borderContacts.isEmpty, border == nil {
+            ProvinceBorderDetail(snapshot: snapshot, preferred: nil, map: map, name: name,
+                                 tint: tint, openArmy: openArmy, showChange: false)
+                .id(province)
         }
     }
 
@@ -221,6 +238,100 @@ struct BattleBoard: View {
             .buttonStyle(.giltRow)
             Text("按战争分列，跨场部队可能重复，人数不可相加。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct ProvinceBorderDetail: View {
+    let snapshot: ProvinceBattleSnapshot
+    let preferred: ProvinceBattleSnapshot.BorderContact?
+    let map: WorldMap
+    let name: (Int) -> String
+    let tint: (Int) -> Color
+    let openArmy: ((GameState.Army) -> Void)?
+    let showChange: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        let pairs = snapshot.borderContacts
+        if let first = preferred ?? pairs.first {
+            GiltOutlinedCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("州界交锋 · \(pairs.count) 组").font(Theme.kai(18)).foregroundStyle(Theme.ink)
+                    if showChange {
+                        Text("原先的交锋已有变化，以下是当前战况。")
+                            .font(Theme.label).foregroundStyle(Theme.ink2)
+                    }
+                    Text("邻州军团单独列出，不计入本州兵力。")
+                        .font(Theme.label).foregroundStyle(Theme.ink2)
+                    row(first)
+                    if pairs.count > 1 {
+                        if expanded {
+                            ForEach(pairs) { pair in
+                                if pair.id != first.id {
+                                    Divider2()
+                                    row(pair)
+                                }
+                            }
+                        }
+                        Button {
+                            GameFeel.shared.tap()
+                            expanded.toggle()
+                        } label: {
+                            Text(expanded ? "收起其余交锋" : "查看其余 \(pairs.count - 1) 组交锋")
+                                .font(Theme.body).foregroundStyle(Theme.tealInk)
+                                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: snapshot.day) { before, now in
+                    if now < before { expanded = false }
+                }
+                .onChange(of: preferred?.id) { _, _ in expanded = false }
+                .onChange(of: pairs.count) { _, count in if count <= 1 { expanded = false } }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
+    }
+
+    private func row(_ pair: ProvinceBattleSnapshot.BorderContact) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            participant(pair.here, side: "本州")
+            participant(pair.there, side: "邻州")
+        }
+    }
+
+    @ViewBuilder
+    private func participant(_ army: GameState.Army, side: String) -> some View {
+        let place = map.meta.provinces.indices.contains(army.province) ? map.meta.provinces[army.province].name : ""
+        let unit = army.name.isEmpty ? "军团" : army.name
+        let label = HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(tint(army.nation)).frame(width: 5, height: 18).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(side) · \(place) · \(army.troops.formatted()) 人")
+                    .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                Text("\(name(army.nation)) · \(unit)")
+                    .font(Theme.body).foregroundStyle(Theme.ink)
+            }
+            Spacer(minLength: 0)
+            if openArmy != nil {
+                InkIcon(glyph: .chevronRight, size: 13, weight: 1.7).foregroundStyle(Theme.tealInk)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+        .contentShape(Rectangle())
+        if let openArmy {
+            Button { openArmy(army) } label: { label }
+                .buttonStyle(.giltRow)
+                .accessibilityHint("查看军团详情")
+        } else {
+            label
         }
     }
 }

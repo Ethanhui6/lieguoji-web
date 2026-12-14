@@ -248,9 +248,10 @@ struct ProvinceSheet: View {
         model.controller.fly(to: province)
     }
 
-    private func revealArmy(_ army: GameState.Army, in world: UUID) {
+    private func revealArmy(_ army: GameState.Army, in world: UUID, epoch: Int) {
         // Stable ID only. A unit may have left since this row was drawn.
-        guard world == model.worldID, !army.id.isEmpty, let live = model.resolveArmy(id: army.id, fallback: nil),
+        guard world == model.worldID, epoch == model.worldEpoch else { return }
+        guard !army.id.isEmpty, let live = model.resolveArmy(id: army.id, fallback: nil),
               live.army.nation == army.nation else {
             flash = "这支军团已离场，战况已更新"
             return
@@ -373,11 +374,13 @@ struct ProvinceSheet: View {
 
                         if let s = model.state, let reading {
                             BattleBoard(province: province, state: s, map: map,
-                                        openArmy: { revealArmy($0, in: world) }, reading: reading,
+                                        openArmy: { [epoch = model.worldEpoch] in
+                                            revealArmy($0, in: world, epoch: epoch)
+                                        }, reading: reading,
                                         locate: { revealProvince(map) }, showEmpty: tab == .military,
                                         battleFocus: battleFocus)
                                 .id("province-battle")
-                            if tab == .military || !reading.fronts.isEmpty {
+                            if tab == .military || !reading.fronts.isEmpty || !reading.borderContacts.isEmpty {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
                                                       model: model, world: world, epoch: model.worldEpoch,
                                                       openArmy: openArmy, locate: visitBattle, visiting: battleVisit != nil)
@@ -970,7 +973,7 @@ struct ProvinceSheet: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                 Group2 {
                     ForEach(armies) { army in
-                        Button { revealArmy(army, in: world) } label: {
+                        Button { [epoch = model.worldEpoch] in revealArmy(army, in: world, epoch: epoch) } label: {
                             ArmyRow(map: map, army: army)
                         }
                         .buttonStyle(.giltRow)

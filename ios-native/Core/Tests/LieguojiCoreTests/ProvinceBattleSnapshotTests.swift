@@ -25,6 +25,27 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
               participants: [.init(nation: 1, side: 0), .init(nation: 0, side: 1), .init(nation: 2, side: 1)])
     }
 
+    func testBorderContactsAreSharedWithoutImportingNeighbourTroops() {
+        var passenger = army("passenger", 1, 5000, at: 1)
+        passenger.embarked = true
+        let units = [army("a", 0, 100), army("b", 1, 200, at: 1), army("c", 1, 300, at: 1),
+                     army("away", 1, 400, at: 1, status: "retreating"), passenger,
+                     army("near", 1, 50), army("ally", 0, 600, at: 1), army("dead", 1, 0, at: 1)]
+        let pairs = [[0,2],[0,1],[1,0],[0,3],[0,4],[0,5],[6,0],[0,7],[0,9],[0,-1],[0,0]]
+        let state = fixture(units, wars: [war], contacts: pairs)
+        let west = ProvinceBattleSnapshot(state: state, province: 0)
+        let east = ProvinceBattleSnapshot(state: state, province: 1)
+        XCTAssertEqual(west.borderContacts.map(\.there.id), ["b","c"])
+        XCTAssertEqual(east.borderContacts.map(\.here.id), ["b","c"])
+        XCTAssertTrue(east.borderContacts.first?.involves("a","b") == true)
+        XCTAssertEqual(west.local.map(\.id), ["a","near"])
+        XCTAssertEqual(west.fronts.first?.contactCount, 1)
+        XCTAssertEqual(west.fronts.first?.right.engagedTroops, 50)
+        XCTAssertEqual(west.fronts.first?.left.engagedTroops, 100)
+        let ended = ProvinceBattleSnapshot(state: fixture(units, wars: [war]), province: 0)
+        XCTAssertTrue(ended.borderContacts.isEmpty)
+    }
+
     func testNavalFrontCountsEachForceOnceEvenWhenOrderReverses() {
         let first: [Double] = [4, 5, 0, 1, 900, 300, 3, 5, 5, 5, 0, 1]
         let second: [Double] = [4, 5, 1, 0, 300, 900, 5, 5, 3, 5, 2, 0]

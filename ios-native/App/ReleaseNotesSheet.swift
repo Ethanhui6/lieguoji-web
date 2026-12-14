@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.9 · 应用与行宫共用下方读取的 release_notes.json。
-// 【新玩法与大改动】雪后的河堤、湖岸和沙滩会留下薄雪。靠水的湿泥先露出来，干燥的高处积雪能多留一阵。
+// 41.6.0 · 应用与行宫共用下方读取的 release_notes.json。
+// 【新玩法与大改动】州界交锋可从相邻两州分别查看。在军情里选一侧就能找到这场交锋，邻州军团单列，兵力不会算进本州。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

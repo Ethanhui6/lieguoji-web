@@ -1090,8 +1090,9 @@ struct MilitaryOverview: View {
         return ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
                         right: b, rightNation: country(b.nation), rightColor: color(b.nation),
                         place: clashPlace(a, b),
-                        canReadBattle: onBattle != nil && a.province == b.province
-                            && map.meta.provinces.indices.contains(a.province)) { choice in
+                        canReadBattle: onBattle != nil && map.meta.provinces.indices.contains(a.province)
+                            && map.meta.provinces.indices.contains(b.province),
+                        localPlace: place(a.province), farPlace: place(b.province)) { choice in
             let latest: GameState
             if let model {
                 guard world == model.worldID, epoch == model.worldEpoch, let frame = model.state else { return }
@@ -1107,11 +1108,12 @@ struct MilitaryOverview: View {
             case .locate: flyTo(live.x, live.y)
             case .left: select(live.first)
             case .right: select(live.second)
-            case .battle:
-                let p = a.province
-                guard p == b.province, latest.armies[live.first].province == p,
-                      latest.armies[live.second].province == p,
-                      latest.owners.indices.contains(p), map.meta.provinces.indices.contains(p) else {
+            case .battle, .opposite:
+                let p = choice == .opposite ? b.province : a.province
+                guard latest.armies[live.first].province == a.province,
+                      latest.armies[live.second].province == b.province,
+                      latest.owners.indices.contains(a.province), latest.owners.indices.contains(b.province),
+                      map.meta.provinces.indices.contains(p) else {
                     onToast?("交锋地点已有变化，请查看最新军情")
                     return
                 }
@@ -1283,13 +1285,14 @@ private struct ShareBar: View {
 
 private struct MilitaryBattleLink: View {
     let place: String
+    var border = false
     let visit: () -> Void
 
     var body: some View {
         Button(action: visit) {
             HStack(spacing: 6) {
                 InkIcon(glyph: .war, size: 15, weight: 1.75)
-                Text("查看本州战况与战报")
+                Text(border ? "查看\(place)一侧的州界交锋" : "查看本州战况与战报")
                     .font(Theme.label)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -1300,7 +1303,7 @@ private struct MilitaryBattleLink: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)
-        .accessibilityLabel("查看\(place)战况与战报")
+        .accessibilityLabel(border ? "查看\(place)一侧的州界交锋" : "查看\(place)战况与战报")
     }
 }
 
@@ -1369,7 +1372,9 @@ private struct ClashRow: View {
     let place: String
 
     let canReadBattle: Bool
-    enum Choice { case locate, left, right, battle }
+    let localPlace: String
+    let farPlace: String
+    enum Choice: Equatable { case locate, left, right, battle, opposite }
     let activate: (Choice) -> Void
 
     var body: some View {
@@ -1391,7 +1396,12 @@ private struct ClashRow: View {
             participant(left, nation: leftNation, color: leftColor, choice: .left)
             participant(right, nation: rightNation, color: rightColor, choice: .right)
             if canReadBattle {
-                MilitaryBattleLink(place: place) { activate(.battle) }
+                if left.province != right.province {
+                    MilitaryBattleLink(place: localPlace, border: true) { activate(.battle) }
+                    MilitaryBattleLink(place: farPlace, border: true) { activate(.opposite) }
+                } else {
+                    MilitaryBattleLink(place: place) { activate(.battle) }
+                }
             }
         }
         .multilineTextAlignment(.leading)

@@ -131,6 +131,23 @@ public struct ProvinceBattleSnapshot: Sendable {
     public let day: Int
     public let local: [GameState.Army]
     public let fronts: [Front]
+
+    /// A shared encounter, seen from either side of a province line. Do not
+    /// import the neighbour's forces into the local garrison or its totals.
+    public struct BorderContact: Identifiable, Sendable {
+        public struct ID: Hashable, Sendable {
+            let here: String
+            let there: String
+        }
+        public let here: GameState.Army
+        public let there: GameState.Army
+        public var id: ID { ID(here: here.id, there: there.id) }
+
+        public func involves(_ a: String, _ b: String) -> Bool {
+            (here.id == a && there.id == b) || (here.id == b && there.id == a)
+        }
+    }
+    public let borderContacts: [BorderContact]
     public let events: [GameState.Event]
     public let removals: [GameState.ArmyRemoval]
     public let siege: GameState.Siege?
@@ -145,7 +162,7 @@ public struct ProvinceBattleSnapshot: Sendable {
         self.province = province
         day = state.day
         guard state.owners.indices.contains(province) else {
-            local = []; fronts = []; events = []; removals = []; siege = nil
+            local = []; fronts = []; borderContacts = []; events = []; removals = []; siege = nil
             return
         }
         let controller = state.owners[province]
@@ -178,12 +195,35 @@ public struct ProvinceBattleSnapshot: Sendable {
             }
         }
         local = here
-        guard !here.isEmpty else { fronts = []; return }
+        guard !here.isEmpty else { fronts = []; borderContacts = []; return }
         let nations = Set(here.map(\.nation))
         var contacts = Set<Pair>()
+        var border = [BorderContact]()
+        var seenBorders = Set<BorderContact.ID>()
         for pair in state.contacts ?? [] where pair.count == 2 {
-            guard pair[0] != pair[1], localIndices.contains(pair[0]), localIndices.contains(pair[1]) else { continue }
-            contacts.insert(Pair(pair[0], pair[1]))
+            let x = pair[0], y = pair[1]
+            guard x != y else { continue }
+            let xHere = localIndices.contains(x), yHere = localIndices.contains(y)
+            if xHere && yHere {
+                contacts.insert(Pair(x, y))
+                continue
+            }
+            guard xHere || yHere else { continue }
+            let other = xHere ? y : x
+            guard state.armies.indices.contains(other) else { continue }
+            let a = state.armies[xHere ? x : y], b = state.armies[other]
+            guard b.province != province, state.owners.indices.contains(b.province),
+                  state.nations.indices.contains(b.nation), a.nation != b.nation,
+                  !b.id.isEmpty, a.id != b.id, b.troops > 0, b.embarked != true,
+                  b.status != "retreating", b.status != "destroyed", b.status != "embarked",
+                  a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { continue }
+            let clash = BorderContact(here: a, there: b)
+            if seenBorders.insert(clash.id).inserted { border.append(clash) }
+        }
+        borderContacts = border.sorted {
+            if $0.there.province != $1.there.province { return $0.there.province < $1.there.province }
+            if $0.here.id != $1.here.id { return $0.here.id < $1.here.id }
+            return $0.there.id < $1.there.id
         }
         var results = [Front](), covered = Set<Pair>()
         func append(id: String, war: GameState.War?, left: Set<Int>, right: Set<Int>, first: Int, second: Int) {

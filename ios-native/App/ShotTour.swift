@@ -844,7 +844,8 @@ enum ShotTour {
             let world = c.activeWorldID
             let tourStudies: [StudyKind] = [
                 .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-                .junkWarship, .galleon, .tank, .battleship, .wharf
+                .samurai, .archer, .warElephant,
+                .junkWarship, .galleon, .merchantShip, .tank, .battleship, .wharf
             ]
             for kind in tourStudies {
                 guard scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world,
@@ -962,13 +963,20 @@ enum ShotTour {
                     site.detailed && site.medium && site.bank?.sea == true && site.bank?.lake == false
             }
         }
+        if live(), let index = map.meta.cities.firstIndex(where: { $0.name == "南京" }) {
+            let city = map.meta.cities[index], anchor = SIMD2(city.x, city.y)
+            let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
+            await capture("52b-nanjing", at: center) { renderer in
+                renderer.submittedStudy(.republicanHall, near: center)
+            }
+        }
         await capture("52c-summit", at: c.renderer?()?.summitFocus()) { $0.submittedSummit() }
         for water in [false, true] {
             await capture(water ? "52e-fleet" : "52d-army", at: c.renderer?()?.fieldFocus(water:water)) {
                 $0.submittedFigures(water:water)
             }
         }
-        for kind in [StudyKind.tank, .battleship] {
+        for kind in [StudyKind.rifleman, .armoredCar, .tank, .battleship] {
             if let pt = c.renderer?()?.studyTarget(kind) {
                 await capture("52f-" + kind.name, at: pt) { $0.submittedStudy(kind, near: pt) }
             }

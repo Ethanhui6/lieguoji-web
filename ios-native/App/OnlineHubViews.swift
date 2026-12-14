@@ -693,8 +693,9 @@ private struct HubProfileTabView: View {
                             HubBadgeTag(text: "\(rtt)ms", tint: meta.color)
                         }
 
-                        PhosphorIcon(glyph: showConnectionDetail ? .chevronUp : .chevronDown, size: 15, weight: .light)
+                        PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                             .foregroundStyle(Theme.ink2)
+                            .rotationEffect(.degrees(showConnectionDetail ? 180 : 0))
                     }
                     .padding(.horizontal, inset)
                     .padding(.vertical, 14)
@@ -1220,8 +1221,9 @@ private struct HubUpdateTabView: View {
                                     .font(Theme.serif(15.5))
                                     .foregroundStyle(Theme.ink)
                                 Spacer()
-                                PhosphorIcon(glyph: showMirrorsAndLore ? .chevronUp : .chevronDown, size: 15, weight: .light)
+                                PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
                                     .foregroundStyle(Theme.ink2)
+                                    .rotationEffect(.degrees(showMirrorsAndLore ? 180 : 0))
                             }
                             .padding(.horizontal, inset)
                             .padding(.vertical, 14)

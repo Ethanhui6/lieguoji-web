@@ -145,7 +145,25 @@ import LieguojiCore
                     }
                 }
                 if home(site.center) && (!home(path.start) || !home(path.end)) { remaining += 1 }
-                let selected = modern ? ["长沙","兴义","奈比多"] : ["绛州","甘孜","广州"]
+                let selected = modern ? ["长沙","兴义","奈比多","玉树","营口"] : ["绛州","甘孜","广州"]
+                if modern && (c.name == "玉树" || c.name == "营口") {
+                    let yushu = c.name == "玉树"
+                    let prior = yushu ? P(561.3413,509.44864) : P(1038.2814,331.80804)
+                    let lanes = (roads.links[i] ?? []).compactMap { roads.approach($0,site:site) }
+                    let gates = lanes.map { $0.gate.rawValue }.sorted()
+                    let spans = lanes.reduce(0) { $0 + $1.bridges.count }
+                    print("Fixed river target",c.name,site.anchor,"home",site.center,"gates",gates,"bridges",spans)
+                    precondition(!home(prior) && home(site.center) && home(path.start) && home(path.end))
+                    precondition(roads.drySetback(from:prior,to:site.center))
+                    precondition(gates == (yushu ? [2] : [1,2,3]) && spans == (yushu ? 0 : 2))
+                    for zoom in [13.0,24,48] {
+                        let camera = MapCamera(centerX:Double(site.center.x),centerY:Double(site.center.y),scale:zoom)
+                            .oriented(heading:0.76,pitch:0.61)
+                        let shown = layout.visible(camera:camera,viewport:(428,926),modern:true,capitals:stations,previous:visible)
+                        let town = shown.first { $0.city == i }
+                        precondition(town?.anchor == anchor && town?.center == site.center && town?.bank == bank)
+                    }
+                }
                 if (modern && c.name == "枣庄") || (!modern && c.name == "渝州") {
                     let gates = (roads.links[i] ?? []).compactMap { roads.approach($0,site:site)?.gate }
                     print("Narrow bank",c.name,site.center,bank.point,"scale",bank.quayScale,"gates",gates)

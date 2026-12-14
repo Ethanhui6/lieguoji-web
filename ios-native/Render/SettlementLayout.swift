@@ -494,12 +494,16 @@ struct SettlementLayout: Sendable {
               let links = roads.links[plot.index], !links.isEmpty else { return plot }
         let before = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:plot.center,
                               factor:old,shape:plot.localStyle,detailed:true,bank:bank)
-        let serving = links.filter { roads.lane($0,site:before) != nil }
+        let serving = links.compactMap { roads.lane($0,site:before) }
         guard !serving.isEmpty else { return plot }
         let near = rims.filter { square($0.closest(plot.point)-plot.point) < 5.6*5.6 }
-        // Try the perpendicular to a nearby edge first, then one short
-        // step each way along that edge. This runs once, never on a pan.
-        for ratio: Float in [1,0.83,0.67,0.5] {
+        // A few saved targets lie inside a river triangle. They already
+        // have a dry district. Use that bank as the reference, never an
+        // imaginary dry line out of the water. The target remains fixed.
+        let inRiver = plot.center != plot.point && river.nearest(to:plot.point,within:0) == plot.point
+        let ratios: [Float] = inRiver ? [1,0.83,0.75,0.67,0.50] : [1,0.83,0.67,0.50]
+        let steps: [Float] = inRiver ? [0,-0.35,0.35,-0.7,0.7,-1.4,1.4,-2.1,2.1] : [0,-0.7,0.7]
+        for ratio in ratios {
             let factor = old*ratio
             guard factor >= min(old,0.13) else { break }
             let reach = factor*2.96, half = P(repeating:reach)
@@ -508,14 +512,14 @@ struct SettlementLayout: Sendable {
                 let t = rim.delta*rim.inverse.squareRoot()
                 var n = P(-t.y,t.x)
                 if n.x*v.x+n.y*v.y < 0 { n = -n }
-                for side: Float in [0,-0.7,0.7] {
+                for side in steps {
                     let q = foot+t*side+n*(reach*(abs(n.x)+abs(n.y))+0.05)
                     let distance = square(q-plot.point).squareRoot()
                     guard distance <= 5.6, distance+4.22*factor <= available,
                           let cell = picker.cell(atX:q.x,y:q.y), map.isLand(cell),
                           Int(map.province[cell]) == plot.province,
                           rims.allSatisfy({ $0.firstContact(from:q,half:half) > 1 }),
-                          roads.drySetback(from:plot.point,to:q),
+                          inRiver || roads.drySetback(from:plot.point,to:q),
                           roads.drySetback(from:plot.center,to:q) else { continue }
                     let (room,_,edge) = clearance(q)
                     guard let edge, !edge.sea, !edge.lake, room >= 4.22*factor, room <= factor*9 else { continue }
@@ -530,7 +534,10 @@ struct SettlementLayout: Sendable {
                     candidate.clearance = fit.radius*factor
                     let after = Instance(city:plot.index,province:plot.province,anchor:plot.point,center:q,
                                          factor:factor,shape:plot.localStyle,detailed:true,bank:edge)
-                    guard serving.allSatisfy({ roads.lane($0,site:after) != nil }),
+                    guard serving.allSatisfy({ lane in
+                              guard let next = roads.lane(lane.road,site:after) else { return false }
+                              return next.gate == lane.gate && next.bridges.count == lane.bridges.count
+                          }),
                           let landing = localLanding(candidate,map:map,picker:picker,river:river,roads:roads,
                                                      previousTown:before) else { continue }
                     candidate.riverLanding = landing

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.7.0 · 应用与行宫共用下方读取的 release_notes.json。
-// 【操作更顺手】拉近城镇后，回正和昼夜预览按钮会优先让开城墙与街区，方便点选建筑。拖动地图时，按钮会保持原位。
+// 41.7.1 · 应用与行宫共用下方读取的 release_notes.json。
+// 【问题修复】读取旧地图时，玉树、营口等贴河城镇的街区和河埠会尽量布置在本州同一岸。原有城址、进城路和桥梁保持不变。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

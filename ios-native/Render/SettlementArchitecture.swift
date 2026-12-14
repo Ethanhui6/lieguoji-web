@@ -684,7 +684,13 @@ private final class CityMasonry {
                 // street. Two parallel cargo lanes run down to the dry apron.
                 yard(x,-1.37,2.14,2.23,clay*1.15)
                 block(x,-1.78,0,2.13,1.36,0.227,stone)
-                shop(x,-1.87,2.01,1.03,s < 0 ? 0.66 : 0.47,wall,roof:slate,z:0.227)
+                if s < 0 {
+                    let keepStart = vertices.count
+                    shop(x,-1.87,2.01,1.03,0.66,wall,roof:slate,z:0.227)
+                    if detail { marking?(keepStart..<vertices.count) }
+                } else {
+                    shop(x,-1.87,2.01,1.03,0.47,wall,roof:slate,z:0.227)
+                }
                 staircase(x,-0.73,0.93,0.74,0.227)
                 for end in sides {
                     block(x+end*0.79,-1.216,0.227,0.52,0.14,0.093,limestone)
@@ -1130,7 +1136,9 @@ private final class CityMasonry {
         case .guildhall:
             if left {
                 shop(-0.23,0,1.446,0.714,0.458,clay,roof:brick)
+                let towerStart = vertices.count
                 tower(0.742,0,0,0.433,0.656,stone)
+                if detail { marking?(towerStart..<vertices.count) }
             } else { stalls(green) }
         case .steam:
             if left {

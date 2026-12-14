@@ -13,6 +13,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case samurai, archer, warElephant
     case rifleman, armoredCar, merchantShip
     case pagoda, republicanHall
+    case guildTower, lighthouse
 
     var name: String {
         switch self {
@@ -52,6 +53,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .merchantShip: return "merchant_ship"
         case .pagoda: return "pagoda"
         case .republicanHall: return "republican_hall"
+        case .guildTower: return "guild_tower"
+        case .lighthouse: return "lighthouse"
         }
     }
 
@@ -64,6 +67,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.hillFort.id: return .mountainFort
         case SettlementArchitecture.Model.eastGuild.id: return .pagoda
         case SettlementArchitecture.Model.republican.id: return .republicanHall
+        case SettlementArchitecture.Model.guildhall.id: return .guildTower
+        case SettlementArchitecture.Model.coastalDepot.id: return .lighthouse
         case SettlementArt.coast: return .wharf
         case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
         case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
@@ -284,6 +289,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .republicanHall:
             // Nanjing Republican Revival grand municipal hall centred on the .republican main lot (-1.44, -1.923, 1.94x0.86x1.15).
             v.site = SIMD4(-1.44 + p.x * 1.94, -1.923 + p.y * 1.94, p.z * 1.94, p.w)
+        case .guildTower:
+            // Medieval Gothic guild belfry centred on the .guildhall NW lot tower (-0.640, -3.543, 0.48x0.48x1.44).
+            v.site = SIMD4(-0.640 + p.x * 1.2857143, -3.543 + p.y * 1.2857143, p.z * 1.2857143, p.w)
+        case .lighthouse:
+            // Fortified stone coastal lighthouse & keeper watchhouse flush on the .coastalDepot west terrace (-1.41, -1.87, z = 0.227).
+            v.site = SIMD4(-1.41 + p.x * 1.78, -1.87 + p.y * 1.78, 0.226 + p.z * 1.78, p.w)
         }
     }
 }
@@ -631,6 +642,24 @@ struct StudyGeometry {
                           SIMD3(hx + dx + 0.11, hy + 0.435, 0.38), SIMD3(hx + dx - 0.11, hy + 0.435, 0.38), glow, 0, 1.02)
             }
             trim.block(hx, hy, 1.13, 0.16, 0.12, 0.06, glow, lamp: 1.04)
+        case .guildTower:
+            // Glowing four-faced Gothic gilded belfry clock dials & lancet spire lantern at night.
+            let dial = SIMD3<Float>(0.99, 0.86, 0.48)
+            let gx: Float = -0.640, gy: Float = -3.543
+            for side in [-1, 1] as [Float] {
+                trim.face(SIMD3(gx - 0.065, gy + side * 0.175, 0.82), SIMD3(gx + 0.065, gy + side * 0.175, 0.82),
+                          SIMD3(gx + 0.065, gy + side * 0.175, 0.96), SIMD3(gx - 0.065, gy + side * 0.175, 0.96), dial, 0, 1.04)
+                trim.face(SIMD3(gx + side * 0.175, gy - 0.065, 0.82), SIMD3(gx + side * 0.175, gy + 0.065, 0.82),
+                          SIMD3(gx + side * 0.175, gy + 0.065, 0.96), SIMD3(gx + side * 0.175, gy - 0.065, 0.96), dial, 0, 1.04)
+            }
+            trim.block(gx, gy, 1.40, 0.08, 0.08, 0.05, dial, lamp: 1.06)
+        case .lighthouse:
+            // Warm harbor beacon lantern room & watchhouse window glow visible across dark coastal waters.
+            let beacon = SIMD3<Float>(1.0, 0.88, 0.46)
+            let lx: Float = -1.16, ly: Float = -1.87
+            trim.block(lx, ly, 1.42, 0.22, 0.22, 0.16, beacon, lamp: 1.10)
+            trim.face(SIMD3(-1.82, ly + 0.50, 0.40), SIMD3(-1.58, ly + 0.50, 0.40),
+                      SIMD3(-1.58, ly + 0.50, 0.56), SIMD3(-1.82, ly + 0.50, 0.56), beacon, 0, 1.02)
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
         let trimVerts = trim.v

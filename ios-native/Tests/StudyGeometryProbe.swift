@@ -234,6 +234,12 @@ import Foundation
                 } else if kind == .republicanHall {
                     precondition(part.allSatisfy { $0.site.x >= -2.44 && $0.site.x <= -0.44 && $0.site.y >= -2.38 && $0.site.y <= -1.46 && $0.site.z >= 0 && $0.site.z < 1.35 })
                     precondition(part.contains { $0.site.w > 0.75 })
+                } else if kind == .guildTower {
+                    precondition(part.allSatisfy { $0.site.x >= -0.92 && $0.site.x <= -0.36 && $0.site.y >= -3.82 && $0.site.y <= -3.26 && $0.site.z >= 0 && $0.site.z < 1.60 })
+                    precondition(part.contains { $0.site.w > 0.75 })
+                } else if kind == .lighthouse {
+                    precondition(part.allSatisfy { $0.site.x >= -2.35 && $0.site.x <= -0.47 && $0.site.y >= -2.44 && $0.site.y <= -1.30 && $0.site.z >= 0.22 && $0.site.z < 1.75 })
+                    precondition(part.contains { $0.site.w > 0.75 })
                 } else {
                     // Sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
                     let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }

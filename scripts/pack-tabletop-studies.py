@@ -114,6 +114,13 @@ PHASE4_G_LANDMARK_SOURCES = (
     ("40_republican_hall/budget-4200.glb", "c96445b42abeb0b03e829cf67cd5a163537d7889c6a3282a746b7e15b242dda4",
      "40_republican_hall/palette-4200.json", "03e2d2901df33cfd95ec71b8cc506e45b6b9302090e5b3d0b7502d0d3f178e70", False),
 )
+# Phase 4 Batch H offline Blender 4.5.17 LTS sculpted European & maritime landmarks (LGM2, 0 Tripo credits).
+PHASE4_H_LANDMARK_SOURCES = (
+    ("41_guild_tower/budget-4200.glb", "b59eb66e52262aacae0daa1db9a0361c408584217c1a32d5975e8ef030b03c19",
+     "41_guild_tower/palette-4200.json", "c349192e622ce83453bcf67f4ce4e2dd47a427f6b5b7fbb8ea69d955428a6df0", True),
+    ("42_lighthouse/budget-4200.glb", "e1c22b3ddf4283b9f228197f1a424b770ab88fc306d38bbb8784d707db1aafdb",
+     "42_lighthouse/palette-4200.json", "87c825dd2a3d59193d4cf48acf667469486e044b7bc6986883bd4b15c52064be", False),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -474,7 +481,8 @@ def main():
             pal = read_palette(p4_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
             products[output] = encode(kind, *read_glb(p4_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
         p4_landmark_base = p4_base + len(phase4_units)
-        for offset, (name, digest, pal_rel, pal_sha, tall) in enumerate(PHASE4_G_LANDMARK_SOURCES):
+        phase4_landmarks = PHASE4_G_LANDMARK_SOURCES + PHASE4_H_LANDMARK_SOURCES
+        for offset, (name, digest, pal_rel, pal_sha, tall) in enumerate(phase4_landmarks):
             kind = p4_landmark_base + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal_path = p4_dir / "04_lod" / pal_rel

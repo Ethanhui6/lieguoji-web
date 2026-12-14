@@ -155,7 +155,14 @@ import LieguojiCore
             precondition(town(true,true) == town(false,true))
             selected.insert(expected.id)
         }
-        for (style, expected) in [(0, nil as Model?), (1, .capitalWestern), (14, .capitalWestern), (4, .capitalJapanese), (5, .capitalIslamic), (6, .capitalClassical), (7, .capitalNordic), (8, .capitalSteppe), (9, .capitalIndian), (13, .capitalSoutheastAsia), (15, .capitalKorean)] {
+        let capitalRoutes: [(Int, Model?)] = [
+            (0, nil), (1, .capitalWestern), (14, .capitalWestern),
+            (4, .capitalJapanese), (5, .capitalIslamic), (6, .capitalClassical),
+            (7, .capitalNordic), (8, .capitalSteppe), (9, .capitalIndian),
+            (10, .capitalInca), (11, .capitalAztec), (12, .capitalTibetan),
+            (13, .capitalSoutheastAsia), (15, .capitalKorean)
+        ]
+        for (style, expected) in capitalRoutes {
             index.sites = [.init(style: style, place: .ordinary, upland: false, junction: false, populated: true, reserves: false)]
             let capPlan = index.plan(city: 0, era: "ancient", modern: false, capital: true, waterfront: false, alternate: false)
             precondition(capPlan == Arch.Plan(expected), "Capital route mismatch for style \(style)")

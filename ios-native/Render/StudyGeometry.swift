@@ -5,6 +5,7 @@ import Foundation
 enum StudyKind: Int, CaseIterable, Sendable {
     case foot, gate, dome, wharf, cathedral, mosque, temple
     case tenshu, geunjeongjeon, shikhara, angkor, nordicHall, orduPalace
+    case potala, andesSun, teocalli
 
     var name: String {
         switch self {
@@ -21,6 +22,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .angkor: return "angkor"
         case .nordicHall: return "nordic_hall"
         case .orduPalace: return "ordu_palace"
+        case .potala: return "potala"
+        case .andesSun: return "andes_sun"
+        case .teocalli: return "teocalli"
         }
     }
 
@@ -39,6 +43,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.capitalSoutheastAsia.id: return .angkor
         case SettlementArchitecture.Model.capitalNordic.id: return .nordicHall
         case SettlementArchitecture.Model.capitalSteppe.id: return .orduPalace
+        case SettlementArchitecture.Model.capitalTibetan.id: return .potala
+        case SettlementArchitecture.Model.capitalInca.id: return .andesSun
+        case SettlementArchitecture.Model.capitalAztec.id: return .teocalli
         default: return nil
         }
     }
@@ -97,6 +104,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .orduPalace:
             // Rests flush on the CapitalSteppe octagonal marble khaganate dais (z = 0.220, radius 1.22).
             v.site = SIMD4(p.x * 1.66, -1.86 + p.y * 1.66, 0.218 + p.z * 1.66, p.w)
+        case .potala:
+            // Rests flush on the CapitalTibetan Marpo Ri top terrace (z = 0.300, 2.04x1.66).
+            v.site = SIMD4(p.x * 1.88, -1.88 + p.y * 1.88, 0.298 + p.z * 1.88, p.w)
+        case .andesSun:
+            // Rests flush on the CapitalInca Andenes top granite tier (z = 0.300, 1.92x1.54).
+            v.site = SIMD4(p.x * 1.72, -1.88 + p.y * 1.56, 0.298 + p.z * 1.72, p.w)
+        case .teocalli:
+            // Rests flush on the CapitalAztec Sacred Precinct terrace (z = 0.220, 2.24x1.84).
+            v.site = SIMD4(p.x * 1.58, -1.88 + p.y * 1.46, 0.218 + p.z * 1.60, p.w)
         }
     }
 }
@@ -288,6 +304,28 @@ struct StudyGeometry {
             trim.face(SIMD3(-0.14, -1.26, 0.36), SIMD3(0.14, -1.26, 0.36),
                       SIMD3(0.14, -1.26, 0.64), SIMD3(-0.14, -1.26, 0.64), brazier, 0, 1.04)
             trim.block(0, -1.86, 1.28, 0.26, 0.26, 0.08, brazier, lamp: 1.05)
+        case .potala:
+            // Butter-lamp window bands across the crimson Red Palace south facade & golden roof beacons.
+            let butter = SIMD3<Float>(0.98, 0.76, 0.30)
+            trim.face(SIMD3(-0.34, -1.42, 0.96), SIMD3(0.34, -1.42, 0.96),
+                      SIMD3(0.34, -1.42, 1.18), SIMD3(-0.34, -1.42, 1.18), butter, 0, 1.04)
+            for s in [-1, 1] as [Float] {
+                trim.block(s * 0.54, -1.86, 1.12, 0.14, 0.14, 0.05, butter, lamp: 0.98)
+            }
+            trim.block(0, -1.88, 1.56, 0.22, 0.14, 0.05, butter, lamp: 1.04)
+        case .andesSun:
+            // Sacred Inti solar doorway glow & gilded rooftop altar brazier on Coricancha.
+            let solar = SIMD3<Float>(0.98, 0.74, 0.24)
+            trim.face(SIMD3(-0.14, -1.20, 0.42), SIMD3(0.14, -1.20, 0.42),
+                      SIMD3(0.14, -1.20, 0.68), SIMD3(-0.14, -1.20, 0.68), solar, 0, 1.04)
+            trim.block(0, -1.94, 1.38, 0.20, 0.20, 0.06, solar, lamp: 1.05)
+        case .teocalli:
+            // Twin summit shrine sacrificial braziers (Tlaloc West & Huitzilopochtli East) + stair torches.
+            let torch = SIMD3<Float>(0.98, 0.68, 0.22)
+            for sx in [-0.22, 0.22] as [Float] {
+                trim.block(sx, -1.68, 1.32, 0.12, 0.12, 0.08, torch, lamp: 1.06)
+                trim.block(sx * 1.4, -1.18, 0.42, 0.09, 0.09, 0.08, torch, lamp: 0.98)
+            }
         }
         for vertex in trim.v {
             corners.append(UInt16(points.count))

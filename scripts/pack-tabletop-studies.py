@@ -29,7 +29,7 @@ PILOT_SOURCES = (
     ("10_mosque/budget-6000.glb", "d016fba2ada16fc5d9f1282b132b064e1fbbf17ec2196a4ec10fbcc55168d228"),
     ("11_temple/budget-6000.glb", "e7d6f21d776c8167aceaf380c3d021f92012fc7cc0b3b6615bd8fdf0561f7577"),
 )
-# Phase 2 offline Blender 4.5.17 LTS sculpted capitals (0 Tripo credits) with per-face palettes.
+# Phase 2 Batch A offline Blender 4.5.17 LTS sculpted capitals (0 Tripo credits) with per-face palettes.
 PHASE2_A_SOURCES = (
     ("12_tenshu/budget-6000.glb", "4821400774373f850709440dc4445ed7a6e2dbdf77965ed5b2079e260a0cad40",
      "12_tenshu/palette-6000.json", "1bf9ee46a26c3bdf0d9ce18879981deab908e09a14e05024cf607fac94015fb2"),
@@ -43,6 +43,15 @@ PHASE2_A_SOURCES = (
      "16_nordic_hall/palette-6000.json", "d7ac4142cc9ac5da11f672a6956b734450a7914e7c244bc5372a50143430f31c"),
     ("17_ordu_palace/budget-6000.glb", "06eaa96dce09b4661433f862e4ed828322c80e47eaaefa6e51cfd5803fae57ff",
      "17_ordu_palace/palette-6000.json", "03316363f9ad0592d89f18e049faa140a653f44f3dfef5c2a8ebe9a60b3eac36"),
+)
+# Phase 2 Batch B offline Blender 4.5.17 LTS sculpted capitals (0 Tripo credits) with per-face palettes.
+PHASE2_B_SOURCES = (
+    ("18_potala/budget-6000.glb", "0b7bac6235d52059dc77fcc2e28bba8a48570f3eb0c18a7f527cb6e5e117515f",
+     "18_potala/palette-6000.json", "077d7da9c1798a0e1c077aa6cf592889259bd2c31bce05c0b36e90bba728ef14"),
+    ("19_andes_sun/budget-6000.glb", "8302f08ad4b3d816b9b44396d88551fc817d957caa68072de48a72e936d22944",
+     "19_andes_sun/palette-6000.json", "d71ceb444a9e21fcecb0af694f16ce2dce76609d9eee04d2aec98baeb31dcb73"),
+    ("20_teocalli/budget-6000.glb", "2cf0f2b8dc60533bbf0dadcde8e20a921e569069399f9b138ea0f48b741799cd",
+     "20_teocalli/palette-6000.json", "a7db5bf18caa37a25a5e3e08abddf29a5dec520324d46a5fea88b62bae07c708"),
 )
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
@@ -315,13 +324,14 @@ def main():
         if candidate.is_dir():
             p2_dir = candidate
     if p2_dir is not None:
-        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE2_A_SOURCES):
+        phase2_all = PHASE2_A_SOURCES + PHASE2_B_SOURCES
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(phase2_all):
             kind = len(SOURCES) + len(PILOT_SOURCES) + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p2_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
-    budget = 2_450_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
+    budget = 3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

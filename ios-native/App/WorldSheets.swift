@@ -1026,6 +1026,25 @@ struct DiplomacySheet: View {
     @State private var defender = 1
     @State private var pickingRole: PickRole? = nil
     @State private var pairInfo: DiplomacyOverview? = nil
+    @State private var pairInfoKey: PairInfoKey? = nil
+    @State private var pairRefreshNonce = 0
+    @State private var pendingAction: UUID?
+
+    private struct WorldKey: Equatable {
+        let id: UUID
+        let epoch: Int
+    }
+
+    private struct PairInfoKey: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+    }
+
+    private struct EnvoyPair: Equatable {
+        let source: Int
+        let target: Int
+    }
 
     private enum PickRole: String, Identifiable {
         case board, source, target
@@ -1039,44 +1058,160 @@ struct DiplomacySheet: View {
         }
     }
 
+    private static func aliveNations(in state: GameState, map: WorldMap) -> [Int] {
+        state.nations.indices
+            .filter {
+                state.nations[$0].alive
+                    && MilitaryOverview.resolvedNationName($0, state: state, map: map) != nil
+            }
+            .sorted { state.nations[$0].provinces != state.nations[$1].provinces ? state.nations[$0].provinces > state.nations[$1].provinces : $0 < $1 }
+    }
+
+    private static func areOpposed(_ a: Int, _ b: Int, in state: GameState) -> Bool {
+        guard a != b,
+              state.nations.indices.contains(a),
+              state.nations.indices.contains(b),
+              state.nations[a].alive,
+              state.nations[b].alive else { return false }
+        return state.wars.contains { w in
+            WarParticipants(w, nationCount: state.nations.count).opposed(a, b)
+        }
+    }
+
+    private func resolvedPair(in alive: [Int]) -> EnvoyPair {
+        let src = alive.contains(attacker) ? attacker : (alive.first ?? -1)
+        let dst = (alive.contains(defender) && defender != src) ? defender : (alive.first { $0 != src } ?? -1)
+        return EnvoyPair(source: src, target: dst)
+    }
+
+    private func syncSeats(with alive: [Int]) {
+        let pair = resolvedPair(in: alive)
+        if attacker != pair.source { attacker = pair.source }
+        if defender != pair.target { defender = pair.target }
+    }
+
+    private func resetForWorldChange(alive: [Int]) {
+        pendingAction = nil
+        pickingRole = nil
+        pairInfo = nil
+        pairInfoKey = nil
+        let first = alive.first ?? -1
+        let second = alive.first { $0 != first } ?? -1
+        attacker = first
+        defender = second
+    }
+
+    /// A tap carries the world and the seats the player actually saw.
+    /// Recheck them on the main actor before dispatch and before reporting.
+    private func runWarAction(_ pair: EnvoyPair, in world: WorldKey, declareWar: Bool, war: GameState.War? = nil) {
+        guard pendingAction == nil, model.worldID == world.id, model.worldEpoch == world.epoch else { return }
+        let token = UUID()
+        pendingAction = token
+        GameFeel.shared.tap()
+        Task { @MainActor in
+            defer { if pendingAction == token { pendingAction = nil } }
+            @MainActor func stillSelected() -> Bool {
+                guard pendingAction == token, model.worldID == world.id, model.worldEpoch == world.epoch,
+                      let live = model.state, let map = model.map else { return false }
+                if war != nil { return tab == "wars" }
+                return tab == "actions" && resolvedPair(in: Self.aliveNations(in: live, map: map)) == pair
+            }
+            guard stillSelected(), let state = model.state else { return }
+            let source = pair.source, target = pair.target
+            if let war, !state.wars.contains(where: {
+                $0.id == war.id && $0.startDay == war.startDay && $0.attacker == source && $0.defender == target
+            }) {
+                say("这场战争已经结束")
+                return
+            }
+            guard source != target, state.nations.indices.contains(source), state.nations.indices.contains(target),
+                  state.nations[source].alive, state.nations[target].alive else { return }
+            guard Self.areOpposed(source, target, in: state) != declareWar else {
+                say(declareWar ? "两国已在交战" : "两国已不再交战")
+                return
+            }
+            let error: String?
+            if declareWar { error = await model.declareWar(source, on: target) }
+            else { error = await model.makePeace(source, target) }
+            guard stillSelected() else { return }
+            if let error {
+                say(error)
+                GameFeel.shared.notify(.error)
+            } else {
+                say(declareWar ? "两国已宣战" : "两国已缔结停战和约")
+                GameFeel.shared.notify(.success)
+                pairRefreshNonce &+= 1
+            }
+        }
+    }
+
     var body: some View {
         if let map = model.map, let state = model.state {
-            let alive = state.nations.indices
-                .filter { state.nations[$0].alive && $0 < map.meta.nations.count }
-                .sorted { state.nations[$0].provinces != state.nations[$1].provinces ? state.nations[$0].provinces > state.nations[$1].provinces : $0 < $1 }
+            let alive = Self.aliveNations(in: state, map: map)
+            let pair = resolvedPair(in: alive)
+            let worldKey = WorldKey(id: model.worldID, epoch: model.worldEpoch)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     SheetHeader(title: "外交", subtitle: state.wars.isEmpty ? "四海承平 · 邦交纵横" : "\(state.wars.count) 场战争进行中 · \(alive.count) 国存世", seal: "盟")
                     ChipPicker(items: [("board", "邦交总览"), ("actions", "遣使缔约"), ("wars", "列国战局")], selection: $tab)
                         .padding(.horizontal, Theme.Layout.pageInset)
 
-                    if tab == "board" {
+                    if pair.source < 0 {
+                        Group2 { Row(label: "外交", value: "暂无存世国家") }
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                    } else if tab == "board" {
                         DiplomacyBoard(
-                            model: model, map: map, state: state, nation: attacker,
+                            model: model, map: map, state: state, nation: pair.source,
                             fly: fly, openNation: openNation, openWars: openWars, openChronicle: openChronicle,
                             onSwitchNation: alive.count > 1 ? { pickingRole = .board } : nil
                         )
                     } else if tab == "actions" {
-                        envoyPanel(map: map, state: state, alive: alive)
+                        envoyPanel(map: map, state: state, pair: pair)
                     } else {
                         warsPanel(map: map, state: state, aliveCount: alive.count)
                     }
                 }
                 .padding(.bottom, 24)
                 .onAppear {
-                    if !alive.contains(attacker), let first = alive.first { attacker = first }
-                    if !alive.contains(defender) || defender == attacker { defender = alive.first { $0 != attacker } ?? -1 }
+                    syncSeats(with: alive)
                 }
-                .onChange(of: attacker) { _, value in
-                    if defender == value || !alive.contains(defender) { defender = alive.first { $0 != value } ?? -1 }
+                .onChange(of: attacker) { _, _ in
+                    syncSeats(with: alive)
+                }
+                .onChange(of: alive) { _, next in
+                    syncSeats(with: next)
+                }
+                .onChange(of: pair) { _, next in
+                    pendingAction = nil
+                    if pairInfoKey?.nation != next.source {
+                        pairInfo = nil
+                        pairInfoKey = nil
+                    }
+                }
+                .onChange(of: tab) { _, _ in
+                    pendingAction = nil
+                }
+                .onChange(of: worldKey) { _, _ in
+                    resetForWorldChange(alive: alive)
                 }
             }
-            .task(id: "\(tab)-\(attacker)-\(defender)-\(state.day / 30)") {
-                guard tab == "actions", alive.contains(attacker) else { return }
-                pairInfo = await model.diplomacyInfo(attacker)
+            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(tab)-\(pair.source)-\(state.day / 30)-\(pairRefreshNonce)") {
+                guard tab == "actions", alive.contains(pair.source) else { return }
+                let key = PairInfoKey(world: model.worldID, epoch: model.worldEpoch, nation: pair.source)
+                let fetched = await model.diplomacyInfo(pair.source)
+                guard !Task.isCancelled,
+                      model.worldID == key.world,
+                      model.worldEpoch == key.epoch,
+                      tab == "actions",
+                      let liveState = model.state,
+                      let liveMap = model.map else { return }
+                let livePair = resolvedPair(in: Self.aliveNations(in: liveState, map: liveMap))
+                guard livePair.source == key.nation else { return }
+                pairInfo = fetched
+                pairInfoKey = fetched == nil ? nil : key
             }
             .sheet(item: $pickingRole) { role in
-                nationPickerSheet(role: role, map: map, state: state, alive: alive)
+                nationPickerSheet(role: role, map: map, state: state, alive: alive, pair: pair)
                     .presentationDetents([.medium, .fraction(0.89)])
                     .presentationBackground { MemorialPaper() }
                     .presentationDragIndicator(.hidden)
@@ -1089,27 +1224,28 @@ struct DiplomacySheet: View {
     // MARK: - 遣使缔约：双边对席卡片 + 实时好感态势 + 宣战/议和 + 深度条约台
 
     @ViewBuilder
-    private func envoyPanel(map: WorldMap, state: GameState, alive: [Int]) -> some View {
-        let validPair = attacker != defender && state.nations.indices.contains(attacker) && state.nations.indices.contains(defender)
-            && state.nations[attacker].alive && state.nations[defender].alive
-        let atWar = validPair && state.wars.contains { w in
-            (w.attacker == attacker && w.defender == defender) || (w.attacker == defender && w.defender == attacker)
-                || (w.participants.contains { $0.nation == attacker } && w.participants.contains { $0.nation == defender })
-        }
-        let opinion = pairInfo?.opinions?.first(where: { $0.nation == defender })
+    private func envoyPanel(map: WorldMap, state: GameState, pair: EnvoyPair) -> some View {
+        let src = pair.source
+        let dst = pair.target
+        let validPair = src != dst && state.nations.indices.contains(src) && state.nations.indices.contains(dst)
+            && state.nations[src].alive && state.nations[dst].alive
+        let atWar = validPair && Self.areOpposed(src, dst, in: state)
+        let activeInfo = (pairInfoKey == PairInfoKey(world: model.worldID, epoch: model.worldEpoch, nation: src)) ? pairInfo : nil
+        let opinion = activeInfo?.opinions?.first(where: { $0.nation == dst })
+        let busy = pendingAction != nil
+        let world = WorldKey(id: model.worldID, epoch: model.worldEpoch)
 
         SectionLabel("往来对席（轻点切换双方）")
         Group2 {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
-                    envoySeat(roleLabel: "发起国", nation: attacker, map: map, state: state) { pickingRole = .source }
+                    envoySeat(roleLabel: "发起国", nation: src, map: map, state: state) { pickingRole = .source }
                     Button {
                         guard validPair else { return }
                         GameFeel.shared.tap()
                         withAnimation(Motion.tap) {
-                            let tmp = attacker
-                            attacker = defender
-                            defender = tmp
+                            attacker = dst
+                            defender = src
                         }
                     } label: {
                         InkIcon(glyph: .swap, size: 15, weight: 1.85)
@@ -1117,9 +1253,10 @@ struct DiplomacySheet: View {
                             .frame(width: 34, height: 34)
                             .background(Theme.seal.opacity(0.10), in: Circle())
                             .overlay(Circle().strokeBorder(Theme.seal.opacity(0.28), lineWidth: 0.8))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
-                    envoySeat(roleLabel: "目标国", nation: defender, map: map, state: state) { pickingRole = .target }
+                    envoySeat(roleLabel: "目标国", nation: dst, map: map, state: state) { pickingRole = .target }
                 }
 
                 if validPair {
@@ -1142,41 +1279,21 @@ struct DiplomacySheet: View {
                                 .font(Theme.label).foregroundStyle(atWar ? Theme.seal : Theme.ink2)
                             Spacer()
                         }
-                        if atWar {
-                            Button {
-                                GameFeel.shared.tap()
-                                Task {
-                                    if let e = await model.makePeace(attacker, defender) { say(e) }
-                                    else { say("两国已缔结停战和约") }
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    InkIcon(glyph: .peace, size: 14, weight: 1.85, accent: Theme.onSemanticFill.opacity(0.3))
-                                    Text("立即议和")
-                                }
-                                    .font(Theme.label).foregroundStyle(Theme.onSemanticFill)
-                                    .padding(.horizontal, 14).frame(height: 36)
-                                    .background(Theme.jade, in: Capsule())
+                        Button {
+                            runWarAction(pair, in: world, declareWar: !atWar)
+                        } label: {
+                            HStack(spacing: 5) {
+                                InkIcon(glyph: atWar ? .peace : .war, size: 14, weight: 1.85)
+                                Text(busy ? "正在遣使" : atWar ? "立即议和" : "立即宣战")
                             }
-                            .buttonStyle(PressStyle())
-                        } else {
-                            Button {
-                                GameFeel.shared.tap()
-                                Task {
-                                    if let e = await model.declareWar(attacker, on: defender) { say(e) }
-                                    else { say(model.state?.events.last?.text ?? "已宣战") }
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    InkIcon(glyph: .war, size: 14, weight: 1.85, accent: Theme.onSemanticFill.opacity(0.3))
-                                    Text("立即宣战")
-                                }
-                                    .font(Theme.label).foregroundStyle(Theme.onSemanticFill)
-                                    .padding(.horizontal, 14).frame(height: 36)
-                                    .background(Theme.seal, in: Capsule())
-                            }
-                            .buttonStyle(PressStyle())
+                            .font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.onSemanticFill)
+                            .padding(.horizontal, 14).frame(minHeight: 36)
+                            .background(busy ? Theme.wash : (atWar ? Theme.jade : Theme.seal), in: Capsule())
+                            .overlay(Capsule().strokeBorder(busy ? Theme.hairline : Color.clear))
+                            .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                         }
+                        .buttonStyle(PressStyle())
+                        .disabled(busy)
                     }
                 }
             }
@@ -1184,15 +1301,20 @@ struct DiplomacySheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        SectionLabel("条约、联姻与博弈")
-        DiplomaticActions(model: model, source: attacker, target: defender, say: say)
-            .padding(.horizontal, Theme.Layout.pageInset)
+        if validPair {
+            SectionLabel("条约、联姻与博弈")
+            DiplomaticActions(model: model, source: src, target: dst, say: say)
+                .id("\(model.worldID)-\(model.worldEpoch)-\(src)-\(dst)")
+                .padding(.horizontal, Theme.Layout.pageInset)
+        }
     }
 
     private func envoySeat(roleLabel: String, nation: Int, map: WorldMap, state: GameState, action: @escaping () -> Void) -> some View {
-        let valid = nation >= 0 && nation < map.meta.nations.count && state.nations.indices.contains(nation)
-        let color = valid ? Names.color(map.meta.nations[nation].color) : Theme.ink2
-        let title = valid ? MapLayers.stateLabel(map.meta.nations[nation].name, full: false) : "请选择"
+        let valid = state.nations.indices.contains(nation)
+            && state.nations[nation].alive
+            && MilitaryOverview.resolvedNationName(nation, state: state, map: map) != nil
+        let color = valid ? MilitaryOverview.resolvedNationColor(nation, state: state, map: map) : Theme.ink2
+        let title = valid ? MilitaryOverview.resolvedNationShortName(nation, state: state, map: map) : "请选择"
         let provs = valid ? state.nations[nation].provinces : 0
         return Button {
             GameFeel.shared.tap()
@@ -1222,10 +1344,13 @@ struct DiplomacySheet: View {
     @ViewBuilder
     private func warsPanel(map: WorldMap, state: GameState, aliveCount: Int) -> some View {
         let belligerents = Set(state.wars.flatMap { [$0.attacker, $0.defender] + $0.participants.map(\.nation) }).count
+        let besieged = MilitaryOverview.sieges(in: state, provinceCount: map.meta.provinces.count, nation: nil).allCount
+        let busy = pendingAction != nil
+        let world = WorldKey(id: model.worldID, epoch: model.worldEpoch)
         StatStrip(tiles: [
             StatTile(label: "进行战事", value: "\(state.wars.count)", warn: !state.wars.isEmpty),
             StatTile(label: "参战列国", value: "\(belligerents)"),
-            StatTile(label: "围城战场", value: "\(state.sieges.count)", warn: !state.sieges.isEmpty),
+            StatTile(label: "围城战场", value: "\(besieged)", warn: besieged > 0),
             StatTile(label: "天下存国", value: "\(aliveCount)"),
         ])
 
@@ -1241,32 +1366,38 @@ struct DiplomacySheet: View {
                             Button {
                                 GameFeel.shared.tap()
                                 openNation(war.attacker)
-                            } label: { NationChip(map: map, nation: war.attacker) }
+                            } label: { NationChip(map: map, nation: war.attacker, state: state) }
                             .buttonStyle(PressStyle())
                             InkIcon(glyph: .war, size: 14, weight: 1.9).foregroundStyle(Theme.seal)
                             Button {
                                 GameFeel.shared.tap()
                                 openNation(war.defender)
-                            } label: { NationChip(map: map, nation: war.defender) }
+                            } label: { NationChip(map: map, nation: war.defender, state: state) }
                             .buttonStyle(PressStyle())
                             Spacer(minLength: 4)
                             LinkSeal(mark: "都", color: Theme.ink2) { fly(war.defender) }
                             Button {
-                                GameFeel.shared.tap()
-                                Task { if let e = await model.makePeace(war.attacker, war.defender) { say(e) } else { say("两国议和停战") } }
+                                runWarAction(EnvoyPair(source: war.attacker, target: war.defender), in: world, declareWar: false, war: war)
                             } label: {
-                                Text("议和").font(Theme.label).foregroundStyle(Theme.jade)
+                                Text("议和").font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.jade)
                                     .padding(.horizontal, 11).frame(height: 28)
-                                    .background(Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.jade.opacity(0.38), lineWidth: 0.8))
+                                    .background(busy ? Theme.wash : Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
+                                    .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
+                            .disabled(busy)
                         }
                         let meta = [war.casusBelli, war.goal].filter { !$0.isEmpty }.joined(separator: " · ")
                         if !meta.isEmpty { Text(meta).font(Theme.label).foregroundStyle(Theme.ink2) }
                         if war.participants.count > 2 {
-                            Text("参战：" + war.participants.compactMap { p in p.nation >= 0 && p.nation < map.meta.nations.count ? map.meta.nations[p.nation].name : nil }.joined(separator: "、"))
-                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            let names = war.participants.compactMap { p in
+                                MilitaryOverview.resolvedNationName(p.nation, state: state, map: map)
+                            }
+                            if !names.isEmpty {
+                                Text("参战：" + names.joined(separator: "、"))
+                                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            }
                         }
                         WarBalance(map: map, state: state, war: war)
                     }
@@ -1281,26 +1412,28 @@ struct DiplomacySheet: View {
     // MARK: - 选国弹窗
 
     @ViewBuilder
-    private func nationPickerSheet(role: PickRole, map: WorldMap, state: GameState, alive: [Int]) -> some View {
-        let excluded = role == .target ? attacker : -1
+    private func nationPickerSheet(role: PickRole, map: WorldMap, state: GameState, alive: [Int], pair: EnvoyPair) -> some View {
+        let excluded = role == .target ? pair.source : -1
         let list = alive.filter { $0 != excluded }
-        let selected = role == .target ? defender : attacker
+        let selected = role == .target ? pair.target : pair.source
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 SheetHeader(title: role.title, subtitle: "按疆域规模排序，轻点即选", seal: "选")
                 Group2 {
                     ForEach(Array(list.enumerated()), id: \.element) { idx, n in
                         let on = n == selected
-                        let troops = state.armies.reduce(0) { $1.nation == n ? $0 + $1.troops : $0 }
+                        let troops = state.armies.reduce(0) { $1.nation == n && $1.troops > 0 && $1.status != "destroyed" ? $0 + $1.troops : $0 }
+                        let color = MilitaryOverview.resolvedNationColor(n, state: state, map: map)
+                        let title = MilitaryOverview.resolvedNationName(n, state: state, map: map) ?? "未明"
                         Button {
                             GameFeel.shared.tap()
                             if role == .target { defender = n } else { attacker = n }
                             pickingRole = nil
                         } label: {
                             HStack(spacing: 10) {
-                                RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Names.color(map.meta.nations[n].color)).frame(width: 8, height: 30)
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 8, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(map.meta.nations[n].name).font(Theme.section).foregroundStyle(on ? Theme.tealInk : Theme.ink)
+                                    Text(title).font(Theme.section).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     Text("\(state.nations[n].provinces) 州 · \(Names.wan(troops)) 兵").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                                 }
                                 Spacer()

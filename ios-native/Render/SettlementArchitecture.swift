@@ -17,6 +17,7 @@ enum SettlementArchitecture {
         case coastalDepot, riverArcade
         case capitalWestern, capitalIslamic, capitalClassical
         case capitalJapanese, capitalKorean, capitalIndian, capitalSoutheastAsia
+        case capitalNordic, capitalSteppe
 
         var id: Int { SettlementArt.count + rawValue }
         var capital: Bool {
@@ -80,6 +81,8 @@ enum SettlementArchitecture {
             case .capitalKorean: return "汉阳王都 · 双层月台勤政殿、光化门楼与庆会水阁"
             case .capitalIndian: return "天竺圣都 · 砂岩锡卡拉神庙、阶井水池与大理石穹亭"
             case .capitalSoutheastAsia: return "南洋水都 · 吴哥五塔莲花佛殿、护城圣池与金塔藏经阁"
+            case .capitalNordic: return "北境厅堡 · 维京龙头木石大殿、圆塔木栅与鎏金教堂"
+            case .capitalSteppe: return "草原汗庭 · 八角御台黄金大帐、苏鲁锭旗阵与仪仗毡帐"
             }
         }
     }
@@ -175,6 +178,8 @@ enum SettlementArchitecture {
                 case 4: return Plan(.capitalJapanese)
                 case 5: return Plan(.capitalIslamic)
                 case 6: return Plan(.capitalClassical)
+                case 7: return Plan(.capitalNordic)
+                case 8: return Plan(.capitalSteppe)
                 case 9: return Plan(.capitalIndian)
                 case 13: return Plan(.capitalSoutheastAsia)
                 case 15: return Plan(.capitalKorean)
@@ -289,6 +294,8 @@ enum SettlementArchitecture {
         case .capitalKorean: return CapitalKorean.make(detail: detail, markingCenterpiece: marking)
         case .capitalIndian: return CapitalIndian.make(detail: detail, markingCenterpiece: marking)
         case .capitalSoutheastAsia: return CapitalSoutheastAsia.make(detail: detail, markingCenterpiece: marking)
+        case .capitalNordic: return CapitalNordic.make(detail: detail, markingCenterpiece: marking)
+        case .capitalSteppe: return CapitalSteppe.make(detail: detail, markingCenterpiece: marking)
         default: break
         }
         let kit = CityMasonry(detail)

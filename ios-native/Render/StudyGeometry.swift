@@ -4,7 +4,7 @@ import Foundation
 /// placement. Nothing in here can change a city, road, unit or simulation tick.
 enum StudyKind: Int, CaseIterable, Sendable {
     case foot, gate, dome, wharf, cathedral, mosque, temple
-    case tenshu, geunjeongjeon, shikhara, angkor
+    case tenshu, geunjeongjeon, shikhara, angkor, nordicHall, orduPalace
 
     var name: String {
         switch self {
@@ -19,6 +19,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .geunjeongjeon: return "geunjeongjeon"
         case .shikhara: return "shikhara"
         case .angkor: return "angkor"
+        case .nordicHall: return "nordic_hall"
+        case .orduPalace: return "ordu_palace"
         }
     }
 
@@ -35,6 +37,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.capitalKorean.id: return .geunjeongjeon
         case SettlementArchitecture.Model.capitalIndian.id: return .shikhara
         case SettlementArchitecture.Model.capitalSoutheastAsia.id: return .angkor
+        case SettlementArchitecture.Model.capitalNordic.id: return .nordicHall
+        case SettlementArchitecture.Model.capitalSteppe.id: return .orduPalace
         default: return nil
         }
     }
@@ -87,6 +91,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .angkor:
             // Rests flush on the CapitalSoutheastAsia cruciform gallery plinth (z = 0.220, 2.24x1.84).
             v.site = SIMD4(p.x * 1.80, -1.88 + p.y * 1.80, 0.218 + p.z * 1.80, p.w)
+        case .nordicHall:
+            // Rests flush on the CapitalNordic granite Thing citadel terrace (z = 0.220, 2.22x1.82).
+            v.site = SIMD4(p.x * 1.52, -1.86 + p.y * 1.52, 0.218 + p.z * 1.52, p.w)
+        case .orduPalace:
+            // Rests flush on the CapitalSteppe octagonal marble khaganate dais (z = 0.220, radius 1.22).
+            v.site = SIMD4(p.x * 1.66, -1.86 + p.y * 1.66, 0.218 + p.z * 1.66, p.w)
         }
     }
 }
@@ -265,6 +275,19 @@ struct StudyGeometry {
             let glow = SIMD3<Float>(0.96, 0.75, 0.32)
             trim.face(SIMD3(-0.14, -1.18, 0.52), SIMD3(0.14, -1.18, 0.52),
                       SIMD3(0.14, -1.18, 0.76), SIMD3(-0.14, -1.18, 0.76), glow, 0, 1.02)
+        case .nordicHall:
+            // Roaring hearth-fire glow inside the south stone ring-gate & upper dragon-gable lantern.
+            let hearth = SIMD3<Float>(0.98, 0.66, 0.22)
+            trim.face(SIMD3(-0.11, -1.16, 0.28), SIMD3(0.11, -1.16, 0.28),
+                      SIMD3(0.11, -1.16, 0.48), SIMD3(-0.11, -1.16, 0.48), hearth, 0, 1.04)
+            trim.face(SIMD3(-0.08, -1.56, 1.12), SIMD3(0.08, -1.56, 1.12),
+                      SIMD3(0.08, -1.56, 1.28), SIMD3(-0.08, -1.56, 1.28), hearth * 0.96, 0, 0.96)
+        case .orduPalace:
+            // Khaganate brazier glow at the crimson draped entrance & top gilded toono skylight crown.
+            let brazier = SIMD3<Float>(0.98, 0.70, 0.26)
+            trim.face(SIMD3(-0.14, -1.26, 0.36), SIMD3(0.14, -1.26, 0.36),
+                      SIMD3(0.14, -1.26, 0.64), SIMD3(-0.14, -1.26, 0.64), brazier, 0, 1.04)
+            trim.block(0, -1.86, 1.28, 0.26, 0.26, 0.08, brazier, lamp: 1.05)
         }
         for vertex in trim.v {
             corners.append(UInt16(points.count))

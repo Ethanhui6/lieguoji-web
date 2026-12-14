@@ -39,6 +39,10 @@ PHASE2_A_SOURCES = (
      "14_shikhara/palette-6000.json", "52c35b20b532ce30b6ffb3c933c510e9f705f1d36bfc9cd074ccb6b55ba02f3f"),
     ("15_angkor/budget-6000.glb", "ada8dbbe87ac05082dc4cceea66ab60e1cb70d9577bf4d3b43aba18f30afd6fe",
      "15_angkor/palette-6000.json", "d1030f03763a98890e21f56c1d11eb7ac3380f664229b7959428e9dd1a886c74"),
+    ("16_nordic_hall/budget-6000.glb", "d0be7a3c22e8b12383cccacfad3d1732aae0912bca2d77161e5c78af35e56fba",
+     "16_nordic_hall/palette-6000.json", "d7ac4142cc9ac5da11f672a6956b734450a7914e7c244bc5372a50143430f31c"),
+    ("17_ordu_palace/budget-6000.glb", "06eaa96dce09b4661433f862e4ed828322c80e47eaaefa6e51cfd5803fae57ff",
+     "17_ordu_palace/palette-6000.json", "03316363f9ad0592d89f18e049faa140a653f44f3dfef5c2a8ebe9a60b3eac36"),
 )
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
@@ -317,7 +321,7 @@ def main():
             pal = read_palette(p2_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p2_dir / "04_lod" / name, digest), face_palette=pal)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
-    budget = 2_050_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
+    budget = 2_450_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

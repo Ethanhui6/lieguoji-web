@@ -665,7 +665,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         case .dome:
             return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
                 architecture.sites[$0.city].place == .shanghai }
-        case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor:
+        case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .orduPalace:
             return drawnSettlements.contains { item in
                 guard item.shape == 3, item.detailed, item.anchor == point,
                       architecture.sites.indices.contains(item.city) else { return false }
@@ -678,6 +678,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 case .geunjeongjeon: return style == 15
                 case .shikhara: return style == 9
                 case .angkor: return style == 13
+                case .nordicHall: return style == 7
+                case .orduPalace: return style == 8
                 default: return false
                 }
             }
@@ -849,7 +851,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // A conqueror's court does not change the original building tradition.
                 let province = map.meta.cities[n.capital].province
                 let style = openingStyles.indices.contains(province) ? openingStyles[province] : -1
-                capitals[n.capital] = style == 0 || style == 1 || style == 4 || style == 5 || style == 6 || style == 9 || style == 13 || style == 14 || style == 15
+                capitals[n.capital] = style == 0 || style == 1 || style == 4 || style == 5 || style == 6 || style == 7 || style == 8 || style == 9 || style == 13 || style == 14 || style == 15
             }
             settlementCapitals = capitals
         }

@@ -141,7 +141,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 2300*1024)
+        precondition(total < 2700*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / dye / gate / bank / quay / sculpted capitals")
     }
 }

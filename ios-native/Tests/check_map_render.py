@@ -332,7 +332,13 @@ func testHit() {
     }
     probe.showArmies = false
     precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).isEmpty)
-    print("PASS current interpolated tap positions, 60 mixed units, six zooms, ports and hidden")
+    // Verify monotonic army visibility across 5 zoom tiers with zero low-zoom dead zone.
+    let zooms = [0.55, 1.2, 2.5, 4.5, 10.0]
+    let pts = zooms.map { HitFixture.iconPoints($0, iconScale: 1) }
+    for i in 1..<pts.count { precondition(pts[i] > pts[i - 1] + 2.0, "Non-monotonic iconPoints \(pts)") }
+    precondition(pts[0] >= 12.0 && pts[1] >= 16.5 && pts[2] >= 20.0 && pts[3] >= 24.5 && pts[4] <= 30.6)
+    precondition(HitFixture.iconPoints(23, iconScale: 1) <= 30.6 && HitFixture.iconPoints(.nan, iconScale: 1) >= 12.0)
+    print("PASS current interpolated tap positions, 60 mixed units, six zooms, ports, hidden and 5-tier visibility curve")
 }
 
 func testPath() {

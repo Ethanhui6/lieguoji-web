@@ -78,7 +78,7 @@ struct MapArtworkBlend {
 struct ArmyMapLOD {
     let entry: Double
     var exit: Double { entry * 1.26 }
-    init(fit: Double) { entry = min(1.15, max(0.32, fit * 1.95)) }
+    init(fit: Double) { entry = min(0.95, max(0.30, fit * 1.65)) }
     func compact(scale: Double, wasCompact: Bool) -> Bool {
         scale > 0 && scale < (wasCompact ? exit : entry)
     }
@@ -529,7 +529,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let x = Float(camera.centerX), y = Float(camera.centerY)
         let w = Float(half.x) + 1.7, h = Float(half.y) + 1.7
-        let close = max(0,min(1,(u.scale - 14)/7))
+        let close = max(0,min(1,(u.scale - 10.5)/5.5))
         let growth = close * close * (3 - 2*close)
         var bound = false
         @discardableResult
@@ -569,22 +569,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             mesh.withUnsafeBytes { data in
                 encoder.setVertexBytes(data.baseAddress!,length:data.count,index:0)
             }
-            groveBatch.withUnsafeBytes { data in
-                encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
+            // Chunk placements at 64 instances (3072 B <= 4096 B Metal inline limit).
+            for start in stride(from: 0, to: groveBatch.count, by: 64) {
+                let end = min(start + 64, groveBatch.count)
+                groveBatch[start..<end].withUnsafeBytes { data in
+                    encoder.setVertexBytes(data.baseAddress!,length:data.count,index:3)
+                }
+                encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:end - start)
             }
-            encoder.drawPrimitives(type:.triangle, vertexStart:0, vertexCount:mesh.count, instanceCount:groveBatch.count)
             return groveBatch.count
         }
+        let denseLimit = (Energy.hot || map.cellCount >= 90_000) ? 72 : 144
         if growth > 0 && u.seaTint.w > 0 {
-            var remaining = 64 - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:64)
+            var remaining = denseLimit - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:denseLimit)
             for i in Self.groundMeshes.indices where remaining > 0 {
                 let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)
                 remaining -= used
             }
-            draw(landscapePlots.banks, mesh:Self.bankMesh, limit:40)
+            draw(landscapePlots.banks, mesh:Self.bankMesh, limit:(Energy.hot || map.cellCount >= 90_000) ? 40 : 64)
         }
-        let beds = u.scale < 14 ? Self.townFieldMesh : Self.fieldMesh
-        draw(landscapePlots.fields, mesh:beds, limit:32, field:true)
+        let beds = u.scale < 11.5 ? Self.townFieldMesh : Self.fieldMesh
+        draw(landscapePlots.fields, mesh:beds, limit:(Energy.hot || map.cellCount >= 90_000) ? 32 : 56, field:true)
         if bound { encoder.setDepthStencilState(restore) }
     }
 
@@ -775,6 +780,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     private var precinctIndex: [SIMD2<Float>:SettlementPrecinct.Uses] = [:]
     private var shownPrecincts = Set<SIMD2<Float>>()
+    private var scratchPrecincts = Set<SIMD2<Float>>()
     private var precinctDirty = false
     private var lastPrecinctScale = 0.0
     private var precinctBatches = Array(repeating: [PalaceAssets.Placement](),
@@ -787,19 +793,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     private func updatePrecinctPins(_ cities: [SettlementLayout.Instance]) {
-        guard precinctDirty || !precinctIndex.isEmpty || !shownPrecincts.isEmpty else { return }
+        guard precinctDirty || (!precinctIndex.isEmpty && !cities.isEmpty) || !shownPrecincts.isEmpty else { return }
         precinctDirty = false
-        var represented = Set<SIMD2<Float>>()
+        scratchPrecincts.removeAll(keepingCapacity: true)
         if palaceAssets?.precincts != nil {
             for item in cities where precinctIndex[item.anchor] != nil {
                 guard settlementLayout?.firstCity[item.province] == item.city else { continue }
                 let projected = item.factor * Float(camera.scale)
-                if projected >= (shownPrecincts.contains(item.anchor) ? 5.6 : 6.5) { represented.insert(item.anchor) }
+                if projected >= (shownPrecincts.contains(item.anchor) ? 5.6 : 6.5) { scratchPrecincts.insert(item.anchor) }
             }
         }
-        guard represented != shownPrecincts else { return }
+        guard scratchPrecincts != shownPrecincts else { return }
         placedCities.removeAll(keepingCapacity:true)
-        shownPrecincts = represented
+        swap(&shownPrecincts, &scratchPrecincts)
         rebuildInfraLandmarks()
     }
 
@@ -1954,7 +1960,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         proceduralReliefGen &+= 1
         let gen = proceduralReliefGen
         let q = queue
-        let bakeW = (Energy.hot || targetMap.cellCount >= 90_000) ? 512 : 640
+        let aspect = max(0.45, Double(targetMap.height) / max(1.0, Double(targetMap.width)))
+        let constrained = Energy.hot || targetMap.cellCount >= 90_000
+        let maxPixels: Double = constrained ? 520_000 : 1_850_000
+        let capW = constrained ? 896 : 1536
+        let bakeW = max(512, min(capW, Int(floor(sqrt(maxPixels / aspect)))))
         let mapCopy = targetMap
         let includeCover = wantsTerrainCover && !Energy.hot
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1963,14 +1973,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard let tex = compute.makeTargetTexture(width: atlas.width, height: atlas.height),
                       let cb = q.makeCommandBuffer() else { return }
                 var style = PixelHydrology.ReliefStyle()
-                style.exaggeration = 2.65
-                style.ambient = 0.68
+                style.exaggeration = 2.75
+                style.ambient = 0.65
                 // Preserve slope lighting without baking permanent bands into the map.
                 style.showContours = false
                 compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
                 // Reuse the same raster and generation as hill shading. Camera
                 // movement and changes of ownership never reclassify the ground.
-                let cover = includeCover ? TerrainCover.upload(atlas, seed: mapCopy.meta.seed, device: q.device) : nil
+                let cover = includeCover ? TerrainCover.upload(atlas, seed: mapCopy.meta.seed, device: q.device, commandBuffer: cb) : nil
                 cb.addCompletedHandler { command in
                     guard command.status == .completed else { return }
                     DispatchQueue.main.async { [weak self] in
@@ -3891,7 +3901,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     static func iconZoom(_ scale: Double) -> Double {
         let safeScale = (scale.isFinite && scale > 0) ? scale : 1
-        return 1.12 * min(21.0 / 3.0112, max(6.8 / 3.0112, safeScale * 0.66))
+        let baseSize = 2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6
+        let points = min(30.5, max(12.0, 12.5 + 5.9 * pow(max(0.0, safeScale - 0.55), 0.56)))
+        return points / baseSize
     }
     static func iconPoints(_ scale: Double, iconScale: Double) -> Double {
         let safeIcon = (iconScale.isFinite && iconScale > 0) ? iconScale : 1
@@ -4346,7 +4358,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
-                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, modelWeight, 0)
+                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, modelWeight, (role == "0stern" || role == "0fleetwake") ? 0 : 1)
             )
             armyRoleBuffers.append(inst, role: role)
         }
@@ -5236,7 +5248,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // furniture. The borders toggle controls ink only, not the beach.
             var drewShelf: Float = 0
             if stage >= 1 && canDrawLand && waterDetail && fills == nil &&
-                u.scale > 5 && u.fxParams2.z > 1.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
+                u.scale > 3.8 && u.fxParams2.z > 1.5 && (isTerrainMode || (mode == .political && viewKey.isEmpty)) {
                 prepareLakeShelf()
                 if let shelf = lakeShelf {
                     encoder.setRenderPipelineState(lakeShelfPipeline)
@@ -5483,7 +5495,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
                 if stage >= 0.99 && showArmies && showTroopBadges && !compactArmies && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
-                    if iconPx >= 14.5 && camera.scale >= 0.36 {
+                    if iconPx >= 15.8 && camera.scale >= 1.15 {
                         rebuildBadgeCacheIfNeeded()
                         scratchTroopBadges.removeAll(keepingCapacity: true)
                         if scratchTroopBadges.capacity < min(lastEvaluatedSprites.count, 160) {

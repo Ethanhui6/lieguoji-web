@@ -287,17 +287,54 @@ extension MapRenderer {
             float row = in.finish.x*5.65;
             float detail = 1.0-smoothstep(0.20,0.48,fwidth(row));
             float furrow = cos(6.2831853*row);
-            float3 soil = in.color.rgb*(1.0+detail*(0.14*furrow-0.082*max(0.0,-furrow)));
+            float3 soil = in.color.rgb*(1.0+detail*(0.18*furrow-0.105*max(0.0,-furrow)));
             soil = mix(soil,float3(0.90,0.93,0.94),weather.r*0.48*(1.0-in.finish.z));
             return float4(soil*(1.0-shelter),in.color.a);
         }
         float lit = saturate(in.finish.y * in.finish.z);
-        float3 rgb = in.color.rgb * (1.0 - shelter * (1.0 - lit));
+        float night = saturate(in.finish.z);
+        float3 rawNormal = cross(dfdx(in.place), dfdy(in.place));
+        float3 gNormal = rawNormal * rsqrt(max(1e-18, dot(rawNormal, rawNormal)));
+        // Derive camera-facing ray from orthographic tabletop cameraBasis so gNormal is
+        // guaranteed outward-facing on every wall, roof, spire and dome regardless of winding.
+        float4 cb = u.cameraBasis;
+        float3 viewDir = normalize(float3(cb.y * cb.w, cb.x * cb.w, max(0.05, cb.z)));
+        if (dot(gNormal, viewDir) < 0.0) gNormal = -gNormal;
+        float up = abs(gNormal.z);
+
+        float3 rgb = in.color.rgb;
+        if (u.lighting > 0.01) {
+            float3 sunDir = normalize(float3(-0.62, -0.58, 0.53));
+            float ndl = saturate(dot(gNormal, sunDir) * 0.5 + 0.5);
+            float3 sunTint = mix(float3(0.86, 0.90, 0.97), float3(1.13, 1.07, 0.97), ndl);
+            float shadeBlend = 0.40 * u.lighting * (1.0 - night * 0.68) * (1.0 - lit);
+            rgb *= mix(float3(1.0), sunTint, shadeBlend);
+
+            // Crisp sunlight specular glint on glazed roofs, turquoise domes & carved marble.
+            float3 halfVec = normalize(sunDir + viewDir);
+            float spec = pow(max(0.0, dot(gNormal, halfVec)), 22.0);
+            float roofGloss = smoothstep(0.14, 0.34, in.finish.x) * smoothstep(0.22, 0.86, up);
+            rgb += float3(1.0, 0.96, 0.87) * (spec * 0.13 * roofGloss * u.lighting * (1.0 - night * 0.82) * (1.0 - lit));
+
+            // Contact AO at wall feet & plinth joins so capitals sit rooted on the ground.
+            float verticalWall = 1.0 - smoothstep(0.76, 0.96, up);
+            float baseAO = mix(0.77, 1.0, smoothstep(0.015, 0.22, in.finish.x));
+            rgb *= mix(1.0, baseAO, verticalWall * (1.0 - lit * 0.85));
+
+            // Near-zoom procedural micro-texture: roof tile ribs, masonry courses & flagstones.
+            if (u.scale > 11.0 && u.fxParams2.z > 0.5) {
+                float texFade = smoothstep(11.0, 22.0, u.scale) * (1.0 - lit * 0.90) * u.lighting;
+                float grain = fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5;
+                float roofRib = sin(in.place.x * 34.0) * sin(in.place.y * 34.0) * roofGloss;
+                float masonry = sin(in.finish.x * 68.0) * verticalWall * smoothstep(0.04, 0.18, in.finish.x);
+                float micro = grain * 0.085 + roofRib * 0.028 + masonry * 0.024;
+                rgb *= 1.0 + micro * texFade;
+            }
+        }
+        rgb *= (1.0 - shelter * (1.0 - lit));
         if (u.weatherState.x > 0.5) {
             // The normals of projected triangles separate roofs from vertical
             // walls and columns. Lanes and wharves near grade stay uncovered.
-            float3 normal = cross(dfdx(in.place), dfdy(in.place));
-            float up = abs(normal.z) * rsqrt(max(1e-18, dot(normal,normal)));
             float roof = smoothstep(0.13, 0.32, in.finish.x) * smoothstep(0.46, 0.89, up) * (1.0 - lit);
             float rain = weather.b * roof * u.fxParams2.y;
             float runoff = 0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2);
@@ -306,7 +343,7 @@ extension MapRenderer {
             float3 frost = mix(float3(0.91,0.95,0.97), float3(0.28,0.36,0.47), in.finish.z);
             rgb = mix(rgb, frost, min(0.79, weather.r * roof * 0.70 * u.fxParams2.y));
         }
-        return float4(rgb, in.color.a);
+        return float4(clamp(rgb, 0.0, 1.0), in.color.a);
     }
     static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     // A short-lived annulus at fixed ground coordinates. Only water
@@ -455,7 +492,7 @@ extension MapRenderer {
         float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
         float span = 0.35 + 0.63*shelf;
         float t = in.uv.x/span;
-        float wash = 1.0-smoothstep(0.30,1.0,t);
+        float wash = 1.0-smoothstep(0.24,1.0,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
         if (tidal) {
             // Each fan meets its neighbours with the same weight at the
@@ -465,7 +502,7 @@ extension MapRenderer {
             float curl = profile.x + profile.y;
             float reach = abs(curl);
             t = in.uv.x/mix(span,1.0,reach*0.88);
-            wash = 1.0-smoothstep(0.30,1.0,t);
+            wash = 1.0-smoothstep(0.24,1.0,t);
             sand = saturate(sand-0.29*curl);
             float across = (2.0*wet-1.0)*t + 0.52*curl;
             float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.56*reach);
@@ -482,7 +519,7 @@ extension MapRenderer {
                 beach = snowOnBank(beach,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
             }
             float full = 1.0-0.48*smoothstep(0.0,0.74,t);
-            return float4(inMoonlight(beach,u.landTint.w,tide),smoothstep(5.0,16.0,in.scale)*wash*full);
+            return float4(inMoonlight(beach,u.landTint.w,tide),smoothstep(3.8,13.0,in.scale)*wash*full);
         }
         float3 clay = mix(float3(0.29,0.27,0.20),float3(0.72,0.61,0.39),sand);
         float3 bed = mix(float3(0.26,0.45,0.40),float3(0.67,0.73,0.51),sand);
@@ -495,7 +532,7 @@ extension MapRenderer {
             float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-0.68*fringe);
             color = snowOnBank(color,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
         }
-        float focus = smoothstep(5.0,16.0,in.scale);
+        float focus = smoothstep(3.8,13.0,in.scale);
         float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
         return float4(inMoonlight(color,u.landTint.w,wet),alpha);
     }
@@ -588,38 +625,49 @@ extension MapRenderer {
     // grain scales for ground cover, so a close-up adds one texture fetch
     // without a second map pass, new meshes or a frame-by-frame scatter.
     static float3 groundMaterial(float3 rgb, float2 p, float4 cover, float earth,
-                                 float fleck, float4 weather, float winter, float power) {
+                                 float fleck, float highland, float4 weather, float winter, float power) {
         float grain = fleck - 0.5;
         float pocket = earth - 0.5 + 0.102 * sin(dot(p, float2(0.77, -0.41)) + grain * 2.0);
+        if (highland > 0.08) {
+            // Stratified mountain bedrock & dry scree ledges visible even on mid-zoom ridges.
+            float strata = sin(dot(p, float2(0.86, 1.32)) + earth * 5.2 + fleck * 1.4);
+            float ledge = 1.0 - smoothstep(0.04, 0.22, abs(strata));
+            float scree = smoothstep(0.54, 0.84, fleck + pocket * 0.35);
+            float rockAmt = highland * (1.0 - cover.b * 0.55) * power;
+            rgb *= 1.0 + (scree * 0.12 - ledge * 0.14) * rockAmt;
+            rgb = mix(rgb, rgb * float3(0.95, 0.91, 0.86) + float3(0.032, 0.024, 0.015) * scree, rockAmt * 0.34);
+        }
         if (cover.r > 0.0) {
-            // Long windward slopes, short lee edges and exposed coarse grains.
+            // Long windward slopes, short lee edges and exposed coarse quartz grains.
             float wind = dot(p, float2(1.83, 3.74)) + pocket * 3.1 + grain * 0.39;
             float crest = sin(wind);
-            float lee = smoothstep(0.48, 0.96, crest) * smoothstep(0.24, 0.61, earth);
-            float ripple = (crest * 0.063 - lee * 0.13 + grain * 0.076) * cover.r;
-            rgb += (rgb * ripple + float3(0.038, 0.014, -0.035) * cover.r) * power;
+            float lee = smoothstep(0.46, 0.96, crest) * smoothstep(0.22, 0.62, earth);
+            float ripple = (crest * 0.078 - lee * 0.155 + grain * 0.092) * cover.r;
+            rgb += (rgb * ripple + float3(0.044, 0.018, -0.038) * cover.r) * power;
         }
         if (cover.g > 0.0) {
-            // Light falls on irregular crowns. Rainforest has a denser
-            // canopy than the thinner pine or seasonal forest margins.
-            float density = smoothstep(0.16, 0.78, earth + cover.g * 0.29);
-            float crown = smoothstep(0.32, 0.65, fleck + pocket * 0.26);
-            float shade = (0.69 + 0.31 * crown) * density * cover.g;
-            rgb = mix(rgb, rgb * float3(0.68, 0.87, 0.73) +
-                float3(0.112, 0.151, 0.066) * crown, shade * power);
+            // Dappled sunlit crowns & cool mossy understory pockets.
+            float density = smoothstep(0.14, 0.76, earth + cover.g * 0.31);
+            float crown = smoothstep(0.30, 0.66, fleck + pocket * 0.28);
+            float canopyTip = smoothstep(0.62, 0.90, fleck + earth * 0.22);
+            float shade = (0.68 + 0.32 * crown) * density * cover.g;
+            rgb = mix(rgb, rgb * float3(0.64, 0.86, 0.70) +
+                float3(0.128, 0.172, 0.072) * crown + float3(0.045, 0.058, 0.018) * canopyTip, shade * power);
         }
         if (cover.b > 0.0) {
-            float crust = smoothstep(0.23, 0.88, earth + grain * 0.56 + winter * 0.16);
-            float frost = (0.075 + 0.38 * crust + weather.r * 0.14) * cover.b;
-            rgb = mix(rgb, float3(0.848, 0.891, 0.909) + grain * 0.09,
+            float crust = smoothstep(0.21, 0.86, earth + grain * 0.56 + winter * 0.16);
+            float frost = (0.09 + 0.42 * crust + weather.r * 0.14) * cover.b;
+            rgb = mix(rgb, float3(0.858, 0.902, 0.922) + grain * 0.095,
                       frost * (1.0 - weather.b * 0.65) * power);
         }
         if (cover.a > 0.0) {
             float marsh = smoothstep(0.70, 0.97, cover.a);
-            float grass = smoothstep(0.42, 0.79, fleck + pocket * 0.53);
+            float grass = smoothstep(0.38, 0.78, fleck + pocket * 0.53);
+            float pasture = smoothstep(0.22, 0.76, earth + 0.16 * sin(dot(p, float2(0.41, 0.57))));
             float swale = 1.0 - smoothstep(0.03, 0.17, abs(pocket + grain * 0.22));
-            float3 blades = mix(float3(0.043, 0.067, -0.014), float3(-0.046, 0.059, 0.038), marsh);
-            rgb += (blades * grass - float3(0.058, 0.036, 0.021) * swale) * cover.a * power;
+            float3 blades = mix(float3(0.052, 0.078, -0.016), float3(-0.052, 0.068, 0.044), marsh);
+            float3 loam = mix(float3(-0.018, -0.010, -0.012), float3(0.026, 0.034, -0.008), pasture) * (1.0 - marsh);
+            rgb += (blades * grass + loam - float3(0.064, 0.040, 0.024) * swale) * cover.a * power;
         }
         return rgb;
     }
@@ -643,48 +691,49 @@ extension MapRenderer {
         bool drawRelief = reliefReady && u.fxParams2.z > 0.5 && u.lighting > 0.01 && u.fxParams.x > 0.05;
         float4 groundRelief = float4(1.0, 1.0, 1.0, 0.0);
         if (drawRelief || (reliefReady && (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0))) {
-            constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-            groundRelief = reliefAtlas.sample(hSampler, mapUV, level(0.0));
+            constexpr sampler hSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            groundRelief = reliefAtlas.sample(hSampler, mapUV);
         }
         if (u.lighting > 0.01) {
             float k = u.lighting;
+            float highland = smoothstep(0.10, 0.68, groundRelief.a);
             if (drawRelief) {
-                // Red/blue encode the warm exposed side and cool sheltered side.
-                // Flat land stays neutral, independent of the owner's colour.
-                float aspect = smoothstep(-0.04, 0.055, groundRelief.r - groundRelief.b);
-                float highland = smoothstep(0.12, 0.72, groundRelief.a);
-                float landWeight = mix(0.44, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
-                float3 warmth = mix(float3(0.958, 0.982, 1.012), float3(1.041, 1.018, 0.986), aspect);
-                rgb *= mix(float3(1.0), warmth, landWeight * (0.44 + 0.56 * highland));
+                // Red/blue encode warm NW exposed slopes and cool SE sheltered valleys.
+                // Trilinear mipmaps keep mountain ranges crisp far-out and smooth close-up.
+                float aspect = smoothstep(-0.045, 0.060, groundRelief.r - groundRelief.b);
+                float ridgeShade = clamp((groundRelief.g - 0.78) * 1.15, -0.14, 0.14);
+                float landWeight = mix(0.48, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
+                float3 warmth = mix(float3(0.912, 0.956, 1.032), float3(1.078, 1.036, 0.958), aspect);
+                rgb *= mix(float3(1.0), warmth, landWeight * (0.48 + 0.52 * highland));
+                rgb *= 1.0 + ridgeShade * landWeight * (0.35 + 0.65 * highland);
             }
             rgb *= studioLight(mapUV, k * 0.90);
             // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
-            float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.022;
+            float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.024;
             rgb *= 1.0 + macroTooth * k;
 
             // Keep grain continuous across province, triangle and tile boundaries.
-            float tactZoom = smoothstep(1.45, 3.35, in.scale);
+            float tactZoom = smoothstep(1.15, 2.85, in.scale);
             if (tactZoom > 0.01) {
-                float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.030, 0.054, u.pad2);
+                float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.034, 0.058, u.pad2);
                 rgb *= 1.0 + fineTooth * tactZoom;
 
-                if (in.scale > 6.5 && u.fxParams2.z > 0.5) {
-                    // A slow meandering substrate with smaller grains. Both
-                    // remain fixed to the same patch when panning or rotating.
-                    float reliefZoom = smoothstep(6.5,22.0,in.scale)*k;
+                if (in.scale > 2.2 && u.fxParams2.z > 0.5) {
+                    // Continuous world-locked ground substrate & biome material from mid-zoom onward.
+                    float reliefZoom = smoothstep(2.2, 14.0, in.scale) * k;
                     float2 ground = in.world;
-                    float earth = fbm2(ground*0.63 + fineTooth*6.0);
-                    float fleck = fbm2(ground*float2(2.7,3.45) + earth*1.6);
-                    float vein = 1.0 - smoothstep(0.012,0.11,abs(earth+fleck*0.085-0.43));
-                    float mineral = smoothstep(0.31,0.75,earth+0.24*fleck);
-                    rgb *= 1.0+((earth-0.49)*0.13+(fleck-0.49)*0.106 - 0.031*vein)*reliefZoom;
-                    rgb += (mineral-0.5)*float3(0.044,0.024,-0.022)*reliefZoom;
-                    if (u.seaTint.w > 0.0 && in.scale > 9.0) {
-                        constexpr sampler coverSampler(coord::normalized, address::clamp_to_edge, filter::linear);
-                        float4 cover = coverAtlas.sample(coverSampler, mapUV, level(0.0));
-                        float gain = smoothstep(9.0, 22.0, in.scale) * k * mix(0.47, 1.0, u.pad2);
+                    float earth = fbm2(ground * 0.63 + fineTooth * 6.0);
+                    float fleck = fbm2(ground * float2(2.7, 3.45) + earth * 1.6);
+                    float vein = 1.0 - smoothstep(0.012, 0.11, abs(earth + fleck * 0.085 - 0.43));
+                    float mineral = smoothstep(0.31, 0.75, earth + 0.24 * fleck);
+                    rgb *= 1.0 + ((earth - 0.49) * 0.135 + (fleck - 0.49) * 0.112 - 0.034 * vein) * reliefZoom;
+                    rgb += (mineral - 0.5) * float3(0.046, 0.026, -0.022) * reliefZoom;
+                    if (u.seaTint.w > 0.0 && in.scale > 2.6) {
+                        constexpr sampler coverSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+                        float4 cover = coverAtlas.sample(coverSampler, mapUV);
+                        float gain = smoothstep(2.6, 13.5, in.scale) * k * mix(0.54, 1.0, u.pad2);
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
-                        rgb = groundMaterial(rgb, seeded, cover, earth, fleck, weather, seasonal, gain);
+                        rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }
                 }
             }
@@ -886,11 +935,11 @@ extension MapRenderer {
         float2 shore = waterShore(chart.a, u.fxParams2.z);
         float bank = shore.x, lake = shore.y;
 
-        // v39.2.7 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚淡青，突出海岸线与舰队辨识度
-        float3 shallowTint = float3(0.935, 1.046, 1.038);
-        float3 deepTint = float3(0.865, 0.922, 1.008);
+        // v39.2.7+ 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚碧青，增强远近景海盆纵深感
+        float3 shallowTint = float3(0.928, 1.064, 1.046);
+        float3 deepTint = float3(0.832, 0.904, 1.016);
         float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
-        rgb += float3(0.010, 0.032, 0.028) * shallowMask;
+        rgb += float3(0.012, 0.038, 0.032) * shallowMask;
 
         // 精简为 3 道柔和渐隐大陆架等深线 + 淡雅沿岸玉带（受 fxParams.y 等深线开关控制）
         if (u.fxParams.y > 0.5) {
@@ -924,21 +973,20 @@ extension MapRenderer {
         float3 basin = mix(float3(0.21,0.46,0.46), float3(0.59,0.77,0.66), smoothstep(0.02, 0.98, bank));
         rgb = mix(rgb, basin + fineSatin * 0.026 + swell * 0.035, lake * (0.44 + 0.32 * detail));
 
-        // Two wind scales. Offshore facets roll with the displaced surface,
-        // sheltered inland water has short broken reflections and a silt bed.
-        if (in.scale > 7.0 && u.lighting > 0.01) {
-            float nearK = smoothstep(7.0,22.0,in.scale)*u.lighting;
+        // Two wind scales pulled into mid-zoom so offshore waters shimmer naturally before close-up.
+        if (in.scale > 2.4 && u.lighting > 0.01) {
+            float nearK = smoothstep(2.4, 14.5, in.scale) * u.lighting;
             float2 fetch = float2(w.x*0.78+w.y*0.63, w.y*0.78-w.x*0.63);
             float chop = fbm2(fetch*float2(0.56,2.45)+float2(swell*1.8,-tm*0.19));
             float ripple = fbm2(fetch*float2(1.68,4.17)+float2(tm*0.16,driftB*1.5-tm*0.28));
             float streak = smoothstep(0.57,0.81,ripple*0.65+chop*0.35+faceLight);
-            float sheen = (chop-0.49)*0.098 + (ripple-0.48)*0.073 + streak*0.145;
+            float sheen = (chop-0.49)*0.102 + (ripple-0.48)*0.076 + streak*0.148;
             rgb += mix(float3(0.73,0.90,0.98),float3(0.78,0.87,0.68),lake)*nearK*sheen;
-            if (lake > 0.0 && in.scale > 10.0) {
+            if (lake > 0.0 && in.scale > 5.0) {
                 // Broken wind lanes follow the water clock and world position.
                 // Reuse the wave field; no extra texture or noise samples.
                 float openWater = 1.0 - smoothstep(0.06,0.76,bank);
-                float reach = lake * nearK * smoothstep(10.0,19.0,in.scale) * openWater;
+                float reach = lake * nearK * smoothstep(5.0,15.0,in.scale) * openWater;
                 float band = sin(fetch.y*0.48 + 4.2*swell + 1.8*fineSatin - tm*0.13);
                 float breeze = smoothstep(-0.52,0.82,band) * smoothstep(0.24,0.61,driftB);
                 float gleam = smoothstep(0.003,0.037,faceLight + (ripple-0.5)*0.044);
@@ -1021,7 +1069,7 @@ extension MapRenderer {
     // v39.3.7 GPU Compute 3D MDOW 地形晕渲与等高线正片叠底着色器（配合 landOnlyDepthState 零海域溢出）
     fragment float4 proceduralReliefFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
         float3 shade = t.sample(s, in.uv).rgb;
-        float3 rel = clamp(shade * (255.0 / 238.0), 0.54, 1.12);
+        float3 rel = clamp(shade * (255.0 / 238.0), 0.48, 1.15);
         float strength = clamp(u.alpha, 0.0, 1.0);
         return float4(mix(float3(1.0), rel, strength), 1.0);
     }
@@ -1163,9 +1211,9 @@ extension MapRenderer {
         float4 centerShift; // xy = world center, zw = screen shift (sprite units)
         float4 tint;        // rgb = tint color, w = fade/state flag
         float4 dirAnim;     // xy = heading dir, z = moveBlend, w = stable phase seed
-        float4 sizePad;     // x = icon size, y = stern wake
+        float4 sizePad;     // x = icon size, y = stern wake, z = 3D figurine fade, w = outline toggle
     };
-    struct SpriteOut { float4 position [[position]]; float2 uv; float4 tint; };
+    struct SpriteOut { float4 position [[position]]; float2 uv; float4 tint; float outline; };
     vertex SpriteOut spriteVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
                                   const device SpriteInstance* inst [[buffer(0)]],
                                   constant Uniforms& u [[buffer(2)]],
@@ -1241,17 +1289,42 @@ extension MapRenderer {
         o.uv = baseCorner + 0.5;
         tint.a *= 1.0 - s.sizePad.z * smoothstep(11.0, 17.0, u.scale);
         o.tint = tint;
+        o.outline = s.sizePad.w;
         return o;
     }
     fragment float4 spriteFragment(SpriteOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
         float4 p = t.sample(s, in.uv);
-        if (p.a <= 0.01) discard_fragment();
+        float halo = 0.0;
+        if (in.outline > 0.5) {
+            float2 stepUV = clamp(max(fwidth(in.uv), float2(0.004)), float2(0.004), float2(0.042)) * 1.32;
+            float2 diag = stepUV * 0.72;
+            float a1 = t.sample(s, clamp(in.uv + float2( stepUV.x, 0.0), 0.001, 0.999)).a;
+            float a2 = t.sample(s, clamp(in.uv + float2(-stepUV.x, 0.0), 0.001, 0.999)).a;
+            float a3 = t.sample(s, clamp(in.uv + float2(0.0,  stepUV.y), 0.001, 0.999)).a;
+            float a4 = t.sample(s, clamp(in.uv + float2(0.0, -stepUV.y), 0.001, 0.999)).a;
+            float a5 = t.sample(s, clamp(in.uv + float2( diag.x,  diag.y), 0.001, 0.999)).a;
+            float a6 = t.sample(s, clamp(in.uv + float2(-diag.x,  diag.y), 0.001, 0.999)).a;
+            float a7 = t.sample(s, clamp(in.uv + float2( diag.x, -diag.y), 0.001, 0.999)).a;
+            float a8 = t.sample(s, clamp(in.uv + float2(-diag.x, -diag.y), 0.001, 0.999)).a;
+            float maxN = max(max(max(a1, a2), max(a3, a4)), max(max(a5, a6), max(a7, a8)));
+            float edgeGuard = step(0.015, in.uv.x) * step(in.uv.x, 0.985) * step(0.015, in.uv.y) * step(in.uv.y, 0.985);
+            // Threshold above 0.52 ignores 0plate's soft 0.24 shadow while hugging solid unit & shield silhouettes.
+            halo = smoothstep(0.52, 0.86, maxN) * (1.0 - smoothstep(0.32, 0.68, p.a)) * edgeGuard;
+        }
+        float outAlpha = max(p.a, halo * 0.90);
+        if (outAlpha <= 0.01) discard_fragment();
         float lum = p.r / max(p.a, 0.001);
-        float lightGrad = 1.12 - 0.16 * in.uv.y - 0.08 * in.uv.x;
+        float lightGrad = 1.14 - 0.18 * in.uv.y - 0.08 * in.uv.x;
         float3 fill = clamp(in.tint.rgb * lightGrad, 0.0, 1.0);
-        float3 rim = mix(float3(0.11, 0.09, 0.07), in.tint.rgb, 0.24);
-        float3 c = mix(rim, fill, smoothstep(0.42, 0.94, lum));
-        return float4(c, p.a * in.tint.a);
+        float3 darkInk = float3(0.09, 0.075, 0.06);
+        float3 rim = mix(darkInk, in.tint.rgb, 0.16);
+        float3 body = mix(rim, fill, smoothstep(0.38, 0.92, lum));
+        if (in.outline > 0.5) {
+            float topRim = smoothstep(0.36, 0.72, p.a) * (1.0 - smoothstep(0.58, 0.88, lum)) * (1.0 - in.uv.y * 0.55);
+            body = mix(body, mix(float3(0.95, 0.89, 0.74), fill, 0.35), topRim * 0.28);
+        }
+        float3 c = mix(darkInk, body, smoothstep(0.26, 0.62, p.a));
+        return float4(c, outAlpha * in.tint.a);
     }
 
     // MARK: - v16.3.0 纯 Metal GPU Instanced 战场/围城/海港封锁/两栖登陆特效管线（单次 Draw Call，零 UIKit CALayer 离屏开销）

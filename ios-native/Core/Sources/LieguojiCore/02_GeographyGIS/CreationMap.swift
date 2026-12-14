@@ -795,6 +795,7 @@ public enum CreationMap {
         historicalRegion: HistoricalRegion? = nil,
         wastelandCells: [Bool]? = nil,
         realisticHydrology: Climate.Hydrology? = nil,
+        precomputedRivers: [Float]? = nil,
         precomputedCellProvinces: [Int]? = nil,
         precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil,
         climateConfig: CreationClimateConfig? = nil,
@@ -811,7 +812,9 @@ public enum CreationMap {
         let seaW = hiRes ? 1600 : 800, seaH = hiRes ? 900 : 450
         let seaRGBA = sea(coastSegments, width: g.width, height: g.height, seaW: seaW, seaH: seaH)
         let riverFloats: [Float]
-        if let reg = historicalRegion, reg != .custom {
+        if let precomputedRivers {
+            riverFloats = precomputedRivers
+        } else if let reg = historicalRegion, reg != .custom {
             riverFloats = HistoricalGeography.buildRiverMesh(region: reg, elevations: h, graph: g)
         } else if let hydro = realisticHydrology {
             riverFloats = buildRealisticRivers(x, elevations: h, hydrology: hydro)

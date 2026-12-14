@@ -72,6 +72,28 @@ public struct TravelGraph: Sendable {
     private var flowStore = FlowFieldStore()
     public var count: Int { ids.count }
 
+    // Computed from the map once. Never mutate a decoded graph shared with
+    // another engine. A new coastline needs a fresh route cache as well.
+    private(set) var lakeSource: String?
+    private(set) var lakeScale: Double = 1
+    private var lakes: LakeBarrier?
+
+    mutating func installLakes(_ water: LakeBarrier, scale: Double, source: String?) {
+        guard !water.isEmpty, scale.isFinite, scale > 0 else { return }
+        if lakes != nil, source != nil, source == lakeSource, scale == lakeScale { return }
+        lakes = water
+        lakeSource = source
+        lakeScale = scale
+        flowStore = FlowFieldStore(landformSource: flowStore.landformSource, landformBands: flowStore.landformBands)
+    }
+
+    @inline(__always) func crossesLake(_ a: TravelPoint, _ b: TravelPoint) -> Bool {
+        guard let lakes else { return false }
+        return lakes.blocks(TravelPoint(x: a.x / lakeScale, y: a.y / lakeScale),
+                            TravelPoint(x: b.x / lakeScale, y: b.y / lakeScale))
+    }
+
+
     private static func multipliers(_ provinces: [Int32], _ faces: [Int32], _ mountain: [Bool],
                                     _ plateau: [Bool], _ biomes: [UInt8], _ bands: [UInt8]) -> [Double] {
         let appTbl = ForceMotion.appTerrainSpeed

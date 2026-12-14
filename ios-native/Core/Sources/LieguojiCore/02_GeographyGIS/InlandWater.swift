@@ -107,3 +107,216 @@ public enum InlandWater {
         return (0..<n).filter { !map.isLand($0) && !exterior[root($0)] }
     }
 }
+
+/// Immutable collision surface in unscaled world coordinates. Rendering, ship
+/// access and bridge permissions are independent of the lake geometry.
+struct LakeBarrier: Sendable {
+    private typealias Point = SIMD2<Float>
+    private typealias D = SIMD2<Double>
+    private struct Triangle: Sendable {
+        let a, b, c: Point
+
+        init?(_ a: Point, _ b: Point, _ c: Point, extent: Point) {
+            for p in [a, b, c] {
+                guard p.x >= 0, p.x <= extent.x, p.y >= 0, p.y <= extent.y else { return nil }
+            }
+            let area = LakeBarrier.cross(D(b) - D(a), D(c) - D(a))
+            guard area != 0 else { return nil }
+            self.a = a
+            self.b = area > 0 ? b : c
+            self.c = area > 0 ? c : b
+        }
+    }
+
+    // A flat bounds tree needs one reference per face, even for a long
+    // shoreline. Reorder references only, to keep the saved bytes stable.
+    private struct Node: Sendable {
+        let lo, hi: Point
+        let range: Range<Int>
+        var past: Int
+    }
+    private let extent: Point
+    private let faces: [Triangle]
+    private let order: [Int]
+    private let nodes: [Node]
+    var isEmpty: Bool { faces.isEmpty }
+
+    init(_ map: WorldMap, rivers: [Float]? = nil) {
+        let extent = Point(map.width, map.height)
+        var faces = [Triangle]()
+        if map.width.isFinite, map.height.isFinite {
+            // Each enclosed Voronoi face is convex. Using the actual faces
+            // rather than a lake hull preserves islands and narrow dry necks.
+            func vertex(_ i: Int) -> Point { Point(map.vertices[2*i], map.vertices[2*i+1]) }
+            for cell in InlandWater.lakeCells(map) {
+                let start = Int(map.offsets[cell]), end = Int(map.offsets[cell+1])
+                for i in (start+1)..<(end-1) {
+                    if let t = Triangle(vertex(start), vertex(i), vertex(i+1), extent: extent) {
+                        faces.append(t)
+                    }
+                }
+            }
+            // Both historical and generated lakes use paired identical
+            // triangles. River strips, feathered edges and restart sentinels
+            // have no collision area here.
+            let mesh = rivers ?? map.rivers
+            for k in 0..<(mesh.count / 12) {
+                let i = k * 12
+                guard mesh[i] >= 0, mesh[i..<(i+6)].elementsEqual(mesh[(i+6)..<(i+12)]) else { continue }
+                if let t = Triangle(Point(mesh[i],mesh[i+1]), Point(mesh[i+2],mesh[i+3]),
+                                    Point(mesh[i+4],mesh[i+5]), extent: extent) {
+                    faces.append(t)
+                }
+            }
+        }
+        self.init(faces, extent: extent)
+    }
+
+    /// lakeBarrierV1: little-endian count, width, height, then six Float32
+    /// coordinates per triangle. The server needs neither world.bin nor a GPU.
+    var encoded: String? {
+        guard !faces.isEmpty else { return nil }
+        var words = [UInt32]()
+        words.reserveCapacity(3 + faces.count * 6)
+        words.append(UInt32(faces.count).littleEndian)
+        func put(_ p: Point) {
+            words.append(p.x.bitPattern.littleEndian)
+            words.append(p.y.bitPattern.littleEndian)
+        }
+        put(extent)
+        for t in faces { put(t.a); put(t.b); put(t.c) }
+        return words.withUnsafeBytes { Data($0).base64EncodedString() }
+    }
+
+    init(encoded: String) throws {
+        guard let bytes = Data(base64Encoded: encoded), bytes.count >= 36 else {
+            throw TravelGraph.LoadError.format
+        }
+        var reader = ByteReader(bytes)
+        let count = Int(try reader.u32())
+        let extent = Point(try reader.f32(), try reader.f32())
+        guard count * 24 == reader.remaining,
+              extent.x.isFinite, extent.y.isFinite, extent.x > 0, extent.y > 0 else {
+            throw TravelGraph.LoadError.format
+        }
+        let mesh = try reader.f32s(count * 6)
+        var faces = [Triangle]()
+        faces.reserveCapacity(count)
+        for i in stride(from: 0, to: mesh.count, by: 6) {
+            guard let t = Triangle(Point(mesh[i],mesh[i+1]), Point(mesh[i+2],mesh[i+3]),
+                                   Point(mesh[i+4],mesh[i+5]), extent: extent) else {
+                throw TravelGraph.LoadError.format
+            }
+            faces.append(t)
+        }
+        self.init(faces, extent: extent)
+    }
+
+    private init(_ faces: [Triangle], extent: Point) {
+        var order = Array(faces.indices)
+        var tree = [Node]()
+        func build(_ range: Range<Int>, depth: Int) {
+            var lo = faces[order[range.lowerBound]].a, hi = lo
+            for k in range {
+                let t = faces[order[k]]
+                for j in 0..<2 {
+                    lo[j] = min(lo[j],t.a[j],t.b[j],t.c[j])
+                    hi[j] = max(hi[j],t.a[j],t.b[j],t.c[j])
+                }
+            }
+            let index = tree.count
+            tree.append(Node(lo: lo, hi: hi, range: range, past: index + 1))
+            guard range.count > 8 else { return }
+            let axis = hi.x - lo.x >= hi.y - lo.y ? 0 : 1
+            let split = 1.5 * (Double(hi[axis]) + Double(lo[axis]))
+            var mid = range.lowerBound
+            if depth < 32 {
+                for k in range {
+                    let t = faces[order[k]]
+                    if Double(t.a[axis]) + Double(t.b[axis]) + Double(t.c[axis]) < split {
+                        order.swapAt(mid, k)
+                        mid += 1
+                    }
+                }
+            }
+            if mid == range.lowerBound || mid == range.upperBound { mid = range.lowerBound + range.count / 2 }
+            build(range.lowerBound..<mid, depth: depth + 1)
+            build(mid..<range.upperBound, depth: depth + 1)
+            tree[index].past = tree.count
+        }
+        if !faces.isEmpty { build(faces.indices, depth: 0) }
+        self.extent = extent
+        self.faces = faces
+        self.order = order
+        self.nodes = tree
+    }
+
+    @inline(__always) private static func cross(_ a: D, _ b: D) -> Double { a.x * b.y - a.y * b.x }
+
+    private func intersects(_ lo: D, _ hi: D, test: (Triangle) -> Bool) -> Bool {
+        var index = 0
+        while index < nodes.count {
+            let node = nodes[index]
+            if Double(node.lo.x) > hi.x || Double(node.hi.x) < lo.x ||
+                Double(node.lo.y) > hi.y || Double(node.hi.y) < lo.y {
+                index = node.past
+                continue
+            }
+            index += 1
+            if index == node.past {
+                for k in node.range where test(faces[order[k]]) { return true }
+            }
+        }
+        return false
+    }
+
+    /// Placement uses closed faces. A seat exactly on the waterline is unsafe.
+    func contains(_ p: TravelPoint) -> Bool {
+        let point = D(p.x, p.y)
+        return intersects(point, point) { t in
+            let a = D(t.a), b = D(t.b), c = D(t.c)
+            return Self.cross(b-a, point-a) >= 0 && Self.cross(c-b, point-b) >= 0 &&
+                   Self.cross(a-c, point-c) >= 0
+        }
+    }
+
+    /// Reject only positive-length crossings of the union's interior.
+    /// One bank is walkable, but following a seam with water on both sides
+    /// is not. A seam may be subdivided differently on its two sides.
+    func blocks(_ a: TravelPoint, _ b: TravelPoint) -> Bool {
+        let p = D(a.x,a.y), q = D(b.x,b.y), delta = q-p
+        let length = max(abs(delta.x),abs(delta.y))
+        let eps = 1e-9 // map units, independent of zoom and segment length
+        guard length > eps else { return false }
+        let tolerance = eps / length
+        let lo = D(min(p.x,q.x)-eps,min(p.y,q.y)-eps), hi = D(max(p.x,q.x)+eps,max(p.y,q.y)+eps)
+        var edges = [(lower: Double, upper: Double, left: Bool)]()
+        return intersects(lo,hi) { t in
+            var lower = 0.0, upper = 1.0, left: Bool?
+            func clip(_ start: Point, _ end: Point) -> Bool {
+                let origin = D(start), edge = D(end)-origin
+                let threshold = eps * max(abs(edge.x),abs(edge.y))
+                var u = Self.cross(edge, p-origin), v = Self.cross(edge, q-origin)
+                if abs(u) <= threshold { u = 0 }
+                if abs(v) <= threshold { v = 0 }
+                if u == 0 && v == 0 {
+                    left = edge.x*delta.x + edge.y*delta.y > 0
+                } else if u < 0 {
+                    guard v > 0 else { return false }
+                    lower = max(lower, u/(u-v))
+                } else if v < 0 {
+                    guard u > 0 else { return false }
+                    upper = min(upper, u/(u-v))
+                }
+                return upper-lower > tolerance
+            }
+            guard clip(t.a,t.b), clip(t.b,t.c), clip(t.c,t.a) else { return false }
+            guard let left else { return true }
+            for e in edges where e.left != left {
+                if min(upper,e.upper) - max(lower,e.lower) > tolerance { return true }
+            }
+            edges.append((lower,upper,left))
+            return false
+        }
+    }
+}

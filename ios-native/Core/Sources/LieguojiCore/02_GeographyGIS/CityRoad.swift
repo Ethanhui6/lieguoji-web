@@ -56,7 +56,9 @@ extension TravelGraph {
                 let prev = linkTo[k]
                 guard !isSea(prev), prev != target, let incoming = link(from:prev,to:target) else { continue }
                 let start = point(centers[prev]), gate = point(gates[incoming])
-                guard inside(start), inside(gate), start != end else { continue }
+                guard inside(start), inside(gate), start != end,
+                      !crossesLake(centers[prev], gates[incoming]),
+                      !crossesLake(gates[incoming], targets[p]) else { continue }
                 roads.append(CityRoad(city:i, province:p, fromID:ids[prev], toID:ids[target],
                                       start:start, crossing:gate, end:end))
             }

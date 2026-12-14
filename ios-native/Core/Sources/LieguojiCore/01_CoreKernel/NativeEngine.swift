@@ -10,7 +10,7 @@ public final class NativeEngine {
     public private(set) var run: JS
     /// The original province battle arrows (presentation state, kept between days).
     let battleArrows = BattleArrows()
-    let statics: JS
+    private(set) var statics: JS
     /// v14.0.0：已解码静态几何缓存对象（RAM LRU 跨 open 零重复解码 TravelGraph / restJSON / labelGrid！）。
     public final class DecodedStatics: @unchecked Sendable {
         public let graph: TravelGraph
@@ -322,7 +322,32 @@ public final class NativeEngine {
             guard let bytes = Data(base64Encoded: statics.travel.asString) else { throw NativeEngineError.message("行军图数据损坏。") }
             graph = try TravelGraph(data: bytes)
         }
-        let changed = try graph.installLandforms(Self.landformSource(statics))
+        var changed = try graph.installLandforms(Self.landformSource(statics))
+        // Full local archives from before 445 carry a display map but no
+        // collision mesh. Derive it without editing a decoded cache entry.
+        // The next compute-only snapshot must carry exactly the same mesh.
+        let lakeData = statics.lakeBarrierV1
+        if !lakeData.isNull {
+            guard let encoded = lakeData.optionalString, let scale = run.scale.optionalNumber,
+                  scale.isFinite, scale > 0 else {
+                throw NativeEngineError.message("存档的湖泊资料或地图比例损坏，未切换世界。")
+            }
+            if graph.lakeSource != encoded || graph.lakeScale != scale {
+                let water = try LakeBarrier(encoded: encoded)
+                graph.installLakes(water, scale: scale, source: encoded)
+                changed = true
+            }
+        } else if let map = directMap, let scale = run.scale.optionalNumber, scale.isFinite, scale > 0 {
+            let water = LakeBarrier(map)
+            if let encoded = water.encoded {
+                let local = JS.object()
+                for (key, value) in statics.objectEntries { local[key] = value }
+                local.lakeBarrierV1 = JS(encoded)
+                statics = local
+                graph.installLakes(water, scale: scale, source: encoded)
+                changed = true
+            }
+        }
         // Finish all fallible decoding before touching the active world's global hooks.
         let diplomacy = Data(statics.diplomacy.json.utf8)
         let decodedDiplomacy = try JSONDecoder().decode(DiplomacyStatic.self, from: diplomacy)
@@ -684,6 +709,12 @@ public final class NativeEngine {
             mix(0x4c464231)
             mix(UInt64(bands.utf8.count))
             for byte in bands.utf8 { mix(UInt64(byte)) }
+        }
+        if let lakes = statics.lakeBarrierV1.optionalString {
+            mix(0x4c4b4231)
+            mix(run.scale.asNumber.bitPattern)
+            mix(UInt64(lakes.utf8.count))
+            for byte in lakes.utf8 { mix(UInt64(byte)) }
         }
         mix(UInt64(statics.borders.length))
         mix(UInt64(statics.seaPorts.length))

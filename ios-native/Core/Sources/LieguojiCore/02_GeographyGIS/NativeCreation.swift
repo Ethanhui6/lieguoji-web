@@ -301,17 +301,55 @@ public enum NativeCreation {
         try cancelFlag?.throwIfCancelled()
         progress?("armies")
         stageProgress?(.forces)
-        // The polygon vote does not depend on seat positions. Reuse the
-        // same result for placement, rendering and the saved travel graph.
-        var historicalOwners: [Int]?
-        if let sc = o.historicalScenario, sc.isOfficial, sc.region != .custom, sc.customHeightsBase64 == nil,
-           !hasCustomProvinces, o.layout == nil, r.world.armies.length == 0, let travel = travelOpt {
-            let owners = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray,
-                                                        scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travel)
-            settleLakeSeats(r, map: x.base, heights: effectiveHeights, owners: owners, travel: travel)
-            historicalOwners = owners
-            try cancelFlag?.throwIfCancelled()
+        // A province belongs to its polygon, independently of where its city is
+        // placed. Reuse this vote for placement, the static graph and the map.
+        var sharedCellProvinces = CreationStatics.cellProvinces(
+            doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber,
+            wastelandCells: wastelandCells, precomputedTravel: travelOpt
+        )
+        // Compute the actual lake mesh once, before assigning founding positions.
+        // A later rebuild for the map could use a different hydro pack.
+        var procHydrology: Climate.Hydrology? = nil
+        var cachedGridClimate: (temperature: [Int8], precipitation: [UInt8])? = nil
+        let preparedRivers: [Float]?
+        if let sc = o.historicalScenario, sc.region != .custom {
+            preparedRivers = HistoricalGeography.buildRiverMesh(region: sc.region, elevations: effectiveHeights, graph: x.grid)
+        } else if o.realisticGeography {
+            // v17.2.0 架空/自绘世界真实树状水系：Priority-Flood + Strahler 支流 + 文化江河命名 + 冲积肥沃度与渡河天险
+            let hU8 = effectiveHeights.map { UInt8(min(100, max(0, $0))) }
+            let gridClimate = Climate.grid(hU8, x.grid.cellsX, x.grid.cellsY, config: climateCfg)
+            cachedGridClimate = gridClimate
+            let hydro = Climate.realisticHydrology(
+                points: x.grid.points,
+                neighbors: x.grid.neighbors,
+                elevations: effectiveHeights,
+                precipitation: gridClimate.precipitation,
+                width: x.grid.width,
+                height: x.grid.height
+            )
+            procHydrology = hydro
+            preparedRivers = CreationMap.buildRealisticRivers(x, elevations: effectiveHeights, hydrology: hydro)
+        } else {
+            preparedRivers = nil
         }
+        try cancelFlag?.throwIfCancelled()
+        let useNativeWater = o.organicBorders || o.realisticGeography || o.historicalScenario != nil
+            || o.heights != nil || o.layout != nil || o.customProvinces != nil
+        let lakeBarrier: LakeBarrier?
+        if useNativeWater, let travel = travelOpt {
+            var terrain = x.base
+            terrain.elevation = effectiveHeights.map { Int16(clamping: $0) }
+            // The base is a mesh template. Its own rivers belong to a different world.
+            let lakes = LakeBarrier(terrain, rivers: preparedRivers ?? [])
+            lakeBarrier = lakes
+            try settleLakeSeats(r, map: terrain, owners: sharedCellProvinces, travel: travel,
+                                lakes: lakes, cancelFlag: cancelFlag)
+        } else {
+            // Keep nativeWorld() byte-compatible for the original web rules.
+            lakeBarrier = nil
+        }
+        try cancelFlag?.throwIfCancelled()
+        positionOpeningArmies(r, doc: doc, heights: effectiveHeights, travel: travelOpt!)
         let rawFaceBiomes = CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface!.ids)
         let preFaceBiomesU8 = rawFaceBiomes.map { UInt8($0) }
         CreationForces.attach(r, doc, elevations: effectiveHeights, sea: seaOpt!, faceBiomes: rawFaceBiomes, method: "capital-neighbor-v2", cancelFlag: cancelFlag)
@@ -320,8 +358,7 @@ public enum NativeCreation {
         CreationPolitics.attach(r)
         r.id = JS(runId); r.world.custom.id = JS(runId)
         let statics: JS
-        var sharedCellProvinces: [Int]
-        let builtTravelGraph: TravelGraph?
+        var builtTravelGraph: TravelGraph?
         var prebuiltEngine: NativeEngine? = nil
         if let sc = o.historicalScenario {
             // v6.0.0 CRITICAL: 先执行历史覆写与史实名臣名将注入（不提前采样回放第 0 帧），
@@ -342,7 +379,6 @@ public enum NativeCreation {
                 r.offices47 = savedOffices
             }
             if !r.regimes.isNull { r.regimes.replay = .null }
-            sharedCellProvinces = historicalOwners ?? CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travelOpt)
             do {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
@@ -351,7 +387,11 @@ public enum NativeCreation {
                     encodeTravelBase64: !deferStaticsEncoding
                 )
                 statics = builtStatics.statics
+                if let encoded = lakeBarrier?.encoded { statics.lakeBarrierV1 = JS(encoded) }
                 builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+                if let lakeBarrier {
+                    builtTravelGraph?.installLakes(lakeBarrier, scale: r.scale.asNumber, source: statics.lakeBarrierV1.optionalString)
+                }
                 if deferStaticsEncoding && builtTravelGraph == nil {
                     statics.travel = JS(builtStatics.travelBinary.base64EncodedString())
                 }
@@ -400,7 +440,6 @@ public enum NativeCreation {
         } else {
             historicalProvinceNames = nil
             historicalPopDensities = nil
-            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, precomputedTravel: travelOpt)
             do {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
@@ -409,7 +448,11 @@ public enum NativeCreation {
                     encodeTravelBase64: !deferStaticsEncoding
                 )
                 statics = builtStatics.statics
+                if let encoded = lakeBarrier?.encoded { statics.lakeBarrierV1 = JS(encoded) }
                 builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+                if let lakeBarrier {
+                    builtTravelGraph?.installLakes(lakeBarrier, scale: r.scale.asNumber, source: statics.lakeBarrierV1.optionalString)
+                }
                 if deferStaticsEncoding && builtTravelGraph == nil {
                     statics.travel = JS(builtStatics.travelBinary.base64EncodedString())
                 }
@@ -428,8 +471,6 @@ public enum NativeCreation {
         try cancelFlag?.throwIfCancelled()
         progress?("map")
         stageProgress?(.layers)
-        var procHydrology: Climate.Hydrology? = nil
-        var cachedGridClimate: (temperature: [Int8], precipitation: [UInt8])? = nil
         if let sc = o.historicalScenario, sc.region != .custom {
             let riverMap = HistoricalGeography.riverProvinces(
                 region: sc.region,
@@ -449,20 +490,7 @@ public enum NativeCreation {
                     r.upperCombat.provinces[pid].storedDefense = JS(max(cur, min(3.0, cur + 0.35)))
                 }
             }
-        } else if o.realisticGeography {
-            // v17.2.0 架空/自绘世界真实树状水系：Priority-Flood + Strahler 支流 + 文化江河命名 + 冲积肥沃度与渡河天险
-            let hU8 = effectiveHeights.map { UInt8(min(100, max(0, $0))) }
-            let gridClimate = Climate.grid(hU8, x.grid.cellsX, x.grid.cellsY, config: climateCfg)
-            cachedGridClimate = gridClimate
-            let hydro = Climate.realisticHydrology(
-                points: x.grid.points,
-                neighbors: x.grid.neighbors,
-                elevations: effectiveHeights,
-                precipitation: gridClimate.precipitation,
-                width: x.grid.width,
-                height: x.grid.height
-            )
-            procHydrology = hydro
+        } else if let hydro = procHydrology {
             let provs = r.world.provinces.asArray
             var cultureByProvId = [String: String]()
             for c in r.world.cities.asArray {
@@ -544,6 +572,7 @@ public enum NativeCreation {
             historicalRegion: o.historicalScenario?.region,
             wastelandCells: wastelandCells,
             realisticHydrology: procHydrology,
+            precomputedRivers: preparedRivers,
             precomputedCellProvinces: sharedCellProvinces,
             precomputedGrid: cachedGridClimate,
             climateConfig: climateCfg,
@@ -580,76 +609,110 @@ public enum NativeCreation {
     static func opening(_ o: Options, doc: TerrainDocument, heights: [Int], count: Int, cityCount: Int, enabled: [String], worldId: String, runId: String) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph)? {
         var ignoredFailure: CreationGeography.TravelBuildFailure? = nil
         guard let res = try openingWithNames(o, doc: doc, heights: heights, count: count, cityCount: cityCount, enabled: enabled, worldId: worldId, runId: runId, lastFailure: &ignoredFailure) else { return nil }
+        positionOpeningArmies(res.run, doc: doc, heights: heights, travel: res.travel)
         return (res.run, res.travel, res.sea)
     }
 
-    /// Historical seats are centroids of clipped travel faces. Some centroids
-    /// are inside a lake on the Voronoi display mesh. Before forces are placed,
-    /// keep the original legal face, province, links and city ID and look for
-    /// a dry interior point shared by both representations.
-    private static func settleLakeSeats(_ run: JS, map: WorldMap, heights: [Int], owners: [Int],
-                                        travel: CreationGeography.Graph) {
-        guard map.cellCount == heights.count, owners.count == heights.count else { return }
-        var terrain = map
-        terrain.elevation = heights.map { Int16(clamping: $0) }
-        let lakes = Set(InlandWater.lakeCells(terrain))
+    /// This is a founding decision, never a repair applied to a live army or a
+    /// loaded save. The graph uses scaled coordinates, the water and pick meshes
+    /// do not. Check both the exact target and its Float32 map representation.
+    static func settleLakeSeats(_ run: JS, map: WorldMap, owners: [Int],
+                                travel: CreationGeography.Graph, lakes: LakeBarrier,
+                                cancelFlag: CancellationFlag? = nil) throws {
         guard !lakes.isEmpty else { return }
-        let picker = CellPicker(map: terrain)
         let provinces = run.world.provinces.asArray, scale = run.scale.asNumber
-        guard scale > 0 else { return }
+        guard scale.isFinite, scale > 0, map.cellCount == owners.count else {
+            throw CreationError.message("湖岸坐标与当前地图不一致，请重新生成。")
+        }
+        func world(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x / scale, y: p.y / scale) }
+        func rendered(_ p: TravelPoint) -> TravelPoint {
+            TravelPoint(x: Double(Float(p.x)), y: Double(Float(p.y)))
+        }
+        var picker: CellPicker?
         for (i, city) in run.world.cities.asArray.enumerated() {
+            if i.isMultiple(of: 128) { try cancelFlag?.throwIfCancelled() }
+            let original = TravelPoint(x: city.position.x.asNumber, y: city.position.y.asNumber)
+            let p = world(original)
+            guard lakes.contains(p) || lakes.contains(rendered(p)) else { continue }
             guard provinces.indices.contains(i), travel.byProvince.indices.contains(i),
-                  city.provinceId.asString == provinces[i].id.asString else { continue }
-            let site = city.position
-            let p = TravelPoint(x: site.x.asNumber, y: site.y.asNumber)
-            guard let cell = picker.cell(atX: Float(p.x / scale), y: Float(p.y / scale)),
-                  lakes.contains(cell),
-                  let face = CreationGeography.locate(travel, p, province: i), face.land,
-                  hypot(face.center.x - p.x, face.center.y - p.y) < 0.0001 else { continue }
+                  city.provinceId.asString == provinces[i].id.asString,
+                  let initial = CreationGeography.locate(travel, original, province: i), initial.land else {
+                throw CreationError.message("无法核对「\(city.name.asString)」的湖岸归属，请检查州郡划分。")
+            }
+            if picker == nil { picker = CellPicker(map: map) }
+            func dry(_ q: TravelPoint) -> Bool {
+                let point = world(q)
+                guard !lakes.contains(point), !lakes.contains(rendered(point)),
+                      let c = picker?.cell(atX: Float(point.x), y: Float(point.y)) else { return false }
+                return map.isLand(c) && owners[c] == i
+            }
+            // A city at a wet face's dry edge is usable only if a real gate
+            // leads to a dry land node. Don't invent a bridge to its centroid.
+            func hasApproach(_ face: CreationGeography.Cell, _ q: TravelPoint) -> Bool {
+                let at = world(q)
+                var hasLandLink = false
+                for link in face.links {
+                    guard let other = travel.cells[link.to], other.land else { continue }
+                    hasLandLink = true
+                    let gate = world(link.gate), next = world(other.center)
+                    if !lakes.contains(next), !lakes.blocks(at, gate), !lakes.blocks(gate, next) { return true }
+                }
+                // An isolated island may legitimately have no land approach.
+                return !hasLandLink
+            }
+            // Prefer a dry face centre. Search the original connected group
+            // only, never another province or a component beyond a sea link.
+            var queue = [initial], seen: Set<Int> = [initial.id]
+            var head = 0
+            while head < queue.count {
+                let cell = queue[head]
+                head += 1
+                for link in cell.links {
+                    guard let next = travel.cells[link.to], next.land, next.province == i,
+                          seen.insert(next.id).inserted else { continue }
+                    queue.append(next)
+                }
+            }
+            func distance(_ q: TravelPoint) -> Double { hypot(q.x - original.x, q.y - original.y) }
             var chosen: TravelPoint?
             var best = Double.infinity
-            for v in face.polygon {
-                let dx = v.x - p.x, dy = v.y - p.y
-                let span = hypot(dx, dy)
-                guard span > 0, let dry = picker.cell(atX: Float(v.x / scale), y: Float(v.y / scale)),
-                      terrain.isLand(dry), owners[dry] == i else { continue }
-                // Find the first dry edge along this ray. A second lake,
-                // island or foreign cell between the two is not a valid bank.
-                func at(_ t: Double) -> TravelPoint { TravelPoint(x: p.x + t * dx, y: p.y + t * dy) }
-                func sampleCell(_ t: Double) -> Int? {
-                    let q = at(t)
-                    return picker.cell(atX: Float(q.x / scale), y: Float(q.y / scale))
-                }
-                var lo = 0.0, hi = 1.0
-                for _ in 0..<9 {
-                    let t = (lo + hi) * 0.5
-                    if sampleCell(t) == dry { hi = t } else { lo = t }
-                }
-                guard sampleCell(lo) == cell else { continue }
-                // Stop inside the face, about half a map unit beyond the bank.
-                let t = min(0.92, hi + 0.54 * scale / span)
-                let q = at(t), distance = span * t
-                guard distance < best, sampleCell(t) == dry, CreationGeography.inside(face, q) else { continue }
-                // The compact graph selects the nearest land node. Reject a
-                // crossing of its bisector even within the original polygon.
-                let nearest = travel.byProvince[i].allSatisfy { id in
-                    guard id != face.id, let other = travel.cells[id] else { return true }
-                    return hypot(q.x - other.center.x, q.y - other.center.y) > distance + 0.001
-                }
-                guard nearest else { continue }
+            for face in queue {
+                let q = face.center, d = distance(q)
+                guard d < best, dry(q), hasApproach(face, q) else { continue }
                 chosen = q
-                best = distance
+                best = d
             }
-            if let q = chosen {
-                let province = provinces[i]
-                city.position = Creation.point(q.x, q.y, 1)
-                city.label = Creation.point(q.x, q.y, 1)
-                province.center = Creation.point(q.x, q.y, 1)
-                province.label = Creation.point(q.x, q.y, 1)
+            // An extremely narrow bank may have no dry centroid. Test rays
+            // towards vertices and shared gates in that case. Keep the same
+            // containing face and nearest-node identity used by travel.bin.
+            if chosen == nil {
+                for face in queue {
+                    for tip in face.polygon + face.links.map(\.gate) {
+                        let dx = tip.x - face.center.x, dy = tip.y - face.center.y
+                        for t in [0.35, 0.60, 0.80, 0.92, 0.98] {
+                            let q = TravelPoint(x: face.center.x + dx * t, y: face.center.y + dy * t)
+                            let d = distance(q)
+                            guard d < best, dry(q), CreationGeography.inside(face, q), hasApproach(face, q) else { continue }
+                            let radius = hypot(q.x - face.center.x, q.y - face.center.y)
+                            guard travel.byProvince[i].allSatisfy({ id in
+                                guard id != face.id, let other = travel.cells[id] else { return true }
+                                return hypot(q.x - other.center.x, q.y - other.center.y) > radius + 0.001
+                            }) else { continue }
+                            chosen = q
+                            best = d
+                        }
+                    }
+                }
             }
+            guard let q = chosen else {
+                throw CreationError.message("「\(city.name.asString)」所在州郡缺少可达的湖岸城址，请调整州郡数或地图精度后重试。原地图未改动。")
+            }
+            city.position = Creation.point(q.x, q.y, 1)
+            city.label = Creation.point(q.x, q.y, 1)
+            provinces[i].center = Creation.point(q.x, q.y, 1)
+            provinces[i].label = Creation.point(q.x, q.y, 1)
         }
     }
-
 
     private static func openingWithNames(
         _ o: Options,
@@ -914,12 +977,16 @@ public enum NativeCreation {
             return nil
         }
         try cancelFlag?.throwIfCancelled()
-        let positions = CreationGeography.armyPositions(r, graph: travel, binding: CreationGeography.binding(doc, elevations: heights, provinces: provinces))
+        return (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells)
+    }
+
+    private static func positionOpeningArmies(_ r: JS, doc: TerrainDocument, heights: [Int], travel: CreationGeography.Graph) {
+        let binding = CreationGeography.binding(doc, elevations: heights, provinces: r.world.provinces.asArray)
+        let positions = CreationGeography.armyPositions(r, graph: travel, binding: binding)
         // 政府段各字段按网页的顺序排在整局末尾。
         let staged: [(String, JS)] = [("units", r.units), ("tactics", r.tactics), ("terrainContext", r.terrainContext), ("upperCombat", r.upperCombat), ("finance", r.finance),
                                       ("economy", r.economy), ("destiny", r.destiny), ("armyPositions", positions), ("governmentOpening", r.governmentOpening)]
         for (k, _) in staged { r.delete(k) }
         for (k, v) in staged { r[k] = v }
-        return (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells)
     }
 }

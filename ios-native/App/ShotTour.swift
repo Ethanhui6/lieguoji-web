@@ -697,8 +697,8 @@ enum ShotTour {
     }
 
     /// Optional close-up tour of non-Chinese sculpted capitals in the generated multi-culture world.
-    /// Prioritizes Phase 2 capitals (up to 4 distinct civilizations) and only shoots when the sculpted
-    /// LGM1 centerpiece was submitted cleanly on screen.
+    /// Prioritizes Phase 2/3 capitals (up to 5 distinct civilizations, including Slavic) and only shoots
+    /// when the sculpted centerpiece was submitted cleanly on screen.
     @MainActor private static func shootPilotCapitals(_ model: GameModel) async {
         guard let map = model.map else { return }
         let c = model.controller
@@ -707,7 +707,9 @@ enum ShotTour {
         c.display.tabletop = true
         c.display.cityIcons = true
         c.display.mapDetail = true
+        let slavicCultures: Set<String> = ["slavic", "russian", "polish"]
         let targets: [(String, StudyKind, Set<Int>)] = [
+            ("slavic", .onionCathedral, [7]),
             ("japanese", .tenshu, [4]),
             ("korean", .geunjeongjeon, [15]),
             ("indian", .shikhara, [9]),
@@ -723,9 +725,15 @@ enum ShotTour {
         ]
         var captured = 0
         for (tag, kind, styles) in targets {
-            guard !Task.isCancelled, captured < 4,
+            guard !Task.isCancelled, captured < 5,
                   let nation = map.meta.nations.first(where: {
-                      styles.contains(SettlementLayout.style(for: $0.culture)) && map.meta.cities.indices.contains($0.capital)
+                      let isSlavic = slavicCultures.contains($0.culture.lowercased())
+                      if kind == .onionCathedral {
+                          guard isSlavic else { return false }
+                      } else if kind == .nordicHall, isSlavic {
+                          return false
+                      }
+                      return styles.contains(SettlementLayout.style(for: $0.culture)) && map.meta.cities.indices.contains($0.capital)
                   }) else { continue }
             let city = map.meta.cities[nation.capital]
             let point = SIMD2<Float>(city.x, city.y)
@@ -785,7 +793,8 @@ enum ShotTour {
                 c.face(heading)
                 await wait(0.85)
                 if let renderer = c.renderer?(), let point = renderer.metalLabels?.palaceCenter,
-                   renderer.submittedStudy(.gate,near:point),
+                   renderer.submittedStudy(.gate, near: point),
+                   renderer.submittedStudy(.imperialHall, near: point),
                    point == SIMD2<Float>(city.x, city.y), renderer.camera.pitch > 0.02,
                    abs(sin((renderer.camera.heading - heading) / 2)) < 0.016 {
                     await shoot("55b-capital-" + side)
@@ -833,7 +842,11 @@ enum ShotTour {
                 await shoot(place == "温州" ? "55k-wenzhou" : "55k-huzhou")
             }
             let world = c.activeWorldID
-            for kind in [StudyKind.foot,.wharf] {
+            let tourStudies: [StudyKind] = [
+                .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+                .junkWarship, .galleon, .tank, .battleship, .wharf
+            ]
+            for kind in tourStudies {
                 guard scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world,
                       let target = c.renderer?()?.studyTarget(kind) else { continue }
                 c.fly(x:Double(target.x),y:Double(target.y))
@@ -942,7 +955,8 @@ enum ShotTour {
             let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
             await capture(name, at: center) { renderer in
                 guard renderer.submittedTown(index),
-                      place != "上海" || renderer.submittedStudy(.dome,near:center),
+                      place != "上海" || renderer.submittedStudy(.dome, near: center),
+                      place != "香港" || renderer.submittedStudy(.clockTower, near: center),
                       let site = renderer.drawnSettlements.first(where: { $0.city == index }) else { return false }
                 return site.anchor == anchor && site.center == center && site.shape == 2 &&
                     site.detailed && site.medium && site.bank?.sea == true && site.bank?.lake == false
@@ -952,6 +966,11 @@ enum ShotTour {
         for water in [false, true] {
             await capture(water ? "52e-fleet" : "52d-army", at: c.renderer?()?.fieldFocus(water:water)) {
                 $0.submittedFigures(water:water)
+            }
+        }
+        for kind in [StudyKind.tank, .battleship] {
+            if let pt = c.renderer?()?.studyTarget(kind) {
+                await capture("52f-" + kind.name, at: pt) { $0.submittedStudy(kind, near: pt) }
             }
         }
     }

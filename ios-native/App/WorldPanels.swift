@@ -106,8 +106,7 @@ struct BattleBoard: View {
     @State private var selectedID: String?
 
     private func name(_ nation: Int) -> String {
-        if state.nations.indices.contains(nation), let n = state.nations[nation].name, !n.isEmpty { return n }
-        return map.meta.nations.indices.contains(nation) ? map.meta.nations[nation].name : "归属未明"
+        MilitaryOverview.resolvedNationName(nation, state: state, map: map) ?? "归属未明"
     }
 
     private func tint(_ nation: Int) -> Color {
@@ -173,7 +172,7 @@ struct BattleBoard: View {
                     if fronts.count > 1 {
                         conflictPicker(fronts, current: front)
                     }
-                    ProvinceFrontDetail(front: front, name: name, tint: tint, openArmy: openArmy)
+                    ProvinceFrontDetail(front: front, day: snapshot.day, name: name, tint: tint, openArmy: openArmy)
                         .id("\(snapshot.province)/\(front.id)")
                 }
             }
@@ -228,13 +227,22 @@ struct BattleBoard: View {
 
 private struct ProvinceFrontDetail: View {
     typealias Side = ProvinceBattleSnapshot.Side
+    private static let collapsedOpponentLimit = 2
+
+    private struct OpponentKey: Hashable {
+        let frontID: String
+        let armyID: String
+    }
+
     let front: ProvinceBattleSnapshot.Front
+    let day: Int
     let name: (Int) -> String
     let tint: (Int) -> Color
     let openArmy: ((GameState.Army) -> Void)?
     @State private var expanded = false
     @State private var filter = 0
     @State private var engagedOnly = false
+    @State private var expandedOpponents: Set<OpponentKey> = []
     private var filteringContact: Bool { engagedOnly && front.contactCount > 0 }
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -242,6 +250,11 @@ private struct ProvinceFrontDetail: View {
     private var leftTitle: String { front.defendsProvince ? "守方" : "甲方" }
     private var rightTitle: String { front.defendsProvince ? "攻方" : "乙方" }
     private var count: Int { front.left.present.count + front.right.present.count }
+    private var collapsibleOpponentKeys: Set<OpponentKey> {
+        Set(front.opponents.compactMap { armyID, foes in
+            foes.count > Self.collapsedOpponentLimit ? OpponentKey(frontID: front.id, armyID: armyID) : nil
+        })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -311,6 +324,18 @@ private struct ProvinceFrontDetail: View {
         }
         .onChange(of: front.contactCount) { _, current in
             if current == 0 { engagedOnly = false }
+        }
+        .onChange(of: front.id) { _, _ in
+            expandedOpponents.removeAll()
+        }
+        .onChange(of: day) { old, now in
+            if now < old { expandedOpponents.removeAll() }
+        }
+        .onChange(of: expanded) { _, open in
+            if !open { expandedOpponents.removeAll() }
+        }
+        .onChange(of: collapsibleOpponentKeys) { _, valid in
+            expandedOpponents.formIntersection(valid)
         }
     }
 
@@ -429,18 +454,110 @@ private struct ProvinceFrontDetail: View {
         return a.travel == "moving" ? "行军" : "驻扎"
     }
 
+    private func opponentTitle(_ foe: ProvinceBattleSnapshot.Opponent) -> String {
+        let unit = foe.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(name(foe.nation))·\(unit.isEmpty ? "军团" : unit)"
+    }
+
     @ViewBuilder private func armyRow(_ army: GameState.Army, action: String) -> some View {
+        let foes = front.opponents[army.id] ?? []
+        let opponentKey = OpponentKey(frontID: front.id, armyID: army.id)
+        let canCollapseOpponents = foes.count > Self.collapsedOpponentLimit
+        let foesExpanded = canCollapseOpponents && expandedOpponents.contains(opponentKey)
         Rectangle().fill(Theme.hairline).frame(height: 1)
-        if let openArmy {
-            Button { openArmy(army) } label: { armyLabel(army, action: action) }
+        VStack(alignment: .leading, spacing: 0) {
+            if let openArmy {
+                Button { openArmy(army) } label: {
+                    armyLabel(army, action: action, foes: foes, foesExpanded: foesExpanded)
+                }
                 .buttonStyle(.giltRow)
                 .accessibilityHint("在地图定位并查看军团详情")
-        } else {
-            armyLabel(army, action: action)
+            } else {
+                armyLabel(army, action: action, foes: foes, foesExpanded: foesExpanded)
+            }
+            if canCollapseOpponents {
+                opponentsDisclosure(army: army, foes: foes, key: opponentKey, isExpanded: foesExpanded)
+            }
         }
     }
 
-    private func armyLabel(_ a: GameState.Army, action: String) -> some View {
+    private func opponentsDisclosure(
+        army: GameState.Army,
+        foes: [ProvinceBattleSnapshot.Opponent],
+        key: OpponentKey,
+        isExpanded: Bool
+    ) -> some View {
+        let remaining = max(0, foes.count - Self.collapsedOpponentLimit)
+        let leadInset: CGFloat = typeSize >= .xxLarge ? 0 : 42
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                GameFeel.shared.tap()
+                withAnimation(reduced ? nil : Motion.fade) {
+                    if isExpanded {
+                        expandedOpponents.remove(key)
+                    } else {
+                        expandedOpponents.insert(key)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(isExpanded ? "收起完整对手（共 \(foes.count) 支）" : "展开其余 \(remaining) 支对手 · 共 \(foes.count) 支")
+                        .font(Theme.label)
+                        .monospacedDigit()
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    InkIcon(glyph: .chevronDown, size: 13, weight: 1.75)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .foregroundStyle(Theme.tealInk)
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityLabel(isExpanded ? "收起\(army.name)的完整交手对手" : "展开\(army.name)的全部 \(foes.count) 支交手对手")
+            .accessibilityValue(isExpanded ? "已展开" : "已收起")
+            .accessibilityIdentifier("battle.opponents.toggle.\(army.id)")
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(foes) { foe in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(tint(foe.nation))
+                                .frame(width: 6, height: 10)
+                                .accessibilityHidden(true)
+                            Text(opponentTitle(foe))
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    Theme.paper.opacity(0.68),
+                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .stroke(Theme.hairline, lineWidth: 0.75)
+                )
+                .padding(.bottom, 4)
+                .transition(.opacity)
+            }
+        }
+        .padding(.leading, leadInset)
+    }
+
+    private func armyLabel(
+        _ a: GameState.Army,
+        action: String,
+        foes: [ProvinceBattleSnapshot.Opponent],
+        foesExpanded: Bool
+    ) -> some View {
         HStack(alignment: .top, spacing: 10) {
             UnitMark(unit: a.unit, color: tint(a.nation)).frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 4) {
@@ -459,13 +576,19 @@ private struct ProvinceFrontDetail: View {
                 .foregroundStyle(Theme.ink)
                 Text("\(name(a.nation)) · \(Names.unit[a.unit] ?? a.unit) · \(action)")
                     .font(Theme.label).foregroundStyle(Theme.ink2)
-                if let foes = front.opponents[a.id], !foes.isEmpty {
-                    let names = foes.map { foe in
-                        let unit = foe.name.isEmpty ? "军团" : foe.name
-                        return "\(name(foe.nation))·\(unit)"
-                    }
-                    Text("交手 · " + names.joined(separator: "、"))
-                        .font(Theme.label).foregroundStyle(Theme.ink)
+                if !foes.isEmpty {
+                    let summary: String = {
+                        if foesExpanded {
+                            return "交手 · 共 \(foes.count) 支对手"
+                        }
+                        if foes.count > Self.collapsedOpponentLimit {
+                            let preview = foes.prefix(Self.collapsedOpponentLimit).map(opponentTitle).joined(separator: "、")
+                            return "交手 · \(preview) 等共 \(foes.count) 支"
+                        }
+                        return "交手 · " + foes.map(opponentTitle).joined(separator: "、")
+                    }()
+                    Text(summary)
+                        .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 let morale = Text("士气 \(a.morale)/100")

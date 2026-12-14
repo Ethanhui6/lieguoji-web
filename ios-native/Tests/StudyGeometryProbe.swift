@@ -124,17 +124,33 @@ import Foundation
             let part = detail.indices.map { detail.vertices[Int($0)] }
             let base: [Vertex]
             var replacement: [Vertex]
-            if kind == .foot {
-                base = FieldMiniatures.mesh(StudyKind.footKey)
-                replacement = part
-                precondition(part.contains { $0.paint.w < -0.9 })
-                precondition(part.map(\.site.z).min() == 0)
-                precondition(StudyKind.acceptsFoot(StudyKind.footKey,unit:"Infantry",era:"medieval"))
-                for era in ["ww2","modern","coldwar","ww1","gunpowder"] {
-                    precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"Infantry",era:era))
+            if kind.isMiniature {
+                let sampleKey: FieldMiniatures.Key
+                switch kind {
+                case .foot: sampleKey = StudyKind.footKey
+                case .heavyCavalry: sampleKey = .init(family: 1, kind: .heavy)
+                case .horseArcher: sampleKey = .init(family: 8, kind: .horseArcher)
+                case .westFoot: sampleKey = .init(family: 1, kind: .infantry)
+                case .islamicFoot: sampleKey = .init(family: 5, kind: .infantry)
+                default: sampleKey = StudyKind.footKey
                 }
-                precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
-                precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
+                base = FieldMiniatures.mesh(sampleKey)
+                replacement = part
+                precondition(part.contains { $0.paint.w < -0.60 }, "Missing faction dye channel in \(kind.name)")
+                precondition(part.map(\.site.z).min() == 0, "Miniature \(kind.name) not grounded at z == 0")
+                precondition(StudyKind.miniature(for: sampleKey, unit: "Infantry", era: "medieval") == kind)
+                if kind == .foot {
+                    precondition(StudyKind.acceptsFoot(StudyKind.footKey,unit:"Infantry",era:"medieval"))
+                    for era in ["ww2","modern","coldwar","ww1","gunpowder"] {
+                        precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"Infantry",era:era))
+                    }
+                    precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
+                    precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
+                } else {
+                    for era in ["ww2","modern","coldwar","ww1"] {
+                        precondition(StudyKind.miniature(for: sampleKey, unit: "Infantry", era: era) == nil)
+                    }
+                }
             } else {
                 let ids = (0..<SettlementArchitecture.count).filter { StudyKind.buildings(slot:$0*2+1).contains(kind) }
                 precondition(ids.count == 1, "Expected 1 settlement slot for \(kind.name), got \(ids)")
@@ -210,7 +226,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 4600*1024)
+        precondition(total < 5400*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

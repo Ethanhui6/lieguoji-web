@@ -60,6 +60,17 @@ PHASE3_A_SOURCES = (
     ("22_onion_cathedral/budget-6000.glb", "2abd3c580c6bcc690a0d4a1395c9c7450fd6dcdb653f1a706ccf51842abe04b5",
      "22_onion_cathedral/palette-6000.json", "7d2b38e0d9ffe43c5f8f6280664ae2a8b83fbb4240673f881a3a2a2f926423fd"),
 )
+# Phase 3 Batch B offline Blender 4.5.17 LTS sculpted ancient land miniatures (+X heading, dye channel, LGM2).
+PHASE3_B_UNIT_SOURCES = (
+    ("23_heavy_cavalry/budget-2400.glb", "0c39f6e6fd892625e9323cad12ec9bc542c534b9624021b683ae51b42d2c2909",
+     "23_heavy_cavalry/palette-2400.json", "e4f5f6cde414ad1a1994d2e64c4085e5e0d0f0e434d8a351166b9de2d7b96ce4"),
+    ("24_horse_archer/budget-2400.glb", "8b64f2bc1dbf6d08c91e9be73234bd346fb225c060c84c3c0c64abe081d7aaea",
+     "24_horse_archer/palette-2400.json", "79cee00597b416a3e7225873d3de934d01b240591c6457f2eb08a6f597616ef6"),
+    ("25_west_foot/budget-2400.glb", "f9adff9513d5a617188832b7744d7113d5924d99ca8b59dd396dcbc43a250dd6",
+     "25_west_foot/palette-2400.json", "40196275bf19e69ee622d5a70b8610d702dff3a2218fe45dca79d33fa2d34123"),
+    ("26_islamic_foot/budget-2400.glb", "db79131bdc3ed73d6dc2ff5caec95322c0ed256d8951b66d8503f64b7409729a",
+     "26_islamic_foot/palette-2400.json", "769434f35c3d5e348130fc1efd0eb23aaa0a1d8af85b347324087a3455667723"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -92,26 +103,35 @@ def read_glb(path, expected):
     return points, normals, indices
 
 
-def axes(kind, xyz):
-    # Preserve winding. The soldier marches along +X. The arch, front steps
-    # and overhanging cargo beam point along the settlement's +Y instead.
+def axes(kind, xyz, is_unit=False):
+    # Preserve winding. Units and ships face along +X. Buildings point along +Y.
     x, y, z = xyz
-    return (x, -z, y) if kind == 0 else (z, x, y)
+    return (x, -z, y) if (kind == 0 or is_unit) else (z, x, y)
 
 
-def fit(kind, points):
+def fit(kind, points, is_unit=False):
     if kind == 0:
         # Uniform transform fitted against FieldMiniatures 0-infantry (442).
         # Height 1.12, midpoint of the two soles (0.036, 0). The original
         # carries a projecting flag, so its bounding-box centre is unsuitable.
         scale = 1.1186331469642965
         shift = (0.07148784518628115, -0.002059445989430081, 0.00011053953163967526)
-    else:
-        low = [min(v) for v in zip(*points)]
-        high = [max(v) for v in zip(*points)]
-        scale = 1 / (high[0] - low[0])
-        base = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
-        shift = [-b * scale for b in base]
+        return [tuple(a * scale + b for a, b in zip(p, shift)) for p in points]
+    if is_unit:
+        min_z = min(p[2] for p in points)
+        shifted = [(p[0], p[1], p[2] - min_z) for p in points]
+        max_x = max(abs(p[0]) for p in shifted)
+        max_y = max(abs(p[1]) for p in shifted)
+        max_z = max(p[2] for p in shifted)
+        scale = min(1.0, 0.5 / max(max_x, 1e-6), 0.5 / max(max_y, 1e-6), 1.12 / max(max_z, 1e-6))
+        if scale >= 0.999999:
+            return shifted
+        return [(p[0] * scale, p[1] * scale, p[2] * scale) for p in shifted]
+    low = [min(v) for v in zip(*points)]
+    high = [max(v) for v in zip(*points)]
+    scale = 1 / (high[0] - low[0])
+    base = ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2])
+    shift = [-b * scale for b in base]
     return [tuple(a * scale + b for a, b in zip(p, shift)) for p in points]
 
 
@@ -230,29 +250,42 @@ def unit(v):
     return tuple(c / length for c in v)
 
 
-def read_palette(path, expected_sha=None):
+def read_palette(path, expected_sha=None, is_unit=False):
     raw = path.read_bytes()
     if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
         raise ValueError(f"Unreviewed palette {path}")
     doc = json.loads(raw.decode("utf-8"))
     names = list(doc["materials"].keys())
+    dye_map = doc.get("dye", {})
     rgbs = []
+    dyes = []
     glossy = set()
+    base_glossy = {"slate", "tile", "ridge", "jade", "turq", "gold", "bronze", "lightgold", "blue", "aqua", "iron"}
+    unit_glossy = base_glossy | {
+        "steel", "brass", "silver", "chrome", "plate", "armor", "armour",
+        "helm", "blade", "gunmetal", "copper", "mail", "barding"
+    }
     for name in names:
         hx = doc["materials"][name].lstrip("#")
         rgb = (int(hx[0:2], 16) / 255.0, int(hx[2:4], 16) / 255.0, int(hx[4:6], 16) / 255.0)
         rgbs.append(rgb)
-        if name in ("slate", "tile", "ridge", "jade", "turq", "gold", "bronze", "lightgold", "blue", "aqua", "iron"):
+        dye_val = float(dye_map.get(name, 0.0))
+        dyes.append(max(0.0, min(1.0, dye_val)))
+        if is_unit:
+            low = name.lower()
+            if low in unit_glossy or (dye_val <= 0.0 and any(tok in low for tok in ("steel", "iron", "brass", "gold", "bronze", "blade", "armor", "helm", "metal"))):
+                glossy.add(rgb)
+        elif name in base_glossy:
             glossy.add(rgb)
-    return rgbs, doc["triangleMaterials"], glossy
+    return rgbs, dyes, doc["triangleMaterials"], glossy
 
 
-def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1"):
-    points = fit(kind, [axes(kind, p) for p in points])
+def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1", is_unit=False):
+    points = fit(kind, [axes(kind, p, is_unit=is_unit) for p in points], is_unit=is_unit)
     attrs = {}
     packed = []
     sums = []
-    pal_rgbs, pal_tris, pal_glossy = face_palette if face_palette is not None else (None, None, set())
+    pal_rgbs, pal_dyes, pal_tris, pal_glossy = face_palette if face_palette is not None else (None, None, None, set())
     if pal_tris is not None and len(pal_tris) * 3 != len(indices):
         raise ValueError(f"Palette triangle count mismatch for kind {kind}")
     # Weight each surface by area so broad flat walls retain their direction
@@ -266,7 +299,8 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1")
         centre = [sum(p) / 3 for p in zip(a, b, c)]
         face_normal = unit(cross) if math.hypot(*cross) > 1e-9 else (0.0, 0.0, 1.0)
         if pal_tris is not None:
-            material = (pal_rgbs[pal_tris[tri_idx]], 0)
+            mat_i = pal_tris[tri_idx]
+            material = (pal_rgbs[mat_i], pal_dyes[mat_i])
         else:
             material = pigment(kind, centre, face_normal)
         plane = 0
@@ -290,9 +324,9 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1")
     out = bytearray(HEADER.pack(magic, kind, len(attrs), len(packed)))
     normal_stream = bytearray() if lgm_format == "lgm2" else None
     for (vertex, (colour, dye), _), slot in attrs.items():
-        imported = axes(kind, normals[vertex])
+        imported = axes(kind, normals[vertex], is_unit=is_unit)
         surface = unit(sums[slot])
-        mix = 0.35 if kind == 0 else 0.87
+        mix = 0.35 if (kind == 0 or is_unit) else 0.87
         nx, ny, nz = unit([a * (1 - mix) + b * mix for a, b in zip(imported, surface)])
         # Warm, indirect fill in shadows, restrained glints on bronze and iron.
         key_light = -0.46 * nx - 0.28 * ny + 0.84 * nz
@@ -305,7 +339,7 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1")
         rgb = [min(1, c * light) for c in colour]
         out.extend(VERTEX.pack(*points[vertex], 0, *rgb, -dye if dye else 0))
         if normal_stream is not None:
-            gloss = 108 if is_glossy else (22 if dye else 30)
+            gloss = 108 if (is_glossy and not dye) else (22 if dye else 30)
             q = lambda val: max(-127, min(127, int(round(val * 127.0))))
             normal_stream.extend(NORMAL_GLOSS.pack(q(nx), q(ny), q(nz), gloss))
     if normal_stream is not None:
@@ -361,9 +395,15 @@ def main():
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
+        unit_base = base_kind + len(PHASE3_A_SOURCES)
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_B_UNIT_SOURCES):
+            kind = unit_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
+            products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (4_200_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
+    budget = (5_200_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

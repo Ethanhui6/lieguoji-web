@@ -212,7 +212,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let palaceAssets: PalaceAssets?
     private let settlementTrim = SettlementTrim()
     private let studies = StudyAssets()
-    private var studyFootCount = 0
+    private var studyMiniatureCounts = [FieldMiniatures.Key: (kind: StudyKind, count: Int)]()
+    private var studyMiniatureTotal = 0
     private var lampFrom: Float = 0
     private var lampTo: Float = 0
     private var lampStart: CFTimeInterval = -10
@@ -430,17 +431,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard let base = bytes.baseAddress else { return }
                 let stride = MemoryLayout<PalaceAssets.Placement>.stride
                 var start = 0
-                if key == StudyKind.footKey, studyFootCount > 0, studyFootCount <= placements.count,
-                   let foot = studies.detail(.foot,device:device) {
+                if let entry = studyMiniatureCounts[key], entry.count > 0, entry.count <= placements.count,
+                   let studyMesh = studies.detail(entry.kind, device: device) {
                     if !studyBound {
                         encoder.setRenderPipelineState(assets.studyPipeline)
                         studyBound = true
                     }
-                    encoder.setVertexBytes(base,length:studyFootCount*stride,index:3)
-                    foot.draw(encoder,instances:studyFootCount)
+                    encoder.setVertexBytes(base, length: entry.count * stride, index: 3)
+                    studyMesh.draw(encoder, instances: entry.count)
                     atlasBound = false
-                    studies.record(.foot)
-                    start = studyFootCount
+                    studies.record(entry.kind)
+                    start = entry.count
                 }
                 if start < placements.count {
                     if studyBound {
@@ -658,24 +659,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     // the paused simulator tour only. Never inject units or fabricate a port.
     func studyTarget(_ kind: StudyKind) -> SIMD2<Float>? {
         if kind == .wharf { return settlementLayout?.tourHoist() }
-        guard kind == .foot else { return nil }
+        guard kind.isMiniature else { return nil }
         for item in placedSprites() {
             let a = item.sprite
-            guard a.army >= 0, !a.crossing, !a.embarked,
-                  StudyKind.acceptsFoot(StudyKind.footKey,unit:a.unit,era:activeEra) else { continue }
+            guard a.army >= 0, !a.crossing else { continue }
             let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
-            if SettlementLayout.style(for:a.culture.isEmpty ? fallback : a.culture) == 0 {
-                return SIMD2(item.x,item.y)
+            let style = SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
+            let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : a.role
+            let key = FieldMiniatures.choose(style: style, era: activeEra, role: modelRole, unit: a.unit, landing: false)
+            if !key.kind.water && a.embarked { continue }
+            if StudyKind.miniature(for: key, unit: a.unit, era: activeEra) == kind {
+                return SIMD2(item.x, item.y)
             }
         }
         return nil
     }
     func submittedStudy(_ kind: StudyKind, near point: SIMD2<Float>) -> Bool {
         guard studies.drew(kind) else { return false }
+        if kind.isMiniature {
+            for (key, entry) in studyMiniatureCounts where entry.kind == kind && entry.count > 0 {
+                if let entries = fieldBatches[key],
+                   entries.prefix(entry.count).contains(where: { hypot($0.scene.x - point.x, $0.scene.y - point.y) < 0.65 }) {
+                    return true
+                }
+            }
+            return false
+        }
         switch kind {
-        case .foot:
-            guard let entries = fieldBatches[StudyKind.footKey] else { return false }
-            return entries.prefix(studyFootCount).contains { hypot($0.scene.x-point.x,$0.scene.y-point.y) < 0.65 }
+        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot:
+            return false
         case .wharf:
             return drawnSettlements.contains { item in
                 guard let bank = item.bank, item.detailed, bank.sea, !bank.lake else { return false }
@@ -4441,7 +4453,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
         for key in fieldOrder { fieldBatches[key]?.removeAll(keepingCapacity: true) }
         fieldOrder.removeAll(keepingCapacity: true)
-        studyFootCount = 0
+        studyMiniatureCounts.removeAll(keepingCapacity: true)
+        studyMiniatureTotal = 0
         var modelWeight: Float = 0
         armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
@@ -4702,9 +4715,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }()
             // Partition only render placements. The sprite list, real unit IDs,
             // tap targets, marching position and the count of figures never change.
-            let studyFoot = figurine == StudyKind.footKey && a.army >= 0 && !a.crossing &&
-                studyFootCount + layout.count <= StudyKind.maxFigures &&
-                StudyKind.acceptsFoot(StudyKind.footKey,unit:a.unit,era:fieldEra)
+            let studyKind: StudyKind? = {
+                guard let key = figurine, a.army >= 0, !a.crossing,
+                      let kind = StudyKind.miniature(for: key, unit: a.unit, era: fieldEra) else { return nil }
+                let existing = studyMiniatureCounts[key]?.count ?? 0
+                guard existing + layout.count <= StudyKind.maxFigures,
+                      studyMiniatureTotal + layout.count <= StudyKind.maxTotalFigures else { return nil }
+                return kind
+            }()
             for (i, (dx, dy, k)) in layout.enumerated() {
                 if let key = figurine {
                     let port = role == "Port"
@@ -4718,10 +4736,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let model = PalaceAssets.Placement(scene: SIMD4(at.x,at.y,c.b,size),
                         basis: SIMD4(axis.x,axis.y,c.r,c.g), offset: SIMD4(shift.x,shift.y,k*extra,port ? -2 : -1))
                     fieldBatches[key, default: []].append(model)
-                    if studyFoot {
-                        let last = fieldBatches[key,default:[]].count - 1
-                        fieldBatches[key,default:[]].swapAt(studyFootCount,last)
-                        studyFootCount += 1
+                    if let kind = studyKind {
+                        let current = studyMiniatureCounts[key]?.count ?? 0
+                        let last = fieldBatches[key, default: []].count - 1
+                        fieldBatches[key, default: []].swapAt(current, last)
+                        studyMiniatureCounts[key] = (kind, current + 1)
+                        studyMiniatureTotal += 1
                     }
                 }
                 let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1

@@ -7,6 +7,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case tenshu, geunjeongjeon, shikhara, angkor, nordicHall, orduPalace
     case potala, andesSun, teocalli
     case imperialHall, onionCathedral
+    case heavyCavalry, horseArcher, westFoot, islamicFoot
 
     var name: String {
         switch self {
@@ -28,6 +29,10 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .teocalli: return "teocalli"
         case .imperialHall: return "imperial_hall"
         case .onionCathedral: return "onion_cathedral"
+        case .heavyCavalry: return "heavy_cavalry"
+        case .horseArcher: return "horse_archer"
+        case .westFoot: return "west_foot"
+        case .islamicFoot: return "islamic_foot"
         }
     }
 
@@ -78,8 +83,35 @@ enum StudyKind: Int, CaseIterable, Sendable {
 
     static let footKey = FieldMiniatures.Key(family: 0, kind: .infantry)
     static let maxFigures = 24
+    static let maxTotalFigures = 72
+
+    var isMiniature: Bool {
+        switch self {
+        case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot: return true
+        default: return false
+        }
+    }
+
     static func acceptsFoot(_ key: FieldMiniatures.Key, unit: String, era: String) -> Bool {
         key == footKey && unit == "Infantry" && (era.isEmpty || era == "antiquity" || era == "medieval")
+    }
+
+    static func miniature(for key: FieldMiniatures.Key, unit: String, era: String) -> StudyKind? {
+        if acceptsFoot(key, unit: unit, era: era) { return .foot }
+        let ancient = era.isEmpty || era == "antiquity" || era == "medieval"
+        guard ancient, key.family < 16 else { return nil }
+        switch key.kind {
+        case .heavy, .cavalry:
+            return .heavyCavalry
+        case .horseArcher:
+            return .horseArcher
+        case .infantry, .spear, .shield, .elite:
+            if [1, 6, 7, 14].contains(key.family) { return .westFoot }
+            if key.family == 5 { return .islamicFoot }
+            return nil
+        default:
+            return nil
+        }
     }
 
     // The gate's standard opening is only 22% of its source width. Scale the
@@ -145,6 +177,18 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .onionCathedral:
             // Rests flush on the CapitalSlavic Red-Square sanctuary terrace (z = 0.220, 2.24x1.84) with circular onion domes.
             v.site = SIMD4(p.x * 1.58, -1.86 + p.y * 1.58, 0.218 + p.z * 1.60, p.w)
+        case .heavyCavalry:
+            // Scaled to match native FieldMiniatures heavy cavalry length (~1.36) and rider height.
+            v.site = SIMD4(p.x * 1.36, p.y * 1.36, p.z * 1.36, p.w)
+        case .horseArcher:
+            // Agile steppe mounted archer scaled to native horse proportions (~1.34).
+            v.site = SIMD4(p.x * 1.34, p.y * 1.34, p.z * 1.34, p.w)
+        case .westFoot:
+            // European knightly foot soldier scaled to match native infantry height (~1.00–1.12).
+            v.site = SIMD4(p.x * 1.12, p.y * 1.12, p.z * 1.12, p.w)
+        case .islamicFoot:
+            // Oasis turbaned scimitar guard scaled flush with native infantry height (~1.12).
+            v.site = SIMD4(p.x * 1.04, p.y * 1.04, p.z * 1.04, p.w)
         }
     }
 }
@@ -203,7 +247,7 @@ struct StudyGeometry {
                 let c = raw.loadUnaligned(fromByteOffset:start+16, as:SIMD4<Float>.self)
                 guard abs(p.x) <= 0.501, abs(p.y) <= 0.86, (0...1.15).contains(p.z), p.w == 0,
                       (0...1).contains(c.x), (0...1).contains(c.y), (0...1).contains(c.z),
-                      (-1...0).contains(c.w), kind == .foot || c.w == 0 else { return false }
+                      (-1...0).contains(c.w), kind.isMiniature || c.w == 0 else { return false }
                 var vertex = Vertex(site:p, paint:c)
                 kind.place(&vertex)
                 points.append(vertex)
@@ -424,6 +468,8 @@ struct StudyGeometry {
                 }
             }
             trim.block(0, -1.86, 1.54, 0.12, 0.12, 0.06, candle, lamp: 1.06)
+        case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot:
+            break
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
         let trimVerts = trim.v
@@ -531,7 +577,7 @@ struct StudyGeometry {
         let r = vertex.paint.x, g = vertex.paint.y, b = vertex.paint.z
         let mx = max(r, max(g, b)), mn = min(r, min(g, b))
         let sat = mx > 0.001 ? (mx - mn) / mx : 0
-        if kind == .foot {
+        if kind.isMiniature {
             // Armour & brass gleam; cloth and skin stay matte.
             if vertex.paint.w < -0.1 { return 24 }
             if r > 0.62 && g > 0.44 && b < 0.36 { return 108 } // brass buckle/crest

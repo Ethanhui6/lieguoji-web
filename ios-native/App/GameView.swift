@@ -1365,6 +1365,7 @@ private struct GameEntityPanelRouter: View {
                 army: a,
                 armyId: controller.selectedArmyId,
                 openCarrier: revealFleet,
+                openBattleArmy: revealArmy,
                 say: actions.say,
                 locate: { actions.locateArmy(a) },
                 onMarch: { actions.orderMarch(a, false) },

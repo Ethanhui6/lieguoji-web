@@ -547,6 +547,7 @@ struct ArmySheet: View {
     let army: Int
     var armyId: String? = nil
     var openCarrier: ((String) -> Void)? = nil
+    var openBattleArmy: ((Int) -> Void)? = nil
     var say: (String) -> Void = { _ in }
     var locate: () -> Void = {}
     let onMarch: () -> Void
@@ -826,7 +827,7 @@ struct ArmySheet: View {
 
                         switch tab {
                         case .orders:
-                            ViewBoundary { ordersSection(scope: scope, map: map, a: a, fighting: fighting, canMerge: canMerge) }
+                            ViewBoundary { ordersSection(scope: scope, map: map, state: state, a: a, fighting: fighting, canMerge: canMerge) }
                                 .id("army-dispatch")
                         case .reorganize:
                             ViewBoundary { reorganizeSection(scope: scope, a: a) }
@@ -909,10 +910,10 @@ struct ArmySheet: View {
     // MARK: - 页签一：军令调度
 
     @ViewBuilder
-    private func ordersSection(scope: ArmyScope, map: WorldMap, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
+    private func ordersSection(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
         let sending = isSending(for: scope)
         // 状态、行军路线、补给粮道与当令节气综合战备卡
-        let curSeason = WorldSeason.of(month: model.state?.date.month ?? 4)
+        let curSeason = WorldSeason.of(month: state.date.month)
         let supplyState: (text: String, color: Color) = a.supplies <= 15 ? ("断粮危殆（非战斗减员）", Theme.seal)
             : a.supplies <= 45 ? ("粮草吃紧（宜回师补给）", Theme.gold)
             : ("粮道充盈", Theme.jade)
@@ -922,30 +923,64 @@ struct ArmySheet: View {
             return ("战备齐整", Theme.ink)
         }()
         let reading = UnitOrderReading(army: a)
-        let blocked = !fighting && a.embarked != true && a.travel == "blocked"
+        let aboard = a.embarked == true || a.status == "embarked"
+        let liveCarrier = (aboard || a.province < 0) ? verifiedCarrier(for: a, in: state) : nil
+        let atSea = aboard || liveCarrier != nil
+        let blocked = !fighting && !atSea && a.travel == "blocked"
         let blockedReason: String? = blocked ? reading.note.flatMap {
             let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         } : nil
+        let directDestName: String? = a.destination.flatMap { d in
+            guard map.meta.provinces.indices.contains(d) else { return nil }
+            let trimmed = map.meta.provinces[d].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        // A return passage no longer follows the original march order.
+        let returning = liveCarrier?.trip?.stage == "returning"
+        let paused = liveCarrier?.trip?.stage == "paused"
+        let landing = activePassageDestination(for: liveCarrier?.trip, in: state, map: map)
+        let seaDestName = paused ? nil : (returning ? landing : (directDestName ?? landing))
         Group2 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    let statusText: String = fighting
-                        ? "交战中"
-                        : blocked
-                            ? (a.status == "retreating" ? "撤退受阻" : "行程受阻")
-                            : (a.travel == "moving" ? "行军中" : Names.status(a.status))
-                    let statusColor: Color = (fighting || blocked) ? Theme.seal : (a.travel == "moving" ? Theme.jade : Theme.ink2)
-                    PaperTag(text: statusText, color: statusColor, size: 12)
-                    Text(map.meta.provinces.indices.contains(a.province) ? map.meta.provinces[a.province].name : "途中")
-                        .font(Theme.body).foregroundStyle(Theme.ink)
-                    if let d = a.destination, d >= 0, d < map.meta.provinces.count {
-                        if d != a.province {
-                            InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
-                            Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.tealInk)
-                        } else if a.travel == "moving", !fighting, a.embarked != true {
-                            Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    let statusText: String = {
+                        if fighting { return "交战中" }
+                        if blocked { return a.status == "retreating" ? "撤退受阻" : "行程受阻" }
+                        if atSea {
+                            if a.status == "retreating" { return "海上撤退" }
+                            if paused { return "海上停航" }
+                            if returning { return "随舰返航" }
+                            if liveCarrier != nil { return "随舰渡海" }
+                            if a.embarked == true || a.status == "embarked" { return "渡海中" }
+                            return a.travel == "moving" ? "海上航行" : "海上待命"
                         }
+                        return a.travel == "moving" ? "行军中" : Names.status(a.status)
+                    }()
+                    let statusColor: Color = {
+                        if fighting || blocked || (atSea && a.status == "retreating") { return Theme.seal }
+                        if atSea {
+                            if liveCarrier != nil { return Theme.tealInk }
+                            return (a.travel == "moving" || a.embarked == true || a.status == "embarked") ? Theme.jade : Theme.ink2
+                        }
+                        return a.travel == "moving" ? Theme.jade : Theme.ink2
+                    }()
+                    let locationText: String = atSea ? "海上" : (map.meta.provinces.indices.contains(a.province)
+                        ? map.meta.provinces[a.province].name : "途中")
+                    let headerDestination: String? = {
+                        if atSea { return seaDestName }
+                        if let d = a.destination, d != a.province, let directDestName { return directDestName }
+                        return nil
+                    }()
+                    PaperTag(text: statusText, color: statusColor, size: 12)
+                    Text(locationText)
+                        .font(Theme.body).foregroundStyle(Theme.ink)
+                    if let headerDestination {
+                        InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
+                        Text(headerDestination).font(Theme.body).foregroundStyle(Theme.tealInk)
+                    } else if let d = a.destination, d == a.province, map.meta.provinces.indices.contains(d),
+                              a.travel == "moving", !fighting, !atSea {
+                        Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                     Spacer(minLength: 4)
                     Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -968,9 +1003,40 @@ struct ArmySheet: View {
                 }
                 OrderExplanation(model: model, reading: reading, summaryTitle: blocked ? "调度说明与军令记录" : nil)
                     .id(ArmyRecordScope(model, a.id))
-                if !fighting, a.embarked != true, a.travel == "moving",
-                   let rawRoute = a.routeNote?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !rawRoute.isEmpty, rawRoute != reading.headline {
+                if !fighting, atSea {
+                    let seaSummary: String = {
+                        var parts: [String] = []
+                        if let carrier = liveCarrier {
+                            let vessel = carrier.fleet.name.isEmpty ? "舰队" : "「\(carrier.fleet.name)」"
+                            parts.append("随" + vessel + (paused ? "停航" : (returning ? "返航" : "渡海")))
+                        } else if a.embarked == true || a.status == "embarked" {
+                            parts.append("已登船渡海")
+                        } else {
+                            parts.append(a.travel == "moving" ? "正在海上航行" : "当前位于海上")
+                        }
+                        if let dest = seaDestName {
+                            parts.append((a.status == "retreating" ? "撤往" : "前往") + dest)
+                        } else {
+                            parts.append("暂未标明去向")
+                        }
+                        if a.seaSupplyCut == true {
+                            parts.append("海上补给受阻")
+                        }
+                        return parts.joined(separator: " · ")
+                    }()
+                    HStack(alignment: .top, spacing: 5) {
+                        InkIcon(glyph: .anchor, size: 12, weight: 1.7)
+                            .foregroundStyle(a.seaSupplyCut == true ? Theme.seal : Theme.tealInk)
+                            .padding(.top, 2)
+                        Text(seaSummary)
+                            .font(Theme.caption)
+                            .foregroundStyle(a.seaSupplyCut == true ? Theme.seal : Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("army.seaStatus")
+                } else if !fighting, !atSea, a.travel == "moving",
+                          let rawRoute = a.routeNote?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !rawRoute.isEmpty, rawRoute != reading.headline {
                     HStack(spacing: 5) {
                         InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
                         Text(rawRoute).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -1101,8 +1167,18 @@ struct ArmySheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        if a.province >= 0, let s = model.state {
-            BattleBoard(province: a.province, state: s, map: map, focusNation: a.nation)
+        if !atSea && a.province >= 0 {
+            BattleBoard(
+                province: a.province,
+                state: state,
+                map: map,
+                openArmy: openBattleArmy.map { openTarget in
+                    { target in
+                        openBattleTarget(target, from: a, in: scope, open: openTarget)
+                    }
+                },
+                focusNation: a.nation
+            )
         }
     }
 
@@ -1270,6 +1346,73 @@ struct ArmySheet: View {
             && model.worldEpoch == scope.epoch
             && (syncedScope == nil || syncedScope == scope)
             && pendingCommand == pending
+    }
+
+    private func verifiedCarrier(for army: GameState.Army, in state: GameState) -> (fleet: GameState.Fleet, trip: GameState.Passage?)? {
+        guard !army.id.isEmpty else { return nil }
+        let manifest = PassageManifest(state)
+        guard let carrierID = manifest.carrier(for: army.id),
+              !carrierID.isEmpty,
+              manifest.passenger(on: carrierID) == army.id,
+              let fleet = state.fleets?.first(where: {
+                  $0.id == carrierID && $0.nation == army.nation && $0.ships > 0 && $0.status != "lost"
+              }) else {
+            return nil
+        }
+        let trip = manifest.trip(for: army.id).flatMap { $0.stage != "closed" ? $0 : nil }
+        return (fleet, trip)
+    }
+
+    private func activePassageDestination(for trip: GameState.Passage?, in state: GameState, map: WorldMap) -> String? {
+        guard let trip, trip.stage != "closed", trip.stage != "paused", trip.stage != "missing" else { return nil }
+        if let portID = trip.destinationPortId, !portID.isEmpty {
+            let ports = state.ports?.filter { $0.id == portID } ?? []
+            if ports.count == 1, let prov = ports.first?.province, map.meta.provinces.indices.contains(prov) {
+                let name = map.meta.provinces[prov].name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name.hasSuffix("港") ? name : name + "港" }
+            }
+        }
+        if trip.stage != "returning", let planned = trip.plannedProvince, map.meta.provinces.indices.contains(planned) {
+            let name = map.meta.provinces[planned].name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        return nil
+    }
+
+    private func openBattleTarget(
+        _ target: GameState.Army,
+        from current: GameState.Army,
+        in scope: ArmyScope,
+        open: (Int) -> Void
+    ) {
+        guard model.worldID == scope.world,
+              model.worldEpoch == scope.epoch,
+              syncedScope == nil || syncedScope == scope,
+              let liveSelf = resolveLiveArmy(for: current, in: scope) else {
+            return
+        }
+        let targetID = target.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetID.isEmpty else {
+            say("这支军团已变动或离场，请查看最新战况")
+            GameFeel.shared.notify(.error)
+            return
+        }
+        if !liveSelf.id.isEmpty, liveSelf.id == targetID, liveSelf.nation == target.nation {
+            GameFeel.shared.tap()
+            locate()
+            return
+        }
+        guard let liveTarget = model.resolveArmy(id: targetID, fallback: nil),
+              liveTarget.army.id == targetID,
+              liveTarget.army.nation == target.nation,
+              liveTarget.army.troops > 0,
+              liveTarget.army.status != "destroyed" else {
+            say("这支军团已变动或离场，请查看最新战况")
+            GameFeel.shared.notify(.error)
+            return
+        }
+        GameFeel.shared.tap()
+        open(liveTarget.index)
     }
 
     private func resolveLiveArmy(for a: GameState.Army, in scope: ArmyScope) -> GameState.Army? {

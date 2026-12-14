@@ -1,7 +1,7 @@
 import SwiftUI
 
-// 41.5.7 · 应用与行宫共用下方读取的 release_notes.json。
-// 【问题修复】长安等古城的进城路越过桥头后会沿陆路接远，减少路面在城外突然中断的情况。
+// 41.5.8 · 应用与行宫共用下方读取的 release_notes.json。
+// 【操作更顺手】在军团的战况里点其他部队就能看详情，点本队可定位。渡海时，军令会列出已知的去向和承运舰队，返航、停航也有提示。
 /// 更新志只在来源变动时整理。下载进度、键盘输入和展开收起都不触发版本排序。
 enum ReleaseLedger {
     private struct BundledEntry: Decodable {

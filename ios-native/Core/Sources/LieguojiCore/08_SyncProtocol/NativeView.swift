@@ -879,6 +879,12 @@ extension NativeEngine {
         var journeys = [GameState.Passage]()
         var previousJourneys = [GameState.Passage]()
         var carrierRows = [String: Int]()
+        let sieges = r.occupation.sieges.asArray.map { s in
+            GameState.Siege(province: pi[s.provinceId.asString] ?? -1, nation: ni[s.controller.asString] ?? -1,
+                            progress: s.maximum.asNumber > 0 ? s.resistance.asNumber / s.maximum.asNumber : 0,
+                            attacker: s.attacker.optionalString.flatMap { ni[$0] })
+        }
+        let siegeRoster = SiegeRoster(appTechActive ? sieges : [], owners: owners, nations: nationRows)
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelStatus = v.travel.fieldString("status")
@@ -901,6 +907,8 @@ extension NativeEngine {
                 provIdx = v.province.flatMap { pi[$0.fieldString("id")] } ?? -1
             }
             let nationIdxVal = ni[nid] ?? -1
+            let displayStatus = siegeRoster.status(statusStr, nation: nationIdxVal, province: provIdx,
+                                                     force: v, run: r, bridge: bridge)
             let safeTroops = max(0, Int(exactly: a.fieldNumber("troops").rounded()) ?? 0)
             let rawSupply = a.optFieldNumber("supplies") ?? 100
             let morale = a.optFieldNumber("morale") ?? 80
@@ -1050,7 +1058,7 @@ extension NativeEngine {
                         && hk.nationViewSig == nViewSig && hk.nationIdx == nationIdxVal
                         && hk.landDays == landDaysVal && hk.cmdPersonId == cmdPid && hk.cmdMilitary == cmdMil && hk.grpBonus == gBonus
                     if intsMatch
-                        && hk.name == armyName && hk.status == statusStr && hk.travelStatus == travelStatus
+                        && hk.name == armyName && hk.status == displayStatus && hk.travelStatus == travelStatus
                         && hk.unitKey == unitKey && hk.orderDec == orderDec && hk.autoReason == autoReason && hk.reviewDays == reviewDays
                         && hk.missionStr == missionStr && hk.branchStr == brStr && hk.formation == fmStr
                         && hk.fieldOrder == foStr && hk.bannerKind == bKind && hk.bannerName == bName
@@ -1094,7 +1102,7 @@ extension NativeEngine {
                     cmdMilitary: cmdMil,
                     grpBonus: gBonus,
                     name: armyName,
-                    status: statusStr,
+                    status: displayStatus,
                     travelStatus: travelStatus,
                     unitKey: unitKey,
                     orderDec: orderDec,
@@ -1230,7 +1238,7 @@ extension NativeEngine {
                 else if orderDec == "guarding", autoReason.contains("都城") { routeNote = "都城告急，留守护卫都城" }
             }
             var x = GameState.Army(id: id, name: armyName, nation: nationIdxVal, troops: safeTroops, unit: unitKey,
-                                   status: statusStr, travel: travelStatus, province: provIdx,
+                                   status: displayStatus, travel: travelStatus, province: provIdx,
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: isManual, destination: dest, mission: missionStr)
             if watched { x.watched = true }
@@ -1778,11 +1786,6 @@ extension NativeEngine {
         Profile.since("s.wars", tWars)
         Profile.measure("s.arrows") { battleArrows.update(r, day: w.day.asInt, soa: stateSoA) }
         let arrows = battleArrows.all.map { a in [Double(a.source), Double(a.target), Double(a.attacker), Double(a.defender), a.start.x / safeScale, a.start.y / safeScale, a.control.x / safeScale, a.control.y / safeScale, a.end.x / safeScale, a.end.y / safeScale] }
-        let sieges = r.occupation.sieges.asArray.map { s in
-            GameState.Siege(province: pi[s.provinceId.asString] ?? -1, nation: ni[s.controller.asString] ?? -1,
-                            progress: s.maximum.asNumber > 0 ? s.resistance.asNumber / s.maximum.asNumber : 0,
-                            attacker: s.attacker.optionalString.flatMap { ni[$0] })
-        }
         let events = r.chronicle.entries.asArray.suffix(slim ? 8 : 30).map { e in
             GameState.Event(day: e.day.asInt, text: e.text.optionalString ?? "", kind: e.kind.optionalString ?? "", province: e.place.id.optionalString.flatMap { pi[$0] })
         }
@@ -1861,6 +1864,31 @@ extension NativeEngine {
         return out
     }
 
+}
+
+/// The army record stays idle between siege pulses. Only its display status
+/// changes. The order, movement, gate access and contact logic use the raw state.
+struct SiegeRoster {
+    private var attackers = [Int: Int]()
+
+    init(_ sieges: [GameState.Siege], owners: [Int], nations: [GameState.Nation]) {
+        for siege in sieges {
+            let p = siege.province
+            guard attackers[p] == nil, siege.progress.isFinite,
+                  owners.indices.contains(p), owners[p] == siege.nation,
+                  nations.indices.contains(siege.nation), let attacker = siege.attacker,
+                  nations.indices.contains(attacker), attacker != siege.nation,
+                  nations[attacker].enemies.contains(siege.nation) else { continue }
+            attackers[p] = attacker
+        }
+    }
+
+    func status(_ raw: String, nation: Int, province: Int, force: Armies.Located,
+                run: JS, bridge: ForceBridge?) -> String {
+        guard raw == "idle", !attackers.isEmpty, attackers[province] == nation,
+              let bridge, RunWindow.atCity(run, force, bridge: bridge) else { return raw }
+        return "sieging"
+    }
 }
 
 /// 一个世界内地图中心点不可变。用完整节点判定几何能否复用，进度与速度不改变路线身份。

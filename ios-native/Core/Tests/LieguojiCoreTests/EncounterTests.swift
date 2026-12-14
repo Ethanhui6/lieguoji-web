@@ -62,6 +62,38 @@ final class EncounterTests: XCTestCase {
         XCTAssertEqual(graph.location(units[1].travel).point.x - center.x, 1.75 * scale - 0.1, accuracy: 1e-8)
     }
 
+    func testSiegeRosterUsesTheCityPerimeterAndCurrentAttacker() throws {
+        let graph = try encounterGraph(), bridge = ForceBridge(graph: graph)
+        let cell = try XCTUnwrap(graph.targetCell(province: 0)), city = graph.targets[0]
+        let saved = UnitKinds.enabled, homes = Armies.homeCells
+        defer { UnitKinds.enabled = saved; Armies.homeCells = homes }
+        UnitKinds.enabled = true
+        let r = JS.object(), place = JS.object()
+        r.regimes = .object(); r.regimes.enabled = JS(true); r.scale = JS(0.625)
+        place.id = JS("p0")
+        Armies.homeCells["p0"] = Int(graph.ids[cell])
+        let nations = [[1,2],[0],[0]].map {
+            GameState.Nation(provinces: 1, cities: 1, population: 8, grain: 6, troops: 1,
+                             gold: 1, destiny: 1, enemies: $0, alive: true)
+        }
+        let siege = GameState.Siege(province: 0, nation: 0, progress: 0.73, attacker: 1)
+        let roster = SiegeRoster([siege], owners: [0], nations: nations)
+        func read(_ list: SiegeRoster, _ nation: Int, _ dx: Double, _ status: String = "idle") -> String {
+            let order = JS.object(), point = TravelPoint(x: city.x + dx * r.scale.asNumber, y: city.y)
+            bridge.write(.stationed(at: point, cell: cell), to: order)
+            let force = Armies.Located(army: .object(), travel: order, province: place, cell: cell)
+            return list.status(status, nation: nation, province: 0, force: force, run: r, bridge: bridge)
+        }
+        XCTAssertEqual(read(roster, 1, 12), "sieging")
+        XCTAssertEqual(read(roster, 1, 52), "idle")
+        XCTAssertEqual(read(roster, 0, 0), "idle")
+        XCTAssertEqual(read(roster, 2, 0), "idle")
+        XCTAssertEqual(read(roster, 1, 0, "fighting"), "fighting")
+        XCTAssertEqual(read(roster, 1, 0, "retreating"), "retreating")
+        XCTAssertEqual(read(SiegeRoster([siege], owners: [2], nations: nations), 1, 0), "idle")
+        XCTAssertEqual(read(SiegeRoster([], owners: [0], nations: nations), 1, 0), "idle")
+    }
+
     func testCityPerimeterAndNavalRangeDoNotStartRemoteMelee() throws {
         let graph = try encounterGraph()
         let bridge = ForceBridge(graph: graph)

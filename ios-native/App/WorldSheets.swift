@@ -184,6 +184,7 @@ struct MilitarySheet: View {
     /// The page opens on 军情, the war room at a glance (MilitaryOverview).
     @State private var filter = "overview"
     @State private var landScope = "all"
+    @Environment(\.dynamicTypeSize) private var rosterTypeSize
     @State private var landSearch = ""
     /// 名将谱, reread each month of the game.
     @State private var generals: [GeneralEntry] = []
@@ -282,7 +283,8 @@ struct MilitarySheet: View {
             } else {
                 Group2 {
                     ForEach(found) { fleet in
-                        Button {
+                        Button { [world = model.worldID, epoch = model.worldEpoch] in
+                            guard model.worldID == world, model.worldEpoch == epoch, filter == "navy" else { return }
                             guard !fleet.id.isEmpty,
                                   let live = model.resolveFleet(id: fleet.id, fallback: nil),
                                   live.fleet.nation == fleet.nation, live.fleet.ships > 0, live.fleet.status != "lost" else {
@@ -302,6 +304,27 @@ struct MilitarySheet: View {
         }
     }
 
+    private static func matchesScope(_ army: GameState.Army, _ scope: String) -> Bool {
+        switch scope {
+        case "manual": return army.manual
+        case "battle": return army.status == "fighting" || army.status == "sieging"
+        default: return true
+        }
+    }
+
+    private var landControls: some View {
+        let layout = rosterTypeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            ForEach([("all", "全部陆军"), ("battle", "交战围城"), ("manual", "亲自指挥")], id: \.0) { item in
+                let on = landScope == item.0
+                EditorialTactileButton(title: item.1, solid: on, compact: true, fullWidth: true) {
+                    withAnimation(Motion.tap) { landScope = item.0 }
+                }
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
     /// 只在陆军页建立分组，其他三页不再创建空分组或复制手动军团。
     private static func roster(_ map: WorldMap, _ state: GameState, includeLand: Bool, scope: String,
                                search: String) -> (hits: Int, nations: [Int: [Int]]) {
@@ -312,8 +335,7 @@ struct MilitarySheet: View {
         for (i, army) in state.armies.enumerated() {
             guard state.nations.indices.contains(army.nation) else { continue }
             guard army.troops > 0, army.status != "destroyed" else { continue }
-            if scope == "manual" && !army.manual { continue }
-            if scope == "battle" && army.status != "fighting" && army.status != "sieging" { continue }
+            guard matchesScope(army, scope) else { continue }
             if !needle.isEmpty {
                 let nation = MilitaryOverview.resolvedNationName(army.nation, state: state, map: map) ?? ""
                 let province = map.meta.provinces.indices.contains(army.province) ? map.meta.provinces[army.province].name : ""
@@ -417,15 +439,8 @@ struct MilitarySheet: View {
                     ChipPicker(items: [("overview", "军情"), ("wars", "战局"), ("land", "陆军"), ("navy", "水师")], selection: $filter)
                         .padding(.horizontal, Theme.Layout.pageInset)
                     if filter == "land" {
-                        HStack(spacing: 8) {
-                            ForEach([("all", "全部陆军"), ("battle", "交战围城"), ("manual", "亲自指挥")], id: \.0) { item in
-                                let on = landScope == item.0
-                                EditorialTactileButton(title: item.1, solid: on, compact: true, fullWidth: true) {
-                                    withAnimation(Motion.tap) { landScope = item.0 }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
+                        landControls
+                            .padding(.horizontal, Theme.Layout.pageInset)
                         LedgerSearch(prompt: "搜军名、将领、国家或驻地", query: $landSearch, count: roster.hits)
                     }
                     // 全军交 AI: every army and fleet the player commands goes back to the war council.
@@ -506,9 +521,11 @@ struct MilitarySheet: View {
                                     let items = MilitaryOverview.resolveArmyItems(indices: rows, in: state.armies)
                                     let tint = MilitaryOverview.resolvedNationColor(n, state: state, map: map)
                                     ForEach(items) { item in
-                                        Button {
+                                        Button { [world = model.worldID, epoch = model.worldEpoch, scope = landScope] in
+                                            guard model.worldID == world, model.worldEpoch == epoch,
+                                                  filter == "land", scope == landScope else { return }
                                             guard let live = model.resolveArmy(id: item.armyID, fallback: item.index),
-                                                  live.army.nation == n,
+                                                  live.army.nation == n, Self.matchesScope(live.army, scope),
                                                   !item.armyID.isEmpty || (live.army.id.isEmpty && live.army.name == state.armies[item.index].name) else {
                                                 released = "这支军团已变动，请查看最新名册"
                                                 return
@@ -640,6 +657,7 @@ struct MilitarySheet: View {
                 }
             }
             .onChange(of: filter) { _, _ in
+                released = nil
                 navyDoctrineNotice = nil
             }
             .onChange(of: released) { _, next in

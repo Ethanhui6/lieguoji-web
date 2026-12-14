@@ -73,6 +73,45 @@ final class ArmyCommandsTests: XCTestCase {
         XCTAssertEqual(r.armyPositions.records[id].json, after)
     }
 
+    func testStationaryArmyDisplayFollowsTheSiegeAndKeepsItsOrders() throws {
+        let (engine, bridge, p, home) = try cityArmy()
+        let r = engine.run, province = r.world.provinces[p]
+        let away = try XCTUnwrap(r.world.armies.asArray.first { $0.nationId.asString != home.nationId.asString })
+        let cell = try XCTUnwrap(bridge.graph.targetCell(province: p)), center = bridge.graph.targets[p]
+        let relation = JS.object(), siege = JS.object()
+        relation.a = home.nationId.clone(); relation.b = away.nationId.clone(); relation.status = JS("war")
+        r.world.statecraft.relations = .array([relation])
+        r.world.armies = .array([home, away])
+        r.forceContacts.pairs = .array()
+        r.battles.engagements = .array()
+        r.occupation.sieges = .array()
+        siege.controller = province.controller.clone(); siege.attacker = away.nationId.clone()
+        siege.provinceId = province.id.clone(); siege.resistance = JS(50); siege.maximum = JS(90)
+        r.scale = JS(1)
+        for army in [home, away] {
+            let rec = JS.object()
+            rec.version = JS(1); rec.armyId = army.id.clone()
+            bridge.write(.stationed(at: center, cell: cell), to: rec)
+            r.armyPositions.records[army.id.asString] = rec
+            army.status = JS("idle"); army.troops = JS(1200)
+        }
+        RunWindow.noteTravelRecordMutation()
+        WorldSoA.clearSharedCache()
+        let id = away.id.asString, trip = r.armyPositions.records[id].json
+        func displayed(_ unit: JS, slim: Bool = false) -> String? {
+            engine.gameState(includeLabels: false, slim: slim).armies.first { $0.id == unit.id.asString }?.status
+        }
+        XCTAssertEqual(displayed(away), "idle")
+        r.occupation.sieges = .array([siege])
+        XCTAssertEqual(displayed(away), "sieging")
+        XCTAssertEqual(displayed(away, slim: true), "sieging")
+        XCTAssertEqual(displayed(home), "idle")
+        XCTAssertEqual(away.status.asString, "idle")
+        XCTAssertEqual(r.armyPositions.records[id].json, trip)
+        r.occupation.sieges = .array()
+        XCTAssertEqual(displayed(away), "idle")
+    }
+
     func testCampaignReliefFinishesTheLastLegAndWaitsAcrossALake() throws {
         let (engine, bridge, p, army) = try cityArmy()
         let r = engine.run, id = army.id.asString, pid = r.world.provinces[p].id.asString

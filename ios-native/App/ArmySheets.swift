@@ -1168,6 +1168,8 @@ struct ArmySheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
 
         if !atSea && a.province >= 0 {
+            let snapshot = ProvinceBattleSnapshot(state: state, province: a.province, focusNation: a.nation)
+            let focus = snapshot.opponentID(for: a).map { ProvinceBattleFocus.contact(a.id, $0) }
             BattleBoard(
                 province: a.province,
                 state: state,
@@ -1177,7 +1179,9 @@ struct ArmySheet: View {
                         openBattleTarget(target, from: a, in: scope, open: openTarget)
                     }
                 },
-                focusNation: a.nation
+                focusNation: a.nation,
+                reading: snapshot,
+                battleFocus: focus
             )
         }
     }

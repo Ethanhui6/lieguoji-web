@@ -25,6 +25,24 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
               participants: [.init(nation: 1, side: 0), .init(nation: 0, side: 1), .init(nation: 2, side: 1)])
     }
 
+    func testArmyFocusFindsRealOpponentWhenCountryFightsOnTwoFronts() {
+        let extra = GameState.War(id: 4, attacker: 3, defender: 0, casusBelli: "", goal: "",
+                                  startDay: 15, participants: [])
+        let rows = [army("local", 0, 100), army("foe", 1, 100), army("peer", 0, 200),
+                    army("other", 3, 140), army("gate", 3, 130, at: 1), army("reserve", 0, 150)]
+        let state = fixture(rows, wars: [extra, war], contacts: [[2,3],[0,1],[4,0]])
+        let reading = ProvinceBattleSnapshot(state: state, province: 0, focusNation: 0)
+        XCTAssertEqual(reading.opponentID(for: rows[0]), "foe")
+        XCTAssertEqual(reading.opponentID(for: rows[2]), "other")
+        XCTAssertNil(reading.opponentID(for: rows[5]))
+        XCTAssertNil(reading.opponentID(for: army("local", 1, 100)))
+        let moved = fixture(rows, wars: [extra, war], contacts: [[0,4],[2,3]])
+        XCTAssertEqual(ProvinceBattleSnapshot(state: moved, province: 0).opponentID(for: rows[0]), "gate")
+        XCTAssertEqual(ProvinceBattleSnapshot(state: moved, province: 1).opponentID(for: rows[4]), "local")
+        let ended = fixture(rows, wars: [extra, war], contacts: [[2,3]])
+        XCTAssertNil(ProvinceBattleSnapshot(state: ended, province: 0).opponentID(for: rows[0]))
+    }
+
     func testBorderContactsAreSharedWithoutImportingNeighbourTroops() {
         var passenger = army("passenger", 1, 5000, at: 1)
         passenger.embarked = true

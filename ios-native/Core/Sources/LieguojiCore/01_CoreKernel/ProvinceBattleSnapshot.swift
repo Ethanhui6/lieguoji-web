@@ -148,6 +148,22 @@ public struct ProvinceBattleSnapshot: Sendable {
         }
     }
     public let borderContacts: [BorderContact]
+
+    /// The army sheet opens the selected unit's fight, not just its nation's
+    /// first war here. Prefer a local opponent, then its opposite at the gate.
+    public func opponentID(for unit: GameState.Army) -> String? {
+        guard !unit.id.isEmpty, unit.province == province, unit.troops > 0,
+              unit.status != "destroyed", unit.status != "retreating",
+              unit.status != "embarked", unit.embarked != true,
+              local.contains(where: { $0.id == unit.id && $0.nation == unit.nation }) else { return nil }
+        var best: String?
+        for front in fronts {
+            guard let foe = front.opponents[unit.id]?.first else { continue }
+            if best.map({ foe.id < $0 }) ?? true { best = foe.id }
+        }
+        return best ?? borderContacts.first { $0.here.id == unit.id }?.there.id
+    }
+
     public let events: [GameState.Event]
     public let removals: [GameState.ArmyRemoval]
     public let siege: GameState.Siege?

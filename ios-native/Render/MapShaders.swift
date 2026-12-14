@@ -58,6 +58,15 @@ extension MapRenderer {
         night += water * float3(0.005, 0.034, 0.060);
         return mix(rgb, night, dusk);
     }
+    static half3 inMoonlightHalf(half3 rgb, half dusk, half water) {
+        if (dusk <= 0.0h) return rgb;
+        half luma = dot(rgb, half3(0.299h, 0.587h, 0.114h));
+        half3 night = rgb * half3(0.18h, 0.26h, 0.37h)
+                    + luma * half3(0.074h, 0.134h, 0.205h)
+                    + half3(0.012h, 0.032h, 0.071h);
+        night += water * half3(0.005h, 0.034h, 0.060h);
+        return mix(rgb, night, dusk);
+    }
     // All materials sample the same immutable map-space field. Dry pixels
     // do not become rainy when a storm in another province is visible.
     static float4 localWeather(float2 world, constant Uniforms& u, texture2d<float> field) {
@@ -651,34 +660,38 @@ extension MapRenderer {
             float across = (2.0*wet-1.0)*t + 0.52*curl;
             float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.56*reach);
             float tide = smoothstep(-0.27,0.29,across+channel);
-            float3 stones = mix(float3(0.36,0.34,0.27),float3(0.80,0.69,0.46),sand);
-            float3 shallows = mix(float3(0.27,0.44,0.42),float3(0.68,0.77,0.58),sand);
-            float3 beach = mix(stones*u.landTint.xyz,shallows*u.seaTint.xyz,tide);
+            half hSand = half(sand);
+            half hTide = half(tide);
+            half3 stones = mix(half3(0.36h,0.34h,0.27h),half3(0.80h,0.69h,0.46h),hSand);
+            half3 shallows = mix(half3(0.27h,0.44h,0.42h),half3(0.68h,0.77h,0.58h),hSand);
+            half3 beach = mix(stones*half3(u.landTint.xyz),shallows*half3(u.seaTint.xyz),hTide);
             float damp = 1.0-smoothstep(0.025,0.28,abs(across+channel));
             float lace = smoothstep(0.53,0.80,grain+bay*0.15)
                        * (1.0-smoothstep(0.02,0.10,abs(across+channel-0.24)));
-            beach = beach*(1.0-0.19*damp) + (grain-0.50)*0.18 + lace*0.16;
+            beach = beach*(1.0h-0.19h*half(damp)) + half((grain-0.50)*0.18 + lace*0.16);
             if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
                 float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-tide)*(1.0-0.68*damp);
-                beach = snowOnBank(beach,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
+                beach = half3(snowOnBank(float3(beach),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
             }
             float full = 1.0-0.48*smoothstep(0.0,0.74,t);
-            return float4(inMoonlight(beach,u.landTint.w,tide),smoothstep(3.8,13.0,in.scale)*wash*full);
+            return float4(float3(inMoonlightHalf(beach,half(u.landTint.w),hTide)),smoothstep(3.8,13.0,in.scale)*wash*full);
         }
-        float3 clay = mix(float3(0.29,0.27,0.20),float3(0.72,0.61,0.39),sand);
-        float3 bed = mix(float3(0.26,0.45,0.40),float3(0.67,0.73,0.51),sand);
-        float3 color = mix(clay,bed,wet);
+        half hSand = half(sand);
+        half hWet = half(wet);
+        half3 clay = mix(half3(0.29h,0.27h,0.20h),half3(0.72h,0.61h,0.39h),hSand);
+        half3 bed = mix(half3(0.26h,0.45h,0.40h),half3(0.67h,0.73h,0.51h),hSand);
+        half3 color = mix(clay,bed,hWet);
         float fringe = 1.0-smoothstep(0.0,0.34,t + 0.11*(grain-0.5));
-        color = mix(color,float3(0.39,0.40,0.28)+sand*0.17,fringe*0.76);
-        color += (grain-0.50)*0.21;
-        color *= mix(u.landTint.xyz,u.seaTint.xyz,wet);
+        color = mix(color,half3(0.39h,0.40h,0.28h)+hSand*0.17h,half(fringe*0.76));
+        color += half((grain-0.50)*0.21);
+        color *= mix(half3(u.landTint.xyz),half3(u.seaTint.xyz),hWet);
         if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
             float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-0.68*fringe);
-            color = snowOnBank(color,in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts);
+            color = half3(snowOnBank(float3(color),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
         }
         float focus = smoothstep(3.8,13.0,in.scale);
         float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
-        return float4(inMoonlight(color,u.landTint.w,wet),alpha);
+        return float4(float3(inMoonlightHalf(color,half(u.landTint.w),hWet)),alpha);
     }
     // Negative stationing is exclusive to a surveyed sea outlet. Its
     // banks disperse first and the narrow central thread reaches furthest.
@@ -698,7 +711,7 @@ extension MapRenderer {
         if (outerEdge <= 0.004) discard_fragment();
         float waterMask = 1.0 - smoothstep(0.64 - fw, 0.72 + fw, a);
         float centerDepth = 1.0 - smoothstep(0.0, 0.68, a);
-        float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, pow(centerDepth, 0.85) * 0.82);
+        half3 waterRGB = mix(half3(rp.shallowColor.rgb), half3(rp.deepColor.rgb), half(pow(centerDepth, 0.85) * 0.82));
         float detail = clamp((in.scale - 0.52) / 1.80, 0.0, 1.0);
         // Lake fills and closed shore rings have no along-stream coordinate.
         // Only shade ripples inside a river and share the sea's pause clock.
@@ -714,7 +727,7 @@ extension MapRenderer {
             float glint = smoothstep(0.76, 0.997, ripple) * smoothstep(-0.25, 0.64, flow1);
             shimmer += glint * stream * centerDepth * smoothstep(5.0, 18.0, in.scale) * 0.095;
         }
-        waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
+        waterRGB = clamp(waterRGB + half3(0.76h, 0.90h, 0.96h) * half(shimmer), 0.0h, 1.0h);
         // Keep the bed fixed under the moving current. Fade to the original
         // cross-section on small streams, historic lake rings and the outlet.
         float bankDetail = u.fxParams2.z > 0.5
@@ -743,33 +756,40 @@ extension MapRenderer {
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
         float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
         rimGlow *= 1.0 + sediment * smoothstep(4.0, 16.0, in.scale);
-        float3 bankTint = clamp(rp.bankColor.rgb + float3(0.18, 0.16, 0.12) * rimGlow, 0.0, 1.0);
-        float3 silt = mix(rp.bankColor.rgb,rp.shallowColor.rgb,0.47) + float3(0.18,0.11,0.025);
-        waterRGB = mix(waterRGB,silt,bar*0.56);
-        bankTint = mix(bankTint,silt,damp*0.61);
+        half3 bankTint = clamp(half3(rp.bankColor.rgb) + half3(0.18h, 0.16h, 0.12h) * half(rimGlow), 0.0h, 1.0h);
+        if (bar > 0.001 || damp > 0.001) {
+            half3 silt = mix(half3(rp.bankColor.rgb), half3(rp.shallowColor.rgb), 0.47h) + half3(0.18h, 0.11h, 0.025h);
+            waterRGB = mix(waterRGB, silt, half(bar * 0.56));
+            bankTint = mix(bankTint, silt, half(damp * 0.61));
+        }
         float4 weather = localWeather(in.world, u, field);
-        if (bankDetail > 0.0 && bankRing > 0.0 && a > 0.64) {
+        if (bankDetail > 0.0 && bankRing > 0.0 && a > 0.64 && u.weatherState.w > 0.5) {
             // Colour the outer soil only. The existing channel, outlet,
             // historical lake fills and the ribbon's opacity stay intact.
             float dry = bankDetail*smoothstep(0.64,0.88,a)*(1.0-waterMask)*(1.0-0.76*damp);
-            bankTint = snowOnBank(bankTint,in.world,dry,sediment+0.5,weather,u,reliefAtlas,drifts);
+            bankTint = half3(snowOnBank(float3(bankTint),in.world,dry,sediment+0.5,weather,u,reliefAtlas,drifts));
         }
-        float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
+        half3 finalRGB = mix(bankTint, waterRGB, half(clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0)));
         // Let the dark banks end before the current. Keep water over the
         // land right through the bend, then dissolve it into the shoal.
         float wash = mouth * (0.14 + 0.24 * a);
-        finalRGB = mix(finalRGB, float3(0.52, 0.75, 0.71), mouth * (0.68 + 0.20 * a));
-        finalRGB *= 1.0 - weatherShadow(in.world, weather, u);
-        finalRGB += float3(0.31,0.36,0.37) * rainContact(in.world, weather.b * waterMask, u);
+        if (mouth > 0.001) {
+            finalRGB = mix(finalRGB, half3(0.52h, 0.75h, 0.71h), half(mouth * (0.68 + 0.20 * a)));
+        }
+        float wShad = weatherShadow(in.world, weather, u);
+        if (wShad > 0.0005) finalRGB *= half(1.0 - wShad);
+        if (weather.b > 0.005 && waterMask > 0.001) {
+            finalRGB += half3(0.31h, 0.36h, 0.37h) * half(rainContact(in.world, weather.b * waterMask, u));
+        }
         float finalAlpha = (waterMask * 0.94 * (1.0 - wash) + bankRing * 0.34 * (1.0 - mouth)) * in.alpha;
         if (mouth > 0.0) finalAlpha *= outletCoverage(in.uv.y,a,in.scale,u.fxParams2.z);
-        return float4(inMoonlight(finalRGB, u.landTint.w, waterMask), finalAlpha);
+        return float4(float3(inMoonlightHalf(finalRGB, half(u.landTint.w), half(waterMask))), finalAlpha);
     }
     // Biome weights are interpolated independently. Reuse the existing two
     // grain scales for ground cover, so a close-up adds one texture fetch
     // without a second map pass, new meshes or a frame-by-frame scatter.
-    static float3 groundMaterial(float3 rgb, float2 p, float4 cover, float earth,
-                                 float fleck, float highland, float4 weather, float winter, float power) {
+    static half3 groundMaterial(half3 rgb, float2 p, float4 cover, float earth,
+                                float fleck, float highland, float4 weather, float winter, half power) {
         float grain = fleck - 0.5;
         float pocket = earth - 0.5 + 0.102 * sin(dot(p, float2(0.77, -0.41)) + grain * 2.0);
         if (highland > 0.08) {
@@ -777,41 +797,42 @@ extension MapRenderer {
             float strata = sin(dot(p, float2(0.86, 1.32)) + earth * 5.2 + fleck * 1.4);
             float ledge = 1.0 - smoothstep(0.04, 0.22, abs(strata));
             float scree = smoothstep(0.54, 0.84, fleck + pocket * 0.35);
-            float rockAmt = highland * (1.0 - cover.b * 0.55) * power;
-            rgb *= 1.0 + (scree * 0.12 - ledge * 0.14) * rockAmt;
-            rgb = mix(rgb, rgb * float3(0.95, 0.91, 0.86) + float3(0.032, 0.024, 0.015) * scree, rockAmt * 0.34);
+            half rockAmt = half(highland * (1.0 - cover.b * 0.55)) * power;
+            rgb *= 1.0h + half(scree * 0.12 - ledge * 0.14) * rockAmt;
+            rgb = mix(rgb, rgb * half3(0.95h, 0.91h, 0.86h) + half3(0.032h, 0.024h, 0.015h) * half(scree), rockAmt * 0.34h);
         }
         if (cover.r > 0.0) {
             // Long windward slopes, short lee edges and exposed coarse quartz grains.
             float wind = dot(p, float2(1.83, 3.74)) + pocket * 3.1 + grain * 0.39;
             float crest = sin(wind);
             float lee = smoothstep(0.46, 0.96, crest) * smoothstep(0.22, 0.62, earth);
-            float ripple = (crest * 0.078 - lee * 0.155 + grain * 0.092) * cover.r;
-            rgb += (rgb * ripple + float3(0.044, 0.018, -0.038) * cover.r) * power;
+            half ripple = half((crest * 0.078 - lee * 0.155 + grain * 0.092) * cover.r);
+            rgb += (rgb * ripple + half3(0.044h, 0.018h, -0.038h) * half(cover.r)) * power;
         }
         if (cover.g > 0.0) {
             // Dappled sunlit crowns & cool mossy understory pockets.
             float density = smoothstep(0.14, 0.76, earth + cover.g * 0.31);
             float crown = smoothstep(0.30, 0.66, fleck + pocket * 0.28);
             float canopyTip = smoothstep(0.62, 0.90, fleck + earth * 0.22);
-            float shade = (0.68 + 0.32 * crown) * density * cover.g;
-            rgb = mix(rgb, rgb * float3(0.64, 0.86, 0.70) +
-                float3(0.128, 0.172, 0.072) * crown + float3(0.045, 0.058, 0.018) * canopyTip, shade * power);
+            half shade = half((0.68 + 0.32 * crown) * density * cover.g);
+            rgb = mix(rgb, rgb * half3(0.64h, 0.86h, 0.70h) +
+                half3(0.128h, 0.172h, 0.072h) * half(crown) + half3(0.045h, 0.058h, 0.018h) * half(canopyTip), shade * power);
         }
         if (cover.b > 0.0) {
             float crust = smoothstep(0.21, 0.86, earth + grain * 0.56 + winter * 0.16);
-            float frost = (0.09 + 0.42 * crust + weather.r * 0.14) * cover.b;
-            rgb = mix(rgb, float3(0.858, 0.902, 0.922) + grain * 0.095,
-                      frost * (1.0 - weather.b * 0.65) * power);
+            half frost = half((0.09 + 0.42 * crust + weather.r * 0.14) * cover.b);
+            rgb = mix(rgb, half3(0.858h, 0.902h, 0.922h) + half(grain * 0.095),
+                      frost * half(1.0 - weather.b * 0.65) * power);
         }
         if (cover.a > 0.0) {
             float marsh = smoothstep(0.70, 0.97, cover.a);
             float grass = smoothstep(0.38, 0.78, fleck + pocket * 0.53);
             float pasture = smoothstep(0.22, 0.76, earth + 0.16 * sin(dot(p, float2(0.41, 0.57))));
             float swale = 1.0 - smoothstep(0.03, 0.17, abs(pocket + grain * 0.22));
-            float3 blades = mix(float3(0.052, 0.078, -0.016), float3(-0.052, 0.068, 0.044), marsh);
-            float3 loam = mix(float3(-0.018, -0.010, -0.012), float3(0.026, 0.034, -0.008), pasture) * (1.0 - marsh);
-            rgb += (blades * grass + loam - float3(0.064, 0.040, 0.024) * swale) * cover.a * power;
+            half hMarsh = half(marsh);
+            half3 blades = mix(half3(0.052h, 0.078h, -0.016h), half3(-0.052h, 0.068h, 0.044h), hMarsh);
+            half3 loam = mix(half3(-0.018h, -0.010h, -0.012h), half3(0.026h, 0.034h, -0.008h), half(pasture)) * (1.0h - hMarsh);
+            rgb += (blades * half(grass) + loam - half3(0.064h, 0.040h, 0.024h) * half(swale)) * half(cover.a) * power;
         }
         return rgb;
     }
@@ -819,14 +840,14 @@ extension MapRenderer {
     // 地形明暗取自高程烘焙，政区只提供底色。经纬线由单独的地图开关控制。
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
                                  texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]]) {
-        float3 rgb = in.color.rgb * u.landTint.rgb;
-        float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+        half3 rgb = half3(in.color.rgb * u.landTint.rgb);
+        half lum = dot(rgb, half3(0.299h, 0.587h, 0.114h));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
         if (u.pad2 < 1.0) {
-            float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
-            float soften = smoothstep(0.30, 0.82, sat) * 0.24;
-            float3 warmGray = float3(lum * 1.022, lum * 0.996, lum * 0.944);
-            rgb = mix(rgb, warmGray, soften * (1.0 - u.pad2));
+            half sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+            half soften = half(smoothstep(0.30, 0.82, float(sat)) * 0.24);
+            half3 warmGray = half3(lum * 1.022h, lum * 0.996h, lum * 0.944h);
+            rgb = mix(rgb, warmGray, soften * half(1.0 - u.pad2));
         }
         float4 weather = localWeather(in.world, u, field);
         float seasonal = u.seasonWeights.x * u.lighting;
@@ -847,20 +868,20 @@ extension MapRenderer {
                 float aspect = smoothstep(-0.045, 0.060, groundRelief.r - groundRelief.b);
                 float ridgeShade = clamp((groundRelief.g - 0.78) * 1.15, -0.14, 0.14);
                 float landWeight = mix(0.48, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
-                float3 warmth = mix(float3(0.912, 0.956, 1.032), float3(1.078, 1.036, 0.958), aspect);
-                rgb *= mix(float3(1.0), warmth, landWeight * (0.48 + 0.52 * highland));
-                rgb *= 1.0 + ridgeShade * landWeight * (0.35 + 0.65 * highland);
+                half3 warmth = mix(half3(0.912h, 0.956h, 1.032h), half3(1.078h, 1.036h, 0.958h), half(aspect));
+                rgb *= mix(half3(1.0h), warmth, half(landWeight * (0.48 + 0.52 * highland)));
+                rgb *= half(1.0 + ridgeShade * landWeight * (0.35 + 0.65 * highland));
             }
-            rgb *= studioLight(mapUV, k * 0.90);
+            rgb *= half(studioLight(mapUV, k * 0.90));
             // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
             float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.024;
-            rgb *= 1.0 + macroTooth * k;
+            rgb *= half(1.0 + macroTooth * k);
 
             // Keep grain continuous across province, triangle and tile boundaries.
             float tactZoom = smoothstep(1.15, 2.85, in.scale);
             if (tactZoom > 0.01) {
                 float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.034, 0.058, u.pad2);
-                rgb *= 1.0 + fineTooth * tactZoom;
+                rgb *= half(1.0 + fineTooth * tactZoom);
 
                 if (in.scale > 2.2 && u.fxParams2.z > 0.5) {
                     // Continuous world-locked ground substrate & biome material from mid-zoom onward.
@@ -870,12 +891,12 @@ extension MapRenderer {
                     float fleck = fbm2(ground * float2(2.7, 3.45) + earth * 1.6);
                     float vein = 1.0 - smoothstep(0.012, 0.11, abs(earth + fleck * 0.085 - 0.43));
                     float mineral = smoothstep(0.31, 0.75, earth + 0.24 * fleck);
-                    rgb *= 1.0 + ((earth - 0.49) * 0.135 + (fleck - 0.49) * 0.112 - 0.034 * vein) * reliefZoom;
-                    rgb += (mineral - 0.5) * float3(0.046, 0.026, -0.022) * reliefZoom;
+                    rgb *= half(1.0 + ((earth - 0.49) * 0.135 + (fleck - 0.49) * 0.112 - 0.034 * vein) * reliefZoom);
+                    rgb += half((mineral - 0.5) * reliefZoom) * half3(0.046h, 0.026h, -0.022h);
                     if (u.seaTint.w > 0.0 && in.scale > 2.6) {
                         constexpr sampler coverSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
                         float4 cover = coverAtlas.sample(coverSampler, mapUV);
-                        float gain = smoothstep(2.6, 13.5, in.scale) * k * mix(0.54, 1.0, u.pad2);
+                        half gain = half(smoothstep(2.6, 13.5, in.scale) * k * mix(0.54, 1.0, u.pad2));
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
                         rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }
@@ -885,33 +906,32 @@ extension MapRenderer {
                         float pebble = vnoise(ground * float2(13.5, 16.2) + fleck * 2.4) - 0.5;
                         float furrow = sin(dot(ground, float2(7.8, -5.4)) + earth * 5.2) * 0.5;
                         float micro = (pebble * 0.095 + furrow * 0.022 * (1.0 - highland)) * nearZoom;
-                        rgb *= 1.0 + micro;
+                        rgb *= half(1.0 + micro);
                     }
                 }
             }
 
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
-            float isTerrain = u.pad2;
-            float sScale = mix(0.24, 1.0, isTerrain);
+            float sScale = mix(0.24, 1.0, u.pad2);
             float wSpring = u.seasonWeights.y;
             float wSummer = u.seasonWeights.z;
             float wAutumn = u.seasonWeights.w;
             if (wSpring > 0.02) {
                 float valleyMist = (1.0 - smoothstep(0.10, 0.54, groundRelief.a)) * smoothstep(0.08, 0.45, mapUV.y);
-                rgb = mix(rgb, rgb * float3(0.96, 1.07, 0.98) + float3(0.010, 0.020, 0.010), wSpring * valleyMist * 0.26 * sScale * k);
+                rgb = mix(rgb, rgb * half3(0.96h, 1.07h, 0.98h) + half3(0.010h, 0.020h, 0.010h), half(wSpring * valleyMist * 0.26 * sScale * k));
             }
             if (wSummer > 0.02) {
                 float sunBelt = smoothstep(0.15, 0.72, mapUV.y);
-                rgb = mix(rgb, rgb * float3(1.06, 1.03, 0.92) + float3(0.016, 0.012, -0.006), wSummer * sunBelt * 0.22 * sScale * k);
+                rgb = mix(rgb, rgb * half3(1.06h, 1.03h, 0.92h) + half3(0.016h, 0.012h, -0.006h), half(wSummer * sunBelt * 0.22 * sScale * k));
             }
             if (wAutumn > 0.02) {
                 float midLat = smoothstep(0.04, 0.34, mapUV.y) * (1.0 - smoothstep(0.54, 0.96, mapUV.y));
                 float foliage = (sin(in.world.x * 0.022 + cos(in.world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
-                rgb = mix(rgb, rgb * float3(1.13, 0.94, 0.76) + float3(0.032, 0.012, -0.012), wAutumn * midLat * foliage * 0.36 * sScale * k);
+                rgb = mix(rgb, rgb * half3(1.13h, 0.94h, 0.76h) + half3(0.032h, 0.012h, -0.012h), half(wAutumn * midLat * foliage * 0.36 * sScale * k));
             }
         }
 
-        float strength = mix(0.46, 1.0, u.pad2) * u.fxParams2.y;
+        half strength = half(mix(0.46, 1.0, u.pad2) * u.fxParams2.y);
         if (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0) {
             float height = groundRelief.a;
             float shade = 1.0 - smoothstep(0.72, 0.99, groundRelief.g);
@@ -920,23 +940,26 @@ extension MapRenderer {
             float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
             float snow = max(max(weather.r,deposited) * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
             snow *= 1.0 - max(weather.b, weather.g);
-            rgb = mix(rgb, float3(0.95, 0.97, 0.99) - shade * 0.09, min(0.81, snow * strength));
+            rgb = mix(rgb, half3(0.95h, 0.97h, 0.99h) - half(shade * 0.09), min(0.81h, half(snow) * strength));
         }
         if (weather.g > 0.005) {
-            float3 parched = rgb * float3(1.10, 0.93, 0.72) + float3(0.048, 0.020, -0.014);
+            half3 parched = rgb * half3(1.10h, 0.93h, 0.72h) + half3(0.048h, 0.020h, -0.014h);
             float cN = abs(fbm2(in.world * 0.14) - 0.5);
             float crack = (1.0 - smoothstep(0.0, 0.036, cN)) * smoothstep(0.85, 2.4, in.scale) * 0.18;
-            rgb = mix(rgb, parched * (1.0 - crack), min(0.78, weather.g * 0.56 * strength));
+            rgb = mix(rgb, parched * half(1.0 - crack), min(0.78h, half(weather.g * 0.56) * strength));
         }
-        float3 wet = rgb * float3(0.79, 0.85, 0.91) + float3(-0.012, 0.006, 0.020);
-        rgb = mix(rgb, wet, min(0.68, weather.b * 0.48 * strength));
+        if (weather.b > 0.005) {
+            half3 wet = rgb * half3(0.79h, 0.85h, 0.91h) + half3(-0.012h, 0.006h, 0.020h);
+            rgb = mix(rgb, wet, min(0.68h, half(weather.b * 0.48) * strength));
+        }
         if (weather.a < -0.005) {
-            rgb = mix(rgb, float3(lum * 0.86, lum * 0.90, lum * 0.77), min(0.65, -weather.a * 0.46 * strength));
+            rgb = mix(rgb, half3(lum * 0.86h, lum * 0.90h, lum * 0.77h), min(0.65h, half(-weather.a * 0.46) * strength));
         } else if (weather.a > 0.005) {
-            rgb = mix(rgb, rgb * float3(1.07, 1.03, 0.88) + float3(0.032, 0.024, -0.006), min(0.60, weather.a * 0.40 * strength));
+            rgb = mix(rgb, rgb * half3(1.07h, 1.03h, 0.88h) + half3(0.032h, 0.024h, -0.006h), min(0.60h, half(weather.a * 0.40) * strength));
         }
-        rgb *= 1.0 - weatherShadow(in.world, weather, u);
-        return float4(clamp(inMoonlight(rgb, u.landTint.w, 0.0), 0.0, 1.0), in.color.a);
+        float wShad = weatherShadow(in.world, weather, u);
+        if (wShad > 0.0005) rgb *= half(1.0 - wShad);
+        return float4(float3(clamp(inMoonlightHalf(rgb, half(u.landTint.w), 0.0h), 0.0h, 1.0h)), in.color.a);
     }
 
     vertex LandOut fadeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
@@ -1077,21 +1100,21 @@ extension MapRenderer {
     }
     fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]]) {
         float4 chart = t.sample(s, in.uv);
-        float3 base = chart.rgb;
+        half3 base = half3(chart.rgb);
         float detail = clamp((in.scale - 0.28) / 1.10, 0.0, 1.0);
         float closeZoom = clamp((in.scale - 0.85) / 1.85, 0.0, 1.0);
         float2 w = in.world;
         float tm = u.fxParams2.w;
-        float lum = dot(base, float3(0.299, 0.587, 0.114));
+        float lum = float(dot(base, half3(0.299h, 0.587h, 0.114h)));
         float shallowMask = smoothstep(0.40, 0.78, lum);
         float2 shore = waterShore(chart.a, u.fxParams2.z);
         float bank = shore.x, lake = shore.y;
 
         // v39.2.7+ 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚碧青，增强远近景海盆纵深感
-        float3 shallowTint = float3(0.928, 1.064, 1.046);
-        float3 deepTint = float3(0.832, 0.904, 1.016);
-        float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
-        rgb += float3(0.012, 0.038, 0.032) * shallowMask;
+        half3 shallowTint = half3(0.928h, 1.064h, 1.046h);
+        half3 deepTint = half3(0.832h, 0.904h, 1.016h);
+        half3 rgb = base * mix(deepTint, shallowTint, half(shallowMask));
+        rgb += half3(0.012h, 0.038h, 0.032h) * half(shallowMask);
 
         // 精简为 3 道柔和渐隐大陆架等深线 + 淡雅沿岸玉带（受 fxParams.y 等深线开关控制）
         if (u.fxParams.y > 0.5) {
@@ -1102,8 +1125,8 @@ extension MapRenderer {
             float isoLine = (iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08) * (1.0 - lake) *
                             (1.0 - 0.74 * smoothstep(8.0, 23.0, in.scale) * smoothstep(0.02, 0.54, bank));
             float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.085;
-            rgb = mix(rgb, float3(0.87, 0.93, 0.91), jadeBelt);
-            rgb = mix(rgb, float3(0.88, 0.94, 0.93), clamp(isoLine * (0.58 + 0.42 * detail), 0.0, 0.26));
+            rgb = mix(rgb, half3(0.87h, 0.93h, 0.91h), half(jadeBelt));
+            rgb = mix(rgb, half3(0.88h, 0.94h, 0.93h), half(clamp(isoLine * (0.58 + 0.42 * detail), 0.0, 0.26)));
         }
 
         // 有机柔缎水纹与克制慢速涌光（以非周期 fbm2 取代重复鱼鳞刻纹与刺眼油光）
@@ -1116,14 +1139,17 @@ extension MapRenderer {
         }
         float shimmerMask = smoothstep(0.12, 0.42, driftA * 0.55 + driftB * 0.45 - 0.25);
         float softGlint = shimmerMask * (0.018 + 0.024 * detail) * u.lighting;
-        float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;
-        rgb += swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse;
-        rgb += float3(0.97, 0.95, 0.89) * softGlint;
+        float surfPulse = shallowMask > 0.55 ? (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting : 0.0;
+        rgb += half(swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse);
+        rgb += half3(0.97h, 0.95h, 0.89h) * half(softGlint);
         float faceLight = dot(in.slope,float2(0.64,0.77));
-        rgb += float3(0.61,0.83,0.76)*faceLight
-            + float3(0.075,0.068,0.045)*smoothstep(0.036,0.066,faceLight)*shimmerMask;
-        float3 basin = mix(float3(0.21,0.46,0.46), float3(0.59,0.77,0.66), smoothstep(0.02, 0.98, bank));
-        rgb = mix(rgb, basin + fineSatin * 0.026 + swell * 0.035, lake * (0.44 + 0.32 * detail));
+        rgb += half3(0.61h,0.83h,0.76h)*half(faceLight)
+            + half3(0.075h,0.068h,0.045h)*half(smoothstep(0.036,0.066,faceLight)*shimmerMask);
+        half3 basin = half3(0.21h,0.46h,0.46h);
+        if (lake > 0.001) {
+            basin = mix(half3(0.21h,0.46h,0.46h), half3(0.59h,0.77h,0.66h), half(smoothstep(0.02, 0.98, bank)));
+            rgb = mix(rgb, basin + half(fineSatin * 0.026 + swell * 0.035), half(lake * (0.44 + 0.32 * detail)));
+        }
 
         // Two wind scales pulled into mid-zoom so offshore waters shimmer naturally before close-up.
         if (in.scale > 2.4 && u.lighting > 0.01) {
@@ -1133,7 +1159,7 @@ extension MapRenderer {
             float ripple = fbm2(fetch*float2(1.68,4.17)+float2(tm*0.16,driftB*1.5-tm*0.28));
             float streak = smoothstep(0.57,0.81,ripple*0.65+chop*0.35+faceLight);
             float sheen = (chop-0.49)*0.102 + (ripple-0.48)*0.076 + streak*0.148;
-            rgb += mix(float3(0.73,0.90,0.98),float3(0.78,0.87,0.68),lake)*nearK*sheen;
+            rgb += mix(half3(0.73h,0.90h,0.98h),half3(0.78h,0.87h,0.68h),half(lake))*half(nearK*sheen);
             if (lake > 0.0 && in.scale > 5.0) {
                 // Broken wind lanes follow the water clock and world position.
                 // Reuse the wave field; no extra texture or noise samples.
@@ -1142,67 +1168,83 @@ extension MapRenderer {
                 float band = sin(fetch.y*0.48 + 4.2*swell + 1.8*fineSatin - tm*0.13);
                 float breeze = smoothstep(-0.52,0.82,band) * smoothstep(0.24,0.61,driftB);
                 float gleam = smoothstep(0.003,0.037,faceLight + (ripple-0.5)*0.044);
-                rgb = mix(rgb, basin * (0.89 + 0.10*breeze), reach*0.32);
-                rgb += float3(0.74,0.91,0.81) * reach * (faceLight*0.69 + breeze*gleam*0.085);
+                rgb = mix(rgb, basin * half(0.89 + 0.10*breeze), half(reach*0.32));
+                rgb += half3(0.74h,0.91h,0.81h) * half(reach * (faceLight*0.69 + breeze*gleam*0.085));
             }
-            float bed = smoothstep(0.38,0.97,bank)*nearK;
-            rgb = mix(rgb,float3(0.69,0.66,0.45)+(chop-0.5)*0.14,bed*mix(0.12,0.38,lake));
+            if (bank > 0.38) {
+                float bed = smoothstep(0.38,0.97,bank)*nearK;
+                rgb = mix(rgb,half3(0.69h,0.66h,0.45h)+half((chop-0.5)*0.14),half(bed*mix(0.12,0.38,lake)));
+            }
         }
 
         // 水色跟随岸线。远处不叠浪，近岸碎白的浪脊向岸边收拢。
-        if (u.fxParams2.z > 0.5 && in.scale > 2.0) {
+        if (u.fxParams2.z > 0.5 && in.scale > 2.0 && (bank > 0.001 || in.scale > 4.0)) {
             float nearView = smoothstep(2.0, 8.0, in.scale);
             // Break up the wash inside the measured shallows. Keep the actual
             // shore and the deep-water endpoint fixed, even as waves advance.
             float bankGrain = vnoise(w * float2(0.49, 0.68)) - 0.5;
-            float inlet = bank + bankGrain * bank * (1.0 - bank) * 0.62;
-            float shoal = smoothstep(0.015, 0.94, inlet);
-            float3 shelf = mix(base * float3(0.90,1.07,1.02), float3(0.63,0.82,0.76), 0.52);
-            rgb = mix(rgb, shelf, nearView * shoal * 0.56);
-            if (in.scale > 12.0 && bank > 0.32 && u.lighting > 0.01) {
-                // The lake bed is fixed to the map, not the animated swell.
-                // Work inside the packed shoreline; never move the water mask.
-                float strand = smoothstep(0.32, 0.91, inlet) * smoothstep(12.0, 26.0, in.scale);
-                float gravel = vnoise(w * float2(3.72, 4.73) + bankGrain * 1.8);
-                float stones = smoothstep(0.54, 0.82, gravel + bankGrain * 0.32);
-                float3 shingle = mix(float3(0.55, 0.52, 0.39), float3(0.84, 0.79, 0.66), stones);
-                float3 bedColor = mix(shingle, float3(0.29, 0.46, 0.31), lake * smoothstep(0.05, 0.42, bankGrain));
-                rgb = mix(rgb, bedColor, strand * mix(0.20, 0.43, lake) * u.lighting);
+            float shoal = 0.0;
+            float foam = 0.0;
+            if (bank > 0.001) {
+                float inlet = bank + bankGrain * bank * (1.0 - bank) * 0.62;
+                shoal = smoothstep(0.015, 0.94, inlet);
+                half3 shelf = mix(base * half3(0.90h,1.07h,1.02h), half3(0.63h,0.82h,0.76h), 0.52h);
+                rgb = mix(rgb, shelf, half(nearView * shoal * 0.56));
+                if (in.scale > 12.0 && bank > 0.32 && u.lighting > 0.01) {
+                    // The lake bed is fixed to the map, not the animated swell.
+                    // Work inside the packed shoreline; never move the water mask.
+                    float strand = smoothstep(0.32, 0.91, inlet) * smoothstep(12.0, 26.0, in.scale);
+                    float gravel = vnoise(w * float2(3.72, 4.73) + bankGrain * 1.8);
+                    float stones = smoothstep(0.54, 0.82, gravel + bankGrain * 0.32);
+                    half3 shingle = mix(half3(0.55h, 0.52h, 0.39h), half3(0.84h, 0.79h, 0.66h), half(stones));
+                    half3 bedColor = mix(shingle, half3(0.29h, 0.46h, 0.31h), half(lake * smoothstep(0.05, 0.42, bankGrain)));
+                    rgb = mix(rgb, bedColor, half(strand * mix(0.20, 0.43, lake) * u.lighting));
+                }
+                if (lake < 0.999) {
+                    float shorePhase = 1.95 * inlet + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
+                    float edge = abs(fract(shorePhase) - 0.5);
+                    float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);
+                    foam = (1.0 - smoothstep(0.01, 0.024 + line, edge))
+                         * smoothstep(0.10, 0.50, bank) * (1.0 - smoothstep(0.91, 1.0, bank));
+                }
             }
-            float shorePhase = 1.95 * inlet + fineSatin * 0.35 + swell * 0.14 - tm * 0.115;
-            float edge = abs(fract(shorePhase) - 0.5);
-            float line = clamp(fwidth(shorePhase) * 1.2, 0.018, 0.095);
-            float foam = (1.0 - smoothstep(0.01, 0.024 + line, edge))
-                       * smoothstep(0.10, 0.50, bank) * (1.0 - smoothstep(0.91, 1.0, bank));
             float breakup = smoothstep(-0.18, 0.17, bankGrain * 0.43 + fineSatin + 0.4 * swell);
-            // Offset short crests in world space, independent of camera rotation.
-            float2 q = float2(w.x + 0.19 * w.y, w.y - 0.19 * w.x);
-            float phase = q.y * 0.55 + fineSatin * 0.84 + 0.12 * sin(q.x * 0.93 + driftB * 5.0) - tm * 0.092;
-            float crest = abs(fract(phase) - 0.5);
-            float taper = smoothstep(0.52, 0.97, sin(q.x * 1.67 + floor(phase) * 2.32 + driftA * 8.0));
-            float width = clamp(fwidth(phase), 0.021, 0.17);
-            float glints = (1.0 - smoothstep(0.0, width + 0.013, crest)) * taper
-                         * (1.0 - shoal) * smoothstep(4.0, 12.0, in.scale) * (0.32 + 0.68 * breakup);
-            rgb = mix(rgb, float3(0.93,0.97,0.91), nearView *
-                      (foam * (0.035 + 0.40 * breakup * breakup) * (1.0 - lake) + glints * (0.24 - 0.16 * lake)));
+            float glints = 0.0;
+            if (in.scale > 4.0) {
+                // Offset short crests in world space, independent of camera rotation.
+                float2 q = float2(w.x + 0.19 * w.y, w.y - 0.19 * w.x);
+                float phase = q.y * 0.55 + fineSatin * 0.84 + 0.12 * sin(q.x * 0.93 + driftB * 5.0) - tm * 0.092;
+                float crest = abs(fract(phase) - 0.5);
+                float taper = smoothstep(0.52, 0.97, sin(q.x * 1.67 + floor(phase) * 2.32 + driftA * 8.0));
+                float width = clamp(fwidth(phase), 0.021, 0.17);
+                glints = (1.0 - smoothstep(0.0, width + 0.013, crest)) * taper
+                       * (1.0 - shoal) * smoothstep(4.0, 12.0, in.scale) * (0.32 + 0.68 * breakup);
+            }
+            float foamMix = nearView * (foam * (0.035 + 0.40 * breakup * breakup) * (1.0 - lake) + glints * (0.24 - 0.16 * lake));
+            if (foamMix > 0.0005) {
+                rgb = mix(rgb, half3(0.93h,0.97h,0.91h), half(foamMix));
+            }
         }
 
         if (u.lighting > 0.01) {
             float k = u.lighting;
-            rgb *= studioLight(in.uv, k * 0.96);
-            rgb *= u.seaTint.rgb;
+            rgb *= half(studioLight(in.uv, k * 0.96));
+            rgb *= half3(u.seaTint.rgb);
             float wWinter = u.seasonWeights.x;
             if (wWinter > 0.02) {
                 float northSea = 1.0 - smoothstep(0.04, 0.54, in.uv.y);
                 float iceRim = wWinter * northSea * (0.22 + 0.24 * shallowMask) * k;
-                rgb = mix(rgb, float3(0.86, 0.93, 0.99), iceRim);
+                rgb = mix(rgb, half3(0.86h, 0.93h, 0.99h), half(iceRim));
             }
         }
         float4 weather = localWeather(w, u, field);
-        rgb *= 1.0 - weatherShadow(w, weather, u);
-        rgb += float3(0.28,0.33,0.36) * rainContact(w, weather.b, u);
-        rgb = inMoonlight(rgb, u.landTint.w, 1.0);
-        return float4(clamp(rgb, 0.0, 1.0), 1.0);
+        float wShad = weatherShadow(w, weather, u);
+        if (wShad > 0.0005) rgb *= half(1.0 - wShad);
+        if (weather.b > 0.005) {
+            rgb += half3(0.28h,0.33h,0.36h) * half(rainContact(w, weather.b, u));
+        }
+        rgb = inMoonlightHalf(rgb, half(u.landTint.w), 1.0h);
+        return float4(float3(clamp(rgb, 0.0h, 1.0h)), 1.0);
     }
 
     // 8K–16K 真实地球卫星地貌瓦片叠层着色器（v38.9.5：剔除旧版瓦片内预烘蓝色海面/湖泊/旧河道像素，避免与 1:10M 实测矢量河湖叠加成双影）

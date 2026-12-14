@@ -588,7 +588,7 @@ private final class CityMasonry {
     /// These streets stand on their own at village scale. They also meet
     /// the four existing outer-ward roads without needing a larger lot.
     /// Northern courts stay inside the two independently turning 2.8 lots.
-    private func localTown(_ model: Model) {
+    private func localTown(_ model: Model, marking: ((Range<Int>) -> Void)? = nil) {
         let road = model == .promenade || model == .modernMews ? limestone : stone * 1.09
         yard(0,0,0.39,5.92,road,0.011)
         yard(0,0,5.92,0.30,road*0.93,0.009)
@@ -661,7 +661,9 @@ private final class CityMasonry {
                 // Two stepped plots rather than a tall structure on a flat plinth.
                 let upper: Float = s < 0 ? 0.412 : 0.286
                 block(x,-1.833,0,1.91,0.989,upper,stone,0.955)
+                let keepStart = vertices.count
                 shop(x,-1.853,1.701,0.811,s < 0 ? 0.489 : 0.355,wall,roof:slate,z:upper)
+                if detail && s < 0 { marking?(keepStart..<vertices.count) }
                 staircase(s*0.653,-0.866,0.346,0.921,upper)
                 shop(s*1.719,-0.83,1.173,0.714,0.283,wood,roof:beam)
                 block(x,-2.456,0,2.144,0.128,0.263,clay,0.96)
@@ -765,7 +767,7 @@ private final class CityMasonry {
     }
 
     func centre(_ model: Model, marking: ((Range<Int>) -> Void)?) {
-        if model.localTown { localTown(model); return }
+        if model.localTown { localTown(model, marking: marking); return }
         let paving = stone*1.19
         yard(0,0,0.39,5.92,paving,0.011)
         yard(0,0,5.92,0.30,paving*0.96,0.009)
@@ -826,7 +828,9 @@ private final class CityMasonry {
             }
             if model == .victoria {
                 block(-0.936,1.612,0,0.78,0.74,0.155,stone)
+                let towerStart = vertices.count
                 tower(-0.936,1.612,0.154,0.44,1.35,brick)
+                if detail { marking?(towerStart..<vertices.count) }
                 shop(-1.933,0.89,0.98,0.86,0.57,brick,roof:clay)
                 shop(-1.97,1.904,0.84,0.73,0.325,wall,roof:green)
                 bay(1.386,0.814); arcade(1.89,0,4)

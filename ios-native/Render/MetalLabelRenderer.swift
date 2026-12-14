@@ -78,9 +78,10 @@ final class MetalLabelRenderer {
             float rawPx = lv.zoomMeta.x * u.scale * p.nameScale;
             float minPx = lv.zoomMeta.y;
             float fadeIn = clamp((rawPx - minPx) / 3.8, 0.0, 1.0);
-            // L3/L4 缩近至州城细部时大国国名柔和隐退至 18%–28% 宣纸底纹，绝不遮挡城池与军团
+            // L3/L4 缩近至州城细部时大国国名柔和隐退；进入近景沙盘都城视角（scale 10→20）时彻底淡化至 3% 轻水印，避免深墨压盖精雕屋顶
             float zoomSoft = rawPx > 46.0 ? max(0.18, 0.92 - (rawPx - 46.0) / 96.0) : 0.92;
-            fill.a = fill.a * p.revealAlpha * fadeIn * zoomSoft;
+            float dioramaFade = mix(0.03, 1.0, smoothstep(20.0, 10.0, u.scale));
+            fill.a = fill.a * p.revealAlpha * fadeIn * zoomSoft * dioramaFade;
             o.position = clip(float2(lv.world), u, float2(0.0));
         } else {
             o.position = clip(float2(lv.world), u, float2(lv.pxOffset));

@@ -82,6 +82,13 @@ PHASE3_C_UNIT_SOURCES = (
     ("30_battleship/budget-3000.glb", "1634269308c1bc09b06ee295e8b611fdc99a5e222e0ec4e2765d20daef35f3ff",
      "30_battleship/palette-3000.json", "d30138644a4cf8a0ebc0cc578d76d2baa589caab0806a5ddb11cd2fff14c3807"),
 )
+# Phase 3 Batch D offline Blender 4.5.17 LTS sculpted town landmarks (LGM2 smooth normals, 0 Tripo credits).
+PHASE3_D_LANDMARK_SOURCES = (
+    ("31_mountain_fort/budget-4200.glb", "88aaf7355dee6bfef65cdbc91976df1ae5650db1d39d436861ee354351c5c0a2",
+     "31_mountain_fort/palette-4200.json", "a885204bdff8d9a0c19794b80b895083978f7652aea58f34d160d71937edc741"),
+    ("32_clock_tower/budget-4200.glb", "57f0ce98924d189da19c7d9c0771e183484154195327547f64280ea10b32fc00",
+     "32_clock_tower/palette-4200.json", "f3bd1a8b50ffebe29d669bd935869d068a54e192c0d9ca2b962c68afb21b3e0a"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -407,14 +414,21 @@ def main():
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
         unit_base = base_kind + len(PHASE3_A_SOURCES)
-        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_B_UNIT_SOURCES + PHASE3_C_UNIT_SOURCES):
+        phase3_units = PHASE3_B_UNIT_SOURCES + PHASE3_C_UNIT_SOURCES
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(phase3_units):
             kind = unit_base + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha, is_unit=True)
             products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
+        landmark_base = unit_base + len(phase3_units)
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE3_D_LANDMARK_SOURCES):
+            kind = landmark_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal = read_palette(p3_dir / "02_review" / pal_rel, expected_sha=pal_sha)
+            products[output] = encode(kind, *read_glb(p3_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2")
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (6_000_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
+    budget = (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

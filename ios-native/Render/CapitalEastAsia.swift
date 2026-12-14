@@ -94,6 +94,8 @@ enum CapitalJapanese {
             b.block(s * 1.18, -2.56, 0.34, 0.34, 0.284, 0.20, plaster)
             b.hipRoof(s * 1.18, -2.56, 0.48, 0.48, 0.484, 0.14, slateRoof, ridgeRatio: 0.36)
             b.oakTree(s * 1.38, -0.58, 0.046, 0.42, sakura)
+            b.streetLantern(s * 0.72, -0.64, 0.046, ishigaki, lantern, lamp: 1.06)
+            b.oakTree(s * 1.16, -0.92, 0.046, 0.36, sakura * 0.98)
         }
         // Battered Ishigaki citadel base terrace (top at z = 0.220, footprint 2.24 × 1.88)
         b.block(0, -1.86, 2.44, 2.08, 0.044, 0.176, ishigaki * 1.05, taper: 0.91)

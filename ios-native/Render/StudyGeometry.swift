@@ -9,6 +9,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case imperialHall, onionCathedral
     case heavyCavalry, horseArcher, westFoot, islamicFoot
     case junkWarship, galleon, tank, battleship
+    case mountainFort, clockTower
 
     var name: String {
         switch self {
@@ -38,6 +39,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .galleon: return "galleon"
         case .tank: return "tank"
         case .battleship: return "battleship"
+        case .mountainFort: return "mountain_fort"
+        case .clockTower: return "clock_tower"
         }
     }
 
@@ -46,6 +49,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         switch slot / 2 {
         case 3: return .gate
         case SettlementArchitecture.Model.bund.id: return .dome
+        case SettlementArchitecture.Model.victoria.id: return .clockTower
+        case SettlementArchitecture.Model.hillFort.id: return .mountainFort
         case SettlementArt.coast: return .wharf
         case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
         case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
@@ -77,11 +82,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .wharf: return SIMD3(1 / 1.06, 1 / 0.85, 1)
         case .cathedral: return SIMD3(1 / 1.66, 1 / 1.58, 1 / 1.58)
         case .temple: return SIMD3(1 / 1.54, 1 / 1.24, 1 / 1.54)
-        case .shikhara: return SIMD3(1 / 1.44, 1 / 1.26, 1 / 1.44)
+        case .tenshu: return SIMD3(1 / 1.72, 1 / 1.72, 1 / 1.60)
+        case .shikhara: return SIMD3(1 / 1.66, 1 / 1.38, 1 / 1.56)
+        case .nordicHall: return SIMD3(1 / 1.72, 1 / 1.68, 1 / 1.55)
         case .andesSun: return SIMD3(1 / 1.72, 1 / 1.56, 1 / 1.72)
         case .teocalli: return SIMD3(1 / 1.58, 1 / 1.46, 1 / 1.60)
         case .imperialHall: return SIMD3(1 / 1.90, 1 / 2.02, 1 / 1.94)
         case .onionCathedral: return SIMD3(1 / 1.58, 1 / 1.58, 1 / 1.60)
+        case .mountainFort: return SIMD3(1 / 1.76, 1 / 1.38, 1 / 1.18)
+        case .clockTower: return SIMD3(1 / 0.66, 1 / 0.66, 1 / 1.36)
         default: return SIMD3(1, 1, 1)
         }
     }
@@ -165,19 +174,19 @@ enum StudyKind: Int, CaseIterable, Sendable {
             v.site = SIMD4(p.x * 1.54, -1.90 + p.y * 1.24, 0.366 + p.z * 1.54, p.w)
         case .tenshu:
             // Rests flush on the CapitalJapanese Honmaru Ishigaki plateau (z = 0.220, 2.20x1.86).
-            v.site = SIMD4(p.x * 1.54, -1.86 + p.y * 1.54, 0.218 + p.z * 1.54, p.w)
+            v.site = SIMD4(p.x * 1.72, -1.86 + p.y * 1.72, 0.218 + p.z * 1.60, p.w)
         case .geunjeongjeon:
             // Rests flush on the CapitalKorean Woldae royal forecourt terrace (z = 0.240, 2.30x1.74).
             v.site = SIMD4(p.x * 1.92, -1.86 + p.y * 1.92, 0.238 + p.z * 1.92, p.w)
         case .shikhara:
             // Rests flush on the CapitalIndian sandstone Jagati sanctuary platform (z = 0.240, 2.20x1.78).
-            v.site = SIMD4(p.x * 1.44, -1.88 + p.y * 1.26, 0.238 + p.z * 1.44, p.w)
+            v.site = SIMD4(p.x * 1.66, -1.88 + p.y * 1.38, 0.238 + p.z * 1.56, p.w)
         case .angkor:
             // Rests flush on the CapitalSoutheastAsia cruciform gallery plinth (z = 0.220, 2.24x1.84).
             v.site = SIMD4(p.x * 1.80, -1.88 + p.y * 1.80, 0.218 + p.z * 1.80, p.w)
         case .nordicHall:
             // Rests flush on the CapitalNordic granite Thing citadel terrace (z = 0.220, 2.22x1.82).
-            v.site = SIMD4(p.x * 1.52, -1.86 + p.y * 1.52, 0.218 + p.z * 1.52, p.w)
+            v.site = SIMD4(p.x * 1.72, -1.86 + p.y * 1.68, 0.218 + p.z * 1.55, p.w)
         case .orduPalace:
             // Rests flush on the CapitalSteppe octagonal marble khaganate dais (z = 0.220, radius 1.22).
             v.site = SIMD4(p.x * 1.66, -1.86 + p.y * 1.66, 0.218 + p.z * 1.66, p.w)
@@ -220,6 +229,12 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .battleship:
             // Steel twin-turret battleship scaled to match native modern warship silhouette (~1.58).
             v.site = SIMD4(p.x * 1.58, p.y * 1.58, p.z * 1.58, p.w)
+        case .mountainFort:
+            // Rests flush on the .hillFort upper stone terrace (-1.403, -1.833, z = 0.412, 1.91x0.989).
+            v.site = SIMD4(-1.403 + p.x * 1.76, -1.853 + p.y * 1.38, 0.410 + p.z * 1.18, p.w)
+        case .clockTower:
+            // Rests flush on the .victoria granite clock-tower plinth (-0.936, 1.612, z = 0.155, 0.78x0.74).
+            v.site = SIMD4(-0.936 + p.x * 0.66, 1.612 + p.y * 0.66, 0.152 + p.z * 1.36, p.w)
         }
     }
 }
@@ -418,39 +433,67 @@ struct StudyGeometry {
                 }
             }
         case .temple:
-            // Warm sacred hearth glow inside the front cella doorway behind the Doric colonnade.
+            // Warm sacred hearth glow inside the front cella doorway + twin bronze altar tripods visible from overhead.
             let flame = SIMD3<Float>(0.96, 0.73, 0.32)
             trim.face(SIMD3(-0.115, -1.495, 0.50), SIMD3(0.115, -1.495, 0.50),
                       SIMD3(0.115, -1.495, 0.90), SIMD3(-0.115, -1.495, 0.90), flame, 0, 1.04)
+            for sx in [-0.54, 0.54] as [Float] {
+                trim.block(sx, -1.24, 0.42, 0.11, 0.11, 0.08, flame, lamp: 1.04)
+            }
+            trim.block(0, -1.90, 1.40, 0.14, 0.14, 0.05, flame, lamp: 0.98)
         case .tenshu:
-            // Warm paper-lantern glow at the top belvedere veranda & lower entrance karahafu doorway.
+            // Warm paper-lantern glow at top belvedere veranda, karahafu doorway & overhead watchtower cornice beacons.
             let glow = SIMD3<Float>(0.96, 0.76, 0.36)
-            trim.face(SIMD3(-0.14, -1.68, 1.34), SIMD3(0.14, -1.68, 1.34),
-                      SIMD3(0.14, -1.68, 1.48), SIMD3(-0.14, -1.68, 1.48), glow, 0, 1.02)
-            trim.face(SIMD3(-0.11, -1.24, 0.42), SIMD3(0.11, -1.24, 0.42),
-                      SIMD3(0.11, -1.24, 0.58), SIMD3(-0.11, -1.24, 0.58), glow * 0.94, 0, 0.92)
+            trim.face(SIMD3(-0.15, -1.66, 1.38), SIMD3(0.15, -1.66, 1.38),
+                      SIMD3(0.15, -1.66, 1.54), SIMD3(-0.15, -1.66, 1.54), glow, 0, 1.04)
+            trim.face(SIMD3(-0.12, -1.16, 0.42), SIMD3(0.12, -1.16, 0.42),
+                      SIMD3(0.12, -1.16, 0.58), SIMD3(-0.12, -1.16, 0.58), glow * 0.94, 0, 0.94)
+            trim.block(0, -1.86, 1.50, 0.26, 0.22, 0.055, glow, lamp: 1.04)
+            for sx in [-0.76, 0.76] as [Float] {
+                trim.block(sx, -1.14, 0.26, 0.10, 0.10, 0.10, glow, lamp: 1.05)
+                trim.block(sx, -2.54, 0.26, 0.10, 0.10, 0.10, glow, lamp: 0.98)
+            }
         case .geunjeongjeon:
-            // Warm golden lattice lantern light glowing across the south royal throne-hall facade.
+            // Warm golden lattice lantern light across south throne-hall facade + overhead courtyard bronze braziers.
             let glow = SIMD3<Float>(0.95, 0.76, 0.38)
             trim.face(SIMD3(-0.46, -1.42, 0.62), SIMD3(0.46, -1.42, 0.62),
                       SIMD3(0.46, -1.42, 0.84), SIMD3(-0.46, -1.42, 0.84), glow, 0, 1.02)
+            for sx in [-0.66, 0.66] as [Float] {
+                trim.block(sx, -1.16, 0.28, 0.11, 0.11, 0.09, glow, lamp: 1.04)
+            }
+            trim.block(0, -1.86, 1.46, 0.20, 0.12, 0.05, glow, lamp: 0.96)
         case .shikhara:
-            // Warm sanctuary diya oil-lamp glow inside the south pillared mandapa entrance.
+            // Warm sanctuary diya oil-lamp glow inside mandapa entrance + overhead terrace diya beacons & shikhara crown.
             let glow = SIMD3<Float>(0.98, 0.74, 0.30)
-            trim.face(SIMD3(-0.14, -1.28, 0.44), SIMD3(0.14, -1.28, 0.44),
-                      SIMD3(0.14, -1.28, 0.68), SIMD3(-0.14, -1.28, 0.68), glow, 0, 1.04)
+            trim.face(SIMD3(-0.16, -1.20, 0.44), SIMD3(0.16, -1.20, 0.44),
+                      SIMD3(0.16, -1.20, 0.68), SIMD3(-0.16, -1.20, 0.68), glow, 0, 1.04)
+            for sx in [-0.82, 0.82] as [Float] {
+                for sy in [-1.14, -2.56] as [Float] {
+                    trim.block(sx, sy, 0.28, 0.11, 0.11, 0.09, glow, lamp: 1.05)
+                }
+            }
+            trim.block(0, -1.52, 0.98, 0.18, 0.18, 0.06, glow, lamp: 1.02)
         case .angkor:
-            // Warm sanctuary lantern glow at the south gopura shrine entrance.
+            // Warm sanctuary lantern glow at south gopura entrance + overhead lotus-tower & terrace fire basins.
             let glow = SIMD3<Float>(0.96, 0.75, 0.32)
             trim.face(SIMD3(-0.14, -1.18, 0.52), SIMD3(0.14, -1.18, 0.52),
                       SIMD3(0.14, -1.18, 0.76), SIMD3(-0.14, -1.18, 0.76), glow, 0, 1.02)
+            for sx in [-0.68, 0.68] as [Float] {
+                trim.block(sx, -1.16, 0.26, 0.11, 0.11, 0.09, glow, lamp: 1.04)
+            }
+            trim.block(0, -1.88, 1.48, 0.16, 0.16, 0.06, glow, lamp: 1.02)
         case .nordicHall:
-            // Roaring hearth-fire glow inside the south stone ring-gate & upper dragon-gable lantern.
+            // Roaring hearth-fire glow inside south stone ring-gate, dragon-gable lantern & overhead ridge/brazier fires.
             let hearth = SIMD3<Float>(0.98, 0.66, 0.22)
-            trim.face(SIMD3(-0.11, -1.16, 0.28), SIMD3(0.11, -1.16, 0.28),
-                      SIMD3(0.11, -1.16, 0.48), SIMD3(-0.11, -1.16, 0.48), hearth, 0, 1.04)
-            trim.face(SIMD3(-0.08, -1.56, 1.12), SIMD3(0.08, -1.56, 1.12),
-                      SIMD3(0.08, -1.56, 1.28), SIMD3(-0.08, -1.56, 1.28), hearth * 0.96, 0, 0.96)
+            trim.face(SIMD3(-0.12, -1.08, 0.28), SIMD3(0.12, -1.08, 0.28),
+                      SIMD3(0.12, -1.08, 0.48), SIMD3(-0.12, -1.08, 0.48), hearth, 0, 1.04)
+            trim.face(SIMD3(-0.09, -1.52, 1.16), SIMD3(0.09, -1.52, 1.16),
+                      SIMD3(0.09, -1.52, 1.32), SIMD3(-0.09, -1.52, 1.32), hearth * 0.96, 0, 0.98)
+            trim.block(0, -1.86, 1.46, 0.18, 0.18, 0.06, hearth, lamp: 1.05)
+            for sx in [-0.74, 0.74] as [Float] {
+                trim.block(sx, -1.14, 0.26, 0.12, 0.12, 0.10, hearth, lamp: 1.06)
+                trim.block(sx, -2.52, 0.26, 0.10, 0.10, 0.09, hearth, lamp: 0.98)
+            }
         case .orduPalace:
             // Khaganate brazier glow at the crimson draped entrance & top gilded toono skylight crown.
             let brazier = SIMD3<Float>(0.98, 0.70, 0.26)
@@ -502,6 +545,23 @@ struct StudyGeometry {
         case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship:
             break
+        case .mountainFort:
+            // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.
+            let beacon = SIMD3<Float>(0.99, 0.68, 0.24)
+            trim.block(-1.403, -1.853, 1.44, 0.14, 0.10, 0.05, beacon, lamp: 1.04)
+            trim.block(-2.02, -1.853, 1.16, 0.12, 0.12, 0.09, beacon, lamp: 1.08)
+            trim.block(-0.78, -1.853, 1.04, 0.11, 0.11, 0.08, beacon, lamp: 1.04)
+        case .clockTower:
+            // Glowing four-faced Victorian clock dials & verdigris cupola harbor beacon at night.
+            let dial = SIMD3<Float>(0.99, 0.88, 0.56)
+            let cx: Float = -0.936, cy: Float = 1.612
+            for side in [-1, 1] as [Float] {
+                trim.face(SIMD3(cx - 0.085, cy + side * 0.195, 1.06), SIMD3(cx + 0.085, cy + side * 0.195, 1.06),
+                          SIMD3(cx + 0.085, cy + side * 0.195, 1.24), SIMD3(cx - 0.085, cy + side * 0.195, 1.24), dial, 0, 1.06)
+                trim.face(SIMD3(cx + side * 0.195, cy - 0.085, 1.06), SIMD3(cx + side * 0.195, cy + 0.085, 1.06),
+                          SIMD3(cx + side * 0.195, cy + 0.085, 1.24), SIMD3(cx + side * 0.195, cy - 0.085, 1.24), dial, 0, 1.06)
+            }
+            trim.block(cx, cy, 1.56, 0.11, 0.11, 0.06, dial, lamp: 1.04)
         }
         // Append procedural trim (pennants, stained glass, lanterns, cargo) with exact triangle normals.
         let trimVerts = trim.v

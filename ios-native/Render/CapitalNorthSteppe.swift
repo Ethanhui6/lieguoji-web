@@ -159,6 +159,12 @@ enum CapitalNordic {
                 b.streetLantern(s * 0.46, ly, 0.046, darkPine, hearth, lamp: 1.08)
             }
         }
+        // Thing forecourt framing spruces & ceremonial iron fire-bowls flanking the grand steps
+        for s: Float in [-1, 1] {
+            b.cypressTree(s * 1.44, -0.62, 0.046, 0.46, spruce)
+            b.drum(s * 0.76, -0.66, 0.046, 0.11, 0.10, 0.07, granite * 1.08, sides: 8)
+            b.drum(s * 0.76, -0.66, 0.116, 0.075, 0.03, 0.09, hearth, sides: 6, lamp: 1.08)
+        }
         return b.vertices
     }
 }

@@ -156,6 +156,11 @@ enum CapitalIndian {
                 b.streetLantern(s * 0.46, ly, 0.046, redStone, diyaGlow, lamp: 1.08)
             }
         }
+        // Framing courtyard palms & ceremonial diya pedestals around the south Jagati forecourt
+        for s: Float in [-1, 1] {
+            b.palmTree(s * 1.46, -0.64, 0.046, 0.46, foliage)
+            b.streetLantern(s * 0.76, -0.68, 0.046, redStone, diyaGlow, lamp: 1.06)
+        }
         return b.vertices
     }
 }

@@ -700,6 +700,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         case .dome:
             return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
                 architecture.sites[$0.city].place == .shanghai }
+        case .clockTower:
+            return drawnSettlements.contains { $0.center == point && submittedTown($0.city) &&
+                architecture.sites[$0.city].place == .hongKong }
+        case .mountainFort:
+            return drawnSettlements.contains { $0.center == point && $0.detailed &&
+                architecture.sites.indices.contains($0.city) && architecture.sites[$0.city].upland }
         case .cathedral, .mosque, .temple, .tenshu, .geunjeongjeon, .shikhara, .angkor, .nordicHall, .onionCathedral, .orduPalace, .potala, .andesSun, .teocalli:
             return drawnSettlements.contains { item in
                 guard item.shape == 3, item.detailed, item.anchor == point,

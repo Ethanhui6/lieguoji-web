@@ -216,6 +216,12 @@ import Foundation
                     precondition(part.allSatisfy { $0.site.y <= 0 || ($0.site.y <= 0.33 && $0.site.z >= 0.44) })
                 } else if kind == .dome {
                     precondition(part.allSatisfy { $0.site.x > 0.39 && $0.site.x < 2.47 && $0.site.y > 0.53 && $0.site.y < 2.1 })
+                } else if kind == .mountainFort {
+                    precondition(part.allSatisfy { $0.site.x >= -2.36 && $0.site.x <= -0.44 && $0.site.y >= -2.35 && $0.site.y <= -1.32 && $0.site.z >= 0.40 && $0.site.z < 1.95 })
+                    precondition(part.contains { $0.site.w > 0.75 })
+                } else if kind == .clockTower {
+                    precondition(part.allSatisfy { $0.site.x >= -1.34 && $0.site.x <= -0.54 && $0.site.y >= 1.24 && $0.site.y <= 1.99 && $0.site.z >= 0.14 && $0.site.z < 1.95 })
+                    precondition(part.contains { $0.site.w > 0.75 })
                 } else {
                     // Sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
                     let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }
@@ -233,7 +239,7 @@ import Foundation
             try export(kind.name+"-new",replacement)
             print(kind.name,"part faces",part.count/3,"old/new full",base.count/3,replacement.count/3,"bytes",detail.byteCount)
         }
-        precondition(total < 6200*1024)
+        precondition(total < 6800*1024)
         print("PASS studies",total,"bytes, intact fallback / malformed data / smooth normals / LRU / dye / gate / bank / quay / sculpted capitals")
     }
 }

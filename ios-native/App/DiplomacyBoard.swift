@@ -20,15 +20,43 @@ struct DiplomacyBoard: View {
         case neighbors = "接壤"
     }
 
+    private struct WorldKey: Equatable {
+        let world: UUID
+        let epoch: Int
+    }
+
+    private struct BoardScope: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+        var worldKey: WorldKey { WorldKey(world: world, epoch: epoch) }
+    }
+
+    private struct PendingAction: Equatable {
+        let scope: BoardScope
+        let token: UUID
+    }
+
+    private struct LoadKey: Equatable {
+        let scope: BoardScope
+        let alive: Bool
+        let period: Int
+        let attempt: Int
+    }
+
     @State private var info: DiplomacyOverview?
+    @State private var infoScope: BoardScope?
     @State private var failed = false
     @State private var attempt = 0
     @State private var alliances: [GameModel.AllianceRow] = []
+    @State private var alliancesWorld: WorldKey?
     @State private var expandedNation: Int? = nil
     @State private var filter: RelationFilter = .all
-    @State private var busy = false
+    @State private var syncedScope: BoardScope?
+    @State private var pendingAction: PendingAction?
     @State private var flash: String?
     @State private var warConfirmTarget: Int? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     struct Relation: Identifiable {
         struct Tag: Identifiable { let id: String; let text: String; let color: Color }
@@ -42,17 +70,59 @@ struct DiplomacyBoard: View {
         var opinion: DiplomacyOverview.OpinionEntry? = nil
     }
 
-    private func name(_ n: Int) -> String { map.meta.nations.indices.contains(n) ? MapLayers.stateLabel(map.meta.nations[n].name, full: false) : "无主" }
-    private func fullName(_ n: Int) -> String { map.meta.nations.indices.contains(n) ? map.meta.nations[n].name : "无主" }
-    private func color(_ n: Int) -> Color { map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
+    private func name(_ n: Int) -> String { MilitaryOverview.resolvedNationShortName(n, state: state, map: map) }
+    private func fullName(_ n: Int) -> String { MilitaryOverview.resolvedNationName(n, state: state, map: map) ?? "无主" }
+    private func color(_ n: Int) -> Color { MilitaryOverview.resolvedNationColor(n, state: state, map: map) }
+
+    private func isAliveOther(_ n: Int) -> Bool {
+        n != nation && state.nations.indices.contains(n) && state.nations[n].alive
+    }
+
+    private func isScopeCurrent(_ scope: BoardScope) -> Bool {
+        model.worldID == scope.world
+            && model.worldEpoch == scope.epoch
+            && (syncedScope == nil || syncedScope == scope)
+    }
+
+    private func isBusy(for scope: BoardScope) -> Bool {
+        pendingAction?.scope == scope
+    }
+
+    private func targetsAlive(_ targets: [Int], in scope: BoardScope) -> Bool {
+        guard isScopeCurrent(scope),
+              let live = model.state,
+              live.nations.indices.contains(scope.nation),
+              live.nations[scope.nation].alive else { return false }
+        return targets.allSatisfy { id in
+            id != scope.nation && live.nations.indices.contains(id) && live.nations[id].alive
+        }
+    }
+
+    private func syncScope(_ next: BoardScope) {
+        guard syncedScope != next else { return }
+        syncedScope = next
+        if pendingAction?.scope != next { pendingAction = nil }
+        warConfirmTarget = nil
+        flash = nil
+        expandedNation = nil
+        if infoScope != next {
+            info = nil
+            infoScope = nil
+            failed = false
+        }
+        if alliancesWorld != next.worldKey {
+            alliances = []
+            alliancesWorld = nil
+        }
+    }
 
     private func posturePill(label: String, count: Int, tint: Color) -> some View {
         let isUrgent = (tint == Theme.seal || tint == Theme.danger) && count > 0
         return HStack(spacing: 5) {
-            Text(label).font(Theme.caption).foregroundStyle(Theme.ink2)
+            Text(label).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.85)
             EditorialValueText("\(count)", size: 15, color: isUrgent ? Theme.seal : Theme.ink)
         }
-        .frame(maxWidth: .infinity).frame(height: 36)
+        .frame(maxWidth: .infinity).frame(minHeight: 36)
         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(isUrgent ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.8))
     }
@@ -61,7 +131,7 @@ struct DiplomacyBoard: View {
         var rows = [Int: Relation]()
         let warmGold = Theme.gold
         func add(_ n: Int, _ text: String, _ color: Color, rank: Int, note: String = "", war: Bool = false, treaty: Bool = false) {
-            guard n != nation, n >= 0, n < state.nations.count, state.nations[n].alive else { return }
+            guard isAliveOther(n) else { return }
             var r = rows[n] ?? Relation(id: n)
             if !r.tags.contains(where: { $0.text == text }) {
                 r.tags.append(Relation.Tag(id: "\(n)-\(text)", text: text, color: color))
@@ -83,7 +153,7 @@ struct DiplomacyBoard: View {
         }
         for t in info.truces { add(t.nation, "停战", Theme.ink2, rank: 4, note: "余 \(max(1, t.days / 30)) 月", treaty: true) }
         for op in info.opinions ?? [] {
-            guard op.nation != nation, op.nation >= 0, op.nation < state.nations.count, state.nations[op.nation].alive else { continue }
+            guard isAliveOther(op.nation) else { continue }
             var r = rows[op.nation] ?? Relation(id: op.nation)
             r.opinion = op
             r.isNeighbor = op.neighbor
@@ -118,46 +188,59 @@ struct DiplomacyBoard: View {
 
     var body: some View {
         let warmGold = Theme.gold
+        let scope = BoardScope(world: model.worldID, epoch: model.worldEpoch, nation: nation)
+        let observedAlive = state.nations.indices.contains(nation) && state.nations[nation].alive
+        let busy = isBusy(for: scope)
+        let currentInfo = infoScope == scope ? info : nil
+        let currentAlliances = alliancesWorld == scope.worldKey ? alliances : []
+        let livingNeighbors = currentInfo?.neighbors.filter { isAliveOther($0.nation) }.count ?? 0
+        let livingEnemies = currentInfo?.enemies.filter(isAliveOther).count ?? 0
+        let livingAllies = currentInfo?.allies.filter(isAliveOther).count ?? 0
+        let livingPacts = currentInfo?.pacts.filter { isAliveOther($0.nation) }.count ?? 0
+        let livingVassals = currentInfo?.vassals.filter(isAliveOther).count ?? 0
         LazyVStack(alignment: .leading, spacing: 14) {
             // 1. 集成「切换观察国」的鸿胪邦交态势卡（统一 Group2 卡片语言与手绘图标）
             Group2 {
                 VStack(alignment: .leading, spacing: 11) {
-                    HStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
                         RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color(nation)).frame(width: 6, height: 38)
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(fullName(nation)).font(Theme.kai(20)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-                                if let onSwitchNation {
-                                    Button {
-                                        GameFeel.shared.tap()
-                                        onSwitchNation()
-                                    } label: {
-                                        HStack(spacing: 3) {
-                                            Text("切换").font(Theme.caption)
-                                            InkIcon(glyph: .chevronDown, size: 11, weight: 1.8)
-                                        }
-                                        .foregroundStyle(Theme.tealInk)
-                                        .padding(.horizontal, 8).frame(height: 22)
-                                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.7))
-                                    }
-                                    .buttonStyle(PressStyle())
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    Text(fullName(nation)).font(Theme.kai(20)).foregroundStyle(Theme.ink).fixedSize()
+                                    if let onSwitchNation { switchNationButton(onSwitchNation) }
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(fullName(nation))
+                                        .font(Theme.kai(20)).foregroundStyle(Theme.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if let onSwitchNation { switchNationButton(onSwitchNation) }
                                 }
                             }
-                            Text(state.wars.isEmpty ? "四海承平 · 接壤 \(info?.neighbors.count ?? 0) 邦" : "天下 \(state.wars.count) 场战事 · 接壤 \(info?.neighbors.count ?? 0) 邦")
+                            Text(state.wars.isEmpty ? "四海承平 · 接壤 \(livingNeighbors) 邦" : "天下 \(state.wars.count) 场战事 · 接壤 \(livingNeighbors) 邦")
                                 .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 4)
-                        HStack(spacing: 6) {
+                        HStack(spacing: 0) {
                             LinkSeal(mark: "都", color: Theme.ink2) { fly(nation) }
                             LinkSeal(mark: "国", color: Theme.jade) { openNation(nation) }
                         }
                     }
-                    HStack(spacing: 7) {
-                        posturePill(label: "敌国", count: info?.enemies.count ?? 0, tint: Theme.seal)
-                        posturePill(label: "同盟", count: info?.allies.count ?? 0, tint: Theme.jade)
-                        posturePill(label: "条约", count: info?.pacts.count ?? 0, tint: warmGold)
-                        posturePill(label: "附庸", count: info?.vassals.count ?? 0, tint: Theme.ink2)
+                    if typeSize.isAccessibilitySize {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                            posturePill(label: "敌国", count: livingEnemies, tint: Theme.seal)
+                            posturePill(label: "同盟", count: livingAllies, tint: Theme.jade)
+                            posturePill(label: "条约", count: livingPacts, tint: warmGold)
+                            posturePill(label: "附庸", count: livingVassals, tint: Theme.ink2)
+                        }
+                    } else {
+                        HStack(spacing: 7) {
+                            posturePill(label: "敌国", count: livingEnemies, tint: Theme.seal)
+                            posturePill(label: "同盟", count: livingAllies, tint: Theme.jade)
+                            posturePill(label: "条约", count: livingPacts, tint: warmGold)
+                            posturePill(label: "附庸", count: livingVassals, tint: Theme.ink2)
+                        }
                     }
                 }
                 .padding(14)
@@ -165,29 +248,46 @@ struct DiplomacyBoard: View {
             .padding(.horizontal, Theme.Layout.pageInset)
 
             // 2. 霸权威胁警示与反霸包围网
-            if let hegemons = info?.hegemons, !hegemons.isEmpty {
+            if let hegemons = currentInfo?.hegemons?.filter({ isAliveOther($0.nation) }), !hegemons.isEmpty {
                 SectionLabel("天下霸主 · 合纵遏霸")
                 VStack(spacing: 8) {
                     ForEach(hegemons) { h in
-                        HStack(spacing: 10) {
+                        let coalitionButton = Button {
+                            runQuick(scope: scope, targets: [h.nation], fallback: "已发起反\(name(h.nation))包围网") {
+                                await model.formCoalition(scope.nation, against: h.nation)
+                            }
+                        } label: {
+                            Text("结包围网").font(Theme.label).foregroundStyle(Theme.onSemanticFill)
+                                .lineLimit(1).fixedSize()
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle()).disabled(busy)
+                        let header = HStack(spacing: 10) {
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color(h.nation)).frame(width: 8, height: 34)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(name(h.nation)).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
                                     PaperTag(text: "霸权威胁 \(h.threat)", color: Theme.seal, size: 11).fixedSize()
                                 }
-                                Text("疆域炽盛、震慑四邻，可号召诸邦结成共同防御包围网").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                                Text("疆域炽盛、震慑四邻，可号召诸邦结成共同防御包围网").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2)
                             }
-                            Spacer(minLength: 4)
-                            Button {
-                                runQuick("已发起反\(name(h.nation))包围网") { await model.formCoalition(nation, against: h.nation) }
-                            } label: {
-                                Text("结包围网").font(Theme.label).foregroundStyle(Theme.onSemanticFill)
-                                    .lineLimit(1).fixedSize()
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        }
+                        Group {
+                            if typeSize >= .xxLarge {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    header
+                                    coalitionButton
+                                }
+                            } else {
+                                HStack(spacing: 10) {
+                                    header
+                                    Spacer(minLength: 4)
+                                    coalitionButton
+                                }
                             }
-                            .buttonStyle(PressStyle()).disabled(busy)
                         }
                         .padding(12).paperCard(tint: Theme.seal)
                     }
@@ -196,34 +296,48 @@ struct DiplomacyBoard: View {
             }
 
             // 3. 同盟一览
-            if !alliances.isEmpty {
-                SectionLabel("同盟一览（\(alliances.count)）")
+            if !currentAlliances.isEmpty {
+                SectionLabel("同盟一览（\(currentAlliances.count)）")
                 VStack(spacing: 8) {
-                    ForEach(alliances) { a in AllianceCard(alliance: a, name: name, color: color, fly: fly) }
+                    ForEach(currentAlliances) { a in AllianceCard(alliance: a, name: name, color: color, fly: fly) }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             // 4. 第三方大国斡旋停战
-            if let wars = info?.mediatableWars, !wars.isEmpty {
+            if let wars = currentInfo?.mediatableWars?.filter({ isAliveOther($0.a) && isAliveOther($0.b) }), !wars.isEmpty {
                 SectionLabel("大国斡旋停战")
                 Group2 {
                     ForEach(Array(wars.prefix(4).enumerated()), id: \.element.id) { idx, w in
-                        HStack(spacing: 8) {
-                            Text("\(name(w.a)) ⚔ \(name(w.b))").font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.76)
-                            Spacer(minLength: 6)
-                            Button {
-                                runQuick("已斡旋\(name(w.a))与\(name(w.b))停火") { await model.mediatePeace(nation, between: w.a, and: w.b) }
-                            } label: {
-                                Text("出面调停").font(Theme.label).foregroundStyle(Theme.jade)
-                                    .lineLimit(1).fixedSize()
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.jade.opacity(0.38), lineWidth: 0.8))
+                        let mediateButton = Button {
+                            runQuick(scope: scope, targets: [w.a, w.b], fallback: "已斡旋\(name(w.a))与\(name(w.b))停火") {
+                                await model.mediatePeace(scope.nation, between: w.a, and: w.b)
                             }
-                            .buttonStyle(PressStyle()).disabled(busy)
+                        } label: {
+                            Text("出面调停").font(Theme.label).foregroundStyle(Theme.jade)
+                                .lineLimit(1).fixedSize()
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.jade.opacity(0.38), lineWidth: 0.8))
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .buttonStyle(PressStyle()).disabled(busy)
+                        Group {
+                            if typeSize >= .xxLarge {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("\(name(w.a)) ⚔ \(name(w.b))").font(Theme.body).foregroundStyle(Theme.ink)
+                                    mediateButton
+                                }
+                            } else {
+                                HStack(spacing: 8) {
+                                    Text("\(name(w.a)) ⚔ \(name(w.b))").font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.76)
+                                    Spacer(minLength: 6)
+                                    mediateButton
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
                         if idx < min(wars.count, 4) - 1 { Divider2() }
                     }
                 }
@@ -231,31 +345,22 @@ struct DiplomacyBoard: View {
             }
 
             // 5. 双边邦交明细 + 快速筛选胶囊
-            HStack(spacing: 8) {
-                SectionLabel(name(nation) + "双边邦交", inset: false)
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    ForEach(RelationFilter.allCases, id: \.self) { f in
-                        let on = filter == f
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) { filter = f }
-                        } label: {
-                            Text(f.rawValue).font(Theme.kai(11))
-                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                .padding(.horizontal, 8).frame(height: 24)
-                                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
-                        }
-                        .buttonStyle(PressStyle())
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    SectionLabel(name(nation) + "双边邦交", inset: false).fixedSize()
+                    Spacer(minLength: 4)
+                    filterPills(compact: true)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(name(nation) + "双边邦交", inset: false)
+                    filterPills(compact: false)
                 }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
 
             Group2 {
-                if let info {
-                    let rows = filteredRelations(relations(info))
+                if let currentInfo {
+                    let rows = filteredRelations(relations(currentInfo))
                     if rows.isEmpty {
                         Text(filter == .all ? "与各国素无往来" : "此分类下暂无相关国家")
                             .font(Theme.body).foregroundStyle(Theme.ink2)
@@ -278,15 +383,24 @@ struct DiplomacyBoard: View {
                             openChronicle: { openChronicle(r.id) },
                             onAction: { actionKind in
                                 switch actionKind {
-                                case "peace": runQuick("已与\(name(r.id))议和停战") { await model.makePeace(nation, r.id) }
-                                case "war": warConfirmTarget = r.id
-                                case "alliance": runQuick("已邀\(name(r.id))缔结同盟") { await model.alliance(nation, with: r.id) }
-                                case "marriage": runQuick("已与\(name(r.id))缔结王室联姻") { await model.treaty(nation, r.id, years: 10, kind: "marriage") }
-                                case "gift": runQuick("已遣使赠予\(name(r.id)) 200 金") { await model.gift(nation, to: r.id, gold: 200) }
-                                case "trade": runQuick("已与\(name(r.id))签署通商协定") { await model.treaty(nation, r.id, years: 10, kind: "trade") }
-                                case "defense": runQuick("已与\(name(r.id))缔结共同防御条约") { await model.treaty(nation, r.id, years: 10, kind: "defense") }
-                                case "ultimatum": runQuick("已向\(name(r.id))发出最后通牒") { await model.sendUltimatum(nation, to: r.id, demand: "tribute") }
-                                case "covert": runQuick("已派密使资助\(name(r.id))反对派") { await model.covertAction(nation, target: r.id, kind: "fundRebels") }
+                                case "peace": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))议和停战") { await model.makePeace(scope.nation, r.id) }
+                                case "war":
+                                    guard !busy else { return }
+                                    guard targetsAlive([r.id], in: scope) else {
+                                        if isScopeCurrent(scope) {
+                                            flash = "所选国家状态已变动，请核对最新邦交"
+                                            GameFeel.shared.notify(.error)
+                                        }
+                                        return
+                                    }
+                                    warConfirmTarget = r.id
+                                case "alliance": runQuick(scope: scope, targets: [r.id], fallback: "已邀\(name(r.id))缔结同盟") { await model.alliance(scope.nation, with: r.id) }
+                                case "marriage": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结王室联姻") { await model.treaty(scope.nation, r.id, years: 10, kind: "marriage") }
+                                case "gift": runQuick(scope: scope, targets: [r.id], fallback: "已遣使赠予\(name(r.id)) 200 金") { await model.gift(scope.nation, to: r.id, gold: 200) }
+                                case "trade": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))签署通商协定") { await model.treaty(scope.nation, r.id, years: 10, kind: "trade") }
+                                case "defense": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结共同防御条约") { await model.treaty(scope.nation, r.id, years: 10, kind: "defense") }
+                                case "ultimatum": runQuick(scope: scope, targets: [r.id], fallback: "已向\(name(r.id))发出最后通牒") { await model.sendUltimatum(scope.nation, to: r.id, demand: "tribute") }
+                                case "covert": runQuick(scope: scope, targets: [r.id], fallback: "已派密使资助\(name(r.id))反对派") { await model.covertAction(scope.nation, target: r.id, kind: "fundRebels") }
                                 default: break
                                 }
                             }
@@ -294,21 +408,29 @@ struct DiplomacyBoard: View {
                         if r.id != rows.last?.id { Divider2() }
                     }
                 } else {
-                    PanelPending(failed: failed) { attempt += 1 }
+                    PanelPending(failed: failed) { attempt &+= 1 }
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
         }
         .paperToast($flash)
+        .onAppear {
+            syncScope(scope)
+        }
+        .onChange(of: scope) { _, next in
+            syncScope(next)
+        }
         .sheet(isPresented: Binding(get: { warConfirmTarget != nil }, set: { if !$0 { warConfirmTarget = nil } })) {
             if let target = warConfirmTarget {
                 WarCompareSheet(
                     model: model,
-                    attacker: nation,
+                    attacker: scope.nation,
                     defender: target,
                     onConfirm: {
                         warConfirmTarget = nil
-                        runQuick("已向\(name(target))宣战") { await model.declareWar(nation, on: target) }
+                        runQuick(scope: scope, targets: [target], fallback: "已向\(name(target))宣战") {
+                            await model.declareWar(scope.nation, on: target)
+                        }
                     },
                     onCancel: {
                         warConfirmTarget = nil
@@ -317,21 +439,116 @@ struct DiplomacyBoard: View {
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
         }
-        .task(id: "\(nation)-\(state.day / 30)-\(attempt)") {
-            info = await model.diplomacyInfo(nation); failed = info == nil
-            alliances = await model.allianceList()
+        .task(id: LoadKey(scope: scope, alive: observedAlive, period: state.day / 30, attempt: attempt)) {
+            guard observedAlive else {
+                if isScopeCurrent(scope) {
+                    info = nil
+                    infoScope = nil
+                    failed = false
+                }
+                return
+            }
+            let fetchedInfo = await model.diplomacyInfo(scope.nation)
+            let fetchedAlliances = await model.allianceList()
+            guard !Task.isCancelled, isScopeCurrent(scope) else { return }
+            info = fetchedInfo
+            infoScope = fetchedInfo == nil ? nil : scope
+            failed = fetchedInfo == nil
+            alliances = fetchedAlliances
+            alliancesWorld = scope.worldKey
         }
     }
 
-    private func runQuick(_ fallback: String, _ op: @escaping () async -> String?) {
-        guard !busy else { return }
-        busy = true
-        Task {
+    private func switchNationButton(_ action: @escaping () -> Void) -> some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            HStack(spacing: 3) {
+                Text("切换").font(Theme.caption)
+                InkIcon(glyph: .chevronDown, size: 11, weight: 1.8)
+            }
+            .foregroundStyle(Theme.tealInk)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.7))
+            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("切换观察国家")
+    }
+
+    @ViewBuilder
+    private func filterPills(compact: Bool) -> some View {
+        if compact && !typeSize.isAccessibilitySize {
+            HStack(spacing: 4) {
+                ForEach(RelationFilter.allCases, id: \.self) { f in
+                    filterPillButton(f, fullWidth: false)
+                }
+            }
+        } else {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: typeSize.isAccessibilitySize ? 2 : 4),
+                spacing: 6
+            ) {
+                ForEach(RelationFilter.allCases, id: \.self) { f in
+                    filterPillButton(f, fullWidth: true)
+                }
+            }
+        }
+    }
+
+    private func filterPillButton(_ f: RelationFilter, fullWidth: Bool) -> some View {
+        let on = filter == f
+        return Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { filter = f }
+        } label: {
+            Text(f.rawValue)
+                .font(Theme.kai(11.5))
+                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .frame(height: 30)
+                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
+                .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: fullWidth ? .infinity : nil, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func runQuick(
+        scope: BoardScope,
+        targets: [Int],
+        fallback: String,
+        _ op: @escaping @MainActor () async -> String?
+    ) {
+        guard !isBusy(for: scope) else { return }
+        guard targetsAlive(targets, in: scope) else {
+            if isScopeCurrent(scope) {
+                flash = "所选国家状态已变动，请核对最新邦交"
+                GameFeel.shared.notify(.error)
+            }
+            return
+        }
+        GameFeel.shared.tap()
+        let pending = PendingAction(scope: scope, token: UUID())
+        pendingAction = pending
+        Task { @MainActor in
+            defer {
+                if pendingAction == pending { pendingAction = nil }
+            }
+            guard pendingAction == pending, targetsAlive(targets, in: scope) else { return }
             let err = await op()
+            guard pendingAction == pending, isScopeCurrent(scope) else { return }
             flash = err ?? (model.state?.events.last?.text ?? fallback)
             GameFeel.shared.notify(err == nil ? .success : .error)
-            attempt += 1
-            busy = false
+            attempt &+= 1
         }
     }
 }
@@ -370,6 +587,7 @@ private struct RelationRow: View {
     let openWars: () -> Void
     let openChronicle: () -> Void
     let onAction: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var stanceColor: Color {
         guard let op = relation.opinion else { return Theme.ink2 }
@@ -378,37 +596,68 @@ private struct RelationRow: View {
         return Theme.ink2
     }
 
+    private var quickSeals: some View {
+        HStack(spacing: 0) {
+            if relation.atWar { LinkSeal(mark: "战", color: Theme.seal, action: openWars) }
+            LinkSeal(mark: "都", color: Theme.ink2, action: fly)
+            LinkSeal(mark: "国", color: Theme.jade, action: openNation)
+        }
+    }
+
     var body: some View {
         let warmGold = Theme.gold
+        let stanceText = relation.opinion?.stance
+        let dedupTags = Array(relation.tags.filter { $0.text != stanceText }.prefix(2))
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button(action: toggleExpand) {
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 8, height: 34)
-                        VStack(alignment: .leading, spacing: 3) {
+            let summaryButton = Button(action: toggleExpand) {
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 8, height: 34)
+                    VStack(alignment: .leading, spacing: 3) {
+                        ViewThatFits(in: .horizontal) {
                             HStack(spacing: 5) {
-                                Text(name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1)
+                                Text(name).font(Theme.section).foregroundStyle(Theme.ink).fixedSize()
                                 if let op = relation.opinion {
-                                    PaperTag(text: "\(op.stance) \(op.score > 0 ? "+" : "")\(op.score)", color: stanceColor, size: 11)
+                                    PaperTag(text: "\(op.stance) \(op.score > 0 ? "+" : "")\(op.score)", color: stanceColor, size: 11).fixedSize()
                                 }
-                                let stanceText = relation.opinion?.stance
-                                let dedupTags = relation.tags.filter { $0.text != stanceText }
-                                ForEach(dedupTags.prefix(2)) { t in PaperTag(text: t.text, color: t.color, size: 11) }
+                                ForEach(dedupTags) { t in PaperTag(text: t.text, color: t.color, size: 11).fixedSize() }
                             }
-                            if let op = relation.opinion {
-                                OpinionGauge(score: op.score, height: 5).frame(maxWidth: 165)
-                            } else if !relation.note.isEmpty {
-                                Text(relation.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Text(name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+                                    if let op = relation.opinion {
+                                        PaperTag(text: "\(op.stance) \(op.score > 0 ? "+" : "")\(op.score)", color: stanceColor, size: 11).fixedSize()
+                                    }
+                                }
+                                if !dedupTags.isEmpty {
+                                    HStack(spacing: 4) {
+                                        ForEach(dedupTags) { t in PaperTag(text: t.text, color: t.color, size: 11).fixedSize() }
+                                    }
+                                }
                             }
                         }
-                        Spacer(minLength: 4)
+                        if let op = relation.opinion {
+                            OpinionGauge(score: op.score, height: 5).frame(maxWidth: 165)
+                        } else if !relation.note.isEmpty {
+                            Text(relation.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                        }
                     }
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 4)
                 }
-                .buttonStyle(.giltRow)
-                if relation.atWar { LinkSeal(mark: "战", color: Theme.seal, action: openWars) }
-                LinkSeal(mark: "都", color: Theme.ink2, action: fly)
-                LinkSeal(mark: "国", color: Theme.jade, action: openNation)
+                .frame(minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+
+            if typeSize >= .xxLarge {
+                VStack(alignment: .leading, spacing: 4) {
+                    summaryButton
+                    quickSeals
+                }
+            } else {
+                HStack(spacing: 4) {
+                    summaryButton
+                    quickSeals
+                }
             }
 
             if expanded {
@@ -431,42 +680,52 @@ private struct RelationRow: View {
                         .background(Theme.paper.opacity(0.68), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     }
                     if relation.atWar {
-                        HStack(spacing: 7) {
-                            quickDipBtn("立即议和", color: Theme.jade) { onAction("peace") }
-                            quickDipBtn("查看战局", color: Theme.seal) { openWars() }
-                            quickDipBtn("本国纪事", color: Theme.ink2) { openChronicle() }
+                        if typeSize >= .xxLarge {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 6) {
+                                quickDipBtn("立即议和", color: Theme.jade) { onAction("peace") }
+                                quickDipBtn("查看战局", color: Theme.seal) { openWars() }
+                                quickDipBtn("本国纪事", color: Theme.ink2) { openChronicle() }
+                            }
+                        } else {
+                            HStack(spacing: 7) {
+                                quickDipBtn("立即议和", color: Theme.jade) { onAction("peace") }
+                                quickDipBtn("查看战局", color: Theme.seal) { openWars() }
+                                quickDipBtn("本国纪事", color: Theme.ink2) { openChronicle() }
+                            }
                         }
                     } else {
-                        VStack(spacing: 6) {
-                            HStack(spacing: 7) {
-                                quickDipBtn("通商", color: Theme.jade) { onAction("trade") }
-                                quickDipBtn("共防", color: Theme.jade) { onAction("defense") }
-                                quickDipBtn("结盟", color: Theme.jade) { onAction("alliance") }
-                                quickDipBtn("联姻", color: warmGold) { onAction("marriage") }
-                            }
-                            HStack(spacing: 7) {
-                                quickDipBtn("赠金", color: warmGold) { onAction("gift") }
-                                quickDipBtn("通牒", color: Theme.seal) { onAction("ultimatum") }
-                                quickDipBtn("资敌", color: Theme.ink2) { onAction("covert") }
-                                quickDipBtn("宣战", color: Theme.seal, filled: true) { onAction("war") }
-                            }
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize >= .xxLarge ? 2 : 4),
+                            spacing: 6
+                        ) {
+                            quickDipBtn("通商", color: Theme.jade) { onAction("trade") }
+                            quickDipBtn("共防", color: Theme.jade) { onAction("defense") }
+                            quickDipBtn("结盟", color: Theme.jade) { onAction("alliance") }
+                            quickDipBtn("联姻", color: warmGold) { onAction("marriage") }
+                            quickDipBtn("赠金", color: warmGold) { onAction("gift") }
+                            quickDipBtn("通牒", color: Theme.seal) { onAction("ultimatum") }
+                            quickDipBtn("资敌", color: Theme.ink2) { onAction("covert") }
+                            quickDipBtn("宣战", color: Theme.seal, filled: true) { onAction("war") }
                         }
                     }
                 }
-                .padding(.leading, 18)
+                .padding(.leading, typeSize >= .xxLarge ? 8 : 18)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
+        .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private func quickDipBtn(_ title: String, color: Color, filled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(Theme.label)
                 .foregroundStyle(filled ? Theme.onAccent : color)
-                .frame(maxWidth: .infinity).frame(height: 30)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).frame(height: 34)
                 .background(filled ? color : color.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(filled ? Color.clear : color.opacity(0.34), lineWidth: 0.8))
+                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle()).disabled(busy)
     }
@@ -491,6 +750,13 @@ struct LinkSeal: View {
         default: return .crown
         }
     }
+    private var accessibilityTitle: String {
+        switch mark {
+        case "战": return "查看战局"
+        case "都": return "定位国都"
+        default: return "查看国家详情"
+        }
+    }
     var body: some View {
         Button {
             GameFeel.shared.tap()
@@ -500,7 +766,10 @@ struct LinkSeal: View {
                 .frame(width: 28, height: 28)
                 .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.26), lineWidth: 0.7))
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(accessibilityTitle)
     }
 }

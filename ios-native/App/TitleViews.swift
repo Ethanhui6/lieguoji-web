@@ -491,9 +491,9 @@ struct TitleView: View {
     }
 
     private func titleContent(width: CGFloat) -> some View {
-        let stackCards = titleTypeSize >= .xxLarge
+        let stackCards = width < 360 || titleTypeSize >= .xxLarge
         let cards = stackCards ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        let splitTools = titleTypeSize.isAccessibilitySize || (width < 370 && titleTypeSize >= .xLarge)
+        let splitTools = width < 370 || titleTypeSize.isAccessibilitySize
         let toolColumns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0), count: splitTools ? 2 : 4)
         return VStack(spacing: 0) {
             TitleOnlineHeader(
@@ -562,7 +562,8 @@ struct TitleView: View {
                     titleModeCard(
                         plate: .pass,
                         title: "历史剧本",
-                        subtitle: "\(HistoricalScenarios.coreScenarios.count) 部经典"
+                        subtitle: "\(HistoricalScenarios.coreScenarios.count) 部经典",
+                        compactRow: stackCards
                     ) {
                         activeSheet = .create(.historical)
                     }
@@ -570,7 +571,8 @@ struct TitleView: View {
                     titleModeCard(
                         plate: .hills,
                         title: "剧本工坊",
-                        subtitle: "绘制与编辑"
+                        subtitle: "绘制与编辑",
+                        compactRow: stackCards
                     ) {
                         activeSheet = .create(.workshop)
                     }
@@ -578,11 +580,13 @@ struct TitleView: View {
                     titleModeCard(
                         plate: .meridian,
                         title: "导入舆图",
-                        subtitle: "PNG · SVG"
+                        subtitle: "PNG · SVG",
+                        compactRow: stackCards
                     ) {
                         activeSheet = .mapChart
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
                 // 窄屏按格换行，不用缩小楷体来硬塞四个入口。
                 LazyVGrid(columns: toolColumns, spacing: 0) {
@@ -606,8 +610,13 @@ struct TitleView: View {
                         (hotPack.hasPendingUpdate ? " · 有新内容" : "")
                     Text("\(AppVersion.text)\(badge)")
                         .font(GiltTokens.Typography.meta)
-                        .foregroundStyle(GiltTokens.Palette.secondary)
+                        .foregroundStyle(Theme.onAccent)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(GiltTokens.Palette.mapScrim, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.onAccent.opacity(0.16), lineWidth: 0.7))
                         .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                         .contentShape(Rectangle())
                 }
@@ -742,28 +751,53 @@ struct TitleView: View {
     }
 
     @ViewBuilder
-    private func titleModeCard(plate: AtlasPlate, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+    private func titleModeCard(plate: AtlasPlate, title: String, subtitle: String, compactRow: Bool = false, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                AtlasEngraving(plate: plate)
-                    .frame(height: 40)
-                    .background(LinearGradient(colors: [Theme.gold.opacity(0.025), Theme.gold.opacity(0.12)],
-                                               startPoint: .top, endPoint: .bottom))
-                Text(title)
-                    .font(Theme.sans(15))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.top, 5)
-                    .padding(.horizontal, 9)
-                Text(subtitle)
-                    .font(GiltTokens.Typography.label)
-                    .foregroundStyle(Theme.ink2)
-                    .padding(.horizontal, 9)
-                    .padding(.bottom, 10)
+            Group {
+                if compactRow {
+                    HStack(spacing: 10) {
+                        AtlasEngraving(plate: plate)
+                            .frame(width: 72, height: 48)
+                            .background(LinearGradient(colors: [Theme.gold.opacity(0.025), Theme.gold.opacity(0.12)],
+                                                       startPoint: .top, endPoint: .bottom))
+                            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                                .font(Theme.sans(15))
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(subtitle)
+                                .font(GiltTokens.Typography.label)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        AtlasEngraving(plate: plate)
+                            .frame(height: 40)
+                            .background(LinearGradient(colors: [Theme.gold.opacity(0.025), Theme.gold.opacity(0.12)],
+                                                       startPoint: .top, endPoint: .bottom))
+                        Text(title)
+                            .font(Theme.sans(15))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.top, 5)
+                            .padding(.horizontal, 9)
+                        Text(subtitle)
+                            .font(GiltTokens.Typography.label)
+                            .foregroundStyle(Theme.ink2)
+                            .padding(.horizontal, 9)
+                            .padding(.bottom, 10)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(GiltTokens.Palette.surfaceRaised.opacity(0.94))
+            .background(GiltTokens.Palette.surfaceRaised)
             .clipShape(shape)
             .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 1))
             .contentShape(shape)
@@ -778,14 +812,30 @@ struct TitleView: View {
         } label: {
             VStack(spacing: 4) {
                 PhosphorIcon(glyph: glyph, size: 18, weight: highlight ? .fill : .light)
-                    .foregroundStyle(highlight ? GiltTokens.Palette.amber : GiltTokens.Palette.secondary)
+                    .foregroundStyle(highlight ? Theme.tealInk : Theme.ink2)
                 Text(title)
                     .font(GiltTokens.Typography.label)
-                    .foregroundStyle(highlight ? GiltTokens.Palette.amber : GiltTokens.Palette.ink)
+                    .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.dockHeight)
+            .background {
+                if highlight {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .fill(Theme.wash)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .fill(GiltTokens.Palette.mark)
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8)
+                    )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)

@@ -3612,8 +3612,8 @@ import LieguojiCore
             targets.append((Double(p.x), Double(p.y)))
         }
         // 4. 海战前线
-        for sb in (next.seaBattles ?? []).prefix(2) where sb.count >= 2 {
-            targets.append((sb[0], sb[1]))
+        for front in GameState.NavalFront.read(in: next).prefix(2) {
+            targets.append((front.x, front.y))
         }
         // 5. 兜底：当前最大交战强国都城
         if targets.isEmpty, let w = next.wars.first, map.meta.nations.indices.contains(w.defender) {
@@ -3836,7 +3836,10 @@ import LieguojiCore
     private func refreshEffects(previous: GameState?, newEvents: [GameState.Event]) {
         guard let state, let map else { return }
         func rgb(_ n: Int) -> (Double, Double, Double) {
-            let c = n >= 0 && n < map.meta.nations.count ? (RGB(css: map.meta.nations[n].color) ?? RGB(0.6, 0.6, 0.6)) : RGB(0.6, 0.6, 0.6)
+            let live = state.nations.indices.contains(n) ? state.nations[n].color : nil
+            let current = live.flatMap { RGB(css: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let base = map.meta.nations.indices.contains(n) ? RGB(css: map.meta.nations[n].color) : nil
+            let c = current ?? base ?? RGB(0.6, 0.6, 0.6)
             return (Double(c.r), Double(c.g), Double(c.b))
         }
         func cultureOf(_ n: Int) -> String {
@@ -3863,28 +3866,19 @@ import LieguojiCore
             fighters[key, default: [:]][pair.left] = a.nation
             fighters[key, default: [:]][pair.right] = b.nation
         }
-        for p in state.seaBattles ?? [] where p.count >= 2 {
-            guard let tileX = Int(exactly: (p[0] / 6).rounded(.towardZero)),
-                  let tileY = Int(exactly: (p[1] / 6).rounded(.towardZero)) else { continue }
-            var key = "s\(tileX):\(tileY)"
-            if p.count >= 10, let na = Int(exactly: p[2]), let nb = Int(exactly: p[3]),
-               p[4...9].allSatisfy(\.isFinite) {
-                key += ":\(min(na, nb)):\(max(na, nb))"
-                if sides[key] == nil {
-                    if na <= nb {
-                        sides[key] = (na, nb); ends[key] = (p[6], p[7], p[8], p[9])
-                    } else {
-                        sides[key] = (nb, na); ends[key] = (p[8], p[9], p[6], p[7])
-                    }
-                }
-                navalStrengths[key, default: .init()].add(p)
+        for front in GameState.NavalFront.read(in: state) {
+            let key = front.id
+            spots[key] = (front.x, front.y, 1)
+            if front.first >= 0 {
+                sides[key] = (front.first, front.second)
+                ends[key] = front.ends ?? (front.x, front.y, front.x, front.y)
+                navalStrengths[key] = front.strength
             }
-            let old = spots[key] ?? (0, 0, 0)
-            spots[key] = (old.x + p[0], old.y + p[1], old.n + 1)
         }
         func side(_ n: Int) -> MapEffects.Side? {
-            guard n >= 0, n < map.meta.nations.count else { return nil }
-            let c = rgb(n); return .init(name: map.meta.nations[n].name, r: c.0, g: c.1, b: c.2)
+            guard let name = MilitaryOverview.resolvedNationName(n, state: state, map: map) else { return nil }
+            let c = rgb(n)
+            return .init(name: name, r: c.0, g: c.1, b: c.2)
         }
         let isModernFirepower = ["ww1", "ww2", "modern"].contains(state.historicalEra ?? controller.activeHistoricalEra)
         for (key, v) in spots.sorted(by: { $0.key < $1.key }) {

@@ -46,6 +46,64 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
         XCTAssertTrue(ended.borderContacts.isEmpty)
     }
 
+    private func ship(_ id: String, _ nation: Int, x: Float, lost: Bool = false) -> GameState.Fleet {
+        .init(id: id, name: id, nation: nation, ships: lost ? 0 : 2, crew: 12, food: 5, hull: 1,
+              status: lost ? "lost" : "sailing", travel: "moving", x: x, y: 5,
+              decision: "", reason: "", port: 0, manual: false, patrol: true)
+    }
+
+    func testSeaBoardAndMapShareAFrontAndFollowTheSamePairAfterReordering() throws {
+        // The embarked army and the first fleet actually have the same ID.
+        var initial = fixture([army("a", 0, 900)])
+        initial.fleets = [ship("a", 1, x: 4), ship("b", 1, x: 6), ship("c", 2, x: 4)]
+        let left: [Double] = [4,5,0,1,900,300,4,5,4,5,0,1]
+        let right: [Double] = [5,5,1,0,240,900,6,5,4,5,2,0]
+        let other: [Double] = [4,5,0,2,900,110,4,5,4,5,0,3]
+        initial.seaBattles = [other, right, left, [4,5,1,0,300,900,4,5,4,5,1,0]]
+        let fronts = GameState.NavalFront.read(in: initial)
+        XCTAssertEqual(fronts.map(\.id), ["s0:0:0:1","s0:0:0:2"])
+        let selected = try XCTUnwrap(fronts.first)
+        XCTAssertEqual(selected.count, 2)
+        XCTAssertEqual(selected.x, 4.5)
+        XCTAssertEqual(selected.ends?.0, 4)
+        XCTAssertEqual(selected.ends?.2, 6)
+        XCTAssertEqual(selected.strength.left, 900)
+        XCTAssertEqual(selected.strength.right, 540)
+        XCTAssertEqual(fronts.last?.strength.right, 110)
+        var next = fixture([army("extra", 0, 100), army("a", 0, 800)])
+        next.fleets = [ship("b", 1, x: 12), ship("a", 1, x: 10)]
+        next.seaBattles = [[7,5,1,0,100,800,10,5,4,5,3,1]]
+        let follow = try XCTUnwrap(selected.live(in: next))
+        XCTAssertEqual(follow.x, 7)
+        XCTAssertEqual(follow.strength.left, 800)
+        next.fleets?[1] = ship("a", 1, x: 10, lost: true)
+        XCTAssertNil(selected.live(in: next))
+        next.fleets = [ship("unrelated", 1, x: 4)]
+        next.seaBattles = [[4,5,0,1,800,240,4,5,4,5,1,2]]
+        XCTAssertNil(selected.live(in: next)) // same place and flags, different fleet
+        next.seaBattles = []
+        XCTAssertNil(selected.live(in: next))
+    }
+
+    func testOldSeaRecordsKeepOnlyKnownFactsAndInvalidRowsCannotHijackWatch() throws {
+        var frame = fixture([])
+        let old: [Double] = [4,5,1,0,120,100]
+        frame.seaBattles = [[], [Double.infinity, 5], [0, 0, 1, Double.nan], old,
+                            [4,5,1,1,9,9], [4,5,7,0,9,9], [24,5],
+                            [4,5,0,1,100,120,4,5,4,5,0,0]]
+        let groups = GameState.NavalFront.read(in: frame)
+        XCTAssertEqual(groups.count, 2)
+        let known = try XCTUnwrap(groups.first)
+        XCTAssertEqual(known.strength.left, 100)
+        XCTAssertEqual(known.strength.right, 120)
+        XCTAssertNil(known.ends)
+        XCTAssertEqual(known.live(in: frame)?.x, 4)
+        XCTAssertEqual(groups.last?.first, -1)
+        XCTAssertEqual(groups.last?.strength.left, 0)
+        frame.seaBattles = [[4,5,1,0,121,100]]
+        XCTAssertNil(known.live(in: frame))
+    }
+
     func testNavalFrontCountsEachForceOnceEvenWhenOrderReverses() {
         let first: [Double] = [4, 5, 0, 1, 900, 300, 3, 5, 5, 5, 0, 1]
         let second: [Double] = [4, 5, 1, 0, 300, 900, 5, 5, 3, 5, 2, 0]

@@ -200,6 +200,7 @@ struct MilitarySheet: View {
     var openNation: (Int) -> Void = { _ in }
 
     var openBattle: ((Int, ProvinceBattleFocus) -> Void)? = nil
+    var lowerForNavalWatch: () -> Void = {}
 
     private var handingBack: Bool { handBackToken != nil }
 
@@ -261,6 +262,63 @@ struct MilitarySheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, Theme.Layout.sectionInset)
+    }
+
+    private func navalBattle(_ front: GameState.NavalFront, state: GameState, map: WorldMap) -> some View {
+        let world = model.worldID, epoch = model.worldEpoch
+        let tally = front.strength
+        return Button {
+            guard world == model.worldID, epoch == model.worldEpoch, filter == "navy" else { return }
+            guard let latest = model.state, let live = front.live(in: latest) else {
+                released = "海上交锋已结束或双方有变，请查看最新战况"
+                return
+            }
+            GameFeel.shared.tap()
+            released = nil
+            lowerForNavalWatch()
+            flyTo(live.x, live.y)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                if front.first >= 0 {
+                    let a = NationChip(map: map, nation: front.first, state: state)
+                    let b = NationChip(map: map, nation: front.second, state: state)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            a
+                            InkIcon(glyph: .war, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
+                            b
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 4) { a; b }
+                    }
+                } else {
+                    Text("交锋双方待确认").font(Theme.body).foregroundStyle(Theme.ink)
+                }
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(front.count) 组交锋")
+                        if tally.left > 0 && tally.right > 0 {
+                            Text("战力 \(Names.wan(tally.left)) 对 \(Names.wan(tally.right))")
+                        }
+                    }
+                    .monospacedDigit().font(Theme.label).foregroundStyle(Theme.ink2)
+                    Spacer(minLength: 0)
+                    if front.canWatch {
+                        PaperTag(text: "观战", color: Theme.seal, size: 10.5)
+                    } else {
+                        Text("位置待核对").font(Theme.label).foregroundStyle(Theme.ink2)
+                    }
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .disabled(!front.canWatch)
+        .buttonStyle(.giltRow)
+        .accessibilityHint(front.canWatch ? "在地图查看这场海战的最新位置" : "暂时无法确认位置")
     }
 
     @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState) -> some View {
@@ -545,7 +603,8 @@ struct MilitarySheet: View {
                     if filter == "navy" {
                         let activeFleets = NavalDoctrineCard.liveActiveFleets(in: state)
                         let totalShips = activeFleets.reduce(0) { $0 + $1.ships }
-                        let seaFights = (state.seaBattles ?? []).count
+                        let seaFronts = GameState.NavalFront.read(in: state)
+                        let seaFights = seaFronts.count
                         let blockadedPorts = (state.ports ?? []).filter { $0.blockaded == true || $0.occupier != $0.owner || $0.value < 99.5 }.count
                         StatStrip(tiles: [
                             StatTile(label: "现役舰队", value: "\(activeFleets.count)支"),
@@ -584,43 +643,15 @@ struct MilitarySheet: View {
                                 }
                             }
                         )
-                        if let sbs = state.seaBattles, !sbs.isEmpty {
-                            SectionLabel("当前海上会战（\(sbs.count) 处交火海域）")
+                        if !seaFronts.isEmpty {
+                            SectionLabel("海上会战 · \(seaFights) 场")
                             Group2 {
-                                ForEach(Array(sbs.enumerated()), id: \.offset) { idx, sb in
-                                    let na = sb.count >= 4 ? Int(sb[2]) : -1
-                                    let nb = sb.count >= 4 ? Int(sb[3]) : -1
-                                    let sa = sb.count >= 6 ? Int(sb[4]) : 0
-                                    let sbStrength = sb.count >= 6 ? Int(sb[5]) : 0
-                                    Button {
-                                        GameFeel.shared.tap()
-                                        if sb.count >= 2 { flyTo(sb[0], sb[1]) }
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            InkIcon(glyph: .war, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
-                                            HStack(spacing: 5) {
-                                                if state.nations.indices.contains(na) {
-                                                    NationChip(map: map, nation: na, state: state).lineLimit(1).minimumScaleFactor(0.75)
-                                                }
-                                                Text("⚔").font(Theme.caption).foregroundStyle(Theme.seal)
-                                                if state.nations.indices.contains(nb) {
-                                                    NationChip(map: map, nation: nb, state: state).lineLimit(1).minimumScaleFactor(0.75)
-                                                }
-                                            }
-                                            .layoutPriority(1)
-                                            Spacer(minLength: 4)
-                                            if sa + sbStrength > 0 {
-                                                Text("\(Names.wan(sa)):\(Names.wan(sbStrength))").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1).fixedSize()
-                                            }
-                                            PaperTag(text: "观战", color: Theme.seal, size: 10.5)
-                                        }
-                                        .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.giltRow)
-                                    if idx < sbs.count - 1 { Divider2() }
+                                ForEach(seaFronts) { front in
+                                    navalBattle(front, state: state, map: map)
+                                    if front.id != seaFronts.last?.id { Divider2() }
                                 }
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, Theme.Layout.pageInset)
                         }
                     }
                     if filter == "navy" { fleetRoster(map, state) }

@@ -281,7 +281,7 @@ public struct GameState: Codable, Equatable, Sendable {
 
     /// One tally per location and pair of nations. A fleet fighting two
     /// opponents on that front contributes its strength only once.
-    public struct SeaBattleStrength {
+    public struct SeaBattleStrength: Sendable {
         public private(set) var left = 0
         public private(set) var right = 0
         private var counted = Set<Int>()
@@ -289,8 +289,9 @@ public struct GameState: Codable, Equatable, Sendable {
         public init() {}
 
         public mutating func add(_ row: [Double]) {
-            guard row.count >= 10, let first = Int(exactly: row[4]), let second = Int(exactly: row[5]) else { return }
-            var a = max(1, first), b = max(1, second)
+            guard row.count >= 6, let first = Int(exactly: row[4]), let second = Int(exactly: row[5]),
+                  first > 0, second > 0 else { return }
+            var a = first, b = second
             // Legacy frames have no identity. Equal coordinates or strength
             // alone cannot distinguish two ships from the same ship twice.
             if row.count >= 12, let i = Int(exactly: row[10]), let j = Int(exactly: row[11]),
@@ -303,6 +304,112 @@ public struct GameState: Codable, Equatable, Sendable {
             right += min(Int.max - right, b)
         }
     }
+
+    /// A single marker on the map and a single entry under 水师. The slot
+    /// numbers from NativeView are valid only in the frame that produced them.
+    public struct NavalFront: Identifiable, Sendable {
+        public let id: String
+        public let first: Int
+        public let second: Int
+        public private(set) var x = 0.0, y = 0.0
+        public private(set) var count = 0
+        public private(set) var strength = SeaBattleStrength()
+        public private(set) var ends: (Double, Double, Double, Double)?
+        private var numbered = Set<Slots>()
+        private var matches = Set<Engagement>()
+        private var legacy = Set<[Double]>()
+        private struct Slots: Hashable, Sendable { let left, right: Int }
+        private enum Force: Hashable, Sendable { case army(String), fleet(String) }
+        private struct Engagement: Hashable, Sendable { let left, right: Force }
+
+        private init(id: String, first: Int, second: Int) {
+            self.id = id
+            self.first = first
+            self.second = second
+        }
+
+        // Match the endpoint too. A merged roster can have a different order
+        // from the sender, even when two neighbouring ships share a nation.
+        private static func resolve(_ slot: Int, nation: Int, x: Double, y: Double, in state: GameState) -> Force? {
+            guard slot >= 0 else { return nil }
+            if slot < state.armies.count {
+                let a = state.armies[slot]
+                guard a.nation == nation, !a.id.isEmpty, a.troops > 0, a.status != "destroyed",
+                      a.x == Float(x), a.y == Float(y) else { return nil }
+                return .army(a.id)
+            }
+            let index = slot - state.armies.count
+            guard let fleets = state.fleets, fleets.indices.contains(index) else { return nil }
+            let f = fleets[index]
+            guard f.nation == nation, !f.id.isEmpty, f.ships > 0, f.status != "lost",
+                  f.x == Float(x), f.y == Float(y) else { return nil }
+            return .fleet(f.id)
+        }
+
+        private mutating func add(_ row: [Double], reversed: Bool, state: GameState) {
+            let ax = reversed ? 8 : 6, bx = reversed ? 6 : 8
+            if row.count >= 12 {
+                guard let a = Int(exactly: row[reversed ? 11 : 10]),
+                      let b = Int(exactly: row[reversed ? 10 : 11]),
+                      a >= 0, b >= 0, a != b,
+                      numbered.insert(Slots(left: a, right: b)).inserted else { return }
+                if let l = Self.resolve(a, nation: first, x: row[ax], y: row[ax + 1], in: state),
+                   let r = Self.resolve(b, nation: second, x: row[bx], y: row[bx + 1], in: state) {
+                    matches.insert(Engagement(left: l, right: r))
+                }
+            } else {
+                // Old saves have no roster slots. Count the recorded strengths
+                // as supplied and only allow a jump to an unchanged record.
+                legacy.insert(row)
+            }
+            count += 1
+            x += (row[0] - x) / Double(count)
+            y += (row[1] - y) / Double(count)
+            guard first >= 0 else { return }
+            if row.count >= 10 && ends == nil {
+                ends = (row[ax], row[ax + 1], row[bx], row[bx + 1])
+            }
+            strength.add(row)
+        }
+
+        public static func read(in state: GameState) -> [Self] {
+            guard let rows = state.seaBattles, !rows.isEmpty else { return [] }
+            var groups = [String: Self]()
+            for row in rows {
+                guard row.count >= 2, row.prefix(12).allSatisfy(\.isFinite),
+                      let tx = Int(exactly: (row[0] / 6).rounded(.towardZero)),
+                      let ty = Int(exactly: (row[1] / 6).rounded(.towardZero)) else { continue }
+                var key = "s\(tx):\(ty)"
+                var a = -1, b = -1
+                if row.count >= 4 {
+                    guard let na = Int(exactly: row[2]), let nb = Int(exactly: row[3]),
+                          na != nb, state.nations.indices.contains(na), state.nations.indices.contains(nb) else { continue }
+                    a = na
+                    b = nb
+                    key += ":\(min(a, b)):\(max(a, b))"
+                }
+                groups[key, default: Self(id: key, first: min(a,b), second: max(a,b))]
+                    .add(row, reversed: a > b, state: state)
+            }
+            return groups.values.filter { $0.count > 0 }.sorted { $0.id < $1.id }
+        }
+
+        public var canWatch: Bool { !matches.isEmpty || !legacy.isEmpty }
+
+        /// Follow a moving pair even across a sector line. A new encounter at
+        /// yesterday's position is never enough to identify today's target.
+        public func live(in state: GameState) -> Self? {
+            var found: Self?
+            for front in Self.read(in: state) where first == front.first && second == front.second {
+                guard !matches.isDisjoint(with: front.matches)
+                        || (id == front.id && !legacy.isDisjoint(with: front.legacy)) else { continue }
+                if found != nil { return nil } // front split in two, let the player choose again
+                found = front
+            }
+            return found
+        }
+    }
+
     public var events: [Event]
 
     /// 纪年 (custom): an era name and a shift of the year, display only.

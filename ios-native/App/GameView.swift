@@ -1458,7 +1458,8 @@ private struct GameWorldPanelRouter: View {
                 openNation: { n in actions.open(.nation(n)) },
                 openBattle: { province, focus in
                     actions.open(.province(province, focus: focus))
-                }
+                },
+                lowerForNavalWatch: actions.lowerSheet
             )
         case .diplomacy:
             DiplomacySheet(

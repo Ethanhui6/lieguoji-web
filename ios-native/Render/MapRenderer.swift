@@ -2132,7 +2132,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
                 instances.append(GPUFxInstance(
                     worldPos: SIMD2(Float(b.x), Float(b.y)),
-                    extra: SIMD2(isNaval, Float(min(1.0, max(0.35, Double(b.leftTroops + b.rightTroops) / 30_000.0)))),
+                    extra: SIMD2(isNaval, Float(min(1.0, max(0.35, (Double(b.leftTroops) + Double(b.rightTroops)) / 30_000.0)))),
                     color: c,
                     params: SIMD4(0, 26.0, stablePhase(b.key), 1.0)
                 ))

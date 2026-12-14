@@ -527,6 +527,11 @@ struct GameView: View {
             sheetDetent = last.height
             panel = destination
         }
+        switch destination {
+        case .army(let index): locate(army: index)
+        case .fleet: if let id = last.unitID { model.locateFleet(id: id) }
+        default: break
+        }
     }
 
     /// The camera to where the army is drawn now.
@@ -1308,18 +1313,25 @@ private struct GameEntityPanelRouter: View {
     let actions: GamePanelActions
 
     private func revealArmy(_ index: Int) {
-        guard let army = model.army(index) else { return }
-        controller.selectedArmyId = army.id
-        controller.selectedArmy = index
+        guard let live = model.resolveArmy(id: nil, fallback: index) else {
+            actions.say("这支军团已不在编。")
+            return
+        }
+        // Save the old panel's identity before selecting the next unit.
         actions.open(.army(index))
+        controller.selectedArmyId = live.army.id
+        controller.selectedArmy = index
         actions.locateArmy(index)
     }
 
     private func revealFleet(_ id: String) {
-        guard let live = model.resolveFleet(id: id, fallback: nil), live.fleet.status != "lost" else { return }
+        guard let live = model.resolveFleet(id: id, fallback: nil) else {
+            actions.say("这支舰队已不在编。")
+            return
+        }
+        actions.open(.fleet(live.index))
         controller.selectedFleetId = id
         controller.selectedFleet = live.index
-        actions.open(.fleet(live.index))
         model.locateFleet(id: id)
     }
 
@@ -1391,11 +1403,7 @@ private struct GameEntityPanelRouter: View {
                 paint: actions.paintNation,
                 placeArmy: actions.placeArmy,
                 pickProvince: { prompt, done in actions.pickProvince(n, prompt, done) },
-                openArmy: { a in
-                    controller.selectedArmyId = model.army(a)?.id
-                    controller.selectedArmy = a
-                    actions.open(.army(a))
-                },
+                openArmy: revealArmy,
                 openFleet: revealFleet,
                 openPeople: { actions.open(.people(n)) },
                 openWars: { actions.open(.nationWars(n)) },

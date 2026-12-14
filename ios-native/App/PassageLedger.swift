@@ -73,6 +73,34 @@ import LieguojiCore
         return match
     }
 
+    /// A closed voyage is evidence of a trip, not of a shipwreck. Only an
+    /// identified departure at or after this unit's last mention can explain it.
+    static func departure(_ trip: GameState.Passage, in state: GameState, fleet: Bool) -> String? {
+        guard trip.id?.isEmpty == false else { return nil }
+        let kind = fleet ? "舰队" : "军团"
+        let ship = trip.fleetId ?? trip.history.last(where: { $0.fleetId?.isEmpty == false })?.fleetId
+        guard let id = fleet ? ship : trip.armyId, !id.isEmpty else { return nil }
+        if fleet {
+            guard let ships = state.fleets else { return nil }
+            if ships.contains(where: { $0.id == id && $0.ships > 0 && $0.status != "lost" }) { return nil }
+        } else if state.armies.contains(where: { $0.id == id && $0.troops > 0 && $0.status != "destroyed" }) {
+            return nil
+        }
+        let path = UnitTransferPath.trace(state, source: id, fleet: fleet)
+        let recorded = trip.history.last { $0.tick != nil && (!fleet || $0.fleetId == id) }
+        guard let entry = path.steps.first, let tick = recorded?.tick, tick >= 0,
+              entry.day >= tick / SimState.ticksPerDay else {
+            return "现役名册中未查到这支\(kind)，去向待核。"
+        }
+        let prefix = "\(kind) · 第 \(entry.day) 日"
+        if entry.reason == "merged" {
+            let target = entry.targetName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let target, !target.isEmpty, target != entry.targetId { return prefix + "编入" + target }
+            return prefix + "已整编"
+        }
+        return prefix + UnitTransferPath.explanation(entry.reason)
+    }
+
     @ObservedObject var model: GameModel
     @State private var older = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -348,6 +376,12 @@ private struct PassageStep: Identifiable {
                 if ledgerLinks {
                     if let army, let openArmy, trip.id != nil { armyLink("军团", army, openArmy) }
                     if let fleet, let openFleet { fleetLink("关联舰队", fleet, openFleet) }
+                    if army == nil, let text = PassageLedger.departure(trip, in: state, fleet: false) {
+                        note(text)
+                    }
+                    if fleet == nil, let text = PassageLedger.departure(trip, in: state, fleet: true) {
+                        note(text)
+                    }
                 }
                 timeline
             }

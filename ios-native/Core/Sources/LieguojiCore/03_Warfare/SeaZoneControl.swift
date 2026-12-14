@@ -641,7 +641,18 @@ public enum SeaZoneControl {
 
         let era = HistoricalEra.current(r)
         let g = bridge.graph
-        let seaPorts = Naval.sea?.ports ?? []
+        let sea = Naval.sea
+        let mapScale = r.scale.optionalNumber ?? 1.0
+        let harborMap = Naval.harborCells(r)
+        var portsByOwner = [String: [Naval.Port]]()
+        if let sea, !r.portControl.isNull {
+            let ports = r.portControl.ports
+            for port in sea.ports {
+                if let owner = ports[port.provinceId].optFieldString("landOwnerId") {
+                    portsByOwner[owner, default: []].append(port)
+                }
+            }
+        }
         var taskForces = [TaskForceInput]()
 
         for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
@@ -660,31 +671,12 @@ public enum SeaZoneControl {
             let foodRatio = max(0.0, min(1.0, (fl.food.optionalNumber ?? crewMaxFood) / crewMaxFood))
 
             var atFriendlyPort = false
-            let mapScale = r.scale.optionalNumber ?? 1.0
-            let harborMap = Naval.harborCells(r)
-            for port in seaPorts {
-                let nearPort: Bool
-                if let sea = Naval.sea {
-                    nearPort = PortSlotSystem.isWithinBerthTolerance(
-                        point: pt,
-                        cell: loc.cell,
-                        port: port,
-                        scale: mapScale,
-                        harborCells: harborMap[port.id],
-                        bridge: bridge,
-                        sea: sea
-                    )
-                } else {
-                    let dx = pt.x - port.center.x, dy = pt.y - port.center.y
-                    nearPort = abs(dx) <= 24 && abs(dy) <= 24 && dx * dx + dy * dy <= 576
-                }
-                if nearPort {
-                    if let pc = r.portControl.isNull ? nil : r.portControl.ports[port.provinceId],
-                       !pc.isNull, pc.landOwnerId.optionalString == nid,
-                       !MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nid) {
-                        atFriendlyPort = true
-                        break
-                    }
+            if let sea, let ports = portsByOwner[nid] {
+                atFriendlyPort = ports.contains { port in
+                    PortSlotSystem.isWithinBerthTolerance(
+                        point: pt, cell: loc.cell, port: port, scale: mapScale,
+                        harborCells: harborMap[port.id], bridge: bridge, sea: sea
+                    ) && !MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nid)
                 }
             }
 

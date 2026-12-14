@@ -618,10 +618,10 @@ public enum HistoricalEvents {
                 break
             }
 
-            guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { noteDivergence(r, event: ev, day: curDay, reason: "发起方已经退出当前局势。"); continue }
+            guard let actorNid = nationId(r, specId: ev.actorSpecId), evalCtx.isAlive(actorNid) else { noteDivergence(r, event: ev, day: curDay, reason: "发起方已经退出当前局势。"); continue }
             let targetNid = ev.targetSpecId.flatMap { nationId(r, specId: $0) }
             if ev.targetSpecId != nil && !ev.allowDeadTarget {
-                guard let tNid = targetNid, Vassals.alive(r, tNid) else { noteDivergence(r, event: ev, day: curDay, reason: "目标势力已不在场。"); continue }
+                guard let tNid = targetNid, evalCtx.isAlive(tNid) else { noteDivergence(r, event: ev, day: curDay, reason: "目标势力已不在场。"); continue }
             }
 
             // v14.0.0 传统局势/国力/因果链前置校验
@@ -635,7 +635,7 @@ public enum HistoricalEvents {
                 guard let na = nationId(r, specId: pa), let nb = nationId(r, specId: pb),
                       Wars.relation(r, na, nb)?.status.asString != "war" else { noteDivergence(r, event: ev, day: curDay, reason: "尚未满足和平条件。"); continue }
             }
-            if let minRatio = ev.minPowerRatio, let tNid = targetNid, Vassals.alive(r, tNid) {
+            if let minRatio = ev.minPowerRatio, let tNid = targetNid, evalCtx.isAlive(tNid) {
                 let ap = max(1.0, War26.compositePower(r, actorNid).total)
                 let tp = max(1.0, War26.compositePower(r, tNid).total)
                 guard ap / tp >= minRatio else { noteDivergence(r, event: ev, day: curDay, reason: "双方国力对比尚未达到条件。"); continue }
@@ -690,7 +690,7 @@ public enum HistoricalEvents {
                 let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
                 let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
                 var powerRatio = 1.0
-                if let tNid = targetNid, Vassals.alive(r, tNid) {
+                if let tNid = targetNid, evalCtx.isAlive(tNid) {
                     powerRatio = max(1.0, War26.compositePower(r, actorNid).total) / max(1.0, War26.compositePower(r, tNid).total)
                 }
                 var weights = [Double]()
@@ -727,6 +727,7 @@ public enum HistoricalEvents {
             let choice = ev.choices[pickedIndex]
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
             enqueueOrShowPendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
+            evalCtx.livingNations = nil
             if firedThisTick >= 2 { return }
         }
     }
@@ -744,7 +745,7 @@ public enum HistoricalEvents {
         evalCtx: inout ConditionEvalContext,
         curDay: Int
     ) -> Bool {
-        guard let tNid = targetNid, Vassals.alive(r, tNid) else { return false }
+        guard let tNid = targetNid, evalCtx.isAlive(tNid) else { return false }
         let histEffect = (ev.choices.first(where: \.isHistorical) ?? ev.choices.first)?.effectCode ?? ""
         let lowerEff = histEffect.lowercased()
         let isDefeatOrCedeScript = lowerEff.contains("cede") || lowerEff.contains("annex")
@@ -853,6 +854,13 @@ public enum HistoricalEvents {
         let r: JS
         let curYear: Int
         let curMonth: Int
+        var livingNations: Set<String>?
+
+        mutating func isAlive(_ id: String) -> Bool {
+            if livingNations == nil { livingNations = Vassals.livingNations(r) }
+            return livingNations?.contains(id) == true
+        }
+
         private var provCounts: [String: Int]? = nil
         private var occupiedCounts: [String: [String: Int]]? = nil
 
@@ -1053,11 +1061,11 @@ public enum HistoricalEvents {
             return EventConditionProgress(label: "未发生：\(title)", met: notFired, detail: notFired ? "符合" : "已偏离", progressRatio: notFired ? 1.0 : 0.0)
 
         case let .nationAlive(specId):
-            let alive = nationId(r, specId: specId).map { Vassals.alive(r, $0) } ?? false
+            let alive = nationId(r, specId: specId).map { ctx.isAlive($0) } ?? false
             return EventConditionProgress(label: "政权存续", met: alive, detail: alive ? "存活" : "已亡", progressRatio: alive ? 1.0 : 0.0)
 
         case let .nationDead(specId):
-            let dead = nationId(r, specId: specId).map { !Vassals.alive(r, $0) } ?? true
+            let dead = nationId(r, specId: specId).map { !ctx.isAlive($0) } ?? true
             return EventConditionProgress(label: "政权倾覆", met: dead, detail: dead ? "已亡" : "仍存", progressRatio: dead ? 1.0 : 0.0)
 
         case let .minWarExhaustion(specId, threshold):

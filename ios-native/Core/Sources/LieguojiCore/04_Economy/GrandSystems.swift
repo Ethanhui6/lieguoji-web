@@ -651,14 +651,13 @@ public enum GrandSystems {
     /// 列出当前由指定国家实际控制（按奇观所在州郡的实时 controller 判定，攻陷敌州即可夺取奇观！）的已竣工奇观。
     public static func controlledWonders(_ r: JS, nationId: String) -> [WonderSpec] {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !r.regimes.wonders.isNull else { return [] }
-        let controllerByPid: [String: String]
-        if let idx = Regimes.currentMonthIndex, idx.matches(r) {
-            controllerByPid = idx.ownerByPid
-        } else {
-            var map = [String: String]()
-            for p in r.world.provinces.asArray { map[p.id.asString] = p.controller.optionalString ?? "" }
-            controllerByPid = map
-        }
+        lazy var controllerByPid: [String: String] = {
+            if let index = Regimes.currentMonthIndex, index.matches(r) { return index.ownerByPid }
+            let provinces = r.world.provinces.asArray
+            var map = [String: String](minimumCapacity: provinces.count)
+            for province in provinces { map[province.fieldString("id")] = province.optFieldString("controller") ?? "" }
+            return map
+        }()
         var out = [WonderSpec]()
         for (wid, row) in r.regimes.wonders.objectEntries {
             guard row.status.optionalString == "done",

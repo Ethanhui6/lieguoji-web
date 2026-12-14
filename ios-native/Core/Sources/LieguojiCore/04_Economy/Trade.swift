@@ -115,7 +115,17 @@ public enum Trade {
     /// The kinds a state holds, with how many provinces yield each.
     static func holdings(_ r: JS, _ id: String) -> [Int: Int] {
         var out = [Int: Int]()
-        for p in Regimes.monthLand(r, id) { out[of(r, p.id.asString), default: 0] += 1 }
+        let customSpec = r.regimes.specialty
+        let terrProvs = r.terrainContext.provinces
+        func add(_ province: JS) {
+            let good = ofFast(provinceId: province.fieldString("id"), customSpec: customSpec, terrProvs: terrProvs)
+            out[good, default: 0] += 1
+        }
+        if let index = Regimes.currentMonthIndex, index.matches(r) {
+            for province in index.provincesByNation[id] ?? [] { add(province) }
+        } else {
+            for province in r.world.provinces.asArray where province.optFieldString("controller") == id { add(province) }
+        }
         return out
     }
 
@@ -125,8 +135,11 @@ public enum Trade {
         let day = r.world.day.asInt
         if let c = worldTotalsCache, c.world.ref === r, c.day == day { return c.totals }
         var out = [Int: Int]()
-        for p in r.world.provinces.asArray where !(p.controller.optionalString ?? "").isEmpty {
-            out[of(r, p.id.asString), default: 0] += 1
+        let customSpec = r.regimes.specialty
+        let terrProvs = r.terrainContext.provinces
+        for province in r.world.provinces.asArray where !(province.optFieldString("controller") ?? "").isEmpty {
+            let good = ofFast(provinceId: province.fieldString("id"), customSpec: customSpec, terrProvs: terrProvs)
+            out[good, default: 0] += 1
         }
         worldTotalsCache = (WeakBox(r), day, out)
         return out

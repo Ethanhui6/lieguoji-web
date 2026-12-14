@@ -5,12 +5,11 @@ import Foundation
 /// alliance reconcile, civilization47-vassal and civilization47-vassal-manager).
 public enum Vassals {
     static let f = Native.fr
+    static func livingNations(_ run: JS) -> Set<String> {
+        Set(run.world.provinces.asArray.lazy.map { $0.fieldString("controller") })
+    }
     static func alive(_ r: JS, _ id: String) -> Bool {
-        let soa = WorldSoA.shared(for: r)
-        if let idx = soa.nationIndex[id] {
-            return soa.isNationAliveIndex(idx)
-        }
-        return r.world.provinces.asArray.contains { $0.controller.asString == id }
+        r.world.provinces.asArray.contains { $0.fieldString("controller") == id }
     }
     static func name(_ r: JS, _ id: String) -> String { r.world.nations.asArray.first { $0.id.asString == id }!.name.asString }
     public static func allianceOf(_ r: JS, _ id: String) -> JS? { r.alliances.records.asArray.first { $0.endedTick.isNull && $0.members.asArray.contains { $0.asString == id } } }
@@ -20,7 +19,11 @@ public enum Vassals {
     // MARK: Coalitions (buildParticipants47 / nativeBuildWarSides, openCoalitionRelations47)
     public static func buildParticipants(_ r: JS, attacker: String, defender: String, rebel: Int? = nil, mother: Int? = nil) -> JS {
         struct S { let id: Int; let key: String; let dead: Bool }
-        let states = r.world.nations.asArray.map { n in S(id: r.people.nations[n.id.asString].id.asInt, key: n.id.asString, dead: !alive(r, n.id.asString)) }
+        let controllers = livingNations(r)
+        let states = r.world.nations.asArray.map { nation in
+            let id = nation.fieldString("id")
+            return S(id: r.people.nations[id].id.asInt, key: id, dead: !controllers.contains(id))
+        }
         func find(_ key: String) -> S? { states.first { $0.key == key } }
         func byId(_ id: Int) -> S? { states.first { $0.id == id } }
         let a = find(attacker)!, b = find(defender)!, time = r.life.gameTime

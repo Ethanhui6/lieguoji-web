@@ -957,14 +957,14 @@ public enum MaritimeWarfare {
                 let range = (era.isModernAirEra && fl.meta.heavy >= 2) ? 165.0 : 125.0
                 let r2 = range * range
                 for port in sea.ports {
+                    let dx = fl.x - port.center.x, dy = fl.y - port.center.y
+                    guard abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= r2 else { continue }
                     let pid = port.provinceId
                     guard !bombardedProvs.contains(pid), let pIdx = soa.provIndex[pid], pIdx >= 0 && pIdx < soa.provinceCount else { continue }
                     let ctrlIdx = Int(soa.provController[pIdx])
                     guard ctrlIdx >= 0 && ctrlIdx < soa.nationCount else { continue }
                     let ctrlNation = soa.nationIds[ctrlIdx]
                     guard fastWar(fl.nation, ctrlNation) else { continue }
-                    let dx = fl.x - port.center.x, dy = fl.y - port.center.y
-                    guard abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= r2 else { continue }
                     bombardedProvs.insert(pid)
                     if !r.upperCombat.isNull && !r.upperCombat.provinces[pid].isNull {
                         let curDef = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0

@@ -18,7 +18,7 @@
 | 41.9.9 | `MapView` 全仓第一大文件拆解 + 120Hz 手势标签降耗 | 将 4,125 行巨型 `MapView` 拆分为 `MapController`、`MapSettings`、`MapOverlayLabels` 与 `MapView` 四大顶层独立模块，消除近景兵力标牌循环内重复倍率查表、字典分配与空扫清理 | 反重力架构重构 | 已提交 |
 | 42.0.0 | `LieguojiCore` 二期推演热路径深度提速 | 消除历史事件/附庸高频存活查表触发的重复全图同步、按需构建奇观/贸易特产索引并预分组港口（Release 684/684 通过，4 剧本终局与投影逐字节一致，单日耗时实测 `china_1931` 降 18.04%、`ww2_europe_1939` 降 16.13%、`sengoku_1560` 降 7.50%、`big-world` 降 3.93%） | Codex 内核主控 | 已提交 |
 | 42.0.1 | `NativeHost` 全仓第三大文件拆解 + 流控链路清理 | 将 3,567 行 `NativeHost` 拆分为 `NativeHost` 本机调度核心（2,092 行）、`NativeHost+Transport` 网络监控与帧流缓冲（708 行）、`NativeHost+RemoteLinks` 远端直连与中继链路（784 行）三大顶层清晰模块 | 反重力 + Codex 宿主 | 已提交 |
-| 42.0.2 | `NationSheet` & `WorldSheets` 模块化拆解与面板秒开优化 | 拆解 3,708 行 `NationSheet` 与 2,854 行 `WorldSheets` 高频界面文件，削减点开国家/军政/史册弹窗时的主线程即时遍历排序尖峰（严守 `UI_DESIGN_SPEC.md`） | 反重力界面重构 | 待启动 |
+| 42.0.2 | `WorldSheets` 政务高频弹窗四模块拆解与面板零分配提速 | 将 2,854 行 `WorldSheets` 拆分为 `WorldSheets`（219 行）、`MilitarySheets`（830 行）、`DiplomacySheets`（548 行）、`ChronicleSheets`（1,280 行）四大顶层模块，消除列国榜与天下大势面板打开时的临时数组分配与重复极值扫描（严守 `UI_DESIGN_SPEC.md`） | 反重力界面重构 | 已提交 |
 | 42.0.3 | 38/38 全精雕巡览覆盖、全量门禁与十版总验收 | 扩充 `ShotTour` 覆盖武士、弓弩、战象、步枪兵、装甲车、商船及四大名城新地标，跑通 38/38 精雕探针、55/55 城建探针、684 Core 测试与质量门禁，待 `v41.9.3` 有安装包后十版合推 | 反重力 + Codex 联验 | 待启动 |
 
 [上一批十版](#batch592) · [对照原计划](#sandbox445) · [玩家更新志](../CHANGELOG.md)

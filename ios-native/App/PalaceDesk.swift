@@ -10,17 +10,27 @@ struct PalaceDatedRows<Item: Identifiable, RowContent: View>: View {
     var body: some View {
         let calendar = Calendar.current
         let groups = Dictionary(grouping: items) { calendar.startOfDay(for: $0[keyPath: date]) }
-        LazyVStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                 Text(day, format: .dateTime.year().month().day())
-                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .padding(.horizontal, 2)
                 Group2 {
                     let entries = groups[day] ?? []
-                    ForEach(entries) { element in
-                        if element.id != entries.first?.id { Divider2() }
-                        row(element)
+                    VStack(spacing: 0) {
+                        ForEach(entries) { element in
+                            if element.id != entries.first?.id {
+                                Rectangle()
+                                    .fill(Theme.hairline)
+                                    .frame(height: 0.75)
+                                    .padding(.horizontal, GiltTokens.Space.cardPadding)
+                            }
+                            row(element)
+                                .padding(.horizontal, GiltTokens.Space.cardPadding)
+                        }
                     }
-                    .padding(.horizontal, 12)
                 }
             }
         }
@@ -60,46 +70,77 @@ struct PalaceDesk: View {
             guard status.total > 0 else { return label }
             return label + " · " + (Double(status.committed) / Double(status.total)).formatted(.percent.precision(.fractionLength(0)))
         }
-        if let next = platform.updateInfo, next.hasAppUpdate { return "新版 \(next.latestVersion)" }
+        if let next = platform.updateInfo, next.hasAppUpdate { return "新版 v\(next.latestVersion)" }
         if hotPack.hasPendingUpdate { return "资源可更新" }
-        return "当前 \(OnlinePlatform.currentVersionString)"
+        return "当前 v\(OnlinePlatform.currentVersionString)"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Group2 {
-                latest.padding(.horizontal, 12)
-                Divider2()
-                let tiles = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                tiles {
-                    tile("跨设备同步", detail: syncText, glyph: .swap, action: onSync)
-                    tile("版本下载", detail: downloadText, glyph: .export, action: onDownloads)
+        let inset = GiltTokens.Space.cardPadding
+        let stackTiles = typeSize.isAccessibilitySize
+        Group2 {
+            VStack(spacing: 0) {
+                latest
+                    .padding(.horizontal, inset)
+
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.75)
+                    .padding(.horizontal, inset)
+
+                if stackTiles {
+                    VStack(spacing: 0) {
+                        deskTile("跨设备同步", detail: syncText, glyph: .swap, action: onSync)
+                            .padding(.horizontal, inset)
+                        Rectangle()
+                            .fill(Theme.hairline)
+                            .frame(height: 0.75)
+                            .padding(.horizontal, inset)
+                        deskTile("版本下载", detail: downloadText, glyph: .export, action: onDownloads)
+                            .padding(.horizontal, inset)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        deskTile("跨设备同步", detail: syncText, glyph: .swap, action: onSync)
+                            .padding(.leading, inset)
+                            .padding(.trailing, 12)
+                        Rectangle()
+                            .fill(Theme.hairline)
+                            .frame(width: 0.75)
+                            .padding(.vertical, 12)
+                        deskTile("版本下载", detail: downloadText, glyph: .export, action: onDownloads)
+                            .padding(.leading, 12)
+                            .padding(.trailing, inset)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12)
-                Divider2()
+
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.75)
+                    .padding(.horizontal, inset)
+
                 Button {
                     switch model.palaceRecovery {
                     case .failed, .interrupted: onSync()
                     default: onArchive()
                     }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
                         PalaceRecoveryLine(recovery: model.palaceRecovery)
-                        PhosphorIcon(glyph: .chevronRight, size: 16, weight: .light)
+                        PhosphorIcon(glyph: .chevronRight, size: 15, weight: .light)
                             .foregroundStyle(Theme.ink2)
                     }
                     .frame(minHeight: 48)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 12)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltRow)
                 .disabled(model.palaceRecovery.busy)
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
+        .padding(.horizontal, Theme.Layout.pageInset)
         .task {
             guard !playing else { return }
             let main = GameModel.saveURL, backup = GameModel.backupSaveURL
@@ -114,37 +155,75 @@ struct PalaceDesk: View {
     }
 
     @ViewBuilder private var latest: some View {
+        let thumbRadius = GiltTokens.Radius.chip
         if playing || first != nil {
             Button {
                 onResume(playing ? nil : first)
             } label: {
-                HStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 14) {
                     if !typeSize.isAccessibilitySize {
+                        let thumbShape = RoundedRectangle(cornerRadius: thumbRadius, style: .continuous)
                         if !playing, let image = first?.image {
-                            Image(decorative: image, scale: 1).resizable().scaledToFit()
-                                .frame(width: 72, height: 52)
-                                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            Image(decorative: image, scale: 1)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 76, height: 54)
+                                .clipShape(thumbShape)
+                                .overlay(thumbShape.strokeBorder(Theme.hairline, lineWidth: 0.75))
                         } else {
-                            PhosphorIcon(glyph: .globe, size: 28, weight: .light)
-                                .foregroundStyle(Theme.goldDeep)
-                                .frame(width: 44, height: 52)
+                            ZStack {
+                                thumbShape.fill(Theme.wash)
+                                PhosphorIcon(glyph: .globe, size: 24, weight: .light)
+                                    .foregroundStyle(Theme.goldDeep)
+                            }
+                            .frame(width: 54, height: 54)
+                            .overlay(thumbShape.strokeBorder(Theme.hairline, lineWidth: 0.75))
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(playing ? "当前世界" : (first?.id == "backup" ? "上次备份" : "最近存档"))
-                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
                         Text(playing ? "返回舆图" : (first?.title ?? "继续游戏"))
-                            .font(Theme.serif(19)).foregroundStyle(Theme.ink)
+                            .font(Theme.serif(18))
+                            .foregroundStyle(Theme.ink)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(playing ? (model.state?.dateText ?? "") : (first?.dateText ?? ""))
-                            .font(Theme.label).foregroundStyle(Theme.ink2)
-                        if !playing, let date = first?.saved {
-                            Text(date, format: .dateTime.month().day().hour().minute())
-                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        if playing {
+                            if let dateText = model.state?.dateText, !dateText.isEmpty {
+                                Text(dateText)
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                            }
+                        } else {
+                            let dateText = first?.dateText ?? ""
+                            if !dateText.isEmpty {
+                                Text(dateText)
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                            }
+                            if let date = first?.saved {
+                                Text(date, format: .dateTime.month().day().hour().minute())
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    PhosphorIcon(glyph: .play, size: 22, weight: .fill).foregroundStyle(Theme.tealInk)
+
+                    ZStack {
+                        RoundedRectangle(cornerRadius: thumbRadius, style: .continuous)
+                            .fill(Theme.wash)
+                        PhosphorIcon(glyph: .play, size: 16, weight: .fill)
+                            .foregroundStyle(Theme.tealInk)
+                    }
+                    .frame(width: 36, height: 36)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: thumbRadius, style: .continuous)
+                            .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                    )
                 }
                 .padding(.vertical, 14)
                 .contentShape(Rectangle())
@@ -152,26 +231,48 @@ struct PalaceDesk: View {
             .buttonStyle(.giltRow)
             .accessibilityHint(playing ? "回到当前地图" : "继续这份进度")
         } else if let recent {
-            Text(recent.needsRecovery ? "有存档需要核对，请在下方恢复进度。" : "尚无本机存档。可先同步云档，或新建世界。")
-                .font(Theme.body).foregroundStyle(Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("最近存档")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                Text(recent.needsRecovery ? "有存档需要核对，请在下方恢复进度。" : "尚无本机存档，可先同步云档或新建世界。")
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .padding(.vertical, 10)
         } else {
-            ProgressView("核对本机进度").frame(minHeight: 72)
+            HStack(spacing: 10) {
+                InkBusy().frame(width: 22, height: 22)
+                Text("正在核对本机进度…")
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.ink2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .padding(.vertical, 10)
         }
     }
 
-    private func tile(_ title: String, detail: String, glyph: PhosphorGlyph, action: @escaping () -> Void) -> some View {
+    private func deskTile(_ title: String, detail: String, glyph: PhosphorGlyph, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    PhosphorIcon(glyph: glyph, size: 17, weight: .light).foregroundStyle(Theme.tealInk)
-                    Text(title).font(Theme.section).foregroundStyle(Theme.ink)
+                HStack(alignment: .center, spacing: 7) {
+                    PhosphorIcon(glyph: glyph, size: 16, weight: .light)
+                        .foregroundStyle(Theme.tealInk)
+                    Text(title)
+                        .font(Theme.serif(15.5))
+                        .foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(detail).font(Theme.caption).foregroundStyle(Theme.ink2)
+                Text(detail)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)
@@ -181,12 +282,22 @@ struct PalaceDesk: View {
 struct PalaceRecoveryLine: View {
     let recovery: PalaceRecovery
     var body: some View {
-        HStack(spacing: 10) {
-            if recovery.busy { ProgressView() }
-            else { PhosphorIcon(glyph: .archive, size: 18, weight: .light).foregroundStyle(Theme.tealInk) }
+        HStack(alignment: .center, spacing: 11) {
+            if recovery.busy {
+                ProgressView()
+                    .frame(width: 20, height: 20)
+            } else {
+                PhosphorIcon(glyph: .archive, size: 17, weight: .light)
+                    .foregroundStyle(Theme.tealInk)
+                    .frame(width: 20, height: 20)
+            }
             VStack(alignment: .leading, spacing: 3) {
-                Text("恢复进度").font(Theme.section).foregroundStyle(Theme.ink)
-                Text(recovery.rawValue).font(Theme.caption).foregroundStyle(Theme.ink2)
+                Text("恢复进度")
+                    .font(Theme.serif(15.5))
+                    .foregroundStyle(Theme.ink)
+                Text(recovery.rawValue)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -228,17 +339,19 @@ struct PalaceRecoveryLine: View {
             }
             .confirmationDialog("选择要继续的进度",
                 isPresented: Binding(get: { card != nil }, set: { if !$0 { card = nil } }),
-                titleVisibility: .visible, presenting: card) { saved in
-                    Button("保留本机副本，打开云档") { open(saved) }
-                    Button("继续保留当前进度", role: .cancel) {}
-                } message: { saved in
-                    Text(text(for: saved))
+                titleVisibility: .visible) {
+                if let remote = card {
+                    Button("保留本机并打开云端") { card = nil; open(remote) }
                 }
+                Button("留在本机", role: .cancel) { card = nil }
+            } message: {
+                if let remote = card { Text(text(for: remote)) }
+            }
     }
 }
 
 extension View {
-    @MainActor func palaceRestoreConfirmation(card: Binding<CloudSaveCard?>, model: GameModel,
+    func palaceRestoreConfirmation(card: Binding<CloudSaveCard?>, model: GameModel,
                                    open: @escaping (CloudSaveCard) -> Void) -> some View {
         modifier(PalaceRestoreConfirmation(card: card, model: model, open: open))
     }

@@ -205,85 +205,87 @@ struct NationHistoryTab: View {
         let stNation = (model.state?.nations.indices.contains(nation) == true) ? model.state?.nations[nation] : nil
         let metaNation = (model.map?.meta.nations.indices.contains(nation) == true) ? model.map?.meta.nations[nation] : nil
         let lex = LocalizationEngine.lexicon(culture: stNation?.culture ?? metaNation?.culture, polity: stNation?.polity ?? metaNation?.polity, style: nil)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                ArtEmblem(image: BundleArt.sealChronicle, size: 34, fallback: .chronicle)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(report.nationName) · \(lex.chronicleLabel)").font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("凡传 \(max(1, report.totalReigns)) 任 · 历史极盛 \(report.peakProvinces) \(lex.adminUnit) · 现领 \(report.currentProvinces) \(lex.adminUnit)")
-                        .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-                }
-                Spacer(minLength: 4)
-                if report.capitalProvince >= 0 {
-                    Button { locateProvince(report.capitalProvince) } label: {
-                        HStack(spacing: 4) {
-                            InkIcon(glyph: .locate, size: 13, weight: 1.7)
-                            Text("定位都城").font(Theme.caption)
+        return Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ArtEmblem(image: BundleArt.sealChronicle, size: 34, fallback: .chronicle)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(report.nationName) · \(lex.chronicleLabel)").font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1)
+                        Text("凡传 \(max(1, report.totalReigns)) 任 · 历史极盛 \(report.peakProvinces) \(lex.adminUnit) · 现领 \(report.currentProvinces) \(lex.adminUnit)")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                    }
+                    Spacer(minLength: 4)
+                    if report.capitalProvince >= 0 {
+                        Button { locateProvince(report.capitalProvince) } label: {
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: .locate, size: 13, weight: 1.7)
+                                Text("定位都城").font(Theme.caption)
+                            }
+                            .foregroundStyle(Theme.seal)
+                            .padding(.horizontal, 10).frame(height: 32)
+                            .background(Theme.seal.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.seal.opacity(0.32), lineWidth: 0.75))
                         }
-                        .foregroundStyle(Theme.seal)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(Theme.seal.opacity(0.09), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.seal.opacity(0.3), lineWidth: 0.8))
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                if let onOpenReplay {
+                    Button {
+                        GameFeel.shared.tap()
+                        onOpenReplay()
+                    } label: {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .replay, size: 15, weight: 1.8)
+                            Text("开启山河回放 · 追溯历代疆域演变").font(Theme.label)
+                            Spacer()
+                            InkIcon(glyph: .chevronRight, size: 12, weight: 1.7)
+                        }
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 12).frame(height: 38)
+                        .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                 }
             }
-            if let onOpenReplay {
-                Button {
-                    GameFeel.shared.tap()
-                    onOpenReplay()
-                } label: {
-                    HStack(spacing: 8) {
-                        InkIcon(glyph: .replay, size: 15, weight: 1.8)
-                        Text("开启山河回放 · 追溯历代疆域演变").font(Theme.label)
-                        Spacer()
-                        InkIcon(glyph: .chevronRight, size: 12, weight: 1.7)
-                    }
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 12).frame(height: 36)
-                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(PressStyle())
-            }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(14)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     private func reignTerritoryChart(_ report: NationReignsReport) -> some View {
         let shown = Array(report.reigns.suffix(12))
         let maxPeak = max(1, shown.map(\.peakProvinces).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("历代疆域规模").font(Theme.section).foregroundStyle(Theme.ink)
-                Spacer()
-                Text("峰值 \(report.peakProvinces) 州（点击柱条定位）").font(Theme.caption).foregroundStyle(Theme.ink2)
-            }
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, r in
-                    let h = max(8, CGFloat(max(0, r.peakProvinces)) / CGFloat(maxPeak) * 58)
-                    let isStrong = r.order == report.strongestOrder
-                    Button {
-                        withAnimation(Motion.panel) { expandedReign = r.id }
-                        if r.capitalProvince >= 0 { locateProvince(r.capitalProvince) }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Text("\(r.peakProvinces)").font(Theme.caption).foregroundStyle(isStrong ? Theme.tealInk : Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(r.active ? Theme.tealInk : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
-                                .frame(maxWidth: 20).frame(height: h)
-                            Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.tealInk : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    }
-                    .buttonStyle(.giltRow)
+        return Group2 {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("历代疆域规模").font(Theme.section).foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text("峰值 \(report.peakProvinces) 州（点击柱条定位）").font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, r in
+                        let h = max(8, CGFloat(max(0, r.peakProvinces)) / CGFloat(maxPeak) * 58)
+                        let isStrong = r.order == report.strongestOrder
+                        Button {
+                            withAnimation(Motion.panel) { expandedReign = r.id }
+                            if r.capitalProvince >= 0 { locateProvince(r.capitalProvince) }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text("\(r.peakProvinces)").font(Theme.caption).foregroundStyle(isStrong ? Theme.tealInk : Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(r.active ? Theme.tealInk : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
+                                    .frame(maxWidth: 20).frame(height: h)
+                                Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.tealInk : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        }
+                        .buttonStyle(.giltRow)
+                    }
+                }
+                .frame(height: 92)
             }
-            .frame(height: 92)
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(14)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
@@ -299,8 +301,9 @@ struct NationHistoryTab: View {
         let deltaText = reign.deltaProvinces > 0 ? "+\(reign.deltaProvinces) 州" : reign.deltaProvinces < 0 ? "\(reign.deltaProvinces) 州" : "持平"
         let deltaColor: Color = reign.deltaProvinces > 0 ? Theme.jade : reign.deltaProvinces < 0 ? Theme.seal : Theme.ink2
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // 卡片头部：世次、尊号、姓名、强势等级、一键定位
+        return Group2 {
+            VStack(alignment: .leading, spacing: 0) {
+                // 卡片头部：世次、尊号、姓名、强势等级、一键定位
             Button {
                 GameFeel.shared.tap()
                 withAnimation(Motion.panel) { expandedReign = isOpen ? nil : reign.id }
@@ -443,11 +446,11 @@ struct NationHistoryTab: View {
                         .background(Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
-                .padding(.horizontal, 13).padding(.vertical, 11)
+                .padding(.horizontal, GiltTokens.Space.cardPadding).padding(.vertical, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .paperCard(tint: reign.active ? Theme.tealInk : nil)
+        }
     }
 
     private func skillBadge(_ label: String, _ value: Double) -> some View {
@@ -457,8 +460,8 @@ struct NationHistoryTab: View {
             Text("\(v)").font(Theme.body).foregroundStyle(c).monospacedDigit()
             Text(label).font(Theme.caption).foregroundStyle(Theme.ink2)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 5)
-        .background(Theme.paper.opacity(0.7), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line.opacity(0.7), lineWidth: 0.7))
+        .frame(maxWidth: .infinity).padding(.vertical, 6)
+        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
     }
 }

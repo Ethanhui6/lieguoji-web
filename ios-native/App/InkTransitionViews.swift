@@ -292,10 +292,10 @@ struct HoldToBurnConfirmButton: View {
                 Spacer(minLength: 6)
                 Text(pressing ? "灼印中" : "长按确认")
                     .font(Theme.sans(10.5))
-                    .foregroundStyle(pressing ? Theme.onAccent : Theme.seal)
+                    .foregroundStyle(pressing ? Theme.onSemanticFill : Theme.seal)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(pressing ? Theme.seal : Theme.seal.opacity(0.11), in: Capsule())
+                    .background(pressing ? Theme.seal : Theme.seal.opacity(0.11), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)

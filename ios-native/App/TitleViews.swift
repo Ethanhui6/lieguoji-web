@@ -588,15 +588,12 @@ struct TitleView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
 
-                // 窄屏按格换行，不用缩小楷体来硬塞四个入口。
+                // 窄屏按格换行，不用缩小楷体来硬塞四个入口；四格保持等权沉静墨色，不单独高亮某一格。
                 LazyVGrid(columns: toolColumns, spacing: 0) {
                     titleUtilityItem(title: "导入存档", glyph: .fileArrowDown) { importing = true }
                     titleUtilityItem(title: "世界卷宗", glyph: .books) { activeSheet = .archive }
                     titleUtilityItem(title: "游戏设置", glyph: .settings) { activeSheet = .settings }
-                    titleUtilityItem(
-                        title: "史官行宫", glyph: .house,
-                        highlight: platform.hasPendingBadge || hotPack.hasPendingUpdate
-                    ) {
+                    titleUtilityItem(title: "史官行宫", glyph: .house) {
                         activeSheet = .hub("profile")
                     }
                 }
@@ -806,36 +803,20 @@ struct TitleView: View {
     }
 
     @ViewBuilder
-    private func titleUtilityItem(title: String, glyph: PhosphorGlyph, highlight: Bool = false, action: @escaping () -> Void) -> some View {
+    private func titleUtilityItem(title: String, glyph: PhosphorGlyph, action: @escaping () -> Void) -> some View {
         Button {
             action()
         } label: {
             VStack(spacing: 4) {
-                PhosphorIcon(glyph: glyph, size: 18, weight: highlight ? .fill : .light)
-                    .foregroundStyle(highlight ? Theme.tealInk : Theme.ink2)
+                PhosphorIcon(glyph: glyph, size: 18, weight: .light)
+                    .foregroundStyle(Theme.ink2)
                 Text(title)
                     .font(GiltTokens.Typography.label)
-                    .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
+                    .foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.dockHeight)
-            .background {
-                if highlight {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                            .fill(Theme.wash)
-                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                            .fill(GiltTokens.Palette.mark)
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                            .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8)
-                    )
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)

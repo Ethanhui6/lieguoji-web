@@ -706,10 +706,10 @@ struct ComputeRouteSheet: View {
                         }
                         .buttonStyle(.giltSubtle)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                    .padding(.horizontal, GiltTokens.Space.cardPadding)
+                    .padding(.vertical, 10)
+                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).strokeBorder(Theme.seal.opacity(0.32), lineWidth: 0.75))
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
 
@@ -735,9 +735,9 @@ struct ComputeRouteSheet: View {
                             Text("当前引擎")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.jade)
-                                .frame(width: 72, height: 34)
-                                .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+                                .frame(width: 74, height: 34)
+                                .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.jade.opacity(0.32), lineWidth: 0.75))
                         } else {
                             Button {
                                 GameFeel.shared.tap()
@@ -749,15 +749,15 @@ struct ComputeRouteSheet: View {
                                 Text("切回本机")
                                     .font(Theme.caption)
                                     .foregroundStyle(Theme.onSemanticFill)
-                                    .frame(width: 72, height: 34)
-                                    .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .frame(width: 74, height: 34)
+                                    .background(Theme.jade, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, GiltTokens.Space.cardPadding)
                     .padding(.vertical, 12)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -891,7 +891,6 @@ struct ComputeRouteSheet: View {
                         .font(Theme.serif(14.5))
                         .foregroundStyle(isCurrent ? Theme.tealInk : Theme.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                     if !route.tag.isEmpty {
                         PaperTag(text: route.tag, color: isCurrent ? Theme.tealInk : Theme.ink2, size: 10)
                     }
@@ -901,7 +900,6 @@ struct ComputeRouteSheet: View {
                     .foregroundStyle(Theme.ink2)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
 
             Spacer(minLength: 6)
@@ -911,7 +909,7 @@ struct ComputeRouteSheet: View {
                 .foregroundStyle(st.color)
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 46, alignment: .trailing)
 
             if isCurrent {
@@ -919,9 +917,9 @@ struct ComputeRouteSheet: View {
                     .font(Theme.caption)
                     .foregroundStyle(Theme.jade)
                     .lineLimit(1)
-                    .frame(width: 72, height: 34)
-                    .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+                    .frame(width: 74, height: 34)
+                    .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.jade.opacity(0.32), lineWidth: 0.75))
             } else {
                 Button {
                     guard switchingId == nil && !model.routeSwitchBusy else { return }
@@ -939,10 +937,14 @@ struct ComputeRouteSheet: View {
                         .font(Theme.caption)
                         .foregroundStyle((switchingId != nil && !isBusy) ? Theme.ink2 : Theme.onAccent)
                         .lineLimit(1)
-                        .frame(width: 72, height: 34)
+                        .frame(width: 74, height: 34)
                         .background(
-                            (switchingId != nil && !isBusy) ? Theme.wash : Theme.commandSurface.opacity(isBusy ? 0.72 : 1),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            (switchingId != nil && !isBusy) ? Theme.wash : Theme.commandSurface,
+                            in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                .strokeBorder((switchingId != nil && !isBusy) ? Theme.hairline : Color.clear, lineWidth: 0.75)
                         )
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -951,7 +953,7 @@ struct ComputeRouteSheet: View {
                 .disabled(switchingId != nil || model.routeSwitchBusy)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, GiltTokens.Space.cardPadding)
         .padding(.vertical, 11)
     }
 }
@@ -1089,9 +1091,9 @@ struct GameSeasonBadge: View {
             .font(Theme.sans(11))
             .foregroundStyle(Theme.ink2)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, tight ? 5 : 6).padding(.vertical, 1.5)
-            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+            .padding(.horizontal, tight ? 6 : 7).padding(.vertical, 2)
+            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
             .animation(Motion.fade, value: s.rawValue)
     }
 }

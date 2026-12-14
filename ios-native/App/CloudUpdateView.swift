@@ -76,10 +76,10 @@ struct HotpatchSyncBanner: View {
                 }
                 SongProgressRibbon(progress: min(1.0, max(0.0, hotPack.progress)))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Theme.paperLight.opacity(0.96), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Theme.paperLight.opacity(0.96), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
         }
     }
 }
@@ -113,67 +113,61 @@ struct HotUpdateSheet: View {
                     )
 
                     if let m = hotPack.manifest {
-                        // 宋版双线总览卷卡
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .center, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(hotPack.hasPendingUpdate ? "待同步典藏资源包" : "本地典藏包已是最新")
-                                        .font(Theme.serif(16.5))
-                                        .foregroundStyle(Theme.ink)
-                                    Text(hotPack.hasPendingUpdate ? hotPack.pendingSummaryText : "完整体积 \(HotPackManager.formatBytes(m.totalBytes))（\(m.files.count) 项）")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink2)
-                                        .monospacedDigit()
+                        // 总览浮卡（Brass Fretlight Group2 单层发丝边）
+                        Group2 {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .center, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(hotPack.hasPendingUpdate ? "待同步典藏资源包" : "本地典藏包已是最新")
+                                            .font(Theme.serif(16.5))
+                                            .foregroundStyle(Theme.ink)
+                                        Text(hotPack.hasPendingUpdate ? hotPack.pendingSummaryText : "完整体积 \(HotPackManager.formatBytes(m.totalBytes))（\(m.files.count) 项）")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                            .monospacedDigit()
+                                    }
+                                    Spacer(minLength: 6)
+                                    PaperTag(
+                                        text: hotPack.hasPendingUpdate ? "免换包热更" : "已同步",
+                                        color: hotPack.hasPendingUpdate ? Theme.seal : Theme.jade,
+                                        size: 11
+                                    )
                                 }
-                                Spacer(minLength: 6)
-                                PaperTag(
-                                    text: hotPack.hasPendingUpdate ? "免换包热更" : "已同步",
-                                    color: hotPack.hasPendingUpdate ? Theme.seal : Theme.jade,
-                                    size: 11
-                                )
-                            }
 
-                            Divider2()
+                                Rectangle().fill(Theme.hairline).frame(height: 0.75)
 
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("加速线路")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink2)
-                                    Text(hotPack.activeCDNName.isEmpty ? "多源边缘自动择优" : hotPack.activeCDNName)
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("加速线路")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                        Text(hotPack.activeCDNName.isEmpty ? "多源边缘自动择优" : hotPack.activeCDNName)
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.jade)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text("校验方式")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                        Text("多路断点续传 · SHA256 差分")
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.ink)
+                                            .lineLimit(1)
+                                    }
+                                }
+
+                                if !m.summary.isEmpty {
+                                    Rectangle().fill(Theme.hairline).frame(height: 0.75)
+                                    Text(m.summary)
                                         .font(Theme.label)
-                                        .foregroundStyle(Theme.jade)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text("校验方式")
-                                        .font(Theme.caption)
                                         .foregroundStyle(Theme.ink2)
-                                    Text("多路断点续传 · SHA256 差分")
-                                        .font(Theme.label)
-                                        .foregroundStyle(Theme.ink)
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-
-                            if !m.summary.isEmpty {
-                                Divider2()
-                                Text(m.summary)
-                                    .font(Theme.label)
-                                    .foregroundStyle(Theme.ink2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                            .padding(GiltTokens.Space.cardPadding)
                         }
-                        .padding(14)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                                .padding(2.5)
-                                .allowsHitTesting(false)
-                        )
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                         // 实时满速传输仪表卡
@@ -204,44 +198,50 @@ struct HotUpdateSheet: View {
                         .padding(.horizontal, Theme.Layout.sectionInset)
                         Group2 {
                             ForEach(Array(m.modules.enumerated()), id: \.element.id) { idx, mod in
-                                if idx > 0 { Divider2() }
+                                if idx > 0 {
+                                    Rectangle()
+                                        .fill(Theme.hairline)
+                                        .frame(height: 0.75)
+                                        .padding(.horizontal, GiltTokens.Space.cardPadding)
+                                }
                                 let checked = hotPack.isModuleSelected(mod.id)
                                 Button {
                                     guard !hotPack.updating else { return }
                                     GameFeel.shared.tap()
                                     hotPack.toggleModule(mod.id)
                                 } label: {
-                                    HStack(alignment: .center, spacing: 10) {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    HStack(alignment: .center, spacing: 12) {
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                                             .fill(checked ? Theme.commandSurface : Color.clear)
-                                            .frame(width: 18, height: 18)
+                                            .frame(width: 20, height: 20)
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .stroke(checked ? Theme.commandSurface : Theme.ink2.opacity(0.45), lineWidth: 1.2)
+                                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                    .strokeBorder(checked ? Theme.commandSurface : Theme.ink2.opacity(0.45), lineWidth: 1.2)
                                             )
                                             .overlay {
                                                 if checked {
-                                                    PhosphorIcon(glyph: .check, size: 10, weight: .fill)
+                                                    PhosphorIcon(glyph: .check, size: 11, weight: .fill)
                                                         .foregroundStyle(Theme.onAccent)
                                                 }
                                             }
-                                        VStack(alignment: .leading, spacing: 2.5) {
+                                        VStack(alignment: .leading, spacing: 3) {
                                             Text(mod.name)
                                                 .font(Theme.serif(15))
                                                 .foregroundStyle(checked ? Theme.ink : Theme.ink2)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.82)
+                                                .lineLimit(2)
+                                                .fixedSize(horizontal: false, vertical: true)
                                             Text(mod.detail)
                                                 .font(Theme.caption)
                                                 .foregroundStyle(Theme.ink2)
                                                 .lineLimit(2)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                         Spacer(minLength: 8)
                                         EditorialValueText(mod.sizeText, size: 14.5, color: checked ? Theme.ink : Theme.ink2)
                                             .fixedSize(horizontal: true, vertical: false)
                                     }
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, GiltTokens.Space.cardPadding)
+                                    .padding(.vertical, 12)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.giltRow)
@@ -317,81 +317,82 @@ struct HotUpdateSheet: View {
     }
 
     private var hotDownloadTelemetryCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if hotPack.updating && !speedText.isEmpty {
-                    Text(speedText)
-                        .font(Theme.serif(19))
-                        .foregroundStyle(Theme.tealInk)
-                        .monospacedDigit()
-                } else {
-                    let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
-                    Text(hotPack.progress >= 1 ? "同步完成" : "\(hpPct)%")
-                        .font(Theme.serif(17))
-                        .foregroundStyle(hotPack.progress >= 1 ? Theme.jade : Theme.ink)
-                        .monospacedDigit()
-                }
-                if !progressBytesText.isEmpty {
-                    Text(progressBytesText)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
-                }
-                Spacer(minLength: 6)
-                if hotPack.updating {
-                    Button {
-                        GameFeel.shared.tap()
-                        hotPack.cancelHotUpdate()
-                    } label: {
-                        Text("暂停")
-                            .font(Theme.caption)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if hotPack.updating && !speedText.isEmpty {
+                        Text(speedText)
+                            .font(Theme.serif(19))
                             .foregroundStyle(Theme.tealInk)
-                            .padding(.horizontal, 9).padding(.vertical, 3.5)
-                            .background(Theme.tealInk.opacity(0.08), in: Capsule())
+                            .monospacedDigit()
+                    } else {
+                        let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
+                        Text(hotPack.progress >= 1 ? "同步完成" : "\(hpPct)%")
+                            .font(Theme.serif(17))
+                            .foregroundStyle(hotPack.progress >= 1 ? Theme.jade : Theme.ink)
+                            .monospacedDigit()
                     }
-                    .buttonStyle(.giltRow)
-                }
-            }
-
-            SongProgressRibbon(progress: hotPack.progress)
-
-            VStack(alignment: .leading, spacing: 5) {
-                if !hotPack.activeCDNName.isEmpty {
-                    HStack(spacing: 6) {
-                        Text(hotPack.activeCDNName)
+                    if !progressBytesText.isEmpty {
+                        Text(progressBytesText)
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.jade)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(Theme.jade.opacity(0.09), in: Capsule())
-                        Spacer(minLength: 4)
-                        if hotPack.updating {
-                            Text("\(Int(hotPack.progress * 100))%")
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 6)
+                    if hotPack.updating {
+                        Button {
+                            GameFeel.shared.tap()
+                            hotPack.cancelHotUpdate()
+                        } label: {
+                            Text("暂停")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.tealInk)
-                                .monospacedDigit()
-                                .fixedSize()
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 34)
+                                .background(Theme.tealInk.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        .strokeBorder(Theme.tealInk.opacity(0.28), lineWidth: 0.75)
+                                )
                         }
+                        .buttonStyle(.giltRow)
                     }
                 }
-                if !hotPack.statusMessage.isEmpty {
-                    Text(hotPack.statusMessage)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+
+                SongProgressRibbon(progress: hotPack.progress)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    if !hotPack.activeCDNName.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(hotPack.activeCDNName)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.jade)
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            Spacer(minLength: 4)
+                            if hotPack.updating {
+                                Text("\(Int(hotPack.progress * 100))%")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.tealInk)
+                                    .monospacedDigit()
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                    if !hotPack.statusMessage.isEmpty {
+                        Text(hotPack.statusMessage)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(13)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(hotPack.updating ? Theme.tealInk.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
-        )
     }
 
     private var activeAssetSelfCheckSection: some View {
@@ -411,7 +412,12 @@ struct HotUpdateSheet: View {
             }
             Group2 {
                 ForEach(Array(hotPack.activeAssetReport.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 { Divider2() }
+                    if idx > 0 {
+                        Rectangle()
+                            .fill(Theme.hairline)
+                            .frame(height: 0.75)
+                            .padding(.horizontal, GiltTokens.Space.cardPadding)
+                    }
                     HStack(alignment: .top, spacing: 10) {
                         Circle()
                             .fill(item.active ? Theme.jade : Theme.ink2.opacity(0.30))
@@ -449,8 +455,8 @@ struct HotUpdateSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, GiltTokens.Space.cardPadding)
+                    .padding(.vertical, 10)
                 }
             }
         }
@@ -698,119 +704,113 @@ struct CloudUpdateSheet: View {
     }
 
     private func versionHeroCard(_ info: AppUpdateInfo) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("当前版本").font(Theme.caption).foregroundStyle(Theme.ink2)
-                    Text("v\(info.currentVersion)")
-                        .font(Theme.serif(17))
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
-                }
-                PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
-                    .foregroundStyle(Theme.tealInk)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("云端新版").font(Theme.caption).foregroundStyle(Theme.tealInk)
-                    Text("v\(info.latestVersion)")
-                        .font(Theme.serif(19))
+        Group2 {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前版本").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        Text("v\(info.currentVersion)")
+                            .font(Theme.serif(17))
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
                         .foregroundStyle(Theme.tealInk)
-                        .monospacedDigit()
-                }
-                Spacer(minLength: 6)
-                VStack(alignment: .trailing, spacing: 3) {
-                    PaperTag(text: "多源并发加速", color: Theme.jade, size: 10.5)
-                    Text(String(format: "%.1f MB · Build %d", info.ipaSizeMB, info.latestBuild))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
-                }
-            }
-
-            Divider2()
-
-            HStack(spacing: 12) {
-                HStack(spacing: 5) {
-                    PhosphorIcon(glyph: .calendar, size: 12.5, weight: .light).foregroundStyle(Theme.ink2)
-                    Text(info.releaseDate.isEmpty ? "正式版" : info.releaseDate)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
-                }
-                Spacer(minLength: 6)
-                if !platform.activeDownloadNode.isEmpty {
-                    HStack(spacing: 4) {
-                        Circle().fill(Theme.jade).frame(width: 5.5, height: 5.5)
-                        Text(platform.activeDownloadNode)
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.jade)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("云端新版").font(Theme.caption).foregroundStyle(Theme.tealInk)
+                        Text("v\(info.latestVersion)")
+                            .font(Theme.serif(19))
+                            .foregroundStyle(Theme.tealInk)
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
-                } else if let best = platform.mirrorResults.first(where: { $0.ok }) {
-                    HStack(spacing: 4) {
-                        Circle().fill(Theme.jade).frame(width: 5.5, height: 5.5)
-                        Text("优选：\(best.name)")
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        PaperTag(text: "多源并发加速", color: Theme.jade, size: 10.5)
+                        Text(String(format: "%.1f MB · Build %d", info.ipaSizeMB, info.latestBuild))
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.jade)
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
                             .lineLimit(1)
                     }
                 }
+
+                Rectangle().fill(Theme.hairline).frame(height: 0.75)
+
+                HStack(spacing: 12) {
+                    HStack(spacing: 5) {
+                        PhosphorIcon(glyph: .calendar, size: 12.5, weight: .light).foregroundStyle(Theme.ink2)
+                        Text(info.releaseDate.isEmpty ? "正式版" : info.releaseDate)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 6)
+                    if !platform.activeDownloadNode.isEmpty {
+                        HStack(spacing: 4) {
+                            Circle().fill(Theme.jade).frame(width: 5.5, height: 5.5)
+                            Text(platform.activeDownloadNode)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.jade)
+                                .lineLimit(1)
+                        }
+                    } else if let best = platform.mirrorResults.first(where: { $0.ok }) {
+                        HStack(spacing: 4) {
+                            Circle().fill(Theme.jade).frame(width: 5.5, height: 5.5)
+                            Text("优选：\(best.name)")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.jade)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(14)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                .strokeBorder(Theme.tealInk.opacity(0.18), lineWidth: 0.5)
-                .padding(2.5)
-                .allowsHitTesting(false)
-        )
     }
 
     private func changelogCard(version: String, date: String, tag: String?, lines: [String], accent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Text("v\(version)")
-                    .font(Theme.serif(16.5))
-                    .foregroundStyle(accent ? Theme.tealInk : Theme.ink)
-                    .monospacedDigit()
-                if let tag, !tag.isEmpty {
-                    PaperTag(text: tag, color: accent ? Theme.tealInk : Theme.ink2, size: 10)
-                }
-                Spacer(minLength: 4)
-                if !date.isEmpty {
-                    Text(date)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Text("v\(version)")
+                        .font(Theme.serif(16.5))
+                        .foregroundStyle(accent ? Theme.tealInk : Theme.ink)
                         .monospacedDigit()
-                }
-            }
-
-            Divider2()
-
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
-                    HStack(alignment: .top, spacing: 7) {
-                        Text("\(idx + 1).")
+                    if let tag, !tag.isEmpty {
+                        PaperTag(text: tag, color: accent ? Theme.tealInk : Theme.ink2, size: 10)
+                    }
+                    Spacer(minLength: 4)
+                    if !date.isEmpty {
+                        Text(date)
                             .font(Theme.caption)
-                            .foregroundStyle(accent ? Theme.tealInk : Theme.ink2)
+                            .foregroundStyle(Theme.ink2)
                             .monospacedDigit()
-                            .frame(width: 16, alignment: .trailing)
-                        Text(line)
-                            .font(Theme.label)
-                            .foregroundStyle(Theme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Rectangle().fill(Theme.hairline).frame(height: 0.75)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
+                        HStack(alignment: .top, spacing: 7) {
+                            Text("\(idx + 1).")
+                                .font(Theme.caption)
+                                .foregroundStyle(accent ? Theme.tealInk : Theme.ink2)
+                                .monospacedDigit()
+                                .frame(width: 18, alignment: .trailing)
+                            Text(line)
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.paperLight.opacity(accent ? 0.96 : 0.78), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(accent ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.75)
-        )
     }
 
     @ViewBuilder
@@ -822,8 +822,8 @@ struct CloudUpdateSheet: View {
             selectedMirrorURL = mirror.url
             copiedLink = false
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(mirror.ok ? (isBest ? Theme.jade : Theme.ink2.opacity(0.65)) : Theme.seal.opacity(0.45))
                         .frame(width: 5.5, height: 5.5)
@@ -831,7 +831,6 @@ struct CloudUpdateSheet: View {
                         .font(Theme.caption)
                         .foregroundStyle(mirror.ok ? (isSelected ? Theme.tealInk : Theme.ink) : Theme.ink2)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.78)
                     Spacer(minLength: 2)
                     if isSelected && mirror.ok {
                         PhosphorIcon(glyph: .check, size: 11, weight: .fill)
@@ -848,31 +847,33 @@ struct CloudUpdateSheet: View {
                             .font(Theme.sans(11.5))
                             .foregroundStyle(Theme.jade)
                             .monospacedDigit()
-                            .padding(.horizontal, 5.5).padding(.vertical, 1.5)
-                            .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         if let ms = mirror.latencyMs {
                             Text("\(ms)ms")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .monospacedDigit()
+                                .lineLimit(1)
                         }
                     }
                 } else {
                     Text(mirror.speedText)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2.opacity(0.65))
+                        .lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(
-                isSelected && mirror.ok ? Theme.tealInk.opacity(0.065) : Theme.paperLight.opacity(0.9),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                isSelected && mirror.ok ? Theme.mark : GiltTokens.Palette.surfaceRaised,
+                in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected && mirror.ok ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: isSelected && mirror.ok ? 1.0 : 0.75)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    .strokeBorder(isSelected && mirror.ok ? Theme.goldRim : Theme.hairline, lineWidth: isSelected && mirror.ok ? 1.0 : 0.75)
             )
             .opacity(mirror.ok ? 1.0 : 0.55)
         }
@@ -940,82 +941,96 @@ struct IPATransferCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let local {
-                Text("v\(local.0) · 构建 \(local.1) · \(local.2 ? "下载分片" : "安装包")")
-                    .font(Theme.body).foregroundStyle(Theme.ink)
-            }
-            if status.total > 0 {
-                if !status.ready {
-                    SongProgressRibbon(progress: platform.downloadProgress)
-                    Text(counter).font(Theme.caption).monospacedDigit()
-                } else {
-                    Text("本地安装包 · \(size(status.total))").font(Theme.caption)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                if let local {
+                    Text("v\(local.0) · 构建 \(local.1) · \(local.2 ? "下载分片" : "安装包")")
+                        .font(Theme.body).foregroundStyle(Theme.ink)
                 }
-            }
-            if let free = status.available {
-                Text("可用空间 \(size(free))").font(Theme.caption).foregroundStyle(Theme.ink2)
-            }
-            if !platform.downloadDetail.isEmpty {
-                Text(platform.downloadDetail)
-                    .font(Theme.caption).foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !platform.downloadingIPA, let expiry = status.expiry {
-                Text("保留至 \(expiry.formatted(date: .abbreviated, time: .shortened))，系统可能提前回收。")
-                    .font(Theme.caption).foregroundStyle(Theme.ink2)
-            }
-            if platform.downloadingIPA {
-                if !status.verifying {
-                    Button(platform.pausingIPA ? "正在暂停…" : "暂停下载") { platform.pauseIPADownload() }
-                        .buttonStyle(.giltStandard).disabled(platform.pausingIPA)
-                }
-                if !platform.activeDownloadNode.isEmpty {
-                    Text(platform.activeDownloadNode).font(Theme.caption).foregroundStyle(Theme.ink2)
-                }
-            } else {
-                Toggle("允许用蜂窝网络下载", isOn: $cellular)
-                    .font(Theme.caption).tint(Theme.jade).disabled(platform.probingMirrors)
-                SealButton(title: label, disabled: platform.probingMirrors) {
-                    if platform.updateInfo == nil {
-                        Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
-                    } else if sameBuild, local?.2 == true, !status.canResume {
-                        storage = true
+                if status.total > 0 {
+                    if !status.ready {
+                        SongProgressRibbon(progress: platform.downloadProgress)
+                        Text(counter).font(Theme.caption).monospacedDigit()
                     } else {
-                        platform.startIPADownload(preferredMirrorURL: preferredMirrorURL)
-                        onOpenDetails?()
+                        Text("本地安装包 · \(size(status.total))").font(Theme.caption)
                     }
                 }
-                if let info = platform.updateInfo,
-                   !IPAIdentity.validDigest(info.ipaSha256?.lowercased() ?? "") {
-                    Text("缺少可校验的摘要。可重新检查版本或用浏览器下载。")
-                        .font(Theme.caption).foregroundStyle(Theme.seal)
-                    Button("重新检查版本") {
-                        Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
-                    }.buttonStyle(.giltSubtle).disabled(platform.checkingUpdate)
+                if let free = status.available {
+                    Text("可用空间 \(size(free))").font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                if !platform.downloadDetail.isEmpty {
+                    Text(platform.downloadDetail)
+                        .font(Theme.caption).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !platform.downloadingIPA, let expiry = status.expiry {
+                    Text("保留至 \(expiry.formatted(date: .abbreviated, time: .shortened))，系统可能提前回收。")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                if platform.downloadingIPA {
+                    if !status.verifying {
+                        Button(platform.pausingIPA ? "正在暂停…" : "暂停下载") { platform.pauseIPADownload() }
+                            .buttonStyle(.giltStandard).disabled(platform.pausingIPA)
+                    }
+                    if !platform.activeDownloadNode.isEmpty {
+                        Text(platform.activeDownloadNode).font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                } else {
+                    Toggle("允许用蜂窝网络下载", isOn: $cellular)
+                        .font(Theme.caption).tint(Theme.jade).disabled(platform.probingMirrors)
+                    SealButton(title: label, disabled: platform.probingMirrors) {
+                        if platform.updateInfo == nil {
+                            Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
+                        } else if sameBuild, local?.2 == true, !status.canResume {
+                            storage = true
+                        } else {
+                            platform.startIPADownload(preferredMirrorURL: preferredMirrorURL)
+                            onOpenDetails?()
+                        }
+                    }
+                    if let info = platform.updateInfo,
+                       !IPAIdentity.validDigest(info.ipaSha256?.lowercased() ?? "") {
+                        Text("缺少可校验的摘要。可重新检查版本或用浏览器下载。")
+                            .font(Theme.caption).foregroundStyle(Theme.seal)
+                        Button("重新检查版本") {
+                            Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
+                        }.buttonStyle(.giltSubtle).disabled(platform.checkingUpdate)
+                    }
+                }
+                HStack {
+                    Button("安装包管理") { storage = true }.buttonStyle(.giltSubtle)
+                    Spacer()
+                    if let file = status.file, !platform.downloadingIPA {
+                        Button(local?.2 == true ? "放弃下载" : "删除安装包") {
+                            deleting = IPAStore.list().first { $0.url == file }
+                            if deleting == nil { platform.refreshIPAStorage() }
+                        }.buttonStyle(.giltSubtle).foregroundStyle(Theme.seal)
+                    }
                 }
             }
-            HStack {
-                Button("安装包管理") { storage = true }.buttonStyle(.giltSubtle)
-                Spacer()
-                if let file = status.file, !platform.downloadingIPA {
-                    Button(local?.2 == true ? "放弃下载" : "删除安装包") {
-                        deleting = IPAStore.list().first { $0.url == file }
-                        if deleting == nil { platform.refreshIPAStorage() }
-                    }.buttonStyle(.giltSubtle).foregroundStyle(Theme.seal)
-                }
-            }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(14)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl).strokeBorder(Theme.hairline, lineWidth: 0.75))
         .sheet(isPresented: $storage) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Button("返回更新") { storage = false }.buttonStyle(.giltSubtle)
-                    IPAStorageControls { platform.refreshIPAStorage() }
-                }.padding(Theme.Layout.pageInset)
-            }.background(MemorialPaper().ignoresSafeArea())
+                VStack(alignment: .leading, spacing: 14) {
+                    SheetHeader(title: "安装包管理", subtitle: "管理已下载的分片与安装包", seal: "储")
+                    Group2 {
+                        IPAStorageControls { platform.refreshIPAStorage() }
+                            .padding(GiltTokens.Space.cardPadding)
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    EditorialTactileButton(title: "返回更新", compact: false, fullWidth: true) {
+                        storage = false
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
+                .padding(.bottom, 24)
+            }
+            .scrollIndicators(.hidden)
+            .background(MemorialPaper().ignoresSafeArea())
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
         }
         .alert("确认删除这份下载？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { entry in
             Button("保留", role: .cancel) {}

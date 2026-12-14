@@ -496,46 +496,49 @@ struct MilitaryOverview: View {
             if !powers.isEmpty {
                 let totalPowerTroops = max(1, powers.reduce(0) { $0 + $1.troops })
                 SectionLabel("列国兵势")
-                VStack(spacing: 10) {
-                    GiltBarChart(
-                        items: powers.enumerated().map { idx, p in
-                            GiltBarChartItem(
-                                id: "\(p.id)",
-                                label: String(name(p.id).prefix(3)),
-                                value: Double(p.troops),
-                                displayValue: Names.wan(p.troops),
-                                highlighted: idx == 0
-                            )
-                        },
-                        chartHeight: 78
-                    ) { picked in
-                        if let pid = Int(picked.id) {
-                            withAnimation(GiltMotion.chartUI) {
-                                expandedPowerId = (expandedPowerId == pid) ? nil : pid
-                            }
-                        }
-                    }
-                    Divider2()
-                    ForEach(powers) { p in
-                        let pct = Int((Double(p.troops) * 100.0 / Double(totalPowerTroops)).rounded())
-                        let avg = p.armies > 0 ? p.troops / p.armies : 0
-                        ShareBar(
-                            color: color(p.id),
-                            title: name(p.id),
-                            value: Names.wan(p.troops) + " · \(p.armies) 军",
-                            share: Double(p.troops) / Double(max(1, powers[0].troops)),
-                            tags: ["占比 \(pct)%", "\(p.armies) 支军团", "均编 \(Names.wan(avg))"],
-                            expanded: expandedPowerId == p.id,
-                            onTap: {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.metadataSpring) {
-                                    expandedPowerId = (expandedPowerId == p.id) ? nil : p.id
+                Group2 {
+                    VStack(spacing: 10) {
+                        GiltBarChart(
+                            items: powers.enumerated().map { idx, p in
+                                GiltBarChartItem(
+                                    id: "\(p.id)",
+                                    label: String(name(p.id).prefix(3)),
+                                    value: Double(p.troops),
+                                    displayValue: Names.wan(p.troops),
+                                    highlighted: idx == 0
+                                )
+                            },
+                            chartHeight: 78
+                        ) { picked in
+                            if let pid = Int(picked.id) {
+                                withAnimation(GiltMotion.chartUI) {
+                                    expandedPowerId = (expandedPowerId == pid) ? nil : pid
                                 }
                             }
-                        )
+                        }
+                        Divider2()
+                        ForEach(powers) { p in
+                            let pct = Int((Double(p.troops) * 100.0 / Double(totalPowerTroops)).rounded())
+                            let avg = p.armies > 0 ? p.troops / p.armies : 0
+                            ShareBar(
+                                color: color(p.id),
+                                title: name(p.id),
+                                value: Names.wan(p.troops) + " · \(p.armies) 军",
+                                share: Double(p.troops) / Double(max(1, powers[0].troops)),
+                                tags: ["占比 \(pct)%", "\(p.armies) 支军团", "均编 \(Names.wan(avg))"],
+                                expanded: expandedPowerId == p.id,
+                                onTap: {
+                                    GameFeel.shared.tap()
+                                    withAnimation(Motion.metadataSpring) {
+                                        expandedPowerId = (expandedPowerId == p.id) ? nil : p.id
+                                    }
+                                }
+                            )
+                        }
                     }
+                    .padding(GiltTokens.Space.cardPadding)
                 }
-                .padding(12).paperCard().padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             let groups = groupsByArmy.read(state.armies) { activeGroups }
@@ -642,12 +645,15 @@ struct MilitaryOverview: View {
 
             if !kinds.isEmpty {
                 SectionLabel("天下兵种")
-                VStack(spacing: 9) {
-                    ForEach(kinds) { k in
-                        ShareBar(color: Theme.ink2, title: k.id, value: Names.wan(k.troops), share: Double(k.troops) / Double(max(1, kinds[0].troops)))
+                Group2 {
+                    VStack(spacing: 9) {
+                        ForEach(kinds) { k in
+                            ShareBar(color: Theme.ink2, title: k.id, value: Names.wan(k.troops), share: Double(k.troops) / Double(max(1, kinds[0].troops)))
+                        }
                     }
+                    .padding(GiltTokens.Space.cardPadding)
                 }
-                .padding(12).paperCard().padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             if !generals.isEmpty {
@@ -656,56 +662,57 @@ struct MilitaryOverview: View {
                     HStack(spacing: 10) {
                         ForEach(Array(generals.prefix(10))) { g in
                             let live = (g.active ?? !g.fallen) && !g.fallen
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack(spacing: 7) {
-                                    let gCul = (state.nations.indices.contains(g.nation) ? state.nations[g.nation].culture : nil)
-                                        ?? (map.meta.nations.indices.contains(g.nation) ? map.meta.nations[g.nation].culture : nil)
-                                    let gArt: UIImage? = g.fallen ? BundleArt.fallenBanner(for: gCul) : (live && (g.rank == "军神" || g.rank == "上将军") ? BundleArt.warCrest(for: gCul) : BundleArt.victoryBanner(for: gCul))
-                                    ArtEmblem(image: gArt, size: 30, fallback: .military)
-                                        .opacity(g.fallen ? 0.65 : 1.0)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 4) {
-                                            Text(g.name).font(Theme.body).foregroundStyle(g.fallen ? Theme.ink2 : Theme.ink).lineLimit(1)
-                                            if let ep = g.epithet, !ep.isEmpty {
-                                                PaperTag(text: ep, color: live ? Theme.gold : Theme.ink2, size: 10)
+                            Group2 {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack(spacing: 7) {
+                                        let gCul = (state.nations.indices.contains(g.nation) ? state.nations[g.nation].culture : nil)
+                                            ?? (map.meta.nations.indices.contains(g.nation) ? map.meta.nations[g.nation].culture : nil)
+                                        let gArt: UIImage? = g.fallen ? BundleArt.fallenBanner(for: gCul) : (live && (g.rank == "军神" || g.rank == "上将军") ? BundleArt.warCrest(for: gCul) : BundleArt.victoryBanner(for: gCul))
+                                        ArtEmblem(image: gArt, size: 30, fallback: .military)
+                                            .opacity(g.fallen ? 0.65 : 1.0)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 4) {
+                                                Text(g.name).font(Theme.body).foregroundStyle(g.fallen ? Theme.ink2 : Theme.ink).lineLimit(1)
+                                                if let ep = g.epithet, !ep.isEmpty {
+                                                    PaperTag(text: ep, color: live ? Theme.gold : Theme.ink2, size: 10)
+                                                }
+                                            }
+                                            HStack(spacing: 4) {
+                                                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color(g.nation)).frame(width: 7, height: 7)
+                                                Text(name(g.nation)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                                                Text("· \(live ? "在阵加持" : g.fallen ? "将星已陨" : "解甲归田")")
+                                                    .font(Theme.kai(10))
+                                                    .foregroundStyle(live ? Theme.jade : Theme.ink2)
                                             }
                                         }
-                                        HStack(spacing: 4) {
-                                            RoundedRectangle(cornerRadius: 2).fill(color(g.nation)).frame(width: 7, height: 7)
-                                            Text(name(g.nation)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
-                                            Text("· \(live ? "在阵加持" : g.fallen ? "将星已陨" : "解甲归田")")
-                                                .font(Theme.kai(10))
-                                                .foregroundStyle(live ? Theme.jade : Theme.ink2)
+                                        Spacer(minLength: 2)
+                                    }
+                                    if let sk = g.skill, !sk.isEmpty {
+                                        HStack(spacing: 5) {
+                                            PaperTag(text: sk, color: live ? Theme.jade : Theme.ink2, size: 10)
+                                            if let note = g.skillNote, !note.isEmpty {
+                                                Text(note).font(Theme.kai(10)).foregroundStyle(Theme.ink2).lineLimit(1)
+                                            }
                                         }
                                     }
-                                    Spacer(minLength: 2)
-                                }
-                                if let sk = g.skill, !sk.isEmpty {
-                                    HStack(spacing: 5) {
-                                        PaperTag(text: sk, color: live ? Theme.jade : Theme.ink2, size: 10)
-                                        if let note = g.skillNote, !note.isEmpty {
-                                            Text(note).font(Theme.kai(10)).foregroundStyle(Theme.ink2).lineLimit(1)
-                                        }
+                                    if let buff = g.buff, !buff.isEmpty {
+                                        Text(buff)
+                                            .font(Theme.kai(11))
+                                            .foregroundStyle(live ? Theme.seal : Theme.ink2)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background((live ? Theme.seal : Theme.ink2).opacity(0.08), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    }
+                                    HStack(spacing: 6) {
+                                        Text("战功 \(Int(g.merit))").font(Theme.caption).foregroundStyle(Theme.seal).monospacedDigit()
+                                        Spacer()
+                                        Text("拓 \(g.gained) 州 · \(g.months)月").font(Theme.kai(11)).foregroundStyle(Theme.ink2).monospacedDigit()
                                     }
                                 }
-                                if let buff = g.buff, !buff.isEmpty {
-                                    Text(buff)
-                                        .font(Theme.kai(11))
-                                        .foregroundStyle(live ? Theme.seal : Theme.ink2)
-                                        .lineLimit(1).minimumScaleFactor(0.8)
-                                        .padding(.horizontal, 7).padding(.vertical, 3)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background((live ? Theme.seal : Theme.ink2).opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
-                                HStack(spacing: 6) {
-                                    Text("战功 \(Int(g.merit))").font(Theme.caption).foregroundStyle(Theme.seal).monospacedDigit()
-                                    Spacer()
-                                    Text("拓 \(g.gained) 州 · \(g.months)月").font(Theme.kai(11)).foregroundStyle(Theme.ink2).monospacedDigit()
-                                }
+                                .padding(14)
+                                .frame(width: 220, alignment: .leading)
                             }
-                            .padding(12)
-                            .frame(width: 214, alignment: .leading)
-                            .paperCard(tint: live && g.rank == "军神" ? Theme.seal : nil)
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -1219,12 +1226,13 @@ struct CountTile: View {
     let value: Int
     let hot: Bool
     var body: some View {
-        VStack(spacing: 2) {
-            Text("\(value)").font(Theme.kai(22)).foregroundStyle(hot ? Theme.seal : Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-            Text(title).font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
+        Group2 {
+            VStack(spacing: 3) {
+                Text("\(value)").font(Theme.kai(22)).foregroundStyle(hot ? Theme.seal : Theme.ink).monospacedDigit().lineLimit(1)
+                Text(title).font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 12).padding(.horizontal, 8)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 10)
-        .paperCard(tint: hot ? Theme.seal : nil)
     }
 }
 
@@ -1821,48 +1829,49 @@ private struct MilitaryDoctrineQuickCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    headerTitle(fixedText: true)
-                    Spacer(minLength: 6)
-                    Text(eraSubtitle)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .fixedSize(horizontal: true, vertical: false)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        headerTitle(fixedText: true)
+                        Spacer(minLength: 6)
+                        Text(eraSubtitle)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        headerTitle(fixedText: false)
+                        Text(eraSubtitle)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    headerTitle(fixedText: false)
-                    Text(eraSubtitle)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            if typeSize.isAccessibilitySize {
-                doctrineGrid(columns: 1, fixedText: false)
-            } else if typeSize >= .xxLarge {
-                ViewThatFits(in: .horizontal) {
-                    doctrineGrid(columns: 2, fixedText: true)
+                if typeSize.isAccessibilitySize {
                     doctrineGrid(columns: 1, fixedText: false)
-                }
-            } else if specs.count == 3 {
-                ViewThatFits(in: .horizontal) {
-                    doctrineGrid(columns: 3, fixedText: true)
-                    doctrineGrid(columns: 2, fixedText: true)
-                    doctrineGrid(columns: 1, fixedText: false)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    doctrineGrid(columns: 2, fixedText: true)
-                    doctrineGrid(columns: 1, fixedText: false)
+                } else if typeSize >= .xxLarge {
+                    ViewThatFits(in: .horizontal) {
+                        doctrineGrid(columns: 2, fixedText: true)
+                        doctrineGrid(columns: 1, fixedText: false)
+                    }
+                } else if specs.count == 3 {
+                    ViewThatFits(in: .horizontal) {
+                        doctrineGrid(columns: 3, fixedText: true)
+                        doctrineGrid(columns: 2, fixedText: true)
+                        doctrineGrid(columns: 1, fixedText: false)
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        doctrineGrid(columns: 2, fixedText: true)
+                        doctrineGrid(columns: 1, fixedText: false)
+                    }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
         .onAppear { syncActiveDoctrine(for: nation) }
         .onChange(of: nation) { _, newNation in resetForContextChange(targetNation: newNation) }

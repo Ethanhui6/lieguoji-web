@@ -342,21 +342,23 @@ struct DiplomacyBoard: View {
                             Text("疆域炽盛、震慑四邻，可号召诸邦结成共同防御包围网").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2)
                         }
                     }
-                    Group {
-                        if typeSize >= .xxLarge {
-                            VStack(alignment: .leading, spacing: 8) {
-                                header
-                                coalitionButton
-                            }
-                        } else {
-                            HStack(spacing: 10) {
-                                header
-                                Spacer(minLength: 4)
-                                coalitionButton
+                    Group2 {
+                        Group {
+                            if typeSize >= .xxLarge {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    header
+                                    coalitionButton
+                                }
+                            } else {
+                                HStack(spacing: 10) {
+                                    header
+                                    Spacer(minLength: 4)
+                                    coalitionButton
+                                }
                             }
                         }
+                        .padding(GiltTokens.Space.cardPadding)
                     }
-                    .padding(12).paperCard(tint: Theme.seal)
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -578,18 +580,19 @@ private struct AllianceCard: View {
     let color: (Int) -> Color
     let fly: (Int) -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Names.color(alliance.color)).frame(width: 10, height: 10)
-                Text(alliance.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                if alliance.unbreakable { PaperTag(text: "铁盟", color: Theme.jade, size: 11) }
-                Spacer(minLength: 4)
-                Text("\(alliance.members.count) 国").font(Theme.label).foregroundStyle(Theme.ink2)
+        Group2 {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Names.color(alliance.color)).frame(width: 10, height: 10)
+                    Text(alliance.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+                    if alliance.unbreakable { PaperTag(text: "铁盟", color: Theme.jade, size: 11) }
+                    Spacer(minLength: 4)
+                    Text("\(alliance.members.count) 国").font(Theme.label).foregroundStyle(Theme.ink2)
+                }
+                FlowChips(items: alliance.members.map { n -> (Int, String, Color, String?) in (n, name(n), color(n), nil) }) { n in fly(n) }
             }
-            FlowChips(items: alliance.members.map { n -> (Int, String, Color, String?) in (n, name(n), color(n), nil) }) { n in fly(n) }
+            .padding(GiltTokens.Space.cardPadding).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .paperCard()
     }
 }
 

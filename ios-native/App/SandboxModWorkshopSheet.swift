@@ -140,13 +140,14 @@ struct SandboxModWorkshopSheet: View {
             Text("当前暂无存续国家可调度。").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.pageInset)
         } else {
             SectionLabel("选择当事两国")
-            VStack(alignment: .leading, spacing: 10) {
-                nationStrip(label: "主方（甲）", alive: alive, selection: $nationAIdx)
-                EditorialDivider()
-                nationStrip(label: "对方（乙）", alive: alive, selection: $nationBIdx)
+            Group2 {
+                VStack(alignment: .leading, spacing: 10) {
+                    nationStrip(label: "主方（甲）", alive: alive, selection: $nationAIdx)
+                    EditorialDivider()
+                    nationStrip(label: "对方（乙）", alive: alive, selection: $nationBIdx)
+                }
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(12)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
 
             SectionLabel("外交与疆域敕令")
@@ -177,57 +178,58 @@ struct SandboxModWorkshopSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
 
             SectionLabel("天象与灾异降临")
-            VStack(alignment: .leading, spacing: 10) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                    ForEach(GodPowersEngine.DisasterKind.allCases) { kind in
-                        let on = (disaster == kind)
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) { disaster = kind }
-                        } label: {
-                            Text(kind.label)
-                                .font(Theme.caption)
-                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(
-                                    on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.55),
-                                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                        .strokeBorder(on ? Theme.tealInk.opacity(0.52) : Theme.hairline, lineWidth: 0.75)
-                                )
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-                EditorialInkButton(
-                    title: "在\(nationName(nationAIdx))境降下「\(disaster.label)」",
-                    consequence: disaster == .iceAge ? "波及全域" : "持续 6 月",
-                    icon: .cloudRain,
-                    disabled: busy
-                ) {
-                    Task {
-                        let centerProvId: String? = {
-                            guard disaster != .iceAge, let map = model.map,
-                                  map.meta.nations.indices.contains(nationAIdx) else { return nil }
-                            let capIdx = map.meta.nations[nationAIdx].capital
-                            if map.meta.cities.indices.contains(capIdx) {
-                                let pIdx = map.meta.cities[capIdx].province
-                                if map.meta.provinces.indices.contains(pIdx) { return map.meta.provinces[pIdx].id }
+            Group2 {
+                VStack(alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(GodPowersEngine.DisasterKind.allCases) { kind in
+                            let on = (disaster == kind)
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.tap) { disaster = kind }
+                            } label: {
+                                Text(kind.label)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(
+                                        on ? Theme.mark : Theme.wash.opacity(0.55),
+                                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                            .strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.75)
+                                    )
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            return map.meta.provinces.first?.id
-                        }()
-                        await runGodAction {
-                            await model.native.godTriggerDisaster(disaster, centerProvinceId: centerProvId, radius: 1, months: 6)
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    EditorialInkButton(
+                        title: "在\(nationName(nationAIdx))境降下「\(disaster.label)」",
+                        consequence: disaster == .iceAge ? "波及全域" : "持续 6 月",
+                        icon: .cloudRain,
+                        disabled: busy
+                    ) {
+                        Task {
+                            let centerProvId: String? = {
+                                guard disaster != .iceAge, let map = model.map,
+                                      map.meta.nations.indices.contains(nationAIdx) else { return nil }
+                                let capIdx = map.meta.nations[nationAIdx].capital
+                                if map.meta.cities.indices.contains(capIdx) {
+                                    let pIdx = map.meta.cities[capIdx].province
+                                    if map.meta.provinces.indices.contains(pIdx) { return map.meta.provinces[pIdx].id }
+                                }
+                                return map.meta.provinces.first?.id
+                            }()
+                            await runGodAction {
+                                await model.native.godTriggerDisaster(disaster, centerProvinceId: centerProvId, radius: 1, months: 6)
+                            }
                         }
                     }
                 }
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(12)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
@@ -238,11 +240,12 @@ struct SandboxModWorkshopSheet: View {
     private var unitsAndIdeologySection: some View {
         let alive = aliveIndices
         if !alive.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                nationStrip(label: "目标国家", alive: alive, selection: $nationAIdx)
+            Group2 {
+                VStack(alignment: .leading, spacing: 8) {
+                    nationStrip(label: "目标国家", alive: alive, selection: $nationAIdx)
+                }
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(12)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
@@ -288,242 +291,246 @@ struct SandboxModWorkshopSheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
 
         SectionLabel("单槽兵种精调（自定军团）")
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 5) {
-                ForEach(0..<CustomUnitTemplates.maxSlotsPerScope, id: \.self) { s in
-                    let on = (unitSlot == s)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { unitSlot = s }
-                    } label: {
-                        Text("槽\(s + 1)")
-                            .font(Theme.numeral(11.2))
-                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 5) {
+                    ForEach(0..<CustomUnitTemplates.maxSlotsPerScope, id: \.self) { s in
+                        let on = (unitSlot == s)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { unitSlot = s }
+                        } label: {
+                            Text("槽\(s + 1)")
+                                .font(Theme.numeral(11.2))
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.75))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
                 }
-            }
 
-            HStack(spacing: 8) {
-                Text("番号").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
-                TextField("如：玄甲铁骑", text: $unitName)
-                    .font(Theme.body)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
-            }
+                HStack(spacing: 8) {
+                    Text("番号").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
+                    TextField("如：玄甲铁骑", text: $unitName)
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
+                        .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
-                ForEach(Self.unitRoleChoices, id: \.role.rawValue) { item in
-                    let on = (unitRole == item.role)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { unitRole = item.role }
-                    } label: {
-                        Text(item.label)
-                            .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.tealInk.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    ForEach(Self.unitRoleChoices, id: \.role.rawValue) { item in
+                        let on = (unitRole == item.role)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { unitRole = item.role }
+                        } label: {
+                            Text(item.label)
+                                .font(Theme.sans(10.8))
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(on ? Theme.mark : Theme.wash.opacity(0.50), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.75))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
+                }
+
+                sliderRow(label: "战力倍率", valueText: String(format: "×%.2f", unitPower), value: $unitPower, range: 0.50...3.00, step: 0.05)
+                sliderRow(label: "行军移速", valueText: String(format: "×%.2f", unitSpeed), value: $unitSpeed, range: 0.50...2.20, step: 0.05)
+                sliderRow(label: "征募权重", valueText: "\(Int(unitWeight.rounded()))%", value: $unitWeight, range: 0...100, step: 5)
+                sliderRow(label: "破城加成", valueText: "\(unitSiege >= 0 ? "+" : "")\(Int((unitSiege * 100).rounded()))%", value: $unitSiege, range: -0.25...0.55, step: 0.05)
+
+                EditorialTactileButton(title: "写入「\(nationName(nationAIdx))」第 \(unitSlot + 1) 槽兵种", icon: .edit, accent: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+                    guard let nid = nationId(nationAIdx) else { return }
+                    let trimmed = unitName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finalName = trimmed.isEmpty ? "自定军团\(unitSlot + 1)" : String(trimmed.prefix(18))
+                    let tpl = CustomUnitTemplates.SlotTemplate(
+                        id: "u-\(nid)-s\(unitSlot)",
+                        slot: unitSlot,
+                        name: finalName,
+                        role: unitRole,
+                        power: unitPower,
+                        speed: unitSpeed,
+                        weight: Int(unitWeight.rounded()),
+                        colorHex: "#A83226",
+                        plainBonus: 0,
+                        mountainBonus: 0,
+                        forestBonus: 0,
+                        siegeBonus: unitSiege,
+                        note: "工坊自定编制"
+                    )
+                    Task {
+                        busy = true
+                        let ok = await model.native.upsertCustomUnitTemplate(scope: CustomUnitTemplates.nationScope(nid), template: tpl)
+                        if ok { await model.refreshLiveStateAfterSandboxEdit() }
+                        busy = false
+                        GameFeel.shared.notify(ok ? .success : .error)
+                        say(ok ? "已写入「\(finalName)」至 \(nationName(nationAIdx)) 第 \(unitSlot + 1) 槽" : "写入兵种失败")
+                    }
                 }
             }
-
-            sliderRow(label: "战力倍率", valueText: String(format: "×%.2f", unitPower), value: $unitPower, range: 0.50...3.00, step: 0.05)
-            sliderRow(label: "行军移速", valueText: String(format: "×%.2f", unitSpeed), value: $unitSpeed, range: 0.50...2.20, step: 0.05)
-            sliderRow(label: "征募权重", valueText: "\(Int(unitWeight.rounded()))%", value: $unitWeight, range: 0...100, step: 5)
-            sliderRow(label: "破城加成", valueText: "\(unitSiege >= 0 ? "+" : "")\(Int((unitSiege * 100).rounded()))%", value: $unitSiege, range: -0.25...0.55, step: 0.05)
-
-            EditorialTactileButton(title: "写入「\(nationName(nationAIdx))」第 \(unitSlot + 1) 槽兵种", icon: .edit, accent: true, fullWidth: true, disabled: busy || alive.isEmpty) {
-                guard let nid = nationId(nationAIdx) else { return }
-                let trimmed = unitName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalName = trimmed.isEmpty ? "自定军团\(unitSlot + 1)" : String(trimmed.prefix(18))
-                let tpl = CustomUnitTemplates.SlotTemplate(
-                    id: "u-\(nid)-s\(unitSlot)",
-                    slot: unitSlot,
-                    name: finalName,
-                    role: unitRole,
-                    power: unitPower,
-                    speed: unitSpeed,
-                    weight: Int(unitWeight.rounded()),
-                    colorHex: "#A83226",
-                    plainBonus: 0,
-                    mountainBonus: 0,
-                    forestBonus: 0,
-                    siegeBonus: unitSiege,
-                    note: "工坊自定编制"
-                )
-                Task {
-                    busy = true
-                    let ok = await model.native.upsertCustomUnitTemplate(scope: CustomUnitTemplates.nationScope(nid), template: tpl)
-                    if ok { await model.refreshLiveStateAfterSandboxEdit() }
-                    busy = false
-                    GameFeel.shared.notify(ok ? .success : .error)
-                    say(ok ? "已写入「\(finalName)」至 \(nationName(nationAIdx)) 第 \(unitSlot + 1) 槽" : "写入兵种失败")
-                }
-            }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
 
         SectionLabel("自创国家精神（即刻敕封）")
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                TextField("精神名称", text: $spiritName)
-                    .font(Theme.body)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
-                TextField("印", text: $spiritBadge)
-                    .font(Theme.serif(14))
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Theme.seal)
-                    .frame(width: 44, height: 34)
-                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.seal.opacity(0.4), lineWidth: 0.7))
-            }
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("精神名称", text: $spiritName)
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
+                        .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                    TextField("印", text: $spiritBadge)
+                        .font(Theme.serif(14))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Theme.seal)
+                        .frame(width: 46, height: 38)
+                        .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(Theme.seal.opacity(0.4), lineWidth: 0.75))
+                }
 
-            HStack(spacing: 5) {
-                ForEach(Self.spiritCategoryChoices, id: \.cat.rawValue) { item in
-                    let on = (spiritCategory == item.cat)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { spiritCategory = item.cat }
-                    } label: {
-                        Text(item.label)
-                            .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.tealInk.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    ForEach(Self.spiritCategoryChoices, id: \.cat.rawValue) { item in
+                        let on = (spiritCategory == item.cat)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { spiritCategory = item.cat }
+                        } label: {
+                            Text(item.label)
+                                .font(Theme.sans(10.8))
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(on ? Theme.mark : Theme.wash.opacity(0.50), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.75))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
                 }
-            }
 
-            sliderRow(label: "陆军进攻", valueText: "\(spiritAttack >= 0 ? "+" : "")\(Int(spiritAttack.rounded()))%", value: $spiritAttack, range: -25...35, step: 5)
-            sliderRow(label: "陆军防御", valueText: "\(spiritDefense >= 0 ? "+" : "")\(Int(spiritDefense.rounded()))%", value: $spiritDefense, range: -25...35, step: 5)
-            sliderRow(label: "工业产能", valueText: "\(spiritICPct >= 0 ? "+" : "")\(Int(spiritICPct.rounded()))%", value: $spiritICPct, range: -20...40, step: 5)
-            sliderRow(label: "财政岁入", valueText: "\(spiritTaxPct >= 0 ? "+" : "")\(Int(spiritTaxPct.rounded()))%", value: $spiritTaxPct, range: -20...40, step: 5)
+                sliderRow(label: "陆军进攻", valueText: "\(spiritAttack >= 0 ? "+" : "")\(Int(spiritAttack.rounded()))%", value: $spiritAttack, range: -25...35, step: 5)
+                sliderRow(label: "陆军防御", valueText: "\(spiritDefense >= 0 ? "+" : "")\(Int(spiritDefense.rounded()))%", value: $spiritDefense, range: -25...35, step: 5)
+                sliderRow(label: "工业产能", valueText: "\(spiritICPct >= 0 ? "+" : "")\(Int(spiritICPct.rounded()))%", value: $spiritICPct, range: -20...40, step: 5)
+                sliderRow(label: "财政岁入", valueText: "\(spiritTaxPct >= 0 ? "+" : "")\(Int(spiritTaxPct.rounded()))%", value: $spiritTaxPct, range: -20...40, step: 5)
 
-            HStack(spacing: 5) {
-                Text("期限").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
-                ForEach(Self.spiritDurationChoices, id: \.days) { item in
-                    let on = (spiritDays == item.days)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { spiritDays = item.days }
-                    } label: {
-                        Text(item.label)
-                            .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.onAccent : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.jade : Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text("期限").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
+                    ForEach(Self.spiritDurationChoices, id: \.days) { item in
+                        let on = (spiritDays == item.days)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { spiritDays = item.days }
+                        } label: {
+                            Text(item.label)
+                                .font(Theme.sans(10.8))
+                                .foregroundStyle(on ? Theme.onSemanticFill : Theme.ink2)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(on ? Theme.jade : Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(on ? Color.clear : Theme.hairline, lineWidth: 0.75))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
                 }
-            }
 
-            EditorialTactileButton(title: "敕封予「\(nationName(nationAIdx))」", icon: .sparkle, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
-                guard let nid = nationId(nationAIdx) else { return }
-                let trimmed = spiritName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalTitle = trimmed.isEmpty ? "御赐国策" : String(trimmed.prefix(16))
-                let rawBadge = spiritBadge.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalBadge = rawBadge.isEmpty ? String(finalTitle.prefix(1)) : String(rawBadge.prefix(1))
-                let totalScore = spiritAttack + spiritDefense + spiritICPct + spiritTaxPct
-                let spec = NationalSpirits.Spec(
-                    id: "custom-\(nid)-\(Int(Date().timeIntervalSince1970))",
-                    name: finalTitle,
-                    badge: finalBadge,
-                    category: spiritCategory,
-                    isNegative: spiritCategory == .crisis || totalScore < 0,
-                    description: "工坊自创国家精神，随当前世界存档持久保存。",
-                    attackPct: spiritAttack,
-                    defensePct: spiritDefense,
-                    icMult: 1.0 + spiritICPct / 100.0,
-                    taxMult: 1.0 + spiritTaxPct / 100.0
-                )
-                Task {
-                    busy = true
-                    let ok = await model.native.registerAndGrantCustomSpirit(nationId: nid, spec: spec, durationDays: spiritDays)
-                    if ok { await model.refreshLiveStateAfterSandboxEdit() }
-                    busy = false
-                    GameFeel.shared.notify(ok ? .success : .error)
-                    say(ok ? "已为「\(nationName(nationAIdx))」敕封「\(finalTitle)」" : "敕封失败")
+                EditorialTactileButton(title: "敕封予「\(nationName(nationAIdx))」", icon: .sparkle, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+                    guard let nid = nationId(nationAIdx) else { return }
+                    let trimmed = spiritName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finalTitle = trimmed.isEmpty ? "御赐国策" : String(trimmed.prefix(16))
+                    let rawBadge = spiritBadge.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let finalBadge = rawBadge.isEmpty ? String(finalTitle.prefix(1)) : String(rawBadge.prefix(1))
+                    let totalScore = spiritAttack + spiritDefense + spiritICPct + spiritTaxPct
+                    let spec = NationalSpirits.Spec(
+                        id: "custom-\(nid)-\(Int(Date().timeIntervalSince1970))",
+                        name: finalTitle,
+                        badge: finalBadge,
+                        category: spiritCategory,
+                        isNegative: spiritCategory == .crisis || totalScore < 0,
+                        description: "工坊自创国家精神，随当前世界存档持久保存。",
+                        attackPct: spiritAttack,
+                        defensePct: spiritDefense,
+                        icMult: 1.0 + spiritICPct / 100.0,
+                        taxMult: 1.0 + spiritTaxPct / 100.0
+                    )
+                    Task {
+                        busy = true
+                        let ok = await model.native.registerAndGrantCustomSpirit(nationId: nid, spec: spec, durationDays: spiritDays)
+                        if ok { await model.refreshLiveStateAfterSandboxEdit() }
+                        busy = false
+                        GameFeel.shared.notify(ok ? .success : .error)
+                        say(ok ? "已为「\(nationName(nationAIdx))」敕封「\(finalTitle)」" : "敕封失败")
+                    }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
 
         SectionLabel("十二类意识形态覆写")
-        VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                ForEach(IdeologySystem.Ideology.allCases, id: \.rawValue) { ideo in
-                    let on = (selectedIdeology == ideo)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { selectedIdeology = ideo }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(Names.color(ideo.colorHex))
-                                .frame(width: 6, height: 6)
-                            Text(ideo.label)
-                                .font(Theme.sans(11))
-                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    ForEach(IdeologySystem.Ideology.allCases, id: \.rawValue) { ideo in
+                        let on = (selectedIdeology == ideo)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { selectedIdeology = ideo }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Names.color(ideo.colorHex))
+                                    .frame(width: 6, height: 6)
+                                Text(ideo.label)
+                                    .font(Theme.sans(11))
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .padding(.horizontal, 6)
+                            .background(
+                                on ? Theme.mark : Theme.wash.opacity(0.48),
+                                in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    .strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.75)
+                            )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .padding(.horizontal, 4)
-                        .background(
-                            on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.48),
-                            in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                .strokeBorder(on ? Theme.tealInk.opacity(0.52) : Theme.hairline, lineWidth: 0.7)
-                        )
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
+                }
+                Text(selectedIdeology.summary).font(Theme.caption).foregroundStyle(Theme.ink2)
+                EditorialTactileButton(title: "设为「\(nationName(nationAIdx))」现行思潮", icon: .sealCheck, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+                    guard let nid = nationId(nationAIdx) else { return }
+                    Task {
+                        busy = true
+                        let ok = await model.native.setNationIdeology(nationId: nid, ideology: selectedIdeology)
+                        if ok { await model.refreshLiveStateAfterSandboxEdit() }
+                        busy = false
+                        GameFeel.shared.notify(ok ? .success : .error)
+                        say(ok ? "「\(nationName(nationAIdx))」思潮已改为「\(selectedIdeology.label)」" : "设置失败")
+                    }
                 }
             }
-            Text(selectedIdeology.summary).font(Theme.caption).foregroundStyle(Theme.ink2)
-            EditorialTactileButton(title: "设为「\(nationName(nationAIdx))」现行思潮", icon: .sealCheck, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
-                guard let nid = nationId(nationAIdx) else { return }
-                Task {
-                    busy = true
-                    let ok = await model.native.setNationIdeology(nationId: nid, ideology: selectedIdeology)
-                    if ok { await model.refreshLiveStateAfterSandboxEdit() }
-                    busy = false
-                    GameFeel.shared.notify(ok ? .success : .error)
-                    say(ok ? "「\(nationName(nationAIdx))」思潮已改为「\(selectedIdeology.label)」" : "设置失败")
-                }
-            }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
@@ -533,22 +540,23 @@ struct SandboxModWorkshopSheet: View {
     private var districtsSection: some View {
         let alive = aliveIndices
         if !alive.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                nationStrip(label: "划分目标", alive: alive, selection: $nationAIdx)
-                EditorialInkButton(title: "一键自动划分「\(nationName(nationAIdx))」战区大区", consequence: "最多 4 区", icon: .region, disabled: busy) {
-                    guard let nid = nationId(nationAIdx) else { return }
-                    Task {
-                        busy = true
-                        let created = await model.native.autoPartitionDistricts(nationId: nid, maxDistricts: 4)
-                        districts = await model.native.districtStats()
-                        busy = false
-                        GameFeel.shared.notify(created.isEmpty ? .warning : .success)
-                        say(created.isEmpty ? "该国疆域过小，无需分区" : "已为「\(nationName(nationAIdx))」划定 \(created.count) 个战区大区")
+            Group2 {
+                VStack(alignment: .leading, spacing: 10) {
+                    nationStrip(label: "划分目标", alive: alive, selection: $nationAIdx)
+                    EditorialInkButton(title: "一键自动划分「\(nationName(nationAIdx))」战区大区", consequence: "最多 4 区", icon: .region, disabled: busy) {
+                        guard let nid = nationId(nationAIdx) else { return }
+                        Task {
+                            busy = true
+                            let created = await model.native.autoPartitionDistricts(nationId: nid, maxDistricts: 4)
+                            districts = await model.native.districtStats()
+                            busy = false
+                            GameFeel.shared.notify(created.isEmpty ? .warning : .success)
+                            say(created.isEmpty ? "该国疆域过小，无需分区" : "已为「\(nationName(nationAIdx))」划定 \(created.count) 个战区大区")
+                        }
                     }
                 }
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(12)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
@@ -559,27 +567,35 @@ struct SandboxModWorkshopSheet: View {
                 .foregroundStyle(Theme.ink2)
                 .padding(.horizontal, Theme.Layout.pageInset)
         } else {
-            VStack(spacing: 8) {
-                ForEach(districts, id: \.districtId) { d in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                PhosphorIcon(glyph: .flagPennant, size: 15, weight: .light).foregroundStyle(Theme.ink2)
-                                Text(d.name).font(Theme.serif(15)).foregroundStyle(Theme.ink)
-                                PaperTag(text: d.isContiguous ? "连通" : "飞地", color: d.isContiguous ? Theme.jade : Theme.gold, size: 9.5)
-                            }
-                            HStack(spacing: 8) {
-                                EditorialValueText("\(d.provinceCount)州", size: 12.2, color: Theme.ink2)
-                                Text("·").font(Theme.caption).foregroundStyle(Theme.ink2)
-                                EditorialValueText("人口 \(Names.wan(d.totalPopulation))", size: 12.2, color: Theme.ink2)
-                                Text("·").font(Theme.caption).foregroundStyle(Theme.ink2)
-                                EditorialValueText("驻军 \(Names.wan(d.stationedTroops))", size: 12.2, color: Theme.ink2)
-                            }
+            Group2 {
+                VStack(spacing: 0) {
+                    ForEach(Array(districts.enumerated()), id: \.element.districtId) { idx, d in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(Theme.hairline)
+                                .frame(height: 0.75)
+                                .padding(.horizontal, GiltTokens.Space.cardPadding)
                         }
-                        Spacer(minLength: 4)
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    PhosphorIcon(glyph: .flagPennant, size: 15, weight: .light).foregroundStyle(Theme.ink2)
+                                    Text(d.name).font(Theme.serif(15)).foregroundStyle(Theme.ink)
+                                    PaperTag(text: d.isContiguous ? "连通" : "飞地", color: d.isContiguous ? Theme.jade : Theme.gold, size: 9.5)
+                                }
+                                HStack(spacing: 8) {
+                                    EditorialValueText("\(d.provinceCount)州", size: 12.2, color: Theme.ink2)
+                                    Text("·").font(Theme.caption).foregroundStyle(Theme.ink2)
+                                    EditorialValueText("人口 \(Names.wan(d.totalPopulation))", size: 12.2, color: Theme.ink2)
+                                    Text("·").font(Theme.caption).foregroundStyle(Theme.ink2)
+                                    EditorialValueText("驻军 \(Names.wan(d.stationedTroops))", size: 12.2, color: Theme.ink2)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, GiltTokens.Space.cardPadding)
+                        .padding(.vertical, 12)
                     }
-                    .padding(12)
-                    .paperCard()
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -669,11 +685,12 @@ struct SandboxModWorkshopSheet: View {
         VStack(spacing: 10) {
             let alive = aliveIndices
             if !alive.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    nationStrip(label: "敕封目标", alive: alive, selection: $nationAIdx)
+                Group2 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        nationStrip(label: "敕封目标", alive: alive, selection: $nationAIdx)
+                    }
+                    .padding(GiltTokens.Space.cardPadding)
                 }
-                .padding(10)
-                .paperCard()
             }
             ForEach(ModifierModPack.builtInPresets) { pack in
                 StampNotchCard {
@@ -719,29 +736,30 @@ struct SandboxModWorkshopSheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
 
         SectionLabel("史官导演镜")
-        VStack(alignment: .leading, spacing: 8) {
-            PaperSwitch(title: "观战自动巡弋镜头", on: $controller.play.directorCruise)
-            EditorialTactileButton(title: "立刻聚焦当前最热战区", icon: .filmSlate, accent: false, fullWidth: true, disabled: busy) {
-                Task {
-                    let spot = await model.native.evaluateDirectorSpotlight(mode: .warSpotlight, followedNationId: nil, previous: directorSpot)
-                    directorSpot = spot
-                    if let s = spot {
-                        if let pid = s.provinceId, let map = model.map,
-                           let pIdx = map.meta.provinces.firstIndex(where: { $0.id == pid }) {
-                            controller.fly(to: pIdx)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                PaperSwitch(title: "观战自动巡弋镜头", on: $controller.play.directorCruise)
+                EditorialTactileButton(title: "立刻聚焦当前最热战区", icon: .filmSlate, accent: false, fullWidth: true, disabled: busy) {
+                    Task {
+                        let spot = await model.native.evaluateDirectorSpotlight(mode: .warSpotlight, followedNationId: nil, previous: directorSpot)
+                        directorSpot = spot
+                        if let s = spot {
+                            if let pid = s.provinceId, let map = model.map,
+                               let pIdx = map.meta.provinces.firstIndex(where: { $0.id == pid }) {
+                                controller.fly(to: pIdx)
+                            } else {
+                                controller.showPlace(x: s.x, y: s.y)
+                            }
+                            say("导演镜：\(s.headline)")
+                            close()
                         } else {
-                            controller.showPlace(x: s.x, y: s.y)
+                            say("当前天下承平，暂无激战热点")
                         }
-                        say("导演镜：\(s.headline)")
-                        close()
-                    } else {
-                        say("当前天下承平，暂无激战热点")
                     }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .paperCard()
         .padding(.horizontal, Theme.Layout.pageInset)
 
         SectionLabel("《列国编年史》长卷导出")

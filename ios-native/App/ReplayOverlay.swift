@@ -1772,8 +1772,12 @@ struct ReplayOverlay: View {
                 .padding(.bottom, 18)
             }
             .frame(maxWidth: 380)
-            .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
-            .paperCard(tint: Theme.jade)
+            .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                    .strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 1)
+            )
             .shadow(color: Theme.shadowLift, radius: 20, y: 8)
             .padding(.horizontal, 28)
         }

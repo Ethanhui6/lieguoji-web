@@ -3,7 +3,7 @@ import Combine
 import UIKit
 import LieguojiCore
 
-// MARK: - 史官行宫 · 续玩、同步、下载与恢复
+// MARK: - 史官行宫 · 金线卷首 3.2 统一版式（续玩、云档、更新、驿报、史榜、司礼监）
 
 struct OnlineHubSheet: View {
     @ObservedObject var platform: OnlinePlatform
@@ -40,16 +40,12 @@ struct OnlineHubSheet: View {
         _tab = State(initialValue: initialTab)
     }
 
-    private var hasAnyUpdate: Bool {
-        platform.updateInfo?.hasAppUpdate == true || hotPack.hasPendingUpdate
-    }
-
     private var tabItems: [(String, String)] {
         var list: [(String, String)] = [
             ("profile", "行宫"),
             ("saves", "云档"),
-            ("update", hasAnyUpdate ? "更新·新" : "更新"),
-            ("notices", (platform.user?.unreadMailCount ?? 0) > 0 ? "驿报·新" : "驿报"),
+            ("update", "更新"),
+            ("notices", "驿报"),
             ("rank", "史榜")
         ]
         if platform.user?.isAdminAccount == true {
@@ -73,8 +69,8 @@ struct OnlineHubSheet: View {
         switch tab {
         case "saves": return "本机留卷 · 跨设备同步"
         case "update": return "版本下载 · 选装街区 · 资源管理"
-        case "notices": return "公告与来信"
-        case "rank": return "历代功业"
+        case "notices": return "太史院公告与兰台来信"
+        case "rank": return "天下功业名录"
         case "admin": return "管理与维护"
         default: return "续阅山河 · 存档与恢复"
         }
@@ -83,7 +79,7 @@ struct OnlineHubSheet: View {
     var body: some View {
         ViewBoundary {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     SheetHeader(
                         title: tab == "admin" ? "御前司礼监" : "史官行宫",
                         subtitle: headerSubtitle,
@@ -95,19 +91,20 @@ struct OnlineHubSheet: View {
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                     if let toast {
-                        HStack(spacing: 6) {
-                            PhosphorIcon(glyph: .info, size: 13, weight: .light)
+                        let toastShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
+                        HStack(alignment: .center, spacing: 8) {
+                            PhosphorIcon(glyph: .info, size: 15, weight: .light)
                                 .foregroundStyle(Theme.seal)
                             Text(toast)
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.seal.opacity(0.28), lineWidth: 0.7))
+                        .background(GiltTokens.Palette.surfaceRaised, in: toastShape)
+                        .overlay(toastShape.strokeBorder(Theme.seal.opacity(0.32), lineWidth: 0.85))
                         .padding(.horizontal, Theme.Layout.pageInset)
                     }
 
@@ -170,7 +167,7 @@ struct OnlineHubSheet: View {
                         )
                     }
                 }
-                .padding(.bottom, 28)
+                .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
             .background(MemorialPaper().ignoresSafeArea())
@@ -232,7 +229,35 @@ struct OnlineHubSheet: View {
     }
 }
 
-/// 宋版宣纸三格网游信号微标（行宫态势卡专用）。
+/// 统一卡片内部分割线（与 `GiltTokens.Space.cardPadding` 对齐）。
+private struct HubCardRule: View {
+    var body: some View {
+        Rectangle()
+            .fill(Theme.hairline)
+            .frame(height: 0.75)
+            .padding(.horizontal, GiltTokens.Space.cardPadding)
+    }
+}
+
+/// 统一轻状态微签（严格使用连续圆角，严禁裸 Capsule 混搭）。
+private struct HubBadgeTag: View {
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip - 4, style: .continuous)
+        Text(text)
+            .font(Theme.caption)
+            .foregroundStyle(tint)
+            .monospacedDigit()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.11), in: shape)
+            .overlay(shape.strokeBorder(tint.opacity(0.24), lineWidth: 0.6))
+    }
+}
+
+/// 三格连接信号微标（行宫链路卡专用）。
 private struct HubSignalBars: View {
     let bars: Int
     let color: Color
@@ -241,7 +266,7 @@ private struct HubSignalBars: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(0..<3, id: \.self) { idx in
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(idx < bars ? color : Theme.ink.opacity(0.16))
+                    .fill(idx < bars ? color : Theme.ink.opacity(0.18))
                     .frame(width: 2.5, height: CGFloat(5 + idx * 3))
             }
         }
@@ -270,46 +295,53 @@ private struct HubAppUpdateSheetContainer: View {
                             IPATransferCard(platform: platform).padding(.horizontal, Theme.Layout.pageInset)
                         }
                         SheetHeader(
-                            title: "客户端版本检测",
-                            subtitle: AppVersion.text,
-                            seal: "新"
+                            title: "客户端版本更新",
+                            subtitle: "当前 v\(OnlinePlatform.currentVersionString)（构建 \(OnlinePlatform.currentBuildNumber)）",
+                            seal: "更"
                         )
+
                         Group2 {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 12) {
                                 if fetching || platform.checkingUpdate {
                                     InkBusy().frame(width: 24, height: 24)
-                                    Text("正在获取云端最新版本信息…")
+                                    Text("正在从云端与发布源核实最新版本…")
                                         .font(Theme.body)
                                         .foregroundStyle(Theme.ink2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 } else {
-                                    PhosphorIcon(glyph: .warning, size: 17, weight: .light)
+                                    PhosphorIcon(glyph: .info, size: 18, weight: .light)
                                         .foregroundStyle(Theme.seal)
-                                    Text("暂未获取到版本元数据，请检查网络后重新检测。")
+                                    Text("暂未读取到云端版本清单，请核查网络后重新检测。")
                                         .font(Theme.body)
                                         .foregroundStyle(Theme.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, GiltTokens.Space.cardPadding)
+                            .padding(.vertical, 16)
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                         VStack(spacing: 10) {
-                            SealButton(title: fetching ? "检测中…" : "重新检测云端版本", busy: fetching, disabled: fetching) {
+                            EditorialTactileButton(
+                                title: (fetching || platform.checkingUpdate) ? "检测中…" : "重新检测云端版本",
+                                icon: .refresh,
+                                solid: true,
+                                fullWidth: true,
+                                disabled: fetching || platform.checkingUpdate
+                            ) {
                                 Task {
                                     fetching = true
                                     _ = await platform.checkClientRelease()
                                     fetching = false
                                 }
                             }
-                            EditorialTactileButton(title: "关闭", compact: false, fullWidth: true) {
-                                dismiss()
-                            }
+                            EditorialTactileButton(title: "返回史官行宫", fullWidth: true) { dismiss() }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
                     }
-                    .padding(.bottom, 26)
+                    .padding(.bottom, 28)
                 }
                 .background(MemorialPaper().ignoresSafeArea())
             }
@@ -327,7 +359,7 @@ private struct HubAppUpdateSheetContainer: View {
     }
 }
 
-// MARK: - 页签一：史官行宫（名帖、快捷指令、算力引擎直控与实时遥测）
+// MARK: - 页签一：史官行宫（续阅与同步中枢、史官名帖、可折叠链路态势）
 
 private struct HubProfileTabView: View {
     @ObservedObject var platform: OnlinePlatform
@@ -342,6 +374,7 @@ private struct HubProfileTabView: View {
     let onToast: (String) -> Void
 
     @State private var editing = false
+    @State private var showConnectionDetail = false
     @State private var editNick = ""
     @State private var editBio = ""
     @State private var editSealChar = "龙"
@@ -355,61 +388,66 @@ private struct HubProfileTabView: View {
         if model.remoteAddress != nil {
             let rtt = model.remoteRTTMs
             let bars = (rtt ?? 30) < 85 ? 3 : ((rtt ?? 30) < 180 ? 2 : 1)
-            let tone = bars >= 2 ? Theme.jade : Theme.gold
+            let tone = bars >= 2 ? Theme.jade : Theme.goldDeep
             let kb = (model.remoteFrameKB ?? 0) > 0 ? String(format: " · %.1fKB/帧", model.remoteFrameKB ?? 0) : ""
             let custom = model.remoteConnectionDetail.trimmingCharacters(in: .whitespacesAndNewlines)
             let detail = !custom.isEmpty
                 ? custom
-                : ((model.remoteTransport.isEmpty ? "全双工主动推流" : model.remoteTransport) + kb)
-            return ("九州云服 v20 · 实时在线", detail, bars, tone, true)
+                : ((model.remoteTransport.isEmpty ? "全双工实时推流" : model.remoteTransport) + kb)
+            return ("九州云服 · 实时在线", detail, bars, tone, true)
         }
         if model.remoteReconnecting {
             let custom = model.remoteConnectionDetail.trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = custom.isEmpty ? "世界进度安全托管云端不回退，切回即自动续推" : custom
+            let detail = custom.isEmpty ? "世界进度托管云端不回退，恢复即自动续推" : custom
             return ("自动重连中 · 第 \(max(1, model.remoteReconnectAttempt)) 次", detail, 1, Theme.seal, false)
         }
         if model.remoteOfflineManual {
-            return ("本机离线演算 · 0ms", "已手动切回本机（账号/云档/热更在线 · 随时可切回云服 v20）", 3, Theme.jade, false)
+            return ("本机离线演算 · 0ms", "账号、云档与热更仍在线，随时可切回云服", 3, Theme.jade, false)
         }
         if model.state == nil {
             let online = platform.server?.computeOnline == true
             return (
-                online ? "九州云服 v20 · 弹性在线就绪" : "云端行宫 · 云服待命",
-                online ? "默认优先九州云服 v20 极速推流（LGB3 全二进制 · 断线不跳时间）" : "云服暂休整，网络就绪后自动续连",
+                online ? "九州云服 · 在线就绪" : "云端行宫 · 待命",
+                online ? "默认优先云服低延迟推流，断线不跳时间" : "云服暂休整，网络就绪后自动续连",
                 online ? 3 : 0,
                 online ? Theme.jade : Theme.ink2,
                 false
             )
         }
-        return ("九州云服 v20 待命中", "已锁定当前进度不回退 · 点下方一键重连最快云服专线", 1, Theme.gold, false)
+        return ("九州云服 · 待命中", "当前进度已锁定，可手动重连最快专线", 1, Theme.goldDeep, false)
     }
 
     var body: some View {
         ViewBoundary {
-            VStack(alignment: .leading, spacing: 14) {
-                PalaceDesk(model: model, platform: platform, hotPack: hotPack,
-                           onResume: onResume, onSync: onOpenSavesTab, onDownloads: onOpenDownloads,
-                           onArchive: onOpenArchive)
-                    .background {
-                        if ShotTour.on {
-                            ShotTour.HubAnchor(page: .palace, onDownloads: onOpenDownloads)
-                                .allowsHitTesting(false)
-                        }
+            VStack(alignment: .leading, spacing: 16) {
+                PalaceDesk(
+                    model: model,
+                    platform: platform,
+                    hotPack: hotPack,
+                    onResume: onResume,
+                    onSync: onOpenSavesTab,
+                    onDownloads: onOpenDownloads,
+                    onArchive: onOpenArchive
+                )
+                .background {
+                    if ShotTour.on {
+                        ShotTour.HubAnchor(page: .palace, onDownloads: onOpenDownloads)
+                            .allowsHitTesting(false)
                     }
-                SectionLabel("史官名帖")
-                profileCard
-                DisclosureGroup {
-                    computeControlCard
-                } label: {
-                    Text("连接详情与推演线路")
-                        .font(Theme.body).foregroundStyle(Theme.ink)
-                        .frame(minHeight: 44)
-                        .padding(.leading, Theme.Layout.pageInset)
                 }
-                .tint(Theme.tealInk)
-                .padding(.trailing, Theme.Layout.pageInset)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel("史官名帖")
+                    profileCard
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel("推演线路")
+                    connectionCard
+                }
+
                 if platform.isLoggedIn {
-                    EditorialTactileButton(title: "退出账号", icon: .close, compact: true, fullWidth: true) {
+                    EditorialTactileButton(title: "退出当前账号", icon: .close, compact: true, fullWidth: true) {
                         confirmLogout = true
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -425,304 +463,376 @@ private struct HubProfileTabView: View {
     }
 
     @ViewBuilder private var profileCard: some View {
+        let inset = GiltTokens.Space.cardPadding
         if let user = platform.user, platform.isLoggedIn {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 44, filled: true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(user.nickname)
-                            .font(Theme.serif(20)).foregroundStyle(Theme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(user.isAdminAccount ? "御前司礼" : (user.isGuest ? "游方史官" : user.id))
-                            .font(Theme.caption).foregroundStyle(Theme.ink2)
-                            .textSelection(.enabled)
-                        if !user.bio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(user.bio).font(Theme.label).foregroundStyle(Theme.ink2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button {
-                        GameFeel.shared.tap()
-                        editNick = user.nickname
-                        editBio = user.bio
-                        editSealChar = user.sealChar
-                        editSealStyle = user.sealStyle
-                        withAnimation(Motion.panel) { editing.toggle() }
-                    } label: {
-                        PhosphorIcon(glyph: editing ? .close : .edit, size: 18, weight: .light)
-                            .foregroundStyle(Theme.tealInk)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.giltSubtle)
-                    .accessibilityLabel(editing ? "收起编辑" : "修缮名帖与御印")
-                }
+            Group2 {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 12) {
+                        PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 44, filled: true)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(user.rank.grade) · \(user.rank.title) · \(user.exp) 功勋")
-                        .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
-                    if !user.rank.nextTitle.isEmpty {
-                        InkBar(fraction: user.rank.progress, color: Theme.tealInk, track: Theme.wash, height: 2)
-                        Text("\(user.rank.nextExp) 功勋可晋升「\(user.rank.nextTitle)」")
-                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(user.nickname)
+                                .font(Theme.serif(19))
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(user.isAdminAccount ? "御前司礼" : (user.isGuest ? "游方史官" : user.id))
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .textSelection(.enabled)
+                            let bioText = user.bio.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !bioText.isEmpty {
+                                Text(bioText)
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button {
+                            GameFeel.shared.tap()
+                            editNick = user.nickname
+                            editBio = user.bio
+                            editSealChar = user.sealChar
+                            editSealStyle = user.sealStyle
+                            withAnimation(Motion.panel) { editing.toggle() }
+                        } label: {
+                            let btnShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            PhosphorIcon(glyph: editing ? .close : .edit, size: 16, weight: .light)
+                                .foregroundStyle(editing ? Theme.seal : Theme.tealInk)
+                                .frame(width: 40, height: 40)
+                                .background(Theme.wash, in: btnShape)
+                                .overlay(btnShape.strokeBorder(Theme.hairline, lineWidth: 0.75))
+                                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltSubtle)
+                        .accessibilityLabel(editing ? "收起编辑" : "修缮名帖与御印")
                     }
-                }
-                Divider2()
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(user.checkedInToday ? "今日已临朝落印" : "每日临朝签到")
-                            .font(Theme.body)
-                            .foregroundStyle(Theme.ink)
-                        Text("连签 \(user.checkinStreak) 日 · 累计 \(user.totalCheckins) 日")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.ink2)
-                    }
-                    Spacer(minLength: 6)
-                    EditorialTactileButton(
-                        title: checkinBusy ? "落印中…" : (user.checkedInToday ? "已落印" : "签到 +15"),
-                        icon: user.checkedInToday ? .check : .stamp,
-                        accent: user.checkedInToday,
-                        solid: !user.checkedInToday,
-                        compact: true,
-                        disabled: checkinBusy || user.checkedInToday
-                    ) {
-                        Task {
-                            checkinBusy = true
-                            let res = await platform.dailyCheckin()
-                            checkinBusy = false
-                            GameFeel.shared.notify(res.ok ? .success : .warning)
-                            onToast(res.message)
+                    .padding(.horizontal, inset)
+                    .padding(.top, 16)
+                    .padding(.bottom, 14)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(user.rank.grade) · \(user.rank.title)")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 8)
+                            Text("\(user.exp) 功勋")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.tealInk)
+                                .monospacedDigit()
+                        }
+                        if !user.rank.nextTitle.isEmpty {
+                            InkBar(fraction: user.rank.progress, color: Theme.tealInk, track: Theme.wash, height: 3.5)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("距晋升「\(user.rank.nextTitle)」还需 \(max(0, user.rank.nextExp - user.exp)) 功勋")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Text("\(Int((user.rank.progress * 100).rounded()))%")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                            }
                         }
                     }
+                    .padding(.horizontal, inset)
+                    .padding(.bottom, 14)
+
+                    HubCardRule()
+
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(user.checkedInToday ? "今日已临朝落印" : "每日临朝签到")
+                                .font(Theme.serif(15.5))
+                                .foregroundStyle(Theme.ink)
+                            Text("连签 \(user.checkinStreak) 日 · 累计 \(user.totalCheckins) 日")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 8)
+                        EditorialTactileButton(
+                            title: checkinBusy ? "落印中…" : (user.checkedInToday ? "已落印" : "签到 +15"),
+                            icon: user.checkedInToday ? .check : .stamp,
+                            accent: user.checkedInToday,
+                            solid: !user.checkedInToday,
+                            compact: true,
+                            disabled: checkinBusy || user.checkedInToday
+                        ) {
+                            Task {
+                                checkinBusy = true
+                                let res = await platform.dailyCheckin()
+                                checkinBusy = false
+                                GameFeel.shared.notify(res.ok ? .success : .warning)
+                                onToast(res.message)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 14)
                 }
             }
-            .padding(16)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
 
             if user.isGuest {
                 Group2 {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("当前为游客身份").font(Theme.body).foregroundStyle(Theme.ink)
-                            Text("立籍转正后跨设备同步 20 卷云档，立赠 +20 功勋").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("当前为游客身份")
+                                .font(Theme.serif(15.5))
+                                .foregroundStyle(Theme.ink)
+                            Text("立籍转正后跨设备同步 20 卷云档，立赠 +20 功勋")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer()
+                        Spacer(minLength: 6)
                         EditorialTactileButton(title: "立籍转正", solid: true, compact: true) { onOpenBind() }
                     }
-                    .padding(.horizontal, 4).padding(.vertical, 11)
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 14)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             if editing {
-                SectionLabel("修缮名刺与御印")
-                Group2 {
-                    VStack(spacing: 10) {
-                        TextField("", text: $editNick, prompt: Text("雅号（最多16字）").foregroundColor(Theme.ink2.opacity(0.55))).paperField()
-                        TextField("", text: $editBio, prompt: Text("志言（最多48字）").foregroundColor(Theme.ink2.opacity(0.55))).paperField()
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel("修缮名刺与御印")
+                    Group2 {
+                        VStack(spacing: 10) {
+                            TextField("", text: $editNick, prompt: Text("雅号（最多16字）").foregroundColor(Theme.ink2.opacity(0.6))).paperField()
+                            TextField("", text: $editBio, prompt: Text("志言（最多48字）").foregroundColor(Theme.ink2.opacity(0.6))).paperField()
+                        }
+                        .padding(.horizontal, inset)
+                        .padding(.vertical, 14)
                     }
-                    .padding(.vertical, 10)
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-                SealCustomizerRow(sealChar: $editSealChar, sealStyle: $editSealStyle)
                     .padding(.horizontal, Theme.Layout.pageInset)
-                HStack(spacing: 10) {
-                    EditorialTactileButton(title: "收起", compact: true, fullWidth: true) { editing = false }
-                    EditorialTactileButton(title: savingProfile ? "保存中…" : "落印保存", solid: true, compact: true, fullWidth: true, disabled: savingProfile) {
-                        Task {
-                            savingProfile = true
-                            let err = await platform.updateProfile(nickname: editNick, bio: editBio, sealChar: editSealChar, sealStyle: editSealStyle)
-                            savingProfile = false
-                            if let err { onToast(err) } else { editing = false; onToast("名刺与御印已更新") }
+
+                    SealCustomizerRow(sealChar: $editSealChar, sealStyle: $editSealStyle)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+
+                    HStack(spacing: 10) {
+                        EditorialTactileButton(title: "收起", compact: true, fullWidth: true) { editing = false }
+                        EditorialTactileButton(title: savingProfile ? "保存中…" : "落印保存", solid: true, compact: true, fullWidth: true, disabled: savingProfile) {
+                            Task {
+                                savingProfile = true
+                                let err = await platform.updateProfile(nickname: editNick, bio: editBio, sealChar: editSealChar, sealStyle: editSealStyle)
+                                savingProfile = false
+                                if let err { onToast(err) } else { editing = false; onToast("名刺与御印已更新") }
+                            }
                         }
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             }
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    PlayerSealBadge(char: "宫", style: "cinnabar", size: 42, filled: true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("登录史官账号").font(Theme.serif(18)).foregroundStyle(Theme.ink)
-                        Text("在其他设备接续游戏，或定制自己的御印。").font(Theme.caption).foregroundStyle(Theme.ink2)
+            Group2 {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 12) {
+                        PlayerSealBadge(char: "宫", style: "cinnabar", size: 42, filled: true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("登录史官账号")
+                                .font(Theme.serif(18))
+                                .foregroundStyle(Theme.ink)
+                            Text("在其他设备接续进度，同步云档并定制专属御印。")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    SealButton(title: "登录或注册") { onOpenAuth() }
                 }
-                SealButton(title: "登录或注册") { onOpenAuth() }
+                .padding(.horizontal, inset)
+                .padding(.vertical, 16)
             }
-            .padding(16)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 
-    private var computeControlCard: some View {
+    private var connectionCard: some View {
+        let inset = GiltTokens.Space.cardPadding
         let meta = connectionStateMeta
         let isOfflineSelected = model.remoteOfflineManual || (!model.autoRemote && model.remoteAddress == nil && !model.remoteReconnecting)
-        return VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("云端行宫 · 实时链路态势")
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 10) {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(meta.color)
-                            .frame(width: 7, height: 7)
-                        HubSignalBars(bars: meta.bars, color: meta.color)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(meta.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        let signalShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip - 2, style: .continuous)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(meta.title)
-                            .font(Theme.serif(15.5))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.84)
-                        Text(meta.detail)
-                            .font(Theme.caption)
+        return Group2 {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.panel) { showConnectionDetail.toggle() }
+                } label: {
+                    HStack(alignment: .center, spacing: 11) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(meta.color)
+                                .frame(width: 6.5, height: 6.5)
+                            HubSignalBars(bars: meta.bars, color: meta.color)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(meta.color.opacity(0.10), in: signalShape)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(meta.title)
+                                .font(Theme.serif(15.5))
+                                .foregroundStyle(Theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(meta.detail)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let rtt = model.remoteRTTMs ?? platform.apiRTTMs {
+                            HubBadgeTag(text: "\(rtt)ms", tint: meta.color)
+                        }
+
+                        PhosphorIcon(glyph: showConnectionDetail ? .chevronUp : .chevronDown, size: 15, weight: .light)
                             .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
                     }
-                    Spacer(minLength: 4)
-                    if let rtt = model.remoteRTTMs ?? platform.apiRTTMs {
-                        Text("\(rtt)ms")
-                            .font(Theme.sans(12))
-                            .foregroundStyle(meta.color)
-                            .monospacedDigit()
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(meta.color.opacity(0.09), in: Capsule())
-                    }
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 14)
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.giltRow)
 
-                // 在线云服 / 离线单机清晰切换
-                HStack(spacing: 8) {
-                    linkModeChip(
-                        title: "云服 v20 主算",
-                        subtitle: "推荐 · LGB3 极速直连",
-                        active: !isOfflineSelected
-                    ) {
-                        model.reconnectFastestRoute()
-                        onToast("正在竞速连接九州云服 v20 最快直连专线…")
-                    }
-                    linkModeChip(
-                        title: "本机 0ms 备用",
-                        subtitle: "离线单机 · 最高 64×",
-                        active: isOfflineSelected
-                    ) {
-                        model.switchToOfflineLocal()
-                        onToast("已切换至本机 0ms 离线演算（账号/云档/热更保持在线）")
-                    }
-                }
+                if showConnectionDetail {
+                    HubCardRule()
 
-                // 三列紧凑遥测 + 一键重测/重连
-                VStack(spacing: 0) {
-                    Rectangle().fill(Theme.hairline).frame(height: 0.75)
-                    HStack(spacing: 0) {
-                        compactLinkMetric(label: "云服延迟", value: model.remoteRTTMs.map { "\($0) ms" } ?? (model.remoteReconnecting ? "重连中" : "待命"))
-                        Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 28)
-                        compactLinkMetric(label: "平台延迟", value: platform.apiRTTMs.map { "\($0) ms" } ?? "—")
-                        Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 28)
-                        compactLinkMetric(label: "全服在线", value: platform.server.map { "\($0.onlineCount) 人" } ?? "—")
-                    }
-                    .padding(.vertical, 9)
-                    Rectangle().fill(Theme.hairline).frame(height: 0.75)
-                }
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 10) {
+                            linkModeChip(
+                                title: "云服主算",
+                                subtitle: "极速直连推流",
+                                active: !isOfflineSelected
+                            ) {
+                                model.reconnectFastestRoute()
+                                onToast("正在竞速连接九州云服最快专线…")
+                            }
+                            linkModeChip(
+                                title: "本机演算",
+                                subtitle: "0ms 离线单机",
+                                active: isOfflineSelected
+                            ) {
+                                model.switchToOfflineLocal()
+                                onToast("已切换至本机 0ms 离线演算（云档与更新仍可用）")
+                            }
+                        }
 
-                EditorialTactileButton(
-                    title: linkBusy
-                        ? "链路检测中…"
-                        : (meta.connected ? "重测链路延迟" : "立即重连九州云服"),
-                    icon: meta.connected ? .speed : .refresh,
-                    accent: !meta.connected,
-                    solid: model.remoteReconnecting,
-                    compact: true,
-                    fullWidth: true,
-                    disabled: linkBusy
-                ) {
-                    Task {
-                        linkBusy = true
-                        if meta.connected {
-                            let rtt = await model.refreshRemoteRTT()
-                            let apiMs = await platform.pingServer()
-                            linkBusy = false
-                            let cloudStr = rtt.map { "云服 \($0)ms" } ?? "云服已连"
-                            let apiStr = apiMs.map { " · 平台 \($0)ms" } ?? ""
-                            GameFeel.shared.notify(.success)
-                            onToast("链路状态优良（\(cloudStr)\(apiStr)）")
-                        } else {
-                            model.autoRemote = true
-                            model.reconnectCloudNow()
-                            let apiMs = await platform.pingServer()
-                            linkBusy = false
-                            let apiStr = apiMs.map { "（平台 \($0)ms）" } ?? ""
-                            onToast("已触发九州云服立即重连\(apiStr)")
+                        HStack(spacing: 0) {
+                            compactLinkMetric(
+                                label: "云服延迟",
+                                value: model.remoteRTTMs.map { "\($0) ms" } ?? (model.remoteReconnecting ? "重连中" : "待命")
+                            )
+                            Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 30)
+                            compactLinkMetric(
+                                label: "平台延迟",
+                                value: platform.apiRTTMs.map { "\($0) ms" } ?? "—"
+                            )
+                            Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 30)
+                            compactLinkMetric(
+                                label: "全服在线",
+                                value: platform.server.map { "\($0.onlineCount) 人" } ?? "—"
+                            )
+                        }
+                        .padding(.vertical, 10)
+                        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                .strokeBorder(Theme.hairline, lineWidth: 0.7)
+                        )
+
+                        EditorialTactileButton(
+                            title: linkBusy
+                                ? "链路检测中…"
+                                : (meta.connected ? "重测链路延迟" : "立即重连九州云服"),
+                            icon: meta.connected ? .speed : .refresh,
+                            accent: !meta.connected,
+                            solid: model.remoteReconnecting,
+                            compact: true,
+                            fullWidth: true,
+                            disabled: linkBusy
+                        ) {
+                            Task {
+                                linkBusy = true
+                                if meta.connected {
+                                    let rtt = await model.refreshRemoteRTT()
+                                    let apiMs = await platform.pingServer()
+                                    linkBusy = false
+                                    let cloudStr = rtt.map { "云服 \($0)ms" } ?? "云服已连"
+                                    let apiStr = apiMs.map { " · 平台 \($0)ms" } ?? ""
+                                    GameFeel.shared.notify(.success)
+                                    onToast("链路状态优良（\(cloudStr)\(apiStr)）")
+                                } else {
+                                    model.autoRemote = true
+                                    model.reconnectCloudNow()
+                                    let apiMs = await platform.pingServer()
+                                    linkBusy = false
+                                    let apiStr = apiMs.map { "（平台 \($0)ms）" } ?? ""
+                                    onToast("已触发九州云服立即重连\(apiStr)")
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal, inset)
+                    .padding(.vertical, 14)
                 }
             }
-            .padding(14)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                    .padding(2.5)
-                    .allowsHitTesting(false)
-            )
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
+        .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     private func linkModeChip(title: String, subtitle: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
+        let chipShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+        return Button {
             GameFeel.shared.tap()
             action()
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
                     Text(title)
-                        .font(Theme.serif(14))
+                        .font(Theme.serif(14.5))
                         .foregroundStyle(active ? Theme.onAccent : Theme.ink)
-                        .lineLimit(1)
                     Spacer(minLength: 2)
                     if active {
-                        PhosphorIcon(glyph: .check, size: 11, weight: .fill)
+                        PhosphorIcon(glyph: .check, size: 12, weight: .fill)
                             .foregroundStyle(Theme.onAccent)
                     }
                 }
                 Text(subtitle)
-                    .font(Theme.sans(10.5))
-                    .foregroundStyle(active ? Theme.onAccent.opacity(0.84) : Theme.ink2)
-                    .lineLimit(1)
+                    .font(Theme.caption)
+                    .foregroundStyle(active ? Theme.onAccent.opacity(0.86) : Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                active ? Theme.commandSurface : Theme.paper,
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .strokeBorder(active ? Color.clear : Theme.hairline, lineWidth: 0.7)
-            )
+            .background(active ? Theme.commandSurface : Theme.wash.opacity(0.65), in: chipShape)
+            .overlay(chipShape.strokeBorder(active ? Color.clear : Theme.hairline, lineWidth: 0.75))
+            .contentShape(chipShape)
         }
         .buttonStyle(PressStyle())
     }
 
     private func compactLinkMetric(label: String, value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(Theme.sans(10.5)).foregroundStyle(Theme.ink2)
-            Text(value).font(Theme.sans(12.5)).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1)
+        VStack(spacing: 3) {
+            Text(label)
+                .font(Theme.caption)
+                .foregroundStyle(Theme.ink2)
+            Text(value)
+                .font(Theme.label)
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
         }
         .frame(maxWidth: .infinity)
     }
-
 }
 
 // MARK: - 页签二：行宫内置「云档」云端卷宗库（配额 / 一键上传 / 展卷载入 / 删除）
@@ -764,27 +874,34 @@ private struct HubSavesTabView: View {
     }
 
     var body: some View {
+        let inset = GiltTokens.Space.cardPadding
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
                 quotaHeaderCard
+
                 if model.palaceRecovery != .idle {
-                    PalaceRecoveryLine(recovery: model.palaceRecovery)
-                        .padding(.horizontal, Theme.Layout.pageInset)
+                    Group2 {
+                        PalaceRecoveryLine(recovery: model.palaceRecovery)
+                            .padding(.horizontal, inset)
+                            .padding(.vertical, 12)
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
 
                 if !platform.isLoggedIn {
                     Group2 {
-                        HStack(spacing: 10) {
-                            PhosphorIcon(glyph: .person, size: 16, weight: .light).foregroundStyle(Theme.seal)
-                            Text("当前使用本机或房间云库。登录后可用同一账号在其他设备读取云档。")
+                        HStack(alignment: .center, spacing: 12) {
+                            PhosphorIcon(glyph: .person, size: 17, weight: .light)
+                                .foregroundStyle(Theme.tealInk)
+                            Text("当前使用本机或房间云库，登录后可在其他设备同步云档。")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             EditorialTactileButton(title: "登录", solid: true, compact: true) { onOpenAuth() }
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, inset)
+                        .padding(.vertical, 13)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
@@ -798,7 +915,7 @@ private struct HubSavesTabView: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
-                HStack {
+                HStack(alignment: .center) {
                     SectionLabel("云端卷宗列表（\(saves.count)）", inset: false)
                     Spacer()
                     EditorialTactileButton(
@@ -816,16 +933,20 @@ private struct HubSavesTabView: View {
                     Text(err)
                         .font(Theme.label)
                         .foregroundStyle(Theme.seal)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Theme.Layout.pageInset)
                 }
 
                 if loading && saves.isEmpty {
                     Group2 {
                         HStack(spacing: 10) {
-                            InkBusy().frame(width: 24, height: 24)
-                            Text("正在读取云端卷宗…").font(Theme.label).foregroundStyle(Theme.ink2)
+                            InkBusy().frame(width: 22, height: 22)
+                            Text("正在读取云端卷宗…")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink2)
                         }
-                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, inset)
                         .padding(.vertical, 16)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -835,13 +956,14 @@ private struct HubSavesTabView: View {
                             Text("云端架上尚空")
                                 .font(Theme.serif(16))
                                 .foregroundStyle(Theme.ink)
-                            Text("上传本机进度后，可在另一台设备登录同一账号，或通过原房间找回。")
+                            Text("上传本机进度后，可在另一台设备登录同一账号或通过原房间找回。")
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, inset)
+                        .padding(.vertical, 16)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                 } else if !saves.isEmpty {
@@ -881,9 +1003,9 @@ private struct HubSavesTabView: View {
         let ratio = min(1.0, Double(usedCount) / Double(max(1, quotaTotal)))
         let nearFull = usedCount >= quotaTotal
         return Group2 {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(platform.isLoggedIn ? "账号专属云档库" : "云端卷宗空间")
                             .font(Theme.serif(16))
                             .foregroundStyle(Theme.ink)
@@ -891,52 +1013,45 @@ private struct HubSavesTabView: View {
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                     }
-                    Spacer()
+                    Spacer(minLength: 6)
                     EditorialValueText("已用 \(usedCount) / \(quotaTotal) 卷", size: 15, color: nearFull ? Theme.seal : Theme.ink)
                 }
                 InkBar(fraction: ratio, color: nearFull ? Theme.seal : Theme.jade, height: 3.5)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 12)
+            .padding(.horizontal, GiltTokens.Space.cardPadding)
+            .padding(.vertical, 14)
         }
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     private func saveRow(_ card: CloudSaveCard) -> some View {
         let isBusy = busyCardId == card.id
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 10) {
-                Rectangle()
-                    .fill(Theme.goldRim)
-                    .frame(width: 1, height: 40)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(card.title)
-                            .font(Theme.serif(16))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Spacer(minLength: 4)
-                        Text(card.sizeText)
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.ink2)
-                            .monospacedDigit()
-                    }
-                    Text(saveMetaLine(card))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .monospacedDigit()
-                    Text(saveDeviceLine(card))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(card.title)
+                        .font(Theme.serif(16))
+                        .foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Text(card.sizeText)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
                         .monospacedDigit()
                 }
+                Text(saveMetaLine(card))
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(saveDeviceLine(card))
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 EditorialTactileButton(
                     title: isBusy ? "展卷载入中…" : "展卷载入",
                     icon: .play,
@@ -958,8 +1073,7 @@ private struct HubSavesTabView: View {
                 }
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
     }
 
     private func saveMetaLine(_ c: CloudSaveCard) -> String {
@@ -1054,7 +1168,7 @@ private struct HubSavesTabView: View {
     }
 }
 
-// MARK: - 页签三：云更新与全网多源满速下载中枢（版本中心 / 热更 / 节点测速仪 / 典籍与平衡）
+// MARK: - 页签三：云更新与全网多源下载中枢（版本中心 / 选装街区 / 热更 / 节点测速）
 
 private struct HubUpdateTabView: View {
     @ObservedObject var platform: OnlinePlatform
@@ -1069,10 +1183,12 @@ private struct HubUpdateTabView: View {
     @State private var checkingAll = false
     @State private var openingHot = false
     @State private var showSettlementPacks = false
+    @State private var showMirrorsAndLore = false
 
     var body: some View {
+        let inset = GiltTokens.Space.cardPadding
         ViewBoundary {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 clientVersionCard
                     .background {
                         if ShotTour.on {
@@ -1080,85 +1196,123 @@ private struct HubUpdateTabView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                SectionLabel("城市与街区")
-                EditorialTactileButton(title: "选装高清街区与管理空间", icon: .fortress, fullWidth: true) {
-                    showSettlementPacks = true
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel("城市与街区")
+                    EditorialTactileButton(title: "选装高清街区与管理空间", icon: .fortress, fullWidth: true) {
+                        showSettlementPacks = true
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
+
+                hotPackCard
+
+                Group2 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) { showMirrorsAndLore.toggle() }
+                        } label: {
+                            HStack(spacing: 10) {
+                                PhosphorIcon(glyph: .speed, size: 16, weight: .light)
+                                    .foregroundStyle(Theme.tealInk)
+                                Text("下载线路与资源详情")
+                                    .font(Theme.serif(15.5))
+                                    .foregroundStyle(Theme.ink)
+                                Spacer()
+                                PhosphorIcon(glyph: showMirrorsAndLore ? .chevronUp : .chevronDown, size: 15, weight: .light)
+                                    .foregroundStyle(Theme.ink2)
+                            }
+                            .padding(.horizontal, inset)
+                            .padding(.vertical, 14)
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+
+                        if showMirrorsAndLore {
+                            HubCardRule()
+                            VStack(alignment: .leading, spacing: 16) {
+                                mirrorProbeSection
+                                loreAndTuningSection
+                            }
+                            .padding(.horizontal, inset)
+                            .padding(.vertical, 14)
+                        }
+                    }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
-                hotPackCard
-                DisclosureGroup {
-                    mirrorProbeCard
-                    loreAndTuningCards
-                } label: {
-                    Text("下载线路与资源详情").font(Theme.body).foregroundStyle(Theme.ink)
-                        .frame(minHeight: 44)
-                        .padding(.leading, Theme.Layout.pageInset)
-                }
-                .tint(Theme.tealInk)
-                .padding(.trailing, Theme.Layout.pageInset)
             }
             .sheet(isPresented: $showSettlementPacks) {
                 SettlementPackView()
                     .presentationDetents([.large])
                     .presentationCornerRadius(Theme.Control.cornerSheet)
+                    .presentationBackground { MemorialPaper() }
+                    .presentationDragIndicator(.hidden)
             }
         }
     }
 
     // Card 1: 客户端版本中心
     private var clientVersionCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let rowInset: CGFloat = GiltTokens.Space.cardPadding - 4
+        return VStack(alignment: .leading, spacing: 10) {
             SectionLabel("客户端版本中心")
             Group2 {
-                Row(
-                    label: "当前已装版本",
-                    value: "v\(OnlinePlatform.currentVersionString)（构建 \(OnlinePlatform.currentBuildNumber)）"
-                )
-                Divider2()
-                if let info = platform.updateInfo {
+                VStack(spacing: 0) {
                     Row(
-                        label: "云端最新版本",
-                        value: "v\(info.latestVersion)（构建 \(info.latestBuild)）" + (info.hasAppUpdate ? " · 可更新" : " · 已最新")
+                        label: "当前已装版本",
+                        value: "v\(OnlinePlatform.currentVersionString)（构建 \(OnlinePlatform.currentBuildNumber)）"
                     )
                     Divider2()
-                    Row(
-                        label: "发布日期 / 体积",
-                        value: String(format: "%@ · %.1f MB", info.releaseDate.isEmpty ? "正式版" : info.releaseDate, info.ipaSizeMB)
-                    )
-                    if !info.releaseNotes.isEmpty {
+                    if let info = platform.updateInfo {
+                        Row(
+                            label: "云端最新版本",
+                            value: "v\(info.latestVersion)（构建 \(info.latestBuild)）" + (info.hasAppUpdate ? " · 可更新" : " · 已最新")
+                        )
                         Divider2()
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("新版更新摘要")
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.seal)
-                            ForEach(Array(info.releaseNotes.prefix(3).enumerated()), id: \.offset) { _, line in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text("·").font(Theme.label).foregroundStyle(Theme.seal)
-                                    Text(line)
-                                        .font(Theme.label)
-                                        .foregroundStyle(Theme.ink)
-                                        .fixedSize(horizontal: false, vertical: true)
+                        Row(
+                            label: "发布日期 / 体积",
+                            value: String(format: "%@ · %.1f MB", info.releaseDate.isEmpty ? "正式版" : info.releaseDate, info.ipaSizeMB)
+                        )
+                        if !info.releaseNotes.isEmpty {
+                            Divider2()
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("新版更新摘要")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.seal)
+                                ForEach(Array(info.releaseNotes.prefix(3).enumerated()), id: \.offset) { _, line in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Text("·").font(Theme.label).foregroundStyle(Theme.seal)
+                                        Text(line)
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 12)
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 10)
+                    } else {
+                        Row(
+                            label: "云端最新版本",
+                            value: (platform.checkingUpdate || checkingAll) ? "正在连接云端…" : "未获取（点下方检测）"
+                        )
                     }
-                } else {
-                    Row(
-                        label: "云端最新版本",
-                        value: (platform.checkingUpdate || checkingAll) ? "正在连接云端…" : "未获取（点下方检测）"
-                    )
-                }
 
-                if platform.downloadingIPA || !platform.downloadDetail.isEmpty || platform.ipaStatus.file != nil {
-                    Divider2()
-                    IPATransferCard(platform: platform, onOpenDetails: onOpenAppUpdate)
+                    if platform.downloadingIPA || !platform.downloadDetail.isEmpty || platform.ipaStatus.file != nil {
+                        Divider2()
+                        IPATransferCard(platform: platform, onOpenDetails: onOpenAppUpdate)
+                            .padding(.vertical, 4)
+                    }
                 }
+                .padding(.horizontal, rowInset)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
-            VStack(spacing: 9) {
+            VStack(spacing: 10) {
                 if let info = platform.updateInfo, info.hasAppUpdate {
                     SealButton(title: "查看更新与安装包 · v\(info.latestVersion)") {
                         onOpenAppUpdate()
@@ -1213,52 +1367,58 @@ private struct HubUpdateTabView: View {
         }
     }
 
-    // Card 2: 游戏内免换包热更新（实时读取清单总体积）
+    // Card 2: 典藏资源热更
     private var hotPackCard: some View {
+        let rowInset: CGFloat = GiltTokens.Space.cardPadding - 4
         let totalLabel = hotPack.manifest.map { HotPackManager.formatBytes($0.totalBytes) } ?? "待核实"
         return VStack(alignment: .leading, spacing: 10) {
             SectionLabel("典藏资源 · \(totalLabel)")
             Group2 {
-                Row(
-                    label: "资源热更状态",
-                    value: hotPack.hasPendingUpdate
-                        ? "待更新 \(HotPackManager.formatBytes(hotPack.pendingBytes))（\(hotPack.pendingFiles.count) 项）"
-                        : (hotPack.installedVersion > 0 ? "已是最新（v\(hotPack.installedVersion)）" : "尚未下载完整包")
-                )
-                Divider2()
-                Row(
-                    label: "本地已装典藏包",
-                    value: hotPack.installedTotalBytes > 0
-                        ? "\(HotPackManager.formatBytes(hotPack.installedTotalBytes)) · +\(hotPack.extraScenarios.count) 套扩展剧本"
-                        : "尚未下载（含配乐 / 长卷 / 扩展剧本）"
-                )
-                Divider2()
-                Row(
-                    label: "当前加速 CDN",
-                    value: hotPack.activeCDNName.isEmpty ? "多源 CDN 自动择优" : hotPack.activeCDNName
-                )
-                if hotPack.updating || !hotPack.statusMessage.isEmpty {
+                VStack(spacing: 0) {
+                    Row(
+                        label: "资源热更状态",
+                        value: hotPack.hasPendingUpdate
+                            ? "待更新 \(HotPackManager.formatBytes(hotPack.pendingBytes))（\(hotPack.pendingFiles.count) 项）"
+                            : (hotPack.installedVersion > 0 ? "已是最新（v\(hotPack.installedVersion)）" : "尚未下载完整包")
+                    )
                     Divider2()
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(hotPack.statusMessage)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink2)
-                                .monospacedDigit()
-                            Spacer()
-                            if hotPack.updating {
-                                Button("暂停") { hotPack.cancelHotUpdate() }
+                    Row(
+                        label: "本地已装典藏包",
+                        value: hotPack.installedTotalBytes > 0
+                            ? "\(HotPackManager.formatBytes(hotPack.installedTotalBytes)) · +\(hotPack.extraScenarios.count) 套扩展剧本"
+                            : "尚未下载（含配乐 / 长卷 / 扩展剧本）"
+                    )
+                    Divider2()
+                    Row(
+                        label: "当前加速源",
+                        value: hotPack.activeCDNName.isEmpty ? "多源自动择优" : hotPack.activeCDNName
+                    )
+                    if hotPack.updating || !hotPack.statusMessage.isEmpty {
+                        Divider2()
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text(hotPack.statusMessage)
                                     .font(Theme.caption)
-                                    .foregroundStyle(Theme.seal)
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                if hotPack.updating {
+                                    Button("暂停") { hotPack.cancelHotUpdate() }
+                                        .font(Theme.caption)
+                                        .foregroundStyle(Theme.seal)
+                                        .buttonStyle(.giltSubtle)
+                                }
+                            }
+                            if hotPack.updating || hotPack.progress > 0 {
+                                InkBar(fraction: hotPack.progress, color: hotPack.progress >= 1 ? Theme.jade : Theme.seal, height: 3.5)
                             }
                         }
-                        if hotPack.updating || hotPack.progress > 0 {
-                            InkBar(fraction: hotPack.progress, color: hotPack.progress >= 1 ? Theme.jade : Theme.seal, height: 3.5)
-                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 12)
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 10)
                 }
+                .padding(.horizontal, rowInset)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -1266,7 +1426,7 @@ private struct HubUpdateTabView: View {
                 EditorialTactileButton(
                     title: hotPack.updating
                         ? "查看热更进度（\(Int(hotPack.progress * 100))%）"
-                        : (openingHot ? "读取清单…" : (hotPack.hasPendingUpdate ? "立即免换包热更（\(HotPackManager.formatBytes(hotPack.pendingBytes))）" : "检查 / 打开热更新面板")),
+                        : (openingHot ? "读取清单…" : (hotPack.hasPendingUpdate ? "立即热更（\(HotPackManager.formatBytes(hotPack.pendingBytes))）" : "检查 / 打开热更新面板")),
                     icon: .lightning,
                     solid: hotPack.hasPendingUpdate,
                     compact: true,
@@ -1300,57 +1460,51 @@ private struct HubUpdateTabView: View {
         }
     }
 
-    // Card 3: 加速线路测速矩阵（实测 MB/s 吞吐徽章 + 延迟 + 多源并发下载状态）
-    private var mirrorProbeCard: some View {
-        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center) {
-                SectionLabel("加速线路测速矩阵", inset: false)
+    // 折叠卡内：加速线路测速矩阵（无嵌套卡片、严格同心芯片圆角）
+    private var mirrorProbeSection: some View {
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("加速线路测速")
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.ink)
                 Spacer()
                 if platform.downloadingIPA {
-                    HStack(spacing: 4) {
-                        Circle().fill(Theme.jade).frame(width: 5.5, height: 5.5)
-                        Text(platform.downloadSpeedMBs > 0.05
-                             ? String(format: "多源并发 · %.1f MB/s", platform.downloadSpeedMBs)
-                             : "多源并发加速中")
-                            .font(Theme.sans(11))
-                            .foregroundStyle(Theme.jade)
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.jade.opacity(0.10), in: Capsule())
+                    let speedLabel = platform.downloadSpeedMBs > 0.05
+                        ? String(format: "并发 · %.1f MB/s", platform.downloadSpeedMBs)
+                        : "多源并发加速中"
+                    HubBadgeTag(text: speedLabel, tint: Theme.jade)
                 }
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
 
             if platform.mirrorResults.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         if platform.probingMirrors {
-                            InkBusy(tint: Theme.seal, track: Theme.hairline).frame(width: 36)
+                            InkBusy(tint: Theme.seal, track: Theme.hairline).frame(width: 28)
                         }
                         Text(platform.probingMirrors ? "正在并发测速国内镜像与边缘节点…" : "尚未测速全网加速线路")
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
                     }
-                    Text("测速数值与实际下载进度分开统计。暂停后可更换兼容节点继续。")
+                    Text("测速数值与实际下载进度分开统计，暂停后可更换兼容节点续传。")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(13)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
-                .padding(.horizontal, Theme.Layout.pageInset)
+                .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.7)
+                )
             } else {
-                LazyVGrid(columns: cols, spacing: 8) {
+                LazyVGrid(columns: cols, spacing: 10) {
                     ForEach(Array(platform.mirrorResults.enumerated()), id: \.element.id) { idx, node in
                         mirrorMatrixCell(node, isBest: idx == 0 && node.ok)
                     }
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             EditorialTactileButton(
@@ -1372,43 +1526,36 @@ private struct HubUpdateTabView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 
     private func mirrorMatrixCell(_ node: MirrorProbeResult, isBest: Bool) -> some View {
         let activeNode = platform.downloadingIPA && !platform.activeDownloadNode.isEmpty && platform.activeDownloadNode == node.name
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        let cellShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
                 Circle()
-                    .fill(node.ok ? (isBest || activeNode ? Theme.jade : Theme.ink2.opacity(0.65)) : Theme.seal.opacity(0.5))
+                    .fill(node.ok ? (isBest || activeNode ? Theme.jade : Theme.ink2.opacity(0.65)) : Theme.seal.opacity(0.6))
                     .frame(width: 6, height: 6)
                 Text(node.name)
-                    .font(Theme.serif(13.5))
+                    .font(Theme.serif(14))
                     .foregroundStyle(node.ok ? Theme.ink : Theme.ink2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 if activeNode {
                     Text("下载中")
-                        .font(Theme.sans(10))
+                        .font(Theme.caption)
                         .foregroundStyle(Theme.seal)
                 } else if isBest {
                     Text("最优")
-                        .font(Theme.sans(10))
+                        .font(Theme.caption)
                         .foregroundStyle(Theme.jade)
                 }
             }
 
             if node.ok {
-                HStack(spacing: 5) {
-                    Text(node.speedText)
-                        .font(Theme.sans(11.5))
-                        .foregroundStyle(Theme.jade)
-                        .monospacedDigit()
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                HStack(spacing: 6) {
+                    HubBadgeTag(text: node.speedText, tint: Theme.jade)
                     if let ms = node.latencyMs {
                         Text("\(ms)ms")
                             .font(Theme.caption)
@@ -1420,7 +1567,7 @@ private struct HubUpdateTabView: View {
             } else {
                 Text(node.speedText)
                     .font(Theme.caption)
-                    .foregroundStyle(Theme.seal.opacity(0.75))
+                    .foregroundStyle(Theme.seal)
             }
 
             if node.ok && platform.updateInfo != nil {
@@ -1430,58 +1577,66 @@ private struct HubUpdateTabView: View {
                     onOpenAppUpdate()
                 } label: {
                     Text(platform.downloadingIPA ? "下载中…" : "用此源下载 ›")
-                        .font(Theme.sans(11))
-                        .foregroundStyle(isBest ? Theme.seal : Theme.ink2)
+                        .font(Theme.caption)
+                        .foregroundStyle(isBest ? Theme.seal : Theme.tealInk)
                 }
                 .buttonStyle(.giltRow)
                 .disabled(platform.downloadingIPA)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            isBest ? Theme.jade.opacity(0.045) : Theme.paperLight,
-            in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-        )
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(isBest ? Theme.jade.opacity(0.06) : Theme.wash.opacity(0.55), in: cellShape)
         .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(activeNode ? Theme.seal.opacity(0.42) : (isBest ? Theme.jade.opacity(0.35) : Theme.hairline), lineWidth: 0.75)
+            cellShape.strokeBorder(
+                activeNode ? Theme.seal.opacity(0.45) : (isBest ? Theme.jade.opacity(0.36) : Theme.hairline),
+                lineWidth: 0.75
+            )
         )
-        .opacity(node.ok ? 1.0 : 0.6)
+        .opacity(node.ok ? 1.0 : 0.65)
     }
 
-    // Card 4: 热更典籍 & 云端生效平衡参数
-    @ViewBuilder private var loreAndTuningCards: some View {
+    // 折叠卡内：热更典籍 & 云端平衡参数
+    @ViewBuilder private var loreAndTuningSection: some View {
         if !hotPack.loreEntries.isEmpty {
-            SectionLabel("热更典籍 · 兵法与史话")
-            Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("热更典籍 · 兵法与史话")
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.ink)
                 ForEach(Array(hotPack.loreEntries.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 { Divider2() }
+                    if idx > 0 { Rectangle().fill(Theme.hairline).frame(height: 0.75) }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("【\(item.category)】\(item.title)").font(Theme.serif(15)).foregroundStyle(Theme.ink)
-                        Text(item.body).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        Text("【\(item.category)】\(item.title)")
+                            .font(Theme.serif(15))
+                            .foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(item.body)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 4).padding(.vertical, 10)
+                    .padding(.vertical, 6)
                 }
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
 
         if let t = cloud.tuning {
-            SectionLabel("云端生效平衡参数")
-            Group2 {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("云端生效平衡参数")
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.bottom, 4)
                 Row(label: "规则热更版本", value: "v\(max(platform.hotpatchVersion, cloud.version))")
                 Divider2()
                 Row(label: "战损 / 围城倍率", value: String(format: "%.1f× / %.1f×", t.lethality, t.siege))
                 Divider2()
                 Row(label: "战意 / 军团上限", value: String(format: "%.1f / %d 支", t.warEagerness, t.armyCap))
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 }
 
-// MARK: - 页签四：极简宣纸驿报与信匣
+// MARK: - 页签四：太史院驿报与兰台信匣
 
 private struct HubNoticesTabView: View {
     @ObservedObject var platform: OnlinePlatform
@@ -1490,7 +1645,6 @@ private struct HubNoticesTabView: View {
     @State private var expandedMailId: Int?
     @State private var refreshing = false
 
-    /// v17.1.1：将当前已安装新版或云端最新发版公告自动置顶并入驿报，确保无论云端数据库是否已刷新，驿报始终第一时间呈现最新公报。
     private var mergedAnnouncements: [AnnouncementItem] {
         var list = platform.announcements
         let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "17.1.1"
@@ -1527,9 +1681,10 @@ private struct HubNoticesTabView: View {
     }
 
     var body: some View {
+        let inset = GiltTokens.Space.cardPadding
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
+                HStack(alignment: .center) {
                     SectionLabel("太史院公告", inset: false)
                     Spacer()
                     EditorialTactileButton(
@@ -1550,23 +1705,39 @@ private struct HubNoticesTabView: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
 
                 Group2 {
-                    if mergedAnnouncements.isEmpty {
-                        Text("暂无最新公告").font(Theme.body).foregroundStyle(Theme.ink2).padding(.vertical, 12)
-                    } else {
-                        ForEach(Array(mergedAnnouncements.enumerated()), id: \.element.id) { idx, item in
-                            if idx > 0 { Divider2() }
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 6) {
-                                    Text("[\(item.badge)]")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(item.pinned ? Theme.seal : Theme.ink2)
-                                    Text(item.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink)
-                                    Spacer(minLength: 4)
-                                    Text(item.dateText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                    VStack(spacing: 0) {
+                        if mergedAnnouncements.isEmpty {
+                            Text("暂无最新公告")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.ink2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, inset)
+                                .padding(.vertical, 16)
+                        } else {
+                            ForEach(Array(mergedAnnouncements.enumerated()), id: \.element.id) { idx, item in
+                                if idx > 0 { HubCardRule() }
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack(alignment: .center, spacing: 8) {
+                                        HubBadgeTag(text: item.badge, tint: item.pinned ? Theme.seal : Theme.ink2)
+                                        Spacer(minLength: 6)
+                                        Text(item.dateText)
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                            .monospacedDigit()
+                                    }
+                                    Text(item.title)
+                                        .font(Theme.serif(16))
+                                        .foregroundStyle(Theme.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(item.content)
+                                        .font(Theme.label)
+                                        .foregroundStyle(Theme.ink2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Text(item.content).font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, inset)
+                                .padding(.vertical, 14)
                             }
-                            .padding(.horizontal, 4).padding(.vertical, 12)
                         }
                     }
                 }
@@ -1574,39 +1745,66 @@ private struct HubNoticesTabView: View {
 
                 SectionLabel("兰台信匣")
                 Group2 {
-                    if !platform.isLoggedIn {
-                        HStack {
-                            Text("登录账号后可接收系统诏书与通知。").font(Theme.label).foregroundStyle(Theme.ink2)
-                            Spacer()
-                            EditorialTactileButton(title: "登录", solid: true, compact: true) { onOpenAuth() }
-                        }
-                        .padding(.horizontal, 4).padding(.vertical, 12)
-                    } else if platform.inbox.isEmpty {
-                        Text("信匣尚空").font(Theme.body).foregroundStyle(Theme.ink2).padding(.vertical, 12)
-                    } else {
-                        ForEach(Array(platform.inbox.enumerated()), id: \.element.id) { idx, mail in
-                            if idx > 0 { Divider2() }
-                            Button {
-                                GameFeel.shared.tap()
-                                expandedMailId = (expandedMailId == mail.id) ? nil : mail.id
-                                if !mail.read { Task { await platform.markMailRead(mail) } }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack(spacing: 6) {
-                                        if !mail.read { Circle().fill(Theme.seal).frame(width: 6, height: 6) }
-                                        Text(mail.title).font(Theme.serif(15)).foregroundStyle(Theme.ink)
-                                        Spacer()
-                                        Text(mail.dateText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-                                    }
-                                    Text("落款：\(mail.sender)").font(Theme.caption).foregroundStyle(Theme.ink2)
-                                    if expandedMailId == mail.id {
-                                        Text(mail.content).font(Theme.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true).padding(.top, 3)
-                                    }
-                                }
-                                .padding(.horizontal, 4).padding(.vertical, 11)
-                                .contentShape(Rectangle())
+                    VStack(spacing: 0) {
+                        if !platform.isLoggedIn {
+                            HStack(alignment: .center, spacing: 12) {
+                                Text("登录账号后可接收系统诏书与通知。")
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 6)
+                                EditorialTactileButton(title: "登录", solid: true, compact: true) { onOpenAuth() }
                             }
-                            .buttonStyle(.giltRow)
+                            .padding(.horizontal, inset)
+                            .padding(.vertical, 14)
+                        } else if platform.inbox.isEmpty {
+                            Text("信匣尚空")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.ink2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, inset)
+                                .padding(.vertical, 16)
+                        } else {
+                            ForEach(Array(platform.inbox.enumerated()), id: \.element.id) { idx, mail in
+                                if idx > 0 { HubCardRule() }
+                                Button {
+                                    GameFeel.shared.tap()
+                                    expandedMailId = (expandedMailId == mail.id) ? nil : mail.id
+                                    if !mail.read { Task { await platform.markMailRead(mail) } }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack(alignment: .center, spacing: 6) {
+                                            if !mail.read {
+                                                Circle().fill(Theme.seal).frame(width: 6, height: 6)
+                                            }
+                                            Text("落款：\(mail.sender)")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.ink2)
+                                            Spacer(minLength: 6)
+                                            Text(mail.dateText)
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.ink2)
+                                                .monospacedDigit()
+                                        }
+                                        Text(mail.title)
+                                            .font(Theme.serif(15.5))
+                                            .foregroundStyle(Theme.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if expandedMailId == mail.id {
+                                            Text(mail.content)
+                                                .font(Theme.body)
+                                                .foregroundStyle(Theme.ink)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .padding(.top, 4)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, inset)
+                                    .padding(.vertical, 13)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.giltRow)
+                            }
                         }
                     }
                 }
@@ -1616,7 +1814,7 @@ private struct HubNoticesTabView: View {
     }
 }
 
-// MARK: - 页签五：天下史榜（甲乙丙前三甲醒目标注 + 一键铭刻）
+// MARK: - 页签五：天下史榜（甲乙丙名次徽章 + 铭刻青史）
 
 private struct HubLeaderboardTabView: View {
     @ObservedObject var platform: OnlinePlatform
@@ -1629,9 +1827,10 @@ private struct HubLeaderboardTabView: View {
     @State private var refreshing = false
 
     var body: some View {
+        let inset = GiltTokens.Space.cardPadding
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     ChipPicker(
                         items: [("provinces", "疆域霸业"), ("years", "历世长存"), ("exp", "史官品秩")],
                         selection: $category
@@ -1651,51 +1850,64 @@ private struct HubLeaderboardTabView: View {
                 }
 
                 Group2 {
-                    if platform.leaderboard.isEmpty {
-                        Text("史榜虚位以待，进入一局世界即可点击下方「铭刻当前世界入天下史榜」。")
-                            .font(Theme.body).foregroundStyle(Theme.ink2).padding(.vertical, 18)
-                    } else {
-                        ForEach(Array(platform.leaderboard.enumerated()), id: \.element.id) { idx, e in
-                            if idx > 0 { Divider2() }
-                            let isTop3 = e.rank <= 3
-                            HStack(spacing: 10) {
-                                if isTop3 {
-                                    Rectangle()
-                                        .fill(e.rank == 1 ? Theme.tealInk : Theme.tealInk.opacity(0.55))
-                                        .frame(width: 2.5, height: 32)
-                                }
-                                Text(e.rank == 1 ? "甲" : e.rank == 2 ? "乙" : e.rank == 3 ? "丙" : "\(e.rank)")
-                                    .font(Theme.serif(isTop3 ? 16 : 14))
-                                    .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
-                                    .frame(width: 24)
-                                PlayerSealBadge(char: e.sealChar, style: e.sealStyle, size: isTop3 ? 32 : 28, filled: e.rank == 1)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(e.nickname)
-                                            .font(Theme.serif(isTop3 ? 15.5 : 15))
-                                            .foregroundStyle(Theme.ink)
-                                            .lineLimit(1)
-                                        Text(e.rankTitle)
-                                            .font(Theme.caption)
-                                            .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
+                    VStack(spacing: 0) {
+                        if platform.leaderboard.isEmpty {
+                            Text("史榜虚位以待，进入一局世界即可点击下方「铭刻当前世界入天下史榜」。")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, inset)
+                                .padding(.vertical, 18)
+                        } else {
+                            ForEach(Array(platform.leaderboard.enumerated()), id: \.element.id) { idx, e in
+                                if idx > 0 { HubCardRule() }
+                                let isTop3 = e.rank <= 3
+                                let medalShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip - 2, style: .continuous)
+                                HStack(alignment: .center, spacing: 10) {
+                                    Text(e.rank == 1 ? "甲" : e.rank == 2 ? "乙" : e.rank == 3 ? "丙" : "\(e.rank)")
+                                        .font(Theme.serif(isTop3 ? 15 : 13.5))
+                                        .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
+                                        .monospacedDigit()
+                                        .frame(width: 28, height: 28)
+                                        .background(isTop3 ? GiltTokens.Palette.goldWash : Theme.wash.opacity(0.65), in: medalShape)
+                                        .overlay(
+                                            medalShape.strokeBorder(
+                                                isTop3 ? Theme.tealInk.opacity(0.35) : Theme.hairline,
+                                                lineWidth: 0.7
+                                            )
+                                        )
+
+                                    PlayerSealBadge(char: e.sealChar, style: e.sealStyle, size: 30, filled: e.rank == 1)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                            Text(e.nickname)
+                                                .font(Theme.serif(15.5))
+                                                .foregroundStyle(Theme.ink)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            Text(e.rankTitle)
+                                                .font(Theme.caption)
+                                                .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
+                                        }
+                                        if !e.worldTitle.isEmpty {
+                                            Text("\(e.worldTitle) · \(e.topNation)")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.ink2)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
                                     }
-                                    if !e.worldTitle.isEmpty {
-                                        Text("\(e.worldTitle) · \(e.topNation)")
-                                            .font(Theme.caption)
-                                            .foregroundStyle(Theme.ink2)
-                                            .lineLimit(1)
-                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    EditorialValueText(
+                                        category == "years" ? "\(e.yearsElapsed) 载" : (category == "exp" ? "\(e.exp) 功勋" : "\(e.provincesHeld) 州"),
+                                        size: isTop3 ? 16.5 : 15,
+                                        color: isTop3 ? Theme.tealInk : Theme.ink
+                                    )
                                 }
-                                Spacer(minLength: 6)
-                                EditorialValueText(
-                                    category == "years" ? "\(e.yearsElapsed) 载" : (category == "exp" ? "\(e.exp) 功勋" : "\(e.provincesHeld) 州"),
-                                    size: isTop3 ? 17 : 15.5,
-                                    color: isTop3 ? Theme.tealInk : Theme.ink
-                                )
+                                .padding(.horizontal, inset)
+                                .padding(.vertical, 12)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, isTop3 ? 11 : 9.5)
-                            .background(e.rank == 1 ? Theme.seal.opacity(0.05) : (isTop3 ? Theme.seal.opacity(0.025) : Color.clear))
                         }
                     }
                 }

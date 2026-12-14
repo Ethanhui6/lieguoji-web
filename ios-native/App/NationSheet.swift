@@ -3377,7 +3377,7 @@ struct NationSheet: View {
                         action("绘制疆域", "paintbrush.pointed.fill", Theme.ink, disabled: false) { paint(nation) }
                     }
                 }
-                .padding(.horizontal, 4).padding(.vertical, 14)
+                .padding(.horizontal, GiltTokens.Space.cardPadding).padding(.vertical, 14)
                 Divider2()
                 PaperSwitch(title: "自主外交\(info.worldAuto ? "" : "（全局已关闭）")", on: Binding(get: { info.auto }, set: { on in Task { await run { await model.setAutoDiplomacy(nation, on) } } }))
             }
@@ -3392,12 +3392,12 @@ struct NationSheet: View {
             perform()
         } label: {
             GameActionLabel(title: title, symbol: icon).font(Theme.sans(13.5, weight: .medium))
-                .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 8).padding(.vertical, 4)
-                .foregroundStyle(disabled ? Theme.ink2.opacity(0.45) : (isHostile ? Theme.seal : Theme.ink))
-                .background(disabled ? Theme.paper.opacity(0.5) : (isHostile ? Theme.seal.opacity(0.06) : Theme.paperLight),
-                            in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .stroke(disabled ? Theme.hairline : (isHostile ? Theme.seal.opacity(0.42) : Theme.line), lineWidth: 0.9))
+                .frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 8).padding(.vertical, 4)
+                .foregroundStyle(disabled ? Theme.ink2 : (isHostile ? Theme.seal : Theme.ink))
+                .background(disabled ? Theme.wash : (isHostile ? Theme.seal.opacity(0.06) : Theme.paperLight),
+                            in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    .strokeBorder(disabled ? Theme.hairline : (isHostile ? Theme.seal.opacity(0.42) : Theme.line), lineWidth: 0.9))
                 .shadow(color: disabled ? Color.clear : Theme.shadowSoft, radius: 0, y: 1.5)
         }
         .buttonStyle(PressStyle()).disabled(disabled)

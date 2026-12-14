@@ -876,51 +876,52 @@ struct StatisticsSheet: View {
                         openNation(row.nation)
                     }
                 } label: {
-                    VStack(spacing: 6) {
-                        Text(m.label)
-                            .font(GiltTokens.Typography.numeral(10.5))
-                            .tracking(1.0)
-                            .foregroundStyle(m.rank == 0 ? GiltTokens.Palette.amberInk : m.color)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background {
-                                if m.rank == 0 {
-                                    Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
-                                } else {
-                                    Capsule().fill(m.color.opacity(0.14))
+                    Group2 {
+                        VStack(spacing: 6) {
+                            Text(m.label)
+                                .font(GiltTokens.Typography.numeral(10.5))
+                                .tracking(1.0)
+                                .foregroundStyle(m.rank == 0 ? GiltTokens.Palette.amberInk : m.color)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background {
+                                    if m.rank == 0 {
+                                        Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                                    } else {
+                                        Capsule().fill(m.color.opacity(0.14))
+                                    }
                                 }
+                                .overlay(
+                                    Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
+                                )
+                            let metrics = row.metrics
+                            let pPrimary = metrics.primary
+                            let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
+                            HStack(spacing: 4) {
+                                Circle().fill(tint).frame(width: 6, height: 6)
+                                Text(row.name)
+                                    .font(m.rank == 0 ? Theme.section : Theme.body)
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1).minimumScaleFactor(0.76)
                             }
-                            .overlay(
-                                Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
-                            )
-                        let metrics = row.metrics
-                        let pPrimary = metrics.primary
-                        let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
-                        HStack(spacing: 4) {
-                            Circle().fill(tint).frame(width: 6, height: 6)
-                            Text(row.name)
-                                .font(m.rank == 0 ? Theme.section : Theme.body)
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1).minimumScaleFactor(0.76)
+                            Text(pPrimary)
+                                .font(Theme.caption)
+                                .foregroundStyle(m.rank == 0 ? Theme.goldDeep : Theme.ink)
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                                .contentTransition(.numericText())
+                            if let pDetail {
+                                Text(pDetail)
+                                    .font(Theme.sans(9.5))
+                                    .foregroundStyle(Theme.ink2)
+                                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                            }
+                            InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
+                                .padding(.top, 2)
+                                .animation(reduceMotion ? nil : Motion.panel, value: share)
                         }
-                        Text(pPrimary)
-                            .font(Theme.caption)
-                            .foregroundStyle(m.rank == 0 ? Theme.goldDeep : Theme.ink)
-                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
-                            .contentTransition(.numericText())
-                        if let pDetail {
-                            Text(pDetail)
-                                .font(Theme.sans(9.5))
-                                .foregroundStyle(Theme.ink2)
-                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
-                        }
-                        InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
-                            .padding(.top, 2)
-                            .animation(reduceMotion ? nil : Motion.panel, value: share)
+                        .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 13 : 11)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 13 : 11)
-                    .frame(maxWidth: .infinity)
-                    .paperCard(tint: m.rank == 0 ? Theme.goldRim : nil)
                     .padding(.bottom, m.lift)
                 }
                 .buttonStyle(PressStyle())
@@ -1967,9 +1968,12 @@ private struct PaperToastHost: ViewModifier {
                             ArtEmblem(image: BundleArt.heraldEdict, size: 20, fallback: .edict)
                             Text(text).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
-                        .paperCard()
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
+                                .strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 1)
+                        )
                         .shadow(color: Theme.shadowLift, radius: 10, y: 4)
                         .padding(.horizontal, 28).padding(.top, 10)
                         .id(text)

@@ -144,9 +144,9 @@ struct TitlePlaqueRow: View {
                 .font(Theme.label)
                 .foregroundStyle(Theme.tealInk)
                 .tracking(0.6)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                     .strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline))
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
@@ -217,63 +217,53 @@ private struct AuthCeremonialHeader: View {
     let badges: [String]
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.75)
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Theme.paper)
-                        .frame(width: 62, height: 62)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Theme.line, lineWidth: 0.8)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                .strokeBorder(Theme.seal.opacity(0.22), lineWidth: 0.55)
-                                .padding(3)
-                        )
-                    PlayerSealBadge(char: sealChar, style: sealStyle, size: 42, filled: true)
+        Group2 {
+            VStack(spacing: 12) {
+                HStack(spacing: 14) {
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 0.75)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .fill(Theme.wash.opacity(0.65))
+                            .frame(width: 60, height: 60)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                    .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                            )
+                        PlayerSealBadge(char: sealChar, style: sealStyle, size: 42, filled: true)
+                    }
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 0.75)
                 }
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.75)
-            }
 
-            Text(motto)
-                .font(Theme.serif(14.5))
-                .tracking(1.6)
-                .foregroundStyle(Theme.ink)
-                .multilineTextAlignment(.center)
+                Text(motto)
+                    .font(Theme.serif(14.5))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
-                ForEach(badges, id: \.self) { badge in
-                    Text(badge)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Theme.paper, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.7))
+                HStack(spacing: 6) {
+                    ForEach(badges, id: \.self) { badge in
+                        Text(badge)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Theme.wash.opacity(0.72), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    .strokeBorder(Theme.hairline, lineWidth: 0.7)
+                            )
+                    }
                 }
             }
+            .padding(GiltTokens.Space.cardPadding)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 0.75)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 2.5, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.5)
-                .padding(2.5)
-                .allowsHitTesting(false)
-        )
     }
 }
 
@@ -383,7 +373,7 @@ private struct AuthPrimaryCinnabarButton: View {
         } label: {
             HStack(spacing: 8) {
                 if busy {
-                    InkBusy(tint: Theme.paperLight, track: Theme.paperLight.opacity(0.35)).frame(width: 40)
+                    InkBusy(tint: Theme.onSemanticFill, track: Theme.onSemanticFill.opacity(0.32)).frame(width: 40)
                 } else {
                     PhosphorIcon(glyph: icon, size: 16, weight: .fill)
                 }
@@ -391,17 +381,16 @@ private struct AuthPrimaryCinnabarButton: View {
                     .font(Theme.serif(16))
                     .tracking(1.6)
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent)
+            .foregroundStyle(disabled ? Theme.ink2 : Theme.onSemanticFill)
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .background(
                 disabled ? Theme.wash : Theme.seal,
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerControl - 2, style: .continuous)
-                    .strokeBorder(disabled ? Theme.line : Theme.paperLight.opacity(0.24), lineWidth: 0.75)
-                    .padding(disabled ? 0 : 2.5)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    .strokeBorder(disabled ? Theme.hairline : Color.clear, lineWidth: 0.75)
                     .allowsHitTesting(false)
             )
         }
@@ -652,21 +641,32 @@ struct SealCustomizerRow: View {
     @Binding var sealStyle: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Theme.paper)
-                        .frame(width: 50, height: 50)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
-                    PlayerSealBadge(char: sealChar, style: sealStyle, size: 38, filled: true)
+        Group2 {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .fill(Theme.wash.opacity(0.65))
+                            .frame(width: 50, height: 50)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                    .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                            )
+                        PlayerSealBadge(char: sealChar, style: sealStyle, size: 38, filled: true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("印文与印泥")
+                            .font(Theme.body)
+                            .foregroundStyle(Theme.ink)
+                        Text("用于史官名刺、云端卷宗与天下史榜")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("印文与印泥").font(Theme.body).foregroundStyle(Theme.ink)
-                    Text("用于史官名刺、云端卷宗与天下史榜").font(Theme.caption).foregroundStyle(Theme.ink2)
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 6) {
+
+                HStack(spacing: 8) {
                     ForEach(SealInkPalette.styles, id: \.id) { s in
                         let on = sealStyle == s.id
                         Button {
@@ -674,43 +674,51 @@ struct SealCustomizerRow: View {
                             withAnimation(Motion.tap) { sealStyle = s.id }
                         } label: {
                             Text(s.name)
-                                .font(Theme.caption)
-                                .foregroundStyle(on ? Theme.onAccent : s.color)
-                                .padding(.horizontal, 8).padding(.vertical, 4.5)
-                                .background(on ? s.color : s.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .font(Theme.label)
+                                .foregroundStyle(on ? Theme.onSemanticFill : s.color)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 36)
+                                .background(
+                                    on ? s.color : s.color.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .strokeBorder(on ? Color.clear : s.color.opacity(0.28), lineWidth: 0.65)
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        .strokeBorder(on ? Color.clear : s.color.opacity(0.32), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.giltRow)
+                    }
+                }
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                    ForEach(SealInkPalette.presetChars, id: \.self) { ch in
+                        let on = sealChar == ch
+                        let tint = SealInkPalette.color(for: sealStyle)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { sealChar = ch }
+                        } label: {
+                            Text(ch)
+                                .font(Theme.serif(15.5))
+                                .foregroundStyle(on ? Theme.onSemanticFill : Theme.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 38)
+                                .background(
+                                    on ? tint : Theme.wash.opacity(0.65),
+                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        .strokeBorder(on ? Color.clear : Theme.hairline, lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(.giltRow)
                     }
                 }
             }
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-                ForEach(SealInkPalette.presetChars, id: \.self) { ch in
-                    let on = sealChar == ch
-                    let tint = SealInkPalette.color(for: sealStyle)
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { sealChar = ch }
-                    } label: {
-                        Text(ch)
-                            .font(Theme.serif(15.5))
-                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background(on ? tint : Theme.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? tint : Theme.hairline, lineWidth: 0.7))
-                    }
-                    .buttonStyle(.giltRow)
-                }
-            }
+            .padding(GiltTokens.Space.cardPadding)
         }
-        .padding(12)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
     }
 }
 

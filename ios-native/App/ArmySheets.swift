@@ -1320,21 +1320,22 @@ struct ArmySheet: View {
     @ViewBuilder
     private func serviceSection(a: GameState.Army) -> some View {
         if let k = UnitKinds.byKey[a.unit] {
-            HStack(spacing: 10) {
-                Text(String(k.name.prefix(1)))
-                    .font(Theme.serif(14))
-                    .foregroundStyle(Theme.goldDeep)
-                    .frame(width: 28, height: 28)
-                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.9))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("兵种特性 · \(k.name)").font(Theme.body).foregroundStyle(Theme.ink)
-                    Text(k.note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            Group2 {
+                HStack(spacing: 10) {
+                    Text(String(k.name.prefix(1)))
+                        .font(Theme.serif(14))
+                        .foregroundStyle(Theme.goldDeep)
+                        .frame(width: 28, height: 28)
+                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.9))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("兵种特性 · \(k.name)").font(Theme.body).foregroundStyle(Theme.ink)
+                        Text(k.note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(14)
-            .paperCard()
             .padding(.horizontal, Theme.Layout.pageInset)
         }
         ArmyServiceView(model: model, army: a)

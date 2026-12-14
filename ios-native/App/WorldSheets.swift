@@ -1410,48 +1410,49 @@ struct DiplomacySheet: View {
         } else {
             LazyVStack(spacing: 10) {
                 ForEach(state.wars) { war in
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(spacing: 6) {
-                            Button {
-                                GameFeel.shared.tap()
-                                openNation(war.attacker)
-                            } label: { NationChip(map: map, nation: war.attacker, state: state) }
-                            .buttonStyle(PressStyle())
-                            InkIcon(glyph: .war, size: 14, weight: 1.9).foregroundStyle(Theme.seal)
-                            Button {
-                                GameFeel.shared.tap()
-                                openNation(war.defender)
-                            } label: { NationChip(map: map, nation: war.defender, state: state) }
-                            .buttonStyle(PressStyle())
-                            Spacer(minLength: 4)
-                            LinkSeal(mark: "都", color: Theme.ink2) { fly(war.defender) }
-                            Button {
-                                runWarAction(EnvoyPair(source: war.attacker, target: war.defender), in: world, declareWar: false, war: war)
-                            } label: {
-                                Text("议和").font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.jade)
-                                    .padding(.horizontal, 11).frame(height: 28)
-                                    .background(busy ? Theme.wash : Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
-                                    .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+                    Group2 {
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    openNation(war.attacker)
+                                } label: { NationChip(map: map, nation: war.attacker, state: state) }
+                                .buttonStyle(PressStyle())
+                                InkIcon(glyph: .war, size: 14, weight: 1.9).foregroundStyle(Theme.seal)
+                                Button {
+                                    GameFeel.shared.tap()
+                                    openNation(war.defender)
+                                } label: { NationChip(map: map, nation: war.defender, state: state) }
+                                .buttonStyle(PressStyle())
+                                Spacer(minLength: 4)
+                                LinkSeal(mark: "都", color: Theme.ink2) { fly(war.defender) }
+                                Button {
+                                    runWarAction(EnvoyPair(source: war.attacker, target: war.defender), in: world, declareWar: false, war: war)
+                                } label: {
+                                    Text("议和").font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.jade)
+                                        .padding(.horizontal, 11).frame(height: 30)
+                                        .background(busy ? Theme.wash : Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
+                                        .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressStyle())
+                                .disabled(busy)
                             }
-                            .buttonStyle(PressStyle())
-                            .disabled(busy)
+                            let meta = [war.casusBelli, war.goal].filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !meta.isEmpty { Text(meta).font(Theme.label).foregroundStyle(Theme.ink2) }
+                            if war.participants.count > 2 {
+                                let names = war.participants.compactMap { p in
+                                    MilitaryOverview.resolvedNationName(p.nation, state: state, map: map)
+                                }
+                                if !names.isEmpty {
+                                    Text("参战：" + names.joined(separator: "、"))
+                                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                }
+                            }
+                            WarBalance(map: map, state: state, war: war)
                         }
-                        let meta = [war.casusBelli, war.goal].filter { !$0.isEmpty }.joined(separator: " · ")
-                        if !meta.isEmpty { Text(meta).font(Theme.label).foregroundStyle(Theme.ink2) }
-                        if war.participants.count > 2 {
-                            let names = war.participants.compactMap { p in
-                                MilitaryOverview.resolvedNationName(p.nation, state: state, map: map)
-                            }
-                            if !names.isEmpty {
-                                Text("参战：" + names.joined(separator: "、"))
-                                    .font(Theme.caption).foregroundStyle(Theme.ink2)
-                            }
-                        }
-                        WarBalance(map: map, state: state, war: war)
+                        .padding(GiltTokens.Space.cardPadding)
                     }
-                    .padding(14)
-                    .paperCard(tint: Theme.seal)
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -1538,38 +1539,39 @@ struct WorldSummary: View {
                 return pa != pb ? pa > pb : a < b
             }
             .prefix(4)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("天下大势").font(Theme.section).foregroundStyle(Theme.ink)
-                    Spacer()
-                    Text("\(state.nations.filter(\.alive).count) 国 · \(state.wars.count) 场战争").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
-                }
-                // The land in one band, each great power its colour.
-                let summaryBars: [GiltBarChartItem] = Array(powers).enumerated().map { idx, n in
-                    let label = nationName(n, state: state, map: map)
-                    return GiltBarChartItem(
-                        id: "\(n)",
-                        label: String(MapLayers.stateLabel(label, full: false).prefix(3)),
-                        value: Double(state.nations[n].provinces),
-                        displayValue: "\(state.nations[n].provinces)州",
-                        highlighted: idx == 0
-                    )
-                }
-                if !summaryBars.isEmpty {
-                    GiltBarChart(items: summaryBars, chartHeight: 74)
-                }
-                ForEach(Array(powers.enumerated()), id: \.element) { i, n in
-                    HStack(spacing: 8) {
-                        Text(ChineseNumeral.of(i + 1)).font(Theme.label).foregroundStyle(Theme.seal).frame(width: 22)
-                        RoundedRectangle(cornerRadius: 2).fill(nationColor(n, state: state, map: map)).frame(width: 10, height: 10)
-                        Text(nationName(n, state: state, map: map)).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+            Group2 {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("天下大势").font(Theme.section).foregroundStyle(Theme.ink)
                         Spacer()
-                        Text("\(Int((Double(state.nations[n].provinces) / Double(max(1, total)) * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                        Text("\(state.nations.filter(\.alive).count) 国 · \(state.wars.count) 场战争").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                    }
+                    // The land in one band, each great power its colour.
+                    let summaryBars: [GiltBarChartItem] = Array(powers).enumerated().map { idx, n in
+                        let label = nationName(n, state: state, map: map)
+                        return GiltBarChartItem(
+                            id: "\(n)",
+                            label: String(MapLayers.stateLabel(label, full: false).prefix(3)),
+                            value: Double(state.nations[n].provinces),
+                            displayValue: "\(state.nations[n].provinces)州",
+                            highlighted: idx == 0
+                        )
+                    }
+                    if !summaryBars.isEmpty {
+                        GiltBarChart(items: summaryBars, chartHeight: 74)
+                    }
+                    ForEach(Array(powers.enumerated()), id: \.element) { i, n in
+                        HStack(spacing: 8) {
+                            Text(ChineseNumeral.of(i + 1)).font(Theme.label).foregroundStyle(Theme.seal).frame(width: 22)
+                            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(nationColor(n, state: state, map: map)).frame(width: 10, height: 10)
+                            Text(nationName(n, state: state, map: map)).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
+                            Spacer()
+                            Text("\(Int((Double(state.nations[n].provinces) / Double(max(1, total)) * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                        }
                     }
                 }
+                .padding(GiltTokens.Space.cardPadding)
             }
-            .padding(14)
-            .paperCard()
         }
     }
 }

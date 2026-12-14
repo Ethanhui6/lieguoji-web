@@ -779,9 +779,9 @@ struct WorldArchiveSheet: View {
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "登录", solid: true, compact: true) { authOpen = true }
                 }
-                .padding(12)
-                .background(Theme.seal.opacity(0.055), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.24), lineWidth: 0.7))
+                .padding(GiltTokens.Space.cardPadding)
+                .background(Theme.seal.opacity(0.055), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).strokeBorder(Theme.seal.opacity(0.24), lineWidth: 0.75))
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
             HStack(spacing: 10) {
@@ -873,7 +873,10 @@ struct WorldArchiveSheet: View {
     }
 
     private func archiveModeBar(count: Int) -> some View {
-        HStack(spacing: 8) {
+        let trackRadius = GiltTokens.Radius.control
+        let trackPadding: CGFloat = 3
+        let pillRadius = trackRadius - trackPadding
+        return HStack(spacing: 8) {
             EditorialValueText("共 \(count) 卷", size: 12, color: Theme.ink2)
             Spacer(minLength: 4)
             HStack(spacing: 2) {
@@ -886,16 +889,16 @@ struct WorldArchiveSheet: View {
                         }
                     } label: {
                         Text(m.rawValue)
-                            .font(Theme.sans(11))
+                            .font(Theme.sans(11.5))
                             .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                            .padding(.horizontal, 9)
-                            .frame(height: 26)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 30)
                             .background {
                                 if on {
-                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
                                         .fill(Theme.mark)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                            RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
                                                 .strokeBorder(Theme.goldRim, lineWidth: 0.85)
                                         )
                                         .matchedGeometryEffect(id: "archive-layout-pill", in: archiveNS)
@@ -905,53 +908,55 @@ struct WorldArchiveSheet: View {
                     .buttonStyle(.giltStandard)
                 }
             }
-            .padding(2.5)
-            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+            .padding(trackPadding)
+            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: trackRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: trackRadius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
         }
     }
 
     private func localGridCard(_ w: ArchivedWorld) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("卷")
-                    .font(Theme.serif(11))
-                    .foregroundStyle(Theme.goldDeep)
-                    .frame(width: 20, height: 20)
-                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
-                Text(w.title)
-                    .font(Theme.serif(14.5))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                if !w.date.isEmpty {
-                    Text(w.date).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("卷")
+                        .font(Theme.serif(11))
+                        .foregroundStyle(Theme.goldDeep)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
+                    Text(w.title)
+                        .font(Theme.serif(14.5))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
                 }
-                Text("\(w.nations > 0 ? "\(w.nations) 国 · " : "")第 \(w.day) 天")
-                    .font(Theme.numeral(10.8))
-                    .foregroundStyle(Theme.ink2)
-                    .lineLimit(1)
-                Text(Self.stamp.string(from: w.saved))
-                    .font(Theme.numeral(10))
-                    .foregroundStyle(Theme.ink2.opacity(0.78))
-                    .lineLimit(1)
-            }
-            HStack(spacing: 6) {
-                Button { burning = w } label: {
-                    PhosphorIcon(glyph: .trash, size: 13.5, weight: .light)
+                VStack(alignment: .leading, spacing: 3) {
+                    if !w.date.isEmpty {
+                        Text(w.date).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                    }
+                    Text("\(w.nations > 0 ? "\(w.nations) 国 · " : "")第 \(w.day) 天")
+                        .font(Theme.numeral(11))
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .lineLimit(1)
+                    Text(Self.stamp.string(from: w.saved))
+                        .font(Theme.numeral(10.5))
+                        .foregroundStyle(Theme.ink2.opacity(0.78))
+                        .lineLimit(1)
                 }
-                .buttonStyle(PressStyle())
-                EditorialTactileButton(title: "展卷", solid: true, compact: true, fullWidth: true) { open(w) }
+                Spacer(minLength: 2)
+                HStack(spacing: 8) {
+                    Button { burning = w } label: {
+                        PhosphorIcon(glyph: .trash, size: 14, weight: .light)
+                            .foregroundStyle(Theme.ink2)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                    EditorialTactileButton(title: "展卷", solid: true, compact: true, fullWidth: true) { open(w) }
+                }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(11)
-        .paperCard()
         .matchedGeometryEffect(id: "local-arch-\(w.id)", in: archiveNS)
     }
 
@@ -984,48 +989,50 @@ struct WorldArchiveSheet: View {
     }
 
     private func cloudGridCard(_ c: CloudSaveCard) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("云")
-                    .font(Theme.serif(11))
-                    .foregroundStyle(Theme.tealInk)
-                    .frame(width: 20, height: 20)
-                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
-                Text(c.title)
-                    .font(Theme.serif(14))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(c.nations > 0 ? "\(c.nations) 国 · " : "")\(c.sizeText)")
-                    .font(Theme.numeral(10.8))
-                    .foregroundStyle(Theme.ink2)
-                    .lineLimit(1)
-                Text(Self.stamp.string(from: c.savedDate))
-                    .font(Theme.numeral(10))
-                    .foregroundStyle(Theme.ink2.opacity(0.78))
-                    .lineLimit(1)
-            }
-            HStack(spacing: 6) {
-                Button { deletingCloud = c } label: {
-                    PhosphorIcon(glyph: .trash, size: 13.5, weight: .light)
+        Group2 {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("云")
+                        .font(Theme.serif(11))
+                        .foregroundStyle(Theme.tealInk)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
+                    Text(c.title)
+                        .font(Theme.serif(14.5))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(c.nations > 0 ? "\(c.nations) 国 · " : "")\(c.sizeText)")
+                        .font(Theme.numeral(11))
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .lineLimit(1)
+                    Text(Self.stamp.string(from: c.savedDate))
+                        .font(Theme.numeral(10.5))
+                        .foregroundStyle(Theme.ink2.opacity(0.78))
+                        .lineLimit(1)
                 }
-                .buttonStyle(PressStyle())
-                .disabled(cloudBusy)
-                EditorialTactileButton(title: "下载", solid: true, compact: true, fullWidth: true) {
-                    guard !cloudBusy else { return }
-                    openingCloud = c
+                Spacer(minLength: 2)
+                HStack(spacing: 8) {
+                    Button { deletingCloud = c } label: {
+                        PhosphorIcon(glyph: .trash, size: 14, weight: .light)
+                            .foregroundStyle(Theme.ink2)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(cloudBusy)
+                    EditorialTactileButton(title: "下载", solid: true, compact: true, fullWidth: true) {
+                        guard !cloudBusy else { return }
+                        openingCloud = c
+                    }
+                    .disabled(cloudBusy)
                 }
-                .disabled(cloudBusy)
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(11)
-        .paperCard()
         .matchedGeometryEffect(id: "cloud-arch-\(c.id)", in: archiveNS)
     }
 
@@ -1074,20 +1081,20 @@ struct WorldArchiveSheet: View {
             HStack(spacing: 12) {
                 Rectangle().fill(Theme.goldRim).frame(width: 2.5, height: 36)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(w.title).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
-                    Text(subtitle(w)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.74).monospacedDigit()
+                    Text(w.title).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(subtitle(w)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).monospacedDigit()
                 }
                 Spacer(minLength: 8)
                 Button { burning = w } label: {
                     PhosphorIcon(glyph: .trash, size: 15, weight: .light)
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .frame(width: 36, height: 36)
+                        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 }
                 .buttonStyle(.giltSubtle)
                 EditorialTactileButton(title: "展卷", solid: true, compact: true) { open(w) }
             }
-            .padding(.horizontal, 4).padding(.vertical, 12)
+            .padding(.vertical, 12)
         }
     }
 
@@ -1102,28 +1109,28 @@ struct WorldArchiveSheet: View {
                 Rectangle().fill(Theme.teal).frame(width: 2.5, height: 38)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(c.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
-                        Text(c.sizeText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                        Text(c.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1)
+                        Text(c.sizeText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().fixedSize()
                     }
-                    Text(cloudSubtitle(c)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.72).monospacedDigit()
+                    Text(cloudSubtitle(c)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).monospacedDigit()
                 }
                 Spacer(minLength: 6)
                 Button { deletingCloud = c } label: {
                     PhosphorIcon(glyph: .trash, size: 15, weight: .light)
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .frame(width: 36, height: 36)
+                        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 }
                 .buttonStyle(.giltSubtle)
                 .disabled(cloudBusy)
 
-                EditorialTactileButton(title: "下载展卷", solid: true, compact: true) {
+                EditorialTactileButton(title: "展卷", solid: true, compact: true) {
                     guard !cloudBusy else { return }
                     openingCloud = c
                 }
                 .disabled(cloudBusy)
             }
-            .padding(.horizontal, 4).padding(.vertical, 12)
+            .padding(.vertical, 12)
         }
     }
 

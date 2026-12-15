@@ -781,18 +781,26 @@ struct MilitaryOverview: View {
         SectionLabel("围城 \(summary.items.count) 处 · 城防由低到高")
         Group2 {
             if summary.defenders.count > 1 || summary.activeNation != nil {
-                Menu {
-                    Button("全部守方 · \(summary.allCount) 处") {
-                        siegeNation = nil
-                        visibleSieges = 6
+                GameMenuButton(
+                    title: "按守方筛选围城",
+                    seal: "城",
+                    rowStyle: true,
+                    actions: {
+                        var list: [GameDialogAction] = [
+                            .normal("全部守方 · \(summary.allCount) 处", selected: siegeNation == nil) {
+                                siegeNation = nil
+                                visibleSieges = 6
+                            }
+                        ]
+                        list.append(contentsOf: summary.defenders.map { nation in
+                            .normal("\(country(nation)) · \(summary.counts[nation] ?? 0) 处", selected: siegeNation == nation) {
+                                siegeNation = nation
+                                visibleSieges = 6
+                            }
+                        })
+                        return list
                     }
-                    ForEach(summary.defenders, id: \.self) { nation in
-                        Button("\(country(nation)) · \(summary.counts[nation] ?? 0) 处") {
-                            siegeNation = nation
-                            visibleSieges = 6
-                        }
-                    }
-                } label: {
+                ) {
                     HStack(spacing: 6) {
                         if let nation = summary.activeNation {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -812,7 +820,6 @@ struct MilitaryOverview: View {
                     .padding(.horizontal, 14)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.giltRow)
                 Divider2()
             }
             let shown = summary.items.prefix(visibleSieges)
@@ -879,18 +886,26 @@ struct MilitaryOverview: View {
     private func blockedControls(_ summary: BlockedSummary) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if summary.nations.count > 1 || summary.activeNation != nil {
-                Menu {
-                    Button("所有国家 · \(summary.total) 支") {
-                        blockedNation = nil
-                        visibleBlocked = 5
+                GameMenuButton(
+                    title: "按国家筛选滞留军团",
+                    seal: "军",
+                    rowStyle: true,
+                    actions: {
+                        var list: [GameDialogAction] = [
+                            .normal("所有国家 · \(summary.total) 支", selected: blockedNation == nil) {
+                                blockedNation = nil
+                                visibleBlocked = 5
+                            }
+                        ]
+                        list.append(contentsOf: summary.nations.map { entry in
+                            .normal("\(country(entry.id)) · \(entry.count) 支 · \(entry.troops.formatted()) 人", selected: blockedNation == entry.id) {
+                                blockedNation = entry.id
+                                visibleBlocked = 5
+                            }
+                        })
+                        return list
                     }
-                    ForEach(summary.nations) { entry in
-                        Button("\(country(entry.id)) · \(entry.count) 支 · \(entry.troops.formatted()) 人") {
-                            blockedNation = entry.id
-                            visibleBlocked = 5
-                        }
-                    }
-                } label: {
+                ) {
                     HStack(spacing: 6) {
                         if let nation = summary.activeNation {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -909,7 +924,6 @@ struct MilitaryOverview: View {
                     .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.giltRow)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { blockedFilterChoices(summary, fixedText: true) }
@@ -977,18 +991,26 @@ struct MilitaryOverview: View {
                 .buttonStyle(.giltRow)
                 .accessibilityAddTraits(allSelected ? .isSelected : [])
 
-                Menu {
-                    Button("全部交锋 · \(summary.totalClashes) 组") {
-                        clashNation = nil
-                        visibleContacts = 5
+                GameMenuButton(
+                    title: "按参战国筛选两军交锋",
+                    seal: "战",
+                    rowStyle: true,
+                    actions: {
+                        var list: [GameDialogAction] = [
+                            .normal("全部交锋 · \(summary.totalClashes) 组", selected: clashNation == nil) {
+                                clashNation = nil
+                                visibleContacts = 5
+                            }
+                        ]
+                        list.append(contentsOf: summary.participants.map { p in
+                            .normal("\(country(p.id)) · \(p.clashes) 组 · \(p.armies) 军 · \(p.troops.formatted()) 人", selected: clashNation == p.id) {
+                                clashNation = p.id
+                                visibleContacts = 5
+                            }
+                        })
+                        return list
                     }
-                    ForEach(summary.participants) { p in
-                        Button("\(country(p.id)) · \(p.clashes) 组 · \(p.armies) 军 · \(p.troops.formatted()) 人") {
-                            clashNation = p.id
-                            visibleContacts = 5
-                        }
-                    }
-                } label: {
+                ) {
                     HStack(spacing: 6) {
                         if let nid = summary.activeNation {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -1023,7 +1045,6 @@ struct MilitaryOverview: View {
                     )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.giltRow)
                 .accessibilityLabel("按参战国筛选两军交锋")
             }
 

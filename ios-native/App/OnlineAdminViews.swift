@@ -63,43 +63,51 @@ struct HubAdminTabView: View {
                 if next == "users" && users.isEmpty { Task { users = await platform.fetchAdminUsers() } }
                 if next == "monitor" { Task { await loadOverview() } }
             }
-            .confirmationDialog(
-                confirmBanUser.map { $0.banned ? "确认解封「\($0.nickname)」？" : "确认封禁账号「\($0.nickname)」？" } ?? "",
-                isPresented: Binding(get: { confirmBanUser != nil }, set: { if !$0 { confirmBanUser = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let u = confirmBanUser {
-                    Button(u.banned ? "确认解封" : "确认封禁", role: u.banned ? nil : .destructive) {
-                        confirmBanUser = nil
-                        Task {
-                            busy = true
-                            let err = await platform.adminPost("/api/v1/admin/users/\(u.id)", body: ["banned": !u.banned])
-                            users = await platform.fetchAdminUsers(query: userQuery)
-                            busy = false
-                            onToast(err ?? (u.banned ? "已解封" : "已封禁该账号"))
-                        }
-                    }
+            .gameDialog(
+                item: $confirmBanUser,
+                title: { $0.banned ? "确认解封「\($0.nickname)」？" : "确认封禁账号「\($0.nickname)」？" },
+                seal: "管",
+                actions: { u in
+                    [
+                        u.banned
+                            ? .primary("确认解封") {
+                                Task {
+                                    busy = true
+                                    let err = await platform.adminPost("/api/v1/admin/users/\(u.id)", body: ["banned": !u.banned])
+                                    users = await platform.fetchAdminUsers(query: userQuery)
+                                    busy = false
+                                    onToast(err ?? "已解封")
+                                }
+                            }
+                            : .destructive("确认封禁") {
+                                Task {
+                                    busy = true
+                                    let err = await platform.adminPost("/api/v1/admin/users/\(u.id)", body: ["banned": !u.banned])
+                                    users = await platform.fetchAdminUsers(query: userQuery)
+                                    busy = false
+                                    onToast(err ?? "已封禁该账号")
+                                }
+                            }
+                    ]
                 }
-                Button("取消", role: .cancel) { confirmBanUser = nil }
-            }
-            .confirmationDialog(
-                confirmClearBoardUser.map { "确认清除「\($0.nickname)」的全部史榜记录？" } ?? "",
-                isPresented: Binding(get: { confirmClearBoardUser != nil }, set: { if !$0 { confirmClearBoardUser = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let u = confirmClearBoardUser {
-                    Button("确认清榜", role: .destructive) {
-                        confirmClearBoardUser = nil
-                        Task {
-                            busy = true
-                            let err = await platform.adminPost("/api/v1/admin/users/\(u.id)", body: ["clearLeaderboard": true])
-                            busy = false
-                            onToast(err ?? "已移除其史榜记录")
+            )
+            .gameDialog(
+                item: $confirmClearBoardUser,
+                title: { "确认清除「\($0.nickname)」的全部史榜记录？" },
+                seal: "榜",
+                actions: { u in
+                    [
+                        .destructive("确认清榜") {
+                            Task {
+                                busy = true
+                                let err = await platform.adminPost("/api/v1/admin/users/\(u.id)", body: ["clearLeaderboard": true])
+                                busy = false
+                                onToast(err ?? "已移除其史榜记录")
+                            }
                         }
-                    }
+                    ]
                 }
-                Button("取消", role: .cancel) { confirmClearBoardUser = nil }
-            }
+            )
         }
     }
 

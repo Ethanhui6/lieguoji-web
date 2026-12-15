@@ -533,6 +533,10 @@ function checkSwiftSources() {
         if (codePart.includes('.buttonStyle(.plain)')) {
           fail('ui-button-motion', `${rp}:${li + 1} 严禁使用无弹簧触觉的 .buttonStyle(.plain)，请改用 .giltStandard / .giltPrimary / .giltRow / .giltSubtle`);
         }
+        // v42.0.5 永久门禁：游戏内严禁任何 iOS 系统级弹窗/菜单（统一使用 PaperDialogs 游戏原生典籍浮窗）
+        if (/(?:\.alert\(|\.confirmationDialog\(|\.contextMenu\b|\bUIAlertController\b|\bMenu\s*[\{\(])/.test(codePart)) {
+          fail('ui-system-dialog', `${rp}:${li + 1} 严禁使用 iOS 系统弹窗或系统 Menu，请改用 PaperDialogs (.gameDialog / .gameChoiceDialog / .gameInputDialog / GameMenuButton)`);
+        }
         rawColorRe.lastIndex = 0;
         let cm;
         while ((cm = rawColorRe.exec(codePart)) !== null) {

@@ -228,11 +228,18 @@ struct BattleBoard: View {
 
     private func conflictPicker(_ fronts: [ProvinceBattleSnapshot.Front], current: ProvinceBattleSnapshot.Front) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Menu {
-                ForEach(Array(fronts.enumerated()), id: \.element.id) { index, f in
-                    Button("\(index + 1) · \(heading(f)) · \(phase(f))") { selectedID = f.id }
+            GameMenuButton(
+                title: "切换本地对阵",
+                seal: "战",
+                rowStyle: true,
+                actions: {
+                    fronts.enumerated().map { index, f in
+                        .normal("\(index + 1) · \(heading(f)) · \(phase(f))", selected: current.id == f.id) {
+                            selectedID = f.id
+                        }
+                    }
                 }
-            } label: {
+            ) {
                 HStack(spacing: 8) {
                     Text("本地 \(fronts.count) 组对阵 · \(heading(current))").font(Theme.body)
                         .fixedSize(horizontal: false, vertical: true)
@@ -241,7 +248,6 @@ struct BattleBoard: View {
                 }
                 .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.giltRow)
             Text("按战争分列，跨场部队可能重复，人数不可相加。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }

@@ -1577,24 +1577,25 @@ struct PlayerWorkshopBrowserView: View {
             guard !Task.isCancelled else { return }
             let _ = await platform.fetchWorkshopMaps(region: selectedRegion, query: searchText)
         }
-        .confirmationDialog(
-            "确认从本机移除自绘舆图「\(deletingLocal?.title ?? "")」？删除后无法恢复。",
-            isPresented: Binding(get: { deletingLocal != nil }, set: { if !$0 { deletingLocal = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("确认删除", role: .destructive) {
-                guard let target = deletingLocal else { return }
-                deletingLocal = nil
-                Task {
-                    do {
-                        try await Task.detached(priority: .userInitiated) { try LocalWorkshopStore.archive.delete(target) }.value
-                        statusBanner = "已从本机移除「\(target.title)」"
-                    } catch { statusBanner = "作品已变化或无法删除，请重新确认。" }
-                    localRevision &+= 1
-                }
+        .gameDialog(
+            item: $deletingLocal,
+            title: { "确认从本机移除自绘舆图「\($0.title)」？" },
+            message: { _ in "删除后无法恢复。" },
+            seal: "删",
+            actions: { target in
+                [
+                    .destructive("确认删除") {
+                        Task {
+                            do {
+                                try await Task.detached(priority: .userInitiated) { try LocalWorkshopStore.archive.delete(target) }.value
+                                statusBanner = "已从本机移除「\(target.title)」"
+                            } catch { statusBanner = "作品已变化或无法删除，请重新确认。" }
+                            localRevision &+= 1
+                        }
+                    }
+                ]
             }
-            Button("取消", role: .cancel) { deletingLocal = nil }
-        }
+        )
         .sheet(item: $editingLocalScenario) { sc in
             CustomScenarioEditorSheet(
                 scenario: sc,
@@ -1988,11 +1989,15 @@ struct HistoricalScenarioPublishSheet: View {
                         HStack(spacing: 10) {
                             Text("地理分区").font(Theme.body).foregroundStyle(Theme.ink2)
                             Spacer()
-                            Menu {
-                                ForEach(HistoricalRegion.allCases) { r in
-                                    Button(r.title) { region = r }
+                            GameMenuButton(
+                                title: "选择地理分区",
+                                seal: "域",
+                                actions: {
+                                    HistoricalRegion.allCases.map { r in
+                                        .normal(r.title, selected: region == r) { region = r }
+                                    }
                                 }
-                            } label: {
+                            ) {
                                 HStack(spacing: 4) {
                                     Text(region.title).font(Theme.body).foregroundStyle(Theme.ink)
                                     InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)
@@ -2255,16 +2260,20 @@ struct HistoricalScenarioPublishSheet: View {
                     HStack(spacing: 10) {
                         Text("政体样式").font(Theme.body).foregroundStyle(Theme.ink2)
                         Spacer()
-                        Menu {
-                            ForEach(availableStyles, id: \.id) { st in
-                                Button("\(st.label)（\(Names.polity[st.base] ?? st.base)）") {
-                                    draft.styleId.wrappedValue = st.id
-                                    if let t = st.title, !t.isEmpty {
-                                        draft.rulerTitle.wrappedValue = t
+                        GameMenuButton(
+                            title: "选择政体样式",
+                            seal: "制",
+                            actions: {
+                                availableStyles.map { st in
+                                    .normal("\(st.label)（\(Names.polity[st.base] ?? st.base)）", selected: draft.styleId.wrappedValue == st.id) {
+                                        draft.styleId.wrappedValue = st.id
+                                        if let t = st.title, !t.isEmpty {
+                                            draft.rulerTitle.wrappedValue = t
+                                        }
                                     }
                                 }
                             }
-                        } label: {
+                        ) {
                             HStack(spacing: 4) {
                                 Text(styleLabel).font(Theme.body).foregroundStyle(Theme.seal)
                                 InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)
@@ -2278,13 +2287,17 @@ struct HistoricalScenarioPublishSheet: View {
                     HStack(spacing: 10) {
                         Text("文化体系").font(Theme.body).foregroundStyle(Theme.ink2)
                         Spacer()
-                        Menu {
-                            ForEach(Names.cultureIds, id: \.self) { cid in
-                                Button(Names.culture[cid] ?? cid) {
-                                    draft.culture.wrappedValue = cid
+                        GameMenuButton(
+                            title: "选择文化体系",
+                            seal: "文",
+                            actions: {
+                                Names.cultureIds.map { cid in
+                                    .normal(Names.culture[cid] ?? cid, selected: draft.culture.wrappedValue == cid) {
+                                        draft.culture.wrappedValue = cid
+                                    }
                                 }
                             }
-                        } label: {
+                        ) {
                             HStack(spacing: 4) {
                                 Text(cultureLabel).font(Theme.body).foregroundStyle(Theme.ink)
                                 InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)

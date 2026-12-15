@@ -118,17 +118,19 @@ struct SandboxModWorkshopSheet: View {
         .sheet(item: $exported) { file in
             ShareSheet(items: [file.url])
         }
-        .confirmationDialog(
-            "确认将「\(nationName(nationBIdx))」全部疆土并入「\(nationName(nationAIdx))」？",
+        .gameDialog(
             isPresented: $confirmAnnex,
-            titleVisibility: .visible
-        ) {
-            Button("确认整国吞并", role: .destructive) {
-                guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
-                Task { await runGodAction { await model.native.godAnnexNation(annexer: a, victim: b) } }
+            title: "确认将「\(nationName(nationBIdx))」全部疆土并入「\(nationName(nationAIdx))」？",
+            seal: "命",
+            actions: {
+                [
+                    .destructive("确认整国吞并") {
+                        guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
+                        Task { await runGodAction { await model.native.godAnnexNation(annexer: a, victim: b) } }
+                    }
+                ]
             }
-            Button("取消", role: .cancel) {}
-        }
+        )
     }
 
     // MARK: - 1. 御笔天命

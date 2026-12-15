@@ -91,6 +91,7 @@ struct GameInputPayload {
     let keyboardType: UIKeyboardType
     let confirmTitle: String
     let cancelTitle: String
+    let validator: ((String) -> Bool)?
     let onConfirm: (String) -> Void
     let onDismiss: () -> Void
 }
@@ -652,13 +653,14 @@ private struct GameInputCardView: View {
                         .lineSpacing(3)
                 }
 
+                let valid = payload.validator?(draft) ?? true
                 TextField(payload.placeholder, text: $draft)
                     .font(Theme.kai(16))
                     .foregroundStyle(Theme.ink)
                     .keyboardType(payload.keyboardType)
                     .submitLabel(.done)
                     .focused($focused)
-                    .onSubmit { onConfirm(draft) }
+                    .onSubmit { if valid { onConfirm(draft) } }
                     .padding(.horizontal, 12)
                     .frame(minHeight: GiltTokens.Space.minTouch)
                     .background(Theme.wash, in: fieldShape)
@@ -678,15 +680,22 @@ private struct GameInputCardView: View {
                     .buttonStyle(.giltStandard)
 
                     Button {
-                        onConfirm(draft)
+                        if valid { onConfirm(draft) }
                     } label: {
                         Text(payload.confirmTitle)
                             .font(Theme.kai(15))
-                            .foregroundStyle(Theme.amberInk)
+                            .foregroundStyle(valid ? Theme.amberInk : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
-                            .background(GiltTokens.Palette.goldMetallicGradient, in: fieldShape)
+                            .background(
+                                valid ? AnyShapeStyle(GiltTokens.Palette.goldMetallicGradient) : AnyShapeStyle(Theme.wash),
+                                in: fieldShape
+                            )
+                            .overlay(
+                                fieldShape.strokeBorder(valid ? GiltTokens.Palette.hudHighlight.opacity(0.32) : Theme.hairline, lineWidth: 0.9)
+                            )
                     }
                     .buttonStyle(.giltPrimary)
+                    .disabled(!valid)
                 }
             }
             .padding(.horizontal, 18)
@@ -823,6 +832,7 @@ private struct GameInputDialogModifier: ViewModifier {
     let keyboardType: UIKeyboardType
     let confirmTitle: String
     let cancelTitle: String
+    let validator: ((String) -> Bool)?
     let onConfirm: (String) -> Void
     @State private var token: UUID?
 
@@ -852,6 +862,7 @@ private struct GameInputDialogModifier: ViewModifier {
                     keyboardType: keyboardType,
                     confirmTitle: confirmTitle,
                     cancelTitle: cancelTitle,
+                    validator: validator,
                     onConfirm: { value in
                         text = value
                         onConfirm(value)
@@ -877,18 +888,31 @@ struct GameMenuButton<Label: View>: View {
     var message: String? = nil
     var seal: String? = "择"
     var cancelTitle: String? = "取消"
+    var rowStyle: Bool = false
     let actions: () -> [GameDialogAction]
     @ViewBuilder let label: () -> Label
     @State private var open = false
 
     var body: some View {
-        Button {
-            GameFeel.shared.tap()
-            open = true
-        } label: {
-            label()
+        Group {
+            if rowStyle {
+                Button {
+                    GameFeel.shared.tap()
+                    open = true
+                } label: {
+                    label()
+                }
+                .buttonStyle(.giltRow)
+            } else {
+                Button {
+                    GameFeel.shared.tap()
+                    open = true
+                } label: {
+                    label()
+                }
+                .buttonStyle(.giltStandard)
+            }
         }
-        .buttonStyle(.giltStandard)
         .gameChoiceDialog(
             isPresented: $open,
             title: title,
@@ -986,6 +1010,7 @@ extension View {
         keyboardType: UIKeyboardType = .default,
         confirmTitle: String = "确定",
         cancelTitle: String = "取消",
+        validator: ((String) -> Bool)? = nil,
         onConfirm: @escaping (String) -> Void
     ) -> some View {
         modifier(GameInputDialogModifier(
@@ -997,6 +1022,7 @@ extension View {
             keyboardType: keyboardType,
             confirmTitle: confirmTitle,
             cancelTitle: cancelTitle,
+            validator: validator,
             onConfirm: onConfirm
         ))
     }

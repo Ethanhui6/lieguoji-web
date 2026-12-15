@@ -1034,13 +1034,18 @@ struct CampaignTransferRoster: View {
         let day = days[index]
         return HStack(spacing: 4) {
             step(book, to: index - 1, previous: true)
-            Menu {
-                ForEach(days, id: \.self) { d in
-                    Button { choose(d, in: book) } label: {
-                        Text((d == day ? "已选 · " : "") + "第 \(d) 日 · " + milestone(d))
+            GameMenuButton(
+                title: "切换战况日期",
+                seal: "纪",
+                rowStyle: true,
+                actions: {
+                    days.map { d in
+                        .normal("第 \(d) 日 · " + milestone(d), selected: d == day) {
+                            choose(d, in: book)
+                        }
                     }
                 }
-            } label: {
+            ) {
                 HStack(spacing: 6) {
                     Text("第 \(day) 日 · " + milestone(day)).font(Theme.body).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -1050,7 +1055,6 @@ struct CampaignTransferRoster: View {
                 .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                 .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
             }
-            .buttonStyle(.giltRow)
             .accessibilityLabel("切换战况日期")
             .accessibilityValue("第 \(day) 日，\(milestone(day))，第 \(index + 1) 条，共 \(days.count) 条")
             .accessibilityIdentifier("campaign.day")
@@ -1107,18 +1111,24 @@ struct CampaignTransferRoster: View {
             .accessibilityAddTraits(allSelected ? .isSelected : [])
             .accessibilityIdentifier("campaign.filter.all")
 
-            Menu {
-                Button("全部参战军团 · \(totalVisible) 支") {
-                    chooseNation(nil)
+            GameMenuButton(
+                title: "按参战国筛选名册",
+                seal: "军",
+                rowStyle: true,
+                actions: {
+                    var list: [GameDialogAction] = [
+                        .normal("全部参战军团 · \(totalVisible) 支", selected: allSelected) {
+                            chooseNation(nil)
+                        }
+                    ]
+                    list.append(contentsOf: options.map { option in
+                        .normal("\(option.label) · \(option.totalCount) 支", selected: active?.id == option.id) {
+                            chooseNation(option.id)
+                        }
+                    })
+                    return list
                 }
-                ForEach(options) { option in
-                    Button {
-                        chooseNation(option.id)
-                    } label: {
-                        Text((active?.id == option.id ? "已选 · " : "") + "\(option.label) · \(option.totalCount) 支")
-                    }
-                }
-            } label: {
+            ) {
                 HStack(spacing: 6) {
                     Text(menuPrompt)
                         .font(Theme.label)
@@ -1143,7 +1153,6 @@ struct CampaignTransferRoster: View {
                 )
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.giltRow)
             .accessibilityLabel("按初战参战国筛选名册")
             .accessibilityValue(active.map { "\($0.label)，共 \($0.totalCount) 支" } ?? "全部，共 \(totalVisible) 支")
             .accessibilityIdentifier("campaign.filter.nation")

@@ -1032,11 +1032,17 @@ struct IPATransferCard: View {
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
         }
-        .alert("确认删除这份下载？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { entry in
-            Button("保留", role: .cancel) {}
-            Button("确认删除", role: .destructive) { platform.discardIPA(entry) }
-        } message: { entry in
-            Text("v\(entry.version) · 构建 \(entry.build) · \(entry.partial ? "下载分片" : "安装包") · 可释放 \(size(entry.allocated))。删除后需重新下载，存档和作品会保留。")
-        }
+        .gameDialog(
+            item: $deleting,
+            title: { _ in "确认删除这份下载？" },
+            message: { entry in
+                "v\(entry.version) · 构建 \(entry.build) · \(entry.partial ? "下载分片" : "安装包") · 可释放 \(size(entry.allocated))。删除后需重新下载，存档和作品会保留。"
+            },
+            seal: "删",
+            cancelTitle: "保留",
+            actions: { entry in
+                [.destructive("确认删除") { platform.discardIPA(entry) }]
+            }
+        )
     }
 }

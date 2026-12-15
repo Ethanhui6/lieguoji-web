@@ -453,12 +453,19 @@ private struct HubProfileTabView: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
             }
-            .confirmationDialog("退出当前云端账号？本地存档不受影响。", isPresented: $confirmLogout, titleVisibility: .visible) {
-                Button("退出登临", role: .destructive) {
-                    Task { await platform.logout(); onToast("已退出账号") }
+            .gameDialog(
+                isPresented: $confirmLogout,
+                title: "退出当前云端账号？",
+                message: "本地存档不受影响。",
+                seal: "云",
+                actions: {
+                    [
+                        .destructive("退出登临") {
+                            Task { await platform.logout(); onToast("已退出账号") }
+                        }
+                    ]
                 }
-                Button("取消", role: .cancel) {}
-            }
+            )
         }
     }
 
@@ -985,18 +992,20 @@ private struct HubSavesTabView: View {
                     await refreshList(showResultToast: false)
                 }
             }
-            .confirmationDialog(
-                "确认从云端删除「\(deletingCard?.title ?? "")」？删除后无法恢复。",
-                isPresented: Binding(get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("确认删除", role: .destructive) {
-                    guard let target = deletingCard else { return }
-                    deletingCard = nil
-                    Task { await deleteCard(target) }
+            .gameDialog(
+                item: $deletingCard,
+                title: { "确认从云端删除「\($0.title)」？" },
+                message: { _ in "删除后无法恢复。" },
+                seal: "删",
+                cancelTitle: "留着",
+                actions: { target in
+                    [
+                        .destructive("确认删除") {
+                            Task { await deleteCard(target) }
+                        }
+                    ]
                 }
-                Button("留着", role: .cancel) { deletingCard = nil }
-            }
+            )
         }
     }
 

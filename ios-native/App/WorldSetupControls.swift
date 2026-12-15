@@ -135,15 +135,22 @@ struct WorldSetupQuantity: View {
                     }
                 }
         }
-        .alert("输入" + title, isPresented: $editing) {
-            TextField(title, text: $draft).keyboardType(.numberPad)
-            Button("取消", role: .cancel) {}
-            Button("确定") {
-                if let entered, range.contains(entered) { value = entered }
+        .gameInputDialog(
+            isPresented: $editing,
+            title: "输入" + title,
+            message: "请输入 \(range.lowerBound) 到 \(range.upperBound) 之间的整数。",
+            placeholder: title,
+            text: $draft,
+            keyboardType: .numberPad,
+            validator: { raw in
+                guard let parsed = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+                return range.contains(parsed)
+            },
+            onConfirm: { raw in
+                if let parsed = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)), range.contains(parsed) {
+                    value = parsed
+                }
             }
-            .disabled(!(entered.map { range.contains($0) } ?? false))
-        } message: {
-            Text("请输入 \(range.lowerBound) 到 \(range.upperBound) 之间的整数。")
-        }
+        )
     }
 }

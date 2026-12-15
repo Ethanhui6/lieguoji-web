@@ -1190,16 +1190,17 @@ struct EnthroneSheet: View {
             candidates = await model.throneCandidates(nation)
             loaded = true
         }
-        .confirmationDialog(confirm.map { "推举\($0.name)出任\(lex.leaderTitle)？" } ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-            if let p = confirm, let id = p.id {
-                Button("即刻\(lex.successionAction)", role: .destructive) {
-                    confirm = nil
-                    onPicked(id, p.name)
-                }
+        .gameDialog(
+            item: $confirm,
+            title: { "推举\($0.name)出任\(lex.leaderTitle)？" },
+            message: { _ in
+                lex.isRepublican ? "现任\(lex.leaderTitle)将和平卸任，所选人选即刻宣誓就任新一任国家元首。" : "原\(lex.leaderTitle)将和平卸任，所选人物成为新任\(lex.leaderTitle)。"
+            },
+            seal: "玺",
+            actions: { p in
+                guard let id = p.id else { return [] }
+                return [.destructive("即刻\(lex.successionAction)") { onPicked(id, p.name) }]
             }
-            Button("取消", role: .cancel) { confirm = nil }
-        } message: {
-            Text(lex.isRepublican ? "现任\(lex.leaderTitle)将和平卸任，所选人选即刻宣誓就任新一任国家元首。" : "原\(lex.leaderTitle)将和平卸任，所选人物成为新任\(lex.leaderTitle)。")
-        }
+        )
     }
 }

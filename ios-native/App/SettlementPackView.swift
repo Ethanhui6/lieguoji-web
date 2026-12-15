@@ -114,13 +114,18 @@ struct SettlementPackView: View {
             } }
         }
         .task { await downloads.refresh() }
-        .alert("移除精绘数据？",isPresented:Binding(get:{ candidate != nil },set:{ if !$0 { candidate = nil } }),presenting:candidate) { item in
-            Button("取消",role:.cancel) {}
-            Button("移除",role:.destructive) { downloads.apply(item,remove:true) }
-        } message: { item in
-            let occupied = Int(downloads.records[item.id]?.allocated ?? 0)
-            Text("\(item.name)占用 \(size(occupied))，使用它的剧本将显示内置建筑。")
-        }
+        .gameDialog(
+            item: $candidate,
+            title: { _ in "移除精绘数据？" },
+            message: { item in
+                let occupied = Int(downloads.records[item.id]?.allocated ?? 0)
+                return "\(item.name)占用 \(size(occupied))，使用它的剧本将显示内置建筑。"
+            },
+            seal: "删",
+            actions: { item in
+                [.destructive("移除") { downloads.apply(item, remove: true) }]
+            }
+        )
     }
 
     private func row(_ e: SettlementEdition) -> some View {

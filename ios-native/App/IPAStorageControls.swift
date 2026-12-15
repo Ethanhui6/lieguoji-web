@@ -74,23 +74,29 @@ struct IPAStorageControls: View {
             if !active { onChanged() }
         }
         .sheet(item: $sharing) { item in IPAActivitySheet(url: item.url) }
-        .alert("删除这份下载？", isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }), presenting: selection) { item in
-            Button("保留", role: .cancel) {}
-            Button("确认删除", role: .destructive) {
-                do {
-                    guard !inUse, let current = IPAStore.entry(at: item.url),
-                          current.modified == item.modified, current.bytes == item.bytes else { throw CocoaError(.fileWriteNoPermission) }
-                    try IPAStore.discard(item.url)
-                    notice = "已删除 \(size(item))，存档和作品均保留。"
-                    onChanged()
-                } catch {
-                    notice = "文件已变更或仍在使用，请刷新后重试。"
-                    revision &+= 1
-                }
+        .gameDialog(
+            item: $selection,
+            title: { _ in "删除这份下载？" },
+            message: { item in "\(item.version) · \(size(item))。删除后需要重新下载，不会删除存档。" },
+            seal: "删",
+            cancelTitle: "保留",
+            actions: { item in
+                [
+                    .destructive("确认删除") {
+                        do {
+                            guard !inUse, let current = IPAStore.entry(at: item.url),
+                                  current.modified == item.modified, current.bytes == item.bytes else { throw CocoaError(.fileWriteNoPermission) }
+                            try IPAStore.discard(item.url)
+                            notice = "已删除 \(size(item))，存档和作品均保留。"
+                            onChanged()
+                        } catch {
+                            notice = "文件已变更或仍在使用，请刷新后重试。"
+                            revision &+= 1
+                        }
+                    }
+                ]
             }
-        } message: { item in
-            Text("\(item.version) · \(size(item))。删除后需要重新下载，不会删除存档。")
-        }
+        )
     }
     private func checkAndShare(_ e: IPAStore.Entry) {
         guard !inUse else { return }

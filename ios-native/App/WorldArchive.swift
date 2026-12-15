@@ -685,36 +685,48 @@ struct WorldArchiveSheet: View {
                 Task { await refreshCloud() }
             }
         }
-        .confirmationDialog("焚毁「\(burning?.title ?? "")」？存档将永久删除，无法恢复。", isPresented: Binding(get: { burning != nil }, set: { if !$0 { burning = nil } }), titleVisibility: .visible) {
-            Button("焚毁这卷", role: .destructive) {
-                guard let w = burning else { return }
-                if model.deleteArchived(w) {
-                    withAnimation(Motion.fade) { worlds.removeAll { $0.id == w.id } }
-                }
-                burning = nil
-            }
-            Button("留着", role: .cancel) { burning = nil }
-        }
-        .confirmationDialog("删除云端存档「\(deletingCloud?.title ?? "")」？", isPresented: Binding(get: { deletingCloud != nil }, set: { if !$0 { deletingCloud = nil } }), titleVisibility: .visible) {
-            Button("确认删除", role: .destructive) {
-                guard let c = deletingCloud else { return }
-                deletingCloud = nil
-                Task {
-                    cloudBusy = true
-                    do {
-                        let source = CloudSaveClient.Source()
-                        try await CloudSaveClient.delete(c, using: source)
-                        guard source.current else { cloudBusy = false; return }
-                        withAnimation(Motion.fade) { cloudSaves.removeAll { $0.id == c.id } }
-                        cloudBanner = "已从云端删除「\(c.title)」"
-                    } catch {
-                        cloudError = error.localizedDescription
+        .gameDialog(
+            item: $burning,
+            title: { "焚毁「\($0.title)」？" },
+            message: { _ in "存档将永久删除，无法恢复。" },
+            seal: "焚",
+            cancelTitle: "留着",
+            actions: { w in
+                [
+                    .destructive("焚毁这卷") {
+                        if model.deleteArchived(w) {
+                            withAnimation(Motion.fade) { worlds.removeAll { $0.id == w.id } }
+                        }
                     }
-                    cloudBusy = false
-                }
+                ]
             }
-            Button("留着", role: .cancel) { deletingCloud = nil }
-        }
+        )
+        .gameDialog(
+            item: $deletingCloud,
+            title: { "删除云端存档「\($0.title)」？" },
+            message: { _ in "删除后无法恢复。" },
+            seal: "删",
+            cancelTitle: "留着",
+            actions: { c in
+                [
+                    .destructive("确认删除") {
+                        Task {
+                            cloudBusy = true
+                            do {
+                                let source = CloudSaveClient.Source()
+                                try await CloudSaveClient.delete(c, using: source)
+                                guard source.current else { cloudBusy = false; return }
+                                withAnimation(Motion.fade) { cloudSaves.removeAll { $0.id == c.id } }
+                                cloudBanner = "已从云端删除「\(c.title)」"
+                            } catch {
+                                cloudError = error.localizedDescription
+                            }
+                            cloudBusy = false
+                        }
+                    }
+                ]
+            }
+        )
         .sheet(isPresented: $authOpen) {
             AuthPortalSheet(platform: platform)
             .presentationDetents([.fraction(0.89)])

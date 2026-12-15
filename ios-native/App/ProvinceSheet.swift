@@ -503,7 +503,7 @@ struct ProvinceSheet: View {
 
                         switch tab {
                         case .overview:
-                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, sovereign: sovereign, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf) }
+                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, sovereign: sovereign, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf, isCapital: isCapital) }
                         case .military:
                             ViewBoundary { militarySection(map: map, owner: owner) }
                         case .admin:
@@ -1074,7 +1074,7 @@ struct ProvinceSheet: View {
     // MARK: - 概览与驻军
 
     @ViewBuilder
-    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, sovereign: SovereignInfo?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
+    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, sovereign: SovereignInfo?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?, isCapital: Bool) -> some View {
         // 一屏直达的 4 项触感快捷按钮
         if sovereign?.alive == true {
             Group {
@@ -1107,6 +1107,25 @@ struct ProvinceSheet: View {
         }
         .id("place-\(world)-\(province)")
         .padding(.horizontal, Theme.Layout.pageInset)
+
+        let provinceCity = model.cityByProvCache[province] ?? map.meta.cities.first(where: { $0.province == province })
+        let gazetteerCoords = ProvinceGazetteerCoordinates.resolve(map: map, province: p, city: provinceCity)
+        let currentYear = model.state.map { $0.displayYear ?? $0.date.year }
+        let legalOwnerName: String? = (info?.owner).flatMap { legalIdx in
+            (legalIdx != owner && legalIdx >= 0) ? liveNationName(legalIdx, map: map) : nil
+        }
+        ProvinceGazetteerView(
+            worldID: world,
+            worldEpoch: model.worldEpoch,
+            province: province,
+            provinceName: p.name,
+            year: currentYear,
+            controllerName: owner >= 0 ? liveNationName(owner, map: map) : nil,
+            legalOwnerName: legalOwnerName,
+            isCapital: isCapital,
+            coordinates: gazetteerCoords
+        )
+        .id("gazetteer-\(world)-\(model.worldEpoch)-\(province)")
 
         if !nukeAttackers.isEmpty {
             let totalWarheads = nukeAttackers.reduce(0) { $0 + $1.nukes }

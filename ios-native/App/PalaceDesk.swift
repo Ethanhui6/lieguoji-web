@@ -337,16 +337,18 @@ struct PalaceRecoveryLine: View {
                     return LocalWorldArchive.readCard(at: index, matching: bytes)
                 }.value
             }
-            .confirmationDialog("选择要继续的进度",
-                isPresented: Binding(get: { card != nil }, set: { if !$0 { card = nil } }),
-                titleVisibility: .visible) {
-                if let remote = card {
-                    Button("保留本机并打开云端") { card = nil; open(remote) }
+            .gameDialog(
+                item: $card,
+                title: { _ in "选择要继续的进度" },
+                message: { remote in text(for: remote) },
+                seal: "卷",
+                cancelTitle: "留在本机",
+                actions: { remote in
+                    [
+                        .primary("保留本机并打开云端") { open(remote) }
+                    ]
                 }
-                Button("留在本机", role: .cancel) { card = nil }
-            } message: {
-                if let remote = card { Text(text(for: remote)) }
-            }
+            )
     }
 }
 

@@ -373,39 +373,37 @@ struct NationSheet: View {
                 NationBreakdownSheet(model: model, nation: nation, nationName: meta?.name ?? info?.name ?? "")
                     .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
-            .confirmationDialog(
-                "确认实施战略核打击？",
-                isPresented: Binding(get: { confirmNukeProvince != nil }, set: { if !$0 { confirmNukeProvince = nil } }),
-                titleVisibility: .visible
-            ) {
-                if let targetProv = confirmNukeProvince {
-                    let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "目标州郡"
-                    Button("确认核打击：\(pName)", role: .destructive) {
-                        confirmNukeProvince = nil
-                        Task {
-                            let err = await model.nuclearStrike(attacker: nation, province: targetProv)
-                            if let err {
-                                flash = err
-                                GameFeel.shared.notify(.error)
-                            } else {
-                                lower()
-                                fly(targetProv)
-                                flash = "战略核打击已命中「\(pName)」！"
-                                GameFeel.shared.notify(.warning)
-                                refreshNonce &+= 1
-                            }
-                        }
-                    }
-                }
-                Button("取消", role: .cancel) { confirmNukeProvince = nil }
-            } message: {
-                if let targetProv = confirmNukeProvince {
+            .gameDialog(
+                item: $confirmNukeProvince,
+                title: { _ in "确认实施战略核打击？" },
+                message: { targetProv in
                     let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "该州"
                     let oIdx = state.owners.indices.contains(targetProv) ? state.owners[targetProv] : -1
                     let oName = (oIdx >= 0 && oIdx < map.meta.nations.count) ? map.meta.nations[oIdx].name : "无主之地"
-                    Text("将消耗 1 枚战略核弹打击「\(oName) · \(pName)」，重创守军与城防并推升世界紧张度。")
+                    return "将消耗 1 枚战略核弹打击「\(oName) · \(pName)」，重创守军与城防并推升世界紧张度。"
+                },
+                seal: "核",
+                actions: { targetProv in
+                    let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "目标州郡"
+                    return [
+                        .destructive("确认核打击：\(pName)") {
+                            Task {
+                                let err = await model.nuclearStrike(attacker: nation, province: targetProv)
+                                if let err {
+                                    flash = err
+                                    GameFeel.shared.notify(.error)
+                                } else {
+                                    lower()
+                                    fly(targetProv)
+                                    flash = "战略核打击已命中「\(pName)」！"
+                                    GameFeel.shared.notify(.warning)
+                                    refreshNonce &+= 1
+                                }
+                            }
+                        }
+                    ]
                 }
-            }
+            )
             }
         }
     }
@@ -1305,11 +1303,18 @@ struct NationSheet: View {
                     EditRow(label: "生计", value: Livelihood.name(info.livelihood ?? "")) { pickingLivelihood = true }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
-                .confirmationDialog("生计（民族特性）", isPresented: $pickingLivelihood, titleVisibility: .visible) {
-                    ForEach(Livelihood.all, id: \.key) { l in
-                        Button("\(l.name) · \(l.note)") { Task { await run { await model.setLivelihood(nation, l.key) } } }
+                .gameChoiceDialog(
+                    isPresented: $pickingLivelihood,
+                    title: "生计（民族特性）",
+                    seal: "民",
+                    actions: {
+                        Livelihood.all.map { l in
+                            .normal(l.name, subtitle: l.note, selected: info.livelihood == l.key) {
+                                Task { await run { await model.setLivelihood(nation, l.key) } }
+                            }
+                        }
                     }
-                }
+                )
 
                 if !regime.history.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1627,17 +1632,23 @@ struct NationSheet: View {
                                 }
                                 .padding(.horizontal, Theme.Layout.pageInset)
                             }
-                            .confirmationDialog(transitionConfirm?.title ?? "", isPresented: Binding(get: { transitionConfirm != nil }, set: { if !$0 { transitionConfirm = nil } }), titleVisibility: .visible) {
-                                if let tr = transitionConfirm {
-                                    Button("确认执行：\(tr.title)", role: tr.dramatic ? .destructive : nil) {
-                                        transitionConfirm = nil
-                                        Task { await run { await model.regimeTransition(nation, action: tr.id) } }
-                                    }
+                            .gameDialog(
+                                item: $transitionConfirm,
+                                title: { $0.title },
+                                message: { $0.subtitle },
+                                seal: "政",
+                                actions: { tr in
+                                    [
+                                        tr.dramatic
+                                            ? .destructive("确认执行：\(tr.title)") {
+                                                Task { await run { await model.regimeTransition(nation, action: tr.id) } }
+                                            }
+                                            : .primary("确认执行：\(tr.title)") {
+                                                Task { await run { await model.regimeTransition(nation, action: tr.id) } }
+                                            }
+                                    ]
                                 }
-                                Button("取消", role: .cancel) { transitionConfirm = nil }
-                            } message: {
-                                Text(transitionConfirm?.subtitle ?? "")
-                            }
+                            )
                         }
                     }
 
@@ -2167,12 +2178,19 @@ struct NationSheet: View {
                     } label: { paneAction("向周边邻国宣战", "flag.2.crossed") }.buttonStyle(PressStyle())
                 }
                 .padding(.horizontal, 16)
-                .confirmationDialog("向周边邻国四面出击？", isPresented: $confirmWarNeighbors, titleVisibility: .visible) {
-                    Button("即刻向至多 4 个邻国宣战", role: .destructive) {
-                        Task { await run(success: "已向周边邻国宣战") { await model.edit("nationDiplomacyOrder", ["n": nation, "kind": "warNeighbors"]) } }
+                .gameDialog(
+                    isPresented: $confirmWarNeighbors,
+                    title: "向周边邻国四面出击？",
+                    message: "不会攻击盟友、宗主、附庸或停战期内国家。",
+                    seal: "战",
+                    actions: {
+                        [
+                            .destructive("即刻向至多 4 个邻国宣战") {
+                                Task { await run(success: "已向周边邻国宣战") { await model.edit("nationDiplomacyOrder", ["n": nation, "kind": "warNeighbors"]) } }
+                            }
+                        ]
                     }
-                    Button("取消", role: .cancel) {}
-                } message: { Text("不会攻击盟友、宗主、附庸或停战期内国家。") }
+                )
             }
             FoldSection("外交关系", expanded: startExpanded) {
                 Group2 {
@@ -3239,13 +3257,21 @@ struct NationSheet: View {
                     }
                 }
             }
-            .confirmationDialog("改行\(Self.styles.first { $0.id == styleConfirm }?.label ?? "")？", isPresented: Binding(get: { styleConfirm != nil }, set: { if !$0 { styleConfirm = nil } }), titleVisibility: .visible) {
-                Button("改行", role: .destructive) {
-                    if let id = styleConfirm, let s = Self.styles.first(where: { $0.id == id }) { Task { await run(success: "已改行\(s.label)") { await model.setStyle(nation, style: id) } } }
-                    styleConfirm = nil
+            .gameDialog(
+                item: $styleConfirm,
+                title: { id in "改行\(Self.styles.first { $0.id == id }?.label ?? "")？" },
+                message: { _ in "国号与元首称号随之改变；改变基本政体国库与国运受损。" },
+                seal: "制",
+                actions: { id in
+                    [
+                        .destructive("改行") {
+                            if let s = Self.styles.first(where: { $0.id == id }) {
+                                Task { await run(success: "已改行\(s.label)") { await model.setStyle(nation, style: id) } }
+                            }
+                        }
+                    ]
                 }
-                Button("取消", role: .cancel) { styleConfirm = nil }
-            } message: { Text("国号与元首称号随之改变；改变基本政体国库与国运受损。") }
+            )
         case .faith:
             paneCard {
                 PaperMenu(title: "文化", items: Names.cultureIds.map { ($0, Names.culture[$0] ?? $0) }, selection: $cultureChoice).padding(.horizontal, -16)

@@ -746,8 +746,8 @@ struct MapView: UIViewRepresentable {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             tap.require(toFail: double)
             let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-            press.minimumPressDuration = 0.30
-            press.allowableMovement = 12
+            press.minimumPressDuration = 0.24
+            press.allowableMovement = 20
             twoFinger.require(toFail: turn)
             for g in [pan, pinch, turn, double, twoFinger, tap, press] as [UIGestureRecognizer] { g.delegate = self; mtk.addGestureRecognizer(g) }
         }
@@ -1158,6 +1158,11 @@ struct MapView: UIViewRepresentable {
                 controller.isInteracting = false
                 return
             }
+            if pressing {
+                panning = false
+                controller.isInteracting = false
+                return
+            }
             if controller.boxSelecting || boxStart != nil { boxSelect(g); return }
             // 自绘地图: one finger draws (two fingers still move and zoom the map).
             if controller.terrainBrush && !pinching && g.numberOfTouches <= 1 {
@@ -1424,6 +1429,9 @@ struct MapView: UIViewRepresentable {
                 guard let press = pressStart, let province = pressProvince(press),
                       openWheel(press.origin, province: province) else { return }
                 pressing = true
+                if p.x.isFinite && p.y.isFinite && hypot(p.x - press.origin.screen.x, p.y - press.origin.screen.y) > 2 {
+                    controller.wheelGesture(.changed, p)
+                }
                 impact.impactOccurred(intensity: 0.85)
             case .changed:
                 guard pressing, p.x.isFinite && p.y.isFinite else { return }
@@ -1431,12 +1439,12 @@ struct MapView: UIViewRepresentable {
             case .ended:
                 if pressing {
                     controller.wheelGesture(.ended, p)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in self?.pressing = false }
                 }
             case .cancelled, .failed:
                 if pressing {
                     controller.wheelGesture(.cancelled, p)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in self?.pressing = false }
                 }
             default:
                 break

@@ -840,12 +840,19 @@ struct ArmySheet: View {
                 .scrollContentBackground(.hidden)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .modifier(InspectArmyOrders(enabled: ShotTour.on && ShotTour.inspectionArmy == a.id))
-                .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
-                    Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) {
-                        act("disbandArmy", scope: scope, army: a)
+                .gameDialog(
+                    isPresented: $disbanding,
+                    title: "解散\(a.name)？",
+                    message: "解散后 \(Names.wan(a.troops)) 名士卒将复员回乡。",
+                    seal: "兵",
+                    actions: {
+                        [
+                            .destructive("解散（\(Names.wan(a.troops)) 人复员回乡）", disabled: sending) {
+                                act("disbandArmy", scope: scope, army: a)
+                            }
+                        ]
                     }
-                    .disabled(sending)
-                }
+                )
                 .sheet(isPresented: $merging) {
                     let peers = armies.filter { Self.canMerge($0, into: a) }
                     VStack(alignment: .leading, spacing: 12) {

@@ -382,7 +382,7 @@ func testWheel() {
         }
         for i in 0..<6 {
             let a = Double(i * 60)
-            precondition(index(a, 0) == nil && index(a, 29.9, i) == nil)
+            precondition(index(a, 0) == nil && index(a, 17.9, i) == nil)
             precondition(index(a, 80) == i && index(a + 34, 55, i) == i)
             precondition(index(a + 35, 55, i) == (i + 1) % 6)
             precondition(index(a - 35, 55, i) == (i + 5) % 6)

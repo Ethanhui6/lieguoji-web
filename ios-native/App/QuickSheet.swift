@@ -341,11 +341,15 @@ struct ProvinceQuickSheet: View {
             .scrollIndicators(.hidden)
             .disabled(busy)
             .paperToast($flash)
-            .alert("确认操作", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                   presenting: confirm) { request in
-                Button(request.verb, role: .destructive) { dispatch(request.selection) }
-                Button("取消", role: .cancel) {}
-            } message: { request in Text(request.title) }
+            .gameDialog(
+                item: $confirm,
+                title: { _ in "确认操作" },
+                message: { $0.title },
+                seal: "令",
+                actions: { request in
+                    [.destructive(request.verb) { dispatch(request.selection) }]
+                }
+            )
             .task(id: source) {
                 if let previous = pressed, previous != source {
                     choice = nil

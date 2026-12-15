@@ -1029,12 +1029,20 @@ struct EdictSheet: View {
             .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)
-        .confirmationDialog(confirming?.title ?? "", isPresented: Binding(get: { confirming?.key == key }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
-            Button(title, role: .destructive) {
-                confirming = nil
-                apply(key, 1)
+        .gameDialog(
+            isPresented: Binding(get: { confirming?.key == key }, set: { if !$0 { confirming = nil } }),
+            title: confirming?.title ?? title,
+            message: note,
+            seal: "诏",
+            actions: {
+                [
+                    .destructive(title) {
+                        confirming = nil
+                        apply(key, 1)
+                    }
+                ]
             }
-        }
+        )
     }
     private func setRule(_ key: String, _ value: Int) {
         guard !writingRule else { return }
@@ -2599,27 +2607,25 @@ struct StrategicNuclearCard: View {
                 .presentationBackground { MemorialPaper() }
                 .presentationDragIndicator(.hidden)
         }
-        .confirmationDialog(
-            "确认实施战略核打击？",
-            isPresented: Binding(get: { confirmStrikeProvince != nil }, set: { if !$0 { confirmStrikeProvince = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let targetProv = confirmStrikeProvince {
-                let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "目标州郡"
-                Button("确认核打击：\(pName)", role: .destructive) {
-                    confirmStrikeProvince = nil
-                    executeStrike(province: targetProv)
-                }
-            }
-            Button("取消", role: .cancel) { confirmStrikeProvince = nil }
-        } message: {
-            if let targetProv = confirmStrikeProvince {
+        .gameDialog(
+            item: $confirmStrikeProvince,
+            title: { _ in "确认实施战略核打击？" },
+            message: { targetProv in
                 let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "该州"
                 let oIdx = state.owners.indices.contains(targetProv) ? state.owners[targetProv] : -1
                 let oName = (oIdx >= 0 && oIdx < map.meta.nations.count) ? map.meta.nations[oIdx].name : "无主之地"
-                Text("将消耗 1 枚战略核弹打击「\(oName) · \(pName)」，造成毁灭性兵力与城防损毁并推升世界紧张度。")
+                return "将消耗 1 枚战略核弹打击「\(oName) · \(pName)」，造成毁灭性兵力与城防损毁并推升世界紧张度。"
+            },
+            seal: "核",
+            actions: { targetProv in
+                let pName = map.meta.provinces.indices.contains(targetProv) ? map.meta.provinces[targetProv].name : "目标州郡"
+                return [
+                    .destructive("确认核打击：\(pName)") {
+                        executeStrike(province: targetProv)
+                    }
+                ]
             }
-        }
+        )
     }
 
     private func kpiCell(label: String, value: String, warn: Bool) -> some View {

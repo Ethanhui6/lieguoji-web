@@ -1668,14 +1668,20 @@ struct EditorView: View {
         }
         }
         .task(id: editor.ready) { await editor.checkForDraft() }
-        .alert("恢复上次的地图草稿？",
-               isPresented: Binding(get: { editor.previousDraft != nil }, set: { if !$0 { editor.previousDraft = nil } }),
-               presenting: editor.previousDraft) { draft in
-            Button("恢复草稿") { editor.restoreDraft(draft) }
-            Button("使用当前画布", role: .cancel) {}
-        } message: { draft in
-            Text("\(draft.date.formatted(date: .abbreviated, time: .shortened)) · \(draft.provinces) 州 · \(draft.nations) 国。恢复会替换当前画布。选择当前画布后，下一次编辑会更新草稿。")
-        }
+        .gameDialog(
+            item: $editor.previousDraft,
+            title: { _ in "恢复上次的地图草稿？" },
+            message: { draft in
+                "\(draft.date.formatted(date: .abbreviated, time: .shortened)) · \(draft.provinces) 州 · \(draft.nations) 国。恢复会替换当前画布。选择当前画布后，下一次编辑会更新草稿。"
+            },
+            seal: "绘",
+            cancelTitle: "使用当前画布",
+            actions: { draft in
+                [
+                    .primary("恢复草稿") { editor.restoreDraft(draft) }
+                ]
+            }
+        )
         .animation(Motion.sheetSwap, value: editor.step)
         .animation(Motion.sheetSwap, value: deckDetent)
         .animation(Motion.sheetSwap, value: showBrushDetail)

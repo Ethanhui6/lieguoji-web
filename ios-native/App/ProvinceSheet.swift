@@ -565,53 +565,86 @@ struct ProvinceSheet: View {
                 }
                 await refreshNuclearAttackers()
             }
-            .confirmationDialog("更改本\(lex.adminUnit)特产", isPresented: $pickingGood, titleVisibility: .visible) {
-                ForEach(Array(Trade.goods.enumerated()), id: \.offset) { i, n in
-                    Button(n) { Task { report(await model.setSpecialty(province, i), "特产改为" + n); await reloadNow() } }
-                }
-                Button("恢复本地特产") { Task { report(await model.setSpecialty(province, nil), "已恢复本地特产"); await reloadNow() } }
-            }
-            .confirmationDialog("更改本地文化", isPresented: $pickingCulture, titleVisibility: .visible) {
-                ForEach(Names.culture.keys.sorted(), id: \.self) { k in
-                    Button(Names.culture[k] ?? k) { Task { report(await model.setCityCulture(province, k), "本地文化已更改"); await reloadNow() } }
-                }
-            }
-            .confirmationDialog("州郡改名", isPresented: $pickingRename, titleVisibility: .visible) {
-                Button("手动修改州郡名") { startRename(.province, current: p.name) }
-                Button("按本地文化随机新地名") { submitName(.province, random: true) }
-                if let g = region {
-                    Button("修改所属区域名（\(g.name)）") { startRename(.region, current: g.name) }
-                }
-                Button("取消", role: .cancel) {}
-            }
-            .confirmationDialog("都城与州治调整", isPresented: $pickingCapitalRole, titleVisibility: .visible) {
-                if owner >= 0 && !isCapital && map.meta.cities.contains(where: { $0.province == province }) {
-                    Button("迁都至\(p.name)") {
-                        Task { report(await model.setCapital(owner, province: province), "已迁都\(p.name)"); await reloadNow() }
+            .gameChoiceDialog(
+                isPresented: $pickingGood,
+                title: "更改本\(lex.adminUnit)特产",
+                seal: "货",
+                actions: {
+                    var list: [GameDialogAction] = Trade.goods.enumerated().map { i, n in
+                        .normal(n) {
+                            Task { report(await model.setSpecialty(province, i), "特产改为" + n); await reloadNow() }
+                        }
                     }
+                    list.append(.normal("恢复本地特产") {
+                        Task { report(await model.setSpecialty(province, nil), "已恢复本地特产"); await reloadNow() }
+                    })
+                    return list
                 }
-                if let g = region, g.center != province {
-                    Button("设为「\(g.name)」区域中心") {
-                        Task { report(await model.setRegionCenter(province), "已设为区域中心"); await reloadNow() }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            }
-            .confirmationDialog("实施战略核打击", isPresented: $confirmingNuke, titleVisibility: .visible) {
-                ForEach(nukeAttackers, id: \.nation) { item in
-                    let attackerName = map.meta.nations.indices.contains(item.nation) ? map.meta.nations[item.nation].name : "有核国家"
-                    Button("由\(attackerName)向\(p.name)核打击（余 \(item.nukes) 枚）", role: .destructive) {
-                        Task {
-                            let err = await model.nuclearStrike(attacker: item.nation, province: province)
-                            report(err, "战略核打击已命中「\(p.name)」！")
-                            await reloadNow()
+            )
+            .gameChoiceDialog(
+                isPresented: $pickingCulture,
+                title: "更改本地文化",
+                seal: "文",
+                actions: {
+                    Names.culture.keys.sorted().map { k in
+                        .normal(Names.culture[k] ?? k) {
+                            Task { report(await model.setCityCulture(province, k), "本地文化已更改"); await reloadNow() }
                         }
                     }
                 }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将消耗发起国 1 枚战略核弹打击「\(p.name)」，重创守军与城防、遗留核辐射并推升世界紧张度。")
-            }
+            )
+            .gameChoiceDialog(
+                isPresented: $pickingRename,
+                title: "州郡改名",
+                seal: "名",
+                actions: {
+                    var list: [GameDialogAction] = [
+                        .normal("手动修改州郡名") { startRename(.province, current: p.name) },
+                        .normal("按本地文化随机新地名") { submitName(.province, random: true) },
+                    ]
+                    if let g = region {
+                        list.append(.normal("修改所属区域名（\(g.name)）") { startRename(.region, current: g.name) })
+                    }
+                    return list
+                }
+            )
+            .gameChoiceDialog(
+                isPresented: $pickingCapitalRole,
+                title: "都城与州治调整",
+                seal: "都",
+                actions: {
+                    var list: [GameDialogAction] = []
+                    if owner >= 0 && !isCapital && map.meta.cities.contains(where: { $0.province == province }) {
+                        list.append(.primary("迁都至\(p.name)") {
+                            Task { report(await model.setCapital(owner, province: province), "已迁都\(p.name)"); await reloadNow() }
+                        })
+                    }
+                    if let g = region, g.center != province {
+                        list.append(.normal("设为「\(g.name)」区域中心") {
+                            Task { report(await model.setRegionCenter(province), "已设为区域中心"); await reloadNow() }
+                        })
+                    }
+                    return list
+                }
+            )
+            .gameChoiceDialog(
+                isPresented: $confirmingNuke,
+                title: "实施战略核打击",
+                message: "将消耗发起国 1 枚战略核弹打击「\(p.name)」，重创守军与城防、遗留核辐射并推升世界紧张度。",
+                seal: "核",
+                actions: {
+                    nukeAttackers.map { item in
+                        let attackerName = map.meta.nations.indices.contains(item.nation) ? map.meta.nations[item.nation].name : "有核国家"
+                        return .destructive("由\(attackerName)向\(p.name)核打击（余 \(item.nukes) 枚）") {
+                            Task {
+                                let err = await model.nuclearStrike(attacker: item.nation, province: province)
+                                report(err, "战略核打击已命中「\(p.name)」！")
+                                await reloadNow()
+                            }
+                        }
+                    }
+                }
+            )
             .sheet(item: $renameTarget) { target in
                 nameEditor(target, provinceName: p.name)
             }
@@ -1690,14 +1723,22 @@ struct ProvinceSheet: View {
                     trailingGlyph: .brush,
                     action: { regionActions = true }
                 )
-                .confirmationDialog(g.name, isPresented: $regionActions, titleVisibility: .visible) {
-                    Button("区域更名") { startRename(.region, current: g.name) }
-                    if g.center != province {
-                        Button("设为区域中心") {
-                            Task { report(await model.setRegionCenter(province), "已设为区域中心"); await reloadNow() }
+                .gameChoiceDialog(
+                    isPresented: $regionActions,
+                    title: g.name,
+                    seal: "域",
+                    actions: {
+                        var list: [GameDialogAction] = [
+                            .normal("区域更名") { startRename(.region, current: g.name) }
+                        ]
+                        if g.center != province {
+                            list.append(.normal("设为区域中心") {
+                                Task { report(await model.setRegionCenter(province), "已设为区域中心"); await reloadNow() }
+                            })
                         }
+                        return list
                     }
-                }
+                )
             }
             if let h = holyOf {
                 Divider2()

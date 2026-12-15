@@ -712,6 +712,8 @@ struct GameTransportPill: View {
     let model: GameModel
     let landscape: Bool
     private static let speedSteps = [1, 2, 4, 8, 16, 32, 64]
+    @State private var pickingSpeed = false
+    @State private var suppressSpeedTap = false
 
     private var speedPipCount: Int {
         switch model.hudClock.speed {
@@ -731,6 +733,10 @@ struct GameTransportPill: View {
         let pips = speedPipCount
         HStack(spacing: 4) {
             Button {
+                if suppressSpeedTap {
+                    suppressSpeedTap = false
+                    return
+                }
                 GameFeel.shared.tap()
                 model.cycleSpeed()
             } label: {
@@ -781,16 +787,27 @@ struct GameTransportPill: View {
                 .animation(GiltMotion.stepperRoll, value: clock.speed)
             }
             .buttonStyle(.giltStandard)
-            .contextMenu {
-                ForEach(Self.speedSteps, id: \.self) { step in
-                    Button {
-                        GameFeel.shared.tap()
-                        model.speed = step
-                    } label: {
-                        Text(step == 64 ? "\(step)× 超高速看海" : (step == 32 ? "\(step)× 极速看海" : "\(step)× 倍速"))
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.34).onEnded { _ in
+                    suppressSpeedTap = true
+                    GameFeel.shared.tap()
+                    pickingSpeed = true
+                }
+            )
+            .gameChoiceDialog(
+                isPresented: $pickingSpeed,
+                title: "选择推演倍速",
+                message: "轻点倍速胶囊可逐级切换，长按可一步直达目标倍速。",
+                seal: "速",
+                actions: {
+                    Self.speedSteps.map { step in
+                        let title = step == 64 ? "\(step)× 超高速看海" : (step == 32 ? "\(step)× 极速看海" : "\(step)× 倍速")
+                        return .normal(title, selected: clock.speed == step) {
+                            model.speed = step
+                        }
                     }
                 }
-            }
+            )
             PlaySealButton(playing: clock.playing, size: sealSize) { model.togglePlay() }
                 .sensoryFeedback(.impact(weight: .light), trigger: clock.playing)
         }

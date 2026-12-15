@@ -13,6 +13,8 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var birthYear: Int?
     public var birthMonth: Int?
     public var birthDay: Int?
+    /// 只限制从未出场的人物。推演中已在场的人物沿用本局生死。
+    public var deathYear: Int?
     /// 史实继任队列最早可用年，防止早亡连锁提前生成下一代。
     public var earliestYear: Int?
     public var gender: Int // 0 = 男, 1 = 女
@@ -305,6 +307,7 @@ public enum HistoricalRoster {
         let hPid = head.personId.safeOptionalInt ?? 0
         let hName = head.name.optionalString ?? ""
         if (hPid > 0 && hPid == pid) || (!hName.isEmpty && hName == pname) {
+            if let title = head.title.optionalString, !title.isEmpty { person.historicalTitle = JS(title) }
             var arr = queue.asArray
             arr.removeFirst()
             r.regimes.historicalSuccessors[nationId] = .array(arr)
@@ -324,7 +327,7 @@ public enum HistoricalRoster {
         return (hPid > 0 && hPid == person.id.asInt) || (!hName.isEmpty && hName == pname)
     }
 
-    private static func eligible(_ r: JS, _ spec: JS) -> Bool {
+    static func eligible(_ r: JS, _ spec: JS) -> Bool {
         let year = HistoricalEra.displayYear(r)
         if let first = spec.earliestYear.safeOptionalInt, first > year { return false }
         guard let birth = spec.birthYear.safeOptionalInt else { return true }
@@ -349,6 +352,11 @@ public enum HistoricalRoster {
         var arr = queue.asArray
         while !arr.isEmpty {
             let entry = arr[0]
+            if let end = entry.deathYear.safeOptionalInt, HistoricalEra.displayYear(r) > end,
+               (entry.personId.safeOptionalInt ?? 0) == 0 {
+                arr.removeFirst()
+                continue
+            }
             // 保留尚未到期的队首，不能越过它提前调用后代或将它永久出队。
             guard eligible(r, entry) else {
                 if arr.count != queue.length { r.regimes.historicalSuccessors[nationId] = .array(arr) }
@@ -360,7 +368,7 @@ public enum HistoricalRoster {
             // 1. 若已预置为宗室储君或朝中名将（例如司马懿、羽柴秀吉、德川家康、艾森豪威尔、戴高乐、邓尼茨、周恩来），直接复用本人！
             if linkedId > 0, let existing = People.person(r, linkedId) {
                 if existing.isAlive.asBool && existing.id.asInt != excludingPersonId {
-                    if let t = entry.title.optionalString, !t.isEmpty {
+                    if consume, let t = entry.title.optionalString, !t.isEmpty {
                         existing.historicalTitle = JS(t)
                     }
                     if consume {
@@ -386,7 +394,7 @@ public enum HistoricalRoster {
                 }) {
                     if match.isAlive.asBool {
                         entry.personId = match.id.clone()
-                        if let t = entry.title.optionalString, !t.isEmpty {
+                        if consume, let t = entry.title.optionalString, !t.isEmpty {
                             match.historicalTitle = JS(t)
                         }
                         if consume {
@@ -645,6 +653,7 @@ public enum HistoricalRoster {
         if let year = spec.birthYear { o.birthYear = JS(year) }
         if let month = spec.birthMonth { o.birthMonth = JS(month) }
         if let day = spec.birthDay { o.birthDay = JS(day) }
+        if let year = spec.deathYear { o.deathYear = JS(year) }
         if let year = spec.earliestYear { o.earliestYear = JS(year) }
         o.gender = JS(spec.gender)
         o.military = JS(spec.military)
@@ -1322,7 +1331,11 @@ public enum HistoricalRoster {
 
         for (idx, spec) in notables.enumerated() {
             let entry = serializePerson(spec)
-            guard eligible(r, entry) else { continue }
+            if let end = spec.deathYear, HistoricalEra.displayYear(r) > end { continue }
+            guard eligible(r, entry) else {
+                queueNotable(r, entry, nationId: nationId, stateId: stateId)
+                continue
+            }
             let famId: Int = {
                 if let direct = familyIdBySurname[spec.surname] { return direct }
                 if !allFamilyIds.isEmpty {

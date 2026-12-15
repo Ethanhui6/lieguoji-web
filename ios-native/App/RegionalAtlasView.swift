@@ -70,7 +70,7 @@ private struct AtlasDrawing: @unchecked Sendable {
     private static func landmarks(in region: HistoricalRegion) -> [(String, Double, Double, CGFloat)] {
         switch region {
         case .japanDetail:
-            return [("濑户内海", 133.45, 34.28, 7), ("琵琶湖", 136.06, 35.26, 14),
+            return [("近畿", 135.70, 34.88, 13), ("濑户内海", 133.45, 34.28, 7), ("琵琶湖", 136.06, 35.26, 14),
                     ("诹访湖", 138.093, 36.049, 48), ("北海道", 142.87, 43.15, 3), ("九州", 130.9, 32.8, 4)]
         case .europe:
             return [("英吉利海峡", 0.21, 50.5, 7), ("丹麦诸海峡", 11.2, 55.5, 9),
@@ -674,7 +674,16 @@ struct RegionalAtlasView: View {
     // Show detail in the unused margin of a portrait overview, without cropping
     // the original frame. Reuse the atlas paths and the same focus as 寻地.
     private func overviewLayout(_ art: AtlasDrawing, size: CGSize) -> (preview: CGFloat, bottom: CGFloat)? {
-        let spare = (size.height - Camera.baseScale(size, art.aspect)) * 0.5 - 66
+        var spare = (size.height - Camera.baseScale(size, art.aspect)) * 0.5 - 66
+        // The Japanese projection includes open water below Kyushu. Reuse
+        // the empty strip only when no capital can be covered, even on a small screen.
+        if scenario.region == .japanDetail, camera.zoom <= 1.01, spare < 76 {
+            let southernmost = art.capitals.reduce(CGFloat.zero) {
+                max($0, camera.locate($1.position, size, art.aspect).y)
+            }
+            let room = size.height - southernmost - 60 - 14
+            spare = max(spare, min(82, room))
+        }
         guard camera.zoom <= 1.01, selected == nil, !pinching, start == nil,
               size.width >= 300, size.height > size.width, spare >= 44, !art.places.isEmpty else { return nil }
         let preview: CGFloat = spare >= 76 ? min(78, spare - 30) : 0

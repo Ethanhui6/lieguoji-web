@@ -553,6 +553,7 @@ public enum HistoricalEvents {
         outcome["historical"] = JS(historical)
         outcome.day = r.world.day.clone()
         r.regimes["historyChoices"][id] = outcome
+        HistoricalTransitions.onDecision(r, event: id, historical: historical)
     }
 
     static func branchBlock(_ r: JS, _ ev: EventSpec) -> String? {
@@ -623,6 +624,8 @@ public enum HistoricalEvents {
         }
 
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
+        HistoricalTransitions.advance(r, year: curYear, month: curMonth,
+                                      day: r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1)
         HistoricalDiplomacy.advance(r, year: curYear, month: curMonth,
                                     day: r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1)
         let scenarioDef = HistoricalScenarios.scenario(id: scId)
@@ -685,6 +688,11 @@ public enum HistoricalEvents {
                 guard let tNid = targetNid, evalCtx.isAlive(tNid) else { noteDivergence(r, event: ev, day: curDay, reason: "目标势力已不在场。"); continue }
             }
 
+            if HistoricalTransitions.mismatch(r, event: ev.id) {
+                r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                noteDivergence(r, event: ev, day: curDay, reason: "当事人已经不在位。")
+                continue
+            }
             // v14.0.0 传统局势/国力/因果链前置校验
             if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull, r.regimes["historyBackground"][reqEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "前置事件「\(eventById[reqEv]?.title ?? reqEv)」尚未发生。"); continue }
             if let reason = branchBlock(r, ev) {

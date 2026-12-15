@@ -72,13 +72,13 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "ww2_asia_1941",
-                preface: "珍珠港浓烟席卷太平洋，航母舰队在万里大洋上演跳岛决战，东亚大陆烽火连天。",
-                keyFocus: "航母制海 · 蛙跳登陆 · 驼峰生命线 · 八月风暴终局",
+                preface: "1941年12月1日，中日战争仍在继续。日美谈判陷入僵局，太平洋上尚未爆发日美战争。重庆与延安面临持久抗战的压力，东南亚各地都在关注日本的下一步行动。",
+                keyFocus: "中国战场 · 日美关系 · 东南亚局势 · 跨洋运输",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "usa_pacific", name: "美利坚合众国", tag: "航母蛙跳", difficulty: 2, tip: "发挥庞大船厂工业，借跳岛战术步步逼近东京"),
-                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "海空奇袭", difficulty: 4, tip: "抢夺南洋油田并谋求中途岛决胜，逆转国力悬殊"),
-                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "百折不挠", difficulty: 4, tip: "死守长沙重庆并借驼峰与缅北反攻收复山河"),
+                    RecommendedFaction(id: "usa_pacific", name: "美利坚合众国", tag: "太平洋局势", difficulty: 2, tip: "协调太平洋各地的运输和工业生产，关注日美关系的变化"),
+                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "外交抉择", difficulty: 4, tip: "权衡中国战场的消耗、对外贸易和扩大冲突的代价"),
+                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "持久抗战", difficulty: 4, tip: "维持重庆与前方的联系，保障经缅甸输入的物资"),
                 ]
             ),
             ScenarioBriefing(
@@ -116,13 +116,13 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "sengoku_1560",
-                preface: "桶狭间骤雨倾盆，二十四家战国大名割据列岛，谁能率领赤备铁炮上洛京都一统天下？",
-                keyFocus: "桶狭间奇袭 · 川中岛龙虎斗 · 长筱铁炮三段 · 本能寺之变",
+                preface: "永禄三年五月十九日（1560年，旧历），今川义元率军进入尾张，织田信长从清洲出发。松平元康仍在今川军中，桶狭间一战将牵动尾张、三河两地的关系。",
+                keyFocus: "桶狭间 · 三河归属 · 川中岛之争 · 近畿政局",
                 difficultyStars: 3,
                 recommended: [
-                    RecommendedFaction(id: "oda", name: "织田家", tag: "天下布武", difficulty: 3, tip: "破今川取美浓，率先上洛拥立幕府迎战包围网"),
-                    RecommendedFaction(id: "takeda", name: "武田家", tag: "风林火山", difficulty: 3, tip: "驾驭甲斐赤备骑兵横扫关东与东海道"),
-                    RecommendedFaction(id: "shimazu", name: "岛津家", tag: "萨摩示现", difficulty: 4, tip: "稳居九州南端精练铁炮，伺机北上争霸"),
+                    RecommendedFaction(id: "oda", name: "织田家", tag: "尾张局势", difficulty: 3, tip: "应对今川军入境，留意三河与美浓两方的动向"),
+                    RecommendedFaction(id: "takeda", name: "武田家", tag: "甲斐与信浓", difficulty: 3, tip: "经营甲斐与信浓，处理同越后上杉家的争端"),
+                    RecommendedFaction(id: "shimazu", name: "岛津家", tag: "萨摩诸家", difficulty: 4, tip: "协调萨摩各地势力，处理与大隅、日向诸家的关系"),
                 ]
             ),
             ScenarioBriefing(
@@ -182,12 +182,12 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "crusades_1187",
-                preface: "赫丁之战打破百年圣地均势，萨拉丁仁义克复圣城，英法德三王佩剑东征掀起第三次十字军史诗。",
-                keyFocus: "圣城光复 · 巴巴罗萨陆路东征 · 阿卡海陆围城 · 雅法和约",
+                preface: "1187年7月4日，萨拉丁与耶路撒冷国王居伊的军队在赫丁交战。耶路撒冷仍由王国控制。此后的沿海局势和欧洲各国是否出兵，将影响双方的谈判。",
+                keyFocus: "赫丁之战 · 耶路撒冷归属 · 欧洲各国的选择 · 朝圣通行",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "ayyubid", name: "阿尤布王朝", tag: "萨拉丁铁骑", difficulty: 3, tip: "整合开罗与大马士革兵锋，迎击三路东征稳固圣城"),
-                    RecommendedFaction(id: "england_crusade", name: "英格兰王国", tag: "狮心王远征", difficulty: 4, tip: "发挥海运与骑士冲锋优势强攻阿卡，在黎凡特立稳脚跟"),
+                    RecommendedFaction(id: "ayyubid", name: "阿尤布王朝", tag: "叙利亚与埃及", difficulty: 3, tip: "协调开罗与大马士革，关注耶路撒冷和沿海城镇的归属"),
+                    RecommendedFaction(id: "england_crusade", name: "英格兰王国", tag: "远征抉择", difficulty: 4, tip: "权衡本土事务和海外远征的开支，决定是否参与东征"),
                     RecommendedFaction(id: "byzantium", name: "拜占庭帝国", tag: "千年紫袍", difficulty: 5, tip: "周旋于神罗、威尼斯与罗姆苏丹国之间，重振君士坦丁堡"),
                 ]
             ),

@@ -2417,7 +2417,8 @@ public enum HistoricalScenarios {
             guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
             let members = ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]
                 .compactMap { specIdToNationId[$0] }
-            _ = UnitedFront.form(r, id: "uf_china_1937", name: "本局抗日协作", leaderId: leader, aggressorId: agg, memberIds: members, silent: true)
+            _ = UnitedFront.form(r, id: "uf_china_1937", name: "本局抗日协作", leaderId: leader, aggressorId: agg, memberIds: members, silent: true,
+                                 coordinateOnly: (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624)
         case "ww2_asia_1941":
             guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
             let members = ["roc", "cpc"].compactMap { specIdToNationId[$0] }
@@ -3534,7 +3535,7 @@ public enum HistoricalScenarios {
         startMonth: 5,
         startDay: 19,
         eraName: "永禄三年",
-        description: "永禄三年五月，东海道第一弓取今川义元率大军携三河松平元康上洛，织田信长于尾张清洲奇袭桶狭间。足利幕府坐镇京都、三好/浅井/六角/北畠/朝仓/斋藤雄踞近畿美浓，甲斐武田与越后上杉决战川中岛，关东北条与常陆佐竹对峙，中国毛利与尼子、宇喜多争霸山阴山阳，四国长宗我部、九州岛津大友龙造寺与奥羽伊达最上南部二十四家大名纵横扶桑！",
+        description: "永禄三年五月十九日，今川义元率军进入尾张。织田信长面临抉择，松平元康仍在今川一方。今川此次出兵的最终目的，后世说法不一。甲斐、越后、关东和西国诸家也各有打算。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 310,
@@ -3840,9 +3841,10 @@ public enum HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "imagawa", defenderId: "oda", casusBelli: "桶狭间合战 · 尾张上洛战"),
+            HistoricalWarSpec(attackerId: "imagawa", defenderId: "oda", casusBelli: "桶狭间之战 · 今川军进入尾张"),
+            HistoricalWarSpec(attackerId: "matsudaira", defenderId: "oda", casusBelli: "松平元康随今川军攻丸根砦"),
             HistoricalWarSpec(attackerId: "takeda", defenderId: "uesugi", casusBelli: "川中岛合战 · 信浓争锋"),
-            HistoricalWarSpec(attackerId: "mori", defenderId: "amago", casusBelli: "月山富田攻防 · 山阴争霸"),
+            HistoricalWarSpec(attackerId: "mori", defenderId: "amago", casusBelli: "石见银山争夺 · 毛利与尼子交战"),
         ],
         openingAlliances: [
             HistoricalAllianceSpec(name: "甲相骏三国同盟", memberIds: ["takeda", "hojo", "imagawa"]),
@@ -5381,7 +5383,7 @@ public enum HistoricalScenarios {
         startMonth: 12,
         startDay: 1,
         eraName: "二战亚太",
-        description: "1941年12月，太平洋战争爆发，日军南下香港、马来、新加坡、荷属东印度与菲律宾；正面战场国民政府死守西南大后方，延安抗日根据地深入敌后牵制华北，关东军与苏联远东、外蒙古陈兵百万对峙，美军太平洋舰队严阵以待！",
+        description: "1941 年 12 月 1 日，中日战事仍在持续。日本已决定对美英开战，珍珠港和马来亚的战事尚未开始。泰国尚未与日本缔结同盟。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 320,
@@ -5598,7 +5600,7 @@ public enum HistoricalScenarios {
         openingAlliances: [
             HistoricalAllianceSpec(name: "中国抗日民族统一战线", memberIds: ["roc", "yanan"]),
             HistoricalAllianceSpec(name: "太平洋盟国防卫协定", memberIds: ["uk_burma", "uk_malaya", "dutch_ei", "philippines", "usa_pacific"]),
-            HistoricalAllianceSpec(name: "东亚轴心", memberIds: ["japan", "manchukuo", "thailand"]),
+            HistoricalAllianceSpec(name: "日本与伪满洲国", memberIds: ["japan", "manchukuo"]),
             HistoricalAllianceSpec(name: "苏蒙互助同盟", memberIds: ["ussr_fe", "mongolia"]),
         ],
         openingVassals: [

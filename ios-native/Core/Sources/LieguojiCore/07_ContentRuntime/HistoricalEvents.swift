@@ -1682,6 +1682,7 @@ public enum HistoricalEvents {
     // MARK: - 真实引擎级效果执行器（吞并、割地、瓜分、附庸、锁盟、宣战、闪电战 Buff、核试）
 
     private static func applyEffectCode(_ r: JS, code: String, ev: EventSpec, chosenTitle: String) {
+        let code = HistoricalDiplomacy.compatibleEffect(r, event: ev.id, code: code)
         let clauses = code.split(separator: "|").map(String.init)
         var involvedNations = [String]()
         if let a = nationId(r, specId: ev.actorSpecId) { involvedNations.append(a) }

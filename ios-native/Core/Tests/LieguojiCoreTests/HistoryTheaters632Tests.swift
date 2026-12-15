@@ -110,7 +110,10 @@ final class HistoryTheaters632Tests: XCTestCase {
         let r = game.run
         let id = "china_protracted_war_1938"
         let cpc = try XCTUnwrap(HistoricalEvents.nationId(r, specId: "cpc"))
-        focus(r, on: [id])
+        let reform = "china_red_army_reorganization_1937"
+        focus(r, on: [reform, id])
+        try tick(r, 1937, 8, 25)
+        XCTAssertTrue(r.regimes["historyChoices"][reform]["historical"].isTruthy)
         try tick(r, 1938, 5, 25)
         XCTAssertTrue(r.regimes.firedEvents[id].isNull)
         try tick(r, 1938, 5, 26)
@@ -147,7 +150,11 @@ final class HistoryTheaters632Tests: XCTestCase {
         XCTAssertTrue(UnitedFront.shareFront(r, roc, cpc))
         XCTAssertTrue(RunWindow.access(r, roc, cpc))
         XCTAssertTrue(HistoricalEvents.isWarLocked(r, a: japan, b: roc))
-        XCTAssertTrue(HistoricalEvents.isWarLocked(r, a: japan, b: cpc))
+        XCTAssertFalse(HistoricalEvents.isWarLocked(r, a: japan, b: cpc))
+        XCTAssertNotEqual(conflict.status.asString, "war")
+        XCTAssertEqual(r.world.statecraft.relations.asArray.filter { $0.status.asString == "war" }.count, 1)
+        engine.advance(days: 2)
+        XCTAssertNotEqual(conflict.status.asString, "war")
         XCTAssertFalse(NationalSpirits.has(r, nationId: roc, spiritId: spirit))
         XCTAssertFalse(NationalSpirits.has(r, nationId: roc, spiritId: "spirit_songhu_flesh_wall"))
         XCTAssertFalse(NationalSpirits.has(r, nationId: cpc, spiritId: "spirit_protracted_war_guerrilla"))
@@ -162,6 +169,8 @@ final class HistoryTheaters632Tests: XCTestCase {
         try tick(r, 1937, 8, 25)
         XCTAssertTrue(r.regimes["historyChoices"][august]["historical"].isTruthy)
         XCTAssertEqual(r.world.armies.length, armyCount)
+        XCTAssertEqual(Wars.relation(r, japan, cpc)?.status.asString, "war")
+        XCTAssertTrue(HistoricalEvents.isWarLocked(r, a: japan, b: cpc))
         try tick(r, 1937, 9, 21)
         XCTAssertTrue(r.regimes.firedEvents[september].isNull)
         conflict.status = JS("peace")

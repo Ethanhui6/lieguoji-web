@@ -174,7 +174,8 @@ public enum UnitedFront {
         leaderId: String,
         aggressorId: String,
         memberIds: [String],
-        silent: Bool = false
+        silent: Bool = false,
+        coordinateOnly: Bool = false
     ) -> Bool {
         guard !r.regimes.isNull, !leaderId.isEmpty, !aggressorId.isEmpty, leaderId != aggressorId else { return false }
         var seen = Set<String>()
@@ -221,7 +222,9 @@ public enum UnitedFront {
                 }
             }
         }
-        for m in aliveMembers {
+        // In the July 1937 opening, military access and supply coordination
+        // precede the army reorganization. Each entry into combat is separate.
+        for m in aliveMembers where !coordinateOnly {
             for h in hostileTargets where m != h {
                 if let rel = Wars.relation(r, m, h), rel.status.asString != "war" {
                     rel.status = JS("war")
@@ -245,6 +248,7 @@ public enum UnitedFront {
         rec.name = JS(name)
         rec.leaderId = JS(leaderId)
         rec.aggressorId = JS(aggressorId)
+        if coordinateOnly { rec["coordinateOnly"] = JS(true) }
         rec.members = .array(aliveMembers.map { JS($0) })
         rec.active = JS(true)
         r.regimes.unitedFronts = .array(list)
@@ -319,6 +323,7 @@ public enum UnitedFront {
                         rel.truceUntilDay = JS(Double(day + 360))
                     }
                 }
+                if uf["coordinateOnly"].isTruthy { continue }
                 for h in hostileSet where !soa.isAtWar(ma, h) {
                     if let rel = Wars.relation(r, ma, h) {
                         rel.status = JS("war")
@@ -353,6 +358,7 @@ public enum UnitedFront {
 
             var cursor = 0
             for m in aliveMembers where m != leader && m != playerNation {
+                if uf["coordinateOnly"].isTruthy && !hostileSet.contains(where: { soa.isAtWar(m, $0) }) { continue }
                 let myArmies = armiesByNation[m] ?? []
                 guard myArmies.count >= 2 else { continue }
                 let quota = max(1, min(myArmies.count - 1, Int((Double(myArmies.count) * 0.45).rounded())))

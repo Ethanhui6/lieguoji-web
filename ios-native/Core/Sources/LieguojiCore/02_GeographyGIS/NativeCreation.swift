@@ -1259,6 +1259,27 @@ public enum NativeCreation {
                 coverage[site] = match
                 layout.seeds[nation] = match
             }
+            // A small border province can have land triangles but no selectable
+            // site at this resolution. Assign the capital before naming and
+            // building travel, using only dry cells already owned by its nation.
+            for nation in layout.seeds.indices where sc.nations.indices.contains(nation) {
+                let original = layout.seeds[nation]
+                guard counts.indices.contains(original), counts[original] == 0 else { continue }
+                let seat = sc.nations[nation]
+                guard let target = field.projection.point(lon: seat.capitalLon, lat: seat.capitalLat,
+                                                          width: doc.width, height: doc.height) else { continue }
+                var best = Double.infinity
+                for cell in coverage.indices where heights[cell] >= 20 {
+                    let candidate = coverage[cell]
+                    guard layout.owners.indices.contains(candidate), layout.owners[candidate] == nation else { continue }
+                    let p = doc.points[cell]
+                    let d = hypot(p.0 - target.x, p.1 - target.y)
+                    if d < best {
+                        best = d
+                        layout.seeds[nation] = candidate
+                    }
+                }
+            }
             regionalCells = coverage
         }
         let preferredCultures = o.historicalScenario?.nations.map(\.culture)

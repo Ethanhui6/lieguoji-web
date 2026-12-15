@@ -247,7 +247,7 @@ export function additionalChinaEvents(events) {
       choices: [{ aiWeight: 0.95 }, { aiWeight: 0.05 }],
       ...extra,
       conditions: [alive('roc'), alive('cpc'), alive('japan'), peace('roc', 'cpc'),
-        war('japan', 'roc'), war('japan', 'cpc'), ...(extra.conditions ?? [])]
+        war('japan', 'roc'), ...(id === declaration ? [war('japan', 'cpc')] : []), ...(extra.conditions ?? [])]
     }
     date(event, 1937, month, day, `1937 年 ${month} 月 ${day} 日`)
     story(event, ...entry)
@@ -258,7 +258,7 @@ export function additionalChinaEvents(events) {
       { type: 'eventFired', eventId: 'v3904_c37_lugouqiao' })]
   }, '红军主力改编为八路军', '国共双方就陕北红军改编达成协议',
   '八月二十五日，中共中央革命军事委员会发布改编命令。朱德、彭德怀任正、副总指挥，下辖第一一五、第一二〇、第一二九师。南方红军游击队的改编另有进程。',
-  ['接受改编', '由现有部队抽调兵力赴晋，暂时加强协同。', 'mobilize_front:cpc:太原/大同:2:60|buff:cpc:八路军赴晋:18:24:1.12:0:170'],
+  ['接受改编', '编入对日战局，由现有部队抽调兵力赴晋。', 'war:japan:cpc:0|lock_war:japan:cpc:1945|mobilize_front:cpc:太原/大同:2:60|buff:cpc:八路军赴晋:18:24:1.12:0:170'],
   ['暂缓改编', '保留原有编制，继续谈判。国共合作宣言与平型关战斗不再沿史实展开。', 'tension:4'])
   add(declaration, 9, 22, 'roc', 'cpc', after(reorganization),
     '国共合作宣言公布', '国民党中央通讯社发表中共中央的合作宣言',
@@ -413,7 +413,7 @@ function china(byId) {
   // The 1937 start already forms uf_china_1937 silently. Re-applying
   // united_front here would broadcast a false July public declaration.
   revise('v3904_c37_lugouqiao', 1937, 7, 7, { minDay: 1 }, ...july,
-    ['动员全国抗战', '沿用本局开局的通行和补给协作。1945 年前，国共双方不会自动与日本议和。', 'lock_war:japan:roc:1945|lock_war:japan:cpc:1945|buff:roc:抗战动员:12:20:1.06:0:220|tension:25'],
+    ['动员全国抗战', '保留通行和补给协作，南京方面在 1945 年前不会自动与日本议和。', 'lock_war:japan:roc:1945|buff:roc:抗战动员:12:20:1.06:0:220|tension:25'],
     ['固守江淮', '保留开局协作，加强江淮防务。', 'fortify:roc:6|buff:roc:江淮纵深固守:6:28:0.98:0:240|tension:15'])
   revise('songhu_1937', 1937, 8, 13, { ...after('marco_polo_1937'), title: '八一三淞沪会战',
     headline: '上海战事扩大，中日双方调集援军', body: '战事从上海市区向周边扩展，持续三个多月。四行仓库的守卫发生在十月下旬。' })
@@ -422,6 +422,10 @@ function china(byId) {
   if (!shanghai.effectCode.includes('spirit_songhu_flesh_wall')) shanghai.effectCode += '|spirit:roc:spirit_songhu_flesh_wall:180'
   const oldShanghai = get('songhu_1937').choices[0]
   oldShanghai.effectCode = oldShanghai.effectCode.replace('四行仓库壮志', '淞沪动员')
+  if (byId.has(reorganization)) {
+    const updated = additionalChinaEvents([...byId.values()].filter(e => e.id !== reorganization))
+    Object.assign(get(reorganization), updated.find(e => e.id === reorganization))
+  }
   const front = [resistance(), north(), alive('shanxi')]
   for (const id of ['pingxingguan_1937', 'v3904_c37_pingxingguan']) {
     revise(id, 1937, 9, 25, { conditions: front, ...after(reorganization) },

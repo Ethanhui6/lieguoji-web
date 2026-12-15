@@ -139,9 +139,71 @@ public enum TheaterCommandAI {
         HistoricalCampaignObjective(id: "allies_liberation", attackerTokens: ["france", "uk", "brit", "usa"], targetKeywords: ["巴黎", "布鲁塞尔", "罗马", "科隆", "柏林"], priorityBoost: 38.0, maxActiveDays: 1200),
         // 古典史诗大战（三国/战国/拿破仑/中世纪）
         HistoricalCampaignObjective(id: "sanguo_jingzhou_axis", attackerTokens: ["wei", "cao", "shu", "liu", "wu", "sun"], targetKeywords: ["襄阳", "江陵", "汉中", "洛阳", "长安", "建业", "合肥"], priorityBoost: 36.0, maxActiveDays: 1200),
-        HistoricalCampaignObjective(id: "sengoku_kyoto_axis", attackerTokens: ["oda", "takeda", "uesugi", "tokugawa", "mori", "shimazu"], targetKeywords: ["京都", "岐阜", "安土", "大阪", "江户", "小田原"], priorityBoost: 36.0, maxActiveDays: 1200),
+        HistoricalCampaignObjective(id: "sengoku_kyoto_axis", attackerTokens: ["oda", "takeda", "uesugi", "matsudaira", "mori", "shimazu"], targetKeywords: ["京都", "稻叶山", "饭盛山", "骏府", "江户", "小田原"], priorityBoost: 36.0, maxActiveDays: 1200),
         HistoricalCampaignObjective(id: "napoleon_central_axis", attackerTokens: ["france", "napoleon"], targetKeywords: ["维也纳", "柏林", "米兰", "华沙", "莫斯科"], priorityBoost: 40.0, maxActiveDays: 900),
     ]
+
+    /// 运行时国号（n-0 等）只用于所有权、首都和敌我关系。目标必须同时匹配剧本和史实势力；
+    /// 同名势力不能把另一年代的战役带进本局。长剧本从实际作出决定之日计算有效期。
+    struct CampaignWindow {
+        let elapsed: Int
+        let objectives: [HistoricalCampaignObjective]
+    }
+
+    static func campaignWindow(_ r: JS, nationId: String, day: Int) -> CampaignWindow? {
+        guard day >= 0, !r.regimes.isNull,
+              (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
+              HistoricalEvents.isHistoricalRoute(r),
+              let scene = r.regimes.historicalScenarioId.optionalString,
+              let spec = r.regimes.historicalSpecIds[nationId].optionalString else { return nil }
+        func decision(_ id: String) -> Int? {
+            let row = r.regimes["historyChoices"][id]
+            guard row["historical"].isTruthy, let at = row.day.safeOptionalInt, at >= 0, at <= day else { return nil }
+            return at
+        }
+        func window(_ names: [String], since start: Int? = 0) -> CampaignWindow? {
+            guard let start else { return nil }
+            let elapsed = day - start
+            let objectives = historicalCampaignCatalog.filter { names.contains($0.id) && elapsed <= $0.maxActiveDays }
+            return objectives.isEmpty ? nil : CampaignWindow(elapsed: elapsed, objectives: objectives)
+        }
+        switch scene {
+        case "sanguo_208":
+            return ["caowei", "sunwu", "liubei"].contains(spec) ? window(["sanguo_jingzhou_axis"]) : nil
+        case "sengoku_1560":
+            return ["oda", "takeda", "uesugi", "matsudaira", "mori", "shimazu"].contains(spec)
+                ? window(["sengoku_kyoto_axis"]) : nil
+        case "napoleon_1812":
+            return spec == "france" ? window(["napoleon_central_axis"]) : nil
+        case "ww1_1914":
+            return spec == "germany" ? window(["de_western_flank"], since: decision("schlieffen_1914")) : nil
+        case "ww2_eve_1936", "ww2_europe_1939":
+            if spec == "germany" {
+                if let eastern = decision("barbarossa_1941") { return window(["de_barbarossa"], since: eastern) }
+                return window(["de_western_flank"], since: decision("fall_gelb_1940") ?? decision("fall_weiss_1939"))
+            }
+            if spec == "ussr" { return window(["ussr_west_counter"], since: decision("barbarossa_1941")) }
+            if ["uk", "france", "usa"].contains(spec) { return window(["allies_liberation"], since: decision("normandy_1944")) }
+        case "barbarossa_1941":
+            if spec == "germany" { return window(["de_barbarossa"]) }
+            if spec == "ussr" { return window(["ussr_west_counter"]) }
+        case "europe_1944":
+            if spec == "ussr" { return window(["ussr_west_counter"]) }
+            if ["uk", "free_france", "usa"].contains(spec) { return window(["allies_liberation"]) }
+        case "china_1931":
+            let since = decision("marco_polo_1937") ?? decision("mukden_1931")
+            if spec == "japan" { return window(["jp_north_china_axis"], since: since) }
+            if spec == "roc" { return window(["cn_counter_axis"], since: since) }
+        case "china_1937", "ww2_asia_1941", "pacific_1941":
+            if spec == "roc" { return window(["cn_counter_axis"]) }
+            if spec == "japan" {
+                let south = scene == "pacific_1941" || (scene == "ww2_asia_1941" && decision("pearl_harbor_1941") != nil)
+                return window(south ? ["jp_north_china_axis", "jp_sea_south_axis"] : ["jp_north_china_axis"])
+            }
+        default: break
+        }
+        return nil
+    }
 
     @inline(__always)
     private static func isDenseContiguous(_ provinces: [ProvinceSnapshot]) -> Bool {
@@ -175,11 +237,12 @@ public enum TheaterCommandAI {
         enemyNations: Set<String>,
         provinces: [ProvinceSnapshot],
         provinceNames: [Int: String],
-        prematchedProvs: [String: [Int]]?
+        prematchedProvs: [String: [Int]]?,
+        scopedObjectives: [HistoricalCampaignObjective]? = nil
     ) -> [Int: Double] {
         guard !enemyNations.isEmpty, day >= 0 else { return [:] }
         let nid = nationId.lowercased()
-        let matching = historicalCampaignCatalog.filter { obj in
+        let matching = scopedObjectives ?? historicalCampaignCatalog.filter { obj in
             day <= obj.maxActiveDays && obj.attackerTokens.contains { nid.contains($0) }
         }
         guard !matching.isEmpty else { return [:] }
@@ -637,10 +700,27 @@ public enum TheaterCommandAI {
         let pCount = min(provs.count, soa.provinceCount)
         guard pCount > 0 else { return }
 
+        // 原生建局把首府索引放在国家的 capitalId，城市本身并没有 isCapital / nationId。
+        // 被攻占的旧都不能反过来成为占领国的首都。保留旧局原来的城市标记分支。
         var capitalProvs = Set<String>()
-        for c in r.world.cities.asArray where c.isCapital.isTruthy {
-            let pid = c.fieldString("provinceId")
-            if !pid.isEmpty { capitalProvs.insert(pid) }
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 {
+            var ownerByCapital = [String: String]()
+            for n in r.world.nations.asArray {
+                guard let id = n.capitalId.optionalString, !id.isEmpty else { continue }
+                ownerByCapital[id] = n.id.asString
+            }
+            for city in r.world.cities.asArray {
+                guard let nation = ownerByCapital[city.fieldString("id")] else { continue }
+                let pid = city.fieldString("provinceId")
+                guard let pi = soa.provIndex[pid], pi < pCount,
+                      provs[pi].fieldString("controller") == nation else { continue }
+                capitalProvs.insert(pid)
+            }
+        } else {
+            for c in r.world.cities.asArray where c.isCapital.isTruthy {
+                let pid = c.fieldString("provinceId")
+                if !pid.isEmpty { capitalProvs.insert(pid) }
+            }
         }
         var portProvs = Set<String>()
         for pt in Naval.sea?.ports ?? [] { portProvs.insert(pt.provinceId) }
@@ -740,25 +820,34 @@ public enum TheaterCommandAI {
         }()
         let campOrders = r.regimes.campaignOrders
         let playerNation = r.regimes.playerNationId.optionalString ?? ""
-        var provNameByIdx = [Int: String](minimumCapacity: pCount)
-        for pi in 0..<pCount {
-            provNameByIdx[pi] = pi < soa.provNames.count ? soa.provNames[pi] : provs[pi].fieldString("name")
-        }
-
-        // v39.3.8：单次预索引本帧活跃史实战役的目标州下标，消灭每交战国重复全图 `String.contains` 扫描
-        var prematchedCampaignProvs = [String: [Int]]()
-        do {
-            let dueLowerNids = dueNationPairs.map { $0.1.lowercased() }
-            let activeObjs = historicalCampaignCatalog.filter { obj in
-                day <= obj.maxActiveDays && dueLowerNids.contains { nid in obj.attackerTokens.contains { nid.contains($0) } }
+        // 同一份映射同时驱动预索引和各国评分。仅在有适用的战役时扫描地名。
+        var windows = [String: CampaignWindow]()
+        var objectiveIDs = Set<String>()
+        for (_, nid) in dueNationPairs {
+            if let window = campaignWindow(r, nationId: nid, day: day) {
+                windows[nid] = window
+                for objective in window.objectives { objectiveIDs.insert(objective.id) }
             }
-            if !activeObjs.isEmpty {
-                for pi in 0..<pCount {
-                    guard let name = provNameByIdx[pi], !name.isEmpty else { continue }
-                    for obj in activeObjs {
-                        if obj.targetKeywords.contains(where: { name.contains($0) }) {
-                            prematchedCampaignProvs[obj.id, default: []].append(pi)
-                        }
+        }
+        var provNameByIdx = [Int: String]()
+        var prematchedCampaignProvs = [String: [Int]]()
+        if !objectiveIDs.isEmpty {
+            let activeObjs = historicalCampaignCatalog.filter { objectiveIDs.contains($0.id) }
+            provNameByIdx.reserveCapacity(pCount)
+            for pi in 0..<pCount {
+                provNameByIdx[pi] = pi < soa.provNames.count ? soa.provNames[pi] : provs[pi].fieldString("name")
+            }
+            // 历史城名与州名分列（如华沙与所在州），二者都应能识别，且不能跨字符串拼出地名。
+            for city in r.world.cities.asArray {
+                guard let pi = soa.provIndex[city.fieldString("provinceId")], pi < pCount,
+                      let cityName = city.name.optionalString, !cityName.isEmpty else { continue }
+                provNameByIdx[pi, default: ""].append("·" + cityName)
+            }
+            for pi in 0..<pCount {
+                guard let name = provNameByIdx[pi], !name.isEmpty else { continue }
+                for obj in activeObjs {
+                    if obj.targetKeywords.contains(where: { name.contains($0) }) {
+                        prematchedCampaignProvs[obj.id, default: []].append(pi)
                     }
                 }
             }
@@ -817,14 +906,17 @@ public enum TheaterCommandAI {
                 ))
             }
 
-            let campBoosts = evaluateHistoricalCampaignObjectivesFast(
-                nationId: nid,
-                day: day,
-                enemyNations: enemySet,
-                provinces: provSnaps,
-                provinceNames: provNameByIdx,
-                prematchedProvs: prematchedCampaignProvs
-            )
+            let campBoosts = windows[nid].map { window in
+                evaluateHistoricalCampaignObjectivesFast(
+                    nationId: nid,
+                    day: window.elapsed,
+                    enemyNations: enemySet,
+                    provinces: provSnaps,
+                    provinceNames: provNameByIdx,
+                    prematchedProvs: prematchedCampaignProvs,
+                    scopedObjectives: window.objectives
+                )
+            } ?? [:]
 
             let plan = buildTheaterPlan(
                 nationId: nid,

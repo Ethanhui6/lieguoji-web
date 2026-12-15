@@ -82,8 +82,8 @@ final class China1937AndOOBTests: XCTestCase {
         }
         XCTAssertTrue(names.contains("长春") || names.contains("新京"), "china_1937 应保留长春/新京枢纽")
 
-        // 2. 抗日民族统一战线开局生效且成员共享军通
-        XCTAssertFalse(UnitedFront.activeFronts(r).isEmpty, "china_1937 开局应激活抗日民族统一战线")
+        // 2. 开局合作成员共享军通，不能代替后来公布的合作宣言
+        XCTAssertFalse(UnitedFront.activeFronts(r).isEmpty, "china_1937 开局应提供军通协作")
         let rocId = r.world.nations[0].id.asString
         let cpcId = r.world.nations[1].id.asString
         let jpId = r.world.nations[2].id.asString
@@ -93,7 +93,7 @@ final class China1937AndOOBTests: XCTestCase {
         XCTAssertTrue(UnitedFront.shareFront(r, rocId, scId))
         XCTAssertTrue(RunWindow.access(r, rocId, cpcId), "统一战线成员应共享军通与港口")
         XCTAssertTrue(RunWindow.atWar(r, rocId, jpId), "中日开局处于全面抗战状态")
-        XCTAssertTrue(RunWindow.atWar(r, cpcId, jpId), "八路军开局协同对日作战")
+        XCTAssertFalse(RunWindow.atWar(r, cpcId, jpId), "七月协作保留军通，改编前不提前参战")
         XCTAssertEqual(Vassals.overlord(r, mkId), jpId, "伪满洲国应为日本傀儡附庸")
         XCTAssertGreaterThan(r.regimes.vassalClaims[mkId].length, 0, "伪满洲国应锁定东北热河宣称区防飞地")
 

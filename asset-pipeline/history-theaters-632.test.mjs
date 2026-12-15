@@ -121,7 +121,7 @@ test('西安、七七、八月改编、九月合作分开处理，保留开局�
     const event = get(id)
     assert.deepEqual(date(id), [1937, 7, 7])
     assert.doesNotMatch(JSON.stringify(event), /正式结成|第八路军|红军改编出师|庐山抗战宣言|spirit_united_front/)
-    for (const member of ['roc', 'cpc']) {
+    for (const member of (id === july[0] ? ['roc','cpc'] : ['roc'])) {
       assert.ok(event.choices[0].effectCode.includes(`lock_war:japan:${member}:1945`))
     }
   }
@@ -130,10 +130,13 @@ test('西安、七七、八月改编、九月合作分开处理，保留开局�
   for (const event of [aug, sep]) {
     assert.deepEqual(event.scenarioIds, ['china_1931', 'china_1937'])
     assert.ok(event.conditions.some(c => c.type === 'atPeace' && c.specId === 'roc' && c.otherSpecId === 'cpc'))
-    assert.deepEqual(event.conditions.filter(c => c.type === 'atWar' && c.specId === 'japan').map(c => c.otherSpecId), ['roc', 'cpc'])
-    for (const c of event.choices) assert.doesNotMatch(c.effectCode, /united_front:|deploy_army:|lock_war:/)
+    assert.deepEqual(event.conditions.filter(c => c.type === 'atWar' && c.specId === 'japan').map(c => c.otherSpecId), event === aug ? ['roc'] : ['roc','cpc'])
+    for (const c of event.choices) assert.doesNotMatch(c.effectCode, /united_front:|deploy_army:/)
   }
   assert.deepEqual(aug.conditions.find(c => c.type === 'anyOf').children.map(c => c.eventId), july)
+  assert.doesNotMatch(get(july[1]).choices[0].effectCode, /lock_war:japan:cpc:/)
+  assert.match(aug.choices[0].effectCode, /war:japan:cpc:0\|lock_war:japan:cpc:1945/)
+  assert.doesNotMatch(aug.choices[1].effectCode, /war:japan:cpc/)
   assert.match(aug.choices[0].effectCode, /mobilize_front:cpc:/)
   assert.equal(sep.requiresEvent, aug.id)
   assert.equal(sep.requiresHistoricalChoice, true)

@@ -39,7 +39,7 @@ public enum UnitKinds {
         Kind(key: "LineInfantry", name: "线列步兵", role: .infantry, base: "Infantry", power: 1.25, speed: 1.0, note: "火器时代：燧发枪齐射与刺刀方阵主力"),
         Kind(key: "Cuirassier", name: "胸甲骑兵", role: .heavy, base: "Cavalry", power: 1.45, speed: 1.25, note: "火器时代：重甲骑兵冲击，克制野战炮兵与线列侧翼"),
         Kind(key: "FieldArtillery", name: "野战炮兵", role: .crossbow, base: "Archer", power: 1.50, speed: 0.90, note: "火器时代：拿破仑式野战炮群，远程霰弹与破城压制"),
-        Kind(key: "MatchlockAshigaru", name: "铁炮足轻", role: .archer, base: "Archer", power: 1.30, speed: 0.98, note: "东亚火器特色：三段击火绳枪阵，压制冲锋骑兵"),
+        Kind(key: "MatchlockAshigaru", name: "铁炮足轻", role: .archer, base: "Archer", power: 1.30, speed: 0.98, note: "日本战国时期的足轻兵种，各家编制有所不同"),
         // WWI industrial trench era (1860..<1930)
         Kind(key: "TrenchInfantry", name: "堑壕步兵师", role: .shield, base: "Shield", power: 1.40, speed: 0.98, note: "一战工业军：栓动步枪与重机枪阵地，守御稳固"),
         Kind(key: "HeavyArtillery", name: "重炮旅", role: .crossbow, base: "Archer", power: 1.65, speed: 0.88, note: "一战工业军：大口径榴弹重炮，轰碎坚固堑壕与要塞"),

@@ -8,7 +8,7 @@ import {reviseRoster} from './history-roster-632.mjs'
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ios-native')
 const dirs=['Resources/ContentPacks','Core/Sources/LieguojiCore/Resources/ContentPacks'].map(d=>path.join(root,d))
 const read=name=>fs.readFileSync(path.join(dirs[0],name))
-const build=Number(process.argv[2] || 631)
+const build=Number(process.argv[2] || 632)
 if (!Number.isInteger(build) || build<623 || build>632) throw new Error('Expected a build from 623 to 632')
 const manifest=JSON.parse(read('manifest.json'))
 const pack=JSON.parse(read('historical_scenarios_v39.json'))
@@ -39,6 +39,7 @@ async function revise() {
     all.push(...added)
   }
   if (build>=631) (await import('./history-branches-632.mjs')).reviseBranches(all)
+  if (build>=632) (await import('./history-coalitions-632.mjs')).reviseCoalitions(all,pack)
 }
 await revise()
 const after=JSON.stringify({pack,roster,events})

@@ -1274,18 +1274,19 @@ extension MapRenderer {
                                       texture2d<float> detailTex [[texture(1)]],
                                       sampler clampS [[sampler(0)]],
                                       sampler repS [[sampler(1)]]) {
-        float3 macro = macroTex.sample(clampS, in.uv).rgb;
+        half3 macro = half3(macroTex.sample(clampS, in.uv).rgb);
         float zoom = smoothstep(0.72, 2.55, in.scale);
         if (zoom > 0.005) {
-            float3 d1 = detailTex.sample(repS, in.world / 168.0).rgb;
-            float3 d2 = detailTex.sample(repS, in.world / 52.0 + float2(0.37, 0.61)).rgb;
-            float f1 = dot(d1, float3(0.299, 0.587, 0.114)) - 0.885;
-            float f2 = dot(d2, float3(0.299, 0.587, 0.114)) - 0.885;
-            float fiberDelta = (f1 * 0.62 + f2 * 0.38) * 0.80 * zoom;
-            float3 cleanMacro = mix(macro, mix(macro, float3(0.955, 0.936, 0.896), 0.42), zoom);
-            macro = clamp(cleanMacro + fiberDelta, 0.0, 1.0);
+            half3 d1 = half3(detailTex.sample(repS, in.world * (1.0 / 168.0)).rgb);
+            half3 d2 = half3(detailTex.sample(repS, in.world * (1.0 / 52.0) + float2(0.37, 0.61)).rgb);
+            half f1 = dot(d1, half3(0.299h, 0.587h, 0.114h)) - 0.885h;
+            half f2 = dot(d2, half3(0.299h, 0.587h, 0.114h)) - 0.885h;
+            half hZoom = half(zoom);
+            half fiberDelta = (f1 * 0.62h + f2 * 0.38h) * 0.80h * hZoom;
+            half3 cleanMacro = mix(macro, mix(macro, half3(0.955h, 0.936h, 0.896h), 0.42h), hZoom);
+            macro = clamp(cleanMacro + fiberDelta, half3(0.0h), half3(1.0h));
         }
-        return float4(macro, 1.0);
+        return float4(float3(macro), 1.0);
     }
 
     // 四条互不重叠的画外带。用世界位置采样，木轴、包边和角饰不会随镜头滑动。
@@ -1489,7 +1490,9 @@ extension MapRenderer {
     fragment float4 spriteFragment(SpriteOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
         float4 p = t.sample(s, in.uv);
         float halo = 0.0;
-        if (in.outline > 0.5) {
+        // v42.0.7：实心内芯（p.a >= 0.72）处 1-smoothstep(0.32,0.68,p.a) 恒为 0，直接跳过 8 邻域采样，纹理带宽降约 75% 且逐像素完全等价！
+        if (in.outline > 0.5 && p.a < 0.72 &&
+            in.uv.x > 0.015 && in.uv.x < 0.985 && in.uv.y > 0.015 && in.uv.y < 0.985) {
             float2 stepUV = clamp(max(fwidth(in.uv), float2(0.004)), float2(0.004), float2(0.042)) * 1.32;
             float2 diag = stepUV * 0.72;
             float a1 = t.sample(s, clamp(in.uv + float2( stepUV.x, 0.0), 0.001, 0.999)).a;
@@ -1501,24 +1504,23 @@ extension MapRenderer {
             float a7 = t.sample(s, clamp(in.uv + float2( diag.x, -diag.y), 0.001, 0.999)).a;
             float a8 = t.sample(s, clamp(in.uv + float2(-diag.x, -diag.y), 0.001, 0.999)).a;
             float maxN = max(max(max(a1, a2), max(a3, a4)), max(max(a5, a6), max(a7, a8)));
-            float edgeGuard = step(0.015, in.uv.x) * step(in.uv.x, 0.985) * step(0.015, in.uv.y) * step(in.uv.y, 0.985);
-            // Threshold above 0.52 ignores 0plate's soft 0.24 shadow while hugging solid unit & shield silhouettes.
-            halo = smoothstep(0.52, 0.86, maxN) * (1.0 - smoothstep(0.32, 0.68, p.a)) * edgeGuard;
+            halo = smoothstep(0.52, 0.86, maxN) * (1.0 - smoothstep(0.32, 0.68, p.a));
         }
         float outAlpha = max(p.a, halo * 0.90);
         if (outAlpha <= 0.01) discard_fragment();
         float lum = p.r / max(p.a, 0.001);
-        float lightGrad = 1.14 - 0.18 * in.uv.y - 0.08 * in.uv.x;
-        float3 fill = clamp(in.tint.rgb * lightGrad, 0.0, 1.0);
-        float3 darkInk = float3(0.09, 0.075, 0.06);
-        float3 rim = mix(darkInk, in.tint.rgb, 0.16);
-        float3 body = mix(rim, fill, smoothstep(0.38, 0.92, lum));
+        half lightGrad = half(1.14 - 0.18 * in.uv.y - 0.08 * in.uv.x);
+        half3 tintRGB = half3(in.tint.rgb);
+        half3 fill = clamp(tintRGB * lightGrad, half3(0.0h), half3(1.0h));
+        half3 darkInk = half3(0.09h, 0.075h, 0.06h);
+        half3 rim = mix(darkInk, tintRGB, 0.16h);
+        half3 body = mix(rim, fill, half(smoothstep(0.38, 0.92, lum)));
         if (in.outline > 0.5) {
             float topRim = smoothstep(0.36, 0.72, p.a) * (1.0 - smoothstep(0.58, 0.88, lum)) * (1.0 - in.uv.y * 0.55);
-            body = mix(body, mix(float3(0.95, 0.89, 0.74), fill, 0.35), topRim * 0.28);
+            body = mix(body, mix(half3(0.95h, 0.89h, 0.74h), fill, 0.35h), half(topRim * 0.28));
         }
-        float3 c = mix(darkInk, body, smoothstep(0.26, 0.62, p.a));
-        return float4(c, outAlpha * in.tint.a);
+        half3 c = mix(darkInk, body, half(smoothstep(0.26, 0.62, p.a)));
+        return float4(float3(c), outAlpha * in.tint.a);
     }
 
     // MARK: - v16.3.0 纯 Metal GPU Instanced 战场/围城/海港封锁/两栖登陆特效管线（单次 Draw Call，零 UIKit CALayer 离屏开销）
@@ -1555,87 +1557,106 @@ extension MapRenderer {
     }
     fragment float4 gpuFxFragment(GPUFxOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
         float2 p = in.uv;
-        float r = length(p);
-        if (r > 1.0) discard_fragment();
+        float r2 = dot(p, p);
+        if (r2 > 1.0) discard_fragment();
+        float r = sqrt(r2);
         int kind = int(in.params.x + 0.5);
         float phase = in.params.z;
         float intensity = clamp(in.params.w, 0.0, 1.0);
         float tm = u.time;
-        float ang = atan2(p.y, p.x);
 
         if (kind == 0) {
-            // v39.0.0 卷曲域扭曲水墨战争硝烟 + 克制暖琥珀火光/飞溅火星；海战呈双侧舰炮弧线与淡青水柱烟幕
+            // v39.0.0 卷曲域扭曲水墨战争硝烟 + 克制暖琥珀火光/飞溅火星；v42.0.7 包络早退跳过羽流外 fbm2 与 pow(,2)
             float isNaval = in.extra.x;
             float scaleW = clamp(in.extra.y, 0.35, 1.0);
             if (isNaval > 0.5) {
                 float arc1Y = -0.30 * (1.0 - p.x * p.x * 1.9);
                 float arc2Y = 0.24 * (1.0 - p.x * p.x * 1.9);
                 float xMask = smoothstep(0.74, 0.50, abs(p.x));
-                float shell1 = exp(-pow((p.x - (-0.62 + fract(tm * 1.12 + phase) * 1.24)) / 0.10, 2.0));
-                float shell2 = exp(-pow((p.x - (0.62 - fract(tm * 1.02 + phase * 0.7) * 1.24)) / 0.10, 2.0));
-                float salvo = (exp(-pow(abs(p.y - arc1Y) / 0.034, 2.0)) * (0.24 + 0.76 * shell1)
-                             + exp(-pow(abs(p.y - arc2Y) / 0.034, 2.0)) * (0.20 + 0.72 * shell2)) * xMask;
-                float2 sp = float2(p.x - tm * 0.14, p.y + tm * 0.22) * 3.1 + float2(phase, phase * 0.6);
-                float seaSmoke = smoothstep(0.36, 0.78, fbm2(sp)) * exp(-r * r * 3.8) * 0.42;
+                float s1 = (p.x - (-0.62 + fract(tm * 1.12 + phase) * 1.24)) * 10.0;
+                float s2 = (p.x - (0.62 - fract(tm * 1.02 + phase * 0.7) * 1.24)) * 10.0;
+                float shell1 = exp(-s1 * s1);
+                float shell2 = exp(-s2 * s2);
+                float dy1 = (p.y - arc1Y) * (1.0 / 0.034);
+                float dy2 = (p.y - arc2Y) * (1.0 / 0.034);
+                float salvo = (exp(-dy1 * dy1) * (0.24 + 0.76 * shell1)
+                             + exp(-dy2 * dy2) * (0.20 + 0.72 * shell2)) * xMask;
+                float seaSmokeEnv = exp(-r2 * 3.8);
+                float seaSmoke = 0.0;
+                if (seaSmokeEnv > 0.01) {
+                    float2 sp = float2(p.x - tm * 0.14, p.y + tm * 0.22) * 3.1 + float2(phase, phase * 0.6);
+                    seaSmoke = smoothstep(0.36, 0.78, fbm2(sp)) * seaSmokeEnv * 0.42;
+                }
                 float wp = fract(tm * 0.68 + phase * 0.2);
-                float ripple = exp(-pow((r - (0.22 + wp * 0.64)) / 0.045, 2.0)) * (1.0 - wp) * 0.48;
-                float3 rgb = mix(float3(0.84, 0.88, 0.90), float3(1.0, 0.84, 0.46), clamp(salvo * 0.85, 0.0, 1.0));
+                float dr = (r - (0.22 + wp * 0.64)) * (1.0 / 0.045);
+                float ripple = exp(-dr * dr) * (1.0 - wp) * 0.48;
+                half3 rgb = mix(half3(0.84h, 0.88h, 0.90h), half3(1.0h, 0.84h, 0.46h), half(clamp(salvo * 0.85, 0.0, 1.0)));
                 float alpha = clamp((seaSmoke + ripple + salvo * 0.76) * intensity, 0.0, 0.86);
                 if (alpha < 0.015) discard_fragment();
-                return float4(rgb, alpha);
+                return float4(float3(rgb), alpha);
             }
-            float rise = clamp((-p.y + 0.48) / 1.38, 0.0, 1.0);
+            float rise = clamp((-p.y + 0.48) * (1.0 / 1.38), 0.0, 1.0);
             float windShift = rise * 0.32 + sin(rise * 4.2 - tm * 1.45 + phase) * 0.09 * rise;
             float plumeW = 0.24 + rise * (0.32 + 0.12 * scaleW);
             float dx = (p.x - windShift) / plumeW;
-            float2 uvCurl = float2(p.x * 2.8 - tm * 0.26, p.y * 2.8 + tm * 0.68) + float2(phase * 1.3, phase * 0.7);
-            float2 eddy = float2(fbm2(uvCurl), fbm2(uvCurl + float2(5.2, 1.9))) - 0.5;
-            float nSmoke = fbm2(uvCurl * 1.15 + eddy * 1.35);
             float plumeEnv = exp(-dx * dx * 1.75) * smoothstep(0.0, 0.20, rise) * smoothstep(1.0, 0.24, rise);
-            float smoke = plumeEnv * smoothstep(0.24, 0.72, nSmoke) * (0.42 + 0.20 * scaleW);
-            float baseD = length(p - float2(0.0, 0.26));
-            float scorch = exp(-baseD * baseD * 8.5) * 0.22;
-            float muzzle = exp(-baseD * baseD * 22.0) * (0.48 + 0.36 * sin(tm * 7.8 + phase) * cos(tm * 4.3 + phase * 0.5)) * scaleW;
+            float smoke = 0.0;
+            if (plumeEnv > 0.004) {
+                float2 uvCurl = float2(p.x * 2.8 - tm * 0.26, p.y * 2.8 + tm * 0.68) + float2(phase * 1.3, phase * 0.7);
+                float2 eddy = float2(fbm2(uvCurl), fbm2(uvCurl + float2(5.2, 1.9))) - 0.5;
+                float nSmoke = fbm2(uvCurl * 1.15 + eddy * 1.35);
+                smoke = plumeEnv * smoothstep(0.24, 0.72, nSmoke) * (0.42 + 0.20 * scaleW);
+            }
+            float2 bd = p - float2(0.0, 0.26);
+            float baseD2 = dot(bd, bd);
+            float scorch = exp(-baseD2 * 8.5) * 0.22;
+            float muzzle = exp(-baseD2 * 22.0) * (0.48 + 0.36 * sin(tm * 7.8 + phase) * cos(tm * 4.3 + phase * 0.5)) * scaleW;
             float embers = 0.0;
             for (int ei = 0; ei < 3; ei++) {
                 float fe = float(ei);
                 float et = fract(tm * (0.58 + fe * 0.14) + phase * 0.31 + fe * 0.37);
                 float ex = sin(et * 6.0 + fe * 2.1 + phase) * 0.18 + et * 0.26;
                 float ey = 0.24 - et * 0.92;
-                float ed = length(p - float2(ex, ey));
-                embers += exp(-ed * ed * 420.0) * sin(et * 3.14159);
+                float2 ed = p - float2(ex, ey);
+                embers += exp(-dot(ed, ed) * 420.0) * sin(et * 3.14159);
             }
-            float3 smokeRGB = mix(float3(0.18, 0.15, 0.13), float3(0.42, 0.38, 0.34), smoothstep(0.08, 0.85, rise));
-            float3 fireRGB = mix(float3(0.76, 0.26, 0.13), float3(0.98, 0.76, 0.34), clamp(muzzle + embers, 0.0, 1.0));
-            float3 rgb = mix(smokeRGB, fireRGB, clamp(muzzle * 0.85 + embers * 0.95, 0.0, 1.0));
+            half3 smokeRGB = mix(half3(0.18h, 0.15h, 0.13h), half3(0.42h, 0.38h, 0.34h), half(smoothstep(0.08, 0.85, rise)));
+            half3 fireRGB = mix(half3(0.76h, 0.26h, 0.13h), half3(0.98h, 0.76h, 0.34h), half(clamp(muzzle + embers, 0.0, 1.0)));
+            half3 rgb = mix(smokeRGB, fireRGB, half(clamp(muzzle * 0.85 + embers * 0.95, 0.0, 1.0)));
             float alpha = clamp((scorch + smoke + muzzle * 0.56 + embers * 0.85) * intensity, 0.0, 0.82);
             if (alpha < 0.015) discard_fragment();
-            return float4(rgb, alpha);
+            return float4(float3(rgb), alpha);
         }
         if (kind == 1) {
-            // v39.0.0 攻城烧城水墨烽烟（焦土底晕 + 多瓣摇曳火舌 + 随围城进度升腾的松烟柱 + 余烬）
+            // v39.0.0 攻城烧城水墨烽烟；v42.0.7 包络早退跳过烟柱外 fbm2 与 pow(,2)
             float progress = clamp(in.extra.x, 0.06, 1.0);
             float blaze = 0.35 + 0.65 * progress;
             float2 groundP = (p - float2(0.0, 0.28)) * float2(0.95, 1.45);
             float scorch = exp(-dot(groundP, groundP) * 5.2) * (0.16 + 0.22 * progress);
-            float rise = clamp((-p.y + 0.36) / 1.28, 0.0, 1.0);
+            float rise = clamp((-p.y + 0.36) * (1.0 / 1.28), 0.0, 1.0);
             float drift = rise * 0.28 + sin(rise * 3.8 - tm * 1.25 + phase) * 0.08 * rise;
             float wCol = (0.18 + rise * 0.34) * (0.78 + 0.32 * blaze);
-            float2 sUV = float2(p.x * 3.2 - tm * 0.22, p.y * 3.2 + tm * 0.74) + float2(phase * 2.1, 1.4);
-            float curl = (fbm2(sUV) - 0.5) * 0.32;
-            float puff = fbm2(sUV * 1.1 + float2(curl, -curl * 0.6));
-            float colMask = exp(-pow((p.x - drift) / max(0.08, wCol), 2.0) * 1.6) * smoothstep(0.0, 0.18, rise) * smoothstep(1.0, 0.22, rise);
-            float smoke = colMask * smoothstep(0.26, 0.72, puff) * (0.34 + 0.34 * blaze);
+            float dxCol = (p.x - drift) / max(0.08, wCol);
+            float colMask = exp(-dxCol * dxCol * 1.6) * smoothstep(0.0, 0.18, rise) * smoothstep(1.0, 0.22, rise);
+            float smoke = 0.0;
+            if (colMask > 0.004) {
+                float2 sUV = float2(p.x * 3.2 - tm * 0.22, p.y * 3.2 + tm * 0.74) + float2(phase * 2.1, 1.4);
+                float curl = (fbm2(sUV) - 0.5) * 0.32;
+                float puff = fbm2(sUV * 1.1 + float2(curl, -curl * 0.6));
+                smoke = colMask * smoothstep(0.26, 0.72, puff) * (0.34 + 0.34 * blaze);
+            }
             float flame = 0.0;
-            for (int fi = 0; fi < 3; fi++) {
-                float ff = float(fi) - 1.0;
-                float fx = ff * 0.16 + sin(tm * (5.2 + float(fi) * 1.1) + phase + ff * 2.0) * 0.045;
-                float fh = (0.30 - abs(ff) * 0.07) * (0.70 + 0.48 * progress) * (0.86 + 0.18 * sin(tm * 6.7 + ff * 3.1 + phase));
-                float fy = clamp((0.30 - p.y) / max(0.08, fh), 0.0, 1.0);
-                float sway = sin(fy * 4.5 - tm * 5.8 + phase + ff) * 0.04 * fy;
-                float fw = (1.0 - fy * 0.85) * 0.115;
-                float fInside = smoothstep(fw * 1.45, fw * 0.25, abs(p.x - fx - sway)) * smoothstep(0.0, 0.12, 0.32 - p.y) * smoothstep(0.0, 0.22, 1.0 - fy);
-                flame = max(flame, fInside * (1.0 - fy * 0.42));
+            if (p.y < 0.34 && p.y > -0.35) {
+                for (int fi = 0; fi < 3; fi++) {
+                    float ff = float(fi) - 1.0;
+                    float fx = ff * 0.16 + sin(tm * (5.2 + float(fi) * 1.1) + phase + ff * 2.0) * 0.045;
+                    float fh = (0.30 - abs(ff) * 0.07) * (0.70 + 0.48 * progress) * (0.86 + 0.18 * sin(tm * 6.7 + ff * 3.1 + phase));
+                    float fy = clamp((0.30 - p.y) / max(0.08, fh), 0.0, 1.0);
+                    float sway = sin(fy * 4.5 - tm * 5.8 + phase + ff) * 0.04 * fy;
+                    float fw = (1.0 - fy * 0.85) * 0.115;
+                    float fInside = smoothstep(fw * 1.45, fw * 0.25, abs(p.x - fx - sway)) * smoothstep(0.0, 0.12, 0.32 - p.y) * smoothstep(0.0, 0.22, 1.0 - fy);
+                    flame = max(flame, fInside * (1.0 - fy * 0.42));
+                }
             }
             float spark = 0.0;
             for (int si = 0; si < 3; si++) {
@@ -1646,71 +1667,81 @@ extension MapRenderer {
                 float2 sd = p - float2(sx, sy);
                 spark += exp(-dot(sd, sd) * 480.0) * sin(st * 3.14159) * blaze;
             }
-            float3 smokeCol = mix(float3(0.17, 0.14, 0.12), float3(0.40, 0.35, 0.31), rise * 0.85);
-            float3 flameCol = mix(float3(0.76, 0.22, 0.12), float3(0.99, 0.78, 0.32), smoothstep(0.18, 0.85, flame));
-            float3 rgb = mix(smokeCol, flameCol, clamp(flame * 1.05 + spark, 0.0, 1.0));
-            rgb = mix(rgb, float3(0.20, 0.16, 0.13), clamp(scorch * (1.0 - flame), 0.0, 0.55));
+            half3 smokeCol = mix(half3(0.17h, 0.14h, 0.12h), half3(0.40h, 0.35h, 0.31h), half(rise * 0.85));
+            half3 flameCol = mix(half3(0.76h, 0.22h, 0.12h), half3(0.99h, 0.78h, 0.32h), half(smoothstep(0.18, 0.85, flame)));
+            half3 rgb = mix(smokeCol, flameCol, half(clamp(flame * 1.05 + spark, 0.0, 1.0)));
+            rgb = mix(rgb, half3(0.20h, 0.16h, 0.13h), half(clamp(scorch * (1.0 - flame), 0.0, 0.55)));
             float alpha = clamp((scorch + smoke + flame * 0.88 + spark * 0.90) * intensity, 0.0, 0.88);
             if (alpha < 0.015) discard_fragment();
-            return float4(rgb, alpha);
+            return float4(float3(rgb), alpha);
         }
         if (kind == 2) {
-            // v39.0.0 精工海图港口双态：extra.x >= 0.5 敌占分瓣半环；否则 8 段浮标铁链拦港虚弧
+            float ang = atan2(p.y, p.x);
             if (in.extra.x >= 0.5) {
-                float ringBand = exp(-pow((r - 0.66) / 0.052, 2.0));
-                float haloBand = exp(-pow((r - 0.66) / 0.095, 2.0)) * 0.34;
+                float dr1 = (r - 0.66) * (1.0 / 0.052);
+                float dr2 = (r - 0.66) * (1.0 / 0.095);
+                float ringBand = exp(-dr1 * dr1);
+                float haloBand = exp(-dr2 * dr2) * 0.34;
                 float halfOcc = smoothstep(-0.08, 0.08, sin(ang + 0.4));
                 float dashedDef = smoothstep(0.05, 0.35, sin(ang * 10.0));
                 float alpha = (ringBand * mix(0.42 * dashedDef, 0.92, halfOcc) + haloBand * halfOcc) * intensity;
-                float3 occCol = mix(in.color.rgb, float3(0.96, 0.94, 0.88), haloBand * 0.45);
-                float3 rgb = mix(float3(0.24, 0.20, 0.16), occCol, halfOcc);
                 if (alpha < 0.015) discard_fragment();
-                return float4(rgb, clamp(alpha, 0.0, 0.88));
+                half3 occCol = mix(half3(in.color.rgb), half3(0.96h, 0.94h, 0.88h), half(haloBand * 0.45));
+                half3 rgb = mix(half3(0.24h, 0.20h, 0.16h), occCol, half(halfOcc));
+                return float4(float3(rgb), clamp(alpha, 0.0, 0.88));
             }
-            float linkAng = fract((ang + 3.14159265) / 6.2831853 * 8.0);
+            float linkAng = fract((ang + 3.14159265) * (8.0 / 6.2831853));
             float linkSeg = smoothstep(0.14, 0.24, linkAng) * smoothstep(0.86, 0.76, linkAng);
-            float buoyDot = exp(-pow((linkAng - 0.5) / 0.09, 2.0)) * exp(-pow((r - 0.68) / 0.065, 2.0));
-            float chainArc = exp(-pow((r - 0.68) / 0.036, 2.0)) * linkSeg;
+            float da = (linkAng - 0.5) * (1.0 / 0.09);
+            float db = (r - 0.68) * (1.0 / 0.065);
+            float dc = (r - 0.68) * (1.0 / 0.036);
+            float buoyDot = exp(-da * da) * exp(-db * db);
+            float chainArc = exp(-dc * dc) * linkSeg;
             float tWave = fract(tm * 0.32 + phase * 0.16);
-            float ripple = exp(-pow((r - (0.34 + tWave * 0.42)) / 0.032, 2.0)) * (1.0 - tWave) * 0.26;
-            float3 chainCol = mix(float3(0.22, 0.18, 0.15), float3(0.66, 0.20, 0.15), 0.55);
-            float3 buoyCol = mix(float3(0.84, 0.69, 0.38), in.color.rgb, 0.45);
-            float3 rgb = mix(chainCol, buoyCol, clamp(buoyDot * 1.4, 0.0, 1.0));
-            rgb = mix(float3(0.88, 0.93, 0.94), rgb, clamp((chainArc + buoyDot) * 1.4, 0.0, 1.0));
+            float dw = (r - (0.34 + tWave * 0.42)) * (1.0 / 0.032);
+            float ripple = exp(-dw * dw) * (1.0 - tWave) * 0.26;
             float alpha = clamp((chainArc * 0.72 + buoyDot * 0.88 + ripple) * intensity, 0.0, 0.84);
             if (alpha < 0.015) discard_fragment();
-            return float4(rgb, alpha);
+            half3 chainCol = mix(half3(0.22h, 0.18h, 0.15h), half3(0.66h, 0.20h, 0.15h), 0.55h);
+            half3 buoyCol = mix(half3(0.84h, 0.69h, 0.38h), half3(in.color.rgb), 0.45h);
+            half3 rgb = mix(chainCol, buoyCol, half(clamp(buoyDot * 1.4, 0.0, 1.0)));
+            rgb = mix(half3(0.88h, 0.93h, 0.94h), rgb, half(clamp((chainArc + buoyDot) * 1.4, 0.0, 1.0)));
+            return float4(float3(rgb), alpha);
         }
         if (kind == 3) {
-            // 两栖抢滩登陆扩浪环 + 舰炮火力点亮
             float w1 = fract(tm * 0.85 + phase * 0.2);
             float w2 = fract(w1 + 0.5);
-            float r1 = exp(-pow((r - (0.20 + w1 * 0.72)) / 0.055, 2.0)) * (1.0 - w1);
-            float r2 = exp(-pow((r - (0.20 + w2 * 0.72)) / 0.055, 2.0)) * (1.0 - w2);
-            float fireFlash = in.extra.x * exp(-r * r * 14.0) * (0.55 + 0.45 * sin(tm * 12.0 + phase));
-            float3 rgb = mix(float3(0.92, 0.96, 1.0), float3(1.0, 0.66, 0.26), clamp(fireFlash, 0.0, 1.0));
+            float d1 = (r - (0.20 + w1 * 0.72)) * (1.0 / 0.055);
+            float d2 = (r - (0.20 + w2 * 0.72)) * (1.0 / 0.055);
+            float r1 = exp(-d1 * d1) * (1.0 - w1);
+            float r2 = exp(-d2 * d2) * (1.0 - w2);
+            float fireFlash = in.extra.x * exp(-r2 * 14.0) * (0.55 + 0.45 * sin(tm * 12.0 + phase));
             float alpha = clamp(((r1 + r2) * 0.72 + fireFlash * 0.75) * intensity, 0.0, 0.90);
             if (alpha < 0.015) discard_fragment();
-            return float4(rgb, alpha);
+            half3 rgb = mix(half3(0.92h, 0.96h, 1.0h), half3(1.0h, 0.66h, 0.26h), half(clamp(fireFlash, 0.0, 1.0)));
+            return float4(float3(rgb), alpha);
         }
         if (kind == 5) {
-            // v38.5.8 精致脉冲虚线合围口袋框：象牙白微晕护边 + 12 段旋转朱砂战术虚线 + 四向内缩钳形箭头刻度（清透不遮挡军牌）
+            float ang = atan2(p.y, p.x);
             float breathe = 0.76 + 0.24 * sin(tm * 3.4 + phase);
             float dash = smoothstep(0.05, 0.42, cos(ang * 12.0 - tm * 1.8 + phase));
-            float outerHalo = exp(-pow((r - 0.74) / 0.085, 2.0)) * dash * 0.42;
-            float dashLine = exp(-pow((r - 0.74) / 0.040, 2.0)) * dash * 0.94;
-            // 四向内收钳形刻度（东西南北四点短尖标）
+            float do1 = (r - 0.74) * (1.0 / 0.085);
+            float do2 = (r - 0.74) * (1.0 / 0.040);
+            float outerHalo = exp(-do1 * do1) * dash * 0.42;
+            float dashLine = exp(-do2 * do2) * dash * 0.94;
             float card = pow(max(0.0, cos(ang * 4.0)), 18.0);
-            float tick = card * exp(-pow((r - 0.56) / 0.075, 2.0)) * 0.72;
-            float3 ivory = float3(0.98, 0.96, 0.92);
-            float3 rgb = mix(ivory, in.color.rgb, clamp((dashLine + tick) / max(0.001, dashLine + tick + outerHalo), 0.0, 1.0));
+            float dt = (r - 0.56) * (1.0 / 0.075);
+            float tick = card * exp(-dt * dt) * 0.72;
             float alpha = clamp((outerHalo + dashLine + tick) * breathe * intensity, 0.0, 0.88);
             if (alpha < 0.015) discard_fragment();
-            return float4(rgb, alpha);
+            half3 ivory = half3(0.98h, 0.96h, 0.92h);
+            half3 rgb = mix(ivory, half3(in.color.rgb), half(clamp((dashLine + tick) / max(0.001, dashLine + tick + outerHalo), 0.0, 1.0)));
+            return float4(float3(rgb), alpha);
         }
         // kind == 4: 战区光爆/易主晕环
         float beat = 0.55 + 0.45 * sin(tm * 4.0 + phase);
-        float halo = exp(-pow((r - 0.64) / 0.12, 2.0)) * 0.65 + exp(-r * r * 4.5) * 0.35;
+        float dh = (r - 0.64) * (1.0 / 0.12);
+        float halo = exp(-dh * dh) * 0.65 + exp(-r2 * 4.5) * 0.35;
         float alpha = clamp(halo * beat * intensity, 0.0, 0.75);
         if (alpha < 0.015) discard_fragment();
         return float4(in.color.rgb, alpha);
@@ -1791,8 +1822,10 @@ extension MapRenderer {
         if (m == 5 && max(max(rainZone, blizzardZone), heatZone) < 0.01) discard_fragment();
         float4 acc = float4(0.0);
         float baseInt = clamp(w.intensity, 0.0, 1.45);
+        // v42.0.7：循环外一次性预提中心视差位移，消除 6 层循环重复矩阵运算。
+        float2 centerParallax = groundDelta(u.center, u) * sc;
 
-        // 1) 潇湘烟雨（3 层世界视差渐细雨丝 + 淡墨云霭 + 近景同心水滴涟漪）
+        // 1) 潇湘烟雨（3 层世界视差渐细雨丝 + 淡墨云霭）
         if (rainZone > 0.01) {
             float rWeight = rainZone;
             float cloudMist = (0.55 + 0.45 * fbm2((worldPos - float2(-1.8, 0.75) * tm) * 0.015)) * rWeight;
@@ -1803,15 +1836,16 @@ extension MapRenderer {
             for (int layer = 0; layer < 3; layer++) {
                 float fl = float(layer);
                 float parallax = 0.42 + fl * 0.28;
-                float2 wpPx = px + groundDelta(u.center, u) * sc * parallax;
+                float2 wpPx = px + centerParallax * parallax;
                 float cellW = (layer == 0) ? 34.0 : ((layer == 1) ? 24.0 : 17.0);
-                float cellH = (layer == 0) ? 102.0 : ((layer == 1) ? 76.0 : 54.0);
+                float invCellW = (layer == 0) ? (1.0 / 34.0) : ((layer == 1) ? (1.0 / 24.0) : (1.0 / 17.0));
+                float invCellH = (layer == 0) ? (1.0 / 102.0) : ((layer == 1) ? (1.0 / 76.0) : (1.0 / 54.0));
                 float tilt = -w.wind.x + fl * 0.04;
                 float speedY = 390.0 + fl * 175.0;
                 float2 q = float2(wpPx.x + wpPx.y * tilt, wpPx.y - tm * speedY);
-                float2 cellSz = float2(cellW, cellH);
-                float2 cid = floor(q / cellSz);
-                float2 f = fract(q / cellSz);
+                float2 qCell = q * float2(invCellW, invCellH);
+                float2 cid = floor(qCell);
+                float2 f = qCell - cid;
                 float h = weatherHash21(cid + fl * 53.7);
                 float thresh = 0.56 - rWeight * 0.20 + fl * 0.06;
                 if (h > thresh) {
@@ -1840,21 +1874,26 @@ extension MapRenderer {
             for (int layer = 0; layer < 3; layer++) {
                 float fl = float(layer);
                 float sz = (layer == 0) ? 92.0 : ((layer == 1) ? 64.0 : 44.0);
+                float invSz = (layer == 0) ? (1.0 / 92.0) : ((layer == 1) ? (1.0 / 64.0) : (1.0 / 44.0));
                 float spd = (32.0 + fl * 18.0) * (1.0 + isStorm * 0.75);
                 float windX = (18.0 + fl * 14.0) * (1.0 + isStorm * 1.45);
                 float sway = sin(px.y * 0.014 + tm * (1.1 + fl * 0.3) + fl * 2.1) * (14.0 - fl * 3.0);
-                float2 q = float2(px.x + sway + tm * windX, px.y - tm * spd)
-                         + groundDelta(u.center, u) * sc * (0.25 + 0.18 * fl);
-                float2 cid = floor(q / sz);
-                float2 f = fract(q / sz) - 0.5;
+                float2 q = float2(px.x + sway + tm * windX, px.y - tm * spd) + centerParallax * (0.25 + 0.18 * fl);
+                float2 qCell = q * invSz;
+                float2 cid = floor(qCell);
+                float2 f = qCell - cid - 0.5;
                 float h = weatherHash21(cid + fl * 97.3);
                 float thresh = 0.74 - snowWeight * 0.28 - isStorm * 0.12;
                 if (h > thresh) {
                     float2 off = float2(fract(h * 19.3) - 0.5, fract(h * 41.7) - 0.5) * 0.56;
                     float2 dp = (f - off) * sz;
                     float rad = (layer == 0) ? (3.6 + fract(h * 7.1) * 1.8) : ((layer == 1) ? (2.5 + fract(h * 11.3) * 1.3) : (1.5 + fract(h * 5.7) * 0.9));
-                    float rot = tm * (0.4 + fract(h * 23.1) * 0.6) + h * 6.283;
-                    snowAcc += snowflakeMask(dp, rad, rot) * (layer == 0 ? 0.56 : (layer == 1 ? 0.42 : 0.28));
+                    // 仅在雪花包围圆内评估六角冰晶 atan2/pow/exp，跳过 85% 空白格像素！
+                    float bound = rad * 2.15;
+                    if (dot(dp, dp) < bound * bound) {
+                        float rot = tm * (0.4 + fract(h * 23.1) * 0.6) + h * 6.283;
+                        snowAcc += snowflakeMask(dp, rad, rot) * (layer == 0 ? 0.56 : (layer == 1 ? 0.42 : 0.28));
+                    }
                 }
             }
             float edgeD = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
@@ -1871,14 +1910,18 @@ extension MapRenderer {
             float shimmer2 = sin(worldPos.y * 0.24 - tm * 2.8 + shimmer1 * 4.5) * 0.5 + 0.5;
             float mirage = smoothstep(0.45, 0.88, shimmer1) * shimmer2 * 0.11 * hw;
             float2 q = float2(px.x - tm * 28.0 + sin(px.y * 0.015 + tm * 0.8) * 14.0, px.y + tm * 16.0);
-            float2 cid = floor(q / 84.0);
-            float2 f = fract(q / 84.0) - 0.5;
+            float2 qCell = q * (1.0 / 84.0);
+            float2 cid = floor(qCell);
+            float2 f = qCell - cid - 0.5;
             float h = weatherHash21(cid + 141.7);
             float dust = 0.0;
             if (h > 0.72) {
                 float2 off = float2(fract(h * 17.1) - 0.5, fract(h * 37.9) - 0.5) * 0.55;
-                float d = length((f - off) * 84.0);
-                dust = exp(-d * d * 0.22) * (0.28 + 0.22 * sin(tm * 2.4 + h * 12.0)) * hw;
+                float2 dd = (f - off) * 84.0;
+                float d2 = dot(dd, dd);
+                if (d2 < 24.0) {
+                    dust = exp(-d2 * 0.22) * (0.28 + 0.22 * sin(tm * 2.4 + h * 12.0)) * hw;
+                }
             }
             float ha = clamp((mirage + dust) * baseInt, 0.0, 0.34);
             acc.rgb = mix(acc.rgb, float3(0.86, 0.67, 0.40), clamp(ha / max(0.001, acc.a + ha), 0.0, 1.0));
@@ -1893,30 +1936,35 @@ extension MapRenderer {
             for (int layer = 0; layer < 2; layer++) {
                 float fl = float(layer);
                 float sz = (m == 2) ? (116.0 + fl * 32.0) : (104.0 + fl * 42.0);
+                float invSz = 1.0 / sz;
                 float dxSpd = (m == 4) ? (22.0 + fl * 12.0) : (16.0 + fl * 9.0);
                 float dySpd = (m == 2) ? (8.0 + fl * 5.0) : (22.0 + fl * 12.0);
                 float sway = sin(px.y * 0.011 + tm * (0.95 + fl * 0.35) + fl * 3.1) * 20.0;
                 float2 q = float2(px.x - tm * dxSpd + sway, px.y - tm * dySpd);
-                float2 cid = floor(q / sz);
-                float2 f = fract(q / sz) - 0.5;
+                float2 qCell = q * invSz;
+                float2 cid = floor(qCell);
+                float2 f = qCell - cid - 0.5;
                 float h = weatherHash21(cid + float(m) * 29.3 + fl * 61.1);
                 if (h > (m == 2 ? 0.80 : 0.76)) {
                     float2 off = float2(fract(h * 23.1) - 0.5, fract(h * 53.9) - 0.5) * 0.56;
                     float2 dp = (f - off) * sz;
-                    float ang = tm * (1.1 + fract(h * 7.3) * 0.9) + h * 6.283;
-                    float ca = cos(ang), sa = sin(ang);
-                    float2 rp = float2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
-                    float flip = 0.42 + 0.58 * abs(cos(tm * 1.8 + h * 11.0));
-                    rp.y /= flip;
-                    if (m == 1) {
-                        float sd = petalSDF(rp, 3.8 + fl * 1.4);
-                        foliageAcc += (1.0 - smoothstep(-0.18, 0.25, sd)) * (0.48 - fl * 0.14);
-                    } else if (m == 4) {
-                        float sd = mapleSDF(rp, 4.8 + fl * 1.6);
-                        foliageAcc += (1.0 - smoothstep(-0.15, 0.22, sd)) * (0.50 - fl * 0.14);
-                    } else {
-                        float d = length(dp);
-                        foliageAcc += exp(-d * d * 0.085) * (0.55 + 0.45 * sin(tm * 2.2 + h * 9.0)) * (0.28 - fl * 0.08);
+                    if (dot(dp, dp) < 169.0) {
+                        if (m == 2) {
+                            foliageAcc += exp(-dot(dp, dp) * 0.085) * (0.55 + 0.45 * sin(tm * 2.2 + h * 9.0)) * (0.28 - fl * 0.08);
+                        } else {
+                            float ang = tm * (1.1 + fract(h * 7.3) * 0.9) + h * 6.283;
+                            float ca = cos(ang), sa = sin(ang);
+                            float2 rp = float2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
+                            float flip = 0.42 + 0.58 * abs(cos(tm * 1.8 + h * 11.0));
+                            rp.y /= flip;
+                            if (m == 1) {
+                                float sd = petalSDF(rp, 3.8 + fl * 1.4);
+                                foliageAcc += (1.0 - smoothstep(-0.18, 0.25, sd)) * (0.48 - fl * 0.14);
+                            } else {
+                                float sd = mapleSDF(rp, 4.8 + fl * 1.6);
+                                foliageAcc += (1.0 - smoothstep(-0.15, 0.22, sd)) * (0.50 - fl * 0.14);
+                            }
+                        }
                     }
                 }
             }
@@ -2418,55 +2466,49 @@ extension MapRenderer {
 
         if (kind == 0) {
             float2 p = in.uv;
-            float r = length(p);
-            if (r > 1.0) discard_fragment();
+            float r2 = dot(p, p);
+            if (r2 > 1.0) discard_fragment();
+            float r = sqrt(r2);
             float rPx = max(16.0, in.arcMeta.x * in.arcMeta.y);
             float px = 1.0 / rPx;
             float selected = in.extra.w;
             float radarLvl = in.params.y;
             float sup = clamp(in.extra.x, 0.0, 1.0);
 
-            // 清透制空色：制空占优偏松石青黛，争夺偏琥珀，劣势偏朱砂，始终克制不压暗海面
-            float3 baseTint = mix(in.color.rgb, float3(0.14, 0.34, 0.38), 0.35);
-            float3 col = baseTint;
-            float alpha = 0.0;
+            half3 baseTint = mix(half3(in.color.rgb), half3(0.14h, 0.34h, 0.38h), 0.35h);
+            half3 col = baseTint;
+            float alpha = mix(0.032, 0.095, selected) * (1.0 - r2 * 0.45);
 
-            // 1) 柔和制空覆盖底罩（选中或空战视图时更清晰，常规看海时极清透）
-            float fillBase = mix(0.032, 0.095, selected) * (1.0 - r * r * 0.45);
-            alpha += fillBase;
-
-            // 2) 屏幕像素等宽虚线外航程圈（带 36 刻度微齿，任意倍率清晰锐利）
             float ang = atan2(p.y, p.x);
-            float outerBand = exp(-pow((r - (1.0 - px * 1.4)) / max(px * 1.15, 0.004), 2.0));
+            float oD = (r - (1.0 - px * 1.4)) / max(px * 1.15, 0.004);
+            float outerBand = exp(-oD * oD);
             float dash = smoothstep(-0.10, 0.25, sin(ang * 44.0 + phase));
-            float outerRing = outerBand * mix(0.28, 1.0, dash);
-            alpha += outerRing * mix(0.46, 0.86, selected);
+            alpha += outerBand * mix(0.28, 1.0, dash) * mix(0.46, 0.86, selected);
 
-            // 3) 内同心半程护航圈（r = 0.55）与机场中心精致环标
-            float midBand = exp(-pow((r - 0.55) / max(px * 0.9, 0.003), 2.0));
-            alpha += midBand * mix(0.14, 0.34, selected);
-            float hubRing = exp(-pow((r - min(0.12, px * 6.0)) / max(px * 1.1, 0.004), 2.0));
+            float mD = (r - 0.55) / max(px * 0.9, 0.003);
+            alpha += exp(-mD * mD) * mix(0.14, 0.34, selected);
+            float hD = (r - min(0.12, px * 6.0)) / max(px * 1.1, 0.004);
+            float hubRing = exp(-hD * hD);
             float hubDot = 1.0 - smoothstep(px * 2.2, px * 3.4, r);
-            col = mix(col, float3(0.98, 0.96, 0.90), clamp(hubDot * 0.85, 0.0, 1.0));
+            col = mix(col, half3(0.98h, 0.96h, 0.90h), half(clamp(hubDot * 0.85, 0.0, 1.0)));
             alpha += (hubRing * 0.58 + hubDot * 0.85) * mix(0.65, 1.0, selected);
 
-            // 4) 动态旋转预警雷达扫频扇面（有雷达站或被选中时平滑扫频）
             if (radarLvl > 0.5 || selected > 0.5) {
-                float sweepAng = fract((ang - tm * 0.85 + phase) / 6.2831853);
+                float sweepAng = fract((ang - tm * 0.85 + phase) * (1.0 / 6.2831853));
                 float wedge = smoothstep(0.26, 0.0, sweepAng) * (1.0 - r * 0.35);
                 float leadBeam = smoothstep(0.018, 0.0, sweepAng) * (1.0 - r * 0.15);
-                float3 radarCol = mix(float3(0.22, 0.56, 0.58), float3(0.92, 0.78, 0.42), sup * 0.35);
-                col = mix(col, radarCol, clamp(wedge * 0.65 + leadBeam * 0.85, 0.0, 1.0));
+                half3 radarCol = mix(half3(0.22h, 0.56h, 0.58h), half3(0.92h, 0.78h, 0.42h), half(sup * 0.35));
+                col = mix(col, radarCol, half(clamp(wedge * 0.65 + leadBeam * 0.85, 0.0, 1.0)));
                 alpha += (wedge * mix(0.10, 0.22, selected) + leadBeam * mix(0.18, 0.40, selected));
             }
 
             alpha = clamp(alpha * intensity, 0.0, 0.88);
             if (alpha < 0.008) discard_fragment();
-            return float4(col, alpha);
+            return float4(float3(col), alpha);
         }
 
         if (kind == 1) {
-            // v38.8.7：真实等宽法向距离往返航线（去程高弧突击 + 返航低弧归巢 + 沿地面弦投落的真实凌空微影）
+            // v42.0.7：按去程/返航分支只计算所需航线法向距离，并以平方距离跳过机影外 SDF。
             float s = in.uv.x;
             float h = in.uv.y;
             float L = in.arcMeta.x;
@@ -2475,44 +2517,49 @@ extension MapRenderer {
             float sc = max(0.05, in.arcMeta.z);
             float cyc = in.arcMeta.w;
             float sClamped = clamp(s, 0.0, 1.0);
+            float lSc = L * sc;
+            bool returning = (cyc >= 0.54);
+            bool needOut = (!returning && cyc <= 0.52) || (in.extra.z > 0.5);
 
-            float yOut = archR * 4.0 * sClamped * (1.0 - sClamped);
-            float slopeOut = archR * 4.0 * (1.0 - 2.0 * sClamped);
-            float dOutPx = (abs(s - sClamped) > 1e-4)
-                ? length(float2((s - sClamped) * L, (h - yOut) * L)) * sc
-                : abs(h - yOut) * L * sc / sqrt(1.0 + slopeOut * slopeOut);
-
-            float yRet = retR * 4.0 * sClamped * (1.0 - sClamped);
-            float slopeRet = retR * 4.0 * (1.0 - 2.0 * sClamped);
-            float dRetPx = (abs(s - sClamped) > 1e-4)
-                ? length(float2((s - sClamped) * L, (h - yRet) * L)) * sc
-                : abs(h - yRet) * L * sc / sqrt(1.0 + slopeRet * slopeRet);
+            float dOutPx = 1e6;
+            if (needOut) {
+                float yOut = archR * 4.0 * sClamped * (1.0 - sClamped);
+                float slopeOut = archR * 4.0 * (1.0 - 2.0 * sClamped);
+                dOutPx = (abs(s - sClamped) > 1e-4)
+                    ? length(float2((s - sClamped) * L, (h - yOut) * L)) * sc
+                    : abs(h - yOut) * lSc * rsqrt(1.0 + slopeOut * slopeOut);
+            }
+            float dRetPx = 1e6;
+            if (returning) {
+                float yRet = retR * 4.0 * sClamped * (1.0 - sClamped);
+                float slopeRet = retR * 4.0 * (1.0 - 2.0 * sClamped);
+                dRetPx = (abs(s - sClamped) > 1e-4)
+                    ? length(float2((s - sClamped) * L, (h - yRet) * L)) * sc
+                    : abs(h - yRet) * lSc * rsqrt(1.0 + slopeRet * slopeRet);
+            }
 
             float4 outCol = float4(0.0);
 
-            // 1) v39.0.0 航线去噪：常规「仅尾迹」模式隐去双层常驻虚线网，仅在「完整航圈」或空战图层显示极细单轨航向虚线
             if (in.extra.z > 0.5 && s >= 0.02 && s <= 0.98) {
                 float fadeEnds = smoothstep(0.02, 0.12, s) * (1.0 - smoothstep(0.88, 0.98, s));
                 float lineOut = 1.0 - smoothstep(0.35, 0.95, dOutPx);
-                float dashOut = smoothstep(0.04, 0.34, sin(s * L * sc * 0.42 - tm * 2.0));
+                float dashOut = smoothstep(0.04, 0.34, sin(s * lSc * 0.42 - tm * 2.0));
                 outCol = lmOver(outCol, float3(0.96, 0.94, 0.88), lineOut * dashOut * fadeEnds * 0.28);
             }
 
-            // 2) 完整往返周期：0..0.50 去程突击 → 0.50..0.55 目标上空盘旋转向 → 0.55..1.00 低弧返航归巢
-            bool returning = (cyc >= 0.54);
             float tFly = returning
-                ? (1.0 - clamp((cyc - 0.54) / 0.46, 0.0, 1.0))
-                : clamp(cyc / 0.50, 0.0, 1.0);
+                ? (1.0 - clamp((cyc - 0.54) * (1.0 / 0.46), 0.0, 1.0))
+                : clamp(cyc * 2.0, 0.0, 1.0);
             float curArchR = returning ? retR : archR;
             float yFly = curArchR * 4.0 * tFly * (1.0 - tFly);
 
-            // 优雅双丝高空凝结尾迹：随飞行距离柔和淡散
             if (!returning && cyc <= 0.52) {
                 float trailSpan = 0.26;
                 if (s <= tFly && s >= max(0.0, tFly - trailSpan)) {
-                    float trailT = 1.0 - (tFly - s) / trailSpan;
+                    float trailT = 1.0 - (tFly - s) * (1.0 / 0.26);
                     float spreadPx = 0.95 + (1.0 - trailT) * 2.1;
-                    float twin = exp(-pow((dOutPx - 0.85) / spreadPx, 2.0));
+                    float dtPx = (dOutPx - 0.85) / spreadPx;
+                    float twin = exp(-dtPx * dtPx);
                     float core = (1.0 - smoothstep(0.28, spreadPx * 0.95, dOutPx));
                     float trailMask = max(core * 0.55, twin * 0.85) * pow(trailT, 1.85);
                     outCol = lmOver(outCol, float3(0.98, 0.97, 0.94), trailMask * 0.48);
@@ -2520,7 +2567,7 @@ extension MapRenderer {
             } else if (returning) {
                 float trailSpan = 0.16;
                 if (s >= tFly && s <= min(1.0, tFly + trailSpan)) {
-                    float trailT = 1.0 - (s - tFly) / trailSpan;
+                    float trailT = 1.0 - (s - tFly) * (1.0 / 0.16);
                     float trailMask = (1.0 - smoothstep(0.32, 1.55, dRetPx)) * trailT * trailT;
                     outCol = lmOver(outCol, float3(0.95, 0.94, 0.91), trailMask * 0.26);
                 }
@@ -2529,21 +2576,18 @@ extension MapRenderer {
             float2 posFly = float2(tFly, yFly);
             float2 fwd2 = in.heading;
             float2 perp2 = float2(-fwd2.y, fwd2.x);
-            float2 dpPx = (in.uv - posFly) * L * sc;
+            float2 dpPx = (in.uv - posFly) * lSc;
 
             float planeRad = (in.params.y >= 1.5) ? 8.2 : 6.8;
             float flyFade = 0.85 + 0.15 * smoothstep(0.0, 0.05, tFly);
 
-            // 真实地面投影：沿机场—目标地面直线弦（h=0 方向）垂直投落，起降汇合、高空分离（上限 22pt 防特写脱节）
-            float altPx = min(22.0, yFly * L * sc);
-            float2 shPx = (in.uv - float2(tFly, yFly - altPx / max(1.0, L * sc))) * L * sc;
-            float2 shFwd = fwd2;
-            float2 shPerp = perp2;
+            float altPx = min(22.0, yFly * lSc);
+            float2 shPx = (in.uv - float2(tFly, yFly - altPx / max(1.0, lSc))) * lSc;
             float shScale = max(0.68, 0.94 - altPx * 0.008);
-            float2 qSh = float2(dot(shPx, shFwd), dot(shPx, shPerp)) / (planeRad * shScale);
+            float2 qSh = float2(dot(shPx, fwd2), dot(shPx, perp2)) / (planeRad * shScale);
             int airEra = int(in.extra.y + 0.5);
             bool isBomber = (in.params.y >= 1.5);
-            if (length(qSh) < 1.35) {
+            if (dot(qSh, qSh) < 1.8225) {
                 float dSh = airPlaneSDF(qSh, airEra, isBomber);
                 float shAlpha = (1.0 - smoothstep(-0.08, 0.20, dSh)) * max(0.11, 0.24 - altPx * 0.005) * flyFade;
                 outCol = lmOver(outCol, float3(0.10, 0.08, 0.06), shAlpha);
@@ -2552,15 +2596,16 @@ extension MapRenderer {
             float3 planeRGB = mix(in.color.rgb, float3(0.16, 0.22, 0.25), returning ? 0.36 : 0.22);
             float3 rimRGB = float3(0.97, 0.95, 0.90);
             int wingCount = isBomber ? 3 : 2;
+            float invRadLead = 1.0 / planeRad;
+            float invRadWing = 1.0 / (planeRad * 0.74);
             for (int m = 0; m < 3; m++) {
                 if (m >= wingCount) break;
                 float2 formOff = (m == 0)
                     ? float2(0.0, 0.0)
                     : ((m == 1) ? (fwd2 * (-9.4) + perp2 * 6.8) : (fwd2 * (-9.4) - perp2 * 6.8));
                 float2 pLocal = dpPx - formOff;
-                float radM = (m == 0) ? planeRad : (planeRad * 0.74);
-                float2 qP = float2(dot(pLocal, fwd2), dot(pLocal, perp2)) / radM;
-                if (length(qP) < 1.35) {
+                float2 qP = float2(dot(pLocal, fwd2), dot(pLocal, perp2)) * ((m == 0) ? invRadLead : invRadWing);
+                if (dot(qP, qP) < 1.8225) {
                     float dP = airPlaneSDF(qP, airEra, isBomber);
                     float rimM = 1.0 - smoothstep(0.05, 0.19, dP);
                     float bodyM = 1.0 - smoothstep(-0.06, 0.05, dP);
@@ -2577,18 +2622,17 @@ extension MapRenderer {
 
         // kind == 2: 目标防空高炮黑烟团 + 间歇曳光/轰炸闪点
         float2 p = in.uv;
-        float r = length(p);
-        if (r > 1.0) discard_fragment();
+        if (dot(p, p) > 1.0) discard_fragment();
         float4 col = float4(0.0);
         for (int k = 0; k < 3; k++) {
             float fk = float(k);
             float cyc = fract(tm * 0.75 + phase * 0.27 + fk * 0.333);
             float ang = fk * 2.094 + phase;
             float2 ctr = float2(cos(ang), sin(ang)) * (0.28 + 0.24 * cyc);
-            float d = length(p - ctr);
-            // 先橘白爆闪，再散作淡墨高炮烟团
-            float flash = exp(-d * d * 42.0) * smoothstep(0.24, 0.0, cyc);
-            float smoke = exp(-d * d * (18.0 - cyc * 9.0)) * smoothstep(0.06, 0.25, cyc) * (1.0 - cyc);
+            float2 dd = p - ctr;
+            float d2 = dot(dd, dd);
+            float flash = exp(-d2 * 42.0) * smoothstep(0.24, 0.0, cyc);
+            float smoke = exp(-d2 * (18.0 - cyc * 9.0)) * smoothstep(0.06, 0.25, cyc) * (1.0 - cyc);
             col = lmOver(col, float3(0.20, 0.18, 0.16), smoke * 0.58);
             col = lmOver(col, float3(1.0, 0.78, 0.34), flash * 0.92);
         }

@@ -1678,6 +1678,8 @@ final class MetalLabelRenderer {
         let isFleet: Bool
         var priority: Int = 0
     }
+    private var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
+
     func drawTroopBadges(
         _ items: [TroopBadgeInput],
         encoder: MTLRenderCommandEncoder,
@@ -1696,7 +1698,7 @@ final class MetalLabelRenderer {
         let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
-        var occupied = MapLODLayout.SpatialGrid(cellSize: 36)
+        troopOccupiedGrid.clear()
         // 选中、交战、常规最多三遍顺序读取，不为每帧排序或拷贝。
         let top = items.reduce(0) { max($0, $1.priority) }
         for priority in stride(from: top, through: 0, by: -1) {
@@ -1742,7 +1744,7 @@ final class MetalLabelRenderer {
                     x: sx, y: sy, lift: baseLiftY,
                     width: pillW, height: pillH,
                     viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
-                    cities: cityTextGrid, badges: &occupied
+                    cities: cityTextGrid, badges: &troopOccupiedGrid
                 ) else { continue }
                 let pxX = it.spreadPxX
                 let pxY = it.spreadPxY + dy

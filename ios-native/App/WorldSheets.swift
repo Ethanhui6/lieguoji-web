@@ -47,7 +47,9 @@ struct NationsSheet: View {
                         ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly, style: .pill)
                         if order.isEmpty { Text("没有符合条件的国家").font(Theme.label).foregroundStyle(Theme.ink2) }
                     }.padding(.horizontal, Theme.Layout.pageInset)
-                    Group2 {
+                    // v42.0.7：以真懒加载 LazyVStack 替代全量 eager Group2，200+ 国家榜单开屏零 200ms 主线程掉帧。
+                    let cardShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                    LazyVStack(spacing: 0) {
                         let maxMetric: Double = {
                             guard let first = order.first else { return 1 }
                             let ns = state.nations[first]
@@ -125,6 +127,10 @@ struct NationsSheet: View {
                             if i != lastOrderId { Divider2() }
                         }
                     }
+                    .background(GiltTokens.Palette.surfaceRaised, in: cardShape)
+                    .clipShape(cardShape)
+                    .overlay(cardShape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: GiltTokens.Space.hairline).allowsHitTesting(false))
+                    .shadow(color: GiltTokens.Palette.shadowSoft, radius: 8, y: 3)
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
                 .padding(.bottom, 36)

@@ -399,6 +399,10 @@ public enum MapLODLayout {
             self.cellSize = max(16.0, cellSize)
         }
 
+        public mutating func clear() {
+            buckets.removeAll(keepingCapacity: true)
+        }
+
         private func key(_ cx: Int, _ cy: Int) -> Int {
             (cx &* 73856093) ^ (cy &* 19349663)
         }

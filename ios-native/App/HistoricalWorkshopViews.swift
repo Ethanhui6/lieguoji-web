@@ -935,7 +935,7 @@ private struct HistoricalScenarioCard: View {
                 .padding(10)
             }
             .overlay(alignment: .topLeading) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Button {
                         withAnimation(GiltMotion.cardOpen) { frameTier = (frameTier + 1) % 3 }
                     } label: {
@@ -945,6 +945,8 @@ private struct HistoricalScenarioCard: View {
                             .padding(.horizontal, 9).frame(height: 28)
                             .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.giltStandard)
 
@@ -960,10 +962,14 @@ private struct HistoricalScenarioCard: View {
                         .padding(.horizontal, 9).frame(height: 28)
                         .background(Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
+                    .accessibilityLabel("全屏详览地图")
                 }
-                .padding(10)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
             }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
@@ -2694,17 +2700,114 @@ struct HistoricalScenarioPublishSheet: View {
     }
 }
 
-/// v18.0.0 历史剧本全屏舆图详览页（1×–10× 双指缩放拖拽 + 势力图例 + 一键开局）。
+/// v42.1.4 历史剧本全屏舆图详览页（官方真实地理剧本默认接入 `RegionalAtlasView` 细图并支持「地理 / 势力」切换；手绘、导入及非官方保留原势力缩放预览与一键开局）。
 struct HistoricalScenarioFullPreviewSheet: View {
+    private enum PreviewMode: Hashable {
+        case geography
+        case political
+    }
+
     let scenario: HistoricalScenario
     let image: UIImage?
     let onPlay: () -> Void
     @Environment(\.dismiss) private var dismiss
 
+    @State private var previewMode: PreviewMode
+    @State private var atlasUnavailable: Bool = false
+    @State private var showUnavailableNotice: Bool = false
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+
+    private let canShowGeography: Bool
+
+    private static func supportsGeographyPreview(_ scenario: HistoricalScenario) -> Bool {
+        scenario.isOfficial
+            && scenario.region != .custom
+            && scenario.customHeightsBase64 == nil
+            && scenario.customProvinceCells == nil
+            && scenario.customOwnerGridBase64 == nil
+    }
+
+    init(scenario: HistoricalScenario, image: UIImage?, onPlay: @escaping () -> Void) {
+        self.scenario = scenario
+        self.image = image
+        self.onPlay = onPlay
+        let supportsGeo = Self.supportsGeographyPreview(scenario)
+        self.canShowGeography = supportsGeo
+        _previewMode = State(initialValue: supportsGeo ? .geography : .political)
+    }
+
+    private var showingGeography: Bool {
+        canShowGeography && !atlasUnavailable && previewMode == .geography
+    }
+
+    @MainActor
+    private func handleAtlasUnavailable() {
+        guard !atlasUnavailable else { return }
+        atlasUnavailable = true
+        previewMode = .political
+        showUnavailableNotice = true
+    }
+
+    private var previewModeSwitcher: some View {
+        HStack(spacing: 2) {
+            modeSegment(mode: .geography, title: "地理", disabled: atlasUnavailable)
+            modeSegment(mode: .political, title: "势力", disabled: false)
+        }
+        .padding(.horizontal, 3)
+        .frame(height: 44)
+        .background(
+            Theme.wash,
+            in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                .stroke(Theme.hairline, lineWidth: 0.7)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func modeSegment(mode: PreviewMode, title: String, disabled: Bool) -> some View {
+        let selected = !disabled && previewMode == mode
+        let fg: Color = disabled ? Theme.ink2 : (selected ? Theme.tealInk : Theme.ink)
+        let innerRadius = max(6, Theme.Control.cornerControl - 3.5)
+        return Button {
+            guard !disabled, previewMode != mode else { return }
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) {
+                previewMode = mode
+            }
+        } label: {
+            HStack(spacing: 4) {
+                InkIcon(glyph: mode == .geography ? .region : .strategy, size: 12.5, weight: 1.7)
+                    .foregroundStyle(fg)
+                Text(title)
+                    .font(Theme.caption)
+                    .foregroundStyle(fg)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .frame(minWidth: 44, minHeight: 38)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                        .fill(Theme.mark)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                                .stroke(Theme.goldRim.opacity(0.65), lineWidth: 0.7)
+                        )
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(disabled)
+        .accessibilityLabel(disabled ? "\(title)视图暂不可用" : "切换至\(title)视图")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2725,111 +2828,162 @@ struct HistoricalScenarioFullPreviewSheet: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
+                .accessibilityLabel("关闭全屏详览")
                 .padding(.trailing, 10)
             }
             .padding(.top, 10)
 
             EditorialDivider(inset: 0)
 
-            ZStack {
-                Theme.seaColor("warmPaper")
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .scaleEffect(scale)
-                        .offset(offset)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { val in scale = max(1.0, min(10.0, lastScale * val)) }
-                                .onEnded { _ in
-                                    lastScale = scale
-                                    if scale <= 1.03 {
-                                        withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
+            if showUnavailableNotice {
+                HStack(spacing: 8) {
+                    InkIcon(glyph: .region, size: 13.5, weight: 1.7)
+                        .foregroundStyle(Theme.seal)
+                    Text("该战区本土地理细图暂不可用，已切回势力预览")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) { showUnavailableNotice = false }
+                    } label: {
+                        InkIcon(glyph: .close, size: 12, weight: 1.8)
+                            .foregroundStyle(Theme.ink2)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("关闭提示")
+                }
+                .padding(.leading, Theme.Layout.pageInset)
+                .padding(.trailing, 4)
+                .background(Theme.wash)
+                EditorialDivider(inset: 0)
+            }
+
+            if showingGeography {
+                RegionalAtlasView(scenario: scenario, onUnavailable: {
+                    handleAtlasUnavailable()
+                })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            } else {
+                ZStack {
+                    Theme.seaColor("warmPaper")
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .scaleEffect(scale)
+                            .offset(offset)
+                            .gesture(
+                                MagnificationGesture()
+                                    .onChanged { val in scale = max(1.0, min(10.0, lastScale * val)) }
+                                    .onEnded { _ in
+                                        lastScale = scale
+                                        if scale <= 1.03 {
+                                            withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
+                                        }
+                                    }
+                            )
+                            .simultaneousGesture(
+                                DragGesture()
+                                    .onChanged { g in
+                                        guard scale > 1.05 else { return }
+                                        offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
+                                    }
+                                    .onEnded { _ in lastOffset = offset }
+                            )
+                            .onTapGesture(count: 2) {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.panel) {
+                                    if scale > 1.1 {
+                                        scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
+                                    } else {
+                                        scale = 3.0; lastScale = 3.0
                                     }
                                 }
-                        )
-                        .simultaneousGesture(
-                            DragGesture()
-                                .onChanged { g in
-                                    guard scale > 1.05 else { return }
-                                    offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
-                                }
-                                .onEnded { _ in lastOffset = offset }
-                        )
-                        .onTapGesture(count: 2) {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.panel) {
-                                if scale > 1.1 {
-                                    scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
-                                } else {
-                                    scale = 3.0; lastScale = 3.0
-                                }
                             }
-                        }
-                } else {
-                    Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.onAccent)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .overlay(alignment: .bottomLeading) {
-                Text("双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
-                    .font(Theme.caption).monospacedDigit()
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: Capsule())
-                    .padding(12)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 6) {
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) {
-                            scale = max(1.0, scale / 1.6); lastScale = scale
-                            if scale <= 1.03 { offset = .zero; lastOffset = .zero }
-                        }
-                    } label: {
-                        InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                    } else {
+                        Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.onAccent)
                     }
-                    .buttonStyle(PressStyle())
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .overlay(alignment: .bottomLeading) {
+                    Text("双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
+                        .font(Theme.caption).monospacedDigit()
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: Capsule())
+                        .padding(12)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 8) {
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) {
+                                scale = max(1.0, scale / 1.6); lastScale = scale
+                                if scale <= 1.03 { offset = .zero; lastOffset = .zero }
+                            }
+                        } label: {
+                            InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.paperLight.opacity(0.95), in: Circle())
+                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("缩小势力预览")
 
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) {
-                            scale = min(10.0, scale * 1.6); lastScale = scale
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) {
+                                scale = min(10.0, scale * 1.6); lastScale = scale
+                            }
+                        } label: {
+                            InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.paperLight.opacity(0.95), in: Circle())
+                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                                .contentShape(Circle())
                         }
-                    } label: {
-                        InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("放大势力预览")
                     }
-                    .buttonStyle(PressStyle())
+                    .padding(12)
                 }
-                .padding(12)
             }
 
             EditorialDivider(inset: 0)
 
-            HStack(spacing: 10) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(scenario.nations.prefix(10)) { n in
-                            HStack(spacing: 4) {
-                                Circle().fill(Names.color(n.color)).frame(width: 8, height: 8)
-                                Text(n.shortName.isEmpty ? n.name : n.shortName)
-                                    .font(Theme.caption).foregroundStyle(Theme.ink)
+            HStack(spacing: 8) {
+                if canShowGeography {
+                    previewModeSwitcher
+                }
+                if showingGeography {
+                    Spacer(minLength: 4)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(scenario.nations.prefix(10)) { n in
+                                HStack(spacing: 4) {
+                                    Circle().fill(Names.color(n.color)).frame(width: 8, height: 8)
+                                    Text(n.shortName.isEmpty ? n.name : n.shortName)
+                                        .font(Theme.caption).foregroundStyle(Theme.ink)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Theme.paperLight, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Theme.paperLight, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
                         }
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 Button {
                     GameFeel.shared.scrollOpen()
@@ -2838,13 +2992,15 @@ struct HistoricalScenarioFullPreviewSheet: View {
                     Text("开启推演")
                         .font(Theme.serif(15))
                         .foregroundStyle(Theme.onAccent)
-                        .padding(.horizontal, 16).frame(height: 40)
+                        .padding(.horizontal, 16)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(Theme.paper)
         }
     }

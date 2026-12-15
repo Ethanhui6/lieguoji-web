@@ -726,7 +726,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var fills: [RGB]?
     var viewKey = ""
     var camera: MapCamera
-    var onDraw: ((CFTimeInterval) -> Void)?
+    var onDraw: ((CFTimeInterval, CFTimeInterval) -> Void)?
     // The simulator reports command completion. A device confirms actual drawable presentation.
     var onOpeningFrame: ((CFTimeInterval, Bool) -> Void)?
     var mode: MapMode = .political

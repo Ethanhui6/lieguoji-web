@@ -1,4 +1,5 @@
 import Foundation
+#if canImport(UIKit)
 import UIKit
 
 /// v16.2.0 现代化窗口屏幕参数读取器（取代全仓 11 处已废弃的 `UIScreen.main`）：
@@ -32,7 +33,7 @@ enum DisplayScreenMetrics {
 
     @MainActor
     static var maximumFramesPerSecond: Int {
-        max(60, activeScreen?.maximumFramesPerSecond ?? 60)
+        max(15, activeScreen?.maximumFramesPerSecond ?? 60)
     }
 
     @MainActor
@@ -41,6 +42,91 @@ enum DisplayScreenMetrics {
         if raw >= 20 { return raw }
         let sz = bounds.size
         return max(sz.width, sz.height) >= 812 ? 54 : 20
+    }
+}
+#endif
+
+/// One map's draw-start to command-submission time, including waits on the CPU.
+/// Never use the gap between submissions as render cost: the display link can
+/// intentionally be asleep, throttled by a sheet, or running at a lower cadence.
+struct MapFramePacing {
+    private var ceiling = 0
+    private var interactive = false
+    private var fps = 0
+    private var lastSample: Double?
+    private var changedAt = -Double.infinity
+    private var expensiveFrames = 0
+    private var lightSince: Double?
+    private var lightFrames = 0
+
+    private func stale(at now: Double) -> Bool {
+        guard let lastSample else { return false }
+        return now < lastSample || now - lastSample > 0.20
+    }
+
+    /// The caller's request already includes the player's and thermal limits.
+    /// Starting a drag must never inherit a previous cruise's reduced cadence.
+    mutating func target(requested: Int, maximum: Int, interactive: Bool, at now: Double) -> Int {
+        let limit = max(15, min(120, requested, maximum))
+        if ceiling != limit || self.interactive != interactive || stale(at: now) {
+            self = MapFramePacing()
+            ceiling = limit
+            self.interactive = interactive
+            fps = limit
+        }
+        return fps
+    }
+
+    private var lower: Int {
+        if fps > 80 { return 80 }
+        if fps > 60 { return 60 }
+        if interactive || fps <= 30 { return fps }
+        if fps > 48 { return 48 }
+        return fps > 40 ? 40 : 30
+    }
+
+    private var higher: Int {
+        if fps < 40 { return min(ceiling, 40) }
+        if fps < 48 { return min(ceiling, 48) }
+        if fps < 60 { return min(ceiling, 60) }
+        if fps < 80 { return min(ceiling, 80) }
+        return ceiling
+    }
+
+    mutating func record(at now: Double, drawSeconds: Double, interactive: Bool, cruising: Bool) {
+        guard interactive != cruising, self.interactive == interactive, fps > 0,
+              now.isFinite, drawSeconds.isFinite, drawSeconds > 0, drawSeconds < 0.20,
+              !stale(at: now) else {
+            self = MapFramePacing()
+            return
+        }
+        lastSample = now
+        let expensive = drawSeconds * Double(fps) >= 0.90
+        expensiveFrames = expensive ? min(8, expensiveFrames + 1) : max(0, expensiveFrames - 2)
+        if expensiveFrames == 8, lower < fps, now - changedAt >= 0.25 {
+            fps = lower
+        } else if fps < ceiling, drawSeconds * Double(higher) <= 0.70 {
+            // Compare with the *next* budget. A 9 ms draw fits 80 Hz but
+            // cannot sustain 120 Hz, however long the current cadence lasts.
+            if lightSince == nil { lightSince = now }
+            lightFrames += 1
+            guard lightFrames >= 24, now - (lightSince ?? now) >= 1 else { return }
+            fps = higher
+        } else {
+            lightSince = nil
+            lightFrames = 0
+            return
+        }
+        expensiveFrames = 0
+        lightSince = nil
+        lightFrames = 0
+        changedAt = now
+    }
+
+    /// Only defer speculative local work during a currently overloaded gesture.
+    func deferPrefetch(at now: Double, dragging: Bool, speed: Int, remote: Bool) -> Bool {
+        !remote && speed >= 16 && dragging && interactive && lastSample != nil && !stale(at: now)
+            && (fps < ceiling || expensiveFrames == 8)
     }
 }
 
@@ -54,6 +140,7 @@ enum Energy {
     static var load = 0.8
     /// 0 cool, 1 warm (fair), 2 hot (serious or Low Power Mode), 3 critical.
     static var level: Int {
+        #if canImport(UIKit)
         guard autoCool else { return 0 }
         let p = ProcessInfo.processInfo
         let t: Int
@@ -65,6 +152,9 @@ enum Energy {
         @unknown default: t = 1
         }
         return p.isLowPowerModeEnabled ? max(t, 2) : t
+        #else
+        return 0
+        #endif
     }
     static var hot: Bool { level >= 2 }
     /// v16.10.0 纯 GPU 天气/氛围特效强度温控缩放（nominal=1.0，fair=0.65，serious/critical/低电量=0.0 彻底省电）。
@@ -118,7 +208,7 @@ enum Energy {
     /// v39.2.4 ProMotion 120Hz 全链路丝滑自适应节拍（对齐 120Hz/80Hz/60Hz/48Hz/40Hz/30Hz 原生刷新档）：
     /// - 手指拖拽/缩放/飞镜中（`interactive == true`）：清凉/温和直上满血 `120Hz`，消除松手前后顿差；
     /// - 常规观战行军（`highSpeed == false`）：正式解锁 `120Hz`（清凉 120、温和 80、发热 60、过热 30）；
-    /// - 高倍速快进（`highSpeed == true`）：保持 `80Hz/60Hz/40Hz/30Hz` 流畅插值（较旧版 40/30/24Hz 翻倍）。
+    /// - 高倍速快进（`highSpeed == true`）：巡航上限 60Hz，过热时继续降至 40/30Hz。
     static func adaptiveGlideFPS(preferred: Int, highSpeed: Bool, interactive: Bool, thermalLevel: Int? = nil) -> Int {
         let lv = max(0, min(3, thermalLevel ?? level))
         if interactive {
@@ -133,8 +223,7 @@ enum Energy {
         let base = max(15, min(120, preferred))
         if highSpeed {
             switch lv {
-            case 0: return min(base, 80)
-            case 1: return min(base, 60)
+            case 0, 1: return min(base, 60)
             case 2: return min(base, 40)
             default: return min(base, 30)
             }

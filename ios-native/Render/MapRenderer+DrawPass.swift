@@ -870,6 +870,7 @@ extension MapRenderer {
                 }
             }
         }
-        onDraw?(CACurrentMediaTime())
+        let finished = CACurrentMediaTime()
+        onDraw?(finished, finished - tDrawStart)
     }
 }

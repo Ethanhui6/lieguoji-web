@@ -19,6 +19,7 @@ import LieguojiCore
     func prepareForWorldSwitch(to nextWorldID: UUID) {
         let changedWorld = activeWorldID != nextWorldID
         activeWorldID = nextWorldID
+        framePacing = MapFramePacing()
         lens.update(visible: false)
         // One-shot camera requests carry positions and zoom deltas in the old
         // world's coordinate system. Do not replay them on the next renderer.
@@ -102,6 +103,23 @@ import LieguojiCore
     var simText = ""
     /// v10.0.0：手势拖屏/双指缩放/惯性滑行期间为真（非 @Published），供 GameModel 暂缓 SwiftUI 全树刷新，彻底消除滑屏闪动与卡顿。
     var isInteracting = false
+    /// Local to this map and deliberately unpublished: frame feedback must not
+    /// trigger SwiftUI updates, change settings, or carry across world loads.
+    private var framePacing = MapFramePacing()
+    func pacedMapFPS(_ requested: Int, interactive: Bool, maximum: Int = 60) -> Int {
+        framePacing.target(requested: requested, maximum: maximum, interactive: interactive, at: CACurrentMediaTime())
+    }
+    func recordMapFrame(at time: CFTimeInterval, drawSeconds: CFTimeInterval, interactive: Bool, cruising: Bool) {
+        guard !sheetOpen, !modalOpen, !drifting, revealClock == nil, reveal >= 0.99 else {
+            framePacing = MapFramePacing()
+            return
+        }
+        framePacing.record(at: time, drawSeconds: drawSeconds, interactive: interactive,
+                           cruising: cruising && simDaysPerSecond > 0.001)
+    }
+    func deferLocalPrefetch(speed: Int, remote: Bool) -> Bool {
+        framePacing.deferPrefetch(at: CACurrentMediaTime(), dragging: isInteracting, speed: speed, remote: remote)
+    }
     /// 手势与惯性滑行彻底静稳后回调，通知 GameModel 立即补齐一次暂缓的 HUD 状态刷新。
     var onInteractionEnded: (() -> Void)?
     /// 显示设置 (web 0.5.40 map display options), kept between launches.

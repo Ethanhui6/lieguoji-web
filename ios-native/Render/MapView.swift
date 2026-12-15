@@ -458,7 +458,7 @@ struct MapView: UIViewRepresentable {
             let initialReveal = controller.revealNow ?? controller.reveal
             renderer?.setReveal(initialReveal)
             mtkView.delegate = renderer
-            renderer?.onDraw = { [weak self] t in self?.frameDrawn(t) }
+            renderer?.onDraw = { [weak self] t, drawSeconds in self?.frameDrawn(t, drawSeconds: drawSeconds) }
             renderer?.onOpeningFrame = { [weak self] timestamp, presented in
                 guard let self, self.controller.activeWorldID == self.worldID,
                       self.controller.openingFrame == nil else { return }
@@ -1665,7 +1665,8 @@ struct MapView: UIViewRepresentable {
             }
             let active = cameraInteractive
             let fps = Energy.mapFPS(preferred: controller.play.mapFPS, interactive: active)
-            return Self.range(fps, interactive: active)
+            let maximum = mtk?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+            return Self.range(controller.pacedMapFPS(fps, interactive: active, maximum: maximum), interactive: active)
         }
         private var glideRange: CAFrameRateRange {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
@@ -1678,7 +1679,8 @@ struct MapView: UIViewRepresentable {
                 highSpeed: controller.highSpeed,
                 interactive: active
             )
-            return Self.range(fps, interactive: active)
+            let maximum = mtk?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60
+            return Self.range(controller.pacedMapFPS(fps, interactive: active, maximum: maximum), interactive: active)
         }
         private var effectRange: CAFrameRateRange {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
@@ -2438,9 +2440,12 @@ struct MapView: UIViewRepresentable {
             }
         }
 
-        private func frameDrawn(_ t: CFTimeInterval) {
+        private func frameDrawn(_ t: CFTimeInterval, drawSeconds: CFTimeInterval) {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
+            controller.recordMapFrame(at: t, drawSeconds: drawSeconds,
+                                      interactive: link != nil && linkPace == .full && cameraInteractive && !mapFrozenForSheet,
+                                      cruising: link != nil && linkPace == .glide && !cameraInteractive && !mapFrozenForSheet)
             if controller.submittedWorldID != worldID {
                 controller.submittedWorldID = worldID
                 controller.firstSubmitAt = t

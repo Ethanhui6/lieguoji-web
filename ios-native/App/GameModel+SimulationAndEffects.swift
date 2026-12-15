@@ -214,7 +214,13 @@ extension GameModel {
                     nilRetries = 0
                     ahead = nil
                     guard self.owns(ticket) else { continue }
-                    if !Task.isCancelled, self.playing { ahead = self.requestStep(days: days, ticket: ticket, revision: revision) }
+                    // A sustained draw overrun during a drag gives input priority.
+                    // Finish applying this step before requesting another one. Never
+                    // discard an accepted step or change the simulation's day rules.
+                    if !Task.isCancelled, self.playing,
+                       !self.controller.deferLocalPrefetch(speed: self.speed, remote: isRemoteNow) {
+                        ahead = self.requestStep(days: days, ticket: ticket, revision: revision)
+                    }
                     try await self.apply(step: data, ticket: ticket)
                 }
                 catch { if self.owns(ticket) { self.failure = error.localizedDescription; self.pause() }; return }

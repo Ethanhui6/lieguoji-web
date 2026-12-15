@@ -244,8 +244,17 @@ extension MapRenderer {
         case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship,
              .samurai, .archer, .warElephant,
-             .rifleman, .armoredCar, .merchantShip:
+             .rifleman, .armoredCar, .merchantShip,
+             .halberdier, .musketeer, .fieldCannon,
+             .steamTransport, .steppeIndianFoot, .harborPier:
             return false
+        case .islamicBazaar, .classicalForum, .eastAsianKura, .industrialStation:
+            // A matching landmark elsewhere in the frame cannot certify this town.
+            return activeCityBatches.contains { slot in
+                StudyKind.building(slot: slot) == kind && settlementBatches[slot].contains {
+                    $0.scene.x == point.x && $0.scene.y == point.y
+                }
+            }
         case .wharf:
             return drawnSettlements.contains { item in
                 guard let bank = item.bank, item.detailed, bank.sea, !bank.lake else { return false }

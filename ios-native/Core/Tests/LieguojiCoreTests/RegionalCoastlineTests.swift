@@ -79,6 +79,37 @@ final class RegionalCoastlineTests: XCTestCase {
         }
     }
 
+    func testProjectedHillshadePreservesSeaAndOwnership() throws {
+        // A mountain and a lowland in each of the three source rasters.
+        let sites: [(HistoricalRegion, Double, Double, Double, Double)] = [
+            (.japanDetail, 138.73, 35.36, 139.75, 35.70),
+            (.europe, 6.87, 45.83, 2.34, 48.86),
+            (.world, 86.92, 27.98, 77.21, 28.63)
+        ]
+        for (region, x, y, lowX, lowY) in sites {
+            let projection = try XCTUnwrap(RegionalProjection(region: region))
+            var image = PixelMapAtlas(width: 1536, height: 864)
+            func index(_ lon: Double, _ lat: Double) throws -> Int {
+                let p = try XCTUnwrap(projection.point(lon: lon, lat: lat, width: 1536, height: 864))
+                return Int(p.y) * image.width + Int(p.x)
+            }
+            let mountain = try index(x, y), plain = try index(lowX, lowY)
+            for i in [mountain, plain] {
+                image.elevations[i] = 25
+                image.provinceIds[i] = 12
+            }
+            let original = image
+            image.refineRegionalRelief(region: region, atlas: nil)
+            XCTAssertEqual(original.elevations, image.elevations)
+            image.refineRegionalRelief(region: region, atlas: atlas)
+            XCTAssertGreaterThan(Int(image.elevations[mountain]), Int(image.elevations[plain]) + 12, region.rawValue)
+            XCTAssertEqual(image.elevations[mountain + 1], original.elevations[mountain + 1])
+            XCTAssertEqual(image.provinceIds, original.provinceIds)
+            XCTAssertEqual(image.biomes, original.biomes)
+            XCTAssertEqual(image.riverFlow, original.riverFlow)
+        }
+    }
+
     func testMalformedAndWrongRegionAreRejected() throws {
         var bytes = try Data(contentsOf: atlas.appendingPathComponent("Coasts/japan_detail.lgc"))
         XCTAssertNil(RegionalCoastline(region: .europe, data: bytes))

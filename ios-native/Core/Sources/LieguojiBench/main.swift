@@ -107,7 +107,7 @@ func parseArgs(_ argv: [String]) -> BenchConfig {
                 cfg.scenariosExplicit = true
                 let raw = argv[i + 1]
                 if raw == "all" {
-                    cfg.scenarioIds = HistoricalScenarios.officialScenarios.map(\.id)
+                    cfg.scenarioIds = HistoricalScenarios.allScenarios.filter(\.isOfficial).map(\.id)
                 } else {
                     cfg.scenarioIds = raw.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 }
@@ -160,6 +160,21 @@ func loadCreationInputs(resources: URL) throws -> CreationMap.Inputs {
     )
 }
 
+// The command-line executable does not carry the iOS application's bundle.
+// Load the actual atlas under --resources and fail if an official frame is missing.
+private func withBenchmarkMap<T>(_ scenario: HistoricalScenario?, inputs: CreationMap.Inputs,
+                                 resources: URL, run: () throws -> T) throws -> T {
+    guard let scenario, scenario.usesRegionalCoastline else { return try run() }
+    let atlas = resources.appendingPathComponent("HistoricalAtlas")
+    guard let field = RegionalPlayfield.prepare(scenario, document: inputs.document, atlas: atlas) else {
+        throw NSError(domain: "LieguojiBench", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Missing regional map for \(scenario.id) in \(atlas.path)"
+        ])
+    }
+    print("BENCH_MAP case=\(scenario.id) region=\(field.projection.region.rawValue) cells=\(field.heights.count)")
+    return try field.withMap(run)
+}
+
 func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
     let inputs = try loadCreationInputs(resources: resources)
     let dag = HistoricalEvents.validateCatalog()
@@ -174,13 +189,15 @@ func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
             continue
         }
         let t0 = Date()
-        let report = try ScenarioBalanceAuditor.audit(
-            scenario: sc,
-            days: cfg.days,
-            seed: "ci-audit-\(id)",
-            route: "historical",
-            inputs: inputs
-        )
+        let report = try withBenchmarkMap(sc, inputs: inputs, resources: resources) {
+            try ScenarioBalanceAuditor.audit(
+                scenario: sc,
+                days: cfg.days,
+                seed: "ci-audit-\(id)",
+                route: "historical",
+                inputs: inputs
+            )
+        }
         let wallMs = Date().timeIntervalSince(t0) * 1000.0
         print(String(format: "%@ wallMs=%.1f", report.summaryLine, wallMs))
     }
@@ -244,26 +261,33 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
         var createSec = 0.0
         var prepMs = 0.0
         do {
-            let world = try NativeCreation.generate(
-                options,
-                inputs: inputs,
-                worldId: "bench-\(label)",
-                runId: "fms-bench-\(label)",
-                climate: CreationClimateConfig(
-                    north: options.north,
-                    south: options.south,
-                    precipitationInput: options.precipitation,
-                    temperatureOffset: options.temperatureOffset
-                ),
-                cancelFlag: nil,
-                topologyProvider: EmptyScenarioTopologyProvider(),
-                deferStaticsEncoding: true,
-                stageProgress: { p in stageStarts.append((p.code, Date())) }
-            )
+            let world = try withBenchmarkMap(options.historicalScenario, inputs: inputs, resources: resources) {
+                try NativeCreation.generate(
+                    options,
+                    inputs: inputs,
+                    worldId: "bench-\(label)",
+                    runId: "fms-bench-\(label)",
+                    climate: CreationClimateConfig(
+                        north: options.north,
+                        south: options.south,
+                        precipitationInput: options.precipitation,
+                        temperatureOffset: options.temperatureOffset
+                    ),
+                    cancelFlag: nil,
+                    topologyProvider: EmptyScenarioTopologyProvider(),
+                    deferStaticsEncoding: true,
+                    stageProgress: { p in stageStarts.append((p.code, Date())) }
+                )
+            }
             let createEnd = Date()
             createSec = createEnd.timeIntervalSince(t0)
             provCount = world.cityCount
             gridTag = world.directWorldMap?.meta.grid ?? "nil"
+            if let sc = options.historicalScenario, sc.usesRegionalCoastline,
+               world.directWorldMap?.meta.regionalMapRegion != sc.region {
+                fputs("FAIL: \(label) did not use its regional map\n", stderr)
+                failed = true
+            }
             let tPrep0 = Date()
             if let dm = world.directWorldMap {
                 _ = try MapLayers.prepare(dm, cancelFlag: nil)

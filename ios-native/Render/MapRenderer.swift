@@ -708,7 +708,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         self.device = device; self.queue = queue; self.map = map; self.vertexCount = map.vertices.count / 2
         nationColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
-        camera = MapCamera.fit(map: (Double(map.width), Double(map.height)), viewport: (390, 844))
+        camera = map.meta.regionalMapRegion == nil
+            ? MapCamera.fit(map: (Double(map.width), Double(map.height)), viewport: (390, 844))
+            : MapCamera.opening(for: map, viewport: (390, 844))
         // v11.0.0：2× MSAA + 16-bit 片上 Early-Z 深度缓冲（storeAction=.dontCare 零 DRAM 写回）+ framebufferOnly：
         // 陆地先绘写深度、海面后绘深度测试剔除 60–80% 陆下无效海面片元，显著降温提帧！
         view.sampleCount = device.supportsTextureSampleCount(2) ? 2 : 1
@@ -1200,9 +1202,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let bakeW = max(512, min(capW, Int(floor(sqrt(maxPixels / aspect)))))
         let mapCopy = targetMap
         let includeCover = wantsTerrainCover && !Energy.hot
+        let detailRegion = Energy.hot ? nil : mapCopy.meta.regionalMapRegion
         DispatchQueue.global(qos: .utility).async { [weak self] in
             autoreleasepool {
-                let atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
+                var atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
+                if let region = detailRegion {
+                    atlas.refineRegionalRelief(region: region)
+                }
                 guard let tex = compute.makeTargetTexture(width: atlas.width, height: atlas.height),
                       let cb = q.makeCommandBuffer() else { return }
                 var style = PixelHydrology.ReliefStyle()
@@ -2257,7 +2263,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func renderedArmies(in rect: CGRect) -> Set<String> {
         guard showArmies, reveal >= 0.99, lastViewportSize.width > 1, lastViewportSize.height > 1 else { return [] }
         let vp = (width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
-        let icon = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
+        let icon = mapIconPoints
         var hits = Set<String>()
         for item in lastEvaluatedSprites where item.sprite.army >= 0 && !item.sprite.key.isEmpty {
             let screen = camera.toScreen(x: Double(item.pos.x), y: Double(item.pos.y), viewport: vp)
@@ -2273,7 +2279,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard showArmies, reveal >= 0.99, point.x.isFinite, point.y.isFinite,
               lastViewportSize.width > 1, lastViewportSize.height > 1 else { return [] }
         let vp = (width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
-        let icon = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
+        let icon = mapIconPoints
         var hits: [(distance: Double, sprite: ArmySprite)] = []
         for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
             guard item.pos.x.isFinite, item.pos.y.isFinite else { continue }
@@ -2444,6 +2450,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let t = progress(time)
         chasing = time < activeUntilTime || hasActivePathMotions || (!dying.isEmpty && t < 1.0)
         return t
+    }
+
+    // At full extent, dozens of historical forces can cover a small
+    // peninsula. Keep the chosen artwork and user multiplier. The same
+    // factor drives Metal positions, hit testing, spread and selection.
+    var regionalIconFactor: Double {
+        guard camera.scale < 1, map.meta.regionalMapRegion != nil else { return 1 }
+        return 0.58 + 0.42 * min(1, max(0, (camera.scale - 0.22) / 0.78))
+    }
+
+    var mapIconPoints: Double {
+        Self.iconPoints(camera.scale, iconScale: Double(iconScale)) * regionalIconFactor
     }
 
     static func iconZoom(_ scale: Double) -> Double {
@@ -3145,7 +3163,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if !gangways.isEmpty {
             gangwayBasis = camera.basis
             gangwayScale = camera.scale
-            let points = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
+            let points = mapIconPoints
             for i in 0..<sprites.count where sprites[i].crossing {
                 let a = sprites[i]
                 if let transfer = gangways[a.key] {

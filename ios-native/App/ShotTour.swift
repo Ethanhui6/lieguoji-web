@@ -424,6 +424,7 @@ enum ShotTour {
         await wait(4)
         await shoot("01-title")
         captureHeaderLayouts()
+        await captureRegionalAtlases()
         for name in ["worlds", "region"] {
             model.tourTitle = name
             await wait(0.85)
@@ -1043,101 +1044,65 @@ enum ShotTour {
         scenarioWatchdog?.cancel()
         scenarioWatchdog = nil
         await wait(0.3)
-        await captureRegionalAtlases()
         await shoot("done")
     }
 
-    @MainActor private static func hasActivityIndicator(in view: UIView) -> Bool {
-        if view is UIActivityIndicatorView, !view.isHidden, view.alpha > 0.01 { return true }
-        for sub in view.subviews where hasActivityIndicator(in: sub) { return true }
-        return false
-    }
-
-    /// 尾部补充三张真实地理详览证据（日本战国 / 二战欧洲 / 当代世界）：
-    /// 复用 `HistoricalScenarioFullPreviewSheet` 内的真实 `RegionalAtlasView`，先核实随包 `.lgc` 岸线有效并等待 `.task` 与异步 `Canvas` 落帧，避免空白图或加载转圈图。
+    /// Run on the stable title screen, outside the scenario watchdog and
+    /// GameView task that can be cancelled during a world transition.
+    @MainActor static var drawnAtlasID: String?
     @MainActor private static func captureRegionalAtlases() async {
         guard on, !Task.isCancelled else { return }
-        let targets: [(id: String, shot: String)] = [
+        let targets = [
             ("sengoku_1560", "56a-atlas-japan"),
             ("ww2_europe_1939", "56b-atlas-europe"),
-            ("modern_2025", "56c-atlas-world"),
+            ("modern_2025", "56c-atlas-world")
         ]
-        guard let windowScene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              let keyWindow = windowScene.windows.first(where: \.isKeyWindow) ?? windowScene.windows.first,
-              let rootVC = keyWindow.rootViewController else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = windows.first(where: { $0.activationState == .foregroundActive }) ?? windows.first,
+              let base = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else {
+            await shoot("56-atlas-window-failed")
+            return
+        }
         let appearance = AppAppearanceMode(
             rawValue: UserDefaults.standard.string(forKey: AppAppearanceMode.storageKey) ?? ""
         ) ?? .obsidian
-        let style: UIUserInterfaceStyle = appearance.resolvesDark(
-            systemIsDark: keyWindow.traitCollection.userInterfaceStyle == .dark
-        ) ? .dark : .light
-        var budget = Date().addingTimeInterval(45)
-
-        for (scenarioId, shotName) in targets {
-            guard !Task.isCancelled, Date() < budget,
-                  let scenario = HistoricalScenarios.scenario(id: scenarioId),
-                  scenario.usesRegionalCoastline else { continue }
-            let coastlineReady = await Task.detached(priority: .userInitiated) {
-                RegionalCoastline.map(for: scenario) != nil
-            }.value
-            guard coastlineReady, !Task.isCancelled, Date() < budget else { continue }
-
-            var presenter = rootVC
-            while let next = presenter.presentedViewController, !next.isBeingDismissed {
-                presenter = next
+        for (id, name) in targets {
+            guard !Task.isCancelled else { return }
+            guard let scenario = HistoricalScenarios.scenario(id: id), scenario.usesRegionalCoastline else {
+                await shoot(name + "-source-failed")
+                continue
             }
-            let transitionWait = Date().addingTimeInterval(1.5)
-            while (presenter.transitionCoordinator != nil || presenter.presentedViewController?.isBeingDismissed == true),
-                  Date() < transitionWait, !Task.isCancelled {
-                await wait(0.05)
+            // Use the same sheet and Canvas as the live card. Never substitute
+            // a thumbnail, a cached image, or a dismissing game window.
+            drawnAtlasID = nil
+            let page = HistoricalScenarioFullPreviewSheet(scenario: scenario, image: nil, onPlay: {})
+                .background(MemorialPaper().ignoresSafeArea())
+                .font(Theme.body)
+                .environment(\.gameAppearance, appearance)
+                .preferredColorScheme(appearance.colorScheme)
+            let host = UIHostingController(rootView: page)
+            let stage = UIWindow(windowScene: scene)
+            stage.frame = scene.coordinateSpace.bounds
+            stage.windowLevel = UIWindow.Level(rawValue: base.windowLevel.rawValue + 1)
+            stage.rootViewController = host
+            stage.isHidden = false
+            defer {
+                stage.isHidden = true
+                stage.rootViewController = nil
+                drawnAtlasID = nil
             }
-            guard !Task.isCancelled, Date() < budget, presenter.presentedViewController == nil else { continue }
-
-            let view = HistoricalScenarioFullPreviewSheet(
-                scenario: scenario,
-                image: nil,
-                onPlay: {}
-            )
-            .background(MemorialPaper().ignoresSafeArea())
-            .font(Theme.body)
-            .environment(\.gameAppearance, appearance)
-            .preferredColorScheme(appearance.colorScheme)
-
-            let host = UIHostingController(rootView: view)
-            host.modalPresentationStyle = .fullScreen
-            host.overrideUserInterfaceStyle = style
-            presenter.present(host, animated: false)
-
-            let appearDeadline = Date().addingTimeInterval(3.0)
-            while (host.view.window == nil || host.view.bounds.width < 200 || host.view.bounds.height < 200),
-                  Date() < appearDeadline, !Task.isCancelled {
-                await wait(0.05)
+            host.view.layoutIfNeeded()
+            let until = Date().addingTimeInterval(25)
+            while drawnAtlasID != id && Date() < until && !Task.isCancelled {
+                await wait(0.08)
             }
-            if host.view.window != nil, host.view.bounds.width >= 200, host.view.bounds.height >= 200 {
-                host.view.layoutIfNeeded()
-                await wait(0.4)
-                let loadDeadline = min(budget, Date().addingTimeInterval(12.0))
-                while hasActivityIndicator(in: host.view), Date() < loadDeadline, !Task.isCancelled {
-                    await wait(0.1)
-                }
-                if !Task.isCancelled, !hasActivityIndicator(in: host.view) {
-                    // 等待 `RegionalAtlasView` 的异步 `Canvas` 完成首帧绘制后再截屏。
-                    await wait(1.2)
-                    if !Task.isCancelled, host.view.window != nil, !hasActivityIndicator(in: host.view) {
-                        let sent = Date()
-                        _ = await requestShot(shotName, optional: true)
-                        budget.addTimeInterval(max(0, Date().timeIntervalSince(sent)))
-                    }
-                }
+            guard !Task.isCancelled else { return }
+            guard drawnAtlasID == id, host.view.window === stage else {
+                await shoot(name + "-draw-failed")
+                continue
             }
-
-            if host.presentingViewController != nil {
-                host.dismiss(animated: false)
-                let dismissDeadline = Date().addingTimeInterval(2.0)
-                while host.presentingViewController != nil, Date() < dismissDeadline, !Task.isCancelled {
-                    await wait(0.05)
-                }
-            }
+            await wait(0.65)
+            await shoot(name)
         }
     }
 

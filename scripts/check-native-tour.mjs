@@ -15,6 +15,7 @@ export const requiredShots = [
   '41e-herald-house','41f-herald-marriage','01g-worlds','01g-region','01g-palace','01g-download',
   '55a-capital-gates','55b-capital-south','55b-capital-west','55b-capital-north',
   '55b-capital-east','55b-capital-day','55c-capital-night',
+  '56a-atlas-japan','56b-atlas-europe','56c-atlas-world',
 ];
 
 /** A screenshot job must finish its actual in-app tour; a title shot after a timeout is not a pass. */
@@ -43,6 +44,15 @@ export function checkNativeTour(directory) {
     const same = seenScenes.find(other => bytes.equals(other.bytes));
     if(same) throw Error('九一八巡览错帧，截图完全相同 '+same.name+' / '+name);
     seenScenes.push({name,bytes});
+  }
+  const atlases = requiredShots.filter(name => name.startsWith('56'));
+  const atlasFrames = [];
+  for(const name of atlases) {
+    const file = join(directory,name+'.png');
+    if(!existsSync(file)) throw Error('缺少历史地图详览截图 ' + name);
+    const bytes = readFileSync(file);
+    if(atlasFrames.some(other => bytes.equals(other))) throw Error('历史地图详览截图重复 ' + name);
+    atlasFrames.push(bytes);
   }
   const shots = [...requiredShots];
   if(![visual.fronts,visual.activeArmies,visual.fleets].every(n => Number.isInteger(n) && n >= 0)

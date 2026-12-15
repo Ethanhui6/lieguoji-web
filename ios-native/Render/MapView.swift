@@ -799,7 +799,7 @@ struct MapView: UIViewRepresentable {
                 if weather.frame != b { weather.frame = b }
                 CATransaction.commit()
             }
-            if !placed { renderer.camera = MapCamera.cover(map: mapSize, viewport: viewport); placed = true }
+            if !placed { renderer.camera = MapCamera.opening(for: map, viewport: viewport); placed = true }
             if !mapFrozenForSheet {
                 set(renderer.camera, fromLayout: true)
             } else {
@@ -1504,10 +1504,14 @@ struct MapView: UIViewRepresentable {
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
             // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
             // 2) 若在缩远视图点中大型邻国，但距袖珍飞地（全国 ≤ 2 州）州心不足 11pt，则优先命中该袖珍飞地。
-            if cityHit == nil && !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
-                if province == nil {
+            // 新图的指令落在原坐标。仅在查看远景时为近岸小岛扩大点选范围。
+            let regional = map.meta.regionalMapRegion != nil
+            let permitSnap = !regional || (canInspect && controller.marchingFleet == nil)
+            if permitSnap && cityHit == nil && !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
+                let shoreRadius = regional ? camera.regionalShorePickRadius : 20.0
+                if province == nil && shoreRadius > 0 {
                     var bestP: Int? = nil
-                    var bestDist = 20.0
+                    var bestDist = shoreRadius
                     for (idx, pr) in map.meta.provinces.enumerated() where pr.nation >= 0 && pr.x.isFinite && pr.y.isFinite {
                         let sp = camera.toScreen(x: Double(pr.x), y: Double(pr.y), viewport: viewport)
                         guard sp.x.isFinite && sp.y.isFinite else { continue }
@@ -2418,7 +2422,7 @@ struct MapView: UIViewRepresentable {
             }
             if controller.resetRequest != resetID {
                 resetID = controller.resetRequest
-                animate(to: MapCamera.cover(map: mapSize, viewport: viewport), duration: 0.45)
+                animate(to: MapCamera.opening(for: map, viewport: viewport), duration: 0.45)
             }
         }
 

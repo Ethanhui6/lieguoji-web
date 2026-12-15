@@ -410,7 +410,7 @@ extension MapRenderer {
         guard badge || detail > 0.02 else { return nil }
         let vp = SIMD2(Double(lastViewportSize.width), Double(lastViewportSize.height))
         // 扩大水面点选范围，但不吞掉近岸的小州郡。
-        let symbol = max(Self.iconPoints(camera.scale, iconScale: Double(iconScale)) * 0.35,
+        let symbol = max(mapIconPoints * 0.35,
                          Double(HarbourDetail.landmarkScale(Float(camera.scale)) * 2.15 * MapLayers.cityUnit))
         let radius = overLand ? min(22, max(7, symbol)) : 22
         return HarbourAnchor.nearest(in: harbourAnchors, tap: SIMD2(Double(point.x), Double(point.y)),

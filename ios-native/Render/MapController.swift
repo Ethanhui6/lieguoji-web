@@ -17,8 +17,19 @@ import LieguojiCore
     private var syncScheduled = false
 
     func prepareForWorldSwitch(to nextWorldID: UUID) {
+        let changedWorld = activeWorldID != nextWorldID
         activeWorldID = nextWorldID
         lens.update(visible: false)
+        // One-shot camera requests carry positions and zoom deltas in the old
+        // world's coordinate system. Do not replay them on the next renderer.
+        if changedWorld {
+            zoomRequest = nil
+            focus = nil
+            focusPoint = nil
+            focusNation = nil
+            panAboveSheet = nil
+            spotlight = nil
+        }
         orientationRequest = nil
         replayCameraReturn = nil
         submittedWorldID = nil

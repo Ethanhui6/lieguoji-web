@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Buffer} from 'node:buffer';
+import {crc32} from 'node:zlib';
 import {mkdtempSync,writeFileSync,readFileSync,rmdirSync,unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -17,7 +18,19 @@ function fixture(t) {
   });
   // A real tiny PNG; the checker only checks the header, not the visual content.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVf8AAAAASUVORK5CYII=','base64');
-  for(const name of [...requiredShots,...unitShots]) writeFileSync(join(directory,`${name}.png`),png);
+  for(const name of [...requiredShots,...unitShots]) {
+    let sample = png;
+    if(name.startsWith('56')) {
+      // The shared 1×1 test fixture needs distinct, valid PNG byte sequences.
+      const tag = Buffer.from('tEXtTitle\0'+name);
+      const chunk = Buffer.alloc(8+tag.length);
+      chunk.writeUInt32BE(tag.length-4,0);
+      tag.copy(chunk,4);
+      chunk.writeUInt32BE(crc32(tag),4+tag.length);
+      sample = Buffer.concat([png.subarray(0,-12),chunk,png.subarray(-12)]);
+    }
+    writeFileSync(join(directory,name+'.png'),sample);
+  }
   writeFileSync(join(directory,'tour-status.json'),JSON.stringify({finished:true}));
   writeFileSync(join(directory,'visual-review.json'),JSON.stringify({version:1,seed:'20261101',cells:19928,day:24,endDay:24,
     cameras:[{name:'20a-ridge-far',scale:1.6},{name:'20b-ridge-mid',scale:4.8},{name:'20c-ridge-near',scale:13}],
@@ -41,6 +54,14 @@ function fixture(t) {
 
 test('a completed tour with every required screen passes (without web-generate)',t => {
   assert.equal(checkNativeTour(fixture(t)),requiredShots.length+unitShots.length);
+});
+test('each regional atlas must have its own screenshot',t => {
+  const d=fixture(t);
+  const europe=join(d,'56b-atlas-europe.png');
+  unlinkSync(europe);
+  assert.throws(() => checkNativeTour(d), /缺少历史地图详览截图 56b-atlas-europe/);
+  writeFileSync(europe,readFileSync(join(d,'56a-atlas-japan.png')));
+  assert.throws(() => checkNativeTour(d), /历史地图详览截图重复/);
 });
 test('a late Hong Kong shot cannot be the following nation panel',t => {
   const d=fixture(t), city=join(d,'52b-hong-kong.png'), panel=join(d,'53-scenario-918-nation.png');

@@ -25,6 +25,14 @@ import LieguojiCore
         let inputs = loaded.inputs
         report("TIER \(tier.rawValue) points \(inputs.document.points.count)")
         let ids = Set(CommandLine.arguments.dropFirst(2))
+        let screens: [(width: Double, height: Double)] = [(390, 844), (844, 390), (1024, 1366)]
+        for screen in screens {
+            let size = (Double(inputs.base.width), Double(inputs.base.height))
+            precondition(MapCamera.opening(for: inputs.base, viewport: screen) == .cover(map: size, viewport: screen))
+        }
+        precondition(MapCamera(centerX: 0, centerY: 0, scale: 0.5).regionalShorePickRadius == 20)
+        precondition(MapCamera(centerX: 0, centerY: 0, scale: 1.6).regionalShorePickRadius < 11)
+        precondition(MapCamera(centerX: 0, centerY: 0, scale: 2.4).regionalShorePickRadius == 0)
         var total = 0, sites = 0
         for region in HistoricalRegion.allCases where region != .custom {
             let group = HistoricalScenarios.allScenarios.filter { $0.region == region && (ids.isEmpty || ids.contains($0.id)) }
@@ -79,6 +87,36 @@ import LieguojiCore
                 report("ROUTE \(sc.id) nodes \(route?.nodes.count ?? 0)")
                 let picker = CellPicker(map: restored)
                 let capitals = map.meta.nations.map { map.meta.cities[$0.capital] }
+                if route == nil {
+                    // A mesh face centre over an inland lake is not a valid city destination.
+                    // Check both the rendered water and the route between the actual seats.
+                    let scale = built.run.scale.asNumber
+                    let wet = [start, end].filter { i in
+                        let x = graph.centers[i].x / scale, y = graph.centers[i].y / scale
+                        guard let ll = field.projection.coordinates(x: x, y: y, width: doc.width, height: doc.height),
+                              let hit = picker.cell(atX: Float(x), y: Float(y)) else { return false }
+                        return !restored.isLand(hit) && coast.surface(lon: ll.lon, lat: ll.lat) == .lake
+                    }
+                    precondition(!wet.isEmpty, "Unexpectedly disconnected land point")
+                    guard let a = graph.targetCell(province: Int(graph.provinces[start])),
+                          let b = graph.targetCell(province: Int(graph.provinces[end])),
+                          let seats = graph.path(from: a, to: b, allowSea: true, canEnterProvince: { _ in true }) else {
+                        fatalError("No valid route between province seats")
+                    }
+                    report("LAKE \(sc.id) blocked \(wet.count) seat-route \(seats.nodes.count)")
+                }
+                for screen in screens {
+                    let camera = MapCamera.opening(for: restored, viewport: screen)
+                    let offscreen = capitals.filter { city in
+                        let p = camera.toScreen(x: Double(city.x), y: Double(city.y), viewport: screen)
+                        guard (0..<screen.width).contains(p.x), (0..<screen.height).contains(p.y) else { return true }
+                        let w = camera.toWorld(x: p.x, y: p.y, viewport: screen)
+                        guard let hit = picker.cell(atX: Float(w.x), y: Float(w.y)) else { return true }
+                        return Int(restored.province[hit]) != city.province
+                    }
+                    report("FRAME \(sc.id) \(Int(screen.width))x\(Int(screen.height)) scale \(camera.scale) missed \(offscreen.map(\.name))")
+                    precondition(offscreen.isEmpty, "Opening camera dropped a capital")
+                }
                 let missed = capitals.filter { city in
                     guard let hit = picker.cell(atX: city.x, y: city.y) else { return true }
                     return Int(restored.province[hit]) != city.province

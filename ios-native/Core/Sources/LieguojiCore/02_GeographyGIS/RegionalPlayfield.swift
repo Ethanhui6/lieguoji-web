@@ -24,7 +24,7 @@ public struct RegionalPlayfield: Sendable {
         guard current == nil, let atlas, !doc.points.isEmpty, doc.width > 0, doc.height > 0,
               let coast = RegionalCoastline.map(for: scenario, atlas: atlas) else { return nil }
         let p = coast.projection, region = p.region, n = doc.points.count
-        let relief = Relief(atlas: atlas, region: region)
+        let relief = RegionalElevationRaster(atlas: atlas, region: region)
         let direct = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: n)
         let source = direct.flatMap { $0.nationCount == scenario.nations.count ? $0 : nil }
             ?? HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: 19_928)
@@ -99,29 +99,6 @@ public struct RegionalPlayfield: Sendable {
         return Self(projection: p, heights: elevation, geography: gis, scenarioID: scenario.id)
     }
 
-    private struct Relief {
-        let global, regional, japan: Data?
-        init(atlas: URL, region: HistoricalRegion) {
-            func read(_ name: String, _ size: Int) -> Data? {
-                guard let data = try? Data(contentsOf: atlas.appendingPathComponent("Coasts/\(name).dem"),
-                                           options: .mappedIfSafe), data.count == size else { return nil }
-                return data
-            }
-            japan = region == .japanDetail ? read("jp", 571 * 541) : nil
-            regional = region != .world && japan == nil ? read("eur", 1811 * 861) : nil
-            global = region == .eastAsiaJapan || (japan == nil && regional == nil) ? read("global", 1801 * 901) : nil
-        }
-
-        func sample(_ lon: Double, _ lat: Double) -> UInt8 {
-            if let japan, (128...147).contains(lon), (29...47).contains(lat) {
-                return japan[Int(((lat - 29) * 30).rounded()) * 571 + Int(((lon - 128) * 30).rounded())]
-            }
-            if let regional, (-26...155).contains(lon), (-13...73).contains(lat) {
-                return regional[Int(((lat + 13) * 10).rounded()) * 1811 + Int(((lon + 26) * 10).rounded())]
-            }
-            return global?[Int(((lat + 90) * 5).rounded()) * 1801 + Int(((lon + 180) * 5).rounded())] ?? 18
-        }
-    }
 }
 
 public extension RegionalProjection {

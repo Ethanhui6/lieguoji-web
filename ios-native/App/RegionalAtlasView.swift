@@ -349,8 +349,12 @@ struct RegionalAtlasView: View {
                 if !pinching { start = nil }
                 publishFocus(art: art, size: size)
             }
-        return Canvas(rendersAsynchronously: true) { context, viewport in
+        let atlasID = scenario.id
+        return Canvas(rendersAsynchronously: !ShotTour.on) { context, viewport in
             draw(&context, art, size: viewport)
+            if ShotTour.on, viewport.width > 200, viewport.height > 140, !art.capitals.isEmpty {
+                Task { @MainActor in ShotTour.drawnAtlasID = atlasID }
+            }
         }
         .contentShape(Rectangle())
         .gesture(zoom.simultaneously(with: drag))

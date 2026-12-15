@@ -110,7 +110,7 @@ extension MapRenderer {
             mapWidth: max(1, map.width),
             mapHeight: max(1, map.height),
             pad: seasonPhase,
-            iconZoom: Float(Self.iconZoom(camera.scale)),
+            iconZoom: Float(Self.iconZoom(camera.scale) * regionalIconFactor),
             pad2: isTerrainMode ? 1.0 : landscapeWeight,
             pad3: landscapeWeight,
             seaDepthBias: 0,
@@ -134,7 +134,7 @@ extension MapRenderer {
         // The sea uses RGB only. Keep the CPU/Metal uniform layout unchanged.
         let allowCover = waterDetail && wantsTerrainCover && fills == nil &&
             (isTerrainMode || (mode == .political && viewKey.isEmpty))
-        if allowCover && deferredTerrainCover { bakeProceduralReliefAsync(for: map) }
+        if allowCover && deferredTerrainCover && !Energy.hot { bakeProceduralReliefAsync(for: map) }
         u.seaTint.w = allowCover ? (terrainCover?.phase ?? 0) : 0
         // One phase for the city, terrain and water. The spare tint lane
         // keeps the existing Metal layout and the political overview intact.
@@ -444,8 +444,9 @@ extension MapRenderer {
 
             // 2.5. 8K–16K 真实卫星地貌 GPU 瓦片金字塔叠层（v38.9.5：复用 Early-Z 陆地深度严格裁切于实绘陆面内，绝不溢出海域投出重影）
             var drewSatelliteRelief = false
+            // LGTR v1/v2 的经纬矩形与新版等积投影不重合。新局由下方的本局高程绘制山影。
             if stage >= 1 && canDrawLand && !activeHistoricalRegion.isEmpty && (display.mapDetail ?? true),
-               let landOnlyDepthState {
+               map.meta.regionalMapRegion == nil, let landOnlyDepthState {
                 let tiles = MapTileStreamer.shared.visibleTiles(
                     region: activeHistoricalRegion,
                     device: device,
@@ -744,7 +745,7 @@ extension MapRenderer {
             if let ml = metalLabels {
                 ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
                 if stage >= 0.99 && showArmies && showTroopBadges && !compactArmies && !lastEvaluatedSprites.isEmpty {
-                    let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
+                    let iconPx = Float(mapIconPoints)
                     if iconPx >= 15.8 && camera.scale >= 1.15 {
                         rebuildBadgeCacheIfNeeded()
                         scratchTroopBadges.removeAll(keepingCapacity: true)

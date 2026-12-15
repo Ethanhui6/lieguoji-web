@@ -77,9 +77,10 @@ import LieguojiCore
                                     let model = Model(rawValue:core-SettlementArt.count)!
                                     precondition(model.core)
                                     switch model {
-                                    case .hillFort: precondition(style == 0 && era == "ancient" && !shore && state == 1)
+                                    case .hillFort: precondition(era == "ancient" && !shore && state == 1)
                                     case .riverFair: precondition(style == 0 && era == "ancient" && shore)
                                     case .promenade: precondition(era != "ancient" && shore && !second && state != 1 && state != 3)
+                                    case .bund, .victoria, .republican: precondition(era != "ancient")
                                     default: precondition(era == "ww1" || era == "ww2")
                                     }
                                     selected.insert(core)
@@ -176,6 +177,14 @@ import LieguojiCore
         precondition(slavicCap == Arch.Plan(.capitalSlavic), "Capital route mismatch for slavic")
         selected.insert(Model.capitalSlavic.id)
         precondition(index.plan(city: 0, era: "ww2", modern: true, capital: true, waterfront: false, alternate: false) == Arch.Plan())
+        // Verify global landmark reuse for ordinary cities across non-Chinese civilizations & modern/custom eras.
+        index.sites = [.init(style: 1, place: .ordinary, upland: false, junction: false, populated: true, reserves: false)]
+        precondition(index.plan(city: 0, era: "modern", modern: true, capital: false, waterfront: true, alternate: false).centre == Model.bund.id)
+        precondition(index.plan(city: 0, era: "modern", modern: true, capital: false, waterfront: true, alternate: true).centre == Model.victoria.id)
+        precondition(index.plan(city: 0, era: "modern", modern: true, capital: false, waterfront: false, alternate: false).centre == Model.republican.id)
+        index.sites = [.init(style: 1, place: .ordinary, upland: true, junction: false, populated: false, reserves: false)]
+        precondition(index.plan(city: 0, era: "ancient", modern: false, capital: false, waterfront: false, alternate: false).centre == Model.hillFort.id)
+        precondition(index.plan(city: 0, era: "ancient", modern: false, capital: false, waterfront: true, alternate: false, small: true, grade: SIMD2(0.03, 0), shore: .sea).centre == Model.coastalDepot.id)
         precondition(selected == Set(Model.allCases.map(\.id)))
         print("Reachable models:", selected.count)
     }

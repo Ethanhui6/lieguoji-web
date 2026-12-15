@@ -906,6 +906,234 @@ struct SettlementLayout: Sendable {
     }
 
 
+    /// Global recovery for dry coastal, riverside and densely packed cities whose
+    /// anchor sits too close to water or a neighboring seat. Searches strictly inside
+    /// the home province against actual settled neighbor footprints so shrunk seats
+    /// (e.g. Yangtze/Pearl River Delta or crowded custom-world coastlines) regain
+    /// full readable scale without ever clipping into water or overlapping neighbors.
+    private static func recoverCrampedLot(_ original: Plot, slot: Int, plots: [Plot],
+                                          origin: Int?, capital: Bool?,
+                                          anchorClearance: Float, anchorNormal: SIMD2<Float>,
+                                          lakes: Set<Int>, map: WorldMap, picker: CellPicker,
+                                          rivers: RiverBankIndex, roads: SettlementRoads?,
+                                          clearance: (SIMD2<Float>) -> (Float, SIMD2<Float>, Bank?)) -> Plot {
+        typealias P = SIMD2<Float>
+        let size = original.scaleClass(capital: capital, modern: false)
+        let targetRoom: Float = size.medium ? 3.40 : 2.32
+        guard !original.displayOnly, original.room < targetRoom,
+              anchorClearance > 0.01 || original.room > 0.01 || roads != nil else { return original }
+        let anchor = original.point
+        let mustStayInProvince = origin.map {
+            map.province.indices.contains($0) && Int(map.province[$0]) == original.province
+        } ?? true
+
+        // Collect actual settled neighbor footprints within 26 units.
+        var nearby: [(center: P, reserve: Float)] = []
+        var nearestNeighbor: P?
+        var nearestDist2: Float = .infinity
+        for step in [-1, 1] {
+            var j = slot + step
+            while plots.indices.contains(j) {
+                let other = plots[j]
+                if abs(other.point.x - anchor.x) > 26 { break }
+                j += step
+                guard other.index != original.index, abs(other.point.y - anchor.y) <= 26 else { continue }
+                let d2 = square(other.center - anchor)
+                if d2 < nearestDist2 {
+                    nearestDist2 = d2
+                    nearestNeighbor = other.center
+                }
+                let reserve = max(other.room, other.footprint) + 0.14
+                nearby.append((other.center, reserve))
+            }
+        }
+
+        let links = roads?.links[original.index] ?? []
+        let beforeFactor = min(size.target, original.room / size.radius)
+        let beforeSite = Instance(city: original.index, province: original.province, anchor: anchor,
+                                  center: original.center, factor: beforeFactor, shape: original.localStyle,
+                                  detailed: true, bank: original.frontage(factor: beforeFactor, radius: size.radius),
+                                  medium: size.medium)
+        let served = roads.map { r in links.filter { r.lane($0, site: beforeSite) != nil } } ?? []
+
+        // Build deterministic search directions: away from shore/river, away from closest neighbor, plus 16-way compass.
+        var directions: [P] = []
+        directions.reserveCapacity(28)
+        func addDir(_ v: P) {
+            let len = hypot(v.x, v.y)
+            guard len > 0.001 else { return }
+            directions.append(v / len)
+        }
+        if hypot(anchorNormal.x, anchorNormal.y) > 0.001 {
+            for angle: Float in [0, 0.22, -0.22, 0.52, -0.52, 0.92, -0.92] {
+                addDir(anchorNormal * cos(angle) + P(-anchorNormal.y, anchorNormal.x) * sin(angle))
+            }
+        }
+        if let nearestNeighbor {
+            let away = anchor - nearestNeighbor
+            let len = hypot(away.x, away.y)
+            if len > 0.001 {
+                let n = away / len
+                for angle: Float in [0, 0.32, -0.32, 0.68, -0.68] {
+                    addDir(n * cos(angle) + P(-n.y, n.x) * sin(angle))
+                }
+            }
+        }
+        for k in 0..<16 {
+            let a = Float(k) * .pi / 8
+            directions.append(P(cos(a), sin(a)))
+        }
+
+        func dryPoint(_ pt: P, requireProvince: Bool) -> Bool {
+            guard let c = picker.cell(atX: pt.x, y: pt.y), map.isLand(c) else { return false }
+            if rivers.nearest(to: pt, within: 0) != nil { return false }
+            if requireProvince {
+                guard map.province.indices.contains(c), Int(map.province[c]) == original.province else { return false }
+            }
+            return true
+        }
+
+        var best = original
+        var bestRoom = original.room
+        var bestHadSea = original.bank?.sea == true && original.bank?.lake != true
+        let origSea = bestHadSea
+
+        for step: Float in [0.45, 0.90, 1.45, 2.05, 2.75, 3.50, 4.30, 5.10, 5.55] {
+            if bestRoom >= 4.20 { break }
+            for dir in directions {
+                let q = anchor + dir * step
+                guard let cell = picker.cell(atX: q.x, y: q.y), map.isLand(cell) else { continue }
+                let inHome = (map.province.indices.contains(cell) && Int(map.province[cell]) == original.province)
+                    || (!mustStayInProvince && origin == cell)
+                guard inHome else { continue }
+
+                var free: Float = 6.24
+                for (otherCenter, otherReserve) in nearby {
+                    let d = hypot(q.x - otherCenter.x, q.y - otherCenter.y)
+                    free = min(free, d - otherReserve)
+                    if free <= bestRoom + 0.04 { break }
+                }
+                guard free > bestRoom + 0.04 else { continue }
+
+                let (space, _, rawEdge) = clearance(q)
+                let candRoom = min(space, free)
+                guard candRoom > bestRoom + 0.04 else { continue }
+
+                // Never jump across a river channel or body of water from a dry anchor.
+                let clearPath = anchorClearance + space > step + 0.005
+                    || rivers.nearest(to: (anchor + q) * 0.5, within: step * 0.5 + 0.001) == nil
+                guard clearPath else { continue }
+                if anchorClearance > 0.01, let roads, !roads.drySetback(from: anchor, to: q) { continue }
+
+                // Validate sea/lake bank exactly as in Pass 1.
+                var validBank = rawEdge
+                if let edge = validBank, edge.sea {
+                    for offset in [Float(0.04), min(1.08, edge.distance * 0.255)] {
+                        let tip = edge.point + edge.outward * offset
+                        guard let tc = picker.cell(atX: tip.x, y: tip.y), !map.isLand(tc) else {
+                            validBank = nil
+                            break
+                        }
+                        if lakes.contains(tc) { validBank?.lake = true }
+                    }
+                }
+
+                var candidate = original
+                candidate.center = q
+                candidate.clearance = space
+                candidate.neighbor = free
+                candidate.bank = validBank
+                let isOpenSea = validBank?.sea == true && validBank?.lake != true
+                candidate.reclaimedCoast = original.reclaimedCoast || (origSea && isOpenSea)
+
+                // Verify ground foundations across BOTH historical and modern scales stay 100% dry.
+                var foundationsOk = true
+                for isModern in [false, true] {
+                    let sClass = candidate.scaleClass(capital: capital, modern: isModern)
+                    let rawFactor = min(sClass.target, candidate.room / sClass.radius)
+                    let frontage = candidate.frontage(factor: rawFactor, radius: sClass.radius)
+                    let fitted = candidate.fittedScale(rawFactor, medium: sClass.medium && frontage != nil)
+                    let inst = Instance(city: original.index, province: original.province, anchor: anchor,
+                                        center: q, factor: fitted, shape: isModern ? 2 : original.localStyle,
+                                        detailed: true, bank: frontage, variation: original.variation,
+                                        medium: sClass.medium, alternateWard: original.alternateWard)
+                    for gx: Float in [-1, 0, 1] {
+                        for gy: Float in [-1, 0, 1] {
+                            let corner = q + P(gx, gy) * inst.half
+                            if !dryPoint(corner, requireProvince: false) {
+                                foundationsOk = false
+                                break
+                            }
+                            if mustStayInProvince && original.room >= 1.4 {
+                                let inner = q + P(gx, gy) * (inst.half * 0.55)
+                                if !dryPoint(inner, requireProvince: true) {
+                                    foundationsOk = false
+                                    break
+                                }
+                            }
+                        }
+                        if !foundationsOk { break }
+                    }
+                    if !foundationsOk { break }
+                    if let bank = frontage {
+                        let n = bank.outward, t = P(n.y, -n.x)
+                        let quay = inst.factor * bank.quayScale
+                        for sx: Float in [-1, 0, 1] {
+                            let dock = bank.point + (t * sx - n * 0.2) * quay
+                            if !dryPoint(dock, requireProvince: false) || !inst.contains(dock) {
+                                foundationsOk = false
+                                break
+                            }
+                        }
+                        if !foundationsOk { break }
+                        let walk = inst.quayWalk(to: bank)
+                        let pts = [walk.start, walk.near, walk.mid, walk.far, walk.end]
+                        for (a, b) in zip(pts, pts.dropFirst()) where a != b {
+                            for k in 1...4 {
+                                let pt = a + (b - a) * (Float(k) / 4)
+                                if !dryPoint(pt, requireProvince: false) {
+                                    foundationsOk = false
+                                    break
+                                }
+                            }
+                            if !foundationsOk { break }
+                        }
+                        if !foundationsOk { break }
+                        if bank.sea {
+                            let tip = bank.point + n * (1.05 * inst.factor)
+                            guard let tc = picker.cell(atX: tip.x, y: tip.y), !map.isLand(tc), inst.contains(tip) else {
+                                foundationsOk = false
+                                break
+                            }
+                        }
+                    }
+                }
+                guard foundationsOk else { continue }
+
+                // Preserve every previously connected road gate.
+                if !served.isEmpty, let roads {
+                    let sClass = candidate.scaleClass(capital: capital, modern: false)
+                    let f = min(sClass.target, candidate.room / sClass.radius)
+                    let afterSite = Instance(city: original.index, province: original.province, anchor: anchor,
+                                             center: q, factor: f, shape: original.localStyle, detailed: true,
+                                             bank: candidate.frontage(factor: f, radius: sClass.radius),
+                                             medium: sClass.medium)
+                    guard served.allSatisfy({ roads.lane($0, site: afterSite) != nil }) else { continue }
+                }
+
+                // Prefer preserving open sea frontage once spacious enough, otherwise take the widest dry lot.
+                if bestHadSea && !isOpenSea && bestRoom >= 2.85 && candRoom < bestRoom + 0.80 {
+                    continue
+                }
+                best = candidate
+                bestRoom = candRoom
+                bestHadSea = isOpenSea
+                if bestRoom >= 4.20 { break }
+            }
+        }
+        return best
+    }
+
     let roads: SettlementRoads?
     /// The emblem and name use the same final dry centre as the street model.
     /// The original anchor remains the key for saves, orders and road targets.
@@ -1083,12 +1311,14 @@ struct SettlementLayout: Sendable {
         // variants or change the scale of unrelated neighbouring towns.
         var artLots = [Int:Plot]()
         var borderLots = [Int:(origin: Int, room: Float, available: Float)]()
+        var anchorClearances = [Int:(room: Float, normal: SIMD2<Float>)]()
         var points = [Plot]()
         points.reserveCapacity(order.count)
         for (row,i) in order.enumerated() {
             let city = cities[i], p = SIMD2(city.x,city.y)
             let (d,normal,initial) = clearance(p)
-            let cramped = d > 0.001 && d < 0.68 && initial != nil && dryLots[i] == nil && safeRoads
+            anchorClearances[i] = (d, normal)
+            let cramped = d > 0.001 && d < 1.85 && initial != nil && dryLots[i] == nil && safeRoads
                 && approaches?.links[i]?.contains(where: { $0.province == city.province && $0.end == p }) == true
             // A seat almost on the shoreline has to move inland before it
             // can fit a district. Check its actual neighbours over that reach.
@@ -1153,7 +1383,7 @@ struct SettlementLayout: Sendable {
             // inward stride. Search only cramped, road-backed seats in
             // their own dry cell. An empty diameter disk excludes river
             // crossings. Overlapping clearances give the same guarantee.
-            if cramped, room < 1.30,
+            if cramped, room < 2.85,
                let origin = origins[i],
                map.province.indices.contains(origin), Int(map.province[origin]) == city.province {
                 let limit = min(5.6, neighbor * 0.5)
@@ -1174,8 +1404,12 @@ struct SettlementLayout: Sendable {
                         let (space,_,edge) = clearance(q)
                         let capacity = min(space, neighbor - step)
                         let access = wantsPier && edge?.sea == true && capacity >= max(2.85,room * 0.78)
+                        let qCell = picker.cell(atX: q.x, y: q.y)
+                        let sameProvince = qCell.map { c in
+                            c == origin || (map.isLand(c) && map.province.indices.contains(c) && Int(map.province[c]) == city.province)
+                        } ?? false
                         guard capacity > room + 0.01 || access,
-                              picker.cell(atX:q.x, y:q.y) == origin,
+                              sameProvince,
                               d + space > step + 0.001 ||
                               rivers.nearest(to: (p + q) * 0.5, within: step * 0.5 + 0.001) == nil else { continue }
                         if access, let edge { frontage.append((capacity,q,edge)) }
@@ -1345,6 +1579,25 @@ struct SettlementLayout: Sendable {
                 }
             }
             points[slot] = plot
+        }
+        // Pass 2: Global spacious recovery for any coastal, riverside or densely
+        // packed dry city that remained shrunk after Pass 1. Uses settled neighbor
+        // footprints so coastal deltas and dense clusters expand without overlap.
+        for slot in points.indices {
+            let plot = points[slot]
+            let i = plot.index
+            guard !plot.displayOnly, !courts.contains(i), borderLots[slot] == nil else { continue }
+            let cap: Bool? = capitals.contains(i) ? false : nil
+            let anchorInfo = anchorClearances[i] ?? (plot.clearance, .zero)
+            let recovered = Self.recoverCrampedLot(
+                plot, slot: slot, plots: points, origin: origins[i], capital: cap,
+                anchorClearance: anchorInfo.room, anchorNormal: anchorInfo.normal,
+                lakes: lakes, map: map, picker: picker, rivers: rivers,
+                roads: approaches, clearance: clearance
+            )
+            if recovered.center != plot.center || recovered.clearance != plot.clearance {
+                points[slot] = recovered
+            }
         }
         // All standard lots and quays are now settled. A residual foreign
         // anchor can use the clear side of its lot, once at world setup.

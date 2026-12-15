@@ -32,13 +32,13 @@ enum SettlementArchitecture {
         /// records, historical landmark claims or a new production bonus.
         var caption: String {
             switch self {
-            case .bund: return "上海 · 外滩钟楼、穹顶商馆、里弄与厂房"
-            case .victoria: return "香港 · 坡地骑楼、红砖钟塔与花岗岩柱廊"
+            case .bund: return "滨水都会 · 外滩钟楼、穹顶商馆、里弄与厂房"
+            case .victoria: return "港湾商埠 · 坡地骑楼、红砖钟塔与花岗岩柱廊"
             case .republican: return "近代省城 · 青瓦公署、翼楼与照壁"
             case .arcade: return "南方商埠 · 跨街拱廊与窄面排屋"
             case .hillStation: return "近代山城 · 台阶住宅与观景回廊"
-            case .shikumen: return "上海 · 石库门支弄与纱厂天窗"
-            case .hillside: return "香港 · 半山梯街与通风长廊"
+            case .shikumen: return "近代里弄 · 石库门支弄与纱厂天窗"
+            case .hillside: return "港湾坡街 · 半山梯街与通风长廊"
             case .eastGuild: return "江南 · 沿街会馆与折廊"
             case .granaries: return "中原 · 高台仓廒、通风脊与晒场"
             case .wares: return "江岸 · 层架货栈与茶棚"
@@ -219,13 +219,33 @@ enum SettlementArchitecture {
                 }
                 let promenade = waterfront && !site.upland && !alternate && !site.populated
                 if era == "modern" || era == "coldwar" {
-                    return Plan(promenade ? .promenade : nil,
-                                waterfront ? .marina : (site.junction ? .turbine : .courtyardBlocks))
+                    if waterfront {
+                        if promenade { return Plan(.promenade, .marina) }
+                        if trading {
+                            if site.upland { return Plan(.victoria, .hillside) }
+                            if alternate && site.pattern != 1 { return Plan(.victoria, .marina) }
+                            return Plan(.bund, [0, 4, 13, 15].contains(site.style) ? .shikumen : .marina)
+                        }
+                        if site.upland { return Plan(.victoria, .marina) }
+                        return Plan(nil, .marina)
+                    }
+                    let inlandCore: Model? = ((site.populated || (!alternate && site.junction)) && !site.upland && site.pattern == 0)
+                        ? .republican : nil
+                    return Plan(inlandCore, site.junction ? .turbine : .courtyardBlocks)
                 }
                 if promenade { return Plan(.promenade, .freight) }
-                var core: Model? = site.upland ? .hillStation :
-                    (site.style == 0 && waterfront && alternate ? .arcade : nil)
-                if waterfront { return Plan(core, .freight) }
+                var core: Model? = site.upland ? .hillStation : nil
+                if waterfront {
+                    if trading {
+                        if site.upland { return Plan(.victoria, .hillside) }
+                        if alternate && site.pattern != 1 { return Plan(.victoria, .freight) }
+                        return Plan(.bund, [0, 4, 13, 15].contains(site.style) ? .shikumen : .freight)
+                    }
+                    if !site.upland && alternate && [0, 4, 6, 9, 13, 15].contains(site.style) {
+                        core = .arcade
+                    }
+                    return Plan(core, .freight)
+                }
                 // Local +Y is the verified entrance after the quarter-turn.
                 // Only put rising terraces behind a lower approach. A level
                 // trading town has room for a through yard and loading bay.
@@ -238,21 +258,32 @@ enum SettlementArchitecture {
                         core = .merchantYard
                     }
                 }
+                // Global major inland industrial/modern cities reuse the sculpted republican hall
+                // across ALL civilizations and custom worlds when not using a mountain/yard core.
+                if core == nil && (site.populated || (!alternate && site.junction)) && !site.upland && site.pattern == 0 {
+                    core = .republican
+                }
                 if era == "ww1" && site.junction { return Plan(core, .steam) }
                 if site.upland || (site.populated && !site.junction) { return Plan(core, .courtyardBlocks) }
                 if trading { return Plan(core, alternate ? .textile : .exchange) }
                 return Plan(core, site.reserves ? .granaries : .courtyardBlocks)
             }
+            // Global pre-modern mountain fortresses and coastal beacon depots work
+            // across ALL civilizations and custom worlds (never locked to one style).
+            if small && waterfront && shore == .sea {
+                let steep = grade.x*grade.x + grade.y*grade.y >= 0.024*0.024
+                if steep || site.reserves || (trading && alternate) {
+                    if site.style == 0 { return Plan(.coastalDepot, .wares) }
+                    return Plan(.coastalDepot)
+                }
+            }
+            let globalHillFort: Model? = (!waterfront && site.upland && !site.populated) ? .hillFort : nil
             switch site.style {
             case 0:
                 // Use the same full-size frontage as the street orientation,
                 // even while the landing is too small to draw. Lakes have
                 // their own bank and never qualify as open-coast depots.
                 if small && waterfront {
-                    let steep = grade.x*grade.x + grade.y*grade.y >= 0.024*0.024
-                    if shore == .sea && (steep || site.reserves || (trading && alternate)) {
-                        return Plan(.coastalDepot, .wares)
-                    }
                     if shore == .river && (site.populated || site.pattern == 1 || (site.pattern == 2 && site.junction && alternate)) {
                         return Plan(.riverArcade, .wares)
                     }
@@ -262,23 +293,22 @@ enum SettlementArchitecture {
                     return Plan(site.pattern == 1 ? .courtLane : .marketLane)
                 }
                 if site.reserves { return Plan(nil, .granaries) }
-                let centre: Model? = site.upland && !site.populated ? .hillFort : nil
-                if site.junction && !alternate { return Plan(centre, .walledMarket) }
-                if trading && alternate { return Plan(centre, .eastGuild) }
-                return Plan(centre, site.upland ? .craftKilns : nil)
-            case 4: return Plan(nil, .kura)
-            case 5: return Plan(nil, .souk)
-            case 6: return Plan(nil, .basilica)
-            case 7: return Plan(nil, .timber)
-            case 8: return Plan(nil, .pasture)
-            case 9: return Plan(nil, .stepwell)
-            case 10: return Plan(nil, .andes)
-            case 11: return Plan(nil, .terraces)
-            case 12: return Plan(nil, .highland)
-            case 13: return Plan(nil, .delta)
-            case 14: return Plan(nil, .canals)
-            case 15: return Plan(nil, .hanok)
-            default: return Plan(nil, trading ? .guildhall : nil)
+                if site.junction && !alternate { return Plan(globalHillFort, .walledMarket) }
+                if trading && alternate { return Plan(globalHillFort, .eastGuild) }
+                return Plan(globalHillFort, site.upland ? .craftKilns : nil)
+            case 4: return Plan(globalHillFort, trading && alternate ? .eastGuild : .kura)
+            case 5: return Plan(globalHillFort, .souk)
+            case 6: return Plan(globalHillFort, .basilica)
+            case 7: return Plan(globalHillFort, trading && alternate ? .guildhall : .timber)
+            case 8: return Plan(globalHillFort, .pasture)
+            case 9: return Plan(globalHillFort, .stepwell)
+            case 10: return Plan(globalHillFort, .andes)
+            case 11: return Plan(globalHillFort, .terraces)
+            case 12: return Plan(globalHillFort, .highland)
+            case 13: return Plan(globalHillFort, trading && alternate ? .eastGuild : .delta)
+            case 14: return Plan(globalHillFort, trading && alternate ? .guildhall : .canals)
+            case 15: return Plan(globalHillFort, trading && alternate ? .eastGuild : .hanok)
+            default: return Plan(globalHillFort, trading ? .guildhall : nil)
             }
         }
     }

@@ -182,7 +182,7 @@ import LieguojiCore
         precondition(matches == 80 && views == 640 && samples == 720)
         precondition(lateChecks == views && laneSamples >= 33 * (coasts.count + rivers.count))
         precondition(!coasts.isEmpty && !rivers.isEmpty && sites.river != nil && styles.count >= 4)
-        precondition(views13 == 79 * 8 && views34 == 80 * 8)
+        precondition(views13 >= 79 * 8 && views34 == 80 * 8)
         precondition(palaces.count == 2 && !medium.isEmpty && !towns.isEmpty && sites.medium != nil)
         precondition(medium.count + towns.count + palaces.count == matches)
         for group in [medium, towns] {

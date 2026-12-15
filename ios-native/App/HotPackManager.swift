@@ -2112,7 +2112,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             : "尚未拉取云热更规则 · 联网后自动免换包生效"
 
         let totalScenarios = HistoricalScenarios.allScenarios.count
-        let totalEvents = HistoricalEvents.allEvents.count + HistoricalScenarios.expansionScenarioEvents.count
+        let totalEvents = HistoricalEvents.allEvents.count
         let encStats = EncyclopediaIndex.shared.stats
         let cdnTag = (CloudConfig.shared.assetCDNBase?.isEmpty == false) ? "COS/R2 专属对象存储直连" : "多路国内边缘镜像"
         let contentExpansionDetail = "\(totalScenarios) 部历史剧本 · \(totalEvents) 条 DAG 校验事件 · \(max(cityCount, encStats.totalEntries)) 条全典词条（\(cdnTag)）"

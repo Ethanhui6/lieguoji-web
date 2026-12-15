@@ -109,9 +109,11 @@ public final class EncyclopediaIndex: @unchecked Sendable {
         }
 
         // 3. 历史事件（核心库 + 资料片专属 + 外部热更）
-        var seenEvents = Set<String>()
+        // Multiple openings and old save aliases may share the same article.
+        // Leave the catalog intact and combine only identical visible text.
+        var seenEvents = Set<[String]>()
         for ev in HistoricalEvents.allEvents {
-            guard seenEvents.insert(ev.id).inserted else { continue }
+            guard seenEvents.insert([ev.title, ev.dateLabel, ev.headline, ev.body]).inserted else { continue }
             built.append(Entry(
                 id: "ev:\(ev.id)",
                 kind: .event,

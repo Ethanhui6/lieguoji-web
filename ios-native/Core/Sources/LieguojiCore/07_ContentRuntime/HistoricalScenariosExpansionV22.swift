@@ -305,13 +305,13 @@ extension HistoricalScenarios {
     private static let crusades1187 = HistoricalScenario(
         id: "crusades_1187",
         title: "赫丁风云 · 十字军东征",
-        subtitle: "萨拉丁光复圣城 · 第三次东征前夜",
+        subtitle: "1187年7月4日 · 赫丁会战与耶路撒冷的前途",
         region: .mediterranean,
         year: 1187,
         startMonth: 7,
         startDay: 4,
         eraName: "公元1187年 · 赫丁之役",
-        description: "公元1187年夏，阿尤布苏丹萨拉丁于赫丁大破十字军主力并兵临耶路撒冷；英王亨利二世（王储理查即将继位）、法王腓力二世与神圣罗马皇帝红胡子巴巴罗萨誓师东征，地中海东西文明迎来史诗碰撞。",
+        description: "1187年夏，阿尤布苏丹萨拉丁和耶路撒冷王国的军队在加利利湖以西相遇。地中海另一岸，亨利二世仍在英格兰王位上，腓力二世统治法国。第三次十字军东征尚未开始。",
         author: "列国纪 M3 资料片",
         isOfficial: true,
         provinceCount: 240,
@@ -836,18 +836,19 @@ extension HistoricalScenarios {
             id: "crusade_jerusalem_liberation_1187",
             scenarioIds: ["crusades_1187"],
             triggerYear: 1187, triggerMonth: 10, minDay: 20,
-            title: "圣城耶路撒冷光复",
-            headline: "萨拉丁克复耶路撒冷并宽宥平民，全欧震动发起第三次东征",
-            dateLabel: "1187年10月",
-            body: "阿尤布大军兵临圣城之下并攻克耶路撒冷，消息传回欧洲后教廷颁布圣谕，英法德三国君主相继佩上十字誓师东进。",
-            effectSummary: "阿尤布军威大振；英法德加快动员东征",
+            title: "耶路撒冷的归属",
+            headline: "萨拉丁与守城一方的交涉牵动各地局势",
+            dateLabel: "1187年10月2日",
+            body: "史实上，赫丁一役后萨拉丁围攻耶路撒冷，守城一方于十月二日交城。消息传到欧洲后，教廷号召东征。本局的城市归属仍看实际战况，欧洲各国是否出兵将另行决定。",
+            effectSummary: "阿尤布一方可安抚居民、恢复秩序，或继续沿海行动。",
             illustration: "scroll_yancheng_1140",
             actorSpecId: "ayyubid", targetSpecId: "jerusalem",
             choices: [
                 HistoricalEvents.Choice(title: "仁义治城招抚黎民", subtitle: "史实 · 威望稳定双增", isHistorical: true, effectCode: "stability:ayyubid:12|morale:ayyubid:15|gold:ayyubid:600"),
                 HistoricalEvents.Choice(title: "乘胜追击肃清沿海堡垒", subtitle: "激进 · 强攻阿卡与的黎波里", isHistorical: false, effectCode: "buff:ayyubid:110:20:14:赫丁大胜余威"),
             ],
-            conditions: [.anyOf([.controlsCity(specId: "ayyubid", keywords: ["耶路撒冷"], minMatches: 1), .occupiedRatio(attackerSpec: "ayyubid", victimSpec: "jerusalem", minRatio: 0.45)])]
+            conditions: [.anyOf([.controlsCity(specId: "ayyubid", keywords: ["耶路撒冷"], minMatches: 1), .occupiedRatio(attackerSpec: "ayyubid", victimSpec: "jerusalem", minRatio: 0.45)])],
+            maxYear: 1187, triggerDay: 2
         ),
         HistoricalEvents.EventSpec(
             id: "crusade_barbarossa_march_1189",
@@ -870,18 +871,21 @@ extension HistoricalScenarios {
             id: "crusade_siege_of_acre_1191",
             scenarioIds: ["crusades_1187"],
             triggerYear: 1191, triggerMonth: 6, minDay: 140,
-            title: "阿卡海陆大围城",
-            headline: "狮心王理查与法王腓力二世舰队抵近黎凡特海岸",
-            dateLabel: "1191年6月",
-            body: "英格兰与法兰西联合舰队跨越地中海在阿卡城外强行登陆，投石机日夜轰击城墙，狮心王亲披重甲领衔突击。",
-            effectSummary: "英法远征军获攻城与士气加成，直扑阿卡要塞",
+            title: "理查一世抵达阿卡",
+            headline: "围城仍在继续，理查一世率军抵达海岸",
+            dateLabel: "1191年6月8日",
+            body: "阿卡围城始于1189年。法王腓力二世已于1191年四月抵达，英王理查一世于六月八日赶到。史实上，守军到七月十二日才投降。",
+            effectSummary: "英军可参与围城，或转往埃及沿海。",
             illustration: "scroll_normandy_1944",
             actorSpecId: "england_crusade", targetSpecId: "ayyubid",
             choices: [
                 HistoricalEvents.Choice(title: "狮心王亲率骑士猛攻阿卡", subtitle: "史实 · 强攻黎凡特海港", isHistorical: true, effectCode: "war:england_crusade:ayyubid|assault_city:england_crusade:ayyubid:阿卡|buff:england_crusade:110:22:14:狮心王锐锋"),
                 HistoricalEvents.Choice(title: "以舰队封锁亚历山大港", subtitle: "海权 · 打击埃及财源", isHistorical: false, effectCode: "war:england_crusade:ayyubid|gold:england_crusade:600"),
             ],
-            conditions: [.nationAlive("england_crusade"), .nationAlive("ayyubid")]
+            requiresEvent: "v3879_crusade_richard_coronation_1189",
+            requireAtWar: ("england_crusade", "ayyubid"),
+            conditions: [.nationAlive("england_crusade"), .nationAlive("ayyubid")],
+            maxYear: 1191, triggerDay: 8, requiresHistoricalChoice: true
         ),
         HistoricalEvents.EventSpec(
             id: "crusade_venice_maritime_1190",
@@ -921,11 +925,11 @@ extension HistoricalScenarios {
             id: "crusade_treaty_of_jaffa_1192",
             scenarioIds: ["crusades_1187"],
             triggerYear: 1192, triggerMonth: 9, minDay: 240,
-            title: "雅法和约 · 骑士惺惺相惜",
-            headline: "狮心王理查与萨拉丁达成三年停战，圣城归阿尤布而朝圣通道开放",
-            dateLabel: "1192年9月",
-            body: "历经阿苏夫会战与雅法拉锯，英阿两军均已精疲力竭。萨拉丁与理查互赠骏马冰雪，商议以沿海商港归十字军、耶路撒冷归阿尤布达成体面和约。",
-            effectSummary: "阿尤布与英格兰可签署雅法和约休战，或继续死战到底",
+            title: "雅法和约",
+            headline: "理查一世与萨拉丁商议休战及朝圣通行",
+            dateLabel: "1192年9月2日",
+            body: "战事久拖，双方就沿海城镇和前往耶路撒冷朝圣的条件反复交涉。史实上的停战安排让耶路撒冷仍由萨拉丁统治，基督徒得以前往朝圣。本局是否休战由双方决定。",
+            effectSummary: "双方可以结束交战、恢复安定，或拒绝休战。",
             illustration: "scroll_silkroad_peace",
             actorSpecId: "ayyubid", targetSpecId: "england_crusade",
             choices: [
@@ -933,7 +937,8 @@ extension HistoricalScenarios {
                 HistoricalEvents.Choice(title: "拒绝妥协誓死决出胜负", subtitle: "架空 · 延续总体圣战", isHistorical: false, effectCode: "morale:ayyubid:12|morale:england_crusade:12"),
             ],
             requiresEvent: "crusade_siege_of_acre_1191",
-            conditions: [.atWar("england_crusade", "ayyubid")]
+            conditions: [.atWar("england_crusade", "ayyubid")],
+            maxYear: 1192, triggerDay: 2
         ),
 
         // --- 甲申鼎革 · 明清易代（6 条）---

@@ -1353,12 +1353,30 @@ public enum HistoricalEvents {
         public init(text: String, tone: String) { self.text = text; self.tone = tone }
     }
 
+    /// Archived event choices use buff:nation:days:attack:defense:label.
+    /// New scripts and old pending decisions must display and apply the same modifiers.
+    static func effectParts(_ clause: String) -> [String] {
+        let parts = clause.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.first == "buff" else { return clause.split(separator: ":").map(String.init) }
+        let result: [String]
+        if parts.count == 6 {
+            result = ["buff", parts[1], parts[5], parts[3], parts[4], "1", "0", parts[2]]
+        } else {
+            result = parts
+        }
+        guard result.count == 8, !result[1].isEmpty, !result[2].isEmpty,
+              let duration = Int(result[7]), (1...365000).contains(duration),
+              result[3...6].allSatisfy({ Double($0).map { $0.isFinite && abs($0) <= 100000 } == true })
+        else { return [] }
+        return result
+    }
+
     public static func effectModifierBadges(effectCode: String) -> [EffectBadge] {
         guard !effectCode.isEmpty, effectCode != "ack" else { return [] }
         var out: [EffectBadge] = []
         let clauses = effectCode.split(separator: "|").map(String.init)
         for clause in clauses {
-            let p = clause.split(separator: ":").map(String.init)
+            let p = effectParts(clause)
             guard let op = p.first else { continue }
             switch op {
             case "spirit":
@@ -1672,7 +1690,7 @@ public enum HistoricalEvents {
         }
 
         for clause in clauses {
-            let parts = clause.split(separator: ":").map(String.init)
+            let parts = effectParts(clause)
             guard let op = parts.first else { continue }
             switch op {
             case "annex":

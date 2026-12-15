@@ -223,8 +223,12 @@ public enum AdminContourAtlas {
         let names = decodeNames(mapped, offset: entry.namesOffset, length: entry.namesLength, expected: entry.adminNameCount)
         let sx = Double(w) / width
         let sy = Double(h) / height
+        let topLeft = HistoricalBasemaps.project(lon: region.lonMin, lat: region.latMax, region: region, width: width, height: height)
+        let bottomRight = HistoricalBasemaps.project(lon: region.lonMax, lat: region.latMin, region: region, width: width, height: height)
         var out = [UInt16](repeating: 0, count: points.count)
         for i in points.indices {
+            guard points[i].0 >= topLeft.x, points[i].0 <= bottomRight.x,
+                  points[i].1 >= topLeft.y, points[i].1 <= bottomRight.y else { continue }
             let px = max(0, min(w - 1, Int((points[i].0 * sx).rounded(.down))))
             let py = max(0, min(h - 1, Int((points[i].1 * sy).rounded(.down))))
             var id = grid[py * w + px]

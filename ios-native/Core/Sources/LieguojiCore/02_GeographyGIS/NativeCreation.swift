@@ -203,7 +203,7 @@ public enum NativeCreation {
         // Wave 2 离线固定省界拓扑协议预留（Wave 1 默认返回 nil，走运行时分州路径）
         _ = o.historicalScenario.flatMap { topologyProvider?.cellAssignment(for: $0.id, cellCount: doc.points.count) }
         // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下；历史剧本重试上限 2 次并透出结构化失败码。
-        var found: (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)?
+        var found: OpeningResult?
         // App 新世界（organicBorders == true）清理极小孤立礁石，避免 80 城模板被 1%–3% 边角微岛占掉名额（手绘自定布局/手绘州郡、历史底图与网页基准测试保持原地形不变）。
         var effectiveHeights = (o.historicalScenario == nil && o.layout == nil && o.customProvinces == nil && o.organicBorders) ? Regions.cleanTinyIslets(doc, elevations: heights, cities: cityCount) : heights
         // v38.7.6：历史剧本按真实 WGS-84 干支流与内陆湖盆温和下切河谷高程（严格锁死海岸线 >= 20，赋予山影浮雕真实谷地立体感）。
@@ -284,6 +284,7 @@ public enum NativeCreation {
         var historicalProvinceNames: [String]?
         var historicalPopDensities: [UInt8]?
         let wastelandCells: [Bool]?
+        var sharedCellProvinces: [Int]
         do {
             guard let unpacked = found else {
                 throw CreationError.message("无法生成有效世界地图。")
@@ -294,6 +295,7 @@ public enum NativeCreation {
             historicalProvinceNames = unpacked.provinceNames
             historicalPopDensities = unpacked.popDensities
             wastelandCells = unpacked.wastelandCells
+            sharedCellProvinces = unpacked.cellProvinces
         }
         found = nil
         precomputedScenarioGIS = nil
@@ -301,12 +303,6 @@ public enum NativeCreation {
         try cancelFlag?.throwIfCancelled()
         progress?("armies")
         stageProgress?(.forces)
-        // A province belongs to its polygon, independently of where its city is
-        // placed. Reuse this vote for placement, the static graph and the map.
-        var sharedCellProvinces = CreationStatics.cellProvinces(
-            doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber,
-            wastelandCells: wastelandCells, precomputedTravel: travelOpt
-        )
         // Compute the actual lake mesh once, before assigning founding positions.
         // A later rebuild for the map could use a different hydro pack.
         var procHydrology: Climate.Hydrology? = nil
@@ -342,6 +338,10 @@ public enum NativeCreation {
             // The base is a mesh template. Its own rivers belong to a different world.
             let lakes = LakeBarrier(terrain, rivers: preparedRivers ?? [])
             lakeBarrier = lakes
+            if let scenario = o.historicalScenario, scenario.region != .custom, let names = historicalProvinceNames {
+                try placeHistoricalCities(r, scenario: scenario, names: names, map: terrain, owners: sharedCellProvinces,
+                                         travel: travel, lakes: lakes, cancelFlag: cancelFlag)
+            }
             try settleLakeSeats(r, map: terrain, owners: sharedCellProvinces, travel: travel,
                                 lakes: lakes, cancelFlag: cancelFlag)
         } else {
@@ -714,6 +714,110 @@ public enum NativeCreation {
         }
     }
 
+    private static func placeHistoricalCities(_ run: JS, scenario: HistoricalScenario, names: [String],
+                                              map: WorldMap, owners: [Int], travel: CreationGeography.Graph,
+                                              lakes: LakeBarrier, cancelFlag: CancellationFlag?) throws {
+        let cities = run.world.cities.asArray, provinces = run.world.provinces.asArray
+        let scale = run.scale.asNumber, width = Double(map.width), height = Double(map.height)
+        guard names.count == cities.count, provinces.count == cities.count, scale > 0, map.cellCount == owners.count else { return }
+        let picker = CellPicker(map: map)
+        let anchors = AuthoredProvinceTopology.projectedAnchors(for: scenario, width: width, height: height, targetProvinceCount: names.count)
+        func resolved(_ name: String) -> String {
+            EraCityNameResolver.resolve(NamingCatalog.sanitizeMapCityName(name), year: scenario.year)
+        }
+        let hubs = Dictionary(grouping: anchors, by: { resolved($0.name) })
+        let gazetteer = Dictionary(grouping: HistoricalBasemaps.globalCities(), by: { resolved($0.n) })
+        let scenarioPins = scenario.nations.map { nation in
+            var coordinates = [resolved(nation.capitalName): (nation.capitalLon, nation.capitalLat)]
+            for anchor in nation.anchors {
+                let key = resolved(anchor.provinceName)
+                if coordinates[key] == nil { coordinates[key] = (anchor.lon, anchor.lat) }
+            }
+            return coordinates
+        }
+        var sites = [[Int]](repeating: [], count: cities.count)
+        for cell in owners.indices where sites.indices.contains(owners[cell]) && map.isLand(cell) {
+            sites[owners[cell]].append(cell)
+        }
+        for (index, city) in cities.enumerated() where !sites[index].isEmpty {
+            if index.isMultiple(of: 64) { try cancelFlag?.throwIfCancelled() }
+            let origin = TravelPoint(x: city.position.x.asNumber, y: city.position.y.asNumber)
+            guard let first = CreationGeography.locate(travel, origin, province: index), first.land else { continue }
+            let name = resolved(names[index])
+            let owner = Int(provinces[index].controller.asString.dropFirst(2)) ?? -1
+            let center = HistoricalBasemaps.unproject(x: origin.x / scale, y: origin.y / scale,
+                                                      region: scenario.region, width: width, height: height)
+            func distance(_ lon: Double, _ lat: Double) -> Double { hypot(lon - center.lon, lat - center.lat) }
+            func coordinate() -> (Double, Double)? {
+                if scenarioPins.indices.contains(owner), let coordinate = scenarioPins[owner][name] { return coordinate }
+                if let hub = hubs[name]?.first(where: { $0.ownerIndex == owner || $0.ownerIndex < 0 && distance($0.lon, $0.lat) <= 3.5 }) {
+                    return (hub.lon, hub.lat)
+                }
+                guard let entry = gazetteer[name]?.min(by: { distance($0.lon, $0.lat) < distance($1.lon, $1.lat) }),
+                      distance(entry.lon, entry.lat) <= 3.5 else { return nil }
+                return (entry.lon, entry.lat)
+            }
+            let target: TravelPoint
+            if let (lon, lat) = coordinate() {
+                let projected = HistoricalBasemaps.project(lon: lon, lat: lat, region: scenario.region, width: width, height: height)
+                target = TravelPoint(x: projected.x, y: projected.y)
+            } else {
+                target = TravelPoint(x: origin.x / scale, y: origin.y / scale)
+                if let cell = picker.cell(atX: Float(target.x), y: Float(target.y)), owners[cell] == index,
+                   map.isLand(cell), !lakes.contains(target) { continue }
+            }
+            var component: Set<Int> = [first.id]
+            var queue = [first], head = 0
+            while head < queue.count {
+                for link in queue[head].links {
+                    guard let next = travel.cells[link.to], next.land, next.province == index, component.insert(next.id).inserted else { continue }
+                    queue.append(next)
+                }
+                head += 1
+            }
+            func valid(_ point: TravelPoint) -> Bool {
+                let rendered = TravelPoint(x: Double(Float(point.x)), y: Double(Float(point.y)))
+                guard let cell = picker.cell(atX: Float(point.x), y: Float(point.y)), owners[cell] == index, map.isLand(cell),
+                      !lakes.contains(point), !lakes.contains(rendered),
+                      let face = CreationGeography.locate(travel, TravelPoint(x: point.x * scale, y: point.y * scale), province: index),
+                      component.contains(face.id) else { return false }
+                return !lakes.blocks(point, TravelPoint(x: face.center.x / scale, y: face.center.y / scale))
+            }
+            var bestPoint: TravelPoint?
+            var bestDistance = Double.infinity
+            func consider(_ point: TravelPoint) {
+                let delta = hypot(target.x - point.x, target.y - point.y)
+                if delta < bestDistance && valid(point) { bestPoint = point; bestDistance = delta }
+            }
+            consider(target)
+            if bestPoint == nil {
+                for cell in sites[index] {
+                    consider(TravelPoint(x: Double(map.sites[2 * cell]), y: Double(map.sites[2 * cell + 1])))
+                }
+            }
+            if bestPoint == nil {
+                for face in queue { consider(TravelPoint(x: face.center.x / scale, y: face.center.y / scale)) }
+            }
+            if bestPoint == nil {
+                for face in queue {
+                    for vertex in face.polygon {
+                        for fraction in [0.45, 0.75, 0.95] {
+                            consider(TravelPoint(x: (face.center.x + (vertex.x - face.center.x) * fraction) / scale,
+                                                 y: (face.center.y + (vertex.y - face.center.y) * fraction) / scale))
+                        }
+                    }
+                }
+            }
+            if let chosen = bestPoint {
+                city.position = Creation.point(chosen.x, chosen.y, scale)
+                city.label = Creation.point(chosen.x, chosen.y, scale)
+            }
+        }
+    }
+
+    private typealias OpeningResult = (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?,
+                                       popDensities: [UInt8]?, wastelandCells: [Bool]?, cellProvinces: [Int])
+
     private static func openingWithNames(
         _ o: Options,
         doc: TerrainDocument,
@@ -732,12 +836,16 @@ public enum NativeCreation {
         cancelFlag: CancellationFlag? = nil,
         stageProgress: ((CreationProgress) -> Void)? = nil,
         lastFailure: inout CreationGeography.TravelBuildFailure?
-    ) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)? {
+    ) throws -> OpeningResult? {
         try cancelFlag?.throwIfCancelled()
         let surface = knownSurface ?? Climate.surface(doc, elevations: heights, config: climateConfig)
         let regions: [Regions.Region]
         let partFaces: [Regions.Face]
         let layout: (seeds: [Int], owners: [Int])
+        let admin = o.historicalScenario.flatMap {
+            AdminContourAtlas.sampleAdminUnitIds(region: $0.region, points: doc.points, width: doc.width, height: doc.height)
+        }
+        var anchoredNames: [String?]?
         var historicalProvinceNames: [String]? = nil
         var historicalPopDensities: [UInt8]? = nil
         var wastelandCells: [Bool]? = nil
@@ -765,6 +873,7 @@ public enum NativeCreation {
                     surface: surface,
                     historicalRegion: sc.region, popDensity: importedPopDensity,
                     authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height),
+                    adminUnitIds: admin?.unitIds,
                     cancelFlag: cancelFlag
                   ) {
             // v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）真实按导入边界切分州郡与归属，不再丢弃导入地图！
@@ -782,15 +891,7 @@ public enum NativeCreation {
                 height: doc.height
             )
             layout = (seeds, lockedOwners)
-            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
-                scenario: sc,
-                regions: regions,
-                owners: lockedOwners,
-                seeds: seeds,
-                width: doc.width,
-                height: doc.height,
-                anchoredNames: borderPart.anchoredNames
-            )
+            anchoredNames = borderPart.anchoredNames
             if let popArr = importedPopDensity {
                 var densities = [UInt8]()
                 densities.reserveCapacity(regions.count)
@@ -834,7 +935,7 @@ public enum NativeCreation {
                     surface: surface,
                     historicalRegion: sc.region, popDensity: gis.popDensity,
                     authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
-                    adminUnitIds: AdminContourAtlas.sampleAdminUnitIds(region: sc.region, points: doc.points, width: doc.width, height: doc.height)?.unitIds,
+                    adminUnitIds: admin?.unitIds,
                     cancelFlag: cancelFlag
                   ) {
             regions = borderPart.regions
@@ -851,15 +952,7 @@ public enum NativeCreation {
                 height: doc.height
             )
             layout = (seeds, lockedOwners)
-            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
-                scenario: sc,
-                regions: regions,
-                owners: lockedOwners,
-                seeds: seeds,
-                width: doc.width,
-                height: doc.height,
-                anchoredNames: borderPart.anchoredNames
-            )
+            anchoredNames = borderPart.anchoredNames
             // 按每个州郡所属三角面的源网格顶点计算真实人口/工业密度均值（10...255）
             var densities = [UInt8]()
             densities.reserveCapacity(regions.count)
@@ -902,7 +995,7 @@ public enum NativeCreation {
                       surface: surface,
                       historicalRegion: sc.region,
                       authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
-                      adminUnitIds: AdminContourAtlas.sampleAdminUnitIds(region: sc.region, points: doc.points, width: doc.width, height: doc.height)?.unitIds,
+                      adminUnitIds: admin?.unitIds,
                       cancelFlag: cancelFlag
                   ) {
             // v24.0.0：全资料片与工坊历史剧本接入「地貌/山脉/大河/跨海阻隔测地线真实国界 + 无人区(-2) + HoI4级动态细致分州」！
@@ -920,15 +1013,7 @@ public enum NativeCreation {
                 height: doc.height
             )
             layout = (seeds, lockedOwners)
-            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
-                scenario: sc,
-                regions: regions,
-                owners: lockedOwners,
-                seeds: seeds,
-                width: doc.width,
-                height: doc.height,
-                anchoredNames: borderPart.anchoredNames
-            )
+            anchoredNames = borderPart.anchoredNames
         } else {
             guard let part = Regions.partition(doc, elevations: heights, cities: cityCount, surface: surface, balanceAreas: o.layout == nil && (o.organicBorders || o.historicalScenario != nil), cancelFlag: cancelFlag) else { return nil }
             regions = part.regions
@@ -977,7 +1062,41 @@ public enum NativeCreation {
             return nil
         }
         try cancelFlag?.throwIfCancelled()
-        return (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells)
+        var cells = CreationStatics.cellProvinces(doc, elevations: heights, provinces: provinces, scale: scale,
+                                                   wastelandCells: wastelandCells, precomputedTravel: travel)
+        if let scenario = o.historicalScenario, scenario.region != .custom, customCells == nil, anchoredNames != nil {
+            var counts = [Int](repeating: 0, count: regions.count)
+            for owner in cells where counts.indices.contains(owner) { counts[owner] += 1 }
+            let nationMask = importedOwnerMask ?? precomputedScenarioGIS?.ownerMask ?? precomputedSynthMask
+            for province in regions.indices where counts[province] == 0 {
+                let region = regions[province]
+                let nation = layout.owners[province]
+                var bestCell: Int?, best = Double.infinity
+                for member in region.members {
+                    for cell in partFaces[member].source where cells.indices.contains(cell) && heights[cell] >= 20 {
+                        let donor = cells[cell]
+                        guard counts.indices.contains(donor), counts[donor] > 1,
+                              layout.owners[donor] == nation || nationMask?[cell] == Int8(exactly: nation) else { continue }
+                        let point = doc.points[cell]
+                        let distance = hypot(point.0 - region.center.0, point.1 - region.center.1)
+                        if distance < best { bestCell = cell; best = distance }
+                    }
+                }
+                if let cell = bestCell {
+                    counts[cells[cell]] -= 1
+                    cells[cell] = province
+                    counts[province] += 1
+                }
+            }
+        }
+        if let scenario = o.historicalScenario, let anchoredNames {
+            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
+                scenario: scenario, regions: regions, owners: layout.owners, seeds: layout.seeds,
+                width: doc.width, height: doc.height, anchoredNames: anchoredNames,
+                adminUnitIds: admin?.unitIds, adminNames: admin?.names, cellProvinces: cells
+            )
+        }
+        return (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells, cells)
     }
 
     private static func positionOpeningArmies(_ r: JS, doc: TerrainDocument, heights: [Int], travel: CreationGeography.Graph) {

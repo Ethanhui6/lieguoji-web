@@ -631,7 +631,7 @@ public enum Regions {
             for anc in authoredAnchors where anc.tier.rawValue >= AuthoredProvinceTopology.Tier.strategicHub.rawValue && anc.ownerIndex >= 0 {
                 hardAnchorCoordsByOwner[anc.ownerIndex, default: []].append((anc.x, anc.y))
             }
-            let anchorProtectDistSq = pow(minDim * 0.045, 2)
+            let anchorProtectDistSq = 1.5 * d.width * d.height / Double(max(1, pointCount))
             let splinterFaceLimit = max(8, Int((Double(d.points.count) / 20_000.0 * 8.0).rounded()))
 
             for _ in 0..<2 {
@@ -781,7 +781,7 @@ public enum Regions {
                 let (aIdx, anc) = pair
                 let ancOwner = anc.ownerIndex
                 if ancOwner >= 0 && (nationFaceCount[ancOwner] ?? 0) == 0 { continue }
-                let limit = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
+                let limit = (anc.tier == .capital && ancOwner >= 0) ? Double.infinity : maxSnapDistSq
                 var bestFace = faceGrid.nearest(
                     toX: anc.x,
                     y: anc.y,
@@ -792,7 +792,12 @@ public enum Regions {
                     distanceSq: { fi in
                         let fc = faceCenters[fi]
                         let dx = fc.0 - anc.x, dy = fc.1 - anc.y
-                        return dx * dx + dy * dy
+                        let distance = dx * dx + dy * dy
+                        if anc.tier != .prefecture && distance < 400 {
+                            let vertices = faces[fi].ring.map { TravelPoint(x: $0.x, y: $0.y) }
+                            if CreationGeography.contains(vertices, TravelPoint(x: anc.x, y: anc.y)) { return 0 }
+                        }
+                        return distance
                     }
                 ) ?? -1
                 if bestFace < 0 && anc.tier == .strategicHub && ancOwner >= 0 {
@@ -1010,6 +1015,8 @@ public enum Regions {
         let targetPerNationRO = targetPerNation
         let nationTargetEffAreaRO = nationTargetEffArea
         let facesByOwnerRO = facesByOwner
+        let cellArea = d.width * d.height / Double(max(1, d.points.count))
+        let historical = historicalRegion != nil && historicalRegion != .custom && !authoredAnchors.isEmpty
 
         func runOwnerPartition(_ owner: Int) -> [NationRegionOut] {
             let myFaces = facesByOwnerRO[owner]
@@ -1018,6 +1025,7 @@ public enum Regions {
             let target = targetPerNationRO[owner] ?? 1
             let tEffArea = nationTargetEffAreaRO[owner] ?? 1.0
             let floorA = tEffArea * 0.48
+            let hubFloor = 6.5 * cellArea
             var localClusters = [Cluster]()
             localClusters.reserveCapacity(m)
             for li in 0..<m {
@@ -1034,7 +1042,7 @@ public enum Regions {
                 ))
             }
             var liveLocal = m
-            if liveLocal > target {
+            if liveLocal > target || historical && liveLocal > 1 {
                 var edgeOwner = [EdgeID: Int](minimumCapacity: m * 2)
                 for li in 0..<m {
                     if let cf = cancelFlag, (li & 1023) == 0, cf.isCancelled { return [] }
@@ -1061,7 +1069,6 @@ public enum Regions {
                 var heap = Queue()
                 func offerLocal(_ aa: Int, _ bb: Int) {
                     let a = min(aa, bb), b = max(aa, bb)
-                    guard liveLocal > target else { return }
                     let x = localClusters[a], y = localClusters[b]
                     guard x.live, y.live, let border = x.adjacent[b] else { return }
                     let dx = x.x - y.x, dy = x.y - y.y
@@ -1082,7 +1089,16 @@ public enum Regions {
                     }
                     let regionPenalty: Double = (x.adminRegionHash != 0 && y.adminRegionHash != 0 && x.adminRegionHash != y.adminRegionHash) ? 2.8 : 1.0
                     let unitPenalty: Double = (x.adminUnitId != 0 && y.adminUnitId != 0 && x.adminUnitId != y.adminUnitId) ? 12.5 : 1.0
-                    let cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor * anchorPenalty * regionPenalty * unitPenalty
+                    var cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor * anchorPenalty * regionPenalty * unitPenalty
+                    if historical, min(x.anchorPriority, y.anchorPriority) < 2 {
+                        let (hub, neighbor) = x.anchorPriority > y.anchorPriority ? (x, y) : (y, x)
+                        if hub.anchorPriority >= 2, hub.area < hubFloor, authoredAnchors.indices.contains(hub.anchorIdx) {
+                            let anchor = authoredAnchors[hub.anchorIdx]
+                            let distance = hypot(anchor.x - neighbor.x, anchor.y - neighbor.y)
+                            let mismatch = hub.adminUnitId != 0 && neighbor.adminUnitId != 0 && hub.adminUnitId != neighbor.adminUnitId
+                            cost = (1 + distance) * (mismatch ? 3 : 1) * (neighbor.anchorPriority > 0 ? 2 : 1) * 0.0001
+                        }
+                    }
                     heap.push(Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: cost))
                 }
                 for li in 0..<m {
@@ -1092,12 +1108,36 @@ public enum Regions {
                 }
                 var mergeSteps = 0
                 var ringScratch = MergeRingScratch()
-                while liveLocal > target, let e = heap.pop() {
+                func needsLand(_ index: Int) -> Bool {
+                    let cluster = localClusters[index]
+                    guard cluster.live, cluster.anchorPriority < 2, cluster.area < cellArea * 3 else { return false }
+                    if cluster.area < cellArea * 1.4 { return true }
+                    var firstSite: Int?
+                    for member in cluster.members {
+                        for site in faces[member].source where site >= 0 && site < pointCount && Int(ownerMask[site]) == owner {
+                            if let firstSite, firstSite != site { return false }
+                            firstSite = site
+                        }
+                    }
+                    return true
+                }
+                var compacting = false
+                while liveLocal > 1 {
+                    if liveLocal <= target && !compacting {
+                        guard historical else { break }
+                        compacting = true
+                        heap = Queue()
+                        for index in localClusters.indices where needsLand(index) {
+                            localClusters[index].adjacent.forEachKey { offerLocal(index, $0) }
+                        }
+                    }
+                    guard let e = heap.pop() else { break }
                     mergeSteps &+= 1
                     if let cf = cancelFlag, (mergeSteps & 1023) == 0, cf.isCancelled { return [] }
                     let ia = e.a, ib = e.b
                     guard localClusters[ia].live, localClusters[ib].live,
                           localClusters[ia].revision == e.ar, localClusters[ib].revision == e.br else { continue }
+                    if compacting && !needsLand(ia) && !needsLand(ib) { continue }
                     if localClusters[ia].anchorPriority >= 2 && localClusters[ib].anchorPriority >= 2 { continue }
                     let sharedEdgesCount = localClusters[ia].adjacent[ib]?.edges ?? 0
                     if sharedEdgesCount > 0 && localClusters[ia].ring.count + localClusters[ib].ring.count - 2 * sharedEdgesCount > ringVertexCap { continue }
@@ -1156,9 +1196,9 @@ public enum Regions {
                         localClusters[j].adjacent.delete(ib)
                         localClusters[j].adjacent.set(ia, next)
                     }
-                    if liveLocal > target {
+                    if liveLocal > target || compacting {
                         localClusters[ia].adjacent.forEachKey { j in
-                            offerLocal(ia, j)
+                            if !compacting || needsLand(ia) || needsLand(j) { offerLocal(ia, j) }
                         }
                     }
                 }
@@ -1195,7 +1235,17 @@ public enum Regions {
         merged.reserveCapacity(requestedTotal + 16)
         for arr in perOwnerOutputs { merged.append(contentsOf: arr) }
         guard !merged.isEmpty else { return nil }
-        merged.sort { $0.leadFace < $1.leadFace }
+        if historicalRegion == .eastAsiaJapan && !authoredAnchors.isEmpty {
+            func strategicOrder(_ region: NationRegionOut) -> (Int, Int, Int) {
+                guard authoredAnchors.indices.contains(region.anchorIdx), authoredAnchors[region.anchorIdx].tier != .prefecture else {
+                    return (Int.max, Int.max, region.leadFace)
+                }
+                return (region.owner, region.anchorIdx, region.leadFace)
+            }
+            merged.sort { strategicOrder($0) < strategicOrder($1) }
+        } else {
+            merged.sort { $0.leadFace < $1.leadFace }
+        }
 
         let rCount = merged.count
         var faceToRegion = [Int](repeating: -1, count: faces.count)
@@ -1250,7 +1300,7 @@ public enum Regions {
             let nbs = adjSets[ri].sorted()
             regions.append(Region(ring: c.ring, area: c.area, center: middle(faces[best].ring), height: c.height, members: c.members, neighbors: nbs))
             owners.append(c.owner)
-            anchoredNames.append(anchorObj?.name)
+            anchoredNames.append(anchorObj?.tier == .prefecture && adminUnitIds != nil ? nil : anchorObj?.name)
         }
         return regions.isEmpty ? nil : (regions, owners, faces, anchoredNames)
     }

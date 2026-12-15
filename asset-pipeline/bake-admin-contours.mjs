@@ -17,18 +17,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const HYDRO_SRC = path.join(REPO_ROOT, '.autopilot', 'hotpack-v6-src');
-const GIS_SRC = path.join(REPO_ROOT, '.autopilot', 'gis-cache');
+function sourceRoot() {
+  const roots = [process.env.LGJ_MAIN_REPO, REPO_ROOT];
+  if (fs.existsSync(path.join(REPO_ROOT, '.git'))) {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    roots.push(path.dirname(common.trim()));
+  }
+  return roots.find(root => root && ['gis-cache', 'hotpack-v6-src'].every(dir => fs.existsSync(path.join(root, '.autopilot', dir)))) ?? REPO_ROOT;
+}
+
+export const AUTOPILOT_ROOT = sourceRoot();
+export const HYDRO_SRC = path.join(AUTOPILOT_ROOT, '.autopilot', 'hotpack-v6-src');
+export const GIS_SRC = path.join(AUTOPILOT_ROOT, '.autopilot', 'gis-cache');
 const OUT_PATH = path.join(REPO_ROOT, 'ios-native', 'Resources', 'HistoricalAtlas', 'admin_atlas_v1.lga1');
 
 const W = 1600;
 const H = 900;
 
 // 与 HistoricalBasemaps.swift `HistoricalRegion` 经纬度与边距 100% 一致
-const REGIONS = [
+export const REGIONS = [
   { name: 'huaxia', lonMin: 95.5, lonMax: 129.0, latMin: 18.0, latMax: 44.5, pad: 0.025 },
   { name: 'china', lonMin: 73.0, lonMax: 146.5, latMin: 17.5, latMax: 54.0, pad: 0.025 },
   { name: 'europe', lonMin: -11.5, lonMax: 46.5, latMin: 34.5, latMax: 67.5, pad: 0.025 },
@@ -80,14 +91,14 @@ function makeProjector(reg) {
   ];
 }
 
-function featurePolygons(geom) {
+export function featurePolygons(geom) {
   if (!geom || !geom.coordinates) return [];
   if (geom.type === 'Polygon') return [geom.coordinates];
   if (geom.type === 'MultiPolygon') return geom.coordinates;
   return [];
 }
 
-function ringBBox(ring) {
+export function ringBBox(ring) {
   let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
   for (let i = 0; i < ring.length; i += 1) {
     const x = ring[i][0], y = ring[i][1];
@@ -135,8 +146,8 @@ function rasterizePolygon(poly, proj, outBuf, value, onlyWhereMask = null, minMa
     }
   }
   if (edges.length === 0) return false;
-  const yStart = Math.max(0, Math.floor(minY));
-  const yEnd = Math.min(H - 1, Math.ceil(maxY));
+  const yStart = Math.max(proj.top, Math.floor(minY));
+  const yEnd = Math.min(proj.bottom, Math.ceil(maxY));
   if (yStart > yEnd) return false;
 
   const xs = [];
@@ -154,8 +165,8 @@ function rasterizePolygon(poly, proj, outBuf, value, onlyWhereMask = null, minMa
     xs.sort((a, b) => a - b);
     const rowOff = y * W;
     for (let k = 0; k + 1 < xs.length; k += 2) {
-      const x0 = Math.max(0, Math.ceil(xs[k] - 0.5));
-      const x1 = Math.min(W - 1, Math.floor(xs[k + 1] - 0.5));
+      const x0 = Math.max(proj.left, Math.ceil(xs[k] - 0.5));
+      const x1 = Math.min(proj.right, Math.floor(xs[k + 1] - 0.5));
       if (x0 > x1) continue;
       if (onlyWhereMask) {
         for (let x = x0; x <= x1; x += 1) {
@@ -224,7 +235,7 @@ function encodeNames(names) {
   return Buffer.concat(chunks);
 }
 
-function loadGeoPolys(filePath, tagFn) {
+export function loadGeoPolys(filePath, tagFn) {
   const json = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   const out = [];
   for (const f of json.features || []) {
@@ -240,10 +251,31 @@ function loadGeoPolys(filePath, tagFn) {
 }
 
 function overlaps(bb, reg) {
-  // 留足 16:9 画布投影自适应扩展边距（防止欧亚/东南亚边缘州区被 bbox 预筛漏掉）
-  const pad = 28.0;
-  return bb[1] >= reg.lonMin - pad && bb[0] <= reg.lonMax + pad
-    && bb[3] >= reg.latMin - pad && bb[2] <= reg.latMax + pad;
+  return bb[1] >= reg.lonMin && bb[0] <= reg.lonMax && bb[3] >= reg.latMin && bb[2] <= reg.latMax;
+}
+
+const excluded = {
+  europe: new Set('AF UZ TM TJ KG PK IR IQ SA SY JO EG LY TN DZ MA KZ'.split(' ')),
+  mediterranean: new Set('AF UZ PK KZ TM TJ KG'.split(' ')),
+};
+
+const islandDistricts = [
+  ['JP-42', 129.36, 34.50, '对马市'], ['JP-42', 129.26, 34.21, '对马市'],
+  ['JP-42', 129.72, 33.78, '壹岐市'], ['JP-42', 129.46, 33.32, '平户市'],
+  ['JP-15', 138.39, 38.05, '佐渡市'], ['JP-37', 134.27, 34.49, '小豆郡'],
+  ['JP-32', 133.28, 36.25, '隐岐郡'], ['JP-32', 133.02, 36.08, '隐岐郡'],
+  ['JP-01', 139.49, 42.15, '奥尻町'], ['JP-13', 139.40, 34.74, '大岛町'],
+  ['JP-13', 139.80, 33.10, '八丈町'], ['JP-13', 139.53, 34.08, '三宅村'],
+];
+
+function adminUnit(item, reg) {
+  if (excluded[reg.name]?.has(item.sortIso)) return null;
+  if (reg.name !== 'japan_detail') return item;
+  if (item.sortIso !== 'JP') return null;
+  const [west, east, south, north] = item.bb;
+  const district = islandDistricts.find(([code, lon, lat]) => item.code === code &&
+    west <= lon && lon <= east && south <= lat && lat <= north && east - west < 0.6);
+  return district ? { ...item, key: `${item.key}:${district[3]}`, name: district[3] } : item;
 }
 
 function main() {
@@ -252,6 +284,7 @@ function main() {
   const b1000 = loadGeoPolys(path.join(HYDRO_SRC, 'ne_10m_bathymetry_J_1000.geojson'), () => ({ code: 11 }));
   const b200 = loadGeoPolys(path.join(HYDRO_SRC, 'ne_10m_bathymetry_K_200.geojson'), () => ({ code: 16 }));
   const land = loadGeoPolys(path.join(HYDRO_SRC, 'ne_10m_land.geojson'), () => ({ code: 20 }));
+  const lakes = loadGeoPolys(path.join(HYDRO_SRC, 'ne_10m_lakes.geojson'), props => props.featurecla === 'Reservoir' ? null : { code: 16 });
 
   const neAdm1 = loadGeoPolys(path.join(GIS_SRC, 'ne_10m_admin_1.geojson'), (p) => {
     const iso = String(p.iso_a2 || '').toUpperCase();
@@ -261,7 +294,7 @@ function main() {
     if (!key) return null;
     const rawName = p.name_zh || p.name_zht || p.name || '';
     const name = cleanAdminName(rawName);
-    return { key: `ne:${key}`, name: name || String(p.name || '').slice(0, 18), sortIso: iso };
+    return { key: `ne:${key}`, code: p.iso_3166_2, name: name || String(p.name || '').slice(0, 18), sortIso: iso };
   });
 
   const cnCities = loadGeoPolys(path.join(GIS_SRC, 'cn_prefectures.json'), (p) => {
@@ -282,7 +315,8 @@ function main() {
   });
 
   const allAdmin = [...neAdm1, ...cnCities];
-  allAdmin.sort((a, b) => a.key.localeCompare(b.key));
+  allAdmin.sort((first, second) => Number(first.key.startsWith('cn:')) - Number(second.key.startsWith('cn:')) ||
+    (first.key < second.key ? -1 : first.key > second.key ? 1 : 0));
   console.log(`Loaded polygons: land=${land.length}, b200=${b200.length}, b1000=${b1000.length}, b2000=${b2000.length}, neAdm1=${neAdm1.length}, cnCities=${cnCities.length}`);
 
   const depthBuf = new Uint8Array(W * H);
@@ -294,6 +328,10 @@ function main() {
 
   for (const reg of REGIONS) {
     const proj = makeProjector(reg);
+    const [left, top] = proj(reg.lonMin, reg.latMax);
+    const [right, bottom] = proj(reg.lonMax, reg.latMin);
+    Object.assign(proj, { left: Math.ceil(left - 0.5), top: Math.ceil(top - 0.5),
+      right: Math.floor(right - 0.5), bottom: Math.floor(bottom - 0.5) });
     // 默认 0 = 深海 (>2000m)；依次叠加 2000m(5) -> 1000m(11) -> 200m(16) -> 陆地(20)
     // 注意：Natural Earth bathymetry 多边形表示“深度 >= X m”的海盆，因此反向覆盖：
     // 先全图置 16 (0..200m 浅海陆棚)，再用 K_200 涂 12、J_1000 涂 7、I_2000 涂 3，最后用 ne_10m_land 涂 20！
@@ -302,12 +340,15 @@ function main() {
     for (const item of b1000) if (overlaps(item.bb, reg)) rasterizePolygon(item.poly, proj, depthBuf, 7);
     for (const item of b2000) if (overlaps(item.bb, reg)) rasterizePolygon(item.poly, proj, depthBuf, 3);
     for (const item of land) if (overlaps(item.bb, reg)) rasterizePolygon(item.poly, proj, depthBuf, 20);
+    for (const item of lakes) if (overlaps(item.bb, reg)) rasterizePolygon(item.poly, proj, depthBuf, 16);
 
     adminBuf.fill(0);
     const keyToId = new Map();
     const names = [];
-    for (const item of allAdmin) {
-      if (!overlaps(item.bb, reg)) continue;
+    for (const polygon of allAdmin) {
+      if (!overlaps(polygon.bb, reg)) continue;
+      const item = adminUnit(polygon, reg);
+      if (!item) continue;
       let id = keyToId.get(item.key);
       if (id === undefined) {
         if (names.length >= 65530) continue;
@@ -405,4 +446,4 @@ function main() {
   console.log(`Wrote ${path.relative(REPO_ROOT, OUT_PATH)}: ${(out.length / 1024 / 1024).toFixed(2)} MB (${out.length} bytes)`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

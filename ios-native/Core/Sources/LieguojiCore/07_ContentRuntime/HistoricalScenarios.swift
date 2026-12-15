@@ -674,6 +674,7 @@ public enum HistoricalScenarios {
         ("府内", 131.61, 33.24), ("臼杵", 131.80, 33.12), ("中津", 131.19, 33.60), ("佐伯", 131.90, 32.96),
         ("延冈", 131.66, 32.58), ("佐土原", 131.47, 32.05), ("都城", 131.06, 31.72), ("鹿儿岛", 130.56, 31.60),
         ("内城", 130.57, 31.61), ("伊集院", 130.40, 31.63), ("对马", 129.29, 34.20), ("那霸", 127.68, 26.21),
+        ("石垣", 124.16, 24.34), ("西表", 123.81, 24.34), ("宫古岛", 125.28, 24.81), ("与那国", 122.99, 24.47),
         // 补齐 60K/120K 令制国城下町与支城（杜绝战国日本高精网格耗尽日本真地名）
         ("小牧山", 136.91, 35.29), ("长筱", 137.56, 34.92), ("设乐原", 137.51, 34.90), ("墨俣", 136.68, 35.37),
         ("岩村", 137.44, 35.36), ("苗木", 137.49, 35.51), ("高天神", 138.03, 34.70), ("二俣", 137.81, 34.86),
@@ -763,7 +764,8 @@ public enum HistoricalScenarios {
         seeds: [Int],
         width: Double,
         height: Double,
-        anchoredNames: [String?]? = nil
+        anchoredNames: [String?]? = nil,
+        adminUnitIds: [UInt16]? = nil, adminNames: [String]? = nil, cellProvinces: [Int]? = nil
     ) -> [String] {
         guard !regions.isEmpty else { return [] }
         let nationCount = min(scenario.nations.count, seeds.count)
@@ -981,6 +983,10 @@ public enum HistoricalScenarios {
             if nid == "uk_1840" || nid == "uk_1894" { return ["HK", "IN", "PK", "BD", "MM", "MY", "SG", "BN"] }
             if nid == "uk_india" || nid == "uk_burma" { return ["IN", "PK", "BD", "MM", "NP", "BT", "HK"] }
             if nid == "uk_malaya" { return ["MY", "SG", "BN"] }
+            if nid == "malaya_uk" { return ["MY", "SG", "BN", "HK"] }
+            if nid == "india_uk" { return ["IN", "BD", "PK"] }
+            if nid == "burma_uk" { return ["MM"] }
+            if nid == "usa" && scenario.region == .eastAsiaJapan { return ["PH", "GU", "MP", "FM", "PW"] }
             if nid == "england_crusade" { return ["GB", "IE", "CY", "IL", "PS"] }
             if idTokens.contains("uk") || nid.contains("brit") || nid.contains("england") {
                 return scenario.region == .world ? ["GB", "IE", "CY", "GI", "MT", "HK", "SG", "MY"] : ["GB", "IE", "CY", "GI", "MT"]
@@ -1085,6 +1091,26 @@ public enum HistoricalScenarios {
         }
 
         let provDomains: [DomainBucket] = regions.indices.map { domainForProvince(ri: $0) }
+        var localAdmin = [String](repeating: "", count: regions.count)
+        if let adminUnitIds, let adminNames, let cellProvinces, adminUnitIds.count == cellProvinces.count {
+            var votes = [[UInt16: Int]](repeating: [:], count: regions.count)
+            for (cell, province) in cellProvinces.enumerated() where regions.indices.contains(province) {
+                let unit = adminUnitIds[cell]
+                if unit > 0 && Int(unit) <= adminNames.count { votes[province][unit, default: 0] += 1 }
+            }
+            var winners = [(province: Int, support: Int)]()
+            for province in regions.indices where finalNames[province].isEmpty {
+                let domain = provDomains[province]
+                guard domain != .ancientChina, domain != .japanAncient, !isSengokuJapan,
+                      let winner = votes[province].max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }) else { continue }
+                let label = NamingCatalog.sanitizeMapCityName(eraCity(adminNames[Int(winner.key) - 1]))
+                guard !label.isEmpty, !label.contains("地区"), !label.contains(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }) else { continue }
+                localAdmin[province] = label
+                winners.append((province, winner.value))
+            }
+            winners.sort { $0.support == $1.support ? $0.province < $1.province : $0.support > $1.support }
+            for (province, _) in winners where claimName(localAdmin[province]) { finalNames[province] = localAdmin[province] }
+        }
 
         let maxGlobalDeg: Double = {
             switch scenario.region {
@@ -1098,7 +1124,6 @@ public enum HistoricalScenarios {
         // 预建按 ISO 分桶的洁净全球城市库，预解析时代城名/清洗名/得分加权，消除内层数千万次哈希/字符串清洗/log10/hypot！
         struct PreparedCity {
             let iso: String
-            let resolved: String
             let sanitized: String
             let lon: Double
             let lat: Double
@@ -1117,12 +1142,12 @@ public enum HistoricalScenarios {
             let resolved = eraCity(c.n)
             let pc = PreparedCity(
                 iso: iso,
-                resolved: resolved,
                 sanitized: NamingCatalog.sanitizeMapCityName(resolved),
                 lon: c.lon,
                 lat: c.lat,
                 bonus: min(0.24, popBoost + capBoost)
             )
+            guard !pc.sanitized.isEmpty else { continue }
             allCleanGlobal.append(pc)
             globalByISO[iso, default: []].append(pc)
         }
@@ -1185,7 +1210,7 @@ public enum HistoricalScenarios {
                 var pairs = [(ri: Int, name: String, score: Double)]()
                 for ri in regions.indices where finalNames[ri].isEmpty {
                     let bucket = provDomains[ri]
-                    if bucket == .ancientChina { continue } // 古代中国只取古名库，不混入现代译名
+                    if bucket == .ancientChina || bucket == .japanAncient { continue }
                     let g = provGeo[ri]
                     let allowed = allowedISOsForBucket(bucket)
                     var bestName = ""
@@ -1203,14 +1228,14 @@ public enum HistoricalScenarios {
                             guard d <= radius else { continue }
                             let score = d - c.bonus
                             guard score < bestScore else { continue }
-                            guard !usedNames.contains(c.resolved) else { continue }
+                            guard !usedNames.contains(c.sanitized) else { continue }
                             bestScore = score
-                            bestName = c.resolved
+                            bestName = c.sanitized
                         }
                     }
 
                     if !allowed.isEmpty {
-                        for iso in allowed {
+                        for iso in allowed.sorted() {
                             if let arr = globalByISO[iso] {
                                 consider(arr, radius: maxDeg)
                             }
@@ -1238,274 +1263,88 @@ public enum HistoricalScenarios {
         }
 
         // 第一轮：各专域精选名城最近对匹配
-        assignClosestPairsCurated(ancientChinaCities, maxDeg: 3.8) { $0 == .ancientChina }
+        var periodSites = ancientChinaCities
+        if isAncientChina {
+            for entry in modernChinaCities {
+                guard let lineage = EraCityNameResolver.lineage(for: entry.name),
+                      let era = lineage.spans.first(where: { $0.fromYear <= eraYear && eraYear <= $0.toYear }) else { continue }
+                periodSites.append((era.name, entry.lon, entry.lat))
+            }
+        }
+        assignClosestPairsCurated(periodSites, maxDeg: 3.8) { $0 == .ancientChina }
         assignClosestPairsCurated(modernChinaCities, maxDeg: 3.2) { $0 == .modernChina }
         assignClosestPairsCurated(sengokuJapanCities, maxDeg: 2.2) { $0 == .japanAncient }
         // 第二轮：严格 ISO 分桶的全球真实城市库匹配（日本只匹配 JP、中国只匹配 CN/TW/HK/MO、朝鲜只匹配 KR/KP）
         assignClosestPairsGlobalStrict(maxDeg: maxGlobalDeg)
+        assignClosestPairsCurated(modernChinaCities, maxDeg: 3.5) { $0 == .modernChina }
         // 第三轮：扩半径二次精选与同 ISO 兜底（仍严格锁定域边界，零跨国！）
-        assignClosestPairsCurated(ancientChinaCities, maxDeg: 7.5) { $0 == .ancientChina }
-        assignClosestPairsCurated(modernChinaCities, maxDeg: 6.5) { $0 == .modernChina }
-        assignClosestPairsCurated(sengokuJapanCities, maxDeg: 4.5) { $0 == .japanAncient || $0 == .japanModern }
-        assignClosestPairsGlobalStrict(maxDeg: maxGlobalDeg * 2.2)
+        assignClosestPairsCurated(periodSites, maxDeg: 5.0) { $0 == .ancientChina }
+        assignClosestPairsCurated(sengokuJapanCities, maxDeg: 3.5) { $0 == .japanAncient }
+        assignClosestPairsGlobalStrict(maxDeg: min(6, maxGlobalDeg * 1.3))
 
-        // 6. 极细粒度真地名区域池兜底（彻底替代「东/西/左/右/阴/阳」假名与跨国盲抓！）
-        // 所有池内词条均经真实地理核实、无数字、无拉丁字母、无行政后缀
-        let authenticChinaCounties: [String] = [
-            "蓟州", "遵化", "迁安", "滦州", "昌黎", "抚宁", "乐亭", "玉田", "丰润", "三河", "香河", "永清", "固安", "文安", "大城",
-            "易县城", "涞水", "涞源", "阜平", "曲阳", "唐尧", "望都", "安国", "高阳", "蠡吾", "博野", "深州", "安平", "饶阳", "武强",
-            "冀州", "枣强", "故城", "景州", "阜城", "泊头", "黄骅", "河间", "肃宁", "献城", "吴桥", "南皮", "盐山", "孟津", "偃师",
-            "巩义", "荥阳", "新密", "登封", "新郑", "中牟", "兰考", "杞城", "通许", "尉氏", "浚城", "滑城", "内黄", "汤阴", "林州",
-            "卫辉", "辉城", "获嘉", "原阳", "延津", "封丘", "长垣", "沁阳", "孟州", "温城", "武陟", "修武", "博爱", "济源", "禹州",
-            "长葛", "鄢陵", "襄城", "舞钢", "汝州", "郏城", "叶城", "鲁山", "宝丰", "舞阳", "临颍", "义马", "渑池", "卢氏", "陕州",
-            "泌阳", "确山", "遂平", "西平", "上蔡", "汝南", "平舆", "新蔡", "正阳", "项城", "商水", "沈丘", "郸城", "淮阳", "太康",
-            "扶沟", "西华", "鹿邑", "永城", "夏邑", "虞城", "民权", "宁陵", "睢城", "柘城", "潢川", "光山", "罗山", "息城", "淮滨",
-            "固始", "商城", "新野", "唐河", "社旗", "方城", "南召", "镇平", "内乡", "淅川", "西峡", "桐柏", "枣庄", "邹城", "曲阜",
-            "泗水", "微山", "鱼台", "金乡", "嘉祥", "汶上", "梁山", "新泰", "肥城", "宁阳", "东平", "荣成", "乳山", "文登", "龙口",
-            "莱阳", "招远", "栖霞", "海阳", "胶州", "平度", "莱西", "青州", "诸城", "寿光", "安丘", "高密", "昌邑", "昌乐", "临朐",
-            "莒州", "五莲", "郯城", "兰陵", "沂水", "沂南", "平邑", "费城", "蒙阴", "莒南", "临沭", "乐陵", "禹城", "齐河", "平原",
-            "夏津", "武城", "庆云", "宁津", "临邑", "邹平", "博兴", "惠民", "阳信", "无棣", "广饶", "利津", "垦利", "巨野", "郓城",
-            "鄄城", "曹州", "单州", "成武", "东明", "常熟", "张家港", "太仓", "丹阳", "扬中", "句容", "仪征", "高邮", "宝应", "靖江",
-            "泰兴", "兴化", "如皋", "海安", "如东", "启东", "海门", "东台", "大丰", "建湖", "射阳", "阜宁", "滨海", "响水", "涟水",
-            "盱眙", "金湖", "沭阳", "泗阳", "泗洪", "东海", "灌云", "灌南", "新沂", "睢宁", "沛城", "丰城", "慈溪", "奉化", "宁海",
-            "象山", "平湖", "海宁", "桐乡", "海盐", "嘉善", "德清", "长兴", "安吉", "诸暨", "嵊州", "新昌", "兰溪", "东阳", "永康",
-            "武义", "浦江", "磐安", "江山", "常山", "开化", "龙游", "乐清", "平阳", "苍南", "永嘉", "泰顺", "文成", "温岭", "玉环",
-            "天台", "仙居", "三门", "龙泉", "青田", "缙云", "遂昌", "松阳", "云和", "庆元", "建德", "桐庐", "淳安", "临安", "巢湖",
-            "肥东", "肥西", "长丰", "庐江", "无为", "南陵", "繁昌", "当涂", "含山", "和州", "怀远", "五河", "固镇", "凤台", "寿州",
-            "天长", "明光", "来安", "全椒", "定远", "凤阳", "界首", "临泉", "太和", "阜南", "颍上", "砀山", "萧城", "灵璧", "泗城",
-            "涡阳", "蒙城", "利辛", "舒城", "霍邱", "金寨", "霍山", "桐城", "潜山", "怀宁", "太湖", "宿松", "望江", "岳西", "宁国",
-            "广德", "郎溪", "泾城", "绩溪", "旌德", "歙城", "休宁", "黟城", "祁门", "青阳", "石台", "东至", "枞阳", "瑞昌", "共青城",
-            "庐山", "永修", "德安", "都昌", "湖口", "彭泽", "修水", "武宁", "乐平", "浮梁", "贵溪", "余江", "德兴", "玉山", "铅山",
-            "横峰", "弋阳", "余干", "鄱阳", "万年", "婺源", "南城", "黎川", "南丰", "崇仁", "乐安", "宜黄", "金溪", "资溪", "广昌",
-            "樟树", "丰城", "高安", "奉新", "万载", "上高", "宜丰", "靖安", "铜鼓", "井冈", "泰和", "遂川", "万安", "永丰", "永新",
-            "吉水", "峡江", "新干", "安福", "瑞金", "龙南", "信丰", "大余", "上犹", "崇义", "安远", "定南", "全南", "宁都", "于都",
-            "兴国", "会昌", "寻乌", "石城", "福清", "闽侯", "连江", "罗源", "闽清", "永泰", "平潭", "福安", "福鼎", "霞浦", "古田",
-            "屏南", "寿宁", "周宁", "柘荣", "仙游", "石狮", "晋江", "南安", "惠安", "安溪", "永春", "德化", "龙海", "云霄", "漳浦",
-            "诏安", "长泰", "东山", "南靖", "平和", "华安", "永安", "明溪", "清流", "宁化", "大田", "尤溪", "沙州", "将乐", "泰宁",
-            "建宁", "邵武", "武夷山", "建瓯", "建阳", "顺昌", "浦城", "光泽", "松溪", "政和", "漳平", "长汀", "永定", "上杭", "武平",
-            "连城", "大冶", "阳新", "丹江口", "郧西", "竹山", "竹溪", "房州", "宜都", "当阳", "枝江", "远安", "兴山", "秭归", "长阳",
-            "五峰", "老河口", "谷城", "保康", "南漳", "宜城", "钟祥", "京山", "沙洋", "应城", "安陆", "汉川", "孝昌", "大悟", "云梦",
-            "石首", "洪湖", "松滋", "公安", "监利", "江陵", "麻城", "武穴", "团风", "红安", "罗田", "英山", "浠水", "蕲春", "黄梅",
-            "嘉鱼", "通城", "崇阳", "通山", "广水", "利川", "建始", "巴东", "宣恩", "咸丰", "来凤", "鹤峰", "潜江", "神农架", "浏阳",
-            "宁乡", "醴陵", "攸城", "茶陵", "炎陵", "湘乡", "韶山", "耒阳", "常宁", "衡南", "衡山", "衡东", "祁东", "武冈", "邵东",
-            "新邵", "隆回", "洞口", "绥宁", "新宁", "城步", "汨罗", "临湘", "华容", "湘阴", "平江", "津市", "安乡", "汉寿", "澧州",
-            "临澧", "桃源", "石门", "慈利", "桑植", "沅江", "南洲", "桃江", "安化", "资兴", "桂阳", "宜章", "永兴", "嘉禾", "临武",
-            "汝城", "桂东", "安仁", "祁阳", "东安", "双牌", "道州", "江永", "宁远", "蓝山", "新田", "江华", "洪江", "沅陵", "辰溪",
-            "溆浦", "会同", "麻阳", "新晃", "芷江", "靖州", "通道", "冷水江", "涟源", "双峰", "新化", "泸溪", "凤凰", "花垣", "保靖",
-            "古丈", "永顺", "龙山", "从化", "增城", "乐昌", "南雄", "始兴", "仁化", "翁源", "新丰", "乳源", "台山", "开平", "鹤山",
-            "恩平", "廉江", "雷州", "吴川", "遂溪", "徐闻", "高州", "化州", "信宜", "四会", "广宁", "怀集", "封开", "德庆", "博罗",
-            "惠东", "龙门", "兴宁", "大埔", "丰顺", "五华", "平远", "蕉岭", "陆丰", "海丰", "陆河", "阳春", "阳西", "英德", "连州",
-            "佛冈", "阳山", "连山", "连南", "饶平", "普宁", "揭西", "惠来", "罗定", "新兴", "郁南", "云浮", "琼海", "万宁", "东方",
-            "五指山", "定安", "屯昌", "澄迈", "临高", "白沙", "昌江", "乐东", "陵水", "保亭", "琼中",
-        ]
-        let authenticJapanTowns: [String] = [
-            "根室", "纹别", "留萌", "夕张", "美呗", "芦别", "赤平", "三笠", "泷川", "砂川", "歌志内", "深川", "富良野", "登别", "惠庭",
-            "伊达", "北广岛", "石狩", "北斗", "名寄", "士别", "稚内", "江别", "千岁", "五所川原", "黑石", "十和田", "三泽", "陆奥", "津轻",
-            "平川", "宫古", "大船渡", "久慈", "远野", "陆前高田", "釜石", "二户", "八幡平", "奥州", "泷泽", "盐灶", "白石", "名取", "角田",
-            "多贺城", "岩沼", "登米", "栗原", "东松岛", "大崎", "富谷", "男鹿", "汤泽", "鹿角", "由利本庄", "潟上", "大仙", "北秋田", "仙北",
-            "寒河江", "上山", "村山", "长井", "天童", "东根", "尾花泽", "南阳", "喜多方", "须贺川", "相马", "二本松", "田村", "南相马", "伊达福岛",
-            "本宫", "结城", "龙崎", "下妻", "常总", "常陆太田", "高萩", "北茨城", "笠间", "取手", "牛久", "鹿嶋", "潮来", "守谷", "常陆大宫",
-            "那珂", "筑西", "坂东", "稻敷", "樱川", "神栖", "行方", "鉾田", "小美玉", "鹿沼", "真冈", "大田原", "矢板", "那须盐原", "樱城",
-            "那须乌山", "下野", "伊势崎", "太田", "沼田", "涩川", "藤冈", "富冈", "安中", "行田", "秩父", "饭能", "加须", "本庄", "东松山",
-            "狭山", "羽生", "鸿巢", "深谷", "上尾", "草加", "越谷", "蕨城", "户田", "入间", "朝霞", "志木", "和光", "新座", "桶川",
-            "久喜", "北本", "八潮", "富士见", "三乡", "莲田", "坂户", "幸手", "鹤岛", "日高", "吉川", "白冈", "茂原", "东金", "旭城",
-            "习志野", "柏城", "胜浦", "市原", "流山", "八千代", "我孙子", "鸭川", "镰谷", "君津", "富津", "浦安", "四街道", "袖浦", "八街",
-            "印西", "白井", "富里", "南房总", "匝瑳", "香取", "山武", "夷隅", "大网白里", "武藏野", "三鹰", "青梅", "府中", "昭岛", "调布",
-            "町田", "小金井", "小平", "日野", "东村山", "国分寺", "国立", "福生", "狛江", "清濑", "东久留米", "多摩", "稻城", "羽村", "西东京",
-            "茅崎", "逗子", "三浦", "秦野", "大和", "伊势原", "海老名", "座间", "南足柄", "绫濑", "小千谷", "加茂", "十日町", "见附", "燕城",
-            "糸鱼川", "妙高", "五泉", "阿贺野", "鱼沼", "南鱼沼", "胎内", "滑川", "黑部", "砺波", "小矢部", "南砺", "射水", "珠洲", "加贺",
-            "羽咋", "白山", "能美", "野野市", "大野", "胜山", "鲭江", "芦原", "越前", "坂井", "都留", "山梨", "大月", "韮崎", "南阿尔卑斯",
-            "北杜", "甲斐", "笛吹", "上野原", "甲州", "须坂", "小诸", "驹根", "中野", "大町", "茅野", "盐尻", "千曲", "东御", "安昙野",
-            "关城", "中津川", "美浓", "瑞浪", "羽岛", "惠那", "美浓加茂", "土岐", "各务原", "可儿", "山县城", "瑞穗", "飞驒", "本巢", "郡上",
-            "下吕", "海津", "岛田", "富士", "藤枝", "御殿场", "袋井", "裾野", "湖西", "伊豆", "御前崎", "菊川", "牧之原", "碧南", "刈谷",
-            "安城", "西尾", "蒲郡", "常滑", "江南", "小牧", "稻泽", "新城", "东海", "大府", "知多", "知立", "尾张旭", "高滨", "岩仓",
-            "丰明", "日进", "田原", "爱西", "清须", "北名古屋", "弥富", "长久手", "名张", "尾鹫", "龟山", "熊野", "伊奈", "志摩", "伊贺",
-            "近江八幡", "守山", "栗东", "甲贺", "野洲", "湖南", "高岛", "东近江", "米原", "绫部", "城阳", "向日", "长冈京", "八幡", "京田边",
-            "京丹后", "南丹", "木津川", "池田", "吹田", "泉大津", "贝冢", "守口", "茨木", "八尾", "泉佐野", "富田林", "寝屋川", "河内长野", "松原",
-            "大东", "和泉", "箕面", "柏原", "羽曳野", "门真", "摄津", "高石", "藤井寺", "泉南", "四条畷", "交野", "阪南", "相生", "加古川",
-            "宝冢", "三木", "高砂", "川西", "小野", "三田", "加西", "丹波筱山", "养父", "丹波", "南淡路", "朝来", "淡路", "宍粟", "加东",
-            "龙野", "大和高田", "大和郡山", "樱井", "五条", "御所", "生驹", "香芝", "葛城", "宇陀", "海南", "桥本", "有田", "御坊", "纪之川",
-            "岩出", "境港", "安来", "江津", "云南市", "玉野", "笠冈", "井原", "总社", "高梁", "新见", "备前", "濑户内", "赤磐", "真庭",
-            "美作", "浅口", "竹原", "府中广岛", "三次", "庄原", "大竹", "东广岛", "廿日市", "安芸高田", "江田岛", "光市", "长门", "柳井", "美祢",
-            "周南", "山阳小野田", "小松岛", "阿南", "吉野川", "阿波", "美马", "三好", "坂出", "善通寺", "观音寺", "赞岐", "东香川", "三丰", "八幡浜",
-            "西条", "伊予", "四国中央", "西予", "东温", "室户", "安芸", "南国", "土佐", "须崎", "宿毛", "土佐清水", "四万十", "香南", "香美",
-            "直方", "饭冢", "田川", "八女", "筑后", "大川", "行桥", "丰前", "中间", "小郡", "筑紫野", "春日", "大野城", "宗像", "太宰府",
-            "古贺", "福津", "浮羽", "宫若", "嘉麻", "朝仓", "三山", "糸岛", "多久", "武雄", "鹿岛", "小城", "嬉野", "神埼", "松浦", "对马",
-            "壹岐", "西海", "云仙", "南岛原", "荒尾", "水俣", "玉名", "山鹿", "菊池", "宇土", "上天草", "宇城", "阿苏", "天草", "合志",
-            "日田", "津久见", "竹田", "丰后高田", "杵筑", "宇佐", "丰后大野", "由布", "国东", "小林", "日向", "串间", "西都", "虾野", "枕崎",
-            "阿久根", "出水", "垂水", "萨摩川内", "日置", "曾于", "市来串木野", "南萨摩", "志布志", "奄美", "南九州", "伊佐", "姶良", "宜野湾", "浦添",
-            "名护", "糸满", "冲绳", "丰见城", "宇流麻", "宫古岛", "南城",
-        ]
-        let authenticKoreaTowns: [String] = [
-            "坡州", "利川", "安城", "金浦", "华城", "杨州", "抱川", "骊州", "东海", "太白", "三陟", "堤川", "保宁", "瑞山", "论山",
-            "鸡龙", "唐津", "井邑", "金堤", "罗州", "光阳", "荣州", "永川", "尚州", "闻庆", "庆山", "沙川", "金海", "密阳", "巨济",
-            "梁山", "端川", "德川", "价川", "熙川", "满浦", "龟城", "平城", "松林", "文川", "新浦", "稳城", "茂山", "镜城", "明川",
-            "吉州", "北青", "高原", "阳德", "成川", "顺川", "肃川", "博川", "宣川", "铁山", "龙川", "碧潼", "楚山", "渭原", "慈城",
-        ]
-        let authenticEuroTowns: [String] = [
-            "巴登", "海尔布隆", "罗伊特林根", "普福尔茨海姆", "英戈尔施塔特", "班贝格", "拜罗伊特", "兰茨胡特", "罗森海姆", "肯普滕", "富尔达", "马尔堡", "吉森", "锡根", "帕德博恩",
-            "奥斯纳布吕克", "奥尔登堡", "埃姆登", "威廉港", "不来梅港", "吕讷堡", "策勒", "希尔德斯海姆", "沃尔夫斯堡", "萨尔茨吉特", "诺伊斯", "克雷费尔德", "门兴格拉德巴赫", "勒沃库森", "索林根",
-            "雷姆沙伊德", "哈根", "哈姆", "盖尔森基兴", "奥伯豪森", "米尔海姆", "雷克林豪森", "伊瑟隆", "施特拉尔松德", "格赖夫斯瓦尔德", "维斯马", "新勃兰登堡", "波茨坦", "勃兰登堡", "德绍",
-            "施滕达尔", "哈尔伯施塔特", "格拉", "哥达", "艾森纳赫", "苏尔", "普劳恩", "包岑", "格尔利茨", "弗莱贝格", "梅泽堡", "佩皮尼昂", "纳博讷", "贝济耶", "尼姆",
-            "瓦朗斯", "尚贝里", "阿讷西", "布雷斯堡", "马孔", "索恩河畔沙隆", "欧塞尔", "讷韦尔", "布尔日", "沙托鲁", "布卢瓦", "沙特尔", "埃夫勒", "博韦", "阿拉斯",
-            "瓦朗谢讷", "杜埃", "康布雷", "圣康坦", "拉昂", "苏瓦松", "沙勒维尔", "巴勒迪克", "埃皮纳勒", "米卢斯", "昂热", "勒芒", "拉瓦勒", "瓦讷", "洛里昂",
-            "坎佩尔", "圣布里厄", "阿朗松", "利雪", "迪耶普", "滨海布洛涅", "滨海卡昂", "尼奥尔", "昂古莱姆", "佩里格", "阿让", "蒙托邦", "罗德兹", "阿尔比", "卡斯特尔",
-            "波城", "塔布", "巴约讷", "达克斯", "卡尔卡松", "加普", "土伦港", "戛纳", "昂蒂布", "格拉斯", "阿雅克肖", "巴斯蒂亚", "约克", "赫尔", "米德尔斯堡",
-            "桑德兰", "卡莱尔", "兰开斯特", "普雷斯顿", "布莱克浦", "切斯特", "什鲁斯伯里", "赫里福德", "伍斯特", "格洛斯特", "巴斯", "埃克塞特", "普利茅斯", "特鲁罗", "伯恩茅斯",
-            "朴茨茅斯", "南安普敦", "温彻斯特", "布莱顿", "黑斯廷斯", "多佛", "坎特伯雷", "伊普斯维奇", "诺里奇", "彼得伯勒", "剑桥", "牛津", "雷丁", "北安普敦", "考文垂",
-            "德比", "诺丁汉", "林肯", "斯托克", "伍尔弗汉普顿", "加的夫", "斯旺西", "阿伯里斯特威斯", "班戈", "阿伯丁", "邓迪", "珀斯", "因弗内斯", "斯特灵", "邓弗里斯",
-        ]
-        let authenticRussianTowns: [String] = [
-            "特维尔", "雅罗斯拉夫尔", "科斯特罗马", "伊万诺沃", "弗拉基米尔", "梁赞", "图拉", "卡卢加", "奥廖尔", "库尔斯克", "别尔哥罗德", "坦波夫", "利佩茨克", "奔萨", "萨兰斯克",
-            "乌里扬诺夫斯克", "切博克萨雷", "约什卡尔奥拉", "基洛夫", "伊热夫斯克", "彼尔姆", "库尔干", "秋明", "托博尔斯克", "巴尔瑙尔", "比斯克", "克麦罗沃", "新库兹涅茨克", "阿巴坎", "克孜勒",
-            "布拉茨克", "安加尔斯克", "乌兰乌德", "涅尔琴斯克", "布拉戈维申斯克", "比罗比詹", "共青城", "尼古拉耶夫斯克", "纳霍德卡", "乌苏里斯克", "南萨哈林斯克", "马加丹", "雅库茨克", "沃洛格达", "切列波韦茨",
-            "彼得罗扎沃茨克", "普斯科夫", "大诺夫哥罗德", "阿尔汉格尔斯克", "瑟克特夫卡尔", "沃尔库塔", "阿斯特拉罕", "埃利斯塔", "斯塔夫罗波尔", "迈科普", "纳尔奇克", "弗拉季高加索", "马哈奇卡拉", "杰尔宾特", "新罗西斯克",
-        ]
-        let authenticSEATowns: [String] = [
-            "海防", "南定", "清化", "荣市", "岘港", "归仁", "芽庄", "大叻", "潘切", "美萩", "芹苴", "龙川", "迪石", "金瓯", "琅勃拉邦",
-            "沙湾拿吉", "巴色", "马德望", "暹粒", "磅湛", "西哈努克", "大城", "彭世洛", "南邦", "乌隆", "孔敬", "乌汶", "素叻他尼", "合艾", "普吉",
-            "毛淡棉", "勃生", "卑谬", "东枝", "腊戍", "八莫", "实兑", "土瓦", "丹老", "槟城", "怡保", "马六甲", "新山", "关丹", "哥打巴鲁",
-            "瓜拉登嘉楼", "诗巫", "美里", "山打根", "斗湖", "万隆", "三宝垄", "日惹", "梭罗", "玛琅", "井里汶", "茂物", "巨港", "巴东", "北干巴鲁",
-            "占碑", "班达亚齐", "楠榜", "坤甸", "马辰", "三马林达", "望加锡", "万鸦老", "巴鲁", "肯达里", "安汶", "古邦", "登巴萨", "马塔兰", "碧瑶",
-            "拉瓦格", "土格加劳", "安赫莱斯", "八打雁", "黎牙实比", "那牙", "怡朗", "巴科洛德", "独鲁万", "卡加延", "三宝颜", "将军城", "哥打巴托", "武端", "苏里高",
-        ].map { $0.replacingOccurrences(of: " ", with: "") }.filter { !$0.contains("T") }
-
-        var cursorCN = 0, cursorJP = 0, cursorKR = 0, cursorEU = 0, cursorRU = 0, cursorSEA = 0
-        func nextUnused(from pool: [String], cursor: inout Int) -> String? {
-            while cursor < pool.count {
-                let raw = NamingCatalog.sanitizeMapCityName(eraCity(pool[cursor]))
-                cursor += 1
-                if !raw.isEmpty && !usedNames.contains(raw) { return raw }
-            }
-            return nil
-        }
-
-        // 逐州终极兜底：严格按本州地理归属域抽取对应真实地名池，0 假名、0 跨国串名！
-        for ri in regions.indices where finalNames[ri].isEmpty {
-            let g = provGeo[ri]
-            let bucket = provDomains[ri]
-            let allowed = allowedISOsForBucket(bucket)
-            var picked: String? = nil
-
-            switch bucket {
-            case .ancientChina:
-                // 优先取古名库剩余真名，再取中国真实县城池
-                for item in ancientChinaCities {
-                    let nm = NamingCatalog.sanitizeMapCityName(eraCity(item.name))
-                    if !nm.isEmpty && !usedNames.contains(nm) { picked = nm; break }
-                }
-                if picked == nil { picked = nextUnused(from: authenticChinaCounties, cursor: &cursorCN) }
-            case .modernChina:
-                // 先在 CN/TW/HK/MO 城市库中按距离找最近未用城，再取中国真实县城池
-                var bestD = Double.infinity
-                for iso in ["CN", "TW", "HK", "MO"] {
-                    for c in (globalByISO[iso] ?? []) {
-                        let nm = c.sanitized
-                        guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
-                        let d = geoDist(g.lon, g.lat, c.lon, c.lat)
-                        if d < bestD { bestD = d; picked = nm }
-                    }
-                }
-                if picked == nil { picked = nextUnused(from: authenticChinaCounties, cursor: &cursorCN) }
-            case .japanAncient, .japanModern:
-                // 100% 仅从日本城市库 + 日本令制国城下町 + 日本真实市町池选取，绝不出现中国/朝鲜地名！
-                var bestD = Double.infinity
-                for c in (globalByISO["JP"] ?? []) {
-                    let nm = c.sanitized
-                    guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
-                    let d = geoDist(g.lon, g.lat, c.lon, c.lat)
-                    if d < bestD { bestD = d; picked = nm }
-                }
-                if picked == nil {
-                    for item in sengokuJapanCities {
-                        let nm = NamingCatalog.sanitizeMapCityName(eraCity(item.name))
-                        if !nm.isEmpty && !usedNames.contains(nm) { picked = nm; break }
-                    }
-                }
-                if picked == nil { picked = nextUnused(from: authenticJapanTowns, cursor: &cursorJP) }
-            case .korea:
-                var bestD = Double.infinity
-                for iso in ["KR", "KP"] {
-                    for c in (globalByISO[iso] ?? []) {
-                        let nm = c.sanitized
-                        guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
-                        let d = geoDist(g.lon, g.lat, c.lon, c.lat)
-                        if d < bestD { bestD = d; picked = nm }
-                    }
-                }
-                if picked == nil { picked = nextUnused(from: authenticKoreaTowns, cursor: &cursorKR) }
-            case .globalStrict:
-                // 优先本国 ISO 城市库按距离最近未用
-                if !allowed.isEmpty {
-                    var bestD = Double.infinity
-                    for iso in allowed {
-                        for c in (globalByISO[iso] ?? []) {
-                            let nm = c.sanitized
-                            guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
-                            let d = geoDist(g.lon, g.lat, c.lon, c.lat)
-                            if d < bestD { bestD = d; picked = nm }
-                        }
-                    }
-                }
-                // 次优：按地理大区真城兜底池（欧/俄/东南亚）
-                if picked == nil {
-                    if allowed.contains("RU") || (g.lon > 32.0 && g.lat > 47.0) {
-                        picked = nextUnused(from: authenticRussianTowns, cursor: &cursorRU)
-                    } else if g.lon >= -12.0 && g.lon <= 45.0 && g.lat >= 34.0 && g.lat <= 70.0 {
-                        picked = nextUnused(from: authenticEuroTowns, cursor: &cursorEU)
-                    } else if g.lon >= 92.0 && g.lon <= 142.0 && g.lat >= -10.0 && g.lat <= 24.0 {
-                        picked = nextUnused(from: authenticSEATowns, cursor: &cursorSEA)
-                    }
-                }
-                // 末级：仅在同一经纬度邻域（<= 14°）找最近未用真实城市，且严格禁止把中/日城名混入对方
-                if picked == nil {
-                    var bestD = 14.0
-                    let inChina = isGeoChinaDomain(g.lon, g.lat)
-                    let inJapan = isGeoJapanArchipelago(g.lon, g.lat)
-                    for c in allCleanGlobal {
-                        if abs(g.lat - c.lat) >= bestD { continue }
-                        let iso = c.iso
-                        if inChina && !["CN", "TW", "HK", "MO"].contains(iso) { continue }
-                        if inJapan && iso != "JP" { continue }
-                        let nm = c.sanitized
-                        guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
-                        let d = geoDist(g.lon, g.lat, c.lon, c.lat)
-                        if d < bestD { bestD = d; picked = nm }
-                    }
-                }
-                if picked == nil {
-                    picked = nextUnused(from: authenticEuroTowns, cursor: &cursorEU)
-                        ?? nextUnused(from: authenticRussianTowns, cursor: &cursorRU)
-                        ?? nextUnused(from: authenticSEATowns, cursor: &cursorSEA)
-                }
-            }
-
-            if let raw = picked {
-                let clean = NamingCatalog.sanitizeMapCityName(raw)
-                if !clean.isEmpty && usedNames.insert(clean).inserted {
-                    finalNames[ri] = clean
-                    continue
-                }
-            }
-
-            // 理论上千城池永不枯竭；极端防御仅从本国历史文化真实城名表选取
-            let own = owners.indices.contains(ri) ? owners[ri] : 0
-            let culture = activeSpecs.indices.contains(own) ? activeSpecs[own].culture : "chinese"
-            let culturePool = CreationNames.extraPlaces.first(where: { $0.culture == culture })?.names ?? authenticChinaCounties
-            if let hit = culturePool.first(where: {
-                let c = NamingCatalog.sanitizeMapCityName($0)
-                return !c.isEmpty && !usedNames.contains(c)
-            }) {
-                let clean = NamingCatalog.sanitizeMapCityName(hit)
-                usedNames.insert(clean)
-                finalNames[ri] = clean
+        for index in regions.indices where finalNames[index].isEmpty {
+            let geo = provGeo[index]
+            let domain = provDomains[index]
+            let allowed = allowedISOsForBucket(domain)
+            var nearby: [(name: String, distance: Double)] = []
+            if domain == .ancientChina || domain == .japanAncient {
+                let curated = domain == .ancientChina ? periodSites : sengokuJapanCities
+                nearby = curated.map { (eraCity($0.name), geoDist(geo.lon, geo.lat, $0.lon, $0.lat)) }
             } else {
-                let fallback = nextUnused(from: authenticChinaCounties, cursor: &cursorCN)
-                    ?? nextUnused(from: authenticJapanTowns, cursor: &cursorJP)
-                    ?? nextUnused(from: authenticEuroTowns, cursor: &cursorEU)
-                    ?? "安平"
-                usedNames.insert(fallback)
-                finalNames[ri] = fallback
+                let candidates = allowed.isEmpty ? allCleanGlobal : allowed.sorted().flatMap { globalByISO[$0] ?? [] }
+                nearby = candidates.map { ($0.sanitized, geoDist(geo.lon, geo.lat, $0.lon, $0.lat)) }
+            }
+            let radius = min(6, maxGlobalDeg * 1.5)
+            nearby.removeAll { $0.distance > radius || $0.name.isEmpty }
+            if case .globalStrict = domain, nearby.isEmpty {
+                for city in allCleanGlobal where abs(city.lat - geo.lat) <= 2.25 {
+                    let distance = geoDist(geo.lon, geo.lat, city.lon, city.lat)
+                    if distance <= 2.25 { nearby.append((city.sanitized, distance)) }
+                }
+            }
+            nearby.sort { $0.distance != $1.distance ? $0.distance < $1.distance : $0.name < $1.name }
+            if let hit = nearby.first(where: { claimName($0.name) }) {
+                finalNames[index] = hit.name
+                continue
+            }
+            var local = [localAdmin[index]] + nearby.prefix(8).map(\.name)
+            if domain == .ancientChina && nearby.count < 8 {
+                var watersheds = [(name: String, distance: Double)]()
+                for river in HistoricalGeography.realRivers {
+                    var closest = Double.infinity
+                    for point in river.points where abs(point.lat - geo.lat) <= radius {
+                        closest = min(closest, geoDist(geo.lon, geo.lat, point.lon, point.lat))
+                    }
+                    if closest <= radius { watersheds.append((river.name, closest)) }
+                }
+                watersheds.sort { $0.distance != $1.distance ? $0.distance < $1.distance : $0.name < $1.name }
+                local.append(contentsOf: watersheds.map(\.name))
+            }
+            var neighbors = [(index: Int, distance: Double)]()
+            for other in regions.indices where provDomains[other] == domain && !finalNames[other].isEmpty && !finalNames[other].contains("·") {
+                let distance = geoDist(geo.lon, geo.lat, provGeo[other].lon, provGeo[other].lat)
+                neighbors.append((other, distance))
+            }
+            neighbors.sort { $0.distance != $1.distance ? $0.distance < $1.distance : $0.index < $1.index }
+            for neighbor in neighbors where neighbor.distance <= radius {
+                local.append(finalNames[neighbor.index])
+                if local.count >= 20 { break }
+            }
+            var seen = Set<String>()
+            let distinct = local.filter { !$0.isEmpty && seen.insert($0).inserted }
+            if let name = distinct.first(where: claimName) { finalNames[index] = name; continue }
+            pairs: for district in distinct {
+                for locality in distinct where locality != district {
+                    let name = district + "·" + locality
+                    if claimName(name) { finalNames[index] = name; break pairs }
+                }
+            }
+            if finalNames[index].isEmpty {
+                let base = distinct.first ?? neighbors.first.map { finalNames[$0.index] } ?? scenario.title
+                for neighbor in neighbors where finalNames[neighbor.index] != base {
+                    let label = base + "·" + finalNames[neighbor.index]
+                    if claimName(label) { finalNames[index] = label; break }
+                }
             }
         }
 
@@ -2112,7 +1951,8 @@ public enum HistoricalScenarios {
                 let baseStr = Muster.legionStrength(pop, median: medPop)
                 let densityFactor = max(0.55, min(1.30, 0.72 + (pop / max(1.0, medPop)) * 0.28))
                 let strMult = max(0.55, min(2.25, indIdx.squareRoot() * mpScale * (0.65 + 0.35 * densityFactor)))
-                let troops = max(800, Int((Double(baseStr) * strMult / 100.0).rounded() * 100.0))
+                let saseboExpedition = specIdByNationId[nid] == "japan_1894" && cityNameByPid[pid] == "佐世保" && harborPids.contains(pid)
+                let troops = saseboExpedition ? 3_600 : max(800, Int((Double(baseStr) * strMult / 100.0).rounded() * 100.0))
 
                 let milLvl = WorldDepth.techLevel(r, nation: nid, branch: .military)
                 let uk = UnitKinds.pickForEra(era, culture: culture, id: armyId, techMil: milLvl, industryIndex: indIdx)

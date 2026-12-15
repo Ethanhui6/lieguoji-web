@@ -579,7 +579,14 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     }
   }
 
-  // 2. 基于真实 cities_zh.json + 剧本都城锚点烘焙历史人口密度（10..255）
+  return { ownerMask: smoothed, popDensity: bakeDensity(sc, bm, grid, cities), counts: Array.from(counts) };
+}
+
+export function bakeDensity(sc, bm, grid, cities) {
+  const { width, height, n, px, py } = grid;
+  const h = bm.heights;
+  const project = makeProjector(bm, width, height);
+  const minDim = Math.min(width, height);
   const hubs = [];
   for (const c of cities) {
     if (!c || !Number.isFinite(c.lon) || !Number.isFinite(c.lat)) continue;
@@ -645,50 +652,82 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     else popDensity[i] = Math.max(12, Math.min(255, Math.round(16 + (rawDens[i] / maxDens) * 239)));
   }
 
-  return { ownerMask: smoothed, popDensity, counts: Array.from(counts) };
+  return popDensity;
 }
 
-const rebakeArg = process.argv.find((a) => a.startsWith('--rebake='));
-const rebakeIds = new Set(rebakeArg ? rebakeArg.slice('--rebake='.length).split(',').filter(Boolean) : []);
-const tierArg = process.argv.find((a) => a.startsWith('--tier='));
-const tier = tierArg ? tierArg.slice('--tier='.length) : '20k';
+export { parseGrid20k, parseLGAB, parseLGHS, encodeLGHS, makeProjector, bakeScenarioMask };
 
-let gridPath = path.join(WORLD_DIR, 'grid20k.bin');
-let basemapPath = path.join(ATLAS_DIR, 'basemaps.bin');
-let scenariosPath = path.join(ATLAS_DIR, 'scenarios_gis.bin');
-if (tier === '60k' || tier === '120k') {
-  const hdRoot = path.join(REPO_ROOT, '.autopilot', 'hotpack-v7-build', 'HDMeshes');
-  gridPath = path.join(hdRoot, tier, `grid${tier}.bin`);
-  basemapPath = path.join(hdRoot, `basemaps_${tier}.bin`);
-  scenariosPath = path.join(hdRoot, `scenarios_gis_${tier}.bin`);
-} else if (tier !== '20k') {
-  throw new Error(`Unsupported --tier=${tier} (expected 20k|60k|120k)`);
+export function readSwiftScenarios() {
+  const swift = ['HistoricalScenarios', 'HistoricalScenariosExpansionV22', 'HistoricalScenariosExpansionV23']
+    .flatMap((name) => extractScenariosFromSwift(path.join(CORE_CONTENT_DIR, `${name}.swift`)));
+  const pack = path.join(CORE_CONTENT_DIR, '..', 'Resources', 'ContentPacks', 'historical_scenarios_v39.json');
+  const expansion = JSON.parse(fs.readFileSync(pack, 'utf8')).scenarios.map(({ id, region, year, nations }) => ({
+    id, region, year, nations: nations.map(nation => ({
+      id: nation.id, capLon: nation.capitalLon, capLat: nation.capitalLat, capName: nation.capitalName,
+      anchors: nation.anchors.map(anchor => ({ ...anchor, name: anchor.provinceName })),
+    })),
+  }));
+  return [...swift, ...expansion];
 }
 
-const grid = parseGrid20k(fs.readFileSync(gridPath));
-const { cellCount, basemaps } = parseLGAB(fs.readFileSync(basemapPath));
-if (grid.n !== cellCount) throw new Error(`Grid count ${grid.n} != basemap count ${cellCount}`);
-const existing = parseLGHS(fs.readFileSync(scenariosPath));
-const cities = JSON.parse(fs.readFileSync(path.join(ATLAS_DIR, 'cities_zh.json'), 'utf8'));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const rebakeArg = process.argv.find((a) => a.startsWith('--rebake='));
+  const rebakeIds = new Set(rebakeArg ? rebakeArg.slice('--rebake='.length).split(',').filter(Boolean) : []);
+  const tierArg = process.argv.find((a) => a.startsWith('--tier='));
+  const tier = tierArg ? tierArg.slice('--tier='.length) : '20k';
 
-const swiftFiles = [
-  path.join(CORE_CONTENT_DIR, 'HistoricalScenarios.swift'),
-  path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'),
-  path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV23.swift'),
-  path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV39.swift'),
-];
-const allSwiftScenarios = swiftFiles.flatMap(extractScenariosFromSwift);
-const swiftById = new Map(allSwiftScenarios.map((s) => [s.id, s]));
+  let gridPath = path.join(WORLD_DIR, 'grid20k.bin');
+  let basemapPath = path.join(ATLAS_DIR, 'basemaps.bin');
+  let scenariosPath = path.join(ATLAS_DIR, 'scenarios_gis.bin');
+  if (tier === '60k' || tier === '120k') {
+    const hdRoot = path.join(REPO_ROOT, '.autopilot', 'hotpack-v7-build', 'HDMeshes');
+    gridPath = path.join(hdRoot, tier, `grid${tier}.bin`);
+    basemapPath = path.join(hdRoot, `basemaps_${tier}.bin`);
+    scenariosPath = path.join(hdRoot, `scenarios_gis_${tier}.bin`);
+  } else if (tier !== '20k') {
+    throw new Error(`Unsupported --tier=${tier} (expected 20k|60k|120k)`);
+  }
 
-const outScenarios = [];
-const seenIds = new Set();
+  const grid = parseGrid20k(fs.readFileSync(gridPath));
+  const { cellCount, basemaps } = parseLGAB(fs.readFileSync(basemapPath));
+  if (grid.n !== cellCount) throw new Error(`Grid count ${grid.n} != basemap count ${cellCount}`);
+  const existing = parseLGHS(fs.readFileSync(scenariosPath));
+  const cities = JSON.parse(fs.readFileSync(path.join(ATLAS_DIR, 'cities_zh.json'), 'utf8'));
 
-// 保留既有 12 部核心剧本（仅当显式 --rebake 或 nationCount 变化时重烘）
-for (const old of existing.scenarios) {
-  const sw = swiftById.get(old.id);
-  if (sw && (rebakeIds.has(old.id) || old.nationCount !== sw.nations.length)) {
+  const allSwiftScenarios = readSwiftScenarios();
+  const swiftById = new Map(allSwiftScenarios.map((s) => [s.id, s]));
+
+  const outScenarios = [];
+  const seenIds = new Set();
+
+  // 保留既有 12 部核心剧本（仅当显式 --rebake 或 nationCount 变化时重烘）
+  for (const old of existing.scenarios) {
+    const sw = swiftById.get(old.id);
+    if (sw && (rebakeIds.has(old.id) || old.nationCount !== sw.nations.length)) {
+      const bm = basemaps.get(sw.region);
+      if (!bm) throw new Error(`Missing basemap for region ${sw.region}`);
+      const baked = bakeScenarioMask(sw, bm, grid, cities);
+      const minCells = Math.min(...baked.counts);
+      if (minCells <= 0) throw new Error(`Scenario ${sw.id} has 0-cell nation: ${baked.counts}`);
+      outScenarios.push({
+        id: sw.id,
+        region: sw.region,
+        nationCount: sw.nations.length,
+        ownerMask: baked.ownerMask,
+        popDensity: baked.popDensity,
+      });
+      console.log(`[REBAKED] ${sw.id} (${sw.region}) nations=${sw.nations.length} minCells=${minCells}`);
+    } else {
+      outScenarios.push(old);
+    }
+    seenIds.add(old.id);
+  }
+
+  // 补全所有缺失的扩展剧本（v22 4 部 + v23 8 部）
+  for (const sw of allSwiftScenarios) {
+    if (seenIds.has(sw.id)) continue;
     const bm = basemaps.get(sw.region);
-    if (!bm) throw new Error(`Missing basemap for region ${sw.region}`);
+    if (!bm) throw new Error(`Missing basemap for region ${sw.region} (${sw.id})`);
     const baked = bakeScenarioMask(sw, bm, grid, cities);
     const minCells = Math.min(...baked.counts);
     if (minCells <= 0) throw new Error(`Scenario ${sw.id} has 0-cell nation: ${baked.counts}`);
@@ -699,34 +738,13 @@ for (const old of existing.scenarios) {
       ownerMask: baked.ownerMask,
       popDensity: baked.popDensity,
     });
-    console.log(`[REBAKED] ${sw.id} (${sw.region}) nations=${sw.nations.length} minCells=${minCells}`);
-  } else {
-    outScenarios.push(old);
+    seenIds.add(sw.id);
+    console.log(`[BAKED]   ${sw.id} (${sw.region}) nations=${sw.nations.length} minCells=${minCells}`);
   }
-  seenIds.add(old.id);
-}
 
-// 补全所有缺失的扩展剧本（v22 4 部 + v23 8 部）
-for (const sw of allSwiftScenarios) {
-  if (seenIds.has(sw.id)) continue;
-  const bm = basemaps.get(sw.region);
-  if (!bm) throw new Error(`Missing basemap for region ${sw.region} (${sw.id})`);
-  const baked = bakeScenarioMask(sw, bm, grid, cities);
-  const minCells = Math.min(...baked.counts);
-  if (minCells <= 0) throw new Error(`Scenario ${sw.id} has 0-cell nation: ${baked.counts}`);
-  outScenarios.push({
-    id: sw.id,
-    region: sw.region,
-    nationCount: sw.nations.length,
-    ownerMask: baked.ownerMask,
-    popDensity: baked.popDensity,
-  });
-  seenIds.add(sw.id);
-  console.log(`[BAKED]   ${sw.id} (${sw.region}) nations=${sw.nations.length} minCells=${minCells}`);
+  const outBuf = encodeLGHS(cellCount, outScenarios);
+  const verify = parseLGHS(outBuf);
+  if (verify.scenarios.length !== outScenarios.length) throw new Error('LGHS verify count mismatch');
+  fs.writeFileSync(scenariosPath, outBuf);
+  console.log(`TOTAL ${path.basename(scenariosPath)} [${tier}]: ${outScenarios.length} scenarios, ${(outBuf.length / 1024).toFixed(1)} KB`);
 }
-
-const outBuf = encodeLGHS(cellCount, outScenarios);
-const verify = parseLGHS(outBuf);
-if (verify.scenarios.length !== outScenarios.length) throw new Error('LGHS verify count mismatch');
-fs.writeFileSync(scenariosPath, outBuf);
-console.log(`TOTAL ${path.basename(scenariosPath)} [${tier}]: ${outScenarios.length} scenarios, ${(outBuf.length / 1024).toFixed(1)} KB`);

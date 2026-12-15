@@ -142,6 +142,12 @@ function publishLeader(n, spec) {
 }
 
 function europe(roster, pack) {
+  for (const [id, index, age] of [['ww1_1914', 9, 33], ['ww2_eve_1936', 10, 55], ['ww2_europe_1939', 10, 59]]) {
+    amend(row(roster, id, index).founder, '威廉明娜', dateOfBirth(age, 1880, 8, 31))
+  }
+  for (const [id, age] of [['ww2_eve_1936', 39], ['ww2_europe_1939', 43]]) {
+    amend(row(roster, id, 17).founder, '夏洛特女大公', dateOfBirth(age, 1896, 1, 23))
+  }
   for (const [id, age] of [['ww2_eve_1936', 64], ['ww2_europe_1939', 68]]) {
     const france = row(roster, id, 3)
     leader(france, {
@@ -229,8 +235,165 @@ function europe(roster, pack) {
   }
 }
 
+// 填补缺失的继承人。即位年份只决定最早可用时间，不能取代事件强制换人。
+function record(n, {name, surname, given, title, age, birthYear, earliestYear, relationNote,
+                    role = 'Successor', ...dates}) {
+  const list = role === 'Successor' ? n.successors : n.notables
+  if (!list.some(p => p.name === name)) {
+    list.push({
+      name, surname, given, title, age, birthYear, earliestYear, relationNote, role,
+      military: 55, administrative: 65, diplomatic: 65, charisma: 60, traits: [], gender: 0,
+      ...dates,
+    })
+  }
+}
+
+function exclude(n, ...names) {
+  n.notables = n.notables.filter(p => !names.includes(p.name))
+  n.successors = n.successors.filter(p => !names.includes(p.name))
+}
+
+function asia(roster) {
+  const n31 = i => row(roster, 'china_1931', i)
+  const n37 = i => row(roster, 'china_1937', i)
+  const n41 = i => row(roster, 'ww2_asia_1941', i)
+  // 把名义元首、行政与军事职务分开。蒋中正在 1943 年才接任主席。
+  const roc = n37(0)
+  if (roc.founder.name !== '林森') {
+    const lin = roc.successors.find(p => p.name === '林森')
+    if (!lin || roc.founder.name !== '蒋中正') throw new Error('Unexpected ROC presidency in 1937')
+    const jiang = {...roc.founder, ...dateOfBirth(49, 1887, 10, 31), relationNote: '主持行政院及军事委员会'}
+    roc.founder = {...lin, role: 'Ruler'}
+    roc.successors = [{...jiang, role: 'Successor', title: '国民政府主席', earliestYear: 1943}]
+    roc.notables.unshift({...jiang, role: 'WarCommander', title: '行政院院长兼军事委员会委员长'})
+    Object.assign(roc.families.find(f => f.isRuling), {surname: '林', label: '国民政府主席府'})
+  }
+  for (const [n, age] of [[roc, 69], [n41(0), 73]]) {
+    amend(n.founder, '林森', {...dateOfBirth(age, 1868, 2, 11), relationNote: '国民政府主席'})
+  }
+  const jiang41 = n41(0).notables.find(p => p.name === '蒋中正')
+  if (jiang41 && !n41(0).successors.some(p => p.name === '蒋中正')) {
+    n41(0).successors.unshift({...jiang41, ...dateOfBirth(54, 1887, 10, 31), role: 'Successor',
+      title: '国民政府主席', earliestYear: 1943})
+  }
+  const titles = [
+    [n31(2), '毛泽东', '红一方面军总政治委员', '中央苏区领导人'],
+    [n31(4), '阎锡山', '晋绥地方首领', '晋绥军人物'],
+    [n31(6), '刘湘', '川军总司令', '四川地方军政首领'],
+    [n37(1), '毛泽东', '中央军委主席', '中共中央领导人'],
+    [n37(4), '德穆楚克栋鲁普', '德王', '伪蒙古军政府人物'],
+    [n37(5), '阎锡山', '太原绥靖公署主任', '晋绥军首领'],
+    [n37(6), '韩复榘', '山东省主席', '主政山东'],
+    [n37(7), '李宗仁', '桂系主政者', '新桂系首领'],
+    [n37(8), '刘湘', '四川省主席', '川军首领'],
+    [n37(9), '龙云', '云南省主席', '主政云南'],
+    [n37(10), '马步芳', '青海地方军政首领', '青海马家军人物'],
+    [n41(7), '道格拉斯·麦克阿瑟', '美国远东陆军总司令', '驻菲律宾'],
+    [row(roster, 'beifa_1927', 1), '张作霖', '安国军总司令', '奉系首领'],
+    [row(roster, 'beifa_1927', 6), '刘湘', '国民革命军第二十一军军长', '四川军政人物'],
+  ]
+  for (const [n, name, title, relationNote] of titles) amend(n.founder, name, {title, relationNote})
+  n37(4).parties[0].name = '伪蒙古军政府'
+  exclude(n37(11), '张培元')
+  record(n37(11), {name: '毛泽民', surname: '毛', given: '泽民', role: 'Treasurer',
+    ...dateOfBirth(42, 1896, 4, 3), title: '新疆财政工作者', earliestYear: 1938, deathYear: 1943,
+    relationNote: '化名周彬，赴新疆整顿财政'})
+  record(row(roster, 'beifa_1927', 6), {name: '潘文华', surname: '潘', given: '文华', role: 'WarCommander',
+    birthYear: 1886, age: 41, title: '川军师长', relationNote: '刘湘部将'})
+  exclude(n31(6), '龙云')
+  exclude(row(roster, 'beifa_1927', 1), '郭松龄')
+  // 12 月 1 日的尼米兹尚在美国海军航海局，不能在菲律宾和太平洋各建一人。
+  const nimitz = n41(7).notables.find(p => p.name === '切斯特·尼米兹')
+  if (nimitz) record(n41(12), {...nimitz, title: '美国海军航海局局长', relationNote: '时在华盛顿任职'})
+  exclude(n41(7), '威廉·哈尔西', '雷蒙德·斯普鲁恩斯', '切斯特·尼米兹')
+  const role31 = {
+    '张治中': '陆军军官', '卫立煌': '陆军将领', '张自忠': '西北军将领', '杜聿明': '陆军军官',
+    '孙立人': '陆军军官', '王耀武': '陆军军官', '马占山': '东北军将领', '杨靖宇': '中共地下工作者',
+    '林彪': '红四军军长', '粟裕': '红军指挥员', '刘伯承': '红军将领', '聂荣臻': '中共干部',
+    '罗荣桓': '红军政治工作干部', '陈毅': '红军将领', '左权': '红军指挥员',
+    '冈村宁次': '日本陆军军官', '格奥尔基·朱可夫': '苏联骑兵军官',
+  }
+  const role37 = {
+    '何应钦': '军政部长', '张自忠': '第三十八师师长', '杜聿明': '陆军军官', '白崇禧': '桂系将领',
+    '朱德': '红军总司令', '叶挺': '革命军人', '山下奉文': '日本陆军军官', '丰田副武': '日本海军将领',
+    '詹姆斯·萨默维尔': '英国海军将领', '威廉·斯利姆': '英国陆军军官',
+    '尼古拉·库兹涅佐夫': '苏联海军军官', '卢汉': '滇军将领', '孙渡': '滇军将领',
+    '安恩溥': '滇军将领', '让·德古': '法国海军将领',
+  }
+  const role41 = {
+    '卫立煌': '国民革命军将领', '宋子文': '外交代表', '周恩来': '中共中央南方局书记',
+    '栗林忠道': '日本陆军将领', '铃木贯太郎': '枢密顾问官', '喜多诚一': '日本陆军将领',
+    '基里尔·梅列茨科夫': '苏联陆军将领', '威廉·斯利姆': '英国陆军将领',
+    '路易斯·蒙巴顿': '英国海军军官', '乔纳森·温莱特': '驻菲美军将领',
+    '威廉·哈尔西': '美国海军将领', '雷蒙德·斯普鲁恩斯': '美国海军将领',
+  }
+  for (const [id, roles] of [['china_1931', role31], ['china_1937', role37], ['ww2_asia_1941', role41]]) {
+    for (const n of roster[id]) for (const p of [...n.notables, ...n.successors]) {
+      let title = roles[p.name]
+      if (!title && id === 'china_1937') {
+        if (/八路军|新四军|第一一五师|第一二九师|第一二〇师/.test(p.title)) title = '红军将领'
+        if (/集团军|战区/.test(p.title)) title = '中国军队将领'
+        if (/华北方面军|上海派遣军/.test(p.title)) title = '日本陆军将领'
+      }
+      if (title) Object.assign(p, {title, relationNote: ''})
+    }
+  }
+  for (const n of [n31(3), n37(2), n41(2), row(roster, 'coldwar_1950', 8)]) {
+    amend(n.successors.find(p => p.name === '明仁'), '明仁', {
+      ...dateOfBirth(55, 1933, 12, 23), title: '天皇', earliestYear: 1989, relationNote: '裕仁之子',
+    })
+  }
+  for (const [id, index, name, birthday] of [
+    ['beifa_1927', 0, '蒋中正', dateOfBirth(39, 1887, 10, 31)],
+    ['china_1931', 0, '蒋中正', dateOfBirth(43, 1887, 10, 31)],
+    ['china_1931', 2, '毛泽东', dateOfBirth(37, 1893, 12, 26)],
+    ['china_1937', 1, '毛泽东', dateOfBirth(43, 1893, 12, 26)],
+    ['ww2_asia_1941', 1, '毛泽东', dateOfBirth(47, 1893, 12, 26)],
+    ['ww2_asia_1941', 12, '富兰克林·罗斯福', dateOfBirth(59, 1882, 1, 30)],
+    ['liberation_1946', 0, '毛泽东', dateOfBirth(52, 1893, 12, 26)],
+    ['liberation_1946', 1, '蒋中正', dateOfBirth(58, 1887, 10, 31)],
+    ['opium_1840', 4, '尼古拉一世', dateOfBirth(43, 1796, 7, 6)],
+    ['jiawu_1894', 6, '朱拉隆功', dateOfBirth(40, 1853, 9, 20)],
+    ['jiawu_1894', 1, '睦仁', dateOfBirth(41, 1852, 11, 3)],
+    ['jiawu_1894', 3, '亚历山大三世', dateOfBirth(49, 1845, 3, 10)],
+    ['jiawu_1894', 5, '让·卡西米尔-佩里埃', dateOfBirth(46, 1847, 11, 8)],
+  ]) amend(row(roster, id, index).founder, name, birthday)
+  for (const [n, age] of [[n31(9), 52], [n37(17), 58], [n41(4), 62], [row(roster, 'liberation_1946', 3), 67]]) {
+    amend(n.founder, '约瑟夫·斯大林', {...dateOfBirth(age, 1878, 12, 18), relationNote: '苏联领导人'})
+  }
+  const opium = i => row(roster, 'opium_1840', i)
+  const jiawu = i => row(roster, 'jiawu_1894', i)
+  amend(opium(3).founder, '李焞', {
+    name: '李烉', surname: '李', given: '烉', relationNote: '纯元王后垂帘听政', ...dateOfBirth(12, 1827, 9, 8),
+  })
+  record(opium(0), {name: '爱新觉罗·奕詝', surname: '爱新觉罗', given: '奕詝', title: '清帝',
+    age: 18, birthYear: 1831, earliestYear: 1850, relationNote: '道光帝第四子'})
+  record(opium(4), {name: '亚历山大二世', surname: '罗曼诺夫', given: '亚历山大', title: '全俄皇帝',
+    ...dateOfBirth(36, 1818, 4, 29), earliestYear: 1855, relationNote: '尼古拉一世之长子'})
+  record(opium(3), {name: '李昪', surname: '李', given: '昪', title: '朝鲜哲宗',
+    age: 18, birthYear: 1831, earliestYear: 1849, relationNote: '宪宗无嗣，由纯元王后迎立'})
+  record(opium(3), {name: '纯元王后', surname: '金', given: '', title: '大王大妃', role: 'Chancellor',
+    age: 51, gender: 1, birthYear: 1789, relationNote: '宪宗祖母，代行王事'})
+  record(jiawu(0), {name: '爱新觉罗·溥仪', surname: '爱新觉罗', given: '溥仪', title: '清帝',
+    ...dateOfBirth(2, 1906, 2, 7), earliestYear: 1908, relationNote: '载沣之长子，光绪帝之侄'})
+  record(jiawu(1), {name: '嘉仁', surname: '', given: '嘉仁', title: '天皇',
+    ...dateOfBirth(32, 1879, 8, 31), earliestYear: 1912, relationNote: '睦仁之子'})
+  record(jiawu(3), {name: '尼古拉二世', surname: '罗曼诺夫', given: '尼古拉', title: '全俄皇帝',
+    ...dateOfBirth(26, 1868, 5, 18), earliestYear: 1894, relationNote: '亚历山大三世之长子'})
+  for (const n of [opium(1), jiawu(4)]) {
+    record(n, {name: '爱德华七世', surname: '萨克森-科堡-哥达', given: '阿尔伯特·爱德华', title: '英国国王',
+      ...dateOfBirth(59, 1841, 11, 9), earliestYear: 1901, relationNote: '维多利亚女王与阿尔伯特亲王的长子'})
+  }
+  record(jiawu(5), {name: '夏尔·迪皮伊', surname: '迪皮伊', given: '夏尔', title: '法国总理',
+    ...dateOfBirth(42, 1851, 11, 5), role: 'Chancellor', relationNote: '主持内阁'})
+  record(jiawu(5), {name: '费利克斯·福尔', surname: '福尔', given: '费利克斯', title: '共和国总统',
+    ...dateOfBirth(53, 1841, 1, 30), earliestYear: 1895, relationNote: '卡西米尔-佩里埃辞职后当选'})
+}
+
+// 只清理人物字段中没有姓名的泛称。地名、机构和当代抽象职务保留原有语义。
 export function reviseRoster(roster, pack, build) {
   if (build >= 623) openingAges(roster, pack)
   if (build >= 626) japan(roster)
   if (build >= 627) europe(roster, pack)
+  if (build >= 629) asia(roster)
 }

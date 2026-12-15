@@ -2,12 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { decodeLGCP, encodeLGCP } from './content-pack-compiler.mjs'
-import { reviseTheaters } from './history-theaters-632.mjs'
+import { additionalChinaEvents, reviseTheaters } from './history-theaters-632.mjs'
 
 const pack = decodeLGCP(readFileSync(new URL('../ios-native/Resources/ContentPacks/historical_events_v1.lgcp', import.meta.url)))
 const raw = [...pack.payload.coreEvents, ...pack.payload.v23Events]
 const all = structuredClone(raw)
 reviseTheaters(all, 629)
+all.push(...additionalChinaEvents(all))
 const byId = new Map(all.map(event => [event.id, event]))
 const eventsFor = scenario => all.filter(event => event.scenarioIds.includes(scenario))
 const get = id => {
@@ -36,8 +37,10 @@ test('按构建号增量更新，保留 ID、顺序、其他剧本和内容包�
     unchanged.filter(e => !e.scenarioIds.includes('sengoku_1560')))
   reviseTheaters(staged, 629)
   assert.equal(oldChina.triggerMonth, 9)
-  assert.deepEqual(staged, all)
   assert.deepEqual(staged.map(e => e.id), raw.map(e => e.id))
+  staged.push(...additionalChinaEvents(staged))
+  assert.deepEqual(staged, all)
+  assert.deepEqual(additionalChinaEvents(staged), [])
   assert.equal(byId.size, all.length)
   const first = JSON.stringify(staged)
   reviseTheaters(staged, 632)
@@ -103,6 +106,41 @@ test('改写前事后，不自动沿用史实结果', () => {
   }
 })
 
+test('西安、七七、八月改编、九月合作分开处理，保留开局军通和停战锁', () => {
+  const aug = get('china_red_army_reorganization_1937')
+  const sep = get('china_cooperation_declaration_1937')
+  assert.deepEqual(date(aug.id), [1937, 8, 25])
+  assert.deepEqual(date(sep.id), [1937, 9, 22])
+  const previous = all.filter(e => e.id !== aug.id && e.id !== sep.id)
+  assert.deepEqual(additionalChinaEvents(previous), [aug, sep])
+  assert.deepEqual(additionalChinaEvents([...previous, aug]), [sep])
+  assert.deepEqual(additionalChinaEvents([...previous, sep]), [aug])
+  assert.doesNotMatch(get('xian_incident_1936').choices[0].effectCode, /spirit_united_front|ally:|united_front:/)
+  const july = ['marco_polo_1937', 'v3904_c37_lugouqiao']
+  for (const id of july) {
+    const event = get(id)
+    assert.deepEqual(date(id), [1937, 7, 7])
+    assert.doesNotMatch(JSON.stringify(event), /正式结成|第八路军|红军改编出师|庐山抗战宣言|spirit_united_front/)
+    for (const member of ['roc', 'cpc']) {
+      assert.ok(event.choices[0].effectCode.includes(`lock_war:japan:${member}:1945`))
+    }
+  }
+  assert.match(get(july[0]).choices[0].effectCode, /united_front:uf_china_1931:本局抗日协作:/)
+  for (const c of get(july[1]).choices) assert.doesNotMatch(c.effectCode, /united_front:/)
+  for (const event of [aug, sep]) {
+    assert.deepEqual(event.scenarioIds, ['china_1931', 'china_1937'])
+    assert.ok(event.conditions.some(c => c.type === 'atPeace' && c.specId === 'roc' && c.otherSpecId === 'cpc'))
+    assert.deepEqual(event.conditions.filter(c => c.type === 'atWar' && c.specId === 'japan').map(c => c.otherSpecId), ['roc', 'cpc'])
+    for (const c of event.choices) assert.doesNotMatch(c.effectCode, /united_front:|deploy_army:|lock_war:/)
+  }
+  assert.deepEqual(aug.conditions.find(c => c.type === 'anyOf').children.map(c => c.eventId), july)
+  assert.match(aug.choices[0].effectCode, /mobilize_front:cpc:/)
+  assert.equal(sep.requiresEvent, aug.id)
+  assert.equal(sep.requiresHistoricalChoice, true)
+  assert.match(sep.choices[0].effectCode, /spirit:roc:spirit_united_front_1937:0/)
+  assert.doesNotMatch(sep.choices[1].effectCode, /spirit_united_front/)
+})
+
 test('平型关与忻口在两部剧本各结算一次，必须检查交战与地域', () => {
   for (const sc of ['china_1931', 'china_1937']) {
     const entries = eventsFor(sc)
@@ -117,6 +155,8 @@ test('平型关与忻口在两部剧本各结算一次，必须检查交战与�
     assert.deepEqual(date(xk.id), [1937, 10, 13])
     assert.match(pxg.body, /第一一五师/)
     assert.doesNotMatch(JSON.stringify(pxg), /第一二九师|忻口血战/)
+    assert.equal(pxg.requiresEvent, 'china_red_army_reorganization_1937')
+    assert.equal(pxg.requiresHistoricalChoice, true)
     assert.ok(get(pxg.requiresEvent).scenarioIds.includes(sc))
     const [belligerents, area] = pxg.conditions
     assert.equal(belligerents.type, 'anyOf')

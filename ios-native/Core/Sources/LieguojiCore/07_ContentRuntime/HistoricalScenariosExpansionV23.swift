@@ -28,13 +28,13 @@ extension HistoricalScenarios {
     private static let china1937 = HistoricalScenario(
         id: "china_1937",
         title: "全面抗战 · 卢沟桥事变",
-        subtitle: "1937年7月7日 · 全民族统一战线与多路海陆大会战 · 19势力精绘",
+        subtitle: "1937年7月7日 · 平津局势与国共合作谈判 · 19势力精绘",
         region: .china,
         year: 1937,
         startMonth: 7,
         startDay: 7,
         eraName: "民国二十六年",
-        description: "1937年7月7日，卢沟桥炮声震撼中华。南京国民政府、延安陕甘宁边区与晋绥、山东、新桂、川康、云南、西北马氏停止内争结成抗日民族统一战线；日本凭华北方面军、关东军、伪满洲国、蒙疆政权及庞大联合舰队自华北陆路与上海、青岛、厦门、广州、香港多路跨海猛扑！",
+        description: "1937年7月7日，北平西南的卢沟桥发生冲突。南京国民政府与延安仍在商谈合作抗日，红军尚未改编为八路军。平津形势危急，各地如何应对，取决于接下来的交涉和战局。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 380,
@@ -55,6 +55,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 112.57, lat: 26.89, provinceName: "衡阳", weight: 1.02),
                     HistoricalAnchor(lon: 113.65, lat: 34.76, provinceName: "郑州", weight: 1.14),
                     HistoricalAnchor(lon: 116.40, lat: 39.90, provinceName: "北平", weight: 1.08),
+                    HistoricalAnchor(lon: 114.88, lat: 40.82, provinceName: "张家口", weight: 1.1),
                     HistoricalAnchor(lon: 117.20, lat: 39.12, provinceName: "天津", weight: 1.02),
                     HistoricalAnchor(lon: 115.46, lat: 38.87, provinceName: "保定", weight: 0.98),
                     HistoricalAnchor(lon: 114.51, lat: 38.04, provinceName: "石家庄", weight: 0.98),
@@ -66,13 +67,14 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 110.32, lat: 20.03, provinceName: "海口", weight: 0.96),
                     HistoricalAnchor(lon: 106.71, lat: 26.57, provinceName: "贵阳", weight: 1.04),
                 ],
-                rulerName: "蒋中正", rulerTitle: "军事委员会委员长",
-                rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 85, rulerCharisma: 84,
-                rulerTraits: ["Stubborn", "IronFist", "Diplomatic"],
+                rulerName: "林森", rulerTitle: "国民政府主席",
+                rulerMilitary: 48, rulerAdmin: 82, rulerDiplo: 86, rulerCharisma: 86,
+                rulerTraits: ["Patient", "Just"],
+                headOfGovernment: "蒋中正", headOfGovernmentTitle: "行政院院长兼军事委员会委员长",
                 historicalPopScale: 1.38
             ),
             HistoricalNationSpec(
-                id: "cpc", name: "陕甘宁边区", shortName: "共", color: "#C82829",
+                id: "cpc", name: "陕甘宁革命根据地", shortName: "共", color: "#C82829",
                 culture: "chinese", religion: "chineseFolk", polity: "Republic", style: "communist",
                 capitalLon: 109.49, capitalLat: 36.59, capitalName: "延安",
                 anchors: [
@@ -133,9 +135,9 @@ extension HistoricalScenarios {
                 headOfGovernment: "张景惠", headOfGovernmentTitle: "国务总理"
             ),
             HistoricalNationSpec(
-                id: "mengjiang", name: "蒙疆政权", shortName: "蒙疆", color: "#A48654",
+                id: "mengjiang", name: "伪蒙古军政府", shortName: "伪蒙", color: "#A48654",
                 culture: "mongol", religion: "buddhism", polity: "Republic", style: "protectorate",
-                capitalLon: 114.88, capitalLat: 40.82, capitalName: "张家口",
+                capitalLon: 114.01, capitalLat: 41.90, capitalName: "嘉卜寺",
                 anchors: [
                     HistoricalAnchor(lon: 116.09, lat: 43.93, provinceName: "锡林浩特", weight: 1.02),
                     HistoricalAnchor(lon: 113.11, lat: 41.03, provinceName: "集宁", weight: 0.92),
@@ -154,7 +156,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 109.84, lat: 40.66, provinceName: "包头", weight: 1.02),
                     HistoricalAnchor(lon: 111.52, lat: 36.09, provinceName: "临汾", weight: 0.96),
                 ],
-                rulerName: "阎锡山", rulerTitle: "第二战区司令长官",
+                rulerName: "阎锡山", rulerTitle: "太原绥靖公署主任",
                 rulerMilitary: 80, rulerAdmin: 86, rulerDiplo: 84, rulerCharisma: 78,
                 rulerTraits: ["Financier", "Administrator", "Patient"]
             ),
@@ -180,7 +182,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 109.41, lat: 24.33, provinceName: "柳州", weight: 1.00),
                     HistoricalAnchor(lon: 111.30, lat: 23.48, provinceName: "梧州", weight: 0.95),
                 ],
-                rulerName: "李宗仁", rulerTitle: "第五战区司令长官",
+                rulerName: "李宗仁", rulerTitle: "桂系主政者",
                 rulerMilitary: 92, rulerAdmin: 84, rulerDiplo: 84, rulerCharisma: 90,
                 rulerTraits: ["Tactician", "BattleHardened", "NaturalLeader"]
             ),
@@ -193,7 +195,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 104.64, lat: 28.75, provinceName: "宜宾", weight: 1.00),
                     HistoricalAnchor(lon: 101.96, lat: 30.05, provinceName: "康定", weight: 1.06),
                 ],
-                rulerName: "刘湘", rulerTitle: "第七战区司令长官",
+                rulerName: "刘湘", rulerTitle: "四川省主席",
                 rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 86,
                 rulerTraits: ["BattleHardened", "Brave", "Veteran"]
             ),
@@ -218,7 +220,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 106.27, lat: 38.47, provinceName: "银川", weight: 1.15),
                     HistoricalAnchor(lon: 98.49, lat: 39.73, provinceName: "酒泉", weight: 1.26),
                 ],
-                rulerName: "马步芳", rulerTitle: "青海省主席",
+                rulerName: "马步芳", rulerTitle: "青海地方军政首领",
                 rulerMilitary: 82, rulerAdmin: 74, rulerDiplo: 72, rulerCharisma: 76,
                 rulerTraits: ["BattleHardened", "IronFist"]
             ),
@@ -323,7 +325,7 @@ extension HistoricalScenarios {
             HistoricalWarSpec(attackerId: "japan", defenderId: "roc", casusBelli: "七七卢沟桥事变 · 全民族抗战"),
         ],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "抗日民族统一战线", memberIds: ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]),
+            HistoricalAllianceSpec(name: "本局抗日协作", memberIds: ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]),
             HistoricalAllianceSpec(name: "苏蒙互助协定", memberIds: ["ussr_fe", "mongolia"]),
         ],
         openingVassals: [
@@ -757,7 +759,8 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 125.76, lat: 39.04, provinceName: "平壤", weight: 1.2),
                     HistoricalAnchor(lon: 129.08, lat: 35.18, provinceName: "釜山", weight: 1.15),
                 ],
-                rulerName: "李焞", rulerTitle: "朝鲜宪宗", rulerMilitary: 64, rulerAdmin: 72, rulerDiplo: 70, rulerCharisma: 70
+                rulerName: "李烉", rulerTitle: "朝鲜宪宗", rulerMilitary: 64, rulerAdmin: 72, rulerDiplo: 70, rulerCharisma: 70,
+                headOfGovernment: "纯元王后", headOfGovernmentTitle: "大王大妃摄政"
             ),
             HistoricalNationSpec(
                 id: "russia_1840", name: "俄罗斯帝国", shortName: "俄", color: "#2D6A4F",
@@ -925,7 +928,7 @@ extension HistoricalScenarios {
         startMonth: 4,
         startDay: 1,
         eraName: "民国十六年",
-        description: "公元1927年，北伐铁军击破吴佩孚、孙传芳主力推进至长江流域，南京与武汉旗帜高举；京津奉系安国军政府尚握重兵，阎锡山稳守三晋，冯玉祥蓄势关中，川滇桂疆各派力量合纵连横。",
+        description: "1927年4月初，国民政府在武汉，北伐军刚刚占领南京、上海。北方的奉系安国军仍掌握京津，阎锡山据守山西，冯玉祥立足西北。南方的政治分歧也正在加深。",
         author: "列国纪 M3+ 资料片",
         isOfficial: true,
         provinceCount: 280,
@@ -933,10 +936,10 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "nra_1927", name: "国民政府", shortName: "国府", color: "#2B5B84",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "parliamentary",
-                capitalLon: 118.78, capitalLat: 32.06, capitalName: "南京",
+                capitalLon: 114.30, capitalLat: 30.59, capitalName: "武汉",
                 anchors: [
                     HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.4),
-                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武汉", weight: 1.4),
+                    HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "南京", weight: 1.4),
                     HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.35),
                     HistoricalAnchor(lon: 115.86, lat: 28.68, provinceName: "南昌", weight: 1.25),
                     HistoricalAnchor(lon: 112.94, lat: 28.23, provinceName: "长沙", weight: 1.25),
@@ -945,7 +948,7 @@ extension HistoricalScenarios {
                 rulerName: "蒋中正", rulerTitle: "总司令", rulerMilitary: 84, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 84
             ),
             HistoricalNationSpec(
-                id: "fengtian_1927", name: "安国军政府", shortName: "奉", color: "#8B5E3C",
+                id: "fengtian_1927", name: "奉系安国军", shortName: "奉", color: "#8B5E3C",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "despotism",
                 capitalLon: 116.40, capitalLat: 39.90, capitalName: "北京",
                 anchors: [
@@ -955,7 +958,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 126.64, lat: 45.75, provinceName: "哈尔滨", weight: 1.3),
                     HistoricalAnchor(lon: 114.51, lat: 38.04, provinceName: "石家庄", weight: 1.2),
                 ],
-                rulerName: "张作霖", rulerTitle: "陆海军大元帅", rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 86
+                rulerName: "张作霖", rulerTitle: "安国军总司令", rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 86
             ),
             HistoricalNationSpec(
                 id: "zhilu_1927", name: "直鲁联军", shortName: "鲁", color: "#7F6040",
@@ -1003,7 +1006,7 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 106.55, lat: 29.56, provinceName: "重庆", weight: 1.35),
                 ],
-                rulerName: "刘湘", rulerTitle: "省主席", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 78, rulerCharisma: 78
+                rulerName: "刘湘", rulerTitle: "国民革命军第二十一军军长", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 78, rulerCharisma: 78
             ),
             HistoricalNationSpec(
                 id: "yunnan_1927", name: "滇黔公署", shortName: "滇", color: "#7B68A6",

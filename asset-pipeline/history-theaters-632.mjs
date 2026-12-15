@@ -230,6 +230,58 @@ function japan(byId) {
     ['支持西军', '毛利与德川进入对立，毛利士气上升。', 'war:mori:matsudaira:0|morale:mori:18'])
 }
 
+const reorganization = 'china_red_army_reorganization_1937'
+const declaration = 'china_cooperation_declaration_1937'
+
+// Both starts reach the same negotiations. The July incident has its own ID
+// in each scenario. Count either receipt only when the parties are currently
+// cooperating against Japan. Never form a second military front in September.
+export function additionalChinaEvents(events) {
+  const existing = new Set(events.map(e => e.id))
+  const result = []
+  function add(id, month, day, actorSpecId, targetSpecId, extra, ...entry) {
+    if (existing.has(id)) return
+    const event = {
+      id, scenarioIds: ['china_1931', 'china_1937'], minDay: 1, maxYear: 1937,
+      actorSpecId, targetSpecId, illustration: 'event_xian_1936',
+      choices: [{ aiWeight: 0.95 }, { aiWeight: 0.05 }],
+      ...extra,
+      conditions: [alive('roc'), alive('cpc'), alive('japan'), peace('roc', 'cpc'),
+        war('japan', 'roc'), war('japan', 'cpc'), ...(extra.conditions ?? [])]
+    }
+    date(event, 1937, month, day, `1937 年 ${month} 月 ${day} 日`)
+    story(event, ...entry)
+    result.push(event)
+  }
+  add(reorganization, 8, 25, 'cpc', 'roc', {
+    conditions: [any({ type: 'eventFired', eventId: 'marco_polo_1937' },
+      { type: 'eventFired', eventId: 'v3904_c37_lugouqiao' })]
+  }, '红军主力改编为八路军', '国共双方就陕北红军改编达成协议',
+  '八月二十五日，中共中央革命军事委员会发布改编命令。朱德、彭德怀任正、副总指挥，下辖第一一五、第一二〇、第一二九师。南方红军游击队的改编另有进程。',
+  ['接受改编', '由现有部队抽调兵力赴晋，暂时加强协同。', 'mobilize_front:cpc:太原/大同:2:60|buff:cpc:八路军赴晋:18:24:1.12:0:170'],
+  ['暂缓改编', '保留原有编制，继续谈判。国共合作宣言与平型关战斗不再沿史实展开。', 'tension:4'])
+  add(declaration, 9, 22, 'roc', 'cpc', after(reorganization),
+    '国共合作宣言公布', '国民党中央通讯社发表中共中央的合作宣言',
+    '九月二十二日，国民党中央通讯社发表《中共中央为公布国共合作宣言》。史实上，蒋介石于次日发表谈话，实际上承认中国共产党的合法地位。两份公开声明标志着第二次国共合作的实现。',
+    ['公开合作宣言', '国民政府获得抗日民族统一战线的长期动员效果，沿用现有部队和通行安排。', 'spirit:roc:spirit_united_front_1937:0'],
+    ['暂缓公开', '保留战场协同，双方继续交涉，国内安定下降。', 'stability:roc:-4'])
+  if (!existing.has('china_protracted_war_1938')) {
+    const speech = {
+      id: 'china_protracted_war_1938', scenarioIds: ['china_1931', 'china_1937'], minDay: 1, maxYear: 1938,
+      actorSpecId: 'cpc', targetSpecId: 'japan', illustration: 'event_xian_1936',
+      conditions: [war('japan', 'cpc'), holding('cpc', '延安')],
+      choices: [{ aiWeight: 0.9 }, { aiWeight: 0.1 }]
+    }
+    date(speech, 1938, 5, 26, '1938 年 5 月 26 日')
+    story(speech, '延安讲演 · 论持久战', '抗日战争研究会讨论战争的长期走向',
+      '5 月 26 日至 6 月 3 日，毛泽东在延安作系列讲演，分析中日双方的条件，讨论为何战争既不能速胜，也不必走向亡国。',
+      ['采纳持久战方针', '长期动员和防御能力增强。', 'spirit:cpc:spirit_protracted_war_guerrilla:0'],
+      ['暂不推广', '先休整部队，不获得长期效果。', 'morale:cpc:4'])
+    result.push(speech)
+  }
+  return result
+}
+
 function china(byId) {
   const get = id => find(byId, id)
   const resistance = () => any(war('japan', 'roc'), war('japan', 'cpc'))
@@ -339,21 +391,40 @@ function china(byId) {
       ['集中守备', '晋绥方面增修防务。', 'fortify:shanxi:3'])
   }
   mutuallyExclusive('suiyuan_1936', 'bailingmiao_1936')
-  revise('xian_incident_1936', 1936, 12, 12)
-  revise('marco_polo_1937', 1937, 7, 7, { conditions: [any(northeast(), war('japan', 'roc'))] })
-  revise('v3904_c37_lugouqiao', 1937, 7, 7, { minDay: 1 })
-  for (const id of ['marco_polo_1937', 'v3904_c37_lugouqiao']) {
-    Object.assign(get(id), {
-      title: '七七事变', headline: '卢沟桥与宛平城发生冲突，第二十九军抵抗日军进攻',
-      body: '七月七日夜，日军以士兵失踪为由要求进入宛平城搜查，遭到拒绝，随后进攻中国守军。全面抗战由此开始。红军主力改编为八路军在八月，国共合作宣言在九月公布。'
-    })
-  }
+  revise('xian_incident_1936', 1936, 12, 12, {},
+    '西安事变', '张学良、杨虎城扣留蒋介石，要求停止内战、共同抗日',
+    '十二月十二日，张学良、杨虎城在西安发动兵谏。中共派周恩来等参与谈判。史实上，蒋介石于二十五日离开西安，事变和平解决，为国共重新合作创造了条件。',
+    ['争取和平解决', '国民政府与红军停战，缓和与东北军及地方各方的冲突，继续商谈合作。', 'remove_spirit:roc:spirit_warlord_fragmentation_1931|peace:roc:cpc|peace:roc:northeast|peace:roc:shanxi|peace:roc:guangxi|peace:roc:sichuan|peace:roc:yunnan'],
+    ['拒绝协商', '不实行停战，局势进一步紧张。', 'tension:8'])
+  const july = ['七七事变', '卢沟桥与宛平城发生冲突，第二十九军抵抗日军进攻',
+    '七月七日夜，日军以士兵失踪为由要求进入宛平城搜查，遭到拒绝。随后日军进攻中国守军，全面抗战由此开始。南京与延安仍在商谈合作，红军尚未改编。']
+  // 1931 needs the operational pact here. Do not grant the political spirit
+  // or present the August formations as having existed on the night of July 7.
+  const marco = get('marco_polo_1937')
+  const mobilization = marco.choices[0].effectCode.split('|').filter(c =>
+    !c.startsWith('spirit:roc:spirit_united_front_1937:') &&
+    !c.startsWith('buff:cpc:敌后游击烽火:') &&
+    !c.startsWith('spirit:cpc:spirit_protracted_war_guerrilla:'))
+    .join('|').replace('国民革命军第八路军', '陕北红军主力').replace('日军华北方面军', '日军华北驻屯部队')
+    .replace('uf_china_1931:抗日民族统一战线:', 'uf_china_1931:本局抗日协作:')
+  revise(marco.id, 1937, 7, 7, { conditions: [any(northeast(), war('japan', 'roc'))] }, ...july,
+    ['动员各方共同抗战', '本局开启通行和补给协作。1945 年前，国共双方不会自动与日本议和。', mobilization],
+    ['局部退让', '让出部分领土，局势仍然紧张。', marco.choices[1].effectCode])
+  // The 1937 start already forms uf_china_1937 silently. Re-applying
+  // united_front here would broadcast a false July public declaration.
+  revise('v3904_c37_lugouqiao', 1937, 7, 7, { minDay: 1 }, ...july,
+    ['动员全国抗战', '沿用本局开局的通行和补给协作。1945 年前，国共双方不会自动与日本议和。', 'lock_war:japan:roc:1945|lock_war:japan:cpc:1945|buff:roc:抗战动员:12:20:1.06:0:220|tension:25'],
+    ['固守江淮', '保留开局协作，加强江淮防务。', 'fortify:roc:6|buff:roc:江淮纵深固守:6:28:0.98:0:240|tension:15'])
   revise('songhu_1937', 1937, 8, 13, { ...after('marco_polo_1937'), title: '八一三淞沪会战',
     headline: '上海战事扩大，中日双方调集援军', body: '战事从上海市区向周边扩展，持续三个多月。四行仓库的守卫发生在十月下旬。' })
   revise('v3904_c37_songhu', 1937, 8, 13, { conditions: [war('japan', 'roc')] })
+  const shanghai = get('v3904_c37_songhu').choices[0]
+  if (!shanghai.effectCode.includes('spirit_songhu_flesh_wall')) shanghai.effectCode += '|spirit:roc:spirit_songhu_flesh_wall:180'
+  const oldShanghai = get('songhu_1937').choices[0]
+  oldShanghai.effectCode = oldShanghai.effectCode.replace('四行仓库壮志', '淞沪动员')
   const front = [resistance(), north(), alive('shanxi')]
   for (const id of ['pingxingguan_1937', 'v3904_c37_pingxingguan']) {
-    revise(id, 1937, 9, 25, { conditions: front, requiresEvent: id === 'pingxingguan_1937' ? 'marco_polo_1937' : 'v3904_c37_lugouqiao' },
+    revise(id, 1937, 9, 25, { conditions: front, ...after(reorganization) },
       '平型关战斗', '八路军第一一五师在乔沟一带作战',
       '日军第五师团一部沿灵丘方向进犯。九月二十五日，八路军第一一五师在平型关附近的乔沟作战，打击日军运输部队，配合正面战场。',
       ['协同晋北守军', '八路军士气上升，日军补给开支增加。', 'morale:cpc:16|gold_months:japan:-1'],
@@ -424,6 +495,9 @@ function china(byId) {
     title: '武汉战局与战略相持', headline: '武汉易手，抗战进入新的阶段',
     body: '一九三八年十月下旬，武汉三镇相继失陷。随着战线延长，日军补给压力增加，抗战逐渐进入战略相持阶段。'
   })
+  // A change of control at Wuhan does not decide unrelated political choices.
+  const wuhan = get('v181_wuhan_stalemate_1938').choices[0]
+  wuhan.effectCode = wuhan.effectCode.split('|').filter(c => !/spirit_(united_front_1937|protracted_war_guerrilla)/.test(c)).join('|')
   revise('burma_road_1941', 1938, 12, null, { conditions: [war('japan', 'roc'), holding('yunnan', '昆明'), peace('yunnan', 'uk_india')] },
     '滇缅公路通车', '云南经畹町通往缅甸的公路贯通',
     '沿线各族民众参与筑路。1938 年底，通往缅甸的公路成为外来物资进入中国西南的重要通道。',
@@ -476,6 +550,14 @@ function china(byId) {
       ['集中兵力保卫芷江', '增修防务，消耗部分军费。', 'fortify:roc:4|gold_months:roc:-1'])
   }
   mutuallyExclusive('xuefeng_1945', 'v181_xuefeng_victory_1945')
+  const shared = get('v181_xuefeng_victory_1945')
+  shared.obsoleteIf=shared.obsoleteIf.filter(c=>!['xiangxi_xuefeng_1945','v39_w2a_west_hunan_1945'].includes(c.eventId))
+  for (const id of ['xiangxi_xuefeng_1945','v39_w2a_west_hunan_1945']) {
+    const legacy = get(id)
+    for (const key of ['title','headline','body','effectSummary','choices','conditions']) legacy[key]=structuredClone(shared[key])
+    date(legacy, 1945, 4, null, shared.dateLabel)
+    if (!shared.obsoleteIf.some(c=>c.eventId===id)) shared.obsoleteIf.push({type:'eventFired',eventId:id})
+  }
   revise('northeast_liberation_1945', 1945, 8, 9, { conditions: [northeast()], title: '苏联对日参战',
     headline: '苏军向日本在东北的控制区推进', body: '苏联在八月八日对日宣战，次日向中国东北进军。日本宣布接受《波茨坦公告》和签署投降书分别发生在此后的八月和九月。' })
 

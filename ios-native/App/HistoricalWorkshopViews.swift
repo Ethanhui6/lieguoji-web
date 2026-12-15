@@ -2766,7 +2766,8 @@ struct HistoricalScenarioFullPreviewSheet: View {
         switch scenario.id {
         case "china_1931": year = 1930
         case "china_1937", "ww2_eve_1936", "ww2_europe_1939", "barbarossa_1941": year = 1938
-        case "ww2_asia_1941", "pacific_1941": year = 1945
+        case "ww2_asia_1941": return "1941 年亚太开局 · 13 方，政区底图参考 1945 年，战线为推定"
+        case "pacific_1941": return "1941 年太平洋开局 · 14 方，岛屿归属按剧本推定，政区底图参考 1945 年"
         case "coldwar_1950": year = 1960
         case "modern_2025": year = 2010
         case "ww1_1914": return "现代岸线 · 1914 年扩区尚有部分区域缺少边界资料，留白不表示中立"

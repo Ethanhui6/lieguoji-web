@@ -28,23 +28,23 @@ extension HistoricalScenarios {
         let items: [ScenarioBriefing] = [
             ScenarioBriefing(
                 scenarioId: "china_1937",
-                preface: "1937年7月7日宛平枪响，全民族抗日统一战线正式铸就！平津、淞沪、太原、徐州、武汉与东南沿海烽火齐燃，日本联合舰队与多路派遣军步步紧逼。",
-                keyFocus: "全民族统一战线 · 日军多路两栖登陆（沪/青/厦/粤/港） · 伪满宗藩零飞地 · 持久抗战",
+                preface: "1937年7月7日夜，卢沟桥事变爆发，第二十九军在宛平一带抵抗日军。南京与延安还在谈判。本局从开局起允许各方共享通行和补给，史实中的红军改编在8月，国共合作到9月才公开。",
+                keyFocus: "平津局势 · 国共谈判 · 抗战协同 · 沿海与内地的补给",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "正面主力", difficulty: 4, tip: "统率各战区与地方援军抗击多路海陆攻势，收复失地自动归还法理主权"),
-                    RecommendedFaction(id: "cpc", name: "陕甘宁边区", tag: "敌后纵队", difficulty: 4, tip: "八路军东渡黄河协同晋绥作战，开辟敌后根据地持续消耗日军"),
-                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "海陆钳击", difficulty: 3, tip: "发挥联合舰队制海优势抢夺上海、青岛、广州等良港建立补给桥头堡"),
+                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "战区协调", difficulty: 4, tip: "协调华北守军和各地援军，兼顾沿海交通与内地转运"),
+                    RecommendedFaction(id: "cpc", name: "中共中央（延安）", tag: "合作抗日", difficulty: 4, tip: "参与国共谈判，决定红军改编和赴晋协同的安排"),
+                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "华北局势", difficulty: 3, tip: "留意战事扩大给财政、运输和外交带来的压力"),
                 ]
             ),
             ScenarioBriefing(
                 scenarioId: "china_1931",
-                preface: "九一八柳条湖炮声打破民国脆弱平衡，十四年浴血抗战从局部抵御走向全民族觉醒。",
-                keyFocus: "东北沦陷门控 · 淞沪保卫战 · 迁厂重庆 · 敌后游击破袭",
+                preface: "1931年9月18日夜，日本关东军炸毁沈阳北郊柳条湖附近的一段铁路，嫁祸中国军队，随后进攻北大营和沈阳城。东北军如何应对，南京能否及时支援，都会影响东北局势。",
+                keyFocus: "东北守备 · 南京与地方的关系 · 停战谈判 · 工业转移",
                 difficultyStars: 4,
                 recommended: [
                     RecommendedFaction(id: "roc", name: "南京国民政府", tag: "正面持久", difficulty: 4, tip: "统筹德械精锐与大后方迁厂，以空间换时间"),
-                    RecommendedFaction(id: "cpc", name: "中华苏维埃/延安", tag: "敌后游击", difficulty: 5, tip: "北上开辟太行根据地，以游击破袭消耗强敌"),
+                    RecommendedFaction(id: "cpc", name: "中央苏区", tag: "苏区建设", difficulty: 5, tip: "维持赣南、闽西根据地，关注国共关系和东北局势的变化"),
                     RecommendedFaction(id: "japan", name: "大日本帝国", tag: "闪电速攻", difficulty: 2, tip: "速定满洲与华东，但须防多线补给枯竭"),
                 ]
             ),
@@ -248,7 +248,7 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "opium_1840",
-                preface: "虎门销烟与蒸汽炮舰碰撞出三千年未有之大变局，清廷、江户幕府与亚洲诸国迎来近代化生死大考。",
+                preface: "1840年6月初，林则徐在虎门主持销烟已近一年。英国派出远征军，广东沿海局势紧张。清廷如何调度沿海各省、处理对外交涉，尚待决定。",
                 keyFocus: "虎门炮台 · 蒸汽舰队溯江 · 江宁抉择 · 幕府开眼警醒",
                 difficultyStars: 4,
                 recommended: [
@@ -259,8 +259,8 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "jiawu_1894",
-                preface: "黄海大东沟铁甲巨炮轰鸣，北洋水师与明治联合舰队赌上国运一战，远东列强虎视辽东半岛。",
-                keyFocus: "大东沟海战 · 平壤鸭绿江 · 威海卫血战 · 三国干涉还辽",
+                preface: "1894年7月25日，中日尚未正式宣战，日本舰队在朝鲜丰岛附近袭击清方船只。朝鲜局势骤变，清廷与日本都要应对海上交通和陆上战事的压力。",
+                keyFocus: "丰岛海战 · 朝鲜局势 · 黄海交通 · 议和与列强干涉",
                 difficultyStars: 4,
                 recommended: [
                     RecommendedFaction(id: "qing_1894", name: "大清帝国", tag: "逆转甲午", difficulty: 4, tip: "补齐弹药保住黄海制海权，依托旅顺威海反击朝鲜"),
@@ -270,8 +270,8 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "beifa_1927",
-                preface: "北伐铁军饮马长江，奉系安国军雄踞京津关外，晋绥、西北、桂川滇疆各派势力合纵连横逐鹿中原。",
-                keyFocus: "龙潭保卫战 · 晋绥易帜 · 四路二次北伐 · 东北易帜",
+                preface: "1927年4月初，国民政府设在武汉，北伐军刚进入上海、南京。国民党内部分歧加深，国共关系趋紧。北方的奉系仍控制京津，山西和西北各方的选择也将影响北伐。",
+                keyFocus: "宁汉关系 · 国共分歧 · 晋绥与西北的立场 · 京津局势",
                 difficultyStars: 3,
                 recommended: [
                     RecommendedFaction(id: "nra_1927", name: "国民政府", tag: "北伐铁军", difficulty: 2, tip: "稳住龙潭联合晋桂西北四路北进，促成全国统一"),
@@ -281,8 +281,8 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "liberation_1946",
-                preface: "从孟良崮运动歼敌、千里跃进大别山到辽沈淮海平津三大决战与百万雄师渡江，波澜壮阔的新纪元由此定鼎。",
-                keyFocus: "孟良崮大捷 · 跃进大别山 · 三大战役 · 百万雄师过大江",
+                preface: "1946年6月26日，国民党军大举进攻中原解放区，全面内战爆发。中原部队面临突围抉择，华北、华东和东北各地的争夺也将影响战局。",
+                keyFocus: "中原突围 · 东北交通 · 地方动员 · 财政与物价",
                 difficultyStars: 3,
                 recommended: [
                     RecommendedFaction(id: "cpc_1946", name: "中国共产党解放区", tag: "运动歼敌", difficulty: 3, tip: "集中优势兵力各个歼敌，巩固东北重工推进三大战役"),
@@ -291,13 +291,13 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "cuban_1962",
-                preface: "十三日核悬崖屏息凝视，美苏舰队在加勒比海寸步不让；雪域高原、欧陆铁幕与两弹一星交织冷战巅峰。",
-                keyFocus: "加勒比海隔离 · 黑色星期六密约 · 喜马拉雅反击 · 两弹一星",
+                preface: "1962年10月16日，肯尼迪听取关于苏联在古巴部署导弹的简报，与顾问秘密商议对策。美国尚未向公众宣布这一发现，海上隔离也未开始。华盛顿、莫斯科和哈瓦那将如何沟通？",
+                keyFocus: "白宫磋商 · 美苏外交交涉 · 古巴的立场 · 危机降温",
                 difficultyStars: 3,
                 recommended: [
-                    RecommendedFaction(id: "usa_1962", name: "美利坚合众国", tag: "海空核盾", difficulty: 2, tip: "把握隔离封锁与外交红线，依托北约与全球舰队掌局"),
-                    RecommendedFaction(id: "ussr_1962", name: "苏联", tag: "战略火箭", difficulty: 3, tip: "借古巴筹码换取土耳其撤弹，稳固华约欧陆铁幕"),
-                    RecommendedFaction(id: "prc_1962", name: "中华人民共和国", tag: "两弹一星", difficulty: 4, tip: "打赢边防反击、加速突破两弹一星，独立撬动世界大三角"),
+                    RecommendedFaction(id: "usa_1962", name: "美利坚合众国", tag: "白宫决策", difficulty: 2, tip: "权衡公开消息的时机，争取盟友支持并保留谈判余地"),
+                    RecommendedFaction(id: "ussr_1962", name: "苏联", tag: "外交交涉", difficulty: 3, tip: "听取哈瓦那的意见，通过外交渠道与华盛顿交换方案"),
+                    RecommendedFaction(id: "prc_1962", name: "中华人民共和国", tag: "边界争议", difficulty: 4, tip: "应对中印边界紧张局势，兼顾国内建设和对外关系"),
                 ]
             ),
         ]

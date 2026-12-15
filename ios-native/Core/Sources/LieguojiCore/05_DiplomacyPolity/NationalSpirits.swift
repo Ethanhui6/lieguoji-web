@@ -2012,7 +2012,6 @@ public enum NationalSpirits {
             give("japan", "spirit_kwantung_rail_blitz", days: 260)
             give("japan", "spirit_imperial_staff_corps", days: 0)
             give("roc", "spirit_warlord_fragmentation_1931", days: 380)
-            give("cpc", "spirit_protracted_war_guerrilla", days: 0)
             give("shanxi", "spirit_fortress_homeland", days: 240)
             give("ussr_fe", "spirit_general_winter_russia", days: 0)
 
@@ -2084,9 +2083,6 @@ public enum NationalSpirits {
         case "china_1937":
             give("japan", "spirit_imperial_staff_corps", days: 0)
             give("japan", "spirit_kwantung_rail_blitz", days: 240)
-            give("roc", "spirit_united_front_1937", days: 0)
-            give("roc", "spirit_songhu_flesh_wall", days: 300)
-            give("cpc", "spirit_protracted_war_guerrilla", days: 0)
             give("shanxi", "spirit_fortress_homeland", days: 240)
 
         case "liberation_1946", "china_1946":

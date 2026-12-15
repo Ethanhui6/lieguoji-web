@@ -2245,26 +2245,26 @@ public enum HistoricalScenarios {
             deploy("roc", cityHint: "北平/天津/保定", troops: 28000, name: "第二十九军")
             deploy("roc", cityHint: "上海/苏州", troops: 26000, name: "第八十七·八十八德械师")
             deploy("roc", cityHint: "南京/镇江", troops: 26000, name: "中央教导总队")
-            deploy("roc", cityHint: "武汉/长沙", troops: 24000, name: "第九战区主力军团")
-            deploy("roc", cityHint: "徐州/郑州", troops: 22000, name: "第五战区津浦兵团")
-            deploy("roc", cityHint: "广州/汕头", troops: 18000, name: "第四战区粤军集群")
-            deploy("cpc", cityHint: "延安/绥德", troops: 18000, name: "八路军第一一五师")
-            deploy("cpc", cityHint: "延安/榆林", troops: 15000, name: "八路军第一二〇师")
-            deploy("shanxi", cityHint: "太原/大同", troops: 22000, name: "晋绥第二战区主力")
+            deploy("roc", cityHint: "武汉/长沙", troops: 24000, name: "武汉驻军")
+            deploy("roc", cityHint: "徐州/郑州", troops: 22000, name: "津浦线守军")
+            deploy("roc", cityHint: "广州/汕头", troops: 18000, name: "粤军主力")
+            deploy("cpc", cityHint: "延安/绥德", troops: 18000, name: "陕北红军主力")
+            deploy("cpc", cityHint: "延安/榆林", troops: 15000, name: "陕北红军留守部队")
+            deploy("shanxi", cityHint: "太原/大同", troops: 22000, name: "晋绥军主力")
             deploy("shandong", cityHint: "济南/青岛", troops: 18000, name: "第三集团军")
-            deploy("guangxi", cityHint: "桂林/梧州", troops: 20000, name: "新桂系北上抗日纵队")
-            deploy("sichuan", cityHint: "重庆/成都", troops: 20000, name: "川军出川抗日兵团")
-            deploy("yunnan", cityHint: "昆明/大理", troops: 16000, name: "滇军第六十军")
+            deploy("guangxi", cityHint: "桂林/梧州", troops: 20000, name: "桂军主力")
+            deploy("sichuan", cityHint: "重庆/成都", troops: 20000, name: "川军主力")
+            deploy("yunnan", cityHint: "昆明/大理", troops: 16000, name: "滇军主力")
             // 日军陆海多路实景编制 + 三支前沿两栖舰队（上海/青岛/华南）
-            deploy("japan", cityHint: "唐山/山海关/旅大", troops: 36000, name: "日本华北方面军")
+            deploy("japan", cityHint: "唐山/山海关/旅大", troops: 36000, name: "日军华北驻屯部队")
             deploy("japan", cityHint: "旅大/汉城", troops: 30000, name: "关东军机动兵团")
-            deploy("japan", cityHint: "台北/高雄", troops: 24000, name: "台湾混成旅团·华南派遣军")
-            deploy("japan", cityHint: "佐世保/福冈/大阪", troops: 28000, name: "上海派遣军")
+            deploy("japan", cityHint: "台北/高雄", troops: 24000, name: "台湾驻军")
+            deploy("japan", cityHint: "佐世保/福冈/大阪", troops: 28000, name: "九州驻军")
             deploy("manchukuo", cityHint: "长春/沈阳", troops: 18000, name: "伪满治安军")
             if let jp = specIdToNationId["japan"] {
                 HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 14, fleetName: "帝国海军第三舰队")
-                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "青岛", ships: 12, fleetName: "帝国海军第四舰队")
-                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "广州", ships: 10, fleetName: "华南特遣舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "青岛", ships: 12, fleetName: "青岛近海舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "广州", ships: 10, fleetName: "华南近海舰队")
             }
         case "china_1931":
             deploy("roc", cityHint: "上海/苏州", troops: 18000, name: "驻沪第十九路军")
@@ -2417,7 +2417,7 @@ public enum HistoricalScenarios {
             guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
             let members = ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]
                 .compactMap { specIdToNationId[$0] }
-            _ = UnitedFront.form(r, id: "uf_china_1937", name: "抗日民族统一战线", leaderId: leader, aggressorId: agg, memberIds: members, silent: true)
+            _ = UnitedFront.form(r, id: "uf_china_1937", name: "本局抗日协作", leaderId: leader, aggressorId: agg, memberIds: members, silent: true)
         case "ww2_asia_1941":
             guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
             let members = ["roc", "cpc"].compactMap { specIdToNationId[$0] }
@@ -4415,7 +4415,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Charismatic", "Brave", "Patient"]
             ),
             HistoricalNationSpec(
-                id: "cpc", name: "中华苏维埃共和国", shortName: "红", color: "#C82829",
+                id: "cpc", name: "中央苏区", shortName: "红", color: "#C82829",
                 culture: "chinese", religion: "chineseFolk", polity: "Republic", style: "communist",
                 capitalLon: 116.03, capitalLat: 25.88, capitalName: "瑞金",
                 anchors: [
@@ -4423,7 +4423,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 116.36, lat: 25.83, provinceName: "长汀", weight: 0.85),
                     HistoricalAnchor(lon: 114.99, lat: 27.11, provinceName: "吉安", weight: 0.85),
                 ],
-                rulerName: "毛泽东", rulerTitle: "主席",
+                rulerName: "毛泽东", rulerTitle: "红一方面军总政治委员",
                 rulerMilitary: 95, rulerAdmin: 92, rulerDiplo: 88, rulerCharisma: 96,
                 rulerTraits: ["Genius", "Strategist", "Visionary", "Beloved"]
             ),
@@ -4460,7 +4460,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 111.67, lat: 40.84, provinceName: "归绥", weight: 1.05),
                     HistoricalAnchor(lon: 109.84, lat: 40.66, provinceName: "包头", weight: 1.0),
                 ],
-                rulerName: "阎锡山", rulerTitle: "太原绥靖公署主任",
+                rulerName: "阎锡山", rulerTitle: "晋绥地方首领",
                 rulerMilitary: 80, rulerAdmin: 86, rulerDiplo: 84, rulerCharisma: 78,
                 rulerTraits: ["Financier", "Administrator", "Patient"]
             ),

@@ -443,9 +443,23 @@ extension HistoricalEvents {
     private static func buildCatalog(from list: [EventSpec]) -> ResolvedCatalog {
         var bySc = [String: [EventSpec]]()
         var byId = [String: EventSpec](minimumCapacity: list.count)
+        for ev in list { byId[ev.id] = ev }
+        // Older packs published these events twice. Keep receipt IDs addressable
+        // for saves. A shared ID can still be the only entry in another theater.
+        let aliases: Set<String> = [
+            "bailingmiao_1936", "v181_changsha_furnace_1939", "v181_hundred_regiments_1940",
+            "v181_tanggu_truce_1933", "v181_dec9_movement_1935", "v181_nanjing_chongqing_1937",
+            "v181_xuefeng_victory_1945"
+        ]
         for ev in list {
-            byId[ev.id] = ev
             for sid in ev.scenarioIds {
+                if sid == "china_1931", aliases.contains(ev.id), let primaryID = ev.forbidsEvent,
+                   let primary = byId[primaryID], primary.scenarioIds.contains(sid),
+                   primary.forbidsEvent == ev.id, primary.title == ev.title { continue }
+                if sid == "ww2_asia_1941",
+                   ev.id == "xiangxi_xuefeng_1945" || ev.id == "v39_w2a_west_hunan_1945",
+                   let shared = byId["v181_xuefeng_victory_1945"], shared.scenarioIds.contains(sid),
+                   shared.title == ev.title { continue }
                 bySc[sid, default: []].append(ev)
             }
         }

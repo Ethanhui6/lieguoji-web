@@ -464,6 +464,14 @@ struct MapView: UIViewRepresentable {
                       self.controller.openingFrame == nil else { return }
                 self.controller.openingFrame = (self.worldID, timestamp, presented)
             }
+            renderer?.metalLabels?.onGeoLabelsReady = { [weak self] in
+                guard let self, self.worldID == self.controller.activeWorldID else { return }
+                if self.mapFrozenForSheet {
+                    self.pendingFlushAfterSheet = true
+                } else {
+                    self.requestAsyncMetalRedraw()
+                }
+            }
             renderer?.onOutlines = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
                 if self.mapFrozenForSheet {
@@ -1487,7 +1495,9 @@ struct MapView: UIViewRepresentable {
                     controller.onFleetTarget?(harbour.province)
                 } else {
                     selection.selectionChanged()
-                    showTapFeedback(worldX: Double(harbour.point.x), worldY: Double(harbour.point.y), isUnit: false)
+                    // The visible pin slides toward its pier at high zoom. Keep
+                    // feedback under the finger, without moving the sailing node.
+                    showTapFeedback(worldX: w.x, worldY: w.y, isUnit: false)
                     controller.onMapTap?(false)
                     controller.selectedProvince = harbour.province
                 }

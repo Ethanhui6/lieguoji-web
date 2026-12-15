@@ -215,14 +215,26 @@ final class MetalLabelRenderer {
     private var bakedNationVertexCount: Int = 0
     private var bakedNationDirty: Bool = true
     private var bakedNationScale: Float = 1.0
-    /// v39.1.0 宋版名山大川与洋海海峡静态烘焙标注（0.00ms 滑屏 CPU、自动按区域投影与缩放渐显）
+    /// 国名记录实际烘焙字框，山海记录整条注记。均在生成顶点时取得，不回读 GPU。
+    private struct WorldInk {
+        let box: MapLODLayout.ScreenRect
+        let em, minPx: Float
+    }
+    private struct RegionalRun {
+        let vertices: Range<Int>
+        let box: MapLODLayout.ScreenRect
+    }
+    private var nationInk: [WorldInk] = []
+    private var macroInk: [(vertices: Range<Int>, ink: WorldInk)] = []
+    private var macroRuns: [RegionalRun] = []
+    private var detailRuns: [RegionalRun] = []
     private var bakedGeoBuffer: MTLBuffer?
-    private var bakedGeoVertexCount: Int = 0
     private var bakedGeoRegionKey: String = ""
     private var savedProjection: RegionalProjection?
     private var bakedGeoDirty: Bool = false
     /// v42.1.8 真实地理山川水系分层注记（后台一次性从 HistoricalGazetteer 筛选与拟合河线，世界切换即时失效旧任务）
     private var geoGeneration: UInt64 = 0
+    private var geoCancellation: CancellationFlag?
     private var geoRevision: UInt64 = 0
     private var geoHistoricalYear: Int? = nil
     private var geoRequestedKey: RegionalFeatureLabels.RequestKey? = nil
@@ -475,6 +487,8 @@ final class MetalLabelRenderer {
         bakedGeoDirty = true
         if regionRaw.isEmpty || regionRaw == HistoricalRegion.custom.rawValue {
             geoGeneration &+= 1
+            geoCancellation?.cancel()
+            geoCancellation = nil
             geoRequestedKey = nil
             geoCompletedKey = nil
             preparedRegionalFeatures = nil
@@ -482,7 +496,7 @@ final class MetalLabelRenderer {
             geoRevision &+= 1
             cityFrame = nil
             bakedGeoBuffer = nil
-            bakedGeoVertexCount = 0
+            macroInk.removeAll(keepingCapacity: true)
             bakedGeoDirty = false
         } else if savedProjection != nil {
             scheduleRegionalGeoFeatures()
@@ -508,6 +522,8 @@ final class MetalLabelRenderer {
         }
 
         geoGeneration &+= 1
+        geoCancellation?.cancel()
+        geoCancellation = nil
         let generation = geoGeneration
         geoRequestedKey = targetKey
         geoCompletedKey = nil
@@ -527,8 +543,11 @@ final class MetalLabelRenderer {
             return
         }
 
-        RegionalFeatureLabels.prepareAsync(key: key) { [weak self] prepared in
+        let flag = CancellationFlag()
+        geoCancellation = flag
+        RegionalFeatureLabels.prepareAsync(key: key, cancellation: flag) { [weak self] prepared in
             guard let self, self.geoGeneration == generation, self.geoRequestedKey == key else { return }
+            self.geoCancellation = nil
             self.preparedRegionalFeatures = prepared
             self.geoCompletedKey = key
             self.geoRevision &+= 1
@@ -605,12 +624,13 @@ final class MetalLabelRenderer {
     private func rebuildBakedGeoBufferIfNeeded() {
         guard bakedGeoDirty else { return }
         bakedGeoDirty = false
+        cityFrame = nil
+        macroInk.removeAll(keepingCapacity: true)
         guard !bakedGeoRegionKey.isEmpty,
               let region = HistoricalRegion(rawValue: bakedGeoRegionKey),
               region != .custom,
               mapWidth > 10, mapHeight > 10 else {
             bakedGeoBuffer = nil
-            bakedGeoVertexCount = 0
             return
         }
         scratchVerts.removeAll(keepingCapacity: true)
@@ -637,28 +657,16 @@ final class MetalLabelRenderer {
                         r = 0.16; g = 0.33; b = 0.45
                         alpha = 0.44; halo = 0.66
                     }
-                    // 若陆地宏观山脉/高原恰与大国国名中心近距离重合，适度提高显现像素门槛，保证远景先读国名、稍放大即显山川
-                    var effMinPx = entry.minPx
-                    if entry.kind == .landform {
-                        for n in nationItems where n.alpha > 0.2 {
-                            let reach = max(18.0, n.targetEm * Float(max(2, n.text.count)) * 0.45)
-                            if abs(entry.x - n.targetX) < reach && abs(entry.y - n.targetY) < max(14.0, n.targetEm * 0.9) {
-                                effMinPx = max(effMinPx, 10.2)
-                                break
-                            }
-                        }
-                    }
                     emitCurvedWorldText(
                         entry.text,
                         spine: spine,
                         worldEm: entry.worldEm,
-                        minPx: effMinPx,
+                        minPx: entry.minPx,
                         fillR: r, fillG: g, fillB: b,
                         alpha: alpha,
-                        haloStrength: halo
+                        haloStrength: halo, regional: true
                     )
                 }
-                bakedGeoVertexCount = scratchVerts.count
                 if !scratchVerts.isEmpty {
                     let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
                     bakedGeoBuffer = device.makeBuffer(bytes: scratchVerts, length: byteLen, options: .storageModeShared)
@@ -670,7 +678,6 @@ final class MetalLabelRenderer {
             // 后台地名志仍在构建中：先留空等待就绪回调，避免重复烘焙旧静态表
             if geoCompletedKey != geoRequestedKey {
                 bakedGeoBuffer = nil
-                bakedGeoVertexCount = 0
                 return
             }
             // 地名志缺失或当前战区无宏观条目时：用同一 RegionalProjection 稳妥回退静态世界山海表
@@ -729,10 +736,9 @@ final class MetalLabelRenderer {
                 minPx: minPx,
                 fillR: r, fillG: g, fillB: b,
                 alpha: alpha,
-                haloStrength: feat.kind == .mountain ? 0.78 : 0.62
+                haloStrength: feat.kind == .mountain ? 0.78 : 0.62, regional: true
             )
         }
-        bakedGeoVertexCount = scratchVerts.count
         if !scratchVerts.isEmpty {
             let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
             bakedGeoBuffer = device.makeBuffer(bytes: scratchVerts, length: byteLen, options: .storageModeShared)
@@ -1168,7 +1174,13 @@ final class MetalLabelRenderer {
 
     // MARK: - Curved World-Space Bezier Emission (HOI4 / AoH3 Spine Typography)
 
-    /// 沿 3 点二次贝塞尔脊线 `P0 -> P1 -> P2` 逐字按弧长均匀排布并切线旋转，直接输出纯世界坐标顶点（mode = 2.0）。
+    private static func enclosing(_ first: MapLODLayout.ScreenRect?, _ next: MapLODLayout.ScreenRect) -> MapLODLayout.ScreenRect {
+        guard let first else { return next }
+        return .init(minX: min(first.minX, next.minX), maxX: max(first.maxX, next.maxX),
+                     minY: min(first.minY, next.minY), maxY: max(first.maxY, next.maxY))
+    }
+
+    /// 沿 3 点二次贝塞尔脊线逐字按弧长均匀排布并切线旋转，输出世界坐标顶点。
     private func emitCurvedWorldText(
         _ text: String,
         spine: Spine2D,
@@ -1176,7 +1188,8 @@ final class MetalLabelRenderer {
         minPx: Float,
         fillR: Float, fillG: Float, fillB: Float,
         alpha: Float,
-        haloStrength: Float
+        haloStrength: Float,
+        regional: Bool = false
     ) {
         guard alpha > 0.005, worldEm > 0.1, !text.isEmpty else { return }
         var entries: [GlyphEntry] = []
@@ -1240,6 +1253,8 @@ final class MetalLabelRenderer {
             return (px, py, cos(ang), sin(ang))
         }
 
+        let firstVertex = scratchVerts.count
+        var bounds: MapLODLayout.ScreenRect?
         var cursorS = startS
         for g in entries {
             let advW = g.advanceEm * effEm
@@ -1264,6 +1279,14 @@ final class MetalLabelRenderer {
                 let p10 = toWorld(lx1, ly0)
                 let p01 = toWorld(lx0, ly1)
                 let p11 = toWorld(lx1, ly1)
+                let box = MapLODLayout.ScreenRect(
+                    minX: min(p00.0, p10.0, p01.0, p11.0), maxX: max(p00.0, p10.0, p01.0, p11.0),
+                    minY: min(p00.1, p10.1, p01.1, p11.1), maxY: max(p00.1, p10.1, p01.1, p11.1))
+                if regional {
+                    bounds = Self.enclosing(bounds, box)
+                } else {
+                    nationInk.append(WorldInk(box: box, em: effEm, minPx: minPx))
+                }
 
                 let v00 = LabelVertex(worldX: p00.0, worldY: p00.1, pxX: 0, pxY: 0, uvX: g.u0, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
                 let v10 = LabelVertex(worldX: p10.0, worldY: p10.1, pxX: 0, pxY: 0, uvX: g.u1, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
@@ -1274,6 +1297,9 @@ final class MetalLabelRenderer {
                 scratchVerts.append(v01); scratchVerts.append(v10); scratchVerts.append(v11)
             }
             cursorS += advW + letterSpacingEm * effEm
+        }
+        if let bounds {
+            macroInk.append((firstVertex..<scratchVerts.count, WorldInk(box: bounds, em: effEm, minPx: minPx)))
         }
     }
 
@@ -1381,22 +1407,16 @@ final class MetalLabelRenderer {
         let inkR: Float = 0.130, inkG: Float = 0.098, inkB: Float = 0.071
         var params = PassParams(revealAlpha: revealAlpha, nameScale: nameScale)
 
-        // 先绘制宋版名山大川与海域底纹注记（0.00ms CPU，位于国名之下绝不抢读）
-        if let geoBuf = bakedGeoBuffer, bakedGeoVertexCount > 0 {
-            var geoParams = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
-            encoder.setRenderPipelineState(pipeline)
-            encoder.setVertexBuffer(geoBuf, offset: 0, index: 0)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<MapRenderer.Uniforms>.stride, index: 2)
-            encoder.setVertexBytes(&geoParams, length: MemoryLayout<PassParams>.stride, index: 3)
-            encoder.setFragmentTexture(atlasTexture, index: 0)
-            encoder.setFragmentSamplerState(sampler, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: bakedGeoVertexCount)
+        guard !nationItems.isEmpty else {
+            nationInk.removeAll(keepingCapacity: true)
+            return
         }
-        guard !nationItems.isEmpty else { return }
 
         let animatingNow = now < nationalMotionEnds
         if !animatingNow {
             if bakedNationDirty || bakedNationBuffer == nil {
+                nationInk.removeAll(keepingCapacity: true)
+                cityFrame = nil
                 scratchVerts.removeAll(keepingCapacity: true)
                 // v39.3.7 国名空间防叠压优先级排序：大国字号优先占位，紧邻小国自动适度抬高 minPx 显影阈值，全图不撞字、放大丝滑浮现
                 let orderedIndices: [Int]
@@ -1471,6 +1491,8 @@ final class MetalLabelRenderer {
         }
 
         // 疆域变动平滑过渡期（0.35s）：逐帧插值曲线脊线与字号，动画完结即刻切回 0.00ms 静态烘焙缓冲
+        nationInk.removeAll(keepingCapacity: true)
+        cityFrame = nil
         scratchVerts.removeAll(keepingCapacity: true)
         for item in nationItems {
             let st = currentNationState(item, now: now)
@@ -1527,12 +1549,19 @@ final class MetalLabelRenderer {
         armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
         _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
+        // 军牌在本帧后续可选绘制。即使城名命中缓存或关掉军牌，也不能沿用上一帧的占位。
+        troopOccupiedGrid.clear()
+        hasTroopBadges = false
         cityNeedsFrame = false
-        guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else {
+        let hasCities = (showCities || showIcons) && !cityItems.isEmpty
+        let hasRegional = (!macroInk.isEmpty && bakedGeoBuffer != nil) || (showCities && preparedRegionalFeatures?.detail.isEmpty == false)
+        guard revealAlpha > 0.01, hasCities || hasRegional else {
             drawnEmblems.clear()
+            macroRuns.removeAll(keepingCapacity: true)
+            detailRuns.removeAll(keepingCapacity: true)
+            cityTextGrid.clear()
             if cityFrame != nil || !cityStickyIds.isEmpty {
                 cityFrame = nil
-                cityTextGrid = MapLODLayout.SpatialGrid()
                 cityStickyIds.removeAll(keepingCapacity: true)
                 cityLabelAlphas.removeAll(keepingCapacity: true)
             }
@@ -1577,11 +1606,14 @@ final class MetalLabelRenderer {
         }
         cityFrame = nil
         drawnEmblems.begin(camera,width:vpW,height:vpH)
-        cityTextGrid = MapLODLayout.SpatialGrid()
+        cityTextGrid.clear()
+        geoTextGrid.clear()
+        macroRuns.removeAll(keepingCapacity: true)
+        detailRuns.removeAll(keepingCapacity: true)
         scratchVerts.removeAll(keepingCapacity: true)
         var needsLayout = false
 
-        // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 地标投影范围
+        // 2) 用当前实际字框，包含国名双行、缩字和过渡帧。投影与 clip() 的旋转和俯仰一致。
         var preoccupied = [MapLODLayout.ScreenRect]()
         preoccupied.reserveCapacity(min(192, nationItems.count * 4 + landmarkInstances.count))
         if let lens = lensBounds, !lens.isEmpty, lens.intersects(CGRect(origin:.zero, size:viewport)) {
@@ -1590,39 +1622,29 @@ final class MetalLabelRenderer {
             preoccupied.append(box)
             cityTextGrid.insert(box)
         }
-        for n in nationItems where showCities && n.alpha > 0.05 {
-            let baseEm = n.targetEm * nameScale
-            let rawPx = baseEm * scale
-            if rawPx < n.minPoints || rawPx > 88.0 { continue }
-            let nationMargin = max(baseEm * Float(max(2, n.text.count)) * 1.25, 48.0)
-            if abs(n.targetX - cx) > halfW + nationMargin || abs(n.targetY - cy) > halfH + nationMargin { continue }
-            let lines = MapLODLayout.buildNationLabelLines(
-                text: n.text,
-                centerX: n.targetX, centerY: n.targetY,
-                angle: n.targetAngle,
-                worldEm: baseEm,
-                spineX0: n.targetSpine.x0, spineY0: n.targetSpine.y0,
-                spineX1: n.targetSpine.x1, spineY1: n.targetSpine.y1,
-                spineX2: n.targetSpine.x2, spineY2: n.targetSpine.y2,
-                layout: labelLayout
-            )
-            // 随着国名在 46..88px 之间渐退为宣纸底纹，柔和收敛避让边距
+        func projectedInk(_ ink: WorldInk) -> MapLODLayout.ScreenRect? {
+            let box = ink.box
+            guard ink.em * scale > ink.minPx, box.maxX >= cx - halfW, box.minX <= cx + halfW,
+                  box.maxY >= cy - halfH, box.minY <= cy + halfH else { return nil }
+            let p = project((box.minX + box.maxX) * 0.5 - cx, (box.minY + box.maxY) * 0.5 - cy)
+            let dx = (box.maxX - box.minX) * scale * 0.5
+            let dy = (box.maxY - box.minY) * scale * 0.5
+            let w = abs(b.x * dx) + abs(b.y * dy) + 1.5
+            let h = (abs(b.y * dx) + abs(b.x * dy)) * abs(b.z) + 1.5
+            guard p.x + w >= 0, p.x - w <= vpW, p.y + h >= 0, p.y - h <= vpH else { return nil }
+            return .init(minX: max(0, p.x - w), maxX: min(vpW, p.x + w),
+                         minY: max(0, p.y - h), maxY: min(vpH, p.y + h))
+        }
+        for ink in nationInk where hasRegional || showCities {
+            guard let box = projectedInk(ink) else { continue }
+            if hasRegional { geoTextGrid.insert(box) }
+            // 近景国名淡为水印时仍保留城名原有的缩边规则。
+            let rawPx = ink.em * scale
+            guard showCities && rawPx <= 88 else { continue }
             let fadeFactor: Float = rawPx <= 46.0 ? 1.0 : max(0.55, 1.0 - (rawPx - 46.0) / 84.0)
-            for ln in lines {
-                let linePx = rawPx * ln.emScale
-                let glyphR = min(24.0, linePx * 0.46) * fadeFactor + 4.5
-                let samples = max(1, min(8, ln.text.count))
-                for si in 0..<samples {
-                    let t: Float = samples == 1 ? 0.5 : (0.12 + 0.76 * Float(si) / Float(samples - 1))
-                    let u = 1.0 - t
-                    let wx = u * u * ln.x0 + 2 * u * t * ln.x1 + t * t * ln.x2
-                    let wy = u * u * ln.y0 + 2 * u * t * ln.y1 + t * t * ln.y2
-                    let projected = project(wx - cx, wy - cy)
-                    let sx = projected.x, sy = projected.y
-                    if sx + glyphR < -16 || sx - glyphR > vpW + 16 || sy + glyphR < -16 || sy - glyphR > vpH + 16 { continue }
-                    preoccupied.append(MapLODLayout.ScreenRect(minX: sx - glyphR, maxX: sx + glyphR, minY: sy - glyphR, maxY: sy + glyphR))
-                }
-            }
+            let glyphR = min(24.0, rawPx * 0.46) * fadeFactor + 4.5
+            let sx = (box.minX + box.maxX) * 0.5, sy = (box.minY + box.maxY) * 0.5
+            preoccupied.append(.init(minX: sx - glyphR, maxX: sx + glyphR, minY: sy - glyphR, maxY: sy + glyphR))
         }
         var boundsByCity: [SIMD2<Float>: MapLODLayout.ScreenRect] = [:]
         if showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
@@ -1649,8 +1671,9 @@ final class MetalLabelRenderer {
         candidates.reserveCapacity(min(cityItems.count, 240))
         var fontPxByIdx = [Int: Float]()
 
-        let displayed = tierIndex.visible(scale: scale, selection: selectedProvince)
-            ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH)
+        let displayed = hasCities ? (tierIndex.visible(scale: scale, selection: selectedProvince)
+            ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH))
+            : (tierIndex.visible(scale: 0, selection: selectedProvince) ?? [])
         for idx in displayed {
             let c = cityItems[idx]
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
@@ -1667,6 +1690,10 @@ final class MetalLabelRenderer {
 
             let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
             let emblemR = MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
+            if isSel && hasRegional {
+                let radius = max(8, emblemR + 3)
+                geoTextGrid.insert(.init(minX: sx - radius, maxX: sx + radius, minY: sy - radius, maxY: sy + radius))
+            }
             let site = model.flatMap { footprint($0, at: projected, scale: scale, basis: b) }
             if let site {
                 cityTextGrid.insert(site.district)
@@ -1811,7 +1838,15 @@ final class MetalLabelRenderer {
             cityLabelAlphas.removeAll(keepingCapacity: true)
         }
 
-        // 5) 近景真实地理江河、湖泊、海峡与次级山原标注（严格位于国名、城名、城徽与选区之后，绝不遮挡）
+        // 5) 山海整名与国名、点选、城名等实占范围相交即让位。近景江河接着排在同一网格中。
+        cityVertexCount = scratchVerts.count
+        if bakedGeoBuffer != nil {
+            for label in macroInk {
+                guard let box = projectedInk(label.ink), !cityTextGrid.overlaps(box), !geoTextGrid.overlaps(box) else { continue }
+                macroRuns.append(RegionalRun(vertices: label.vertices, box: box))
+                geoTextGrid.insert(box)
+            }
+        }
         if showCities, savedProjection != nil, let detail = preparedRegionalFeatures?.detail, !detail.isEmpty {
             emitDetailRegionalGeoLabels(
                 detail,
@@ -1819,23 +1854,26 @@ final class MetalLabelRenderer {
                 halfW: halfW, halfH: halfH,
                 scale: scale,
                 vpW: vpW, vpH: vpH,
-                preoccupied: preoccupied,
                 project: project,
                 newGlyphBudget: &newGlyphBudget,
                 needsLayout: &needsLayout
             )
         }
 
-        let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
-        if !uploaded { drawnEmblems.clear() }
+        // 上传一次。先画城名与城徽，江河共享同一缓冲区的后半段，等军牌实际落位再决定是否绘制。
+        let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer,
+                              uniforms: &uniforms, params: &params, drawCount: cityVertexCount)
+        if !uploaded {
+            drawnEmblems.clear()
+            detailRuns.removeAll(keepingCapacity: true)
+        }
         if uploaded && !cityNeedsFrame && !needsLayout {
-            cityVertexCount = scratchVerts.count
             cityFrame = frame
         }
     }
 
     /// v42.1.8 近景江河/湖泊/海域/海峡分级避让绘制：
-    /// - 严格后置于国名（`preoccupied`）、城名/城徽/聚落/地标/镜头框（`cityTextGrid`），不修改 `cityTextGrid` 以免干扰兵牌避让；
+    /// - 先避让国名、选区、山海与城池，再由 drawRegionalLabels 按当帧军牌实占范围筛选。
     /// - 河流沿 `RegionalFeatureLabels` 拟合的真实局部河线切线逐字排布，旋转视角自动保持左→右正向可读。
     private func emitDetailRegionalGeoLabels(
         _ detail: [RegionalFeatureLabels.Entry],
@@ -1843,7 +1881,6 @@ final class MetalLabelRenderer {
         halfW: Float, halfH: Float,
         scale: Float,
         vpW: Float, vpH: Float,
-        preoccupied: [MapLODLayout.ScreenRect],
         project: (Float, Float) -> SIMD2<Float>,
         newGlyphBudget: inout Int,
         needsLayout: inout Bool
@@ -1851,11 +1888,6 @@ final class MetalLabelRenderer {
         guard scale >= 1.15 && scale <= 22.0 else { return }
         let dioramaFade: Float = scale <= 12.0 ? 1.0 : max(0.0, 1.0 - (scale - 12.0) / 10.0)
         guard dioramaFade > 0.02 else { return }
-
-        geoTextGrid.clear()
-        for box in preoccupied {
-            geoTextGrid.insert(box)
-        }
 
         let maxVisible = max(8, Int((26.0 * legendDensity.budgetMultiplier).rounded()))
         var placedCount = 0
@@ -1931,6 +1963,7 @@ final class MetalLabelRenderer {
             guard anchorScreen.x.isFinite && anchorScreen.y.isFinite else { continue }
 
             let totalW = glyphBundle.totalAdv * fontPx
+            let firstVertex = scratchVerts.count
             var drewCurved = false
 
             if entry.hasPath {
@@ -1951,17 +1984,18 @@ final class MetalLabelRenderer {
                     prev = cur
                 }
                 let curveLen = arcLen[steps]
-                if curveLen >= max(18.0, totalW * 0.72) {
+                // 整串（含原字距）放不下就水平排，不能让末几个字都被夹到曲线端点。
+                if curveLen.isFinite && curveLen >= max(18.0, totalW) {
                     var effSpacingEm = spacingEm
                     let count = glyphBundle.entries.count
+                    let gaps = Float(max(0, count - 1))
                     if count > 1 && curveLen > totalW * 1.18 {
-                        let baseRawW = glyphBundle.entries.reduce(Float(0)) { $0 + $1.advanceEm } * fontPx
+                        let baseRawW = totalW - spacingEm * gaps * fontPx
                         let idealW = min(curveLen * 0.82, max(totalW, baseRawW * 1.48))
                         let extra = (idealW - baseRawW) / Float(count - 1) / max(1.0, fontPx)
                         effSpacingEm = max(spacingEm, min(0.38, extra))
                     }
-                    let rawAdvSum = glyphBundle.entries.reduce(Float(0)) { $0 + $1.advanceEm }
-                    let effTotalW = (rawAdvSum + effSpacingEm * Float(max(0, count - 1))) * fontPx
+                    let effTotalW = totalW + (effSpacingEm - spacingEm) * gaps * fontPx
                     let startS = max(0, (curveLen - effTotalW) * 0.5)
 
                     @inline(__always)
@@ -2038,8 +2072,10 @@ final class MetalLabelRenderer {
                     }
 
                     if !blocked && !pending.isEmpty {
+                        var bounds: MapLODLayout.ScreenRect?
                         for item in pending {
                             geoTextGrid.insert(item.box)
+                            bounds = Self.enclosing(bounds, item.box)
                             let o00 = item.q00 - anchorScreen
                             let o10 = item.q10 - anchorScreen
                             let o01 = item.q01 - anchorScreen
@@ -2050,6 +2086,9 @@ final class MetalLabelRenderer {
                             let v11 = LabelVertex(worldX: entry.x, worldY: entry.y, pxX: o11.x, pxY: o11.y, uvX: item.g.u1, uvY: item.g.v1, fillR: r, fillG: g, fillB: b, alpha: alpha, haloA: haloStrength, mode: 0, worldEm: 0, minPx: 0)
                             scratchVerts.append(v00); scratchVerts.append(v10); scratchVerts.append(v01)
                             scratchVerts.append(v01); scratchVerts.append(v10); scratchVerts.append(v11)
+                        }
+                        if let bounds {
+                            detailRuns.append(RegionalRun(vertices: firstVertex..<scratchVerts.count, box: bounds))
                         }
                         placedCount += 1
                         drewCurved = true
@@ -2081,6 +2120,9 @@ final class MetalLabelRenderer {
                     alpha: alpha,
                     haloStrength: haloStrength
                 )
+                if scratchVerts.count > firstVertex {
+                    detailRuns.append(RegionalRun(vertices: firstVertex..<scratchVerts.count, box: rect))
+                }
                 placedCount += 1
             }
         }
@@ -2102,6 +2144,7 @@ final class MetalLabelRenderer {
         var priority: Int = 0
     }
     private var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
+    private var hasTroopBadges = false
 
     func drawTroopBadges(
         _ items: [TroopBadgeInput],
@@ -2121,7 +2164,6 @@ final class MetalLabelRenderer {
         let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
-        troopOccupiedGrid.clear()
         // 选中、交战、常规最多三遍顺序读取，不为每帧排序或拷贝。
         let top = items.reduce(0) { max($0, $1.priority) }
         for priority in stride(from: top, through: 0, by: -1) {
@@ -2199,7 +2241,41 @@ final class MetalLabelRenderer {
             }
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
-        submit(pool: troopPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        hasTroopBadges = !scratchVerts.isEmpty && submit(pool: troopPool, encoder: encoder,
+            commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+    }
+
+    /// 地名按完整名字让开当帧军牌。相邻可见区段合并提交，移动军团无需重排或重传城名和地名。
+    private func visibleRanges(_ runs: [RegionalRun], draw: (Range<Int>) -> Void) {
+        var start = 0, end = 0
+        for run in runs {
+            if hasTroopBadges && troopOccupiedGrid.overlaps(run.box) { continue }
+            if run.vertices.lowerBound != end {
+                if end > start { draw(start..<end) }
+                start = run.vertices.lowerBound
+            }
+            end = run.vertices.upperBound
+        }
+        if end > start { draw(start..<end) }
+    }
+
+    /// 每帧在可选军牌通道之后调用。远景使用原静态缓冲，近景使用城名缓冲尾部。
+    func drawRegionalLabels(encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer,
+                            uniforms: inout MapRenderer.Uniforms) {
+        guard revealAlpha > 0.01, !bakedGeoDirty, !macroRuns.isEmpty || !detailRuns.isEmpty else { return }
+        var params = PassParams(revealAlpha: revealAlpha, nameScale: 1)
+        func draw(_ range: Range<Int>) {
+            encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+        }
+        if !macroRuns.isEmpty, let buffer = bakedGeoBuffer {
+            bindBuffer(buffer, encoder: encoder, uniforms: &uniforms, params: &params)
+            visibleRanges(macroRuns, draw: draw)
+        }
+        if !detailRuns.isEmpty, let buffer = cityPool.buffer {
+            bindBuffer(buffer, encoder: encoder, uniforms: &uniforms, params: &params)
+            visibleRanges(detailRuns, draw: draw)
+            cityPool.recordRead(in: commandBuffer)
+        }
     }
 
     /// 返回当前活跃国名标签的稳定键与透明度（供 CI `ShotTour` 连续帧国名稳定性校验读取）。
@@ -2208,7 +2284,8 @@ final class MetalLabelRenderer {
     }
 
     @discardableResult
-    private func submit(pool: MapBufferPool, encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer, uniforms: inout MapRenderer.Uniforms, params: inout PassParams) -> Bool {
+    private func submit(pool: MapBufferPool, encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer,
+                        uniforms: inout MapRenderer.Uniforms, params: inout PassParams, drawCount: Int? = nil) -> Bool {
         guard !scratchVerts.isEmpty else { return true }
         let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
         guard let buf = pool.write(device: device, length: byteLen, capacity: max(2048, byteLen * 3 / 2), { b in
@@ -2216,20 +2293,28 @@ final class MetalLabelRenderer {
                 if let base = raw.baseAddress { memcpy(b.contents(), base, byteLen) }
             }
         }) else { return false }
-        drawBuffer(buf, count: scratchVerts.count, pool: pool, encoder: encoder,
-                   commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        let count = drawCount ?? scratchVerts.count
+        if count > 0 {
+            drawBuffer(buf, count: count, pool: pool, encoder: encoder,
+                       commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        }
         return true
     }
 
     private func drawBuffer(_ buf: MTLBuffer, count: Int, pool: MapBufferPool, encoder: MTLRenderCommandEncoder,
                             commandBuffer: MTLCommandBuffer, uniforms: inout MapRenderer.Uniforms, params: inout PassParams) {
+        bindBuffer(buf, encoder: encoder, uniforms: &uniforms, params: &params)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: count)
+        pool.recordRead(in: commandBuffer)
+    }
+
+    private func bindBuffer(_ buf: MTLBuffer, encoder: MTLRenderCommandEncoder,
+                            uniforms: inout MapRenderer.Uniforms, params: inout PassParams) {
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(buf, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<MapRenderer.Uniforms>.stride, index: 2)
         encoder.setVertexBytes(&params, length: MemoryLayout<PassParams>.stride, index: 3)
         encoder.setFragmentTexture(atlasTexture, index: 0)
         encoder.setFragmentSamplerState(sampler, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: count)
-        pool.recordRead(in: commandBuffer)
     }
 }

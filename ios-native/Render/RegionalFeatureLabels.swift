@@ -1,9 +1,8 @@
 import Foundation
-import simd
 import LieguojiCore
 
 /// v42.1.8 真实地理山川水系分级标注准备器：
-/// - 首次访问 `HistoricalGazetteer.shared`、筛选 14,286 条地名志与拟合河流折线均严格在后台队列一次性执行，绝不在主线程或每帧扫描全表；
+/// - 首次访问 `HistoricalGazetteer.shared`、筛选地名志与拟合河流折线均在后台队列执行，不在主线程或每帧扫描全表；
 /// - 严格使用 `RegionalProjection(region:)` 与地图实际画幅投影，旧档与自绘/架空图不误套新投影；
 /// - `rank` 小者优先展示：远景层（`macro`）优先大山系、高原、平原与大洋大海，近景层（`detail`）按倍率渐现江河（沿局部真实河线走向）、湖泊、海域与海峡。
 enum RegionalFeatureLabels {
@@ -81,32 +80,36 @@ enum RegionalFeatureLabels {
         cache.get(key)
     }
 
-    /// 异步离主线程一次性准备当前战区山川水系标注；命中缓存或构建完成后统一在主线程回调。
+    /// 主线程只接收最终结果。取消单次请求时同样回调一次，返回 nil，不影响同一画幅的其他请求。
     static func prepareAsync(
         key: RequestKey,
+        cancellation: CancellationFlag? = nil,
         completion: @escaping (PreparedSet?) -> Void
     ) {
+        let finish: (PreparedSet?) -> Void = { result in
+            DispatchQueue.main.async { completion(cancellation?.isCancelled == true ? nil : result) }
+        }
         if let hit = cache.get(key) {
-            DispatchQueue.main.async { completion(hit) }
+            finish(hit)
             return
         }
         buildQueue.async {
+            guard cancellation?.isCancelled != true else { finish(nil); return }
             if let hit = cache.get(key) {
-                DispatchQueue.main.async { completion(hit) }
+                finish(hit)
                 return
             }
-            let built = build(for: key)
+            let built = build(for: key, cancellation: cancellation)
+            guard cancellation?.isCancelled != true else { finish(nil); return }
             if let built, !built.isEmpty {
                 cache.put(built)
             }
-            DispatchQueue.main.async {
-                completion(built)
-            }
+            finish(built)
         }
     }
 
     /// 仅在后台队列调用：一次性从 `HistoricalGazetteer.shared` 筛选并投影少量候选，严控数量与间距。
-    private static func build(for key: RequestKey) -> PreparedSet? {
+    private static func build(for key: RequestKey, cancellation: CancellationFlag?) -> PreparedSet? {
         guard key.region != .custom,
               key.width > 10, key.height > 10,
               let projection = RegionalProjection(region: key.region),
@@ -127,7 +130,7 @@ enum RegionalFeatureLabels {
             let x: Float
             let y: Float
             let hasValidPoint: Bool
-            let isMacro: Bool
+            let displayRank: Int
             let kindOrder: Int
         }
 
@@ -136,7 +139,8 @@ enum RegionalFeatureLabels {
         macroRaw.reserveCapacity(64)
         detailRaw.reserveCapacity(256)
 
-        for place in gazetteer.places {
+        for (index, place) in gazetteer.places.enumerated() {
+            if index.isMultiple(of: 512), cancellation?.isCancelled == true { return nil }
             let kindOrder: Int
             switch place.kind {
             case .landform: kindOrder = 0
@@ -173,17 +177,17 @@ enum RegionalFeatureLabels {
             let text = resolvedText(for: place, year: key.year)
             guard !text.isEmpty else { continue }
 
-            let isMacro = classifyMacro(place: place, region: key.region)
+            let displayRank = regionalRank(for: place, in: key.region)
             let cand = RawCandidate(
                 place: place,
                 text: text,
                 x: px,
                 y: py,
                 hasValidPoint: hasValidPoint,
-                isMacro: isMacro,
+                displayRank: displayRank,
                 kindOrder: kindOrder
             )
-            if isMacro {
+            if classifyMacro(place: place, rank: displayRank, region: key.region) {
                 macroRaw.append(cand)
             } else {
                 detailRaw.append(cand)
@@ -192,7 +196,7 @@ enum RegionalFeatureLabels {
 
         // rank 小者优先展示
         func compare(_ a: RawCandidate, _ b: RawCandidate) -> Bool {
-            if a.place.rank != b.place.rank { return a.place.rank < b.place.rank }
+            if a.displayRank != b.displayRank { return a.displayRank < b.displayRank }
             if a.kindOrder != b.kindOrder { return a.kindOrder < b.kindOrder }
             return a.place.id < b.place.id
         }
@@ -210,6 +214,7 @@ enum RegionalFeatureLabels {
         macroOut.reserveCapacity(min(maxMacro, macroRaw.count))
 
         for cand in macroRaw {
+            if cancellation?.isCancelled == true { return nil }
             guard macroOut.count < maxMacro else { break }
             guard !seenNames.contains(cand.text) else { continue }
 
@@ -234,7 +239,7 @@ enum RegionalFeatureLabels {
             }
             guard spaced else { continue }
 
-            let params = macroTypography(place: cand.place, text: cand.text, span: fitted.spine.span)
+            let params = macroTypography(place: cand.place, rank: cand.displayRank, text: cand.text, span: fitted.spine.span)
             seenNames.insert(cand.text)
             macroOut.append(Entry(
                 id: cand.place.id,
@@ -256,6 +261,7 @@ enum RegionalFeatureLabels {
         detailOut.reserveCapacity(min(maxDetail, detailRaw.count))
 
         for cand in detailRaw {
+            if cancellation?.isCancelled == true { return nil }
             guard detailOut.count < maxDetail else { break }
             guard !seenNames.contains(cand.text) else { continue }
 
@@ -311,13 +317,28 @@ enum RegionalFeatureLabels {
         return place.name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func classifyMacro(place: HistoricalGazetteer.Place, region: HistoricalRegion) -> Bool {
+    /// 仅调整图面的候选顺序和字号，保留原始数据等级。
+    private static func regionalRank(for place: HistoricalGazetteer.Place, in region: HistoricalRegion) -> Int {
+        guard place.kind == .landform else { return place.rank }
+        switch region {
+        case .china, .huaxia:
+            // Natural Earth 将秦岭标为全球 4 级，中国区域图上视作主要山系。
+            if place.id == "ne:1159103573" { return 1 }
+        case .japanDetail:
+            // 本州与日本群岛的代表点几乎重合，详图优先标具体大岛。
+            if place.category == "岛屿", place.rank <= 3 { return 0 }
+        default: break
+        }
+        return place.rank
+    }
+
+    private static func classifyMacro(place: HistoricalGazetteer.Place, rank: Int, region: HistoricalRegion) -> Bool {
         switch place.kind {
         case .landform:
-            return place.rank <= (region == .world ? 2 : 3)
+            return rank <= (region == .world ? 2 : 3)
         case .sea:
             if place.category.contains("洋") { return true }
-            return place.rank <= (region == .world ? 1 : 2)
+            return rank <= (region == .world ? 1 : 2)
         case .river, .lake, .strait, .city, .administration, .pass, .port:
             return false
         }
@@ -325,6 +346,7 @@ enum RegionalFeatureLabels {
 
     private static func macroTypography(
         place: HistoricalGazetteer.Place,
+        rank: Int,
         text: String,
         span: Float
     ) -> (worldEm: Float, minPx: Float, minScale: Float) {
@@ -343,9 +365,9 @@ enum RegionalFeatureLabels {
             minScale = 0.55
         } else {
             // 核心大山系、高原、平原：远看先见，克制字号不盖国名
-            maxEm = place.rank <= 1 ? 11.2 : 9.4
-            minPx = place.rank <= 1 ? 7.6 : 8.6
-            minScale = place.rank <= 1 ? 0.50 : 0.78
+            maxEm = rank <= 1 ? 11.2 : 9.4
+            minPx = rank <= 1 ? 7.6 : 8.6
+            minScale = rank <= 1 ? 0.50 : 0.78
         }
         let worldEm = min(maxEm, max(4.2, span / chars * 0.48))
         return (worldEm, minPx, minScale)
@@ -375,7 +397,7 @@ enum RegionalFeatureLabels {
         }
     }
 
-    /// 优先沿 `gazetteer.paths(for:)` 的真实局部多段线拟合光滑二次曲线脊线，缺折线时回退水平短脊线。
+    /// 只沿河流中心线排字。湖海、海峡和山地的 paths 是轮廓或内环，名称应留在制图时选取的面内代表点。
     private static func fitSpine(
         for place: HistoricalGazetteer.Place,
         text: String,
@@ -392,7 +414,7 @@ enum RegionalFeatureLabels {
         let maxJump = wf * 0.28
         let marginX = wf * 0.025
         let marginY = hf * 0.03
-        let paths = gazetteer.paths(for: place)
+        let paths = place.kind == .river ? gazetteer.paths(for: place) : []
 
         var bestSegment: [SIMD2<Float>] = []
         var bestLen: Float = 0
@@ -427,6 +449,7 @@ enum RegionalFeatureLabels {
                     let step = hypot(p.x - prev.x, p.y - prev.y)
                     if step > maxJump {
                         flush()
+                        current.append(p)
                     } else if step >= 0.4 {
                         currentLen += step
                         current.append(p)
@@ -482,10 +505,12 @@ enum RegionalFeatureLabels {
             }
 
             let p0 = sample(at: s0)
-            let p1 = sample(at: s1)
+            let middle = sample(at: s1)
             let p2 = sample(at: s2)
             let chord = hypot(p2.x - p0.x, p2.y - p0.y)
             if chord >= 10.0 {
+                // 让二次曲线的中点实际经过河道采样点，而非把采样点当作控制点。
+                let p1 = middle * 2 - (p0 + p2) * 0.5
                 // 保持左→右正向阅读
                 let spine = (p0.x <= p2.x)
                     ? Spine(x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y)
@@ -499,9 +524,8 @@ enum RegionalFeatureLabels {
         let halfW: Float = isMacro
             ? min(wf * 0.14, max(22.0, charCount * (place.kind == .sea ? 11.5 : 8.8)))
             : min(wf * 0.08, max(12.0, charCount * 4.8))
-        let x0 = max(marginX, anchorX - halfW)
-        let x2 = min(wf - marginX, anchorX + halfW)
-        let xm = (x0 + x2) * 0.5
-        return (Spine(x0: x0, y0: anchorY, x1: xm, y1: anchorY, x2: x2, y2: anchorY), false)
+        let radius = max(0, min(halfW, anchorX - marginX, wf - marginX - anchorX))
+        return (Spine(x0: anchorX - radius, y0: anchorY, x1: anchorX, y1: anchorY,
+                      x2: anchorX + radius, y2: anchorY), false)
     }
 }

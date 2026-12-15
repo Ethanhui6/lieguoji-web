@@ -788,6 +788,7 @@ extension MapRenderer {
                         }
                     }
                 }
+                ml.drawRegionalLabels(encoder: encoder, commandBuffer: buffer, uniforms: &u)
             }
         }
 

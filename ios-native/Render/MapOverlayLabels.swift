@@ -100,6 +100,7 @@ final class MapLabelsView: UIView {
     /// v42.1.8 UIKit 回退层山川水系分级标注（Metal 接管时恒空且不派发后台任务）
     private var geoLabels: [Label] = []
     private var geoGeneration: UInt64 = 0
+    private var geoCancellation: CancellationFlag?
     private var geoRegion: HistoricalRegion?
     private var geoMapWidth: Int = 0
     private var geoMapHeight: Int = 0
@@ -134,6 +135,8 @@ final class MapLabelsView: UIView {
 
     private func clearGeoLabels() {
         geoGeneration &+= 1
+        geoCancellation?.cancel()
+        geoCancellation = nil
         geoRequestedKey = nil
         if !geoLabels.isEmpty {
             for l in geoLabels { l.view.removeFromSuperview() }
@@ -158,7 +161,7 @@ final class MapLabelsView: UIView {
             year: geoYear
         )
         guard key != geoRequestedKey else { return }
-        geoGeneration &+= 1
+        clearGeoLabels()
         let generation = geoGeneration
         geoRequestedKey = key
 
@@ -167,7 +170,9 @@ final class MapLabelsView: UIView {
             return
         }
 
-        RegionalFeatureLabels.prepareAsync(key: key) { [weak self] prepared in
+        let flag = CancellationFlag()
+        geoCancellation = flag
+        RegionalFeatureLabels.prepareAsync(key: key, cancellation: flag) { [weak self] prepared in
             guard let self,
                   !self.metalBackendActive,
                   self.geoGeneration == generation,

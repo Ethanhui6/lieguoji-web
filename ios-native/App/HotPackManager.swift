@@ -181,11 +181,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 
     nonisolated private static let gisFingerprintCache = GISAtlasFingerprintCache()
 
-    /// v42.1.4：计算并缓存当前活跃分辨率档位对应的 GIS/热更底图轻量元数据指纹
-    ///（仅 stat 文件大小与修改时间，覆盖 `basemaps.bin`/`scenarios_gis.bin`/`ne10m_hydro.bin`/`atlas_core_v2.lgg2`/`admin_atlas_v1.lga1` 与 60K/120K 网格包；
+    /// 使用已安装清单摘要和档位对应的文件元数据区分底图
+    ///（核对文件大小与修改时间，覆盖 `basemaps.bin`/`scenarios_gis.bin`/`ne10m_hydro.bin`/`atlas_core_v2.lgg2`/`admin_atlas_v1.lga1` 与 60K/120K 网格包；
     /// 列表刷新零重复 stat，热更激活/回退/卸载或切档时统一失效），供 `HistoricalThumbnailCache` 与 `ScenarioSnapshotCache` 共用。
     nonisolated static func activeGISFingerprint(for tier: MapResolutionTier) -> String {
-        gisFingerprintCache.fingerprint(forTierRaw: tier.rawValue) {
+        gisFingerprintCache.fingerprint(forTierRaw: tier.rawValue) { hashes in
             let hdDir = rootURL.appendingPathComponent("HDMeshes", isDirectory: true)
             let atlas = bestAtlasDirectoryURL()
             let packVer = UserDefaults.standard.integer(forKey: "hotpack.installedVersion")
@@ -195,7 +195,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 hdMeshDirectory: hdDir,
                 tierRaw: tier.rawValue,
                 packVersion: packVer,
-                schemaVersion: schemaVer
+                schemaVersion: schemaVer,
+                installedHashes: hashes
             )
         }
     }
@@ -653,9 +654,12 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     @Published private(set) var mountedActiveBytes: Int64 = 0
     /// GIS 图集/热更包变更版本号，驱动历史剧本浏览页在热更生效或档位变动后自动刷新预览键。
     @Published private(set) var gisIdentityRevision: UInt64 = 0
+    @Published private(set) var isMountingGIS = false
+    private var gisMountRevision: UInt64 = 0
+    private let gisMountQueue = DispatchQueue(label: "app.lieguoji.gis-mount", qos: .userInitiated)
 
     private func invalidateGISIdentity() {
-        Self.gisFingerprintCache.invalidate()
+        Self.gisFingerprintCache.invalidate(installedHashes: installedHashes)
         gisIdentityRevision &+= 1
     }
 
@@ -1920,13 +1924,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         pendingFiles = manifest?.files ?? []
         pendingBytes = pendingFiles.reduce(0) { $0 + $1.size }
-        invalidateGISIdentity()
+        reloadHotContent()
         statusMessage = "已清理本地热更资源缓存"
         return true
     }
 
     /// 立即热加载本地已安装的 1 GB+ 全量模块（高精 60K/120K 网格、8K–16K 卫星瓦片、45 纪元剧本、50K 城市百科、6 时代兵模与高清交响音画，免换包免重启立即生效）。
     func reloadHotContent() {
+        gisMountRevision &+= 1
+        let mount = gisMountRevision
+        isMountingGIS = true
         invalidateGISIdentity()
         extraScenarios = []
         extraMottos = []
@@ -2005,7 +2012,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         // 而 hotpack-v7（packVersion 7–16）内全部 china / east_asia_japan.lgtr 均为缺少经纬度头部的旧版 LGTR v1（导致 24.7% 海域错位重影）。
         // 改为无条件拦截这两区的旧版 v1 瓦片（待后续 hotpack-v8 重烘为带画幅校验的 LGTR v2 后自动启用）。
         let staleV1ReliefRegions: Set<String> = ["china", "east_asia_japan"]
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        gisMountQueue.async { [weak self] in
             let tilesDir = root.appendingPathComponent("ReliefTiles", isDirectory: true)
             if allowRelief && fm.fileExists(atPath: tilesDir.path) {
                 MapTileStreamer.shared.mountDirectory(tilesDir, excludedV1Regions: staleV1ReliefRegions)
@@ -2030,8 +2037,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
             _ = EncyclopediaIndex.shared.rebuild(hotPackRoot: root)
             Task { @MainActor [weak self] in
-                self?.invalidateGISIdentity()
-                self?.refreshActiveAssetReport()
+                guard let self, self.gisMountRevision == mount else { return }
+                self.invalidateGISIdentity()
+                self.isMountingGIS = false
+                self.refreshActiveAssetReport()
                 GameFeel.shared.reloadAudioEngine()
             }
         }

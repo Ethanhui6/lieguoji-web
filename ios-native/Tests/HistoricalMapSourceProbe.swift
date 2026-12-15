@@ -1,6 +1,7 @@
-// 从 ios-native/ 下运行：
-// swiftc -parse-as-library -D HISTORICAL_MAP_SOURCE_PROBE App/ScenarioSnapshotCache.swift Tests/HistoricalMapSourceProbe.swift -o /tmp/historical-map-source-probe && /tmp/historical-map-source-probe
+// 用 LieguojiCore 模块编译本文件与 App/ScenarioSnapshotCache.swift，传入 -D HISTORICAL_MAP_SOURCE_PROBE。
+// 第一个参数是 ios-native/Resources 目录。无需 UIKit 或设备端存档。
 import Foundation
+import LieguojiCore
 
 @main struct HistoricalMapSourceProbe {
     static func main() throws {
@@ -64,118 +65,121 @@ import Foundation
         print("PASS GISAtlasFingerprint tracks atlas_core_v2.lgg2, admin_atlas_v1.lga1, legacy bins, HDMeshes, atlas dir & versions")
 
         // 2. 验证 GISAtlasFingerprintCache 避免列表刷新反复 stat，且 invalidate 后重新计算
+        func indexed(_ digest: String) -> String {
+            GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "20k",
+                packVersion: 17, schemaVersion: 2, installedHashes: ["AtlasA/atlas_core_v2.lgg2": digest])
+        }
+        precondition(indexed("first") != indexed("second"), "same-size, same-mtime replacement with new content")
+        for tier in ["60k", "120k"] {
+            func fingerprint() -> String {
+                GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: tier,
+                    packVersion: 17, schemaVersion: 2)
+            }
+            for file in GISAtlasFingerprint.tierFiles(for: tier) {
+                let before = fingerprint()
+                try writeFile(hdDir.appendingPathComponent(file), body: "edited-" + file, mtime: t1)
+                precondition(before != fingerprint(), file)
+            }
+        }
+        print("PASS same-metadata pack replacement and every 60K/120K geometry file")
+
         let cache = GISAtlasFingerprintCache()
+        var computations = 0
         var currentVer = 17
         var first = ""
         for _ in 0..<50 {
-            let v = cache.fingerprint(forTierRaw: "20k") {
-                GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "20k", packVersion: currentVer, schemaVersion: 2)
+            let v = cache.fingerprint(forTierRaw: "20k") { _ in
+                computations += 1
+                return GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "20k", packVersion: currentVer, schemaVersion: 2)
             }
             if first.isEmpty { first = v }
             precondition(v == first, "cached fingerprint must remain stable across repeated list refreshes")
         }
-        precondition(cache.computeCount == 1, "50 repeated lookups for same tier must only stat once")
+        precondition(computations == 1, "50 repeated lookups for same tier must only stat once")
 
-        let cached60k = cache.fingerprint(forTierRaw: "60k") {
-            GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "60k", packVersion: currentVer, schemaVersion: 2)
+        let cached60k = cache.fingerprint(forTierRaw: "60k") { _ in
+            computations += 1
+            return GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "60k", packVersion: currentVer, schemaVersion: 2)
         }
-        precondition(cached60k != first && cache.computeCount == 2, "distinct tiers must cache independently")
+        precondition(cached60k != first && computations == 2, "distinct tiers must cache independently")
 
         currentVer = 18
         cache.invalidate()
-        let refreshed = cache.fingerprint(forTierRaw: "20k") {
-            GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "20k", packVersion: currentVer, schemaVersion: 2)
+        let refreshed = cache.fingerprint(forTierRaw: "20k") { _ in
+            computations += 1
+            return GISAtlasFingerprint.compute(atlasDirectory: atlasA, hdMeshDirectory: hdDir, tierRaw: "20k", packVersion: currentVer, schemaVersion: 2)
         }
-        precondition(refreshed != first && cache.computeCount == 3, "invalidate() must force recomputation on next lookup")
+        precondition(refreshed != first && computations == 3, "invalidate() must force recomputation on next lookup")
         print("PASS GISAtlasFingerprintCache avoids per-item repeated stat and invalidates cleanly")
 
-        // 3. 验证实际网格单元数到档位映射边界
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 19_928) == "20k")
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 44_999) == "20k")
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 45_000) == "60k")
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 60_000) == "60k")
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 90_000) == "120k")
-        precondition(ScenarioMapInputIdentity.tierRaw(forMeshCellCount: 120_000) == "120k")
-        print("PASS tierRaw(forMeshCellCount:) maps 20k/60k/120k boundaries accurately")
-
-        // 4. 验证缩略图与快照共用的 ScenarioMapInputIdentity 在同名剧本换底图、切档位、切粒度、改 customProvinceCells 或热更后全部失效
-        let baseAnchor = ScenarioMapInputIdentity.AnchorInput(lon: 116.4, lat: 39.9, provinceName: "幽州", weight: 1.0)
-        let baseNation = ScenarioMapInputIdentity.NationInput(id: "qin", color: "#B93A32", capitalLon: 108.9, capitalLat: 34.3, anchors: [baseAnchor])
-
-        func makeIdentity(
-            region: String = "huaxia",
-            tier: String = "20k",
-            gran: String = "fine",
-            gisFP: String = fpAfterAdminV1,
-            provinceCount: Int = 180,
-            year: Int = -260,
-            chronology: Int? = 1,
-            heights: String? = nil,
-            provinceCells: [Int]? = nil,
-            ownerGrid: String? = nil,
-            nations: [ScenarioMapInputIdentity.NationInput]? = nil
-        ) -> ScenarioMapInputIdentity {
-            let ns = nations ?? [baseNation]
-            return ScenarioMapInputIdentity.make(
-                scenarioId: "warring_states_260bc",
-                regionRaw: region,
-                effectiveTierRaw: tier,
-                provinceGranularity: gran,
-                gisFingerprint: gisFP,
-                nationCount: ns.count,
-                provinceCount: provinceCount,
-                year: year,
-                eraName: "战国七雄",
-                chronologyVersion: chronology,
-                eraOverride: nil,
-                customHeightsBase64: heights,
-                customProvinceCells: provinceCells,
-                customOwnerGridBase64: ownerGrid,
-                customOwnerGridW: ownerGrid == nil ? nil : 64,
-                customOwnerGridH: ownerGrid == nil ? nil : 32,
-                customOverlayRealDEM: true,
-                nations: ns
-            )
+        cache.invalidate(installedHashes: ["test": "old"])
+        let afterRace = cache.fingerprint(forTierRaw: "20k") { hashes in
+            if hashes["test"] == "old" { cache.invalidate(installedHashes: ["test": "new"]) }
+            return hashes["test"]!
         }
+        precondition(afterRace == "new", "a concurrent mount must discard the stale computation")
+        print("PASS mount during fingerprint computation")
 
-        let idBase = makeIdentity()
-        let idSame = makeIdentity()
-        precondition(idBase == idSame && idBase.thumbnailKey(width: 512) == idSame.thumbnailKey(width: 512))
-        precondition(
-            idBase.snapshotSeed(schemaVersion: "v42_1_4_b613", contentPackFingerprint: "cp1", route: "historical", control: "historical", rebel: "historical", relations: "normal")
-            == idSame.snapshotSeed(schemaVersion: "v42_1_4_b613", contentPackFingerprint: "cp1", route: "historical", control: "historical", rebel: "historical", relations: "normal")
-        )
-
-        func assertBothInvalidated(_ other: ScenarioMapInputIdentity, _ label: String) {
-            precondition(other != idBase, "\(label) must change ScenarioMapInputIdentity")
-            precondition(other.thumbnailKey(width: 512) != idBase.thumbnailKey(width: 512), "\(label) must invalidate thumbnailKey")
-            let sA = idBase.snapshotSeed(schemaVersion: "v42_1_4_b613", contentPackFingerprint: "cp1", route: "historical", control: "historical", rebel: "historical", relations: "normal")
-            let sB = other.snapshotSeed(schemaVersion: "v42_1_4_b613", contentPackFingerprint: "cp1", route: "historical", control: "historical", rebel: "historical", relations: "normal")
-            precondition(sA != sB, "\(label) must invalidate snapshotSeed")
+        for tier in MapResolutionTier.allCases {
+            precondition(ScenarioMapInputIdentity.tier(forMeshCellCount: tier.expectedCells) == tier)
         }
+        precondition(ScenarioMapInputIdentity.tier(forMeshCellCount: 44_999) == .standard20K)
+        precondition(ScenarioMapInputIdentity.tier(forMeshCellCount: 45_000) == .high60K)
+        precondition(ScenarioMapInputIdentity.tier(forMeshCellCount: 89_999) == .high60K)
+        precondition(ScenarioMapInputIdentity.tier(forMeshCellCount: 90_000) == .ultra120K)
 
-        assertBothInvalidated(makeIdentity(region: "china"), "same-id region switch")
-        assertBothInvalidated(makeIdentity(tier: "60k"), "mesh tier switch")
-        assertBothInvalidated(makeIdentity(gran: "hoi"), "province granularity switch")
-        assertBothInvalidated(makeIdentity(gisFP: fpBase20k), "active GIS atlas fingerprint change")
-        assertBothInvalidated(makeIdentity(provinceCount: 240), "same-id provinceCount change")
-        assertBothInvalidated(makeIdentity(year: -221), "same-id year change")
-        assertBothInvalidated(makeIdentity(chronology: 2), "same-id chronologyVersion change")
-        assertBothInvalidated(makeIdentity(heights: "AQIDBA=="), "customHeightsBase64 change")
-        assertBothInvalidated(makeIdentity(ownerGrid: "AAECAw=="), "customOwnerGridBase64 change")
-
-        let idCustomProv1 = makeIdentity(provinceCells: [0, 0, 1, 1, 2])
-        let idCustomProv2 = makeIdentity(provinceCells: [0, 0, 1, 2, 2])
-        assertBothInvalidated(idCustomProv1, "adding customProvinceCells")
-        precondition(idCustomProv1.thumbnailKey(width: 512) != idCustomProv2.thumbnailKey(width: 512), "editing a single cell in customProvinceCells must invalidate thumbnailKey")
-
-        let shiftedAnchor = ScenarioMapInputIdentity.AnchorInput(lon: 117.1, lat: 39.9, provinceName: "幽州", weight: 1.0)
-        let nationShiftedAnchor = ScenarioMapInputIdentity.NationInput(id: "qin", color: "#B93A32", capitalLon: 108.9, capitalLat: 34.3, anchors: [shiftedAnchor])
-        assertBothInvalidated(makeIdentity(nations: [nationShiftedAnchor]), "same-id nation anchor shift")
-
-        let nationRecolored = ScenarioMapInputIdentity.NationInput(id: "qin", color: "#2F5E8E", capitalLon: 108.9, capitalLat: 34.3, anchors: [baseAnchor])
-        assertBothInvalidated(makeIdentity(nations: [nationRecolored]), "same-id nation recolor")
-
-        print("PASS ScenarioMapInputIdentity unifies thumbnail & snapshot invalidation across basemap, tier, granularity, GIS pack, customProvinceCells & same-id edits")
+        let resources = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        ContentPackRuntime.registerDirectory(resources.appendingPathComponent("ContentPacks"))
+        let all = HistoricalScenarios.allScenarios
+        precondition(all.contains { $0.id == "china_1931" } && all.contains { $0.id == "sui_tang_618" })
+        func identity(_ sc: HistoricalScenario, tier: MapResolutionTier = .standard20K,
+                      detail: String = "fine", fp: String = fpBase20k) -> ScenarioMapInputIdentity {
+            ScenarioMapInputIdentity(scenario: sc, tier: tier, granularity: detail, gisFingerprint: fp)
+        }
+        func snapshot(_ input: ScenarioMapInputIdentity, route: String = "historical") -> String {
+            input.snapshotSeed(schemaVersion: "test", contentPackFingerprint: "cp1",
+                               route: route, control: "historical", rebel: "historical", relations: "normal")
+        }
+        var keys = Set<String>()
+        for var sc in all {
+            sc.provinceGranularity = nil
+            let base = identity(sc)
+            precondition(base == identity(sc))
+            precondition(keys.insert(base.mapKey).inserted)
+            precondition(snapshot(base) != snapshot(base, route: "sandbox"))
+            func changed(_ candidate: ScenarioMapInputIdentity) {
+                precondition(candidate.thumbnailKey(width: 512) != base.thumbnailKey(width: 512))
+                precondition(snapshot(candidate) != snapshot(base))
+            }
+            changed(identity(sc, tier: .high60K))
+            changed(identity(sc, tier: .ultra120K))
+            changed(identity(sc, detail: "standard"))
+            changed(identity(sc, fp: fpAfterCoreV2))
+            changed(identity(sc, fp: fpAfterAdminV1))
+            func edit(_ apply: (inout HistoricalScenario) -> Void) {
+                var edited = sc
+                apply(&edited)
+                changed(identity(edited))
+            }
+            edit { $0.region = sc.region == .china ? .huaxia : .china }
+            edit { $0.year += 1 }
+            edit { $0.startDay = (sc.startDay ?? 1) + 1 }
+            edit { $0.chronologyVersion = (sc.chronologyVersion ?? 0) + 1 }
+            edit { $0.provinceCount += 1 }
+            edit { $0.customHeightsBase64 = "AQIDBA==" }
+            edit { $0.customOwnerGridBase64 = "AAECAw==" }
+            edit { $0.customProvinceCells = [1, 2, 2] }
+            edit { $0.nations[0].capitalLon += 0.00001 }
+            edit { $0.nations[0].color += "1" }
+            edit { $0.nations[0].anchors.append(HistoricalAnchor(lon: 119.1, lat: 36, provinceName: "州")) }
+            var authored = sc
+            authored.customProvinceCells = [1, 2, 2]
+            let custom = identity(authored)
+            authored.customProvinceCells = [1, 2, 1]
+            precondition(identity(authored) != custom)
+            authored.provinceGranularity = "standard"
+            precondition(identity(authored, detail: "fine") == identity(authored, detail: "ultraFine"))
+        }
+        print("PASS", keys.count, "real scenarios, tier boundaries, map edits and snapshot settings")
     }
 }

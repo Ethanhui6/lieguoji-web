@@ -630,6 +630,8 @@ import LieguojiCore
         set { mapOverlay.previewInputsRevision = newValue }
     }
     private var previewInputsTier: MapResolutionTier = .standard20K
+    private var previewGISFingerprint: String?
+    private var requestedGISFingerprint: String?
     private var previewMeshes = WorldSetupMeshSelection()
 
     /// v17.1.1：使「标准架空」预览网格始终与 `NativeHost.selectedResolutionTier`（20K / 60K / 120K）100% 一致，
@@ -637,6 +639,16 @@ import LieguojiCore
     func refreshPreviewInputsForActiveTier() {
         guard let url = Bundle.main.url(forResource: "World", withExtension: nil) else { return }
         let wanted = NativeHost.selectedResolutionTier
+        let fingerprint = HotPackManager.activeGISFingerprint(for: wanted)
+        if requestedGISFingerprint != fingerprint {
+            previewMeshes.cancel()
+            requestedGISFingerprint = fingerprint
+        }
+        // 同档位替换高清几何时，旧 inputs 不可再给新缩略图键供图。
+        if previewInputs != nil, previewInputsTier == wanted, previewGISFingerprint != fingerprint {
+            previewInputs = nil
+            previewInputsRevision &+= 1
+        }
         guard let request = previewMeshes.request(wanted, loaded: previewInputs == nil ? nil : previewInputsTier) else { return }
         let hotRoot = HotPackManager.rootURL
         Task { [weak self] in
@@ -645,12 +657,13 @@ import LieguojiCore
             }.value
             guard let self, self.previewMeshes.finish(request, current: NativeHost.selectedResolutionTier,
                                                        actual: loaded?.actualTier), let loaded else { return }
-            let tierChanged = self.previewInputsTier != loaded.actualTier
+            guard fingerprint == HotPackManager.activeGISFingerprint(for: loaded.actualTier) else {
+                self.refreshPreviewInputsForActiveTier()
+                return
+            }
             self.previewInputs = loaded.inputs
             self.previewInputsTier = loaded.actualTier
-            if tierChanged {
-                HotPackManager.invalidateGISFingerprintCache()
-            }
+            self.previewGISFingerprint = fingerprint
             self.previewInputsRevision &+= 1
         }
     }
@@ -1082,6 +1095,7 @@ import LieguojiCore
             if previewInputs == nil && NativeHost.selectedResolutionTier == .standard20K {
                 previewInputs = built.0
                 previewInputsTier = .standard20K
+                previewGISFingerprint = HotPackManager.activeGISFingerprint(for: .standard20K)
                 previewInputsRevision &+= 1
             }
             NativeHost.seedSharedInputs(base: built.0.base, grid: built.0.grid, document: built.0.document)
@@ -1326,21 +1340,15 @@ import LieguojiCore
             keyFocus: focusText,
             highlights: highlightLines
         )
-        if resolvedPreview == nil, let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
-            let renderTier = ScenarioMapInputIdentity.tier(forMeshCellCount: inputs.grid.points.count)
-            let renderFP = (renderTier == activeTier) ? activeFP : HotPackManager.activeGISFingerprint(for: renderTier)
-            let renderKey = HistoricalThumbnailCache.cacheKey(
-                for: sc,
-                tier: renderTier,
-                granularity: effectiveGranularity,
-                gisFingerprint: renderFP
-            )
+        if resolvedPreview == nil, previewInputsTier == activeTier, previewGISFingerprint == activeFP,
+           let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
             Task { @MainActor [weak self] in
                 let img = await Task.detached(priority: .userInitiated) {
                     HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
                 }.value
-                guard let self, let img else { return }
-                HistoricalThumbnailCache.shared.store(img, for: renderKey)
+                guard let self, let img, activeTier == NativeHost.selectedResolutionTier,
+                      activeFP == HotPackManager.activeGISFingerprint(for: activeTier) else { return }
+                HistoricalThumbnailCache.shared.store(img, for: cacheKey)
                 if self.phase == .founding, !self.launchStore.revealStarted, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
                     self.launchingBackdrop?.image = img
                 }
@@ -1474,8 +1482,10 @@ import LieguojiCore
         }
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
         // v16.3.0 / v38.9.2 官方历史剧本 LZFSE 磁盘快照秒载快路径（附带热更包 GIS 指纹，热更升级后自动失效旧快照）。
+        let sourceRevision = HotPackManager.shared.gisIdentityRevision
         let scenarioCacheKey: String? = {
-            guard options.seed.isEmpty, let sc = options.historicalScenario else { return nil }
+            guard options.seed.isEmpty, let sc = options.historicalScenario,
+                  !HotPackManager.shared.isMountingGIS else { return nil }
             let fp = HotPackManager.activeGISFingerprint(for: activeTier)
             return ScenarioSnapshotCache.cacheKey(
                 scenario: sc,
@@ -1499,7 +1509,9 @@ import LieguojiCore
             var loadedFromScenarioCache = false
             do {
                 if let cacheKey = scenarioCacheKey,
-                   let cachedData = await Task.detached(priority: .userInitiated, operation: { ScenarioSnapshotCache.load(key: cacheKey) }).value {
+                   let cachedData = await Task.detached(priority: .userInitiated, operation: { ScenarioSnapshotCache.load(key: cacheKey) }).value,
+                   sourceRevision == HotPackManager.shared.gisIdentityRevision,
+                   activeTier == NativeHost.selectedResolutionTier {
                     generationNote = "命中高精剧本快照 · 极速展卷"
                     launchStore.foundingStage = 2
                     launchStore.stageIndex = 4
@@ -1600,7 +1612,10 @@ import LieguojiCore
             // v38.7.2：趁卷首导览/墨晕展卷期间（此时仍在开局首日且未推演）在后台静默落盘纯净首日剧本快照，
             // 彻底修复此前等待 6 秒且要求 !playing 导致玩家一进图点开始便永不缓存的问题。
             let openingDay = self.state?.day ?? 0
+            // 若建图时撤下高清包，不能把实际回落的标准世界写入高清档。
+            let actualTier = ScenarioMapInputIdentity.tier(forMeshCellCount: world.cellCount)
             let shouldCacheSnapshot = !ShotTour.on && !loadedFromScenarioCache && scenarioCacheKey != nil
+                && activeTier == actualTier && sourceRevision == HotPackManager.shared.gisIdentityRevision
             if shouldCacheSnapshot, let key = scenarioCacheKey, self.remoteAddress == nil {
                 Task { @MainActor [weak self] in
                     guard let self, self.worldEpoch == epoch, self.remoteAddress == nil else { return }
@@ -1618,7 +1633,7 @@ import LieguojiCore
                 generationNote = "山河舆图已就绪"
                 if launchingBackdrop != nil {
                     let actualProvCount = world.meta.provinces.count
-                    let actualMeshTag = world.cellCount >= 90_000 ? "120K 史诗" : (world.cellCount >= 40_000 ? "60K 高精" : "20K 标准")
+                    let actualMeshTag = actualTier == .ultra120K ? "120K 史诗" : (actualTier == .high60K ? "60K 高精" : "20K 标准")
                     let updatedBadge: String
                     if let sc = options.historicalScenario {
                         updatedBadge = "\(sc.nations.count) 政权 · \(actualProvCount) 州郡 · \(actualMeshTag)"

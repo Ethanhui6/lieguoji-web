@@ -91,7 +91,7 @@ final class HistoricalThumbnailCache {
         let identity = ScenarioMapInputIdentity(
             scenario: scenario,
             tier: resolvedTier,
-            granularity: granularity,
+            granularity: granularity ?? NativeHost.selectedProvinceGranularity.rawValue,
             gisFingerprint: resolvedFP
         )
         return identity.thumbnailKey(width: width)
@@ -308,13 +308,9 @@ private struct HistoricalScenarioThumb: View {
         )
     }
 
-    private var taskId: String {
-        "\(cacheKey)|\(scenario.customCoverFilename ?? "")|\(inputs != nil ? 1 : 0)|r\(identityRevision)"
-    }
-
     var body: some View {
-        let currentTaskId = taskId
         let currentKey = cacheKey
+        let currentTaskId = "\(currentKey)|\(scenario.customCoverFilename ?? "")|\(inputs != nil ? 1 : 0)|r\(identityRevision)"
         let displayedImage: UIImage? = {
             if loadedTaskId == currentTaskId, let image { return image }
             if let cover = LocalWorkshopStore.loadCoverImage(for: scenario) { return cover }
@@ -560,7 +556,8 @@ struct HistoricalAtlasBrowserView: View {
         let effectivePreviewTier: MapResolutionTier = inputs.map {
             ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count)
         } ?? selectedTier
-        let activeGISFingerprint = HotPackManager.activeGISFingerprint(for: effectivePreviewTier)
+        let matchingInputs = effectivePreviewTier == selectedTier && !hotPack.isMountingGIS ? inputs : nil
+        let activeGISFingerprint = HotPackManager.activeGISFingerprint(for: selectedTier)
         let activeGranularity = selectedGranularity.rawValue
         let activeIdentityRevision = hotPack.gisIdentityRevision
 
@@ -732,9 +729,9 @@ struct HistoricalAtlasBrowserView: View {
 
                 ForEach(bucket.items) { sc in
                     HistoricalScenarioCard(
-                        scenario: sc,
-                        inputs: inputs,
-                        tier: effectivePreviewTier,
+                        scenario: scenarioWithRebelMode(sc),
+                        inputs: matchingInputs,
+                        tier: selectedTier,
                         granularity: activeGranularity,
                         gisFingerprint: activeGISFingerprint,
                         identityRevision: activeIdentityRevision,
@@ -803,9 +800,9 @@ struct HistoricalAtlasBrowserView: View {
                     if showArchivedScenarios {
                         ForEach(archived) { sc in
                             HistoricalScenarioCard(
-                                scenario: sc,
-                                inputs: inputs,
-                                tier: effectivePreviewTier,
+                                scenario: scenarioWithRebelMode(sc),
+                                inputs: matchingInputs,
+                                tier: selectedTier,
                                 granularity: activeGranularity,
                                 gisFingerprint: activeGISFingerprint,
                                 identityRevision: activeIdentityRevision,
@@ -836,6 +833,7 @@ struct HistoricalAtlasBrowserView: View {
         }
         .onChange(of: hotPack.gisIdentityRevision) { _, _ in
             selectedTier = NativeHost.selectedResolutionTier
+            onTierChanged?()
         }
     }
 }

@@ -4233,9 +4233,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 8.54, lat: 47.37, provinceName: "苏黎世", weight: 0.72),
                     HistoricalAnchor(lon: 6.14, lat: 46.20, provinceName: "日内瓦", weight: 0.72),
                 ],
-                rulerName: "乌尔里希·维勒", rulerTitle: "联邦总司令",
-                rulerMilitary: 84, rulerAdmin: 86, rulerDiplo: 86, rulerCharisma: 84,
-                rulerTraits: ["Patient", "Veteran"]
+                rulerName: "阿图尔·霍夫曼", rulerTitle: "瑞士联邦主席",
+                rulerMilitary: 55, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 80,
+                rulerTraits: ["Patient", "Administrator"]
             ),
             HistoricalNationSpec(
                 id: "spain", name: "西班牙王国", shortName: "西", color: "#E2B13C",
@@ -4685,9 +4685,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 10.2, lat: 36.8, provinceName: "突尼斯", weight: 1.3),
                     HistoricalAnchor(lon: -6.8, lat: 34.0, provinceName: "拉巴特", weight: 1.35),
                 ],
-                rulerName: "莱昂·布鲁姆", rulerTitle: "总理",
-                rulerMilitary: 66, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 78,
-                rulerTraits: ["Patient", "Diplomatic", "Reformer"]
+                rulerName: "阿尔贝·勒布伦", rulerTitle: "法兰西共和国总统",
+                rulerMilitary: 60, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 76,
+                rulerTraits: ["Patient", "Administrator"],
+                headOfGovernment: "皮埃尔·赖伐尔", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "poland", name: "波兰第二共和国", shortName: "波", color: "#E06D7E",
@@ -4726,9 +4727,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: -6.0, lat: 37.4, provinceName: "塞维利亚", weight: 1.15),
                     HistoricalAnchor(lon: -0.4, lat: 39.5, provinceName: "瓦伦西亚", weight: 1.05),
                 ],
-                rulerName: "曼努埃尔·阿萨尼亚", rulerTitle: "总统",
-                rulerMilitary: 66, rulerAdmin: 78, rulerDiplo: 78, rulerCharisma: 80,
-                rulerTraits: ["Scholar", "Reformer", "Patient"]
+                rulerName: "尼塞托·阿尔卡拉-萨莫拉", rulerTitle: "西班牙共和国总统",
+                rulerMilitary: 54, rulerAdmin: 80, rulerDiplo: 80, rulerCharisma: 78,
+                rulerTraits: ["Patient", "Diplomatic"],
+                headOfGovernment: "曼努埃尔·波特拉", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "finland", name: "芬兰共和国", shortName: "芬", color: "#76A5AF",
@@ -4874,9 +4876,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 8.54, lat: 47.37, provinceName: "苏黎世", weight: 0.72),
                     HistoricalAnchor(lon: 6.14, lat: 46.20, provinceName: "日内瓦", weight: 0.72),
                 ],
-                rulerName: "阿尔贝特·迈耶", rulerTitle: "联邦主席",
-                rulerMilitary: 70, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 82,
-                rulerTraits: ["Patient", "Administrator", "Just"]
+                rulerName: "阿尔贝特·迈耶", rulerTitle: "瑞士联邦主席",
+                rulerMilitary: 55, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 80,
+                rulerTraits: ["Patient", "Administrator"]
             ),
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",
@@ -5067,9 +5069,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 10.2, lat: 36.8, provinceName: "突尼斯", weight: 1.3),
                     HistoricalAnchor(lon: -6.8, lat: 34.0, provinceName: "拉巴特", weight: 1.35),
                 ],
-                rulerName: "爱德华·达拉第", rulerTitle: "总理",
-                rulerMilitary: 68, rulerAdmin: 74, rulerDiplo: 76, rulerCharisma: 72,
-                rulerTraits: ["Patient", "Diplomatic"]
+                rulerName: "阿尔贝·勒布伦", rulerTitle: "法兰西共和国总统",
+                rulerMilitary: 60, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 76,
+                rulerTraits: ["Patient", "Administrator"],
+                headOfGovernment: "爱德华·达拉第", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "poland", name: "波兰第二共和国", shortName: "波", color: "#E06D7E",
@@ -5262,9 +5265,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 8.54, lat: 47.37, provinceName: "苏黎世", weight: 0.72),
                     HistoricalAnchor(lon: 6.14, lat: 46.20, provinceName: "日内瓦", weight: 0.72),
                 ],
-                rulerName: "亨利·吉桑", rulerTitle: "联邦总司令",
-                rulerMilitary: 86, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 88,
-                rulerTraits: ["Patient", "Strategist", "Just"]
+                rulerName: "菲利普·埃特", rulerTitle: "瑞士联邦主席",
+                rulerMilitary: 55, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 80,
+                rulerTraits: ["Patient", "Administrator"]
             ),
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",

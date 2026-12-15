@@ -421,7 +421,7 @@ extension Regimes {
         let row = r.regimes.historicalHeadOfGov[id]
         guard !row.isNull, let nm = row.name.optionalString, !nm.isEmpty, nm != currentRulerName else { return nil }
         if !r.chronicle.isNull, !r.chronicle.leaders.isNull, !r.chronicle.leaders[id].isNull {
-            if let ord = r.chronicle.leaders[id].asArray.last?.order.safeOptionalInt, ord > 1 { return nil }
+            if let ord = r.chronicle.leaders[id].asArray.last?.order.safeOptionalInt, ord > 1, !row["confirmedOffice"].isTruthy { return nil }
         }
         if let openLid = row.leaderId.safeOptionalInt, let curLid = currentLeaderId, openLid != curLid {
             return nil

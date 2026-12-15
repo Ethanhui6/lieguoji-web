@@ -191,7 +191,8 @@ final class V11OverhaulTests: XCTestCase {
         XCTAssertEqual(uk36?.notables.first(where: { $0.role == "Chancellor" })?.name, "斯坦利·鲍德温", "1936 年英国首相应为斯坦利·鲍德温")
 
         let sp36 = HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 6)
-        XCTAssertEqual(sp36?.founder.name, "曼努埃尔·阿萨尼亚", "1936 年初西班牙应为第二共和国阿萨尼亚而非佛朗哥政权")
-        XCTAssertEqual(sp36?.parties.first?.name, "人民阵线", "1936 年西班牙执政党应为人民阵线")
+        XCTAssertEqual(sp36?.founder.name, "尼塞托·阿尔卡拉-萨莫拉", "1936 年元旦尚未改选共和国总统")
+        XCTAssertEqual(sp36?.parties.first?.name, "中右翼议会派", "1936 年元旦尚未举行二月选举")
+        XCTAssertEqual(HistoricalScenarios.scenario(id: "ww2_eve_1936")?.nations[6].headOfGovernment, "曼努埃尔·波特拉")
     }
 }

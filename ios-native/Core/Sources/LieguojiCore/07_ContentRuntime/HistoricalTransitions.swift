@@ -62,11 +62,62 @@ enum HistoricalTransitions {
         return true
     }
 
+    private static func cabinet(_ r: JS, from: String, to: String) {
+        guard let nid = HistoricalEvents.nationId(r, specId: "france"), Vassals.alive(r, nid),
+              let president = leader(r, nid), president.identity.name.optionalString == "阿尔贝·勒布伦" else { return }
+        let row = r.regimes.historicalHeadOfGov[nid]
+        guard row.name.optionalString == from, row.leaderId.safeOptionalInt == president.id.safeOptionalInt else { return }
+        row.name = JS(to)
+        _ = People.announce(r, kind: "diplomacy", text: "法国改组内阁，\(to)接任总理",
+                            reason: "勒布伦继续担任共和国总统。", nations: [nid], province: nil)
+    }
+
+    private static func madrid(_ r: JS, id: String, month: Int, day: Int) {
+        let old = "尼塞托·阿尔卡拉-萨莫拉", acting = "迭戈·马丁内斯·巴里奥", azana = "曼努埃尔·阿萨尼亚"
+        let barcia = "奥古斯托·巴尔西亚"
+        guard let president = leader(r, id) else { return }
+        let row = r.regimes.historicalHeadOfGov[id]
+        let linked = row.leaderId.safeOptionalInt == president.id.safeOptionalInt && !row.name.isNull
+        switch (month, day) {
+        case (4, 8), (5, 11):
+            let from = month == 4 ? old : acting, to = month == 4 ? acting : azana
+            if transfer(r, nation: id, from: from, to: to), linked {
+                row.leaderId = r.people.nations[id].leaderId
+                row["confirmedOffice"] = JS(true)
+            }
+        case (2, 19), (5, 10), (5, 13):
+            let expected = month == 2 ? old : (day == 10 ? acting : azana)
+            let before = month == 2 ? "曼努埃尔·波特拉" : (day == 10 ? azana : barcia)
+            let after = month == 2 ? azana : (day == 10 ? barcia : "圣地亚哥·卡萨雷斯·基罗加")
+            guard linked, president.identity.name.optionalString == expected, row.name.optionalString == before else { return }
+            row.name = JS(after)
+            _ = People.announce(r, kind: "diplomacy", text: "西班牙由\(after)主持内阁",
+                                reason: "共和国总统与内阁分别交接。", nations: [id], province: nil)
+        default: break
+        }
+    }
+
     static func advance(_ r: JS, year: Int, month: Int, day: Int) {
         guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return }
         HistoricalRoster.admitDueNotables(r)
         guard HistoricalEvents.isHistoricalRoute(r) else { return }
-        if r.regimes.historicalScenarioId.optionalString == "sengoku_1560",
+        let scene = r.regimes.historicalScenarioId.optionalString
+        if scene == "ww2_eve_1936", year == 1936 {
+            if (month, day) == (1, 24) {
+                cabinet(r, from: "皮埃尔·赖伐尔", to: "阿尔贝·萨罗")
+            } else if (month, day) == (6, 4) {
+                cabinet(r, from: "阿尔贝·萨罗", to: "莱昂·布鲁姆")
+            }
+            if [2, 4, 5].contains(month), let republic = HistoricalEvents.nationId(r, specId: "spain"),
+               Vassals.alive(r, republic) {
+                madrid(r, id: republic, month: month, day: day)
+            }
+        }
+        if scene == "europe_1944", (year, month, day) == (1944, 8, 4),
+           let finland = HistoricalEvents.nationId(r, specId: "finland_1944"), Vassals.alive(r, finland) {
+            transfer(r, nation: finland, from: "里斯托·吕蒂", to: "卡尔·曼纳海姆")
+        }
+        if scene == "sengoku_1560",
            year == 1565, month == 1, day == 1,
            let date = HistoricalEvents.nationId(r, specId: "date"), Vassals.alive(r, date) {
             transfer(r, nation: date, from: "伊达晴宗", to: "伊达辉宗")

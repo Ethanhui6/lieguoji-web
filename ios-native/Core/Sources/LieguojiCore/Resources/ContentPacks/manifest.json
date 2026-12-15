@@ -17,9 +17,9 @@
       "packId": "official_roster_v1",
       "scenarioCount": 38,
       "nationCount": 537,
-      "bytes": 1128535,
-      "sha256": "86b27b5ac4dc5af3f18e836ed178587bc9c3d2c1c48a28a1d2d746e3aca8e73e"
+      "bytes": 1127060,
+      "sha256": "da2af98182ab0e46c1712bcbb8241f4e3efe558fdf3342c12554f006ee9f2351"
     }
   ],
-  "generatedAt": "2026-12-15T09:29:34.828Z"
+  "generatedAt": "2026-12-15T09:37:42.459Z"
 }

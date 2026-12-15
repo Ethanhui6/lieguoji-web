@@ -122,7 +122,115 @@ function japan(roster) {
   amend(clan(16).founder, '浅井长政', {birthYear: 1545, age: 15})
 }
 
+
+function leader(n, identity, label) {
+  const name = identity.given + '·' + identity.surname
+  n.founder = {...identity, name, gender: 0, role: 'Ruler'}
+  const house = n.families.find(f => f.isRuling)
+  if (house) Object.assign(house, {surname: identity.surname, label})
+  n.families = n.families.filter(f => f.isRuling || f.surname !== identity.surname)
+  n.successors = n.successors.filter(p => p.name !== name)
+  n.notables = n.notables.filter(p => p.name !== name)
+}
+
+function publishLeader(n, spec) {
+  const f = n.founder
+  Object.assign(spec, {
+    rulerName: f.name, rulerTitle: f.title, rulerMilitary: f.military, rulerAdmin: f.administrative,
+    rulerDiplo: f.diplomatic, rulerCharisma: f.charisma, rulerTraits: f.traits,
+  })
+}
+
+function europe(roster, pack) {
+  for (const [id, age] of [['ww2_eve_1936', 64], ['ww2_europe_1939', 68]]) {
+    const france = row(roster, id, 3)
+    leader(france, {
+      given: '阿尔贝', surname: '勒布伦', title: '法兰西共和国总统', ...dateOfBirth(age, 1871, 8, 29),
+      military: 60, administrative: 78, diplomatic: 80, charisma: 76, traits: ['Patient', 'Administrator'],
+      relationNote: '第三共和国总统，内阁由总理主持',
+    }, '第三共和国总统府')
+    // 不把总理名单当作总统法定继任顺位。
+    france.successors = []
+    if (id === 'ww2_eve_1936') {
+      france.parties[0].name = '社会党及左翼盟友'
+      france.notables = france.notables.filter(p => p.name !== '马克西姆·魏刚')
+    }
+    for (const p of france.notables) {
+      if (p.name === '夏尔·戴高乐') {
+        Object.assign(p, {title: id === 'ww2_eve_1936' ? '陆军中校' : '陆军上校', relationNote: '机械化部队倡议者'})
+      }
+      if (p.name === '弗朗索瓦·达尔朗' && id === 'ww2_eve_1936') p.title = '海军将领'
+      if (p.name === '马克西姆·魏刚') p.title = '东地中海战区指挥官'
+    }
+  }
+  const spain = row(roster, 'ww2_eve_1936', 6)
+  leader(spain, {
+    given: '尼塞托', surname: '阿尔卡拉-萨莫拉', title: '西班牙共和国总统', age: 58,
+    military: 54, administrative: 80, diplomatic: 80, charisma: 78, traits: ['Patient', 'Diplomatic'],
+    relationNote: '第二共和国总统，1936 年 4 月被罢免',
+  }, '第二共和国总统府')
+  spain.power.isLifetimeRuler = false
+  spain.power.termYears = 6
+  spain.parties[0].name = '中右翼议会派'
+  spain.successors = [{
+    name: '迭戈·马丁内斯·巴里奥', surname: '马丁内斯·巴里奥', given: '迭戈', title: '西班牙共和国代总统',
+    age: 52, birthYear: 1883, earliestYear: 1936, gender: 0, military: 51, administrative: 79, diplomatic: 80,
+    charisma: 74, traits: ['Patient'], role: 'Successor', relationNote: '议会议长，1936 年 4 月至 5 月代行总统职权',
+  }, {
+    name: '曼努埃尔·阿萨尼亚', surname: '阿萨尼亚', given: '曼努埃尔', title: '西班牙共和国总统',
+    age: 56, birthYear: 1880, earliestYear: 1936, gender: 0, military: 66, administrative: 80, diplomatic: 80,
+    charisma: 82, traits: ['Scholar', 'Reformer', 'Patient'], role: 'Successor', relationNote: '共和国左翼领袖',
+  }]
+  const spanishRoles = ['社会主义工人党领袖', '西班牙陆军军官', '西班牙陆军将领']
+  spain.notables.forEach((p, i) => {
+    if (spanishRoles[i]) Object.assign(p, {title: spanishRoles[i], relationNote: ''})
+  })
+
+  // 1944 年 6 月沿用吕蒂，曼纳海姆同时在名将册与总统候选队列里，只建一个人。
+  const finland = row(roster, 'europe_1944', 9)
+  const earlier = row(roster, 'barbarossa_1941', 7)
+  leader(finland, {...earlier.founder, age: 55, birthYear: 1889}, '芬兰共和国总统府')
+  const marshal = {
+    name: '卡尔·曼纳海姆', given: '卡尔', surname: '曼纳海姆', ...dateOfBirth(77, 1867, 6, 4),
+    gender: 0, military: 96, administrative: 90, diplomatic: 90, charisma: 96,
+    traits: ['Genius', 'Strategist', 'Beloved', 'Diplomatic'], relationNote: '时任芬兰国防军总司令',
+  }
+  finland.notables = finland.notables.filter(p => p.name !== marshal.name)
+  finland.notables.unshift({...marshal, role: 'WarCommander', title: '芬兰国防军总司令'})
+  finland.successors = finland.successors.filter(p => p.name !== marshal.name)
+  finland.successors.unshift({...marshal, role: 'Successor', title: '芬兰总统', earliestYear: 1944})
+  for (const p of finland.notables) {
+    if (p.name === '卡尔·厄施' || p.name === '亚尔马·西拉斯沃') p.title = '芬兰陆军将领'
+  }
+  publishLeader(finland, country(pack, 'europe_1944', 9))
+
+  // 联邦主席是合议制下的年度主持人。总司令留在将领名录，不得占用主席席位。
+  const swiss = [
+    ['ww1_1914', 11, '阿图尔', '霍夫曼', dateOfBirth(57, 1857, 6, 19)],
+    ['ww2_eve_1936', 18, '阿尔贝特', '迈耶', {age: 65}],
+    ['ww2_europe_1939', 18, '菲利普', '埃特', dateOfBirth(47, 1891, 12, 21)],
+    ['barbarossa_1941', 14, '恩斯特', '韦特', dateOfBirth(63, 1877, 8, 27)],
+    ['europe_1944', 14, '瓦尔特', '施坦普夫利', dateOfBirth(59, 1884, 12, 3)],
+  ]
+  for (const [id, i, given, surname, birthday] of swiss) {
+    const n = row(roster, id, i)
+    const old = n.founder
+    if (['乌尔里希·维勒', '亨利·吉桑'].includes(old.name) && !n.notables.some(p => p.name === old.name)) {
+      const title = id === 'ww1_1914' ? '瑞士陆军军官' : '瑞士联邦总司令'
+      n.notables.unshift({...old, title, age: id === 'ww1_1914' ? 66 : old.age, role: 'WarCommander', relationNote: ''})
+    }
+    leader(n, {
+      given, surname, title: '瑞士联邦主席', ...birthday, military: 55, administrative: 88, diplomatic: 88,
+      charisma: 80, traits: ['Patient', 'Administrator'], relationNote: '联邦委员会轮值主席，集体执政',
+    }, '瑞士联邦委员会')
+    n.successors = n.successors.filter(p => p.name !== '亨利·吉桑')
+    n.notables = n.notables.filter(p => !['阿尔卑斯航空司令', '恩斯特·诺布斯', '鲁道夫·明格'].includes(p.name))
+    if (id === 'barbarossa_1941' || id === 'europe_1944') publishLeader(n, country(pack, id, i))
+  }
+}
+
 export function reviseRoster(roster, pack, build) {
   if (build >= 623) openingAges(roster, pack)
   if (build >= 626) japan(roster)
+  if (build >= 627) europe(roster, pack)
 }

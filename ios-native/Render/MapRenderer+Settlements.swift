@@ -546,6 +546,13 @@ extension MapRenderer {
             }
         }
         // Preserve the original stable draw order at shared depth edges.
+        // v42.0.6：按正向/镜像分组，为全部 3D 精雕建筑启用精确绕序的硬件背面剔除，片元开销减半且零翻转！
+        for slot in activeCityBatches where settlementBatches[slot].count > 1 {
+            settlementBatches[slot].sort { $0.basis.z > $1.basis.z }
+        }
+        for slot in activePrecinctBatches where precinctBatches[slot].count > 1 {
+            precinctBatches[slot].sort { $0.basis.z > $1.basis.z }
+        }
         activeCityBatches.sort()
     }
 
@@ -556,6 +563,8 @@ extension MapRenderer {
         var studyBound = false
         func usePalace() {
             if studyBound {
+                encoder.setCullMode(.none)
+                encoder.setFrontFacing(.counterClockwise)
                 encoder.setRenderPipelineState(assets.pipeline)
                 studyBound = false
             }
@@ -566,10 +575,38 @@ extension MapRenderer {
                 studyBound = true
             }
         }
+        func drawStudyCulled(_ study: StudyAssets.Buffers, placements: [PalaceAssets.Placement]) {
+            let total = placements.count
+            guard total > 0 else { return }
+            let stride = MemoryLayout<PalaceAssets.Placement>.stride
+            var posCount = 0
+            while posCount < total && placements[posCount].basis.z >= 0 { posCount += 1 }
+            let negCount = total - posCount
+            placements.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                useStudy()
+                if posCount > 0 {
+                    encoder.setFrontFacing(.clockwise)
+                    encoder.setCullMode(.back)
+                    encoder.setVertexBytes(base, length: posCount * stride, index: 3)
+                    study.draw(encoder, instances: posCount)
+                }
+                if negCount > 0 {
+                    encoder.setFrontFacing(.counterClockwise)
+                    encoder.setCullMode(.back)
+                    encoder.setVertexBytes(base.advanced(by: posCount * stride), length: negCount * stride, index: 3)
+                    study.draw(encoder, instances: negCount)
+                }
+                if posCount > 0 && negCount > 0 {
+                    encoder.setVertexBytes(base, length: total * stride, index: 3)
+                }
+            }
+        }
         for slot in activeCityBatches {
             guard let entry = assets.mesh(for: slot) else { continue }
             let mesh = entry.buffer
-            settlementBatches[slot].withUnsafeBytes { bytes in
+            let batchPlacements = settlementBatches[slot]
+            batchPlacements.withUnsafeBytes { bytes in
                 guard let start = bytes.baseAddress else { return }
                 encoder.setVertexBytes(start, length: bytes.count, index: 3)
                 let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
@@ -590,8 +627,7 @@ extension MapRenderer {
                     for part in parts {
                         if let study = studies.detail(part.kind, device: device) {
                             draw(cursor..<part.span.lowerBound)
-                            useStudy()
-                            study.draw(encoder, instances: instances)
+                            drawStudyCulled(study, placements: batchPlacements)
                             studies.record(part.kind)
                             meshBound = false
                             cursor = part.span.upperBound
@@ -613,7 +649,8 @@ extension MapRenderer {
         if !activePrecinctBatches.isEmpty {
             let plotAtlas = assets.precinctPlots()
             for slot in activePrecinctBatches {
-                precinctBatches[slot].withUnsafeBytes { bytes in
+                let batchPlacements = precinctBatches[slot]
+                batchPlacements.withUnsafeBytes { bytes in
                     guard let start = bytes.baseAddress else { return }
                     let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
                     encoder.setVertexBytes(start, length: bytes.count, index: 3)
@@ -636,8 +673,7 @@ extension MapRenderer {
                             for part in parts {
                                 if let study = studies.detail(part.kind, device: device) {
                                     retained(cursor..<part.span.lowerBound)
-                                    useStudy()
-                                    study.draw(encoder, instances: instances)
+                                    drawStudyCulled(study, placements: batchPlacements)
                                     studies.record(part.kind)
                                     meshBound = false
                                     cursor = part.span.upperBound

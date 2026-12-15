@@ -297,6 +297,9 @@ extension MapRenderer {
             }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6*cells)
         }
+        let zoomCull = camera.scale > 2.2
+        let visibleWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08) : .null
+
         func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
             guard let layer, layer.count > 0, alpha > 0 else { return }
             u.alpha = alpha
@@ -304,6 +307,15 @@ extension MapRenderer {
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+            u.alpha = 1
+        }
+        func coloredChunked(_ layer: ChunkedVertexLayer?, alpha: Float = 1) {
+            guard let layer, layer.count > 0, alpha > 0 else { return }
+            u.alpha = alpha
+            encoder.setRenderPipelineState(coloredPipeline)
+            encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            layer.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
             u.alpha = 1
         }
         func cartographicStrokes(_ layer: (buffer: MTLBuffer, count: Int)?, start: Int = 0,
@@ -328,6 +340,17 @@ extension MapRenderer {
             encoder.setVertexBytes(&ink, length: uniformLength, index: 2)
             encoder.setFragmentBytes(&ink, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+        }
+        func borderSdfChunked(_ layer: ChunkedVertexLayer?, alpha: Float = 1, shelf: Float = 0) {
+            guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
+            var ink = u
+            ink.alpha = alpha
+            ink.pad3 = shelf
+            encoder.setRenderPipelineState(borderSdfPipeline)
+            encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&ink, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&ink, length: uniformLength, index: 2)
+            layer.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
         }
 
         if mapScissor.width > 0 && mapScissor.height > 0 {
@@ -374,7 +397,11 @@ extension MapRenderer {
                 encoder.setVertexBuffer(colors, offset: 0, index: 1)
                 colorBufferPool.recordRead(in: buffer)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
+                if let landChunks {
+                    landChunks.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
+                } else {
+                    encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
+                }
             }
 
             if stage >= 1 && canDrawLand, let landDepthState, let seaDepthState {
@@ -484,7 +511,7 @@ extension MapRenderer {
 
             // Let the new slope cover the ink wash continuously rather than
             // cutting a hard hole in the old vegetation layer with its depth.
-            if display.vegetation { colored(relief, alpha:ramp(0.44)*0.94) }
+            if display.vegetation { coloredChunked(relief, alpha:ramp(0.44)*0.94) }
             // Relief precedes roads, rivers, borders and flags so even at a steep
             // pass their domain coordinates and the corresponding taps stay legible.
             if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
@@ -496,7 +523,7 @@ extension MapRenderer {
             if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
             if stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()
-                drawWashes(encoder, &u, command: buffer)
+                drawWashes(encoder, &u, command: buffer, visibleRect: visibleWorldRect, cull: zoomCull)
                 if marchInk.active {
                     if inkProjectionCamera != camera || inkProjectionSize != size { projectCombatInk() }
                     let traits = view.traitCollection
@@ -518,8 +545,8 @@ extension MapRenderer {
                 probe?.wash.append((CACurrentMediaTime() - t0) * 1000)
             }
 
-            // 4. 矢量图层（1 指令 colorFragment / flatFragment）
-            if display.provinceLines { borderSdf(provinceLines, alpha: ramp(0.71)) }
+            // 4. 矢量图层（空间分块近景视口裁剪 + 1 指令 colorFragment / flatFragment）
+            if display.provinceLines { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
             if let rivers, rivers.count > 0, stage > 0.18 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
@@ -554,7 +581,7 @@ extension MapRenderer {
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
                 encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.setFragmentBytes(&rp, length: MemoryLayout<RiverParams>.stride, index: 3)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: rivers.count)
+                rivers.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
                 u.alpha = 1
             }
             if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
@@ -589,8 +616,8 @@ extension MapRenderer {
                 cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45)
             }
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
-            borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68), shelf:drewShelf)
-            if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
+            borderSdfChunked(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68), shelf:drewShelf)
+            if display.borders { borderSdfChunked(frontierOutlines, alpha: ramp(0.75)) }
             // At 13× model footprints have settled. Cache until visible sites
             // change. Camera heading, pitch and the day clock are uniforms.
             if chart, camera.scale > 13, !cities.isEmpty {

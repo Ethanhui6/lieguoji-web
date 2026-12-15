@@ -290,7 +290,8 @@ extension MapRenderer {
     }
 
     /// 主画面里（陆地之上、州界之下）合成墨迹。
-    func drawInk(_ encoder: MTLRenderCommandEncoder, _ u: inout Uniforms, command: MTLCommandBuffer) {
+    func drawInk(_ encoder: MTLRenderCommandEncoder, _ u: inout Uniforms, command: MTLCommandBuffer,
+                 visibleRect: CGRect = .null, cull: Bool = false) {
         let now = clock(frameTime)
         let vCount = map.vertices.count / 2
         guard vCount > 0, let ink, let snapshot = ink.snapshot, snapshot.visibleUntil > now, let data = ink.vertexBuffers.buffer,
@@ -312,7 +313,11 @@ extension MapRenderer {
         encoder.setVertexBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 5)
         encoder.setFragmentBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 0)
         encoder.setFragmentBuffer(colours, offset: 0, index: 1)
-        encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
+        if let landChunks {
+            landChunks.draw(encoder: encoder, visibleRect: visibleRect, cull: cull)
+        } else {
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
+        }
         ink.vertexBuffers.recordRead(in: command)
         ink.ownerBuffers.recordRead(in: command)
     }

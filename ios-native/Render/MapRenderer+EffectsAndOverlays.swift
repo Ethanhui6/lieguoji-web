@@ -292,7 +292,7 @@ extension MapRenderer {
         openingStyles = SettlementLayout.openingStyles(next)
         if refreshSea || next.rivers != map.rivers {
             let mouths = RiverMouth.find(next, lakes: Set(InlandWater.lakeCells(next)))
-            rivers = buffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4)
+            rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: next.width, height: next.height)
             let survey = MapLayers.surveyDetail(next, mouths:mouths)
             fineDetail = buffer(survey.mesh.vertices, stride:6)
             postRoadStart = survey.roadStart
@@ -300,14 +300,24 @@ extension MapRenderer {
         map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
         prepareSettlementLayout()
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
+        invalidateSpriteMeta()
         let mesh = CellMesh(map: next)
-        if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
-        else if mesh.indices.isEmpty { indexCount = 0 }
-        provinceLines = buffer(MapLayers.sdfProvinceLines(next).vertices, stride: 8)
-        relief = buffer(MapLayers.relief(next).vertices, stride: 6)
+        if let built = ChunkedIndexMesh.build(device: device, positions: mesh.positions, indices: mesh.indices, mapWidth: next.width, mapHeight: next.height) {
+            landChunks = built
+            indices = built.buffer
+            indexCount = built.count
+        } else if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) {
+            landChunks = nil
+            indices = i; indexCount = mesh.indices.count
+        } else if mesh.indices.isEmpty {
+            landChunks = nil
+            indexCount = 0
+        }
+        provinceLines = chunkedBuffer(MapLayers.sdfProvinceLines(next).vertices, stride: 8, vertsPerPrimitive: 6, width: next.width, height: next.height)
+        relief = chunkedBuffer(MapLayers.relief(next).vertices, stride: 6, vertsPerPrimitive: 3, width: next.width, height: next.height)
         invalidateLakeShelf()
-        coastOutlines = buffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8)
-        frontierOutlines = buffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8)
+        coastOutlines = chunkedBuffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8, vertsPerPrimitive: 6, width: next.width, height: next.height)
+        frontierOutlines = chunkedBuffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8, vertsPerPrimitive: 6, width: next.width, height: next.height)
         lastFrontierLineKey = next.meta.nations.map(\.line)
         icons = buffer(MapLayers.cityIcons(next).vertices, stride: 6)
         incrementalFrontierCache = nil
@@ -548,14 +558,16 @@ extension MapRenderer {
         let next = map
         let nextLineKey = next.meta.nations.map(\.line)
         let existingCache = self.incrementalFrontierCache
+        let gpu = device
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
             let cache = existingCache ?? MapLayers.IncrementalFrontierCache(map: next)
             let vertices = cache.update(map: next, changedProvinces: nil, wide: wide)
+            let builtLayer = ChunkedVertexLayer.build(device: gpu, vertices: vertices, stride: 8, vertsPerPrimitive: 6, mapWidth: next.width, mapHeight: next.height)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.workRevision.acceptsOutlineGeometry(work) else { return }
                 if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = cache }
-                self.frontierOutlines = self.buffer(vertices, stride: 8)
+                self.frontierOutlines = builtLayer
                 self.lastFrontierLineKey = nextLineKey
                 self.onOutlines?()
             }

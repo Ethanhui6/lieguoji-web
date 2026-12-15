@@ -181,6 +181,17 @@ struct LandscapeOrder {
 struct LandscapePlots {
     typealias P = SIMD2<Float>
     typealias Site = SIMD4<Float>   // centre, scale, bearing
+    /// v42.0.6：离线程预烘焙朝向三角函数与坡度支座，高倍缩放每帧零 Dictionary 查表、零 cos/sin。
+    struct PackedSite {
+        let x: Float
+        let y: Float
+        let scale: Float
+        let cosW: Float
+        let sinW: Float
+        let basisZ: Float
+        let basisW: Float
+        let offset: SIMD4<Float>
+    }
     // Flat conifers retain the original batch. Broad crowns and all
     // mountain groves share the terrain batches and their exact supports.
     var trees = [Site]()
@@ -189,6 +200,36 @@ struct LandscapePlots {
     var supports = [P:SIMD4<Float>]()
     var banks = [Site]()
     var fields = [Site]()
+    var packedTrees = [PackedSite]()
+    var packedGround = [[PackedSite]](repeating:[],count:GroundPatch.allCases.count)
+    var packedBanks = [PackedSite]()
+    var packedFields = [PackedSite]()
+
+    private static func pack(_ sites: [Site], supports: [P:SIMD4<Float>], field: Bool, terrain: Bool) -> [PackedSite] {
+        var out: [PackedSite] = []
+        out.reserveCapacity(sites.count)
+        for site in sites {
+            let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x * 0.17 + site.y * 0.32)) : 1
+            let foot = (terrain || field) ? supports[P(site.x, site.y)] : nil
+            let offset: SIMD4<Float>
+            if let foot {
+                offset = SIMD4(foot.x, foot.y, foot.z, field ? -0.4375 : -0.375)
+            } else {
+                offset = SIMD4(0, 0, width, field ? -0.25 : 0)
+            }
+            out.append(PackedSite(
+                x: site.x,
+                y: site.y,
+                scale: site.z,
+                cosW: cos(site.w),
+                sinW: sin(site.w),
+                basisZ: field && foot != nil ? width : 1,
+                basisW: foot?.w ?? 1,
+                offset: offset
+            ))
+        }
+        return out
+    }
 
     // Lots are indexed by city. XY is the corrected dry centre, Z the
     // maximum district and landing radius across eras. Zero means unknown.
@@ -600,6 +641,10 @@ struct LandscapePlots {
             result.supports.removeValue(forKey:P(unused.x,unused.y))
         }
         result.fields.sort(by:ordered)
+        result.packedTrees = pack(result.trees, supports: result.supports, field: false, terrain: false)
+        result.packedGround = result.ground.map { pack($0, supports: result.supports, field: false, terrain: true) }
+        result.packedBanks = pack(result.banks, supports: result.supports, field: false, terrain: false)
+        result.packedFields = pack(result.fields, supports: result.supports, field: true, terrain: false)
         return result
     }
 }

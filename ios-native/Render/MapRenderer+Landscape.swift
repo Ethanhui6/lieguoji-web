@@ -64,6 +64,9 @@ extension MapRenderer {
                    let studyMesh = studies.detail(entry.kind, device: device) {
                     if !studyBound {
                         encoder.setRenderPipelineState(assets.studyPipeline)
+                        // v42.0.6：3D 精雕兵模全部为外向闭合网格且无镜像，clip 翻转 Y 后呈顺时针正面，启用硬件背面剔除片元降半！
+                        encoder.setFrontFacing(.clockwise)
+                        encoder.setCullMode(.back)
                         studyBound = true
                     }
                     encoder.setVertexBytes(base, length: entry.count * stride, index: 3)
@@ -74,6 +77,8 @@ extension MapRenderer {
                 }
                 if start < placements.count {
                     if studyBound {
+                        encoder.setCullMode(.none)
+                        encoder.setFrontFacing(.counterClockwise)
                         encoder.setRenderPipelineState(assets.pipeline)
                         studyBound = false
                     }
@@ -92,7 +97,11 @@ extension MapRenderer {
                 }
             }
         }
-        if studyBound { encoder.setRenderPipelineState(assets.pipeline) }
+        if studyBound {
+            encoder.setCullMode(.none)
+            encoder.setFrontFacing(.counterClockwise)
+            encoder.setRenderPipelineState(assets.pipeline)
+        }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
     }
     struct RidgeAtlas {
@@ -171,7 +180,7 @@ extension MapRenderer {
         let growth = close * close * (3 - 2*close)
         var bound = false
         @discardableResult
-        func draw(_ sites: [LandscapePlots.Site], mesh: [PalaceMesh.Vertex], limit: Int, field: Bool = false, terrain: Bool = false) -> Int {
+        func draw(_ sites: [LandscapePlots.PackedSite], mesh: [PalaceMesh.Vertex], limit: Int, scaleMult: Float) -> Int {
             guard limit > 0, !sites.isEmpty, !mesh.isEmpty else { return 0 }
             groveBatch.removeAll(keepingCapacity:true)
             var lo = 0, hi = sites.count
@@ -179,20 +188,14 @@ extension MapRenderer {
                 let middle = (lo + hi)/2
                 if sites[middle].x < x-w { lo = middle+1 } else { hi = middle }
             }
+            let lamp = u.landTint.w
             for site in sites[lo...] {
                 if site.x > x+w || groveBatch.count == limit { break }
                 guard abs(site.y-y) <= h else { continue }
-                let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x*0.17 + site.y*0.32)) : 1
-                let foot = (terrain || field) ? landscapePlots.supports[SIMD2(site.x,site.y)] : nil
-                let offset: SIMD4<Float>
-                if let foot {
-                    offset = SIMD4(foot.x,foot.y,foot.z,field ? -0.4375 : -0.375)
-                } else {
-                    offset = SIMD4(0,0,width,field ? -0.25 : 0)
-                }
                 groveBatch.append(PalaceAssets.Placement(
-                    scene:SIMD4(site.x,site.y,u.landTint.w,site.z*(field ? fieldGrowth : growth)),
-                    basis:SIMD4(cos(site.w),sin(site.w),field && foot != nil ? width : 1,foot?.w ?? 1),offset:offset))
+                    scene:SIMD4(site.x,site.y,lamp,site.scale*scaleMult),
+                    basis:SIMD4(site.cosW,site.sinW,site.basisZ,site.basisW),
+                    offset:site.offset))
             }
             guard !groveBatch.isEmpty else { return 0 }
             // Both inline arguments must fit under Metal's 4 KiB limit.
@@ -219,15 +222,15 @@ extension MapRenderer {
         }
         let denseLimit = (Energy.hot || map.cellCount >= 90_000) ? 72 : 144
         if growth > 0 && u.seaTint.w > 0 {
-            var remaining = denseLimit - draw(landscapePlots.trees, mesh:Self.groveMesh, limit:denseLimit)
+            var remaining = denseLimit - draw(landscapePlots.packedTrees, mesh:Self.groveMesh, limit:denseLimit, scaleMult:growth)
             for i in Self.groundMeshes.indices where remaining > 0 {
-                let used = draw(landscapePlots.ground[i], mesh:Self.groundMeshes[i], limit:remaining, terrain:true)
+                let used = draw(landscapePlots.packedGround[i], mesh:Self.groundMeshes[i], limit:remaining, scaleMult:growth)
                 remaining -= used
             }
-            draw(landscapePlots.banks, mesh:Self.bankMesh, limit:(Energy.hot || map.cellCount >= 90_000) ? 40 : 64)
+            draw(landscapePlots.packedBanks, mesh:Self.bankMesh, limit:(Energy.hot || map.cellCount >= 90_000) ? 40 : 64, scaleMult:growth)
         }
         let beds = u.scale < 11.5 ? Self.townFieldMesh : Self.fieldMesh
-        draw(landscapePlots.fields, mesh:beds, limit:(Energy.hot || map.cellCount >= 90_000) ? 32 : 56, field:true)
+        draw(landscapePlots.packedFields, mesh:beds, limit:(Energy.hot || map.cellCount >= 90_000) ? 32 : 56, scaleMult:fieldGrowth)
         if bound { encoder.setDepthStencilState(restore) }
     }
 

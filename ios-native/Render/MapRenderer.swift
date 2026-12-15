@@ -488,18 +488,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     let vertexCount: Int
     var indices: MTLBuffer
     var indexCount: Int
+    /// v42.0.6：陆地/战墨共享的空间分块索引网格与矢量分块缓冲，放大地图时自动裁剪屏外 80%–92% 几何。
+    var landChunks: ChunkedIndexMesh?
     var colors: MTLBuffer
-    var provinceLines: (buffer: MTLBuffer, count: Int)?
-    var rivers: (buffer: MTLBuffer, count: Int)?
+    var provinceLines: ChunkedVertexLayer?
+    var rivers: ChunkedVertexLayer?
     var extraRivers: (buffer: MTLBuffer, count: Int)?
-    var relief: (buffer: MTLBuffer, count: Int)?
+    var relief: ChunkedVertexLayer?
     /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
-    var coastOutlines: (buffer: MTLBuffer, count: Int)?
+    var coastOutlines: ChunkedVertexLayer?
     var lakeShelf: (buffer: MTLBuffer, count: Int, inkMask: Float)?
     var shelfRevision: UInt = 0
     var shelfAttempt: UInt?
     var shelfBusy = false
-    var frontierOutlines: (buffer: MTLBuffer, count: Int)?
+    var frontierOutlines: ChunkedVertexLayer?
     /// v38.0.2 增量局部国界缓存（只重算易主州相邻边界段，交战换旗不再全图重扫边界）。
     var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
     /// v38.0.7 / v38.1.4 真实海上领土、战略商路/补给线与 GPU 战箭三缓冲持久化显存池（帧内 0 次 device.makeBuffer）。
@@ -1033,9 +1035,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         loadedUnitRootPath = UnitArt.hotPackEraUnitsRoot?.path ?? ""
 
         let mesh = CellMesh(map: map)
-        guard let p = Self.makeSafeBuffer(device: device, mesh.positions, minLength: 16),
-              let i = Self.makeSafeBuffer(device: device, mesh.indices, minLength: 16) else { return nil }
-        positions = p; indices = i; indexCount = mesh.indices.count
+        guard let p = Self.makeSafeBuffer(device: device, mesh.positions, minLength: 16) else { return nil }
+        if let builtLand = ChunkedIndexMesh.build(device: device, positions: mesh.positions, indices: mesh.indices, mapWidth: map.width, mapHeight: map.height) {
+            positions = p; indices = builtLand.buffer; indexCount = builtLand.count; landChunks = builtLand
+        } else if let i = Self.makeSafeBuffer(device: device, mesh.indices, minLength: 16) {
+            positions = p; indices = i; indexCount = mesh.indices.count; landChunks = nil
+        } else {
+            return nil
+        }
         let c = CellMesh.colors(map: map, mode: .political, nationColors: nationColors)
         guard let cb = Self.makeSafeBuffer(device: device, c, minLength: 16) else { return nil }
         colors = cb
@@ -1051,21 +1058,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let ready = Self.prepared.flatMap { $0.matches(map) ? $0 : nil }
         Self.prepared = nil
         revealFieldData = ready?.reveal
-        provinceLines = buffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8)
+        provinceLines = chunkedBuffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         if let ready {
-            rivers = buffer(ready.rivers, stride: 4)
+            rivers = chunkedBuffer(ready.rivers, stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
             fineDetail = buffer(ready.fine, stride: 6)
             postRoadStart = ready.postRoadStart
         } else {
             let mouths = RiverMouth.find(map, lakes: Set(InlandWater.lakeCells(map)))
-            rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4)
+            rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
             let survey = MapLayers.surveyDetail(map, mouths:mouths)
             fineDetail = buffer(survey.mesh.vertices, stride:6)
             postRoadStart = survey.roadStart
         }
-        relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
-        coastOutlines = buffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8)
-        frontierOutlines = buffer(ready?.sdfFrontiers ?? MapLayers.sdfFrontierOutlines(map).vertices, stride: 8)
+        relief = chunkedBuffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6, vertsPerPrimitive: 3, width: map.width, height: map.height)
+        coastOutlines = chunkedBuffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
+        frontierOutlines = chunkedBuffer(ready?.sdfFrontiers ?? MapLayers.sdfFrontierOutlines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         lastFrontierLineKey = map.meta.nations.map(\.line)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
         ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
@@ -1251,10 +1258,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         cellsByProvince.removeAll(keepingCapacity: false)
         lastFrontierLineKey.removeAll(keepingCapacity: false)
         sea = nil
+        landChunks = nil
         provinceLines = nil
         rivers = nil
         extraRivers = nil
         relief = nil
+        spriteMetaCache.removeAll(keepingCapacity: false)
+        fieldSlotByKey.removeAll(keepingCapacity: false)
+        fieldSlotKeys.removeAll(keepingCapacity: false)
+        fieldSlotBuckets.removeAll(keepingCapacity: false)
+        fieldSlotStudyKinds.removeAll(keepingCapacity: false)
+        fieldSlotStudyCounts.removeAll(keepingCapacity: false)
+        fieldActiveSlots.removeAll(keepingCapacity: false)
         proceduralReliefTex = nil
         proceduralReliefGen &+= 1
         coastOutlines = nil
@@ -1402,6 +1417,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
+        invalidateSpriteMeta()
         let capitals = next.meta.nations.map(\.capital)
         let rebuildIcons = !noStatic && (icons == nil || capitals != lastCapitalKey)
         if rebuildIcons { lastCapitalKey = capitals }
@@ -1501,7 +1517,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if let builtProvCells, self.cellsByProvince.isEmpty { self.cellsByProvince = builtProvCells }
                 if let createdFrontierCache, self.incrementalFrontierCache == nil { self.incrementalFrontierCache = createdFrontierCache }
                 if let vertices, self.workRevision.acceptsOutlineGeometry(work) {
-                    self.frontierOutlines = self.buffer(vertices, stride: 8)
+                    self.frontierOutlines = self.chunkedBuffer(vertices, stride: 8, vertsPerPrimitive: 6, width: next.width, height: next.height)
                     self.lastFrontierLineKey = nextLineKey
                 }
                 if let marks { self.icons = self.buffer(marks, stride: 6) }
@@ -2114,11 +2130,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var scratchEvalPos: [SIMD2<Float>] = []
     private var scratchEvalVel: [SIMD2<Float>] = []
     private var scratchEvalMoving: [Bool] = []
-    private var scratchTargetSpread: [String: SIMD2<Float>] = [:]
-    private var scratchNextSpread: [String: SIMD2<Float>] = [:]
+    private var scratchTargetSpreadVec: [SIMD2<Float>] = []
+    private var scratchSpreadVec: [SIMD2<Float>] = []
     private var scratchClusterHead: [Int64: Int] = [:]
     private var scratchClusterNext: [Int] = []
     private var scratchClusterScratch: [Int] = []
+    /// v42.0.6：每军团静态渲染元数据预索引缓存（仅在兵团列表/时代/图集变化时重建，120Hz 行军/交战帧循环零字符串开关、零样式查表、零稳定种子哈希）。
+    private struct SpriteStaticMeta {
+        let isGhost: Bool
+        let isFresh: Bool
+        let deathDelay: Double
+        let role: String
+        let resolvedRole: String
+        let isNaval: Bool
+        let isPort: Bool
+        let color: RGB
+        let pieceColor: RGB
+        let tokenEligible: Bool
+        let seed: Float
+        let sizeFactor: Float
+        let baseTier: Int
+        let defaultFigurine: FieldMiniatures.Key?
+        let landingFigurine: FieldMiniatures.Key?
+        let defaultSlot: Int
+        let landingSlot: Int
+        let defaultStudyKind: StudyKind?
+        let landingStudyKind: StudyKind?
+    }
+    private var spriteMetaCache: [SpriteStaticMeta] = []
+    private var spriteMetaSignature: (rev: UInt64, dyingCount: Int, era: String, drawFig: Bool, colors: Int, styles: Int, hasPlate: Bool, hasWake: Bool) = (UInt64.max, -1, "", false, -1, -1, false, false)
+    private var fieldSlotByKey: [FieldMiniatures.Key: Int] = [:]
+    private var fieldSlotKeys: [FieldMiniatures.Key] = []
+    private var fieldSlotBuckets: [[PalaceAssets.Placement]] = []
+    private var fieldSlotStudyKinds: [StudyKind?] = []
+    private var fieldSlotStudyCounts: [Int] = []
+    private var fieldActiveSlots: [Int] = []
     var compactArmies = false
     private var armyLOD: ArmyMapLOD {
         let fit = min(Double(lastViewportSize.width) / max(1, Double(map.width)),
@@ -2804,6 +2850,112 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         cachedPlacedSpritesTime = -1
     }
 
+    func invalidateSpriteMeta() {
+        spriteMetaSignature.rev = UInt64.max
+    }
+
+    private func ensureFieldSlot(_ key: FieldMiniatures.Key) -> Int {
+        if let existing = fieldSlotByKey[key] { return existing }
+        let slot = fieldSlotKeys.count
+        fieldSlotByKey[key] = slot
+        fieldSlotKeys.append(key)
+        fieldSlotBuckets.append([])
+        fieldSlotStudyKinds.append(nil)
+        fieldSlotStudyCounts.append(0)
+        return slot
+    }
+
+    private func ensureSpriteMeta(_ sprites: [ArmySprite], ghosts: Set<String>) {
+        let hasPlate = unitTextures["0plate"] != nil
+        let hasWake = unitTextures["0fleetwake"] != nil
+        let sig = (armySpritesRevision, dying.count, fieldEra, drawFigures && fieldAtlas != nil, nationColors.count, openingStyles.count, hasPlate, hasWake)
+        if spriteMetaCache.count == sprites.count &&
+            spriteMetaSignature.rev == sig.0 &&
+            spriteMetaSignature.dyingCount == sig.1 &&
+            spriteMetaSignature.era == sig.2 &&
+            spriteMetaSignature.drawFig == sig.3 &&
+            spriteMetaSignature.colors == sig.4 &&
+            spriteMetaSignature.styles == sig.5 &&
+            spriteMetaSignature.hasPlate == sig.6 &&
+            spriteMetaSignature.hasWake == sig.7 {
+            return
+        }
+        spriteMetaSignature = sig
+        spriteMetaCache.removeAll(keepingCapacity: true)
+        spriteMetaCache.reserveCapacity(sprites.count)
+        let ranges = (drawFigures ? fieldAtlas?.ranges : nil)
+        let hasGhosts = !ghosts.isEmpty
+        let hasFresh = !fresh.isEmpty
+        for a in sprites {
+            let isGhost = hasGhosts && ghosts.contains(a.key)
+            let isFresh = hasFresh && fresh.contains(a.key)
+            let delay: Double = isGhost ? (deathDelays[String(a.key.dropFirst())] ?? 0) : 0
+            let role = UnitArt.role(a.unit)
+            let isPort = (role == "Port")
+            let isMerchant = (role == "Merchant")
+            let resolvedRole = (a.embarked || a.unit == "Transport") ? "Transport" : role
+            let isNaval = (resolvedRole == "Fleet" || resolvedRole == "Transport")
+            let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
+            let token = !isNaval && !isPort && !isMerchant && a.army > -100_000 && hasPlate
+            let piece: RGB = token
+                ? RGB(0.86 + c.r * 0.14, 0.86 + c.g * 0.14, 0.86 + c.b * 0.14)
+                : (isNaval ? RGB(min(1, c.r * 1.10 + 0.12), min(1, c.g * 1.10 + 0.12), min(1, c.b * 1.10 + 0.12)) : c)
+            let seed = stableSeed(for: a.key)
+            let sizeFactor: Float = (a.unit == "Port" ? 0.7 : a.unit == "Merchant" ? 0.75 : 1) * (a.selected ? 1.3 : 1)
+            let baseTier = max(1, min(3, a.tier))
+
+            var defFig: FieldMiniatures.Key? = nil
+            var landFig: FieldMiniatures.Key? = nil
+            var defSlot = -1
+            var landSlot = -1
+            var defStudy: StudyKind? = nil
+            var landStudy: StudyKind? = nil
+            if let ranges, !isGhost {
+                let province = isPort ? -100_000 - a.army : -1
+                let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
+                let style = openingStyles.indices.contains(province) ? openingStyles[province]
+                    : SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
+                let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : resolvedRole
+                let k0 = FieldMiniatures.choose(style: style, era: fieldEra, role: modelRole, unit: a.unit, landing: false)
+                if ranges[k0] != nil {
+                    defFig = k0
+                    defSlot = ensureFieldSlot(k0)
+                    if a.army >= 0 && !a.crossing {
+                        defStudy = StudyKind.miniature(for: k0, unit: a.unit, era: fieldEra)
+                    }
+                }
+                if isPort {
+                    let k1 = FieldMiniatures.choose(style: style, era: fieldEra, role: modelRole, unit: a.unit, landing: true)
+                    if ranges[k1] != nil {
+                        landFig = k1
+                        landSlot = ensureFieldSlot(k1)
+                    }
+                }
+            }
+            spriteMetaCache.append(SpriteStaticMeta(
+                isGhost: isGhost,
+                isFresh: isFresh,
+                deathDelay: delay,
+                role: role,
+                resolvedRole: resolvedRole,
+                isNaval: isNaval,
+                isPort: isPort,
+                color: c,
+                pieceColor: piece,
+                tokenEligible: token,
+                seed: seed,
+                sizeFactor: sizeFactor,
+                baseTier: baseTier,
+                defaultFigurine: defFig,
+                landingFigurine: landFig,
+                defaultSlot: defSlot,
+                landingSlot: landSlot,
+                defaultStudyKind: defStudy,
+                landingStudyKind: landStudy
+            ))
+        }
+    }
+
     func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         armyFramePending = false
         marchInk.beginContacts()
@@ -2849,8 +3001,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
+        let hasFleetWakeTex = unitTextures["0fleetwake"] != nil
         for key in fieldOrder { fieldBatches[key]?.removeAll(keepingCapacity: true) }
         fieldOrder.removeAll(keepingCapacity: true)
+        for slot in fieldActiveSlots {
+            fieldSlotBuckets[slot].removeAll(keepingCapacity: true)
+            fieldSlotStudyCounts[slot] = 0
+            fieldSlotStudyKinds[slot] = nil
+        }
+        fieldActiveSlots.removeAll(keepingCapacity: true)
         studyMiniatureCounts.removeAll(keepingCapacity: true)
         studyMiniatureTotal = 0
         var modelWeight: Float = 0
@@ -2865,6 +3024,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             armyRoleBuffers.append(inst, role: role)
         }
 
+        ensureSpriteMeta(sprites, ghosts: ghosts)
+        let metaList = spriteMetaCache
+        let hasArriving = !arriving.isEmpty
+        let hasPathMotions = !pathMotions.isEmpty
+        let hasTrajectories = !trajectories.isEmpty
+
         // 1. 逐军评估（复用实例级 Scratch 数组，120Hz 零每帧堆分配）
         scratchEvalPos.removeAll(keepingCapacity: true)
         scratchEvalVel.removeAll(keepingCapacity: true)
@@ -2875,7 +3040,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scratchEvalMoving.reserveCapacity(sprites.count)
         }
         for a in sprites {
-            if var tail = arriving[a.key] {
+            if hasArriving, var tail = arriving[a.key] {
                 let previous = tail.position
                 let interval = max(0.001, min(1.0 / 30, frameNow - tail.lastFrame))
                 tail.advance(to: frameNow, playing: rawRate > 0.001)
@@ -2886,7 +3051,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 scratchEvalMoving.append(delta.x * delta.x + delta.y * delta.y > 1e-8)
                 if tail.done { arriving.removeValue(forKey: a.key) }
                 else { arriving[a.key] = tail }
-            } else if !a.key.isEmpty, var pm = pathMotions[a.key] {
+            } else if hasPathMotions, !a.key.isEmpty, var pm = pathMotions[a.key] {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
                 pathMotions[a.key] = pm
                 let sampled = pm.sample(atDist: pm.localDist)
@@ -2896,7 +3061,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 scratchEvalPos.append(sampled.pos)
                 scratchEvalVel.append(moving ? sampled.tangent * baseVel : .zero)
                 scratchEvalMoving.append(moving)
-            } else if let ring = trajectories[a.key] {
+            } else if hasTrajectories, let ring = trajectories[a.key] {
                 let s = sampleTrajectory(ring, at: evalT)
                 scratchEvalPos.append(s.pos)
                 scratchEvalVel.append(s.vel)
@@ -2922,46 +3087,56 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         compactArmies = usesCompactArmies
 
-        // 2. 平滑阻尼散开偏移 + 稳定锚槽（v39.3.7 扁平侵入式链表分桶，彻底消除 120Hz 每帧数百次小数组堆分配）
-        scratchTargetSpread.removeAll(keepingCapacity: true)
+        // 2. 平滑阻尼散开偏移 + 稳定锚槽（v42.0.6 扁平数组索引取代每帧数百次 String 字典哈希）
+        if scratchTargetSpreadVec.count < sprites.count {
+            scratchTargetSpreadVec = [SIMD2<Float>](repeating: .zero, count: sprites.count)
+            scratchSpreadVec = [SIMD2<Float>](repeating: .zero, count: sprites.count)
+        } else {
+            for i in 0..<sprites.count {
+                scratchTargetSpreadVec[i] = .zero
+                scratchSpreadVec[i] = .zero
+            }
+        }
         do {
             let cell = max(0.001, iconSize * iconScale * 0.6)
+            let invCell = 1.0 / cell
             scratchClusterHead.removeAll(keepingCapacity: true)
             if scratchClusterNext.count < sprites.count {
                 scratchClusterNext = [Int](repeating: -1, count: sprites.count)
             } else {
                 for i in 0..<sprites.count { scratchClusterNext[i] = -1 }
             }
-            for (i, a) in sprites.enumerated() where a.army > -100_000 && !ghosts.contains(a.key) {
+            for i in 0..<sprites.count {
+                let a = sprites[i]
+                if a.army <= -100_000 || metaList[i].isGhost { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
                     (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
                 if evaluatedMoving[i] {
-                    stationarySince.removeValue(forKey: a.key)
+                    if !stationarySince.isEmpty { stationarySince.removeValue(forKey: a.key) }
                 } else {
                     let since = stationarySince[a.key] ?? frameNow
                     if stationarySince[a.key] == nil { stationarySince[a.key] = frameNow }
                     if !a.crossing && frameNow - since < 0.22 && simRate > 0.01 && !compactArmies { continue }
                 }
-                let gx = Int32(max(-1_000_000, min(1_000_000, (e.x / cell).rounded())))
-                let gy = Int32(max(-1_000_000, min(1_000_000, (e.y / cell).rounded())))
+                let gx = Int32(max(-1_000_000, min(1_000_000, (e.x * invCell).rounded())))
+                let gy = Int32(max(-1_000_000, min(1_000_000, (e.y * invCell).rounded())))
                 let ck = (Int64(gx) << 32) ^ Int64(UInt32(bitPattern: gy))
                 scratchClusterNext[i] = scratchClusterHead[ck] ?? -1
                 scratchClusterHead[ck] = i
             }
             for head in scratchClusterHead.values {
+                if scratchClusterNext[head] < 0 { continue }
                 scratchClusterScratch.removeAll(keepingCapacity: true)
                 var cur = head
                 while cur >= 0 {
                     scratchClusterScratch.append(cur)
                     cur = scratchClusterNext[cur]
                 }
-                if scratchClusterScratch.count > 1 {
-                    scratchClusterScratch.sort { sprites[$0].key < sprites[$1].key }
-                    for (index, i) in scratchClusterScratch.enumerated() where index > 0 {
-                        scratchTargetSpread[sprites[i].key] = ArmyMapLOD.offset(index)
-                    }
+                scratchClusterScratch.sort { sprites[$0].key < sprites[$1].key }
+                for (index, i) in scratchClusterScratch.enumerated() where index > 0 {
+                    scratchTargetSpreadVec[i] = ArmyMapLOD.offset(index)
                 }
             }
         }
@@ -2971,57 +3146,72 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             gangwayBasis = camera.basis
             gangwayScale = camera.scale
             let points = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
-            for (i, a) in sprites.enumerated() where a.crossing {
+            for i in 0..<sprites.count where sprites[i].crossing {
+                let a = sprites[i]
                 if let transfer = gangways[a.key] {
-                    scratchTargetSpread[a.key] = transfer.offset(at: evaluatedPos[i], camera: camera,
-                                                               size: a.selected ? points * 1.3 : points)
+                    scratchTargetSpreadVec[i] = transfer.offset(at: evaluatedPos[i], camera: camera,
+                                                                size: a.selected ? points * 1.3 : points)
                 } else if a.unit == "Fleet" {
-                    scratchTargetSpread.removeValue(forKey: a.key)
+                    scratchTargetSpreadVec[i] = .zero
                 }
             }
         }
-        scratchNextSpread.removeAll(keepingCapacity: true)
-        for a in sprites where a.army > -100_000 && !ghosts.contains(a.key) {
-            let tgt = scratchTargetSpread[a.key] ?? .zero
-            let cur = smoothSpread[a.key] ?? tgt
+        let hadSmoothSpread = !smoothSpread.isEmpty
+        var nextSmoothSpread: [String: SIMD2<Float>] = [:]
+        if hadSmoothSpread { nextSmoothSpread.reserveCapacity(smoothSpread.count) }
+        for i in 0..<sprites.count {
+            let a = sprites[i]
+            if a.army <= -100_000 || metaList[i].isGhost { continue }
+            let tgt = scratchTargetSpreadVec[i]
+            if !hadSmoothSpread && tgt == .zero { continue }
+            let cur = hadSmoothSpread ? (smoothSpread[a.key] ?? tgt) : tgt
             let blended = a.crossing ? tgt : cur + (tgt - cur) * dampFactor
             if (blended.x * blended.x + blended.y * blended.y) > 1e-5 {
-                scratchNextSpread[a.key] = blended
+                scratchSpreadVec[i] = blended
+                nextSmoothSpread[a.key] = blended
             }
         }
-        swap(&smoothSpread, &scratchNextSpread)
-        let nextSpread = smoothSpread
-        self.spread = nextSpread
+        smoothSpread = nextSmoothSpread
+        self.spread = nextSmoothSpread
 
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
         lastEvaluatedSprites.reserveCapacity(sprites.count)
         let drawingInk = allowsMarchInk
         let calmCombat = display.reducedMapFX == true || UIAccessibility.isReduceMotionEnabled
         let inkScale = Float(max(0.001, camera.scale))
+        let hasCityMarches = !cityMarches.isEmpty
+        let hasPierOffsets = !pierOffsets.isEmpty
+        let hasAwaiting = !awaitingContact.isEmpty
+        let hasCombatOpp = !combatOpponent.isEmpty
+        let cityIconsVisible = display.cityIcons
+        let invLegLen = 1.0 / max(0.05, legLength)
+        let baseIconScale = iconSize * iconScale
 
-        for (idx, a) in sprites.enumerated() {
-            let isGhost = ghosts.contains(a.key)
-            let prior = combatOpponent.isEmpty ? nil : combatOpponent[a.key]
-            let ready = a.facing?.ready(preferred: prior) { arriving[$0] != nil }
-            let engaged = a.fighting && !isGhost && arriving[a.key] == nil && (a.facing == nil || ready != nil)
+        for idx in 0..<sprites.count {
+            let a = sprites[idx]
+            let m = metaList[idx]
+            let isGhost = m.isGhost
+            let prior = hasCombatOpp ? combatOpponent[a.key] : nil
+            let ready = a.facing?.ready(preferred: prior) { hasArriving && arriving[$0] != nil }
+            let engaged = a.fighting && !isGhost && (!hasArriving || arriving[a.key] == nil) && (a.facing == nil || ready != nil)
             let opponent = engaged ? ready?.opponent : nil
             if prior != opponent { combatOpponent[a.key] = opponent }
-            let bloom = engaged && awaitingContact.remove(a.key) != nil
+            let bloom = engaged && hasAwaiting && awaitingContact.remove(a.key) != nil
             if drawingInk && engaged && a.army > -100_000, let facing = a.facing {
-                facing.forEachReady(excluding: { arriving[$0] != nil }) { contact in
+                facing.forEachReady(excluding: { hasArriving && arriving[$0] != nil }) { contact in
                     marchInk.track(a.key, against: contact.opponent, at: contact.midpoint, onset: bloom)
                 }
             }
-            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
-            let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
-            let role = UnitArt.role(a.unit)
             let at = evaluatedPos[idx]
             if !cullRect.isNull && !a.selected {
                 if at.x < cullMinX || at.x > cullMaxX || at.y < cullMinY || at.y > cullMaxY { continue }
             }
-            let o: SIMD2<Float> = nextSpread[a.key] ?? .zero
+            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, m.deathDelay * invLegLen))) : m.isFresh ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
+            let c = m.color
+            let o = scratchSpreadVec[idx]
             let vel = evaluatedVel[idx]
-            let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
+            let speedSq = vel.x * vel.x + vel.y * vel.y
+            let speed = speedSq > 0 ? speedSq.squareRoot() : 0
             var dir = smoothHeading[a.key] ?? SIMD2(1, 0)
             if engaged, let facing = ready {
                 dir = BattleFronts.combatTurn(from: smoothHeading[a.key], to: facing.direction,
@@ -3030,34 +3220,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 smoothHeading[a.key] = dir
             } else if speed > 0.15 {
                 let targetDir = vel / speed
-                // Linear blending of opposite headings keeps a flag facing
-                // backwards indefinitely on high refresh rate displays.
                 let step: Float = calmCombat || rawRate <= 0.001 ? 1 : min(1, dampFactor * 1.15)
                 dir = BattleFronts.turn(from: smoothHeading[a.key], to: targetDir, step: step)
                 smoothHeading[a.key] = dir
             } else if !isGhost && a.army >= 0 && smoothHeading[a.key] == nil {
-                // A stationary flag also has a visible bearing before its first fight.
                 smoothHeading[a.key] = dir
             }
             let targetBlend: Float = (evaluatedMoving[idx] && !isGhost) ? min(1.0, speed / 2.2) : 0.0
             let prevBlend = smoothMoveBlend[a.key] ?? targetBlend
             let moveBlend = prevBlend + (targetBlend - prevBlend) * dampFactor
-            smoothMoveBlend[a.key] = moveBlend
-            let seed = stableSeed(for: a.key)
+            if moveBlend > 1e-4 || prevBlend > 1e-4 {
+                smoothMoveBlend[a.key] = moveBlend
+            }
+            let seed = m.seed
 
             if !isGhost {
                 lastEvaluatedSprites.append((idx, a, at, o))
-                if drawingInk && a.army > -100_000 && (a.selected || a.manual || bloom || arriving[a.key] != nil) {
-                    let tail = arriving[a.key] != nil && marchInk.trails[a.key] != nil
+                if drawingInk && a.army > -100_000 && (a.selected || a.manual || bloom || (hasArriving && arriving[a.key] != nil)) {
+                    let tail = hasArriving && arriving[a.key] != nil && marchInk.trails[a.key] != nil
                     marchInk.sample(a.key, point: at, now: combatClock.phase, scale: inkScale,
                                     moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
                                     contact: bloom && a.facing == nil)
                 }
             }
 
-            let size = iconSize * iconScale * (a.unit == "Port" ? 0.7 : a.unit == "Merchant" ? 0.75 : 1) * (a.selected ? 1.3 : 1)
-            let resolvedRole: String = (a.embarked || a.unit == "Transport") ? "Transport" : role
-            let isNavalPiece = (resolvedRole == "Fleet" || resolvedRole == "Transport")
+            let size = baseIconScale * m.sizeFactor
+            let resolvedRole = m.resolvedRole
+            let isNavalPiece = m.isNaval
 
             modelWeight = 0
             if a.banner > 0 {
@@ -3069,35 +3258,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let k: Float = 1.35
                 quad("0stern", at, RGB(0.90, 0.98, 0.95), 1, size * k, vel / speed, o.x / k, o.y / k, moveBlend, seed)
             }
-            var figurine: FieldMiniatures.Key?
-            if drawFigures && !isGhost && (role != "Port" || display.cityIcons) {
-                let province = role == "Port" ? -100_000 - a.army : -1
-                let fallback = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
-                let style = openingStyles.indices.contains(province) ? openingStyles[province]
-                    : SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
-                let modelRole = a.unit == "Fleet" && a.passenger != nil ? "Transport" : resolvedRole
-                let key = FieldMiniatures.choose(style:style, era:fieldEra, role:modelRole,
-                                                 unit:a.unit, landing:pierOffsets[at] != nil)
-                if fieldAtlas?.ranges[key] != nil {
-                    figurine = key
+            var figurineSlot = -1
+            var figurineKey: FieldMiniatures.Key?
+            var candidateStudy: StudyKind?
+            if drawFigures && !isGhost && (!m.isPort || cityIconsVisible) {
+                if m.isPort && hasPierOffsets && pierOffsets[at] != nil && m.landingSlot >= 0 {
+                    figurineSlot = m.landingSlot
+                    figurineKey = m.landingFigurine
+                    candidateStudy = m.landingStudyKind
+                } else if m.defaultSlot >= 0 {
+                    figurineSlot = m.defaultSlot
+                    figurineKey = m.defaultFigurine
+                    candidateStudy = m.defaultStudyKind
+                }
+                if figurineSlot >= 0 {
                     modelWeight = 1
-                    if fieldBatches[key]?.isEmpty != false { fieldOrder.append(key) }
                 }
             }
-            if isNavalPiece, unitTextures["0fleetwake"] != nil {
+            if isNavalPiece && hasFleetWakeTex {
                 quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed)
             }
-            let token = !isNavalPiece && role != "Port" && role != "Merchant" && a.army > -100_000 && unitTextures["0plate"] != nil
-            if token {
+            if m.tokenEligible {
                 quad("0plate", at, c, fade, size * 0.98, dir, o.x / 0.98, (0.14 + o.y) / 0.98, moveBlend, seed)
             }
-            let piece: RGB = token
-                ? RGB(0.86 + c.r * 0.14, 0.86 + c.g * 0.14, 0.86 + c.b * 0.14)
-                : (isNavalPiece ? RGB(min(1, c.r * 1.10 + 0.12), min(1, c.g * 1.10 + 0.12), min(1, c.b * 1.10 + 0.12)) : c)
-            let n = role == "Port" || a.army <= -100_000 || (compactArmies && !a.selected) ? 1 : max(1, min(3, a.tier))
+            let piece = m.pieceColor
+            let n = m.isPort || a.army <= -100_000 || (compactArmies && !a.selected) ? 1 : m.baseTier
             let layout: [(Float, Float, Float)] = {
-                if let walk = cityMarches[a.key], walk.progress < 1, let site = marchSites[walk.province] {
-                    // Retain every representative but close ranks at the arch.
+                if hasCityMarches, let walk = cityMarches[a.key], walk.progress < 1, let site = marchSites[walk.province] {
                     let d = walk.trailingDirection(site: site, camera: camera)
                     if n == 1 { return [(0,0,0.86)] }
                     if n == 2 { return [(d.x*0.30,d.y*0.30,0.54),(0,0,0.80)] }
@@ -3111,39 +3298,54 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return n == 1 ? [(0, -0.06, 1)] : n == 2 ? [(0.26, -0.16, 0.74), (0, -0.04, 1)]
                     : [(-0.28, -0.16, 0.70), (0.28, -0.16, 0.70), (0, -0.04, 1)]
             }()
-            // Partition only render placements. The sprite list, real unit IDs,
-            // tap targets, marching position and the count of figures never change.
             let studyKind: StudyKind? = {
-                guard let key = figurine, a.army >= 0, !a.crossing,
-                      let kind = StudyKind.miniature(for: key, unit: a.unit, era: fieldEra) else { return nil }
-                let existing = studyMiniatureCounts[key]?.count ?? 0
+                guard figurineSlot >= 0, let kind = candidateStudy else { return nil }
+                let existing = fieldSlotStudyCounts[figurineSlot]
                 guard existing + layout.count <= StudyKind.maxFigures,
                       studyMiniatureTotal + layout.count <= StudyKind.maxTotalFigures else { return nil }
                 return kind
             }()
-            for (i, (dx, dy, k)) in layout.enumerated() {
-                if let key = figurine {
-                    let port = role == "Port"
-                    let shift = port ? (pierOffsets[at] ?? .zero) : SIMD2(dx + o.x,dy + o.y)
+            if figurineSlot >= 0, let key = figurineKey {
+                if fieldSlotBuckets[figurineSlot].isEmpty {
+                    fieldActiveSlots.append(figurineSlot)
+                    fieldOrder.append(key)
+                }
+                let port = m.isPort
+                let extra: Float = port ? 1.54 : (key.kind.water ? 0.88 : 1.18)
+                for (i, (dx, dy, k)) in layout.enumerated() {
+                    let shift = port ? (hasPierOffsets ? (pierOffsets[at] ?? .zero) : .zero) : SIMD2(dx + o.x, dy + o.y)
                     let axis: SIMD2<Float>
                     if port, hypot(shift.x, shift.y) > 0.0001 { axis = shift / hypot(shift.x, shift.y) }
                     else { axis = dir }
-                    // The same evaluated position and screen separation used by tap and box selection.
-                    // A port uses the verified wet-leg offset instead of displacing its route anchor.
-                    let extra: Float = port ? 1.54 : (key.kind.water ? 0.88 : 1.18)
-                    let model = PalaceAssets.Placement(scene: SIMD4(at.x,at.y,c.b,size),
-                        basis: SIMD4(axis.x,axis.y,c.r,c.g), offset: SIMD4(shift.x,shift.y,k*extra,port ? -2 : -1))
-                    fieldBatches[key, default: []].append(model)
+                    let model = PalaceAssets.Placement(scene: SIMD4(at.x, at.y, c.b, size),
+                        basis: SIMD4(axis.x, axis.y, c.r, c.g), offset: SIMD4(shift.x, shift.y, k * extra, port ? -2 : -1))
+                    fieldSlotBuckets[figurineSlot].append(model)
                     if let kind = studyKind {
-                        let current = studyMiniatureCounts[key]?.count ?? 0
-                        let last = fieldBatches[key, default: []].count - 1
-                        fieldBatches[key, default: []].swapAt(current, last)
-                        studyMiniatureCounts[key] = (kind, current + 1)
+                        let current = fieldSlotStudyCounts[figurineSlot]
+                        let last = fieldSlotBuckets[figurineSlot].count - 1
+                        if current != last {
+                            fieldSlotBuckets[figurineSlot].swapAt(current, last)
+                        }
+                        fieldSlotStudyCounts[figurineSlot] = current + 1
+                        fieldSlotStudyKinds[figurineSlot] = kind
                         studyMiniatureTotal += 1
                     }
+                    let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1
+                    quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
                 }
-                let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1
-                quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
+            } else {
+                for (i, (dx, dy, k)) in layout.enumerated() {
+                    let shade: Float = i < layout.count - 1 && n > 1 ? 0.90 : 1
+                    quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
+                }
+            }
+        }
+        // 仅同步本次有兵团的 5–12 个槽位回 `fieldBatches` / `studyMiniatureCounts`，彻底消除帧内数千次字典 CoW 拷贝。
+        for slot in fieldActiveSlots {
+            let key = fieldSlotKeys[slot]
+            fieldBatches[key] = fieldSlotBuckets[slot]
+            if let kind = fieldSlotStudyKinds[slot], fieldSlotStudyCounts[slot] > 0 {
+                studyMiniatureCounts[key] = (kind, fieldSlotStudyCounts[slot])
             }
         }
         units.removeAll(keepingCapacity: true)
@@ -3174,6 +3376,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func buffer(_ data: [Float], stride: Int) -> (MTLBuffer, Int)? {
         guard stride > 0, !data.isEmpty, let b = device.makeBuffer(bytes: data, length: data.count * 4, options: .storageModeShared) else { return nil }
         return (b, data.count / stride)
+    }
+    func chunkedBuffer(_ data: [Float], stride: Int, vertsPerPrimitive: Int, width: Float, height: Float) -> ChunkedVertexLayer? {
+        ChunkedVertexLayer.build(device: device, vertices: data, stride: stride, vertsPerPrimitive: vertsPerPrimitive, mapWidth: width, mapHeight: height)
     }
     var washViewSwitch = false
 

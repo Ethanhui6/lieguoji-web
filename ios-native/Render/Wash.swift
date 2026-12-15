@@ -261,7 +261,8 @@ extension MapRenderer {
     }
 
     /// 每帧：扫色（盖旧色、湿边）在墨场之下，二者都在陆地之上、州界之下。
-    func drawWashes(_ encoder: MTLRenderCommandEncoder, _ u: inout Uniforms, command: MTLCommandBuffer) {
+    func drawWashes(_ encoder: MTLRenderCommandEncoder, _ u: inout Uniforms, command: MTLCommandBuffer,
+                    visibleRect: CGRect = .null, cull: Bool = false) {
         let now = clock(frameTime)
         if let sweep {
             sweep.tick(now)
@@ -278,7 +279,7 @@ extension MapRenderer {
                 sweepIndexPool.recordRead(in: command)
             }
         }
-        drawInk(encoder, &u, command: command)
+        drawInk(encoder, &u, command: command, visibleRect: visibleRect, cull: cull)
     }
 
     /// 扫色着色器（拼在 MapRenderer.shaders 之后）：沿用 Claude 原版利落宣纸湿墨锋，并精调微纸纹与双层暖金笔光。

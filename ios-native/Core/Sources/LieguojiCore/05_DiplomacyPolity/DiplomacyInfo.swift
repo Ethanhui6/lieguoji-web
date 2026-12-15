@@ -111,6 +111,17 @@ extension NativeEngine {
             }
             o.mediatableWars = .array(pairs)
         }
+        let links = HistoricalDiplomacy.links(r, nationId: id)
+        if !links.isEmpty {
+            o["historicalLinks"] = .array(links.map { link in
+                let row = JS.object()
+                row["partnerId"] = JS(link.partnerId)
+                row["partnerName"] = JS(link.partnerName)
+                row.kind = JS(link.kind)
+                row.note = JS(link.note)
+                return row
+            })
+        }
         return Data(o.json.utf8)
     }
 }

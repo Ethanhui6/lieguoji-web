@@ -19,6 +19,11 @@ struct DiplomacyOverview: Decodable {
     struct Hegemon: Decodable, Identifiable { let nation: Int; let threat: Int; var id: Int { nation } }
     struct MediatableWar: Decodable, Identifiable { let a: Int; let b: Int; var id: String { "\(a)-\(b)" } }
     let allies: [Int]; let overlord: Int?; let vassals: [Int]; let pacts: [Pact]; let truces: [Truce]; let enemies: [Int]; let neighbors: [Neighbor]; let troops: Int
+    struct HistoryLink: Decodable, Identifiable {
+        let partnerId, partnerName, kind, note: String
+        var id: String { partnerId }
+    }
+    var historicalLinks: [HistoryLink]? = nil
     var opinions: [OpinionEntry]? = nil
     var hegemons: [Hegemon]? = nil
     var mediatableWars: [MediatableWar]? = nil
@@ -45,6 +50,19 @@ struct DiplomacyOverviewView: View {
     var body: some View {
         Group2 {
             if let info {
+                if let links = info.historicalLinks {
+                    ForEach(links.filter { $0.kind != "同盟" && $0.kind != "交战" }) { link in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(link.partnerName) · \(link.kind)")
+                                .font(Theme.body).foregroundStyle(Theme.ink)
+                            Text(link.note).font(Theme.sans(13)).foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        Divider2()
+                    }
+                }
                 row("盟友", info.allies, empty: "无同盟")
                 Divider2()
                 if let lord = info.overlord { row("宗主", [lord], empty: ""); Divider2() }
@@ -64,7 +82,13 @@ struct DiplomacyOverviewView: View {
                 PanelPending(failed: failed) { attempt += 1 }
             }
         }
-        .task(id: "\(nation)-\(day / 30)-\(attempt)") { info = await model.diplomacyInfo(nation); failed = info == nil }
+        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(nation)-\(day)-\(attempt)") {
+            let epoch = model.worldEpoch
+            let updated = await model.diplomacyInfo(nation)
+            guard !Task.isCancelled, epoch == model.worldEpoch else { return }
+            info = updated
+            failed = updated == nil
+        }
     }
     private func name(_ n: Int) -> String { n >= 0 && n < map.meta.nations.count ? map.meta.nations[n].name : "无主" }
     private func color(_ n: Int) -> Color { n >= 0 && n < map.meta.nations.count ? Names.color(map.meta.nations[n].color) : Theme.ink2 }

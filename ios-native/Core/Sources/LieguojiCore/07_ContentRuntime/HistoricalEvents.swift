@@ -623,6 +623,8 @@ public enum HistoricalEvents {
         }
 
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
+        HistoricalDiplomacy.advance(r, year: curYear, month: curMonth,
+                                    day: r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1)
         let scenarioDef = HistoricalScenarios.scenario(id: scId)
         let scenarioStartYear = scenarioDef?.year ?? curYear
         let scenarioStartMonth = scenarioDef?.startMonth ?? 1

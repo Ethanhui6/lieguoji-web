@@ -2192,6 +2192,7 @@ public enum HistoricalScenarios {
         applyOpeningAlliances(run: r, scenario: scenario, specIdToNationId: specIdToNationId, locked: route != "sandbox")
         applyOpeningVassals(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         applyOpeningWars(run: r, scenario: scenario, specIdToNationId: specIdToNationId, engine: engine ?? Session.engine)
+        HistoricalDiplomacy.applyOpeningLinks(r, scenario: scenario)
         applyOpeningUnitedFronts(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         deployOpeningStrategicGarrisons(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         MilitaryDoctrines.assignHistoricalCommanders(r)
@@ -2736,7 +2737,7 @@ public enum HistoricalScenarios {
                 r,
                 kind: "diplomacy",
                 text: "\(al.name)结盟",
-                reason: "\(namesText)于\(scenario.yearDisplayText)缔结历史同盟，对外战事协同进退。",
+                reason: "开局同盟成员有\(namesText)。各国参战时间见外交纪事。",
                 nations: members,
                 province: nil
             )
@@ -2751,16 +2752,29 @@ public enum HistoricalScenarios {
     ) {
         guard !scenario.openingWars.isEmpty else { return }
         var openedAny = false
+        // 开局战事表只登记已参战的双方。通牒、保证条约和外援不能替未参战的缔约方宣战。
+        let explicitPairs = HistoricalDiplomacy.explicitOpeningPairs(r, scenario: scenario)
 
         for war in scenario.openingWars {
             guard let aNid = specIdToNationId[war.attackerId],
                   let dNid = specIdToNationId[war.defenderId],
                   aNid != dNid else { continue }
 
-            DiplomacyDeep.adjustOpinionMod(r, aNid, dNid, delta: -45)
-
-            // 已处于交战状态（例如因同盟参战已被拉入战团），仅补记历史战因不再重复注册
+            // 已处于交战状态时不重复注册。
             if Wars.relation(r, aNid, dNid)?.status.asString == "war" {
+                continue
+            }
+            DiplomacyDeep.adjustOpinionMod(r, aNid, dNid, delta: -45)
+            if explicitPairs {
+                if Wars.relation(r, aNid, dNid) == nil {
+                    let rel = JS.object()
+                    rel.a = JS(aNid); rel.b = JS(dNid); rel.status = JS("peace"); rel.sinceDay = r.world.day.clone()
+                    r.world.statecraft.relations.push(rel)
+                }
+                if registerHistoricalWarDirectly(r, attacker: aNid, defender: dNid,
+                                                casusBelli: war.casusBelli, scenario: scenario, callAllies: false) {
+                    openedAny = true
+                }
                 continue
             }
 
@@ -2815,6 +2829,8 @@ public enum HistoricalScenarios {
         } else {
             let p0 = JS.object(); p0.stateId = JS(attackerStateId); p0.side = JS(0); p0.isLeader = JS(true)
             let p1 = JS.object(); p1.stateId = JS(defenderStateId); p1.side = JS(1); p1.isLeader = JS(true)
+            p0.role = JS(0); p1.role = JS(1)
+            for p in [p0, p1] { p.isPrimary = JS(true); p.joinedAt = r.life.gameTime.clone() }
             members = .array([p0, p1])
         }
         Vassals.openCoalitionRelations(r, members)
@@ -2860,7 +2876,7 @@ public enum HistoricalScenarios {
         let an = Vassals.name(r, aNid), bn = Vassals.name(r, dNid)
         let side0 = members.asArray.filter { $0.side.asInt == 0 }.count
         let side1 = members.asArray.filter { $0.side.asInt == 1 }.count
-        var headline = "\(an)对\(bn)宣战：\(casusBelli)"
+        var headline = "\(an)与\(bn)交战 · \(casusBelli)"
         if side0 > 1 || side1 > 1 { headline += "（\(an)方\(side0)国 vs \(bn)方\(side1)国）" }
         _ = People.announce(
             r,
@@ -4037,7 +4053,7 @@ public enum HistoricalScenarios {
         startMonth: 8,
         startDay: 1,
         eraName: "一战欧洲",
-        description: "1914年8月，萨拉热窝枪声引爆欧陆大战。德军按施里芬计划经低地三国突击法国，奥匈挥师塞尔维亚与俄国，奥斯曼封锁海峡；20国细化局部欧洲战区，告别粗略世界大地图，精准呈现西线堑壕、东线坦能堡、巴尔干与阿尔卑斯山脉防线。",
+        description: "1914年8月1日，奥匈与塞尔维亚已在交战，德国向俄国宣战。法国总动员，比利时仍保持中立。德国是否经比利时进军，关系到英国会不会卷入欧洲大战。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 310,
@@ -4318,16 +4334,12 @@ public enum HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "germany", defenderId: "france", casusBelli: "施里芬计划 · 西线决战"),
-            HistoricalWarSpec(attackerId: "germany", defenderId: "belgium", casusBelli: "借道比利时 · 进攻列日"),
             HistoricalWarSpec(attackerId: "germany", defenderId: "russia", casusBelli: "八月炮火 · 东线宣战"),
             HistoricalWarSpec(attackerId: "austria_hungary", defenderId: "serbia", casusBelli: "七月危机 · 巴尔干战火"),
-            HistoricalWarSpec(attackerId: "austria_hungary", defenderId: "russia", casusBelli: "东线总动员宣战"),
-            HistoricalWarSpec(attackerId: "germany", defenderId: "britain", casusBelli: "比利时中立遭破坏"),
         ],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "同盟国", memberIds: ["germany", "austria_hungary", "ottoman"]),
-            HistoricalAllianceSpec(name: "协约国", memberIds: ["britain", "france", "russia", "serbia", "belgium"]),
+            HistoricalAllianceSpec(name: "德奥同盟", memberIds: ["germany", "austria_hungary"]),
+            HistoricalAllianceSpec(name: "法俄同盟", memberIds: ["france", "russia"]),
         ],
         tags: ["一战", "欧洲精图", "20国细化", "堑壕战"],
         rebelMode: "historical",
@@ -4986,7 +4998,7 @@ public enum HistoricalScenarios {
         startMonth: 9,
         startDay: 1,
         eraName: "二战欧洲",
-        description: "1939年9月1日，德军闪击波兰，英法对德宣战，第二次世界大战欧洲战场全面爆发。欧陆二十七国完整拆分（荷兰/比利时/卢森堡/瑞士/丹麦/葡萄牙/爱尔兰/保加利亚/斯洛伐克/波罗的海三国），真实还原苏德瓜分波兰、威瑟演习、黄色方案绕道低地三国与巴巴罗萨！",
+        description: "1939年9月1日，德军入侵波兰，斯洛伐克军队从南线参战。英法要求德国撤军。两天后，英国和法国先后向德国宣战。意大利此时尚未参战。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 340,
@@ -5342,13 +5354,11 @@ public enum HistoricalScenarios {
         ],
         openingWars: [
             HistoricalWarSpec(attackerId: "germany", defenderId: "poland", casusBelli: "白色方案 · 闪击波兰"),
-            HistoricalWarSpec(attackerId: "germany", defenderId: "uk", casusBelli: "二战爆发 · 英德宣战"),
-            HistoricalWarSpec(attackerId: "germany", defenderId: "france", casusBelli: "西线对峙 · 法德宣战"),
+            HistoricalWarSpec(attackerId: "slovakia", defenderId: "poland", casusBelli: "斯洛伐克参加对波兰的入侵"),
         ],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "反法西斯同盟国", memberIds: ["uk", "france", "poland"]),
-            // v18.0.0 1939 年 9 月意大利尚处非交战状态（至 1940 年 6 月借 italy_joins_war_1940 参战），开局轴心仅含德斯，杜绝无关国家开局涌入波兰！
-            HistoricalAllianceSpec(name: "轴心国", memberIds: ["germany", "slovakia"]),
+            HistoricalAllianceSpec(name: "英法协作", memberIds: ["uk", "france"]),
+            HistoricalAllianceSpec(name: "德斯军事协作", memberIds: ["germany", "slovakia"]),
         ],
         openingVassals: [
             HistoricalVassalSpec(overlordId: "germany", vassalId: "slovakia", tributeRate: 0.15),
@@ -5981,8 +5991,8 @@ public enum HistoricalScenarios {
         ],
         openingWars: [],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "北大西洋公约组织", memberIds: ["usa", "uk", "france", "canada", "italy", "west_europe", "japan", "australia"]),
-            HistoricalAllianceSpec(name: "东方社会主义阵营", memberIds: ["ussr", "prc", "warsaw_east", "east_germany", "korea_north", "vietnam"]),
+            HistoricalAllianceSpec(name: "北大西洋公约组织", memberIds: ["usa", "uk", "france", "canada", "italy"]),
+            HistoricalAllianceSpec(name: "中苏友好同盟互助条约", memberIds: ["ussr", "prc"]),
         ],
         tags: ["冷战", "世界全图", "核威慑", "现代", "28国细化"],
         rebelMode: "historical",

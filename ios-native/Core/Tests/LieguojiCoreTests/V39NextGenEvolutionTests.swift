@@ -28,7 +28,7 @@ final class V39NextGenEvolutionTests: XCTestCase {
         XCTAssertEqual(Set(NationalSpirits.allSpecs.map(\.id)).count, 92, "国家精神 ID 必须唯一")
     }
 
-    // MARK: - Wave 6 & 7: 38 剧本 · 537 国名录 · 890 历史事件 DAG 零错零警告
+    // MARK: - Wave 6 & 7: 38 剧本 · 537 国名录 · 894 历史事件 DAG 零错零警告
 
     func testWave6And7ScenariosRosterAndEventsIntegrity() {
         XCTAssertEqual(HistoricalScenarios.allScenarios.count, 38, "官方与扩展剧本总数应为 38 部")
@@ -55,7 +55,7 @@ final class V39NextGenEvolutionTests: XCTestCase {
         XCTAssertEqual(rosterTotalNations, 537)
 
         let report = HistoricalEvents.validateCatalog()
-        XCTAssertEqual(report.totalEvents, 890)
+        XCTAssertEqual(report.totalEvents, 894)
         XCTAssertTrue(report.errors.isEmpty, "事件 DAG 必须零错误: \(report.errors)")
         XCTAssertTrue(report.warnings.isEmpty, "事件 DAG 必须零警告: \(report.warnings)")
     }

@@ -263,7 +263,10 @@ enum SettlementArchitecture {
                 if core == nil && (site.populated || (!alternate && site.junction)) && !site.upland && site.pattern == 0 {
                     core = .republican
                 }
-                if era == "ww1" && site.junction { return Plan(core, .steam) }
+                if (era == "ww1" && site.junction)
+                    || (era == "ww2" && site.junction && !site.upland && !alternate && site.pattern == 1) {
+                    return Plan(core, .steam)
+                }
                 if site.upland || (site.populated && !site.junction) { return Plan(core, .courtyardBlocks) }
                 if trading { return Plan(core, alternate ? .textile : .exchange) }
                 return Plan(core, site.reserves ? .granaries : .courtyardBlocks)
@@ -307,7 +310,7 @@ enum SettlementArchitecture {
             case 12: return Plan(globalHillFort, .highland)
             case 13: return Plan(globalHillFort, trading && alternate ? .eastGuild : .delta)
             case 14: return Plan(globalHillFort, trading && alternate ? .guildhall : .canals)
-            case 15: return Plan(globalHillFort, trading && alternate ? .eastGuild : .hanok)
+            case 15: return Plan(globalHillFort, trading && alternate ? .eastGuild : (site.pattern == 1 ? .kura : .hanok))
             default: return Plan(globalHillFort, trading ? .guildhall : nil)
             }
         }
@@ -1055,12 +1058,14 @@ private final class CityMasonry {
             }
         case .kura:
             if left {
+                let kuraStart = vertices.count
                 for s in sides {
                     let x = s*0.53
                     shop(x,0,0.875,0.715,0.516,wall,roof:slate,floors:2)
                     block(x,0.315,0,0.229,0.048,0.253,wood)
                     for end in sides { block(x+end*0.428,0,0,0.069,0.731,0.571,limestone) }
                 }
+                if detail { marking?(kuraStart..<vertices.count) }
             } else { tenements(0.681,slate,timber:true) }
         case .hanok:
             if left {
@@ -1080,18 +1085,22 @@ private final class CityMasonry {
             }
         case .souk:
             if left {
+                let soukStart = vertices.count
                 block(-0.217,0,0,1.448,0.658,0.297,clay)
                 for s in sides { dome(-0.217+s*0.352,0,0.296,0.326,limestone) }
                 block(0.771,0,0,0.342,0.378,0.706,limestone,0.85)
                 windows(0.771,0.168,0.433,0.214,0.261,3)
                 block(0.771,0,0.705,0.341,0.376,0.074,clay)
+                if detail { marking?(soukStart..<vertices.count) }
             } else { stalls(beam) }
         case .basilica:
             if left {
+                let basilicaStart = vertices.count
                 block(0,0,0,1.922,0.735,0.091,limestone)
                 block(0,-0.135,0.091,1.423,0.367,0.432,clay)
                 colonnade(0,0.255,1.754,0.091,0.423,7,wall)
                 hip(0,0,0.569,1.994,0.747,0.289,brick,ridge:0.94)
+                if detail { marking?(basilicaStart..<vertices.count) }
             } else { colonnade(0,0,1.81,0,0.346,7,limestone); hip(0,0,0.402,2.018,0.444,0.146,brick) }
         case .timber:
             if left {
@@ -1172,6 +1181,7 @@ private final class CityMasonry {
             } else { stalls(green) }
         case .steam:
             if left {
+                let steamStart = vertices.count
                 colonnade(0,0.264,1.853,0,0.289,5,wood)
                 colonnade(0,-0.264,1.853,0,0.289,5,wood)
                 func vault(_ x: Float, _ i: Int) -> P {
@@ -1181,6 +1191,7 @@ private final class CityMasonry {
                 for i in 0..<6 {
                     face(vault(-0.973,i),vault(0.973,i),vault(0.973,i+1),vault(-0.973,i+1),i == 2 ? copper : slate)
                 }
+                if detail { marking?(steamStart..<vertices.count) }
             } else {
                 drum(-0.643,0,0,0.167,0.131,0.58,brick)
                 drum(-0.643,0,0.58,0.273,0.271,0.295,slate)

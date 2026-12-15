@@ -16,6 +16,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case guildTower, lighthouse
     case halberdier, musketeer, fieldCannon
     case steamTransport, steppeIndianFoot, harborPier
+    case islamicBazaar, classicalForum, eastAsianKura, industrialStation
 
     var name: String {
         switch self {
@@ -63,6 +64,10 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .steamTransport: return "steam_transport"
         case .steppeIndianFoot: return "steppe_indian_foot"
         case .harborPier: return "harbor_pier"
+        case .islamicBazaar: return "islamic_bazaar"
+        case .classicalForum: return "classical_forum"
+        case .eastAsianKura: return "east_asian_kura"
+        case .industrialStation: return "industrial_station"
         }
     }
 
@@ -77,6 +82,10 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case SettlementArchitecture.Model.republican.id: return .republicanHall
         case SettlementArchitecture.Model.guildhall.id: return .guildTower
         case SettlementArchitecture.Model.coastalDepot.id: return .lighthouse
+        case SettlementArchitecture.Model.souk.id: return .islamicBazaar
+        case SettlementArchitecture.Model.basilica.id: return .classicalForum
+        case SettlementArchitecture.Model.kura.id: return .eastAsianKura
+        case SettlementArchitecture.Model.steam.id: return .industrialStation
         case SettlementArt.coast: return .wharf
         case SettlementArchitecture.Model.capitalWestern.id: return .cathedral
         case SettlementArchitecture.Model.capitalIslamic.id: return .mosque
@@ -343,6 +352,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .harborPier:
             // Universal coastal ashlar quay, customs warehouse, jib crane & beacon lighthouse (~1.50).
             v.site = SIMD4(p.x * 1.50, p.y * 1.50, p.z * 1.50, p.w)
+        case .islamicBazaar, .classicalForum, .eastAsianKura, .industrialStation:
+            // Global outer-ward civilization & era landmarks centred flush on the NW frontage bay (-1.382, -3.543, 1.90x0.76).
+            v.site = SIMD4(-1.382 + p.x * 1.90, -3.543 + p.y * 1.90, p.z * 1.90, p.w)
         }
     }
 }
@@ -399,7 +411,8 @@ struct StudyGeometry {
                 let start = 16 + i*32
                 let p = raw.loadUnaligned(fromByteOffset:start, as:SIMD4<Float>.self)
                 let c = raw.loadUnaligned(fromByteOffset:start+16, as:SIMD4<Float>.self)
-                guard abs(p.x) <= 0.501, abs(p.y) <= 0.86, (0...1.15).contains(p.z), p.w == 0,
+                guard abs(p.x) <= 0.501, abs(p.y) <= 0.86, (0...1.15).contains(p.z),
+                      (0...1.05).contains(p.w), !kind.isMiniature || p.w == 0,
                       (0...1).contains(c.x), (0...1).contains(c.y), (0...1).contains(c.z),
                       (-1...0).contains(c.w), kind.isMiniature || c.w == 0 else { return false }
                 var vertex = Vertex(site:p, paint:c)
@@ -655,7 +668,8 @@ struct StudyGeometry {
              .samurai, .archer, .warElephant,
              .rifleman, .armoredCar, .merchantShip,
              .halberdier, .musketeer, .fieldCannon,
-             .steamTransport, .steppeIndianFoot, .harborPier:
+             .steamTransport, .steppeIndianFoot, .harborPier,
+             .islamicBazaar, .classicalForum, .eastAsianKura, .industrialStation:
             break
         case .mountainFort:
             // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.

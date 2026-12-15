@@ -139,6 +139,17 @@ PHASE5_J_UNIT_SOURCES = (
     ("48_harbor_pier/budget-3000.glb", "95a9526de4ffec64353b5b50ced53de68d602616b93560fb8a1729a89ffef062",
      "48_harbor_pier/palette-3000.json", "73c35767ac83b00cfd932e311a3551a06ed8b79fba1d322683a5eb54f3c73aa6"),
 )
+# Phase 5 Batch K offline Blender 4.5.17 LTS global civilization & era town landmarks (LGM2, +Y front, lamp channel, 0 Tripo credits).
+PHASE5_K_LANDMARK_SOURCES = (
+    ("49_islamic_bazaar/budget-4200.glb", "ecd92e83b6339b19707617b77512361f04224fcd5cb6fcb79dc781c20e5f3811",
+     "49_islamic_bazaar/palette-4200.json", "05bd1f32ff8dfa8f57937b70b7b4a0f88aa478ab4b2436199f0a78d17dc0f8a4", False),
+    ("50_classical_forum/budget-4200.glb", "fea65bde97f8e5a9e10dfa37d4677fc78b99d61d9881b308f457f847c73cfed5",
+     "50_classical_forum/palette-4200.json", "9ea1dd79f0fd40892a0c353bd1146b6790b39679624cf498d3ce55132c5d60f5", False),
+    ("51_east_asian_kura/budget-4200.glb", "504fe17f14f7dce23c420ed4a1d143dc4fdfbbe4bd736faad695626f6276fde7",
+     "51_east_asian_kura/palette-4200.json", "f4b42e640efb8b5fad5de346540e1399985928dc1a221ae48e079ba4582814d4", False),
+    ("52_industrial_station/budget-4200.glb", "42b29bbc625afda376698ff8ed57eb67330d3a495f8772cf78b1e8b039147ea1",
+     "52_industrial_station/palette-4200.json", "30681bbfa050ae1b24babd661c8bde6016e5ff435ea2f06ff00b233b27b19591", False),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -322,17 +333,19 @@ def unit(v):
     return tuple(c / length for c in v)
 
 
-def read_palette(path, expected_sha=None, is_unit=False):
+def read_palette(path, expected_sha=None, is_unit=False, extra_glossy=()):
     raw = path.read_bytes()
     if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
         raise ValueError(f"Unreviewed palette {path}")
     doc = json.loads(raw.decode("utf-8"))
     names = list(doc["materials"].keys())
     dye_map = doc.get("dye", {})
+    lamp_map = doc.get("lamp", {})
     rgbs = []
     dyes = []
+    lamps = []
     glossy = set()
-    base_glossy = {"slate", "tile", "ridge", "jade", "turq", "gold", "bronze", "lightgold", "blue", "aqua", "iron"}
+    base_glossy = {"slate", "tile", "ridge", "jade", "turq", "gold", "bronze", "lightgold", "blue", "aqua", "iron"} | set(extra_glossy)
     unit_glossy = base_glossy | {
         "steel", "brass", "silver", "chrome", "plate", "armor", "armour",
         "helm", "blade", "gunmetal", "copper", "mail", "barding"
@@ -343,13 +356,15 @@ def read_palette(path, expected_sha=None, is_unit=False):
         rgbs.append(rgb)
         dye_val = float(dye_map.get(name, 0.0))
         dyes.append(max(0.0, min(1.0, dye_val)))
+        lamp_val = float(lamp_map.get(name, 0.0))
+        lamps.append(max(0.0, min(1.05, lamp_val)))
         if is_unit:
             low = name.lower()
             if low in unit_glossy or (dye_val <= 0.0 and any(tok in low for tok in ("steel", "iron", "brass", "gold", "bronze", "blade", "armor", "helm", "metal"))):
                 glossy.add(rgb)
         elif name in base_glossy:
             glossy.add(rgb)
-    return rgbs, dyes, doc["triangleMaterials"], glossy
+    return rgbs, dyes, lamps, doc["triangleMaterials"], glossy
 
 
 def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1", is_unit=False, fit_tall=False):
@@ -357,7 +372,7 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1",
     attrs = {}
     packed = []
     sums = []
-    pal_rgbs, pal_dyes, pal_tris, pal_glossy = face_palette if face_palette is not None else (None, None, None, set())
+    pal_rgbs, pal_dyes, pal_lamps, pal_tris, pal_glossy = face_palette if face_palette is not None else (None, None, None, None, set())
     if pal_tris is not None and len(pal_tris) * 3 != len(indices):
         raise ValueError(f"Palette triangle count mismatch for kind {kind}")
     # Weight each surface by area so broad flat walls retain their direction
@@ -372,9 +387,10 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1",
         face_normal = unit(cross) if math.hypot(*cross) > 1e-9 else (0.0, 0.0, 1.0)
         if pal_tris is not None:
             mat_i = pal_tris[tri_idx]
-            material = (pal_rgbs[mat_i], pal_dyes[mat_i])
+            material = (pal_rgbs[mat_i], pal_dyes[mat_i], pal_lamps[mat_i])
         else:
-            material = pigment(kind, centre, face_normal)
+            col, dye = pigment(kind, centre, face_normal)
+            material = (col, dye, 0.0)
         plane = 0
         if kind == 1 and centre[2] < 0.37:
             # Separate the gate piers' corner normals into the six wall planes.
@@ -395,7 +411,7 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1",
     magic = b"LGM2" if lgm_format == "lgm2" else b"LGM1"
     out = bytearray(HEADER.pack(magic, kind, len(attrs), len(packed)))
     normal_stream = bytearray() if lgm_format == "lgm2" else None
-    for (vertex, (colour, dye), _), slot in attrs.items():
+    for (vertex, (colour, dye, lamp), _), slot in attrs.items():
         imported = axes(kind, normals[vertex], is_unit=is_unit)
         surface = unit(sums[slot])
         mix = 0.35 if (kind == 0 or is_unit) else 0.87
@@ -406,12 +422,12 @@ def encode(kind, points, normals, indices, face_palette=None, lgm_format="lgm1",
         if colour == SKIN:
             light = 0.89 + 0.19 * ny + 0.13 * nz + 0.07 * nx
         is_glossy = colour in (IRON, BRASS, TILE, TURQUOISE, LAPIS, SLATE) or colour in pal_glossy
-        if is_glossy:
+        if is_glossy and lamp <= 0.0:
             light += 0.145 * max(0., -0.29 * nx + 0.46 * ny + 0.84 * nz) ** 14
         rgb = [min(1, c * light) for c in colour]
-        out.extend(VERTEX.pack(*points[vertex], 0, *rgb, -dye if dye else 0))
+        out.extend(VERTEX.pack(*points[vertex], lamp, *rgb, -dye if dye else 0))
         if normal_stream is not None:
-            gloss = 108 if (is_glossy and not dye) else (22 if dye else 30)
+            gloss = 0 if lamp > 0.05 else (108 if (is_glossy and not dye) else (22 if dye else 30))
             q = lambda val: max(-127, min(127, int(round(val * 127.0))))
             normal_stream.extend(NORMAL_GLOSS.pack(q(nx), q(ny), q(nz), gloss))
     if normal_stream is not None:
@@ -531,6 +547,15 @@ def main():
                 pal_path = p5_dir / "02_review" / pal_rel
             pal = read_palette(pal_path, expected_sha=pal_sha, is_unit=True)
             products[output] = encode(kind, *read_glb(p5_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
+        p5_landmark_base = p5_base + len(phase5_units)
+        for offset, (name, digest, pal_rel, pal_sha, tall) in enumerate(PHASE5_K_LANDMARK_SOURCES):
+            kind = p5_landmark_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal_path = p5_dir / "04_lod" / pal_rel
+            if not pal_path.is_file():
+                pal_path = p5_dir / "02_review" / pal_rel
+            pal = read_palette(pal_path, expected_sha=pal_sha, extra_glossy=("brass", "steel", "copper", "glass", "lapis"))
+            products[output] = encode(kind, *read_glb(p5_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", fit_tall=tall)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
     budget = (9_500_000 if p5_dir is not None else (7_600_000 if p4_dir is not None else (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))))) + extra

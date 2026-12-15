@@ -256,6 +256,13 @@ import Foundation
                 } else if kind == .lighthouse {
                     precondition(part.allSatisfy { $0.site.x >= -2.35 && $0.site.x <= -0.47 && $0.site.y >= -2.44 && $0.site.y <= -1.30 && $0.site.z >= 0.22 && $0.site.z < 1.75 })
                     precondition(part.contains { $0.site.w > 0.75 })
+                } else if kind == .islamicBazaar || kind == .classicalForum || kind == .eastAsianKura || kind == .industrialStation {
+                    // Global outer-ward landmarks sit flush in the NW bay (-1.382, -3.543, 1.90x0.76) with native LGM2 lamp channels.
+                    precondition(part.allSatisfy { v in
+                        let p = v.site
+                        return p.x >= -2.36 && p.x <= -0.40 && p.y >= -3.96 && p.y <= -3.12 && p.z >= 0 && p.z < 1.25 && hypot(p.x, p.y) < 4.78
+                    })
+                    precondition(part.contains { $0.site.w > 0.75 })
                 } else {
                     // Sculpted capitals: preserve NW precinct cut, keep terrace footprint & metal depth bounds.
                     let kept = base.withUnsafeBufferPointer { SettlementPrecinct.kept($0,palace:true) }

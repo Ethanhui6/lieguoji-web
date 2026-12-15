@@ -872,7 +872,7 @@ extension MapRenderer {
                 rgb *= mix(half3(1.0h), warmth, half(landWeight * (0.48 + 0.52 * highland)));
                 rgb *= half(1.0 + ridgeShade * landWeight * (0.35 + 0.65 * highland));
             }
-            rgb *= half(studioLight(mapUV, k * 0.90));
+            rgb *= half3(studioLight(mapUV, k * 0.90));
             // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
             float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.024;
             rgb *= half(1.0 + macroTooth * k);
@@ -1228,7 +1228,7 @@ extension MapRenderer {
 
         if (u.lighting > 0.01) {
             float k = u.lighting;
-            rgb *= half(studioLight(in.uv, k * 0.96));
+            rgb *= half3(studioLight(in.uv, k * 0.96));
             rgb *= half3(u.seaTint.rgb);
             float wWinter = u.seasonWeights.x;
             if (wWinter > 0.02) {

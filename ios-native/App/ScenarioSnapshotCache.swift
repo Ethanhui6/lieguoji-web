@@ -114,6 +114,23 @@ final class GISAtlasFingerprintCache: @unchecked Sendable {
 struct ScenarioMapInputIdentity: Equatable, Sendable {
     let mapKey: String
 
+    // Read only the digest at the end of each immutable bundled file once.
+    // A hot pack may replace basemaps without containing a Coasts subfolder.
+    private static let coastIDs: [HistoricalRegion: String] = {
+        guard let atlas = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil) else { return [:] }
+        var result = [HistoricalRegion: String]()
+        for region in HistoricalRegion.allCases where region != .custom {
+            let url = atlas.appendingPathComponent("Coasts").appendingPathComponent(region.rawValue + ".lgc")
+            guard let file = try? FileHandle(forReadingFrom: url) else { continue }
+            defer { try? file.close() }
+            guard let end = try? file.seekToEnd(), end >= 80,
+                  (try? file.seek(toOffset: end - 32)) != nil,
+                  let bytes = try? file.read(upToCount: 32), bytes.count == 32 else { continue }
+            result[region] = bytes.base64EncodedString()
+        }
+        return result
+    }()
+
     static func tier(forMeshCellCount count: Int) -> MapResolutionTier {
         if count >= 90_000 { return .ultra120K }
         if count >= 45_000 { return .high60K }
@@ -140,6 +157,9 @@ struct ScenarioMapInputIdentity: Equatable, Sendable {
             for b in value.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
             mix(0xFE)
         }
+        // The same installed atlas can now be sampled against a different
+        // bundled coastline. Invalidate both old snapshots and thumbnails.
+        if sc.usesRegionalCoastline { string("LGC1-" + (Self.coastIDs[sc.region] ?? "fallback")) }
         number(sc.provinceCount)
         number(sc.year)
         number(sc.startMonth)

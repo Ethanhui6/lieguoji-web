@@ -174,7 +174,7 @@ public enum NativeCreation {
                let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: doc.points.count) {
                 heights = decoded.map { Int(min(100, $0)) }
             } else {
-                heights = HistoricalBasemaps.generateHeights(region: sc.region, document: doc).map(Int.init)
+                heights = sc.regionalHeights(document: doc).map(Int.init)
             }
             if heights.filter({ $0 >= 20 }).count < count * 4 { throw CreationError.message("历史底图陆地太少，无法生成该剧本。") }
         } else if o.realisticGeography {

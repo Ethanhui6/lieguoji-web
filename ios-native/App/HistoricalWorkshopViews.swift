@@ -180,7 +180,7 @@ final class HistoricalThumbnailCache {
             heights = decoded
             elevInt = decoded.map(Int.init)
         } else {
-            let raw = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
+            let raw = scenario.regionalHeights(document: inputs.document)
             var carved = raw.map(Int.init)
             if scenario.region != .custom {
                 HistoricalGeography.carveRiverValleys(region: scenario.region, elevations: &carved, graph: inputs.grid)
@@ -2722,19 +2722,11 @@ struct HistoricalScenarioFullPreviewSheet: View {
 
     private let canShowGeography: Bool
 
-    private static func supportsGeographyPreview(_ scenario: HistoricalScenario) -> Bool {
-        scenario.isOfficial
-            && scenario.region != .custom
-            && scenario.customHeightsBase64 == nil
-            && scenario.customProvinceCells == nil
-            && scenario.customOwnerGridBase64 == nil
-    }
-
     init(scenario: HistoricalScenario, image: UIImage?, onPlay: @escaping () -> Void) {
         self.scenario = scenario
         self.image = image
         self.onPlay = onPlay
-        let supportsGeo = Self.supportsGeographyPreview(scenario)
+        let supportsGeo = scenario.usesRegionalCoastline
         self.canShowGeography = supportsGeo
         _previewMode = State(initialValue: supportsGeo ? .geography : .political)
     }

@@ -162,6 +162,7 @@ import LieguojiCore
                 changed(identity(edited))
             }
             edit { $0.region = sc.region == .china ? .huaxia : .china }
+            edit { $0.isOfficial = false }
             edit { $0.year += 1 }
             edit { $0.startDay = (sc.startDay ?? 1) + 1 }
             edit { $0.chronologyVersion = (sc.chronologyVersion ?? 0) + 1 }

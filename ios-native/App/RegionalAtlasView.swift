@@ -105,25 +105,55 @@ private struct AtlasDrawing: @unchecked Sendable {
             guard let dot = point(item.1, item.2) else { return nil }
             return Place(name: item.0, position: dot, zoom: item.3)
         }
-        return Self(levels: levels, frame: Path(outline), aspect: p.aspect, capitals: pins, places: places)
+        return Self(levels: levels, frame: Path(outline), aspect: CGFloat(p.aspect), capitals: pins, places: places)
     }
+}
+
+/// 地理细图与势力缩略图共用的投影空间视角快照（坐标位于 `RegionalProjection` 归一化平面：`x ∈ [0, aspect]`、`y ∈ [0, 1]`）。
+struct RegionalAtlasCameraFocus: Equatable, Sendable {
+    /// 当前视口正中央对应的投影坐标 `(qx, qy)`。
+    var point: CGPoint
+    /// 投影纵轴 `1.0` 单位当前占用的屏幕点数（`scale`）。
+    var pixelsPerUnit: CGFloat
+    /// 区域投影长宽比（`width / height`）。
+    var aspect: CGFloat
+    /// 外部视图主动回写焦点时递增的令牌，避免被动上报形成循环更新。
+    var syncToken: UInt64 = 0
 }
 
 struct RegionalAtlasView: View {
     let scenario: HistoricalScenario
     let onUnavailable: @MainActor () -> Void
+    private var externalFocus: Binding<RegionalAtlasCameraFocus?>?
     @State private var drawing: AtlasDrawing?
     @State private var camera = Camera()
     @State private var start: Camera?
     @State private var selected: Int?
     @State private var pinching = false
+    @State private var viewportSize: CGSize = .zero
+    @State private var lastAppliedSyncToken: UInt64 = 0
+
+    init(
+        scenario: HistoricalScenario,
+        focus: Binding<RegionalAtlasCameraFocus?>? = nil,
+        onUnavailable: @escaping @MainActor () -> Void
+    ) {
+        self.scenario = scenario
+        self.externalFocus = focus
+        self.onUnavailable = onUnavailable
+    }
 
     private struct Camera {
         var zoom: CGFloat = 1
         var offset: CGSize = .zero
 
+        static func baseScale(_ size: CGSize, _ aspect: CGFloat) -> CGFloat {
+            guard size.width > 0, size.height > 0, aspect > 0 else { return 1 }
+            return max(1, min(size.width / aspect, size.height))
+        }
+
         func scale(_ size: CGSize, _ aspect: CGFloat) -> CGFloat {
-            max(1, min(size.width / aspect, size.height)) * zoom
+            Self.baseScale(size, aspect) * zoom
         }
 
         func origin(_ size: CGSize, _ aspect: CGFloat) -> CGPoint {
@@ -133,12 +163,19 @@ struct RegionalAtlasView: View {
         }
 
         func confined(_ size: CGSize, _ aspect: CGFloat) -> Camera {
+            guard size.width > 0, size.height > 0, aspect > 0 else { return self }
             let h = scale(size, aspect)
-            let dx = max(0, (h * aspect - size.width) / 2 + 24)
-            let dy = max(0, (h - size.height) / 2 + 24)
             if zoom <= 1.01 { return Camera() }
-            return Camera(zoom: zoom, offset: CGSize(width: min(dx, max(-dx, offset.width)),
-                                                      height: min(dy, max(-dy, offset.height))))
+            let dx = max(0, (h * aspect - size.width) / 2 + 24)
+            let maxY = max(0, (h - size.height) / 2 + 48)
+            let minY = -max(0, (h - size.height) / 2 + 72)
+            return Camera(
+                zoom: zoom,
+                offset: CGSize(
+                    width: min(dx, max(-dx, offset.width)),
+                    height: min(maxY, max(minY, offset.height))
+                )
+            )
         }
 
         func zoomed(_ factor: CGFloat, at pt: CGPoint, size: CGSize, aspect: CGFloat) -> Camera {
@@ -152,6 +189,27 @@ struct RegionalAtlasView: View {
             let pos = origin(size, aspect), h = scale(size, aspect)
             return CGPoint(x: pos.x + dot.x * h, y: pos.y + dot.y * h)
         }
+
+        func centerPoint(_ size: CGSize, _ aspect: CGFloat) -> CGPoint {
+            let h = scale(size, aspect)
+            guard h > 0 else { return CGPoint(x: aspect * 0.5, y: 0.5) }
+            return CGPoint(
+                x: aspect * 0.5 - offset.width / h,
+                y: 0.5 - offset.height / h
+            )
+        }
+
+        static func focused(at point: CGPoint, pixelsPerUnit: CGFloat, size: CGSize, aspect: CGFloat) -> Camera {
+            let base = baseScale(size, aspect)
+            let targetZoom = min(48, max(1, pixelsPerUnit / max(1, base)))
+            var target = Camera(zoom: targetZoom)
+            let h = target.scale(size, aspect)
+            target.offset = CGSize(
+                width: (aspect * 0.5 - point.x) * h,
+                height: (0.5 - point.y) * h
+            )
+            return target.confined(size, aspect)
+        }
     }
 
     var body: some View {
@@ -160,37 +218,123 @@ struct RegionalAtlasView: View {
             if let drawing {
                 GeometryReader { proxy in
                     map(drawing, size: proxy.size)
+                        .onAppear {
+                            handleViewportReady(proxy.size, art: drawing)
+                        }
                         .onChange(of: proxy.size) { _, size in
-                            camera = camera.confined(size, drawing.aspect)
+                            handleViewportResize(size, art: drawing)
                         }
                 }
             } else {
                 ProgressView("展开舆图").font(Theme.caption).tint(Theme.tealInk)
             }
         }
+        .onChange(of: externalFocus?.wrappedValue?.syncToken) { _, _ in
+            applyPendingExternalFocusIfNeeded()
+        }
         .task(id: scenario.id) {
             drawing = nil
             camera = Camera()
             selected = nil
+            lastAppliedSyncToken = 0
             let input = scenario
             let task = Task.detached(priority: .userInitiated) { AtlasDrawing.build(input) }
             let result = await withTaskCancellationHandler(operation: { await task.value },
                                                            onCancel: { task.cancel() })
             guard !Task.isCancelled else { return }
-            if let result { drawing = result } else { onUnavailable() }
+            if let result {
+                drawing = result
+                if viewportSize.width > 1, viewportSize.height > 1 {
+                    handleViewportReady(viewportSize, art: result)
+                }
+            } else {
+                onUnavailable()
+            }
+        }
+    }
+
+    private func handleViewportReady(_ size: CGSize, art: AtlasDrawing) {
+        guard size.width > 1, size.height > 1 else { return }
+        viewportSize = size
+        if let ext = externalFocus?.wrappedValue,
+           ext.syncToken > 0,
+           ext.syncToken != lastAppliedSyncToken {
+            applyExternalFocus(ext, art: art, size: size)
+        } else {
+            camera = camera.confined(size, art.aspect)
+            publishFocus(art: art, size: size)
+        }
+    }
+
+    private func handleViewportResize(_ size: CGSize, art: AtlasDrawing) {
+        guard size.width > 1, size.height > 1 else { return }
+        viewportSize = size
+        camera = camera.confined(size, art.aspect)
+        if let ext = externalFocus?.wrappedValue,
+           ext.syncToken > 0,
+           ext.syncToken != lastAppliedSyncToken {
+            applyExternalFocus(ext, art: art, size: size)
+        } else {
+            publishFocus(art: art, size: size)
+        }
+    }
+
+    private func applyPendingExternalFocusIfNeeded() {
+        guard let ext = externalFocus?.wrappedValue,
+              ext.syncToken > 0,
+              ext.syncToken != lastAppliedSyncToken,
+              let art = drawing,
+              viewportSize.width > 1, viewportSize.height > 1 else { return }
+        applyExternalFocus(ext, art: art, size: viewportSize)
+    }
+
+    private func applyExternalFocus(_ ext: RegionalAtlasCameraFocus, art: AtlasDrawing, size: CGSize) {
+        lastAppliedSyncToken = ext.syncToken
+        camera = Camera.focused(
+            at: ext.point,
+            pixelsPerUnit: ext.pixelsPerUnit,
+            size: size,
+            aspect: art.aspect
+        )
+        if let i = selected, art.capitals.indices.contains(i) {
+            let dot = camera.locate(art.capitals[i].position, size, art.aspect)
+            if !CGRect(origin: .zero, size: size).contains(dot) {
+                selected = nil
+            }
+        }
+        publishFocus(art: art, size: size, token: ext.syncToken)
+    }
+
+    private func publishFocus(art: AtlasDrawing, size: CGSize, token: UInt64? = nil) {
+        guard let externalFocus, size.width > 1, size.height > 1 else { return }
+        let preservedToken = token ?? externalFocus.wrappedValue?.syncToken ?? lastAppliedSyncToken
+        let next = RegionalAtlasCameraFocus(
+            point: camera.centerPoint(size, art.aspect),
+            pixelsPerUnit: camera.scale(size, art.aspect),
+            aspect: art.aspect,
+            syncToken: preservedToken
+        )
+        if externalFocus.wrappedValue != next {
+            externalFocus.wrappedValue = next
         }
     }
 
     private func map(_ art: AtlasDrawing, size: CGSize) -> some View {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let compact = size.width < 390
         let zoom = MagnifyGesture()
             .onChanged { value in
                 if !pinching { start = camera; pinching = true }
                 let a = value.startAnchor
                 let pt = CGPoint(x: a.x * size.width, y: a.y * size.height)
                 camera = (start ?? camera).zoomed(value.magnification, at: pt, size: size, aspect: art.aspect)
+                publishFocus(art: art, size: size)
             }
-            .onEnded { _ in start = nil; pinching = false }
+            .onEnded { _ in
+                start = nil
+                pinching = false
+                publishFocus(art: art, size: size)
+            }
         let drag = DragGesture(minimumDistance: 5)
             .onChanged { value in
                 guard !pinching else { return }
@@ -199,8 +343,12 @@ struct RegionalAtlasView: View {
                 next.offset.width += value.translation.width
                 next.offset.height += value.translation.height
                 camera = next.confined(size, art.aspect)
+                publishFocus(art: art, size: size)
             }
-            .onEnded { _ in if !pinching { start = nil } }
+            .onEnded { _ in
+                if !pinching { start = nil }
+                publishFocus(art: art, size: size)
+            }
         return Canvas(rendersAsynchronously: true) { context, viewport in
             draw(&context, art, size: viewport)
         }
@@ -208,6 +356,7 @@ struct RegionalAtlasView: View {
         .gesture(zoom.simultaneously(with: drag))
         .onTapGesture(count: 2, coordinateSpace: .local) { pt in
             camera = camera.zoom > 1.1 ? Camera() : camera.zoomed(3, at: pt, size: size, aspect: art.aspect)
+            publishFocus(art: art, size: size)
         }
         .onTapGesture(count: 1, coordinateSpace: .local) { pt in
             var best: CGFloat = 22
@@ -222,10 +371,10 @@ struct RegionalAtlasView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let i = selected, art.capitals.indices.contains(i) {
                     let pin = art.capitals[i]
-                    Text(pin.name + " · " + pin.nation).font(Theme.serif(15))
+                    Text(pin.name + " · " + pin.nation).font(Theme.serif(15)).lineLimit(1)
                     if !pin.onLand { Text("近岸城址待考").font(Theme.caption).foregroundStyle(Theme.seal) }
                 } else {
-                    Text(scenario.region.title + " · 现代岸线").font(Theme.caption)
+                    Text(scenario.region.title + " · 现代岸线").font(Theme.caption).lineLimit(1)
                 }
             }
             .foregroundStyle(Theme.ink)
@@ -234,51 +383,68 @@ struct RegionalAtlasView: View {
             .padding(10)
             .allowsHitTesting(false)
         }
-        .overlay(alignment: .bottomLeading) {
-            GameMenuButton(
-                title: "寻地",
-                message: "选择地标或剧本都城，移至地图中央。",
-                seal: "舆",
-                actions: {
-                    let landmarks: [GameDialogAction] = art.places.map { place in
-                        .normal(place.name) {
-                            selected = nil
-                            focus(place.position, zoom: place.zoom, art: art, size: size)
+        .overlay(alignment: .bottom) {
+            HStack(alignment: .bottom, spacing: 8) {
+                GameMenuButton(
+                    title: "寻地",
+                    message: "选择地标或剧本都城，移至地图中央。",
+                    seal: "舆",
+                    actions: {
+                        let landmarks: [GameDialogAction] = art.places.map { place in
+                            .normal(place.name) {
+                                selected = nil
+                                focus(place.position, zoom: place.zoom, art: art, size: size)
+                            }
                         }
-                    }
-                    let cities: [GameDialogAction] = art.capitals.indices.map { i in
-                        let pin = art.capitals[i]
-                        return .normal(pin.name + " · " + pin.nation, selected: i == selected) {
-                            selected = i
-                            focus(pin.position, zoom: scenario.region == .world ? 22 : 10, art: art, size: size)
+                        let cities: [GameDialogAction] = art.capitals.indices.map { i in
+                            let pin = art.capitals[i]
+                            return .normal(pin.name + " · " + pin.nation, selected: i == selected) {
+                                selected = i
+                                focus(pin.position, zoom: scenario.region == .world ? 22 : 10, art: art, size: size)
+                            }
                         }
+                        return landmarks + cities
                     }
-                    return landmarks + cities
+                ) {
+                    HStack(spacing: compact ? 4 : 5) {
+                        InkIcon(glyph: .locate, size: 15, weight: 1.7)
+                        Text("寻地").font(Theme.caption).lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(Theme.paperLight.opacity(0.95), in: Capsule())
+                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
                 }
-            ) {
-                HStack(spacing: 5) {
-                    InkIcon(glyph: .locate, size: 15, weight: 1.7)
-                    Text("寻地").font(Theme.caption)
+                .accessibilityLabel("选择地标或都城")
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: compact ? 0 : 2) {
+                    Text(String(format: "%.1f×", camera.zoom))
+                        .font(Theme.caption)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.leading, compact ? 8 : 10)
+                        .padding(.trailing, compact ? 2 : 0)
+                    control(.minus, "缩小") {
+                        camera = camera.zoomed(0.625, at: center, size: size, aspect: art.aspect)
+                        publishFocus(art: art, size: size)
+                    }
+                    control(.plus, "放大") {
+                        camera = camera.zoomed(1.6, at: center, size: size, aspect: art.aspect)
+                        publishFocus(art: art, size: size)
+                    }
+                    control(.refresh, "恢复全图") {
+                        camera = Camera()
+                        selected = nil
+                        publishFocus(art: art, size: size)
+                    }
                 }
                 .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
                 .background(Theme.paperLight.opacity(0.95), in: Capsule())
                 .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
             }
-            .accessibilityLabel("选择地标或都城")
-            .padding(10)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 2) {
-                Text(String(format: "%.1f×", camera.zoom)).font(Theme.caption).monospacedDigit().padding(.leading, 8)
-                control(.minus, "缩小") { camera = camera.zoomed(0.625, at: center, size: size, aspect: art.aspect) }
-                control(.plus, "放大") { camera = camera.zoomed(1.6, at: center, size: size, aspect: art.aspect) }
-                control(.refresh, "恢复全图") { camera = Camera(); selected = nil }
-            }
-            .foregroundStyle(Theme.ink)
-            .background(Theme.paperLight.opacity(0.95), in: Capsule())
-            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
             .padding(10)
         }
         .clipped()
@@ -291,6 +457,7 @@ struct RegionalAtlasView: View {
         target.offset = CGSize(width: (art.aspect * 0.5 - position.x) * height,
                                height: (0.5 - position.y) * height)
         camera = target.confined(size, art.aspect)
+        publishFocus(art: art, size: size)
     }
 
     private func control(_ glyph: InkGlyph, _ label: String, action: @escaping () -> Void) -> some View {
@@ -325,9 +492,17 @@ struct RegionalAtlasView: View {
         land.stroke(art.frame, with: .color(Theme.hairline), lineWidth: 0.8 / scale)
 
         let viewport = CGRect(origin: .zero, size: size)
-        var occupied = [CGRect(x: 0, y: 0, width: min(230, size.width), height: 48),
-                        CGRect(x: 0, y: size.height - 64, width: 98, height: 64),
-                        CGRect(x: size.width - 220, y: size.height - 64, width: 220, height: 64)]
+        let compact = size.width < 390
+        let topBannerHeight: CGFloat = {
+            if let i = selected, art.capitals.indices.contains(i), !art.capitals[i].onLand {
+                return 62
+            }
+            return 48
+        }()
+        let bottomTrailingWidth: CGFloat = compact ? 204 : 216
+        var occupied = [CGRect(x: 0, y: 0, width: min(230, size.width), height: topBannerHeight),
+                        CGRect(x: 0, y: size.height - 64, width: compact ? 92 : 98, height: 64),
+                        CGRect(x: max(0, size.width - bottomTrailingWidth), y: size.height - 64, width: bottomTrailingWidth, height: 64)]
         let pins = art.capitals.map { camera.locate($0.position, size, art.aspect) }
         for (i, dot) in pins.enumerated() where viewport.contains(dot) {
             let box = CGRect(x: dot.x - 3.5, y: dot.y - 3.5, width: 7, height: 7)
@@ -342,12 +517,23 @@ struct RegionalAtlasView: View {
                 context.stroke(Path(ellipseIn: box.insetBy(dx: -4, dy: -4)), with: .color(Theme.seal), lineWidth: 1.6)
             }
         }
-        for (i, dot) in pins.enumerated() where viewport.contains(dot) {
+        var labelOrder = Array(pins.indices)
+        if let sel = selected, labelOrder.indices.contains(sel) {
+            labelOrder.remove(at: sel)
+            labelOrder.insert(sel, at: 0)
+        }
+        for i in labelOrder {
+            let dot = pins[i]
+            guard viewport.contains(dot) else { continue }
             let text = context.resolve(Text(art.capitals[i].name).font(Theme.caption).foregroundColor(Theme.ink))
             let extent = text.measure(in: CGSize(width: 180, height: 26))
-            for dx in [CGFloat(6), -extent.width - 6] {
-                let rect = CGRect(x: dot.x + dx, y: dot.y - extent.height / 2,
-                                  width: extent.width, height: extent.height)
+            let candidates: [CGRect] = [
+                CGRect(x: dot.x + 6, y: dot.y - extent.height / 2, width: extent.width, height: extent.height),
+                CGRect(x: dot.x - extent.width - 6, y: dot.y - extent.height / 2, width: extent.width, height: extent.height),
+                CGRect(x: dot.x - extent.width / 2, y: dot.y - extent.height - 6, width: extent.width, height: extent.height),
+                CGRect(x: dot.x - extent.width / 2, y: dot.y + 6, width: extent.width, height: extent.height)
+            ]
+            for rect in candidates {
                 let pad = rect.insetBy(dx: -2, dy: -1)
                 guard viewport.contains(pad), !occupied.contains(where: { $0.intersects(pad) }) else { continue }
                 context.fill(Path(roundedRect: pad, cornerRadius: 3), with: .color(Theme.paperLight.opacity(0.88)))

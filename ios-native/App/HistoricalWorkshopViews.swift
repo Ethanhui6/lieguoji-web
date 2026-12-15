@@ -2703,7 +2703,7 @@ struct HistoricalScenarioPublishSheet: View {
     }
 }
 
-/// v42.1.4 历史剧本全屏舆图详览页（官方真实地理剧本默认接入 `RegionalAtlasView` 细图并支持「地理 / 势力」切换；手绘、导入及非官方保留原势力缩放预览与一键开局）。
+/// v42.1.5 历史剧本全屏舆图详览页（官方真实地理剧本默认接入 `RegionalAtlasView` 细图并支持「地理 / 势力」无损保位切换；手绘、导入及非官方保留原势力缩放预览与一键开局）。
 struct HistoricalScenarioFullPreviewSheet: View {
     private enum PreviewMode: Hashable {
         case geography
@@ -2719,29 +2719,164 @@ struct HistoricalScenarioFullPreviewSheet: View {
     @State private var atlasUnavailable: Bool = false
     @State private var showUnavailableNotice: Bool = false
     @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
+    @State private var gestureStartScale: CGFloat? = nil
+    @State private var gestureStartOffset: CGSize? = nil
+    @State private var politicalPinching: Bool = false
+    @State private var politicalDirty: Bool = false
+    @State private var pendingPoliticalSync: Bool = false
+    @State private var atlasFocus: RegionalAtlasCameraFocus? = nil
+    @State private var atlasSyncToken: UInt64 = 0
+    @State private var mapViewportSize: CGSize = .zero
 
-    private let canShowGeography: Bool
+    private var canShowGeography: Bool {
+        scenario.usesRegionalCoastline
+    }
 
     init(scenario: HistoricalScenario, image: UIImage?, onPlay: @escaping () -> Void) {
         self.scenario = scenario
         self.image = image
         self.onPlay = onPlay
-        let supportsGeo = scenario.usesRegionalCoastline
-        self.canShowGeography = supportsGeo
-        _previewMode = State(initialValue: supportsGeo ? .geography : .political)
+        _previewMode = State(initialValue: scenario.usesRegionalCoastline ? .geography : .political)
     }
 
     private var showingGeography: Bool {
         canShowGeography && !atlasUnavailable && previewMode == .geography
     }
 
+    private var politicalImageAspect: CGFloat {
+        if let image, image.size.width > 0, image.size.height > 0 {
+            return image.size.width / image.size.height
+        }
+        return 1600.0 / 900.0
+    }
+
+    private var regionProjectionAspect: CGFloat? {
+        if let aspect = atlasFocus?.aspect, aspect > 0 {
+            return aspect
+        }
+        guard canShowGeography,
+              let projection = RegionalProjection(region: scenario.region),
+              projection.aspect > 0 else { return nil }
+        return CGFloat(projection.aspect)
+    }
+
+    private func politicalImageFitSize(in size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let imgAspect = politicalImageAspect
+        let fitH = min(size.width / imgAspect, size.height)
+        return CGSize(width: fitH * imgAspect, height: fitH)
+    }
+
+    private func politicalBasePixelsPerUnit(in size: CGSize, regionAspect: CGFloat) -> CGFloat {
+        let fit = politicalImageFitSize(in: size)
+        guard fit.height > 0, regionAspect > 0 else { return 0 }
+        // 与 RegionalPlayfield.point(lon:lat:width:height:) 保持一致：等比居中放入 1600×900 势力底图。
+        let kNorm = min(politicalImageAspect / regionAspect, 1.0)
+        return fit.height * kNorm
+    }
+
+    private func clampedPoliticalOffset(_ raw: CGSize, scale targetScale: CGFloat, in size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        if targetScale <= 1.01 { return .zero }
+        let fit = politicalImageFitSize(in: size)
+        let scaledW = fit.width * targetScale
+        let scaledH = fit.height * targetScale
+        let dx = max(0, (scaledW - size.width) * 0.5 + 24)
+        let maxY = max(0, (scaledH - size.height) * 0.5 + 24)
+        let minY = -max(0, (scaledH - size.height) * 0.5 + 72)
+        return CGSize(
+            width: min(dx, max(-dx, raw.width)),
+            height: min(maxY, max(minY, raw.height))
+        )
+    }
+
+    private func applyPoliticalZoom(
+        factor: CGFloat,
+        around anchor: CGPoint,
+        baseScale: CGFloat,
+        baseOffset: CGSize,
+        in size: CGSize
+    ) {
+        let nextScale = min(10.0, max(1.0, baseScale * factor))
+        let ratio = baseScale > 0 ? nextScale / baseScale : 1.0
+        let x = (anchor.x - size.width * 0.5) * (1.0 - ratio) + baseOffset.width * ratio
+        let y = (anchor.y - size.height * 0.5) * (1.0 - ratio) + baseOffset.height * ratio
+        scale = nextScale
+        offset = clampedPoliticalOffset(CGSize(width: x, height: y), scale: nextScale, in: size)
+        politicalDirty = true
+    }
+
+    private func syncPoliticalFromAtlas(in size: CGSize) {
+        guard let focus = atlasFocus,
+              focus.aspect > 0,
+              focus.pixelsPerUnit > 0 else {
+            pendingPoliticalSync = false
+            return
+        }
+        guard image != nil, size.width > 1, size.height > 1 else {
+            pendingPoliticalSync = true
+            return
+        }
+        let basePol = politicalBasePixelsPerUnit(in: size, regionAspect: focus.aspect)
+        guard basePol > 0 else { return }
+        let nextScale = min(10.0, max(1.0, focus.pixelsPerUnit / basePol))
+        let effectiveUnit = basePol * nextScale
+        let rawOffset = CGSize(
+            width: (focus.aspect * 0.5 - focus.point.x) * effectiveUnit,
+            height: (0.5 - focus.point.y) * effectiveUnit
+        )
+        scale = nextScale
+        offset = clampedPoliticalOffset(rawOffset, scale: nextScale, in: size)
+        politicalDirty = false
+        pendingPoliticalSync = false
+    }
+
+    private func syncAtlasFromPolitical(in size: CGSize) {
+        guard politicalDirty,
+              image != nil,
+              let regionAspect = regionProjectionAspect,
+              size.width > 1, size.height > 1 else { return }
+        let basePol = politicalBasePixelsPerUnit(in: size, regionAspect: regionAspect)
+        guard basePol > 0 else { return }
+        let effectiveUnit = basePol * scale
+        guard effectiveUnit > 0 else { return }
+        let centerPoint = CGPoint(
+            x: regionAspect * 0.5 - offset.width / effectiveUnit,
+            y: 0.5 - offset.height / effectiveUnit
+        )
+        atlasSyncToken &+= 1
+        atlasFocus = RegionalAtlasCameraFocus(
+            point: centerPoint,
+            pixelsPerUnit: effectiveUnit,
+            aspect: regionAspect,
+            syncToken: atlasSyncToken
+        )
+        politicalDirty = false
+    }
+
+    private func switchPreviewMode(to mode: PreviewMode) {
+        guard previewMode != mode else { return }
+        gestureStartScale = nil
+        gestureStartOffset = nil
+        politicalPinching = false
+        switch mode {
+        case .political:
+            syncPoliticalFromAtlas(in: mapViewportSize)
+        case .geography:
+            pendingPoliticalSync = false
+            syncAtlasFromPolitical(in: mapViewportSize)
+        }
+        withAnimation(Motion.tap) {
+            previewMode = mode
+        }
+    }
+
     @MainActor
     private func handleAtlasUnavailable() {
         guard !atlasUnavailable else { return }
         atlasUnavailable = true
+        pendingPoliticalSync = false
         previewMode = .political
         showUnavailableNotice = true
     }
@@ -2749,7 +2884,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     private var previewModeSwitcher: some View {
         HStack(spacing: 2) {
             modeSegment(mode: .geography, title: "地理", disabled: atlasUnavailable)
-            modeSegment(mode: .political, title: "势力", disabled: false)
+            modeSegment(mode: .political, title: "势力", disabled: image == nil && !atlasUnavailable)
         }
         .padding(.horizontal, 3)
         .frame(height: 44)
@@ -2771,9 +2906,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
         return Button {
             guard !disabled, previewMode != mode else { return }
             GameFeel.shared.tap()
-            withAnimation(Motion.tap) {
-                previewMode = mode
-            }
+            switchPreviewMode(to: mode)
         } label: {
             HStack(spacing: 4) {
                 InkIcon(glyph: mode == .geography ? .region : .strategy, size: 12.5, weight: 1.7)
@@ -2802,6 +2935,169 @@ struct HistoricalScenarioFullPreviewSheet: View {
         .disabled(disabled)
         .accessibilityLabel(disabled ? "\(title)视图暂不可用" : "切换至\(title)视图")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func politicalPreviewLayer(viewportSize: CGSize) -> some View {
+        let center = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+        let compact = viewportSize.width < 390
+        let zoomGesture = MagnifyGesture()
+            .onChanged { value in
+                guard image != nil else { return }
+                if !politicalPinching {
+                    gestureStartScale = scale
+                    gestureStartOffset = offset
+                    politicalPinching = true
+                }
+                let baseS = gestureStartScale ?? scale
+                let baseO = gestureStartOffset ?? offset
+                let anchor = CGPoint(
+                    x: value.startAnchor.x * viewportSize.width,
+                    y: value.startAnchor.y * viewportSize.height
+                )
+                applyPoliticalZoom(
+                    factor: value.magnification,
+                    around: anchor,
+                    baseScale: baseS,
+                    baseOffset: baseO,
+                    in: viewportSize
+                )
+            }
+            .onEnded { _ in
+                gestureStartScale = nil
+                gestureStartOffset = nil
+                politicalPinching = false
+                if scale <= 1.03 {
+                    withAnimation(Motion.tap) {
+                        scale = 1.0
+                        offset = .zero
+                    }
+                    politicalDirty = true
+                }
+            }
+        let dragGesture = DragGesture(minimumDistance: 5)
+            .onChanged { g in
+                guard image != nil, !politicalPinching, scale > 1.01 else { return }
+                if gestureStartOffset == nil { gestureStartOffset = offset }
+                let base = gestureStartOffset ?? offset
+                let raw = CGSize(
+                    width: base.width + g.translation.width,
+                    height: base.height + g.translation.height
+                )
+                offset = clampedPoliticalOffset(raw, scale: scale, in: viewportSize)
+                politicalDirty = true
+            }
+            .onEnded { _ in
+                if !politicalPinching { gestureStartOffset = nil }
+            }
+
+        ZStack {
+            Theme.seaColor("warmPaper")
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+            } else {
+                Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.onAccent)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(zoomGesture.simultaneously(with: dragGesture))
+        .onTapGesture(count: 2, coordinateSpace: .local) { pt in
+            guard image != nil else { return }
+            GameFeel.shared.tap()
+            withAnimation(Motion.panel) {
+                if scale > 1.1 {
+                    scale = 1.0
+                    offset = .zero
+                    politicalDirty = true
+                } else {
+                    applyPoliticalZoom(
+                        factor: 3.0,
+                        around: pt,
+                        baseScale: scale,
+                        baseOffset: offset,
+                        in: viewportSize
+                    )
+                }
+            }
+        }
+        .clipped()
+        .overlay(alignment: .bottom) {
+            if image != nil {
+                HStack(alignment: .bottom, spacing: 8) {
+                    Text(
+                        compact
+                            ? "最高 10× · \(String(format: "%.1f×", scale)) · 双击复原"
+                            : "双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原"
+                    )
+                    .font(Theme.caption).monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: Capsule())
+                    .allowsHitTesting(false)
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) {
+                                applyPoliticalZoom(
+                                    factor: 1.0 / 1.6,
+                                    around: center,
+                                    baseScale: scale,
+                                    baseOffset: offset,
+                                    in: viewportSize
+                                )
+                                if scale <= 1.03 {
+                                    scale = 1.0
+                                    offset = .zero
+                                }
+                            }
+                        } label: {
+                            InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.paperLight.opacity(0.95), in: Circle())
+                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("缩小势力预览")
+
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) {
+                                applyPoliticalZoom(
+                                    factor: 1.6,
+                                    around: center,
+                                    baseScale: scale,
+                                    baseOffset: offset,
+                                    in: viewportSize
+                                )
+                            }
+                        } label: {
+                            InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.paperLight.opacity(0.95), in: Circle())
+                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("放大势力预览")
+                    }
+                }
+                .padding(12)
+            }
+        }
     }
 
     var body: some View {
@@ -2858,101 +3154,56 @@ struct HistoricalScenarioFullPreviewSheet: View {
                 EditorialDivider(inset: 0)
             }
 
-            if showingGeography {
-                RegionalAtlasView(scenario: scenario, onUnavailable: {
-                    handleAtlasUnavailable()
-                })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-            } else {
+            GeometryReader { mapProxy in
                 ZStack {
-                    Theme.seaColor("warmPaper")
-                    if let image {
-                        Image(uiImage: image)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .scaleEffect(scale)
-                            .offset(offset)
-                            .gesture(
-                                MagnificationGesture()
-                                    .onChanged { val in scale = max(1.0, min(10.0, lastScale * val)) }
-                                    .onEnded { _ in
-                                        lastScale = scale
-                                        if scale <= 1.03 {
-                                            withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
-                                        }
-                                    }
-                            )
-                            .simultaneousGesture(
-                                DragGesture()
-                                    .onChanged { g in
-                                        guard scale > 1.05 else { return }
-                                        offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
-                                    }
-                                    .onEnded { _ in lastOffset = offset }
-                            )
-                            .onTapGesture(count: 2) {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.panel) {
-                                    if scale > 1.1 {
-                                        scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
-                                    } else {
-                                        scale = 3.0; lastScale = 3.0
-                                    }
-                                }
-                            }
+                    if canShowGeography && !atlasUnavailable {
+                        RegionalAtlasView(
+                            scenario: scenario,
+                            focus: $atlasFocus,
+                            onUnavailable: { handleAtlasUnavailable() }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(showingGeography ? 1 : 0)
+                        .allowsHitTesting(showingGeography)
+                        .accessibilityHidden(!showingGeography)
+                    }
+                    if !showingGeography {
+                        politicalPreviewLayer(viewportSize: mapProxy.size)
+                    }
+                }
+                .onAppear {
+                    mapViewportSize = mapProxy.size
+                }
+                .onChange(of: mapProxy.size) { _, newSize in
+                    mapViewportSize = newSize
+                    guard !showingGeography else { return }
+                    if pendingPoliticalSync, image != nil {
+                        syncPoliticalFromAtlas(in: newSize)
                     } else {
-                        Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.onAccent)
+                        offset = clampedPoliticalOffset(offset, scale: scale, in: newSize)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .overlay(alignment: .bottomLeading) {
-                    Text("双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
-                        .font(Theme.caption).monospacedDigit()
-                        .foregroundStyle(Theme.onAccent)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: Capsule())
-                        .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .onChange(of: image != nil) { _, hasImage in
+                if hasImage, !showingGeography, pendingPoliticalSync {
+                    syncPoliticalFromAtlas(in: mapViewportSize)
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    HStack(spacing: 8) {
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) {
-                                scale = max(1.0, scale / 1.6); lastScale = scale
-                                if scale <= 1.03 { offset = .zero; lastOffset = .zero }
-                            }
-                        } label: {
-                            InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
-                                .foregroundStyle(Theme.ink)
-                                .frame(width: 44, height: 44)
-                                .background(Theme.paperLight.opacity(0.95), in: Circle())
-                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityLabel("缩小势力预览")
-
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) {
-                                scale = min(10.0, scale * 1.6); lastScale = scale
-                            }
-                        } label: {
-                            InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
-                                .foregroundStyle(Theme.ink)
-                                .frame(width: 44, height: 44)
-                                .background(Theme.paperLight.opacity(0.95), in: Circle())
-                                .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityLabel("放大势力预览")
-                    }
-                    .padding(12)
-                }
+            }
+            .onChange(of: scenario.id) { _, _ in
+                atlasUnavailable = false
+                showUnavailableNotice = false
+                previewMode = scenario.usesRegionalCoastline ? .geography : .political
+                scale = 1.0
+                offset = .zero
+                gestureStartScale = nil
+                gestureStartOffset = nil
+                politicalPinching = false
+                politicalDirty = false
+                pendingPoliticalSync = false
+                atlasFocus = nil
+                atlasSyncToken = 0
             }
 
             EditorialDivider(inset: 0)

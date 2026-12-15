@@ -8,7 +8,7 @@
 
 | 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度 |
 |---|---|---|---|
-| **42.1.4 / 613** | **中国与华夏先换底图。** 台湾、海南、港澳、渤海湾按海岸线成形。开局预览与进局后点到的州、城一致，重开不会跳回旧图。 | Codex 编译岸线和政区，接通建图与分州。反重力接剧本预览、建图输入和开局快照。 | **双方开工**。首测九一八、隋唐，待双区样包和联调。 |
+| **42.1.4 / 613** | **中国与华夏先换底图。** 台湾、海南、港澳、渤海湾按海岸线成形。开局预览与进局后点到的州、城一致，重开不会跳回旧图。 | Codex 编译岸线和政区，接通建图与分州。反重力接剧本预览、建图输入和开局快照。 | **双方首段已合入本地**。双区样包可读，预览与快照共用地图来源。196 个都城原点有 4 个落水。[实测与下一步](#progress613) · 游戏内换图待接。 |
 | **42.1.5 / 614** | 日本、欧洲、东亚与太平洋、地中海与欧亚、世界五区换图。高纬轮廓不横向拉长，放大能分清群岛与两岸，点选和航路跟着新位置走。 | Codex 负责五区编译、正反投影与水陆连通。反重力负责镜头、点选和逐区对图。 | 7 区名单已核。沿用 613 的包格式。 |
 | **42.1.6 / 615** | **38 部历史剧本逐部校疆。** 同一地区切换年代后，国界、都城、人口分布和开局归属随剧本变化，避免拿后来的边界套进早期剧本。 | Codex 建年代来源表、逐剧本校订与测试。反重力复核选剧本和进局画面。 | 9 部需复核年代差，29 部沿用旧归属待重编。详见[逐剧本清单](#atlas622)。 |
 | **42.1.7 / 616** | 点州郡能查当时的城名、所属区域、地貌、水系、关隘与港湾。地名志目标 12,000 条以上，古今异名可以互查。 | Codex 编译地名与地理关系。反重力接州郡详情和缺资料时的显示。 | 随包实读 7,590 条。待去重和补源，别名不重复充数。 |
@@ -31,7 +31,7 @@ Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_r
 
 | 构建 | Codex 负责的文件与交付 | 反重力负责的文件与交付 | 交接与通过条件 |
 |---|---|---|---|
-| 613 | `asset-pipeline/` 的战区编译器、`地理/CreationSupport.swift`、`GISPackLoader.swift`、`MeshCatalog.swift`、`NativeCreation.swift`、`Regions.swift`、`Resources/HistoricalAtlas/`。输出同源的地形、边、面、州属、城址、海陆邻接和轻量预览。 | `App/NativeHost.swift`、`GameModel.swift`、`HistoricalWorkshopViews.swift`、`ScenarioSnapshotCache.swift`、`HotPackManager.swift`。选中剧本后取同一份战区数据，按实际加载的地图识别预览和开局快照。 | 先交 `china_1931` 和 `sui_tang_618` 两包。两端比对剧本、战区、投影版本、实际精度、分州粒度和内容摘要。换包不命中旧快照，损坏包整套回退并记录原因。 |
+| 613 | `asset-pipeline/` 的战区编译器、`地理/VectorAtlas.swift`、`地理/CreationSupport.swift`、`GISPackLoader.swift`、`MeshCatalog.swift`、`NativeCreation.swift`、`Regions.swift`、`Resources/HistoricalAtlas/`。输出同源的地形、边、面、州属、城址、海陆邻接和轻量预览。 | `App/NativeHost.swift`、`GameModel.swift`、`HistoricalWorkshopViews.swift`、`ScenarioSnapshotCache.swift`、`HotPackManager.swift`。选中剧本后取同一份战区数据，按实际加载的地图识别预览和开局快照。 | 先交中国与华夏两个战区包，首测 `china_1931` 和 `sui_tang_618`。两端比对剧本、战区、投影版本、实际精度、分州粒度和内容摘要。换包不命中旧快照，损坏包整套回退并记录原因。 |
 | 614–615 | `地理/HistoricalBasemaps.swift`、`AdminContourAtlas.swift`、`CreationGeography.swift`、`asset-pipeline/bake-expansion-gis.mjs`、`build-core-atlas.mjs`、`scripts/bake-real-world-gis-v4212.mjs` 及 `RealWorldGeographyAccuracyV4212Tests.swift`。统一投影、编译来源和逐剧本预期。 | `App/HistoricalWorkshopViews.swift`、`Render/MapView.swift`、`MapController.swift`。按相同经纬度定位预览、城名、点选与地图画面，按剧本编号回传错位截图。 | 七区都查岛屿、海峡、高纬、边界点与反投影。每部核首都、版图、人口、开局日期、无主区及例外。最新包和旧档分别验。 |
 | 616–617 | `内容/HistoricalScenarios.swift`、`EraCityNameResolver.swift`、`地理/HistoricalGeography.swift` 与地名编译器。交稳定地点编号、时代、中文名和异名、类别、归属、经纬度、线面、显示级别及出处。 | `App/ProvinceSheet.swift`、`Render/MetalLabelRenderer.swift`、`MapOverlayLabels.swift`。点名查详情，缩放时沿用现有图层、字体和三主题。 | 同一地点的标签和详情一致。无依据的县名留缺，现代地级市边界不能直接充当古代疆域。检查长江、黄河、莱茵河、多瑙河、鄱阳湖、贝加尔湖、台湾海峡与马六甲海峡。 |
 | 618 | `地理/PixelMapAtlas.swift`、`DistrictTopology.swift`、`NativeCreation.swift`。交原城址、合法岸段、显示偏移、港位与像素反查。 | `Render/SettlementLayout.swift`、`MapRenderer.swift`、`MapRenderer+Settlements.swift`、`App/MapEditor.swift`。修临水布局、栈桥和自绘往返。 | 城池不跨州，显示偏移不改变命令、归属或通航。逐一测城门、点港、窄岸、湖岛、撤销及读档，缺合法位置时单列。 |
@@ -40,9 +40,32 @@ Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_r
 | 621 | `01_CoreKernel/Daily.swift`、`03_Warfare/Travel.swift`、`04_Economy/MacroEconomy.swift`、`05_DiplomacyPolity/Diplomacy.swift`。先量耗时，再改热点。 | `Render/Energy.swift`、`MapView.swift`、`MapController.swift`、`PerfLog.swift`。复用现有温控和刷新档位，按连续帧耗时调档，保留玩家设置。 | 相同种子、命令与日期的状态和事件顺序一致。低电量、60 Hz、120 Hz 设备分别记录。 |
 | 622 | `ios-native/Core/Tests/LieguojiCoreTests/`、巡览核查脚本、`ios-native/project.yml`、`App/ReleaseNotesSheet.swift`、`Resources/Catalog/release_notes.json`、`CHANGELOG.md`、本计划及发布流程。 | `App/ShotTour.swift`、`GameModel.swift`、`Render/MapRenderer+Settlements.swift`、`MetalLabelRenderer.swift`。切局后清掉过期结果，按战区查实际可见的地标、文字和城港。 | 缺镜头要报缺失，不能用邻城、空镜、重复截图或旧包顶替。主会话逐笔核差异、验收、记版本，整批只推一次。 |
 
-**613 的第一处改动**在 `NativeHost.swift:1394` 与 `NativeCreation.swift:204`。前者传入空数据源，后者丢弃查询结果。现有 `CreationSupport.swift:78–112` 只描述逐格分州，`GISPackLoader.swift` 的 LGG2 只含高度、归属、密度、锚点和通道。新包还要交付匹配的顶点、边和邻接关系。只给旧网格改色无法满足海岸和州界贴合要求。
+**613 下一步要接通的入口**在 `NativeHost.swift:1394` 与 `NativeCreation.swift:204`。前者传入空数据源，后者丢弃查询结果。现有 `CreationSupport.swift:78–112` 只描述逐格分州，`GISPackLoader.swift` 的 LGG2 只含高度、归属、密度、锚点和通道。新包还要交付匹配的顶点、边和邻接关系。只给旧网格改色无法满足海岸和州界贴合要求。
 
 **新旧地图如何共存**　新历史局先选战区拓扑，再生成地形、分州、道路、标签和点选索引。预览也读这次选择。保留现有 20K、60K、120K、分州粒度和自绘入口，未安装高清包时按实际档位记录。旧档沿原图读，不强行迁移。用原始坐标与可点击城址分别计算误差，重点城以 1 公里为目标，超过 3 公里逐点列原因、原址与实际位置，禁止移动经纬度来掩盖误差。
+
+<a id="progress613"></a>
+
+### 42.1.4 首段交付与下一步
+
+**当前只在本地开发。** 两份战区样包尚未放进安装包。游戏新局仍沿用原有网格，旧档和手绘图保持原样。此处记录的是原始数据、编译结果和 Swift 定向检查，未完成 iOS 开局验收。
+
+| 交付方 | 已交付 | 下一步及验收 |
+|---|---|---|
+| Codex · `756369d0` | `asset-pipeline/bake-vector-atlas.py` 直接读取岸线、湖泊和政区。`VectorAtlas.swift` 校验战区、校验和、面积和邻接，支持投影、反查、近岸候选点。 | 把同一份几何编入建图所需的地形、气候、分州与通行数据。按实际精度校对 `NativeCreation` 和 `Regions` 使用的索引。先验九一八与隋末唐初，再扩到 18 部。现代政区只辅助定位。 |
+| 反重力 · `b8db354f` → `7f202844` | 在原界面分支交付 `GameModel`、`HistoricalWorkshopViews`、`ScenarioSnapshotCache`、`HotPackManager` 和 `HistoricalMapSourceProbe`。预览、开局读取同一套剧本和图集标识。 | `NativeHost` 接通最终战区包，预览与开局传递实际包摘要。验证同档换包、高清档回落、连点切战区和手绘图。录下预览、开局与点击同位置的三张图。 |
+| Codex 联调 · `bfb3f828` | 补全 60K / 120K 各档的四种几何文件和已安装内容摘要，拦截换包时迟到的旧结果。改用 38 部随包剧本验证输入变化、快照键和异步失效。 | 接入新包时把 `.lgvt` 的实读摘要加入来源标识。用真实热更包测试装卸、回退、损坏及离线重启，检查旧图是否消失。 |
+
+| 战区 | 顶点 / 三角面 | 双向共享边 | 在陆地的都城原点 | 原始坐标待核 |
+|---|---:|---:|---:|---|
+| 中国 · 11 部 | 157,711 / 315,362 | 473,014 | 120 / 124 | 九一八·海参崴、甲申鼎革·厦门、全面抗战·澳门、解放战争·香港 |
+| 华夏 · 7 部 | 118,601 / 237,147 | 355,694 | 72 / 72 | 仍要校核年代和归属 |
+
+两次独立编译的两份文件分别逐字节一致。每区通过 3,969 个画幅采样点、13 个水陆与政区控制点。对 512×288 和 1180×820 两个画幅，逐部核对 196 个都城投影与点选是否指向同一面。Windows Swift 定向 XCTest 3 项通过。已测试缺包、错区、截断、校验失败、重复顶点、非法边和越界索引。App 改动已做语法解析和地图来源逻辑检查，仍待 Xcode 全量编译及实机验证。
+
+**按原始岸线复核。** 简化岸线会把 1946 年香港的原点误判成陆地，也会令厦门的候选点落回水面。已移除该简化。当前 196 个原点与原始海陆面分类一致。海参崴、厦门、香港分别找到约 265 米、604 米、76 米外的近岸陆点。距离指候选点相对剧本原点的位移，历史归属和通行条件尚未确认。澳门原点 `113.48°E / 22.12°N` 在 1 公里内没有符合澳门政区条件的陆点。随包地名库另记 `113.544°E / 22.189°N`，须复核地点和年代。四处原坐标均保留。
+
+**复测入口**　在仓库根目录，用 Shapely 2.1.2 运行 `python asset-pipeline/bake-vector-atlas.py --output .autopilot/batch622/full`。将 `ios-native/Tests/VectorAtlasProbe.swift` 与当前 `LieguojiCore` 链接，运行时依次传入样包目录、`ios-native/Resources` 和输出的 `full-capitals.json` 路径。再用 `python asset-pipeline/bake-vector-atlas.py --audit .autopilot/batch622/full-capitals.json` 逐点对照源数据。`HistoricalMapSourceProbe.swift` 依文件头指令单独运行。原始资料、复测输出和本机交互图留在 `.autopilot/`。
 
 <a id="atlas622"></a>
 
@@ -108,7 +131,7 @@ Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_r
 
 </details>
 
-**基础资料的使用范围**　`.autopilot/gis-cache/cn_prefectures.json` 共 477 个要素，其中 363 条标为 `city`，112 条为 `district`，其余 2 条另核。先校坐标系、去重和检查交叠，再对照 1:10m 海岸与高程。全球一级政区源共 4,596 条，全球居民点源 7,342 条。随包地名 7,590 条和居民点源存在重叠，不直接相加。12,000 条以跨源去重后、有坐标和可追溯出处的地点计。编译材料留在本机，提交可复现的脚本、校验和必要的游戏资源。
+**基础资料的使用范围**　`.autopilot/gis-cache/cn_prefectures.json` 共 477 个要素，其中 363 条标为 `city`，112 条为 `district`，另有 1 个省级要素及 1 个无名称要素。样包按上级代码合并市辖区并跳过无名称要素，形成 370 个参考单元。原始政区文件未声明坐标系，仍须校准后再量城址误差。全球一级政区源共 4,596 条，全球居民点源 7,342 条。随包地名 7,590 条和居民点源存在重叠，不直接相加。12,000 条以跨源去重后、有坐标和可追溯出处的地点计。编译材料留在本机，提交可复现的脚本、校验和必要的游戏资源。
 
 <a id="checks622"></a>
 

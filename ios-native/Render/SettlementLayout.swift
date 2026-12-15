@@ -1586,7 +1586,7 @@ struct SettlementLayout: Sendable {
         for slot in points.indices {
             let plot = points[slot]
             let i = plot.index
-            guard !plot.displayOnly, !courts.contains(i), borderLots[slot] == nil else { continue }
+            guard !plot.displayOnly, !courts.contains(i), borderLots[slot] == nil || plot.room < 1.20 else { continue }
             let cap: Bool? = capitals.contains(i) ? false : nil
             let anchorInfo = anchorClearances[i] ?? (plot.clearance, .zero)
             let recovered = Self.recoverCrampedLot(

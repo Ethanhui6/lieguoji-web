@@ -844,8 +844,9 @@ enum ShotTour {
             let world = c.activeWorldID
             let tourStudies: [StudyKind] = [
                 .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-                .samurai, .archer, .warElephant,
-                .junkWarship, .galleon, .merchantShip, .tank, .battleship, .wharf
+                .samurai, .archer, .warElephant, .halberdier, .musketeer, .fieldCannon, .steppeIndianFoot,
+                .junkWarship, .galleon, .merchantShip, .tank, .battleship, .wharf, .harborPier,
+                .islamicBazaar, .classicalForum, .eastAsianKura
             ]
             for kind in tourStudies {
                 guard scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world,
@@ -976,7 +977,7 @@ enum ShotTour {
                 $0.submittedFigures(water:water)
             }
         }
-        for kind in [StudyKind.rifleman, .armoredCar, .tank, .battleship] {
+        for kind in [StudyKind.rifleman, .armoredCar, .tank, .battleship, .steamTransport, .harborPier, .industrialStation] {
             if let pt = c.renderer?()?.studyTarget(kind) {
                 await capture("52f-" + kind.name, at: pt) { $0.submittedStudy(kind, near: pt) }
             }

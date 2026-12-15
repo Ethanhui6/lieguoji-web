@@ -4394,6 +4394,7 @@ public enum HistoricalScenarios {
                 capitalLon: 110.29, capitalLat: 25.27, capitalName: "桂林",
                 anchors: [
                     HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.18),
+                    HistoricalAnchor(lon: 114.17, lat: 22.30, provinceName: "香港", weight: 0.72),
                     HistoricalAnchor(lon: 116.68, lat: 23.35, provinceName: "汕头", weight: 1.0),
                     HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.08),
                     HistoricalAnchor(lon: 109.41, lat: 24.33, provinceName: "柳州", weight: 1.0),

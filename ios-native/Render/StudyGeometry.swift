@@ -14,6 +14,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case rifleman, armoredCar, merchantShip
     case pagoda, republicanHall
     case guildTower, lighthouse
+    case halberdier, musketeer, fieldCannon
 
     var name: String {
         switch self {
@@ -55,6 +56,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .republicanHall: return "republican_hall"
         case .guildTower: return "guild_tower"
         case .lighthouse: return "lighthouse"
+        case .halberdier: return "halberdier"
+        case .musketeer: return "musketeer"
+        case .fieldCannon: return "field_cannon"
         }
     }
 
@@ -122,7 +126,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship,
              .samurai, .archer, .warElephant,
-             .rifleman, .armoredCar, .merchantShip:
+             .rifleman, .armoredCar, .merchantShip,
+             .halberdier, .musketeer, .fieldCannon:
             return true
         default: return false
         }
@@ -134,6 +139,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
 
     static func miniature(for key: FieldMiniatures.Key, unit: String, era: String) -> StudyKind? {
         if acceptsFoot(key, unit: unit, era: era) { return .foot }
+        if unit == "FieldArtillery" || unit == "HeavyArtillery" || (era == "gunpowder" && key.kind == .crossbow) {
+            return .fieldCannon
+        }
         if key.family >= 16 {
             switch key.kind {
             case .tracked: return .tank
@@ -152,6 +160,17 @@ enum StudyKind: Int, CaseIterable, Sendable {
             if (ancient || era == "gunpowder") && [1, 5, 6, 7, 14].contains(key.family) { return .galleon }
             return nil
         }
+        if era == "gunpowder" {
+            switch key.kind {
+            case .heavy, .cavalry: return .heavyCavalry
+            case .horseArcher: return .horseArcher
+            case .infantry, .spear, .shield, .elite, .archer: return .musketeer
+            default: return nil
+            }
+        }
+        if unit == "LineInfantry" || unit == "MatchlockAshigaru" || unit == "Streltsy" {
+            return .musketeer
+        }
         guard ancient else { return nil }
         switch key.kind {
         case .heavy, .cavalry:
@@ -162,7 +181,10 @@ enum StudyKind: Int, CaseIterable, Sendable {
             return .archer
         case .elephant:
             return .warElephant
-        case .infantry, .spear, .shield, .elite:
+        case .spear:
+            return .halberdier
+        case .infantry, .shield, .elite:
+            if key.family == 0 { return .halberdier }
             if [1, 6, 7, 14].contains(key.family) { return .westFoot }
             if [4, 15].contains(key.family) { return .samurai }
             if key.family == 5 { return .islamicFoot }
@@ -295,6 +317,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .lighthouse:
             // Fortified stone coastal lighthouse & keeper watchhouse flush on the .coastalDepot west terrace (-1.41, -1.87, z = 0.227).
             v.site = SIMD4(-1.41 + p.x * 1.78, -1.87 + p.y * 1.78, 0.226 + p.z * 1.78, p.w)
+        case .halberdier:
+            // Global polearm/halberdier scaled flush with native foot soldiers (~1.12) and towering halberd silhouette.
+            v.site = SIMD4(p.x * 1.12, p.y * 1.12, p.z * 1.12, p.w)
+        case .musketeer:
+            // Global gunpowder-era matchlock/flintlock musketeer scaled to crisp infantry proportions (~1.14).
+            v.site = SIMD4(p.x * 1.14, p.y * 1.14, p.z * 1.14, p.w)
+        case .fieldCannon:
+            // Global wheeled bronze field artillery & crewman scaled to commanding artillery stature (~1.44).
+            v.site = SIMD4(p.x * 1.44, p.y * 1.44, p.z * 1.44, p.w)
         }
     }
 }
@@ -605,7 +636,8 @@ struct StudyGeometry {
         case .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
              .junkWarship, .galleon, .tank, .battleship,
              .samurai, .archer, .warElephant,
-             .rifleman, .armoredCar, .merchantShip:
+             .rifleman, .armoredCar, .merchantShip,
+             .halberdier, .musketeer, .fieldCannon:
             break
         case .mountainFort:
             // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.

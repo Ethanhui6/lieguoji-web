@@ -121,6 +121,15 @@ PHASE4_H_LANDMARK_SOURCES = (
     ("42_lighthouse/budget-4200.glb", "e1c22b3ddf4283b9f228197f1a424b770ab88fc306d38bbb8784d707db1aafdb",
      "42_lighthouse/palette-4200.json", "87c825dd2a3d59193d4cf48acf667469486e044b7bc6986883bd4b15c52064be", False),
 )
+# Phase 5 Batch I offline Blender 4.5.17 LTS global units (+X heading, dye channel, LGM2, 0 Tripo credits).
+PHASE5_I_UNIT_SOURCES = (
+    ("43_halberdier/budget-2400.glb", "74bde9937160e185af5da5c3cb37f391082ef88d34077fdb9dbbf1f03670309f",
+     "43_halberdier/palette-2400.json", "3601aa880fa2d09399f606ea196c0d71eaa59669d39d4d1c952b24915ef4d295"),
+    ("44_musketeer/budget-2400.glb", "56a62dfde33cb2ce277e280a18085950f9440306595eeba108762167eea5dd38",
+     "44_musketeer/palette-2400.json", "119fe13c18f684b8d1f6a208ae8dba5b994f4aaf0499108a66e0d8e76c42e0e9"),
+    ("45_field_cannon/budget-2400.glb", "87308f283bec554530c2d04fbc9763e9e5572fdbd3302d63139e7f5f2c0f795a",
+     "45_field_cannon/palette-2400.json", "4c1697109845229a4919dc38d40b9bd841dd2fcf6a7c4b417d5747bf061ad644"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -409,7 +418,8 @@ def main():
     parser.add_argument("--phase2", type=Path, default=None, help="Optional blender_phase2_capitals root directory")
     parser.add_argument("--phase3", type=Path, default=None, help="Optional blender_phase3_units_landmarks root directory")
     parser.add_argument("--phase4", type=Path, default=None, help="Optional blender_phase4_expanded root directory")
-    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format for Phase 1-2 (Phase 3-4 always use lgm2)")
+    parser.add_argument("--phase5", type=Path, default=None, help="Optional blender_phase5_expanded root directory")
+    parser.add_argument("--format", choices=("lgm1", "lgm2"), default="lgm1", help="Binary mesh format for Phase 1-2 (Phase 3-5 always use lgm2)")
     parser.add_argument("--check", action="store_true", help="Compare bytes without writing files")
     args = parser.parse_args()
     products = {}
@@ -490,9 +500,30 @@ def main():
                 pal_path = p4_dir / "02_review" / pal_rel
             pal = read_palette(pal_path, expected_sha=pal_sha)
             products[output] = encode(kind, *read_glb(p4_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", fit_tall=tall)
+    p5_dir = args.phase5
+    if p5_dir is None:
+        candidate = args.source.parents[1] / "blender_phase5_expanded"
+        if candidate.is_dir():
+            p5_dir = candidate
+    if p5_dir is not None:
+        p5_base = (
+            len(SOURCES) + len(PILOT_SOURCES) + len(PHASE2_A_SOURCES) + len(PHASE2_B_SOURCES)
+            + len(PHASE3_A_SOURCES) + len(PHASE3_B_UNIT_SOURCES) + len(PHASE3_C_UNIT_SOURCES)
+            + len(PHASE3_D_LANDMARK_SOURCES)
+            + len(PHASE4_E_UNIT_SOURCES) + len(PHASE4_F_UNIT_SOURCES)
+            + len(PHASE4_G_LANDMARK_SOURCES) + len(PHASE4_H_LANDMARK_SOURCES)
+        )
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE5_I_UNIT_SOURCES):
+            kind = p5_base + offset
+            output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
+            pal_path = p5_dir / "04_lod" / pal_rel
+            if not pal_path.is_file():
+                pal_path = p5_dir / "02_review" / pal_rel
+            pal = read_palette(pal_path, expected_sha=pal_sha, is_unit=True)
+            products[output] = encode(kind, *read_glb(p5_dir / "04_lod" / name, digest), face_palette=pal, lgm_format="lgm2", is_unit=True)
     # Leave room in the native budget for scene-specific flags, panes and cargo.
     extra = 450_000 if args.format == "lgm2" else 0
-    budget = (7_600_000 if p4_dir is not None else (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000)))) + extra
+    budget = (9_500_000 if p5_dir is not None else (7_600_000 if p4_dir is not None else (6_600_000 if p3_dir is not None else (3_200_000 if p2_dir is not None else (980_000 if pilot_dir is not None else 480_000))))) + extra
     if sum(map(len, products.values())) > budget:
         raise ValueError(f"Tabletop study pack exceeds budget ({sum(map(len, products.values()))} > {budget})")
     for output, data in products.items():

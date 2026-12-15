@@ -673,15 +673,21 @@ struct RegionalAtlasView: View {
 
     // Show detail in the unused margin of a portrait overview, without cropping
     // the original frame. Reuse the atlas paths and the same focus as 寻地.
+    private func overviewLayout(_ art: AtlasDrawing, size: CGSize) -> (preview: CGFloat, bottom: CGFloat)? {
+        let spare = (size.height - Camera.baseScale(size, art.aspect)) * 0.5 - 66
+        guard camera.zoom <= 1.01, selected == nil, !pinching, start == nil,
+              size.width >= 300, size.height > size.width, spare >= 44, !art.places.isEmpty else { return nil }
+        let preview: CGFloat = spare >= 76 ? min(78, spare - 30) : 0
+        let bottom = 60 + max(0, (spare - (preview > 0 ? preview + 30 : 44)) * 0.5)
+        return (preview, bottom)
+    }
+
     @ViewBuilder
     private func overviewPlaces(_ art: AtlasDrawing, size: CGSize) -> some View {
-        let extent = Camera.baseScale(size, art.aspect)
-        // Lower controls occupy 44 points plus 10 below. Leave 6 points on each side.
-        let spare = (size.height - extent) * 0.5 - 66
-        if camera.zoom <= 1.01, selected == nil, !pinching, start == nil,
-           size.width >= 300, size.height > size.width, spare >= 44, !art.places.isEmpty {
+        if let layout = overviewLayout(art, size: size) {
+            let extent = Camera.baseScale(size, art.aspect)
             let count = min(art.places.count, size.width < 345 ? 2 : 3)
-            let insetHeight: CGFloat = spare >= 76 ? min(78, spare - 30) : 0
+            let insetHeight = layout.preview
             HStack(spacing: 8) {
                 ForEach(0..<count, id: \.self) { i in
                     let place = art.places[i]
@@ -717,7 +723,7 @@ struct RegionalAtlasView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 60 + max(0, (spare - (insetHeight > 0 ? insetHeight + 30 : 44)) * 0.5))
+            .padding(.bottom, layout.bottom)
         }
     }
 
@@ -821,7 +827,14 @@ struct RegionalAtlasView: View {
             }
         }
 
+        if let layout = overviewLayout(art, size: size) {
+            let height = layout.preview > 0 ? layout.preview + 30 : 44
+            occupied.append(CGRect(x: 12, y: size.height - layout.bottom - height, width: size.width - 24, height: height))
+        }
         for (i, dot) in visibleAnchors {
+            // Reserve all visible dots before placing even the first capital.
+            let radius: CGFloat = selected == .anchor(i) ? 7.75 : 3.7
+            occupied.append(CGRect(x: dot.x - radius, y: dot.y - radius, width: 2 * radius, height: 2 * radius))
             let anchor = art.anchors[i]
             let isSelectedAnchor = (selected == .anchor(i))
             let outer = diamondPath(at: dot, radius: isSelectedAnchor ? 3.8 : 3.1)
@@ -839,7 +852,7 @@ struct RegionalAtlasView: View {
         let pins = art.capitals.map { camera.locate($0.position, size, art.aspect) }
         for (i, dot) in pins.enumerated() where viewport.contains(dot) {
             let box = CGRect(x: dot.x - 3.5, y: dot.y - 3.5, width: 7, height: 7)
-            occupied.append(box)
+            occupied.append(selected == .capital(i) ? box.insetBy(dx: -4.8, dy: -4.8) : box)
             let pin = Path(ellipseIn: box)
             context.fill(pin, with: .color(Theme.paperLight))
             context.stroke(pin, with: .color(Theme.seal), lineWidth: 1.3)
@@ -851,32 +864,23 @@ struct RegionalAtlasView: View {
             }
         }
 
-        func placeLabel(_ name: String, at dot: CGPoint, color: Color) {
+        func placeLabel(_ name: String, at dot: CGPoint, color: Color, active: Bool = false) {
             let text = context.resolve(Text(name).font(Theme.caption).foregroundColor(color))
             let extent = text.measure(in: CGSize(width: 180, height: 26))
-            let candidates: [CGRect] = [
-                CGRect(x: dot.x + 6, y: dot.y - extent.height / 2, width: extent.width, height: extent.height),
-                CGRect(x: dot.x - extent.width - 6, y: dot.y - extent.height / 2, width: extent.width, height: extent.height),
-                CGRect(x: dot.x - extent.width / 2, y: dot.y - extent.height - 6, width: extent.width, height: extent.height),
-                CGRect(x: dot.x - extent.width / 2, y: dot.y + 6, width: extent.width, height: extent.height)
-            ]
-            for rect in candidates {
-                let pad = rect.insetBy(dx: -2, dy: -1)
-                guard viewport.contains(pad), !occupied.contains(where: { $0.intersects(pad) }) else { continue }
-                context.fill(Path(roundedRect: pad, cornerRadius: 3), with: .color(Theme.paperLight.opacity(0.88)))
-                context.draw(text, in: rect)
-                occupied.append(pad)
-                break
-            }
+            guard let rect = AtlasSiteLabels.placement(at: dot, extent: extent, in: viewport, occupied: occupied, selected: active) else { return }
+            let pad = rect.insetBy(dx: -2, dy: -1)
+            context.fill(Path(roundedRect: pad, cornerRadius: 3), with: .color(Theme.paperLight.opacity(0.88)))
+            context.draw(text, in: rect)
+            occupied.append(pad)
         }
 
         // 1. 优先绘制当前点中的都城或据点铭牌
         if case .capital(let selCap) = selected, pins.indices.contains(selCap), viewport.contains(pins[selCap]) {
-            placeLabel(art.capitals[selCap].name, at: pins[selCap], color: Theme.ink)
+            placeLabel(art.capitals[selCap].name, at: pins[selCap], color: Theme.ink, active: true)
         } else if case .anchor(let selAnc) = selected, art.anchors.indices.contains(selAnc) {
             let dot = camera.locate(art.anchors[selAnc].position, size, art.aspect)
             if viewport.contains(dot) {
-                placeLabel(art.anchors[selAnc].name, at: dot, color: Theme.ink)
+                placeLabel(art.anchors[selAnc].name, at: dot, color: Theme.ink, active: true)
             }
         }
 
@@ -890,9 +894,6 @@ struct RegionalAtlasView: View {
 
         // 3. 放大后按权重与避让绘制可见剧本据点铭牌
         if showAnchorsNow {
-            for (_, dot) in visibleAnchors {
-                occupied.append(CGRect(x: dot.x - 3.2, y: dot.y - 3.2, width: 6.4, height: 6.4))
-            }
             for (i, dot) in visibleAnchors {
                 if selected == .anchor(i) { continue }
                 placeLabel(art.anchors[i].name, at: dot, color: Theme.ink2)

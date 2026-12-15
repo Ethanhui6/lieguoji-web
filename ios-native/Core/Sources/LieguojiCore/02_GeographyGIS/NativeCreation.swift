@@ -1213,10 +1213,51 @@ public enum NativeCreation {
             var coverage = CreationStatics.cellProvinces(doc, elevations: heights, regions: regions,
                                                           wastelandCells: wastelandCells, faces: partFaces)
             restoreSelectableCells(&coverage)
+            var counts = [Int](repeating: 0, count: regions.count)
+            for c in coverage where counts.indices.contains(c) { counts[c] += 1 }
             for nation in layout.seeds.indices {
                 guard let site = field.capitalCells[nation], coverage.indices.contains(site) else { continue }
                 let p = coverage[site]
-                if layout.owners.indices.contains(p), layout.owners[p] == nation { layout.seeds[nation] = p }
+                guard layout.owners.indices.contains(p), layout.owners[p] == nation else { continue }
+                layout.seeds[nation] = p
+                guard counts[p] > 1, sc.nations.indices.contains(nation) else { continue }
+                let cap = sc.nations[nation]
+                guard field.coast.surface(lon: cap.capitalLon, lat: cap.capitalLat) == .land,
+                      let projected = field.projection.point(lon: cap.capitalLon, lat: cap.capitalLat,
+                                                              width: doc.width, height: doc.height) else { continue }
+                let point = TravelPoint(x: projected.x, y: projected.y)
+                func includesCapital(_ index: Int) -> Bool {
+                    regions[index].members.contains { m in
+                        let part = partFaces[m]
+                        guard part.source.contains(site) else { return false }
+                        return CreationGeography.contains(part.ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
+                    }
+                }
+                guard !includesCapital(p), let match = regions[p].neighbors.first(where: {
+                    regions.indices.contains($0) && layout.owners[$0] == nation && includesCapital($0)
+                }) else { continue }
+                // A coastal region can have a second dry component. Require
+                // the capital to lie in its majority, with an all-land approach.
+                let members = regions[match].members
+                var inland = Set(members.filter { m in partFaces[m].source.allSatisfy { heights[$0] >= 20 } })
+                guard inland.count * 2 > members.count, let start = members.first(where: { m in
+                    let face = partFaces[m]
+                    return inland.contains(m) && face.source.contains(site)
+                        && CreationGeography.contains(face.ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
+                }) else { continue }
+                var component = [start], cursor = 0
+                inland.remove(start)
+                while cursor < component.count {
+                    for n in partFaces[component[cursor]].neighbors where inland.remove(n) != nil { component.append(n) }
+                    cursor += 1
+                }
+                guard component.count * 2 > members.count else { continue }
+                // The same nation's adjacent province owns the actual containing
+                // face. Keep the selectable capital cell and its travel face together.
+                counts[p] -= 1
+                counts[match] += 1
+                coverage[site] = match
+                layout.seeds[nation] = match
             }
             regionalCells = coverage
         }

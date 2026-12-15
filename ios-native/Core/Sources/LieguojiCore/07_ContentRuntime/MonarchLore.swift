@@ -188,6 +188,27 @@ public enum MonarchLore {
         var ordinal = stored.ordinal.safeOptionalInt ?? 0
         let numberedTheocracy = isTheocracy && (title == "教宗" || title == "牧首" || title == "哈里发" || title == "伊玛目")
 
+        // 历史君主沿用名录称谓。无年号的先秦与地方政权不从后世年号库抽签，
+        // 西方君主也不能把名录已有的“二世”再加工成“二世一世”。
+        if let scenario = r.regimes.historicalScenarioId.optionalString, !scenario.isEmpty {
+            let noEra = ["chunqiu_632bce", "zhanguo_260bce", "chu_han_206bce"].contains(scenario)
+            if noEra { era = "" }
+            let recorded = person?.historicalTitle.optionalString ?? ""
+            if !recorded.isEmpty || noEra || (era.isEmpty && (isJPImperial || sinosphereCultures.contains(culture))) {
+                let knownTitle = recorded.isEmpty ? title : recorded
+                let styled = knownTitle.isEmpty || personalName.contains(knownTitle)
+                    ? personalName : "\(knownTitle) \(personalName)"
+                let firstYears = ["昭和": 1926, "明治": 1868, "顺治": 1644, "道光": 1821, "光绪": 1875,
+                                  "元光": -134, "永昌": 1644, "弘光": 1645, "天宝": 742, "建安": 196]
+                let opening = (r.regimes.calendar.offset.safeOptionalInt ?? r.regimes.yearOffset.safeOptionalInt ?? 0) + 1
+                let years = reignYears.isFinite ? Int(min(10_000, max(0, reignYears))) : 0
+                let year = (isActive ? HistoricalEra.displayYear(r) : opening + years) - (firstYears[era] ?? opening) + 1
+                let yearText = era.isEmpty || year < 1 ? "" : "\(era)\(year == 1 ? "元" : chineseNumeral(year))年"
+                return RulerHonor(styledName: styled, eraName: era, eraYearText: yearText, honorific: "",
+                                  cleanPersonalName: personalName, surnameLessImperial: isJPImperial)
+            }
+        }
+
         if era.isEmpty && !isTheocracy && (isJPImperial || sinosphereCultures.contains(culture)) {
             let pool = isJPImperial ? japaneseEras : chineseEras
             var usedEras = Set<String>()

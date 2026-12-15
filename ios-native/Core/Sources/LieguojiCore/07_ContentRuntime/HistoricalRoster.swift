@@ -9,6 +9,12 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var given: String
     public var title: String
     public var age: Int
+    /// 负数表示公元前。旧名录仅有开局岁数，继续按原值读取。
+    public var birthYear: Int?
+    public var birthMonth: Int?
+    public var birthDay: Int?
+    /// 史实继任队列最早可用年，防止早亡连锁提前生成下一代。
+    public var earliestYear: Int?
     public var gender: Int // 0 = 男, 1 = 女
     public var military: Int
     public var administrative: Int
@@ -293,6 +299,7 @@ public enum HistoricalRoster {
         let queue = r.regimes.historicalSuccessors[nationId]
         guard queue.isArray, queue.length > 0 else { return }
         let head = queue[0]
+        guard eligible(r, head) else { return }
         let pid = person.id.asInt
         let pname = person.identity.name.optionalString ?? ""
         let hPid = head.personId.safeOptionalInt ?? 0
@@ -310,10 +317,21 @@ public enum HistoricalRoster {
         let queue = r.regimes.historicalSuccessors[nationId]
         guard queue.isArray, queue.length > 0 else { return false }
         let head = queue[0]
+        guard eligible(r, head) else { return false }
         let hPid = head.personId.safeOptionalInt ?? 0
         let hName = head.name.optionalString ?? ""
         let pname = person.identity.name.optionalString ?? ""
         return (hPid > 0 && hPid == person.id.asInt) || (!hName.isEmpty && hName == pname)
+    }
+
+    private static func eligible(_ r: JS, _ spec: JS) -> Bool {
+        let year = HistoricalEra.displayYear(r)
+        if let first = spec.earliestYear.safeOptionalInt, first > year { return false }
+        guard let birth = spec.birthYear.safeOptionalInt else { return true }
+        if birth != year { return birth < year }
+        let now = r.life.currentDate
+        return (spec.birthMonth.safeOptionalInt ?? 1, spec.birthDay.safeOptionalInt ?? 1)
+            <= (now.month.safeOptionalInt ?? 1, now.day.safeOptionalInt ?? 1)
     }
 
     private static func resolveQueueSuccessor(_ r: JS, nationId: String, excludingPersonId: Int, consume: Bool) -> JS? {
@@ -331,6 +349,11 @@ public enum HistoricalRoster {
         var arr = queue.asArray
         while !arr.isEmpty {
             let entry = arr[0]
+            // 保留尚未到期的队首，不能越过它提前调用后代或将它永久出队。
+            guard eligible(r, entry) else {
+                if arr.count != queue.length { r.regimes.historicalSuccessors[nationId] = .array(arr) }
+                return nil
+            }
             let targetName = entry.name.optionalString ?? ""
             let linkedId = entry.personId.safeOptionalInt ?? 0
 
@@ -570,7 +593,7 @@ public enum HistoricalRoster {
                 let sObj = serializePerson(succ)
                 if let existingPid = notableByName[succ.name] {
                     sObj.personId = JS(existingPid)
-                } else if sIdx == 0 && (polity == "Kingdom" || polity == "Empire") && rulingFamId > 0 {
+                } else if sIdx == 0 && eligible(r, sObj) && (polity == "Kingdom" || polity == "Empire") && rulingFamId > 0 {
                     let rulingKin = r.kin.families[String(rulingFamId)]
                     let rulingSurname = rulingKin.surname.optionalString ?? ""
                     let sameHouse = !rulingSurname.isEmpty && (succ.surname == rulingSurname || succ.name.hasPrefix(rulingSurname))
@@ -619,6 +642,10 @@ public enum HistoricalRoster {
         o.given = JS(spec.given)
         o.title = JS(spec.title)
         o.age = JS(spec.age)
+        if let year = spec.birthYear { o.birthYear = JS(year) }
+        if let month = spec.birthMonth { o.birthMonth = JS(month) }
+        if let day = spec.birthDay { o.birthDay = JS(day) }
+        if let year = spec.earliestYear { o.earliestYear = JS(year) }
         o.gender = JS(spec.gender)
         o.military = JS(spec.military)
         o.administrative = JS(spec.administrative)
@@ -631,14 +658,31 @@ public enum HistoricalRoster {
         return o
     }
 
-    static func setBirthForAge(_ r: JS, _ p: JS, age: Int) {
-        let clamped = max(16, min(72, age))
-        let spd = max(1.0, r.life.secondsPerDay.optionalNumber ?? 86400.0)
+    static func setBirthForAge(_ r: JS, _ p: JS, age: Int, spec: JS = .null) {
+        // 只保护异常 Mod 数据。幼主、高龄大臣与延后登场者均保留实际年龄。
+        let ageAtEntry = min(130, max(0, age))
+        // 角色时钟每个游戏日仅 0.1 秒。取整到 1 秒会把全体人物年龄放大十倍。
+        let seconds = r.life.secondsPerDay.optionalNumber ?? 0
+        let spd = seconds.isFinite && seconds > 0 ? Native.fr(seconds) : Native.fr(0.1)
         let nowTime = r.life.gameTime.optionalNumber ?? 0.0
-        let birth = Native.fr(nowTime - (Double(clamped) * 365.25 + 60.0) * spd)
+        let birth: Double
+        if let year = spec.birthYear.safeOptionalInt, (-9998...9999).contains(year) {
+            let start = People.start(r)
+            let current = DiplomacyCalendar.date(nowTime, secondsPerDay: spd, start: start)
+            let display = HistoricalEra.displayYear(r)
+            let elapsed = display - year - (year < 0 && display > 0 ? 1 : 0)
+            let localYear = current.year - min(130, max(0, elapsed))
+            let month = max(1, min(12, spec.birthMonth.safeOptionalInt ?? 1))
+            let day = max(1, min(DiplomacyCalendar.monthLength(localYear, month), spec.birthDay.safeOptionalInt ?? 1))
+            let offset = DiplomacyCalendar.dayNumber((localYear, month, day)) - DiplomacyCalendar.dayNumber(start)
+            // 角色时钟使用 Float 秒，向远离零的方向补半日以免截断到相邻日。
+            birth = Native.fr((Double(offset) + (offset < 0 ? -0.5 : 0.5)) * spd)
+        } else {
+            birth = Native.fr(nowTime - (Double(ageAtEntry) * 365.25 + 60.0) * spd)
+        }
         p.birthTime = JS(birth)
-        let calc = People.yearSince(r, birth)
-        p.age = JS(calc > 0 ? calc : clamped)
+        p.age = JS(max(0, People.yearSince(r, birth)))
+        p.initialAge = p.age.clone()
         let key = String(p.id.asInt)
         if !r.life.isNull && !r.life.persons.isNull {
             let lp = r.life.persons[key]
@@ -653,6 +697,8 @@ public enum HistoricalRoster {
             } else {
                 lp.birthTime = p.birthTime.clone()
                 lp.age = p.age.clone()
+                lp.initialAge = p.age.clone()
+                lp.source = JS("historical-roster")
             }
         }
     }
@@ -713,7 +759,7 @@ public enum HistoricalRoster {
         let surname = rawSurname
         let given = !rawGiven.isEmpty ? rawGiven : name
         let title = specJS.title.optionalString ?? ""
-        let age = max(18, min(68, specJS.age.safeOptionalInt ?? 35))
+        let age = specJS.age.safeOptionalInt ?? 35
         let mil = max(10, min(100, specJS.military.safeOptionalInt ?? 65))
         let adm = max(10, min(100, specJS.administrative.safeOptionalInt ?? 65))
         let dip = max(10, min(100, specJS.diplomatic.safeOptionalInt ?? 65))
@@ -770,7 +816,7 @@ public enum HistoricalRoster {
         ident.sourceKey = JS("person/\(culture)/historical/\(pid)")
         p.identity = ident
 
-        setBirthForAge(r, p, age: age)
+        setBirthForAge(r, p, age: age, spec: specJS)
 
         let key = String(pid)
         if !r.kin.isNull && !r.kin.persons.isNull {
@@ -860,7 +906,7 @@ public enum HistoricalRoster {
         p.base.diplomatic = JS(spec.diplomatic)
         p.base.charisma = JS(spec.charisma)
         p.traits = .array(spec.traits.map { JS($0) })
-        setBirthForAge(r, p, age: spec.age)
+        setBirthForAge(r, p, age: spec.age, spec: serializePerson(spec))
 
         let ident = p.identity.isNull ? JS.object() : p.identity
         ident.cultureId = JS(culture)
@@ -1275,6 +1321,8 @@ public enum HistoricalRoster {
         var createdList = [(spec: HistoricalPersonSpec, person: JS)]()
 
         for (idx, spec) in notables.enumerated() {
+            let entry = serializePerson(spec)
+            guard eligible(r, entry) else { continue }
             let famId: Int = {
                 if let direct = familyIdBySurname[spec.surname] { return direct }
                 if !allFamilyIds.isEmpty {
@@ -1286,7 +1334,7 @@ public enum HistoricalRoster {
             }()
             let p = materializePerson(
                 r,
-                specJS: serializePerson(spec),
+                specJS: entry,
                 nationId: nationId,
                 stateId: stateId,
                 familyId: famId,

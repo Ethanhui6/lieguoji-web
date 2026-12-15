@@ -221,6 +221,17 @@ final class MetalLabelRenderer {
     private var bakedGeoRegionKey: String = ""
     private var savedProjection: RegionalProjection?
     private var bakedGeoDirty: Bool = false
+    /// v42.1.8 真实地理山川水系分层注记（后台一次性从 HistoricalGazetteer 筛选与拟合河线，世界切换即时失效旧任务）
+    private var geoGeneration: UInt64 = 0
+    private var geoRevision: UInt64 = 0
+    private var geoHistoricalYear: Int? = nil
+    private var geoRequestedKey: RegionalFeatureLabels.RequestKey? = nil
+    private var geoCompletedKey: RegionalFeatureLabels.RequestKey? = nil
+    private var preparedRegionalFeatures: RegionalFeatureLabels.PreparedSet? = nil
+    private var geoDetailGlyphs: [String: (entries: [GlyphEntry], totalAdv: Float)] = [:]
+    private var geoTextGrid = MapLODLayout.SpatialGrid(cellSize: 64)
+    /// 后台山川水系标注就绪回调（可选供 MapRenderer 在静止画面主动触发一帧刷新）
+    var onGeoLabelsReady: (() -> Void)? = nil
     /// 仅在地标批次重建后接收已上传的实例。平移和缩放不回读 Metal 缓冲区。
     var landmarkInstances: [MapRenderer.GPULandmarkInstance] = [] { didSet { cityFrame = nil } }
 
@@ -293,6 +304,7 @@ final class MetalLabelRenderer {
         let layout: MapLODLayout.NationLabelLayout
         let density: MapLODLayout.LegendDensity
         let lod: MapLODLayout.ZoomLOD
+        let geoRevision: UInt64
     }
     var palaceCenter: SIMD2<Float>? {
         didSet { if oldValue != palaceCenter { cityFrame = nil } }
@@ -433,12 +445,26 @@ final class MetalLabelRenderer {
 
     func setWorld(map: WorldMap, fullNames: Bool, animated: Bool) {
         self.fullNames = fullNames
-        savedProjection = map.meta.regionalMapRegion.flatMap { RegionalProjection(region: $0) }
+        let newProjection = map.meta.regionalMapRegion.flatMap { RegionalProjection(region: $0) }
+        savedProjection = newProjection
         self.mapWidth = map.width
         self.mapHeight = map.height
+        if let region = newProjection?.region, region != .custom {
+            bakedGeoRegionKey = region.rawValue
+        }
         self.bakedGeoDirty = true
         setNations(map: map, animated: animated)
         setCities(map: map)
+        scheduleRegionalGeoFeatures()
+    }
+
+    /// v42.1.8 按推演纪年更新历史山川水系名（可选接口；离主线程一次性准备并按年缓存）
+    func setHistoricalYear(_ year: Int?) {
+        guard geoHistoricalYear != year else { return }
+        geoHistoricalYear = year
+        if savedProjection != nil {
+            scheduleRegionalGeoFeatures()
+        }
     }
 
     /// v39.1.0：按当前真实地理分区更新名山大川、大洋海峡静态烘焙注记（非真实历史底图则自动清空）
@@ -448,9 +474,68 @@ final class MetalLabelRenderer {
         bakedGeoRegionKey = regionRaw
         bakedGeoDirty = true
         if regionRaw.isEmpty || regionRaw == HistoricalRegion.custom.rawValue {
+            geoGeneration &+= 1
+            geoRequestedKey = nil
+            geoCompletedKey = nil
+            preparedRegionalFeatures = nil
+            geoDetailGlyphs.removeAll(keepingCapacity: true)
+            geoRevision &+= 1
+            cityFrame = nil
             bakedGeoBuffer = nil
             bakedGeoVertexCount = 0
             bakedGeoDirty = false
+        } else if savedProjection != nil {
+            scheduleRegionalGeoFeatures()
+        }
+    }
+
+    /// 一次性离主线程准备当前战区山川水系标注；世界/区域切换立即递增 generation 丢弃过期回调。
+    private func scheduleRegionalGeoFeatures() {
+        let targetKey: RegionalFeatureLabels.RequestKey?
+        if let region = savedProjection?.region, region != .custom, mapWidth > 10, mapHeight > 10 {
+            targetKey = RegionalFeatureLabels.RequestKey(
+                region: region,
+                width: Int(mapWidth.rounded()),
+                height: Int(mapHeight.rounded()),
+                year: geoHistoricalYear
+            )
+        } else {
+            targetKey = nil
+        }
+
+        if targetKey == geoRequestedKey {
+            return
+        }
+
+        geoGeneration &+= 1
+        let generation = geoGeneration
+        geoRequestedKey = targetKey
+        geoCompletedKey = nil
+        preparedRegionalFeatures = nil
+        geoDetailGlyphs.removeAll(keepingCapacity: true)
+        geoRevision &+= 1
+        cityFrame = nil
+        bakedGeoDirty = true
+
+        guard let key = targetKey else { return }
+        if let cached = RegionalFeatureLabels.cached(for: key) {
+            preparedRegionalFeatures = cached
+            geoCompletedKey = key
+            geoRevision &+= 1
+            bakedGeoDirty = true
+            cityFrame = nil
+            return
+        }
+
+        RegionalFeatureLabels.prepareAsync(key: key) { [weak self] prepared in
+            guard let self, self.geoGeneration == generation, self.geoRequestedKey == key else { return }
+            self.preparedRegionalFeatures = prepared
+            self.geoCompletedKey = key
+            self.geoRevision &+= 1
+            self.bakedGeoDirty = true
+            self.cityFrame = nil
+            self.cityNeedsFrame = true
+            self.onGeoLabelsReady?()
         }
     }
 
@@ -528,9 +613,71 @@ final class MetalLabelRenderer {
             bakedGeoVertexCount = 0
             return
         }
+        scratchVerts.removeAll(keepingCapacity: true)
+
+        // 新版真实区域投影历史局：优先使用后台已一次性筛好的地名志远景宏观层（大山系/高原/平原/大洋大海）
+        if savedProjection != nil {
+            if let prepared = preparedRegionalFeatures, !prepared.macro.isEmpty {
+                for entry in prepared.macro {
+                    let s = entry.spine
+                    let spine = Spine2D(x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2)
+                    let isOcean = entry.kind == .sea && entry.text.hasSuffix("洋")
+                    let r: Float, g: Float, b: Float, alpha: Float, halo: Float
+                    switch entry.kind {
+                    case .sea:
+                        r = isOcean ? 0.16 : 0.17
+                        g = isOcean ? 0.34 : 0.36
+                        b = isOcean ? 0.43 : 0.45
+                        alpha = isOcean ? 0.46 : 0.44
+                        halo = isOcean ? 0.62 : 0.64
+                    case .landform:
+                        r = 0.27; g = 0.19; b = 0.11
+                        alpha = 0.50; halo = 0.78
+                    default:
+                        r = 0.16; g = 0.33; b = 0.45
+                        alpha = 0.44; halo = 0.66
+                    }
+                    // 若陆地宏观山脉/高原恰与大国国名中心近距离重合，适度提高显现像素门槛，保证远景先读国名、稍放大即显山川
+                    var effMinPx = entry.minPx
+                    if entry.kind == .landform {
+                        for n in nationItems where n.alpha > 0.2 {
+                            let reach = max(18.0, n.targetEm * Float(max(2, n.text.count)) * 0.45)
+                            if abs(entry.x - n.targetX) < reach && abs(entry.y - n.targetY) < max(14.0, n.targetEm * 0.9) {
+                                effMinPx = max(effMinPx, 10.2)
+                                break
+                            }
+                        }
+                    }
+                    emitCurvedWorldText(
+                        entry.text,
+                        spine: spine,
+                        worldEm: entry.worldEm,
+                        minPx: effMinPx,
+                        fillR: r, fillG: g, fillB: b,
+                        alpha: alpha,
+                        haloStrength: halo
+                    )
+                }
+                bakedGeoVertexCount = scratchVerts.count
+                if !scratchVerts.isEmpty {
+                    let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
+                    bakedGeoBuffer = device.makeBuffer(bytes: scratchVerts, length: byteLen, options: .storageModeShared)
+                } else {
+                    bakedGeoBuffer = nil
+                }
+                return
+            }
+            // 后台地名志仍在构建中：先留空等待就绪回调，避免重复烘焙旧静态表
+            if geoCompletedKey != geoRequestedKey {
+                bakedGeoBuffer = nil
+                bakedGeoVertexCount = 0
+                return
+            }
+            // 地名志缺失或当前战区无宏观条目时：用同一 RegionalProjection 稳妥回退静态世界山海表
+        }
+
         let w = Double(mapWidth), h = Double(mapHeight)
         let padX = mapWidth * 0.04, padY = mapHeight * 0.05
-        scratchVerts.removeAll(keepingCapacity: true)
         func project(_ lon: Double, _ lat: Double) -> (x: Double, y: Double)? {
             if let savedProjection { return savedProjection.point(lon: lon, lat: lat, width: w, height: h) }
             return HistoricalBasemaps.project(lon: lon, lat: lat, region: region, width: w, height: h)
@@ -899,6 +1046,7 @@ final class MetalLabelRenderer {
             cityFrame = nil
             bakedGeoDirty = true
             troopGlyphCache.removeAll(keepingCapacity: true)
+            geoDetailGlyphs.removeAll(keepingCapacity: true)
             for i in cityItems.indices { cityItems[i].cachedGlyphs = nil }
             bakedNationDirty = true
             let zeros = [UInt8](repeating: 0, count: atlasWidth * atlasHeight * 2)
@@ -1416,7 +1564,8 @@ final class MetalLabelRenderer {
         let frame = CityFrame(basis: b, cx: cx, cy: cy, scale: scale, width: vpW, height: vpH,
                               iconScale: iconScale, nameScale: nameScale, reveal: revealAlpha,
                               selection: selectedProvince, names: showCities, icons: showIcons,
-                              layout: labelLayout, density: legendDensity, lod: lod)
+                              layout: labelLayout, density: legendDensity, lod: lod,
+                              geoRevision: geoRevision)
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
         if cityFrame == frame {
             if cityVertexCount == 0 { return }
@@ -1560,6 +1709,7 @@ final class MetalLabelRenderer {
         }
 
         // 4) 8 方位动态网格无重叠城名排布 + 稳态锚点记忆 + 平滑 Alpha 过渡（彻底消灭文字闪烁！）
+        var newGlyphBudget = isInteracting ? 0 : 12
         if showCities && !candidates.isEmpty {
             let placed = MapLODLayout.placeLabels(
                 candidates: candidates,
@@ -1574,7 +1724,6 @@ final class MetalLabelRenderer {
             )
             var nextSticky = Set<Int>()
             nextSticky.reserveCapacity(placed.count)
-            var newGlyphBudget = isInteracting ? 0 : 12
             let fadeStep = min(1.0, dt * 6.5)
 
             for pl in placed {
@@ -1661,11 +1810,279 @@ final class MetalLabelRenderer {
             cityStickyIds.removeAll(keepingCapacity: true)
             cityLabelAlphas.removeAll(keepingCapacity: true)
         }
+
+        // 5) 近景真实地理江河、湖泊、海峡与次级山原标注（严格位于国名、城名、城徽与选区之后，绝不遮挡）
+        if showCities, savedProjection != nil, let detail = preparedRegionalFeatures?.detail, !detail.isEmpty {
+            emitDetailRegionalGeoLabels(
+                detail,
+                cx: cx, cy: cy,
+                halfW: halfW, halfH: halfH,
+                scale: scale,
+                vpW: vpW, vpH: vpH,
+                preoccupied: preoccupied,
+                project: project,
+                newGlyphBudget: &newGlyphBudget,
+                needsLayout: &needsLayout
+            )
+        }
+
         let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
         if !uploaded { drawnEmblems.clear() }
         if uploaded && !cityNeedsFrame && !needsLayout {
             cityVertexCount = scratchVerts.count
             cityFrame = frame
+        }
+    }
+
+    /// v42.1.8 近景江河/湖泊/海域/海峡分级避让绘制：
+    /// - 严格后置于国名（`preoccupied`）、城名/城徽/聚落/地标/镜头框（`cityTextGrid`），不修改 `cityTextGrid` 以免干扰兵牌避让；
+    /// - 河流沿 `RegionalFeatureLabels` 拟合的真实局部河线切线逐字排布，旋转视角自动保持左→右正向可读。
+    private func emitDetailRegionalGeoLabels(
+        _ detail: [RegionalFeatureLabels.Entry],
+        cx: Float, cy: Float,
+        halfW: Float, halfH: Float,
+        scale: Float,
+        vpW: Float, vpH: Float,
+        preoccupied: [MapLODLayout.ScreenRect],
+        project: (Float, Float) -> SIMD2<Float>,
+        newGlyphBudget: inout Int,
+        needsLayout: inout Bool
+    ) {
+        guard scale >= 1.15 && scale <= 22.0 else { return }
+        let dioramaFade: Float = scale <= 12.0 ? 1.0 : max(0.0, 1.0 - (scale - 12.0) / 10.0)
+        guard dioramaFade > 0.02 else { return }
+
+        geoTextGrid.clear()
+        for box in preoccupied {
+            geoTextGrid.insert(box)
+        }
+
+        let maxVisible = max(8, Int((26.0 * legendDensity.budgetMultiplier).rounded()))
+        var placedCount = 0
+
+        for entry in detail {
+            guard placedCount < maxVisible else { break }
+            guard scale >= entry.minScale else { continue }
+            let pad = max(24.0, entry.spine.span * 0.6)
+            if abs(entry.x - cx) > halfW + pad || abs(entry.y - cy) > halfH + pad { continue }
+
+            let spacingEm: Float = entry.kind == .river ? 0.14 : 0.07
+            let glyphBundle: (entries: [GlyphEntry], totalAdv: Float)
+            if let cached = geoDetailGlyphs[entry.id] {
+                glyphBundle = cached
+            } else {
+                var built: [GlyphEntry] = []
+                built.reserveCapacity(entry.text.count)
+                var adv: Float = 0
+                var incomplete = false
+                for ch in entry.text {
+                    if let hit = glyphs[ch] {
+                        built.append(hit)
+                        adv += hit.advanceEm
+                    } else if newGlyphBudget > 0 {
+                        newGlyphBudget -= 1
+                        if let g = ensureGlyph(ch) {
+                            built.append(g)
+                            adv += g.advanceEm
+                        }
+                    } else {
+                        incomplete = true
+                        break
+                    }
+                }
+                if incomplete {
+                    needsLayout = true
+                    if !isInteracting { cityNeedsFrame = true }
+                    continue
+                }
+                guard !built.isEmpty else { continue }
+                if built.count > 1 { adv += spacingEm * Float(built.count - 1) }
+                let bundle = (entries: built, totalAdv: adv)
+                geoDetailGlyphs[entry.id] = bundle
+                glyphBundle = bundle
+                needsLayout = true
+                cityNeedsFrame = true
+            }
+
+            let fadeIn = min(1.0, max(0.0, (scale - entry.minScale) / 0.55))
+            let r: Float, g: Float, b: Float, baseAlpha: Float, haloStrength: Float, fontPx: Float
+            switch entry.kind {
+            case .river:
+                r = 0.15; g = 0.33; b = 0.46
+                baseAlpha = 0.72; haloStrength = 0.84
+                fontPx = min(10.8, max(8.2, 7.6 + scale * 0.48))
+            case .lake, .sea, .strait:
+                r = 0.16; g = 0.35; b = 0.46
+                baseAlpha = 0.68; haloStrength = 0.80
+                fontPx = min(11.0, max(8.2, 7.8 + scale * 0.46))
+            case .landform:
+                r = 0.30; g = 0.21; b = 0.13
+                baseAlpha = 0.68; haloStrength = 0.82
+                fontPx = min(11.2, max(8.4, 8.0 + scale * 0.44))
+            default:
+                r = 0.22; g = 0.24; b = 0.26
+                baseAlpha = 0.62; haloStrength = 0.78
+                fontPx = min(10.4, max(8.2, 7.6 + scale * 0.42))
+            }
+            let alpha = baseAlpha * fadeIn * dioramaFade * revealAlpha
+            guard alpha > 0.02 else { continue }
+
+            let anchorScreen = project(entry.x - cx, entry.y - cy)
+            guard anchorScreen.x.isFinite && anchorScreen.y.isFinite else { continue }
+
+            let totalW = glyphBundle.totalAdv * fontPx
+            var drewCurved = false
+
+            if entry.hasPath {
+                let s = entry.spine
+                var p0 = project(s.x0 - cx, s.y0 - cy)
+                let p1 = project(s.x1 - cx, s.y1 - cy)
+                var p2 = project(s.x2 - cx, s.y2 - cy)
+                if p0.x > p2.x { swap(&p0, &p2) }
+
+                let steps = 12
+                var arcLen = [Float](repeating: 0, count: steps + 1)
+                var prev = p0
+                for i in 1...steps {
+                    let t = Float(i) / Float(steps)
+                    let u = 1.0 - t
+                    let cur = u * u * p0 + 2 * u * t * p1 + t * t * p2
+                    arcLen[i] = arcLen[i - 1] + hypot(cur.x - prev.x, cur.y - prev.y)
+                    prev = cur
+                }
+                let curveLen = arcLen[steps]
+                if curveLen >= max(18.0, totalW * 0.72) {
+                    var effSpacingEm = spacingEm
+                    let count = glyphBundle.entries.count
+                    if count > 1 && curveLen > totalW * 1.18 {
+                        let baseRawW = glyphBundle.entries.reduce(Float(0)) { $0 + $1.advanceEm } * fontPx
+                        let idealW = min(curveLen * 0.82, max(totalW, baseRawW * 1.48))
+                        let extra = (idealW - baseRawW) / Float(count - 1) / max(1.0, fontPx)
+                        effSpacingEm = max(spacingEm, min(0.38, extra))
+                    }
+                    let rawAdvSum = glyphBundle.entries.reduce(Float(0)) { $0 + $1.advanceEm }
+                    let effTotalW = (rawAdvSum + effSpacingEm * Float(max(0, count - 1))) * fontPx
+                    let startS = max(0, (curveLen - effTotalW) * 0.5)
+
+                    @inline(__always)
+                    func sampleScreenCurve(atArc sRaw: Float) -> (pt: SIMD2<Float>, ca: Float, sa: Float) {
+                        let clamped = max(0, min(curveLen, sRaw))
+                        var lo = 0
+                        while lo < steps - 1 && arcLen[lo + 1] < clamped { lo += 1 }
+                        let seg = max(1e-5, arcLen[lo + 1] - arcLen[lo])
+                        let frac = max(0, min(1, (clamped - arcLen[lo]) / seg))
+                        let t = (Float(lo) + frac) / Float(steps)
+                        let u = 1.0 - t
+                        let pt = u * u * p0 + 2 * u * t * p1 + t * t * p2
+                        var tangent = 2 * u * (p1 - p0) + 2 * t * (p2 - p1)
+                        let len = max(1e-5, hypot(tangent.x, tangent.y))
+                        tangent /= len
+                        if tangent.x < 0 { tangent = -tangent }
+                        let ang = max(-0.74, min(0.74, atan2(tangent.y, tangent.x)))
+                        return (pt, cos(ang), sin(ang))
+                    }
+
+                    struct PendingGlyph {
+                        let g: GlyphEntry
+                        let q00: SIMD2<Float>
+                        let q10: SIMD2<Float>
+                        let q01: SIMD2<Float>
+                        let q11: SIMD2<Float>
+                        let box: MapLODLayout.ScreenRect
+                    }
+
+                    var pending: [PendingGlyph] = []
+                    pending.reserveCapacity(count)
+                    var cursorS = startS
+                    var blocked = false
+                    let margin: Float = 3.5
+
+                    for g in glyphBundle.entries {
+                        let advW = g.advanceEm * fontPx
+                        if g.u1 > g.u0 {
+                            let sample = sampleScreenCurve(atArc: cursorS + advW * 0.5)
+                            let qw = g.widthEm * fontPx
+                            let qh = g.heightEm * fontPx
+                            let bx = g.bearingXEm * fontPx
+                            let lx0 = -advW * 0.5 - bx
+                            let lx1 = lx0 + qw
+                            let ly0 = -qh * 0.5
+                            let ly1 = qh * 0.5
+                            let ca = sample.ca, sa = sample.sa
+
+                            @inline(__always)
+                            func toScreen(_ lx: Float, _ ly: Float) -> SIMD2<Float> {
+                                SIMD2(sample.pt.x + lx * ca - ly * sa, sample.pt.y + lx * sa + ly * ca)
+                            }
+                            let q00 = toScreen(lx0, ly0)
+                            let q10 = toScreen(lx1, ly0)
+                            let q01 = toScreen(lx0, ly1)
+                            let q11 = toScreen(lx1, ly1)
+                            let minX = min(min(q00.x, q10.x), min(q01.x, q11.x)) - margin
+                            let maxX = max(max(q00.x, q10.x), max(q01.x, q11.x)) + margin
+                            let minY = min(min(q00.y, q10.y), min(q01.y, q11.y)) - margin
+                            let maxY = max(max(q00.y, q10.y), max(q01.y, q11.y)) + margin
+
+                            if minX < 4 || maxX > vpW - 4 || minY < 4 || maxY > vpH - 4 {
+                                blocked = true
+                                break
+                            }
+                            let rect = MapLODLayout.ScreenRect(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+                            if cityTextGrid.overlaps(rect) || geoTextGrid.overlaps(rect) {
+                                blocked = true
+                                break
+                            }
+                            pending.append(PendingGlyph(g: g, q00: q00, q10: q10, q01: q01, q11: q11, box: rect))
+                        }
+                        cursorS += advW + effSpacingEm * fontPx
+                    }
+
+                    if !blocked && !pending.isEmpty {
+                        for item in pending {
+                            geoTextGrid.insert(item.box)
+                            let o00 = item.q00 - anchorScreen
+                            let o10 = item.q10 - anchorScreen
+                            let o01 = item.q01 - anchorScreen
+                            let o11 = item.q11 - anchorScreen
+                            let v00 = LabelVertex(worldX: entry.x, worldY: entry.y, pxX: o00.x, pxY: o00.y, uvX: item.g.u0, uvY: item.g.v0, fillR: r, fillG: g, fillB: b, alpha: alpha, haloA: haloStrength, mode: 0, worldEm: 0, minPx: 0)
+                            let v10 = LabelVertex(worldX: entry.x, worldY: entry.y, pxX: o10.x, pxY: o10.y, uvX: item.g.u1, uvY: item.g.v0, fillR: r, fillG: g, fillB: b, alpha: alpha, haloA: haloStrength, mode: 0, worldEm: 0, minPx: 0)
+                            let v01 = LabelVertex(worldX: entry.x, worldY: entry.y, pxX: o01.x, pxY: o01.y, uvX: item.g.u0, uvY: item.g.v1, fillR: r, fillG: g, fillB: b, alpha: alpha, haloA: haloStrength, mode: 0, worldEm: 0, minPx: 0)
+                            let v11 = LabelVertex(worldX: entry.x, worldY: entry.y, pxX: o11.x, pxY: o11.y, uvX: item.g.u1, uvY: item.g.v1, fillR: r, fillG: g, fillB: b, alpha: alpha, haloA: haloStrength, mode: 0, worldEm: 0, minPx: 0)
+                            scratchVerts.append(v00); scratchVerts.append(v10); scratchVerts.append(v01)
+                            scratchVerts.append(v01); scratchVerts.append(v10); scratchVerts.append(v11)
+                        }
+                        placedCount += 1
+                        drewCurved = true
+                    } else if blocked {
+                        continue
+                    }
+                }
+            }
+
+            if !drewCurved {
+                let hw = totalW * 0.5 + 4.0
+                let hh = fontPx * 0.62 + 3.5
+                let minX = anchorScreen.x - hw
+                let maxX = anchorScreen.x + hw
+                let minY = anchorScreen.y - hh
+                let maxY = anchorScreen.y + hh
+                guard minX >= 4 && maxX <= vpW - 4 && minY >= 4 && maxY <= vpH - 4 else { continue }
+                let rect = MapLODLayout.ScreenRect(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+                if cityTextGrid.overlaps(rect) || geoTextGrid.overlaps(rect) { continue }
+                geoTextGrid.insert(rect)
+                emitGlyphEntries(
+                    glyphBundle.entries,
+                    totalAdv: glyphBundle.totalAdv,
+                    worldX: entry.x, worldY: entry.y,
+                    pxOffsetX: 0, pxOffsetY: 0,
+                    fontSizePx: fontPx,
+                    letterSpacingEm: spacingEm,
+                    fillR: r, fillG: g, fillB: b,
+                    alpha: alpha,
+                    haloStrength: haloStrength
+                )
+                placedCount += 1
+            }
         }
     }
 

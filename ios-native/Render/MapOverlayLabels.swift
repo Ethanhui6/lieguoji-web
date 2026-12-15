@@ -39,6 +39,11 @@ final class MapLabelsView: UIView {
         /// 上次完整避让排版相对世界坐标投影点的偏移量（用于高速拖动时按世界坐标精确零漂移跟地定位）。
         var screenOffsetX: Double = 0
         var screenOffsetY: Double = 0
+        /// v42.1.8 真实地理山川水系标注分级参数（仅 `!metalBackendActive` 回退层使用）
+        var isGeoFeature: Bool = false
+        var minScale: Double = 0
+        var maxPoints: Double = 900
+        var targetAlpha: CGFloat = 1
         init(text: String, x: Double, y: Double, mapEm: Double, fill: UIColor, stroke: UIColor, strokeWidth: Double, minPoints: Double, province: Int?) {
             self.text = text; self.x = x; self.y = y; self.mapEm = mapEm; self.fill = fill; self.stroke = stroke; self.strokeWidth = strokeWidth; self.minPoints = minPoints; self.province = province
         }
@@ -92,11 +97,22 @@ final class MapLabelsView: UIView {
     private var cities: [Label] = []
     private var capitalCityLabels: [Label] = []
     private var otherCityLabels: [Label] = []
+    /// v42.1.8 UIKit 回退层山川水系分级标注（Metal 接管时恒空且不派发后台任务）
+    private var geoLabels: [Label] = []
+    private var geoGeneration: UInt64 = 0
+    private var geoRegion: HistoricalRegion?
+    private var geoMapWidth: Int = 0
+    private var geoMapHeight: Int = 0
+    private var geoYear: Int?
+    private var geoRequestedKey: RegionalFeatureLabels.RequestKey?
 
     static func font(_ size: CGFloat) -> UIFont { UIFont(name: fontName, size: size) ?? .systemFont(ofSize: size, weight: .semibold) }
 
     init(map: WorldMap) {
         super.init(frame: .zero)
+        geoRegion = map.meta.regionalMapRegion
+        geoMapWidth = Int(map.width.rounded())
+        geoMapHeight = Int(map.height.rounded())
         let unit = Double(MapLayers.fontUnit)
         nations = Self.nationLabels(map, unit: unit, full: true)
         cities = Self.cityLabels(map)
@@ -105,6 +121,107 @@ final class MapLabelsView: UIView {
         for l in cities + nations { l.view.isHidden = true; addSubview(l.view) }
         setSeals(map)
         rebuildStamps(map)
+    }
+
+    /// v42.1.8 按推演纪年更新回退层历史山川水系名（Metal 模式下自动跳过）
+    func setHistoricalYear(_ year: Int?) {
+        guard geoYear != year else { return }
+        geoYear = year
+        if !metalBackendActive {
+            prepareGeoLabelsIfNeeded()
+        }
+    }
+
+    private func clearGeoLabels() {
+        geoGeneration &+= 1
+        geoRequestedKey = nil
+        if !geoLabels.isEmpty {
+            for l in geoLabels { l.view.removeFromSuperview() }
+            geoLabels.removeAll(keepingCapacity: false)
+            visibleCacheValid = false
+        }
+    }
+
+    private func prepareGeoLabelsIfNeeded() {
+        guard !metalBackendActive else {
+            clearGeoLabels()
+            return
+        }
+        guard let region = geoRegion, region != .custom, geoMapWidth > 10, geoMapHeight > 10 else {
+            clearGeoLabels()
+            return
+        }
+        let key = RegionalFeatureLabels.RequestKey(
+            region: region,
+            width: geoMapWidth,
+            height: geoMapHeight,
+            year: geoYear
+        )
+        guard key != geoRequestedKey else { return }
+        geoGeneration &+= 1
+        let generation = geoGeneration
+        geoRequestedKey = key
+
+        if let cached = RegionalFeatureLabels.cached(for: key) {
+            applyPreparedGeoLabels(cached)
+            return
+        }
+
+        RegionalFeatureLabels.prepareAsync(key: key) { [weak self] prepared in
+            guard let self,
+                  !self.metalBackendActive,
+                  self.geoGeneration == generation,
+                  self.geoRequestedKey == key else { return }
+            self.applyPreparedGeoLabels(prepared)
+            self.refreshSoon()
+        }
+    }
+
+    private func applyPreparedGeoLabels(_ prepared: RegionalFeatureLabels.PreparedSet?) {
+        for l in geoLabels { l.view.removeFromSuperview() }
+        geoLabels.removeAll(keepingCapacity: false)
+        guard !metalBackendActive, let prepared, !prepared.isEmpty else {
+            visibleCacheValid = false
+            return
+        }
+        let halo = UIColor(red: 0xF8 / 255.0, green: 0xF0 / 255.0, blue: 0xDF / 255.0, alpha: 0.78)
+        let landformInk = UIColor(red: 0.28, green: 0.20, blue: 0.12, alpha: 1)
+        let waterInk = UIColor(red: 0.16, green: 0.34, blue: 0.45, alpha: 1)
+
+        func makeGeoLabel(_ entry: RegionalFeatureLabels.Entry) -> Label {
+            let isWater = entry.kind != .landform
+            let l = Label(
+                text: entry.text,
+                x: Double(entry.x),
+                y: Double(entry.y),
+                mapEm: Double(entry.worldEm),
+                fill: isWater ? waterInk : landformInk,
+                stroke: halo,
+                strokeWidth: 5.5 / 64,
+                minPoints: Double(entry.minPx),
+                province: nil
+            )
+            l.isGeoFeature = true
+            l.minScale = Double(entry.minScale)
+            l.maxPoints = entry.isMacro ? 20.0 : 12.5
+            l.targetAlpha = entry.isMacro ? 0.54 : 0.72
+            if entry.hasPath {
+                var ang = Double(entry.spine.angle)
+                if ang > .pi / 2 { ang -= .pi }
+                if ang < -.pi / 2 { ang += .pi }
+                l.angle = max(-0.62, min(0.62, ang))
+            }
+            l.view.isHidden = true
+            insertSubview(l.view, at: 0)
+            return l
+        }
+
+        var built: [Label] = []
+        built.reserveCapacity(prepared.macro.count + prepared.detail.count)
+        for entry in prepared.macro { built.append(makeGeoLabel(entry)) }
+        for entry in prepared.detail { built.append(makeGeoLabel(entry)) }
+        geoLabels = built
+        visibleCacheValid = false
     }
     private func rebuildStamps(_ map: WorldMap) {
         // 保持王都双圈城徽（Metal cityIcons）与朱红都城名清晰纯粹，不再叠加与城圈撞位发糊的额外小印记。
@@ -283,6 +400,9 @@ final class MapLabelsView: UIView {
                 for l in nations { l.view.removeFromSuperview() }
                 for l in cities { l.view.removeFromSuperview() }
                 nations = []; cities = []; capitalCityLabels = []; otherCityLabels = []
+                clearGeoLabels()
+            } else {
+                prepareGeoLabelsIfNeeded()
             }
         }
     }
@@ -448,6 +568,11 @@ final class MapLabelsView: UIView {
                 let cx = at.x + l.screenOffsetX, cy = at.y + l.screenOffsetY
                 if cx.isFinite && cy.isFinite { l.view.layer.position = CGPoint(x: cx, y: cy) }
             }
+            for l in geoLabels where !l.view.isHidden {
+                let at = camera.toScreen(x: l.x, y: l.y, viewport: vp)
+                let cx = at.x + l.screenOffsetX, cy = at.y + l.screenOffsetY
+                if cx.isFinite && cy.isFinite { l.view.layer.position = CGPoint(x: cx, y: cy) }
+            }
         }
     }
 
@@ -488,6 +613,10 @@ final class MapLabelsView: UIView {
                 l.view.layer.position = CGPoint(x: pos.x + dx, y: pos.y + dy)
             }
             for l in cities where !l.view.isHidden {
+                let pos = l.view.layer.position
+                l.view.layer.position = CGPoint(x: pos.x + dx, y: pos.y + dy)
+            }
+            for l in geoLabels where !l.view.isHidden {
                 let pos = l.view.layer.position
                 l.view.layer.position = CGPoint(x: pos.x + dx, y: pos.y + dy)
             }
@@ -582,6 +711,7 @@ final class MapLabelsView: UIView {
             visiblePictures.append(p)
         }
         if !metalBackendActive {
+            prepareGeoLabelsIfNeeded()
             if !showCities { for l in cities { l.view.isHidden = true } }
             // The capitals' rings are kept clear first (with a little margin), and the capitals' names are
             // placed before the state names: a state's name gives way instead of covering its capital.
@@ -625,12 +755,26 @@ final class MapLabelsView: UIView {
         }
         func layoutGroup(_ group: [Label]) {
         for l in group {
+            let isNationLike = (l.province == nil && !l.isGeoFeature)
+            if l.isGeoFeature {
+                if !showCities && l.minScale >= 1.1 {
+                    if !l.view.isHidden { l.view.isHidden = true }
+                    continue
+                }
+                if (l.minScale > 0 && camera.scale < l.minScale) || camera.scale > 18.0 {
+                    if !l.view.isHidden { l.view.isHidden = true }
+                    continue
+                }
+            }
             // 视锥预剔除（多州大图 200+ 城池直接 O(1) 跳过屏外与远景极小城名）
             if l.x < visMinX || l.x > visMaxX || l.y < visMinY || l.y > visMaxY {
                 if !l.view.isHidden { l.view.isHidden = true }
                 continue
             }
-            var points = l.mapEm * camera.scale * (l.province == nil ? nameScale : 1)
+            var points = l.mapEm * camera.scale * (isNationLike ? nameScale : 1)
+            if l.isGeoFeature {
+                points = min(l.maxPoints, points)
+            }
             let minimum = l.view.isHidden ? l.minPoints : l.minPoints * 0.88
             if points < l.floorPoints, points >= 5.5, l.anchorY != nil { points = l.floorPoints }
             if !points.isFinite || points < minimum || points >= 900 {
@@ -661,7 +805,7 @@ final class MapLabelsView: UIView {
             guard l.rendered > 0 else { l.view.isHidden = true; continue }
             var k = CGFloat(points / l.rendered)
             let image = l.view.image?.size ?? .zero
-            var box = Box(x: CGFloat(p.x), y: CGFloat(p.y), halfW: image.width * k / 2, halfH: image.height * k / 2, cosine: CGFloat(cos(l.angle)), sine: CGFloat(sin(l.angle)), nation: l.province == nil, text: l.text)
+            var box = Box(x: CGFloat(p.x), y: CGFloat(p.y), halfW: image.width * k / 2, halfH: image.height * k / 2, cosine: CGFloat(cos(l.angle)), sine: CGFloat(sin(l.angle)), nation: isNationLike, text: l.text)
             let margin: CGFloat = l.view.isHidden ? 6 : 0
             if blocked(box, margin: margin) {
                 if let anchor = l.anchorY {
@@ -671,7 +815,7 @@ final class MapLabelsView: UIView {
                     box = Box(x: CGFloat(p.x), y: CGFloat(below), halfW: box.halfW, halfH: box.halfH, cosine: box.cosine, sine: box.sine, nation: box.nation, text: box.text)
                     if blocked(box, margin: margin) { l.view.isHidden = true; continue }
                     p = (x: p.x, y: below)
-                } else if l.province == nil {
+                } else if isNationLike {
                     // v10.1.0 国名锚定不动：仅允许原位轻缩或极小垂直避让都城圈，彻底禁用左右平移（杜绝松手 settle 后国名左右跳动！）
                     var placedFallback = false
                     let stepY = min(18.0, max(8.0, Double(box.halfH) * 0.85 + max(ring, 3) + 2))
@@ -712,7 +856,7 @@ final class MapLabelsView: UIView {
                     l.view.isHidden = true; continue
                 }
             }
-            if l.province == nil { placedNationTexts.insert(l.text) }
+            if isNationLike { placedNationTexts.insert(l.text) }
             place(box)
             let baseScreen = camera.toScreen(x: l.x, y: l.anchorY ?? l.y, viewport: vp)
             l.screenOffsetX = p.x - baseScreen.x
@@ -720,17 +864,18 @@ final class MapLabelsView: UIView {
             // 已处在外层单次无动画 CATransaction 内，直接写 CALayer transform 与连续浮点 position（零嵌套事务开销）
             l.view.layer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(l.angle)).scaledBy(x: k, y: k))
             l.view.layer.position = CGPoint(x: p.x, y: p.y)
+            let goalAlpha = l.targetAlpha
             if l.view.isHidden {
                 // A name that gave way comes back softly. 缩放时一帧里冒出很多名字：只给前十二个起淡入动画，其余直接显示。
                 l.view.isHidden = false
-                if l.province == nil { Self.namesFadedIn += 1 }
+                if isNationLike { Self.namesFadedIn += 1 }
                 appeared += 1
                 if appeared <= 12 || Self.legacy {
                     l.view.alpha = 0
-                    UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { l.view.alpha = 1 }
-                } else { l.view.alpha = 1 }
-            } else if l.view.alpha < 0.99 && (l.view.layer.animationKeys()?.isEmpty ?? true) {
-                l.view.alpha = 1
+                    UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { l.view.alpha = goalAlpha }
+                } else { l.view.alpha = goalAlpha }
+            } else if abs(l.view.alpha - goalAlpha) > 0.01 && (l.view.layer.animationKeys()?.isEmpty ?? true) {
+                l.view.alpha = goalAlpha
             }
             visibleLabels.append(l)
         }
@@ -740,8 +885,9 @@ final class MapLabelsView: UIView {
             layoutGroup(nations)
             layoutGroup(capitalNames)
             layoutGroup(otherCities)
+            layoutGroup(geoLabels)
         } else {
-            for l in nations + cities where !l.view.isHidden { l.view.isHidden = true }
+            for l in nations + cities + geoLabels where !l.view.isHidden { l.view.isHidden = true }
         }
         visibleCacheValid = true
     }

@@ -5,6 +5,70 @@ import LieguojiCore
 
 @main enum RegionalCreationProbe {
     static func report(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
+    // Optional per-scenario diagnostics use the same decoded map and picker as the round trip.
+    // A legacy raster's extent is not a historical border. Count out-of-frame land separately
+    // from the cells still lacking an owner after province generation.
+    private struct Capital: Encodable {
+        let id, name, actualName: String
+        let lon, lat: Double
+        let placedLon, placedLat, shiftKm: Double?
+        let origin: String
+        let sameProvince: Bool
+    }
+    private struct Survey: Encodable {
+        let id, region, tier: String
+        let land, outsideLegacy, unowned, outsideUnowned, unprojectable: Int
+        let capitals: [Capital]
+    }
+    static func survey(_ out: URL, _ sc: HistoricalScenario, _ tier: MapResolutionTier,
+                       _ field: RegionalPlayfield, _ map: WorldMap) throws {
+        let region = sc.region, width = Double(map.width), height = Double(map.height)
+        var land = 0, extra = 0, unowned = 0, unclaimed = 0, unknown = 0
+        for i in map.elevation.indices where map.isLand(i) {
+            land += 1
+            let empty = map.nation(ofCell: i) == nil
+            if empty { unowned += 1 }
+            guard let ll = field.projection.coordinates(x: Double(map.sites[2 * i]), y: Double(map.sites[2 * i + 1]),
+                                                        width: width, height: height) else {
+                unknown += 1
+                continue
+            }
+            if !(region.lonMin...region.lonMax).contains(ll.lon) || !(region.latMin...region.latMax).contains(ll.lat) {
+                extra += 1
+                if empty { unclaimed += 1 }
+            }
+        }
+        precondition(map.meta.nations.count == sc.nations.count)
+        let picker = CellPicker(map: map)
+        let locations = zip(sc.nations, map.meta.nations).map { spec, state -> Capital in
+            let city = map.meta.cities[state.capital]
+            let ll = field.projection.coordinates(x: Double(city.x), y: Double(city.y), width: width, height: height)
+            let km = ll.map { point -> Double in
+                let rad = Double.pi / 180
+                let dx = sin((point.lon - spec.capitalLon) * rad * 0.5)
+                let dy = sin((point.lat - spec.capitalLat) * rad * 0.5)
+                let h = dy * dy + cos(point.lat * rad) * cos(spec.capitalLat * rad) * dx * dx
+                return 12_742.0 * asin(sqrt(min(1.0, max(0.0, h))))
+            }
+            let home = field.projection.point(lon: spec.capitalLon, lat: spec.capitalLat, width: width, height: height)
+                .flatMap { picker.cell(atX: Float($0.x), y: Float($0.y)) }
+            let origin = home.map { cell in
+                guard map.isLand(cell) else { return "water" }
+                return map.nation(ofCell: cell).map { sc.nations[$0].id } ?? "unowned"
+            } ?? "outside"
+            return Capital(id: spec.id, name: spec.capitalName, actualName: city.name,
+                           lon: spec.capitalLon, lat: spec.capitalLat, placedLon: ll?.lon, placedLat: ll?.lat, shiftKm: km,
+                           origin: origin, sameProvince: home.map { Int(map.province[$0]) == city.province } ?? false)
+        }
+        let survey = Survey(id: sc.id, region: region.rawValue, tier: tier.rawValue,
+                            land: land, outsideLegacy: extra, unowned: unowned, outsideUnowned: unclaimed,
+                            unprojectable: unknown, capitals: locations)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try encoder.encode(survey).write(to: out.appendingPathComponent("\(sc.id)-\(tier.rawValue).json"), options: .atomic)
+    }
+
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let atlas = root.appendingPathComponent("HistoricalAtlas")
@@ -79,6 +143,9 @@ import LieguojiCore
                 precondition(restored.meta.regionalMapRegion == region && map.meta.regionalMapRegion == region)
                 precondition(restored.elevation == map.elevation && restored.province == map.province)
                 precondition(map.elevation.indices.allSatisfy { restored.nation(ofCell: $0) == map.nation(ofCell: $0) })
+                if let path = ProcessInfo.processInfo.environment["LGJ_SITE_AUDIT_DIR"], !path.isEmpty {
+                    try survey(URL(fileURLWithPath: path, isDirectory: true), sc, tier, field, restored)
+                }
                 guard let graph = built.travelGraph, let start = graph.provinces.firstIndex(where: { $0 >= 0 }),
                       let end = graph.provinces.lastIndex(where: { $0 >= 0 && $0 != graph.provinces[start] }) else {
                     fatalError("Missing travel graph")

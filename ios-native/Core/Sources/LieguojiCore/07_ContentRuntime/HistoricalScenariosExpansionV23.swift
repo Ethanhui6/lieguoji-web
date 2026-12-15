@@ -261,7 +261,7 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "portugal_macau", name: "葡属澳门", shortName: "澳", color: "#3A7D5C",
                 culture: "portuguese", religion: "catholic", polity: "Republic", style: "protectorate",
-                capitalLon: 113.48, capitalLat: 22.12, capitalName: "澳门",
+                capitalLon: 113.536389, capitalLat: 22.191111, capitalName: "澳门",
                 anchors: [],
                 rulerName: "巴波沙", rulerTitle: "澳门总督",
                 rulerMilitary: 58, rulerAdmin: 74, rulerDiplo: 78, rulerCharisma: 70,

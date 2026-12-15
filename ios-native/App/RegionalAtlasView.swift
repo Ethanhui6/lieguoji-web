@@ -459,8 +459,10 @@ struct RegionalAtlasView: View {
                     hit = .capital(i)
                 }
             }
-            if hit == nil, showsAnchors(for: camera.zoom) {
-                var bestAnchor: CGFloat = 20
+            if showsAnchors(for: camera.zoom) {
+                // A nearby capital must not swallow a direct tap on a separate
+                // stronghold. Capitals still win a tie or an overlapping dot.
+                var bestAnchor: CGFloat = min(20, bestCapital - 2)
                 for (i, anchor) in art.anchors.enumerated() {
                     let dot = camera.locate(anchor.position, size, art.aspect)
                     guard viewport.contains(dot) else { continue }

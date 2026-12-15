@@ -159,7 +159,7 @@ struct ScenarioMapInputIdentity: Equatable, Sendable {
         }
         // The same installed atlas can now be sampled against a different
         // bundled coastline. Invalidate both old snapshots and thumbnails.
-        if sc.usesRegionalCoastline { string("LGC1-playfield1-" + (Self.coastIDs[sc.region] ?? "fallback")) }
+        if sc.usesRegionalCoastline { string("LGC1-playfield2-" + (Self.coastIDs[sc.region] ?? "fallback")) }
         number(sc.provinceCount)
         number(sc.year)
         number(sc.startMonth)

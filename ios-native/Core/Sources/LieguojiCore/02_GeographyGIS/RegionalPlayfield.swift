@@ -4,6 +4,8 @@ import Foundation
 /// jobs, legacy imports, the editor and pre-existing saves retain their frames.
 public struct RegionalPlayfield: Sendable {
     public let projection: RegionalProjection
+    let coast: RegionalCoastline
+    let capitalCells: [Int: Int]
     public let heights: [UInt8]
     public let geography: HistoricalBasemaps.BakedScenarioGIS?
     let scenarioID: String
@@ -24,6 +26,7 @@ public struct RegionalPlayfield: Sendable {
         guard current == nil, let atlas, !doc.points.isEmpty, doc.width > 0, doc.height > 0,
               let coast = RegionalCoastline.map(for: scenario, atlas: atlas) else { return nil }
         let p = coast.projection, region = p.region, n = doc.points.count
+        let extensionMap = RegionalHistoricalExtent(scenario, atlas: atlas)
         let relief = RegionalElevationRaster(atlas: atlas, region: region)
         let direct = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: n)
         let source = direct.flatMap { $0.nationCount == scenario.nations.count ? $0 : nil }
@@ -55,6 +58,9 @@ public struct RegionalPlayfield: Sendable {
                         owners[i] = source.ownerMask[j]
                         density[i] = source.popDensity[j]
                     }
+                } else if grid != nil, let owner = extensionMap?.owner(lon: ll.lon, lat: ll.lat) {
+                    // The source gives political control only. No population estimate.
+                    owners[i] = owner
                 }
             }
         }
@@ -62,6 +68,7 @@ public struct RegionalPlayfield: Sendable {
         // only if the point itself is verified dry by the coastline dataset.
         let pitch = sqrt(doc.width * doc.height / Double(n))
         var reserved = Set<Int>()
+        var capitalCells = [Int: Int]()
         func pin(_ lon: Double, _ lat: Double, owner: Int?, isCapital: Bool = false) {
             guard let point = p.point(lon: lon, lat: lat, width: doc.width, height: doc.height) else { return }
             let dry = coast.surface(lon: lon, lat: lat) == .land
@@ -77,12 +84,17 @@ public struct RegionalPlayfield: Sendable {
                     waterD = d
                 }
             }
-            guard let i = land ?? water else { return }
+            // Preserve a verified island or coastal seat in the cell that actually
+            // contains it, even if the next cell happens to be mainland. Never use
+            // a water sample as evidence for reclaiming a cell.
+            let preferSeat = isCapital && dry && waterD < landD && water != nil
+            guard let i = preferSeat ? water : (land ?? water) else { return }
             if elevation[i] < 20 { elevation[i] = max(23, relief.sample(lon, lat)); owners[i] = -2 }
             if let owner, grid != nil, let index = Int8(exactly: owner), isCapital || owners[i] == -2 {
                 owners[i] = index
                 density[i] = max(10, density[i])
                 reserved.insert(i)
+                if isCapital { capitalCells[owner] = i }
             }
         }
         for (index, nation) in scenario.nations.enumerated() {
@@ -96,7 +108,7 @@ public struct RegionalPlayfield: Sendable {
         let gis = grid == nil ? nil : HistoricalBasemaps.BakedScenarioGIS(
             id: scenario.id, region: region.rawValue, nationCount: scenario.nations.count,
             ownerMask: owners, popDensity: density)
-        return Self(projection: p, heights: elevation, geography: gis, scenarioID: scenario.id)
+        return Self(projection: p, coast: coast, capitalCells: capitalCells, heights: elevation, geography: gis, scenarioID: scenario.id)
     }
 
 }

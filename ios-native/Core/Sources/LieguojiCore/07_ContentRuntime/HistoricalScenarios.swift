@@ -634,7 +634,7 @@ public enum HistoricalScenarios {
         ("高山", 137.25, 36.15), ("冈崎", 137.16, 34.95), ("吉田", 137.39, 34.77), ("滨松", 137.73, 34.71),
         ("挂川", 138.01, 34.77), ("曳马", 137.72, 34.72), ("骏府", 138.38, 34.98), ("沼津", 138.86, 35.10),
         ("韮山", 138.96, 35.05), ("踯躅崎馆", 138.58, 35.69), ("甲府", 138.57, 35.66), ("岩殿", 138.95, 35.62),
-        ("诹访", 138.11, 36.04), ("高远", 138.06, 35.83), ("松本", 137.97, 36.24), ("上田", 138.25, 36.40),
+        ("诹访", 138.149006, 36.008835), ("高远", 138.06, 35.83), ("松本", 137.97, 36.24), ("上田", 138.25, 36.40),
         ("海津", 138.20, 36.56), ("小诸", 138.42, 36.33), ("饭田", 137.82, 35.51),
         ("春日山", 138.20, 37.14), ("直江津", 138.24, 37.17), ("新发田", 139.33, 37.95), ("长冈", 138.85, 37.45),
         ("村上", 139.48, 38.22), ("佐渡相川", 138.24, 38.04), ("富山", 137.21, 36.70), ("鱼津", 137.40, 36.82),
@@ -3489,7 +3489,8 @@ public enum HistoricalScenarios {
                 culture: "japanese", religion: "buddhism", polity: "Kingdom", style: "feudal",
                 capitalLon: 138.57, capitalLat: 35.66, capitalName: "甲府",
                 anchors: [
-                    HistoricalAnchor(lon: 138.11, lat: 36.04, provinceName: "诹访", weight: 0.95),
+                    // 1560 年以武田家控制的上原城为诹访据点。出处见 HistoricalAtlas/Coasts/SOURCES.md。
+                    HistoricalAnchor(lon: 138.149006, lat: 36.008835, provinceName: "诹访", weight: 0.95),
                     HistoricalAnchor(lon: 138.20, lat: 36.56, provinceName: "海津", weight: 1.0),
                     HistoricalAnchor(lon: 137.97, lat: 36.24, provinceName: "松本", weight: 0.95),
                 ],
@@ -3824,7 +3825,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 32.0, lat: 54.8, provinceName: "斯摩棱斯克", weight: 1.3),
                     HistoricalAnchor(lon: 46.0, lat: 55.8, provinceName: "喀山", weight: 1.6),
                     HistoricalAnchor(lon: 30.7, lat: 46.5, provinceName: "敖德萨", weight: 1.25),
-                    HistoricalAnchor(lon: 25.0, lat: 60.2, provinceName: "赫尔辛基", weight: 1.35),
+                    HistoricalAnchor(lon: 24.93545, lat: 60.16952, provinceName: "赫尔辛福斯", weight: 1.35),
                     HistoricalAnchor(lon: 24.1, lat: 56.9, provinceName: "里加", weight: 1.15),
                     HistoricalAnchor(lon: 39.7, lat: 47.2, provinceName: "顿河畔罗斯托夫", weight: 1.5),
                     HistoricalAnchor(lon: 44.8, lat: 41.7, provinceName: "第比利斯", weight: 1.35),
@@ -3895,7 +3896,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "portugal", name: "葡萄牙王国", shortName: "葡", color: "#1E8449",
                 culture: "portuguese", religion: "catholic", polity: "Kingdom", style: "absolute",
-                capitalLon: -9.1, capitalLat: 38.7, capitalName: "里斯本",
+                capitalLon: -9.1498, capitalLat: 38.72509, capitalName: "里斯本",
                 anchors: [
                     HistoricalAnchor(lon: -8.6, lat: 41.1, provinceName: "波尔图", weight: 0.9),
                     HistoricalAnchor(lon: -8.0, lat: 37.0, provinceName: "法鲁", weight: 0.85),
@@ -3938,9 +3939,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦-挪威", shortName: "丹", color: "#A93226",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "absolute",
-                capitalLon: 12.6, capitalLat: 55.7, capitalName: "哥本哈根",
+                capitalLon: 12.56553, capitalLat: 55.67594, capitalName: "哥本哈根",
                 anchors: [
-                    HistoricalAnchor(lon: 10.7, lat: 59.9, provinceName: "奥斯陆", weight: 1.25),
+                    HistoricalAnchor(lon: 10.74609, lat: 59.91273, provinceName: "克里斯蒂安尼亚", weight: 1.25),
                     HistoricalAnchor(lon: 5.3, lat: 60.4, provinceName: "卑尔根", weight: 1.2),
                     HistoricalAnchor(lon: 10.4, lat: 63.4, provinceName: "特隆赫姆", weight: 1.3),
                 ],
@@ -4071,7 +4072,7 @@ public enum HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 37.6, lat: 55.8, provinceName: "莫斯科", weight: 1.5),
                     HistoricalAnchor(lon: 21.0, lat: 52.2, provinceName: "华沙", weight: 1.1),
-                    HistoricalAnchor(lon: 25.0, lat: 60.2, provinceName: "赫尔辛基", weight: 1.3),
+                    HistoricalAnchor(lon: 24.93545, lat: 60.16952, provinceName: "赫尔辛福斯", weight: 1.3),
                     HistoricalAnchor(lon: 24.1, lat: 56.9, provinceName: "里加", weight: 1.1),
                     HistoricalAnchor(lon: 27.6, lat: 53.9, provinceName: "明斯克", weight: 1.2),
                     HistoricalAnchor(lon: 30.5, lat: 50.4, provinceName: "基辅", weight: 1.3),
@@ -4196,7 +4197,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "norway", name: "挪威王国", shortName: "挪", color: "#9E3B3B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 10.7, capitalLat: 59.9, capitalName: "奥斯陆",
+                capitalLon: 10.74609, capitalLat: 59.91273, capitalName: "克里斯蒂安尼亚",
                 anchors: [
                     HistoricalAnchor(lon: 5.3, lat: 60.4, provinceName: "卑尔根", weight: 1.1),
                     HistoricalAnchor(lon: 10.4, lat: 63.4, provinceName: "特隆赫姆", weight: 1.2),
@@ -4208,7 +4209,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 12.57, capitalLat: 55.68, capitalName: "哥本哈根",
+                capitalLon: 12.56553, capitalLat: 55.67594, capitalName: "哥本哈根",
                 anchors: [
                     HistoricalAnchor(lon: 10.21, lat: 56.16, provinceName: "奥胡斯", weight: 0.78),
                 ],
@@ -4657,7 +4658,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "finland", name: "芬兰共和国", shortName: "芬", color: "#76A5AF",
                 culture: "norse", religion: "protestant", polity: "Republic", style: "presidential",
-                capitalLon: 25.0, capitalLat: 60.2, capitalName: "赫尔辛基",
+                capitalLon: 24.93545, capitalLat: 60.16952, capitalName: "赫尔辛基",
                 anchors: [
                     HistoricalAnchor(lon: 23.8, lat: 61.5, provinceName: "坦佩雷", weight: 1.05),
                     HistoricalAnchor(lon: 25.5, lat: 65.0, provinceName: "奥卢", weight: 1.25),
@@ -4683,7 +4684,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "norway", name: "挪威王国", shortName: "挪", color: "#9E3B3B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 10.7, capitalLat: 59.9, capitalName: "奥斯陆",
+                capitalLon: 10.74609, capitalLat: 59.91273, capitalName: "奥斯陆",
                 anchors: [
                     HistoricalAnchor(lon: 5.3, lat: 60.4, provinceName: "卑尔根", weight: 1.1),
                     HistoricalAnchor(lon: 10.4, lat: 63.4, provinceName: "特隆赫姆", weight: 1.2),
@@ -4805,7 +4806,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 12.57, capitalLat: 55.68, capitalName: "哥本哈根",
+                capitalLon: 12.56553, capitalLat: 55.67594, capitalName: "哥本哈根",
                 anchors: [
                     HistoricalAnchor(lon: 10.21, lat: 56.16, provinceName: "奥胡斯", weight: 0.78),
                 ],
@@ -5044,7 +5045,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "finland", name: "芬兰共和国", shortName: "芬", color: "#6FA8DC",
                 culture: "norse", religion: "protestant", polity: "Republic", style: "presidential",
-                capitalLon: 25.0, capitalLat: 60.2, capitalName: "赫尔辛基",
+                capitalLon: 24.93545, capitalLat: 60.16952, capitalName: "赫尔辛基",
                 anchors: [
                     HistoricalAnchor(lon: 25.5, lat: 65.0, provinceName: "奥卢", weight: 1.2),
                     HistoricalAnchor(lon: 28.7, lat: 60.7, provinceName: "维堡", weight: 0.95),
@@ -5070,7 +5071,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "norway", name: "挪威王国", shortName: "挪", color: "#9E3B3B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 10.7, capitalLat: 59.9, capitalName: "奥斯陆",
+                capitalLon: 10.74609, capitalLat: 59.91273, capitalName: "奥斯陆",
                 anchors: [
                     HistoricalAnchor(lon: 5.3, lat: 60.4, provinceName: "卑尔根", weight: 1.1),
                     HistoricalAnchor(lon: 10.4, lat: 63.4, provinceName: "特隆赫姆", weight: 1.2),
@@ -5193,7 +5194,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 12.57, capitalLat: 55.68, capitalName: "哥本哈根",
+                capitalLon: 12.56553, capitalLat: 55.67594, capitalName: "哥本哈根",
                 anchors: [
                     HistoricalAnchor(lon: 10.21, lat: 56.16, provinceName: "奥胡斯", weight: 0.78),
                 ],

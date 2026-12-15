@@ -867,6 +867,40 @@ public enum NativeCreation {
                     }
                 }
             }
+            // Clipped shore triangles and a province's selectable cells can
+            // disagree near an edge. Try the closest point just inside each
+            // reachable edge before accepting a distant cell centre.
+            if isCapital, let field = RegionalPlayfield.current, bestDistance > 0.001 {
+                func refine(_ point: TravelPoint) {
+                    guard hypot(target.x - point.x, target.y - point.y) < bestDistance,
+                          let ll = field.projection.coordinates(x: point.x, y: point.y, width: width, height: height),
+                          field.coast.surface(lon: ll.lon, lat: ll.lat) == .land else { return }
+                    consider(point)
+                }
+                if let safe = bestPoint {
+                    for step in 1..<16 {
+                        let t = Double(step) / 16
+                        refine(TravelPoint(x: target.x + (safe.x - target.x) * t,
+                                           y: target.y + (safe.y - target.y) * t))
+                    }
+                }
+                let tx = target.x * scale, ty = target.y * scale
+                for face in queue where reachable.isEmpty || reachable.contains(face.id) {
+                    guard var a = face.polygon.last else { continue }
+                    for b in face.polygon {
+                        let dx = b.x - a.x, dy = b.y - a.y
+                        let ratio = ((tx - a.x) * dx + (ty - a.y) * dy) / max(dx * dx + dy * dy, 1e-12)
+                        let t = min(1.0, max(0.0, ratio))
+                        let x = a.x + dx * t, y = a.y + dy * t
+                        a = b
+                        guard hypot(tx - x, ty - y) < bestDistance * scale else { continue }
+                        for inset in [0.015, 0.25] {
+                            refine(TravelPoint(x: (x + (face.center.x - x) * inset) / scale,
+                                               y: (y + (face.center.y - y) * inset) / scale))
+                        }
+                    }
+                }
+            }
             if let chosen = bestPoint {
                 city.position = Creation.point(chosen.x, chosen.y, scale)
                 city.label = Creation.point(chosen.x, chosen.y, scale)
@@ -900,7 +934,7 @@ public enum NativeCreation {
         let surface = knownSurface ?? Climate.surface(doc, elevations: heights, config: climateConfig)
         let regions: [Regions.Region]
         let partFaces: [Regions.Face]
-        let layout: (seeds: [Int], owners: [Int])
+        var layout: (seeds: [Int], owners: [Int])
         let admin = o.historicalScenario.flatMap {
             AdminContourAtlas.sampleAdminUnitIds(region: $0.region, points: doc.points, width: doc.width, height: doc.height)
         }
@@ -1089,6 +1123,49 @@ public enum NativeCreation {
             }
         }
         if let l = o.layout, l.owners.count != regions.count || l.seeds.contains(where: { $0 < 0 || $0 >= regions.count }) { throw CreationError.message("国家领土布局无效，原稿未改动。") }
+        func restoreSelectableCells(_ cells: inout [Int]) {
+            if let scenario = o.historicalScenario, scenario.region != .custom, customCells == nil, anchoredNames != nil {
+                var counts = [Int](repeating: 0, count: regions.count)
+                for owner in cells where counts.indices.contains(owner) { counts[owner] += 1 }
+                let nationMask = importedOwnerMask ?? precomputedScenarioGIS?.ownerMask ?? precomputedSynthMask
+                for province in regions.indices where counts[province] == 0 {
+                    let region = regions[province]
+                    let nation = layout.owners[province]
+                    var bestCell: Int?, best = Double.infinity
+                    for member in region.members {
+                        for cell in partFaces[member].source where cells.indices.contains(cell) && heights[cell] >= 20 {
+                            let donor = cells[cell]
+                            guard counts.indices.contains(donor), counts[donor] > 1,
+                                  layout.owners[donor] == nation || nationMask?[cell] == Int8(exactly: nation) else { continue }
+                            let point = doc.points[cell]
+                            let distance = hypot(point.0 - region.center.0, point.1 - region.center.1)
+                            if distance < best { bestCell = cell; best = distance }
+                        }
+                    }
+                    if let cell = bestCell {
+                        counts[cells[cell]] -= 1
+                        cells[cell] = province
+                        counts[province] += 1
+                    }
+                }
+            }
+        }
+        // A region centre can be hundreds of kilometres away from a real seat
+        // on a small world map. Resolve the same playable cells used by the
+        // picker first. A capital may move within its own nation only.
+        var regionalCells: [Int]?
+        if let field = RegionalPlayfield.current, let sc = o.historicalScenario,
+           field.scenarioID == sc.id, anchoredNames != nil, customCells == nil, o.layout == nil {
+            var coverage = CreationStatics.cellProvinces(doc, elevations: heights, regions: regions,
+                                                          wastelandCells: wastelandCells, faces: partFaces)
+            restoreSelectableCells(&coverage)
+            for nation in layout.seeds.indices {
+                guard let site = field.capitalCells[nation], coverage.indices.contains(site) else { continue }
+                let p = coverage[site]
+                if layout.owners.indices.contains(p), layout.owners[p] == nation { layout.seeds[nation] = p }
+            }
+            regionalCells = coverage
+        }
         let preferredCultures = o.historicalScenario?.nations.map(\.culture)
         guard let r = Creation.base(regions: regions, seeds: layout.seeds, owners: layout.owners, width: doc.width, height: doc.height, worldId: worldId, runId: runId,
                                     relations: "peace", mode: o.naming == "culture-generated" ? "culture-generated" : "historical-names", enabled: enabled, cultures: Founding.cultures, preferredCultures: preferredCultures)
@@ -1121,33 +1198,9 @@ public enum NativeCreation {
             return nil
         }
         try cancelFlag?.throwIfCancelled()
-        var cells = CreationStatics.cellProvinces(doc, elevations: heights, provinces: provinces, scale: scale,
+        var cells = regionalCells ?? CreationStatics.cellProvinces(doc, elevations: heights, provinces: provinces, scale: scale,
                                                    wastelandCells: wastelandCells, precomputedTravel: travel)
-        if let scenario = o.historicalScenario, scenario.region != .custom, customCells == nil, anchoredNames != nil {
-            var counts = [Int](repeating: 0, count: regions.count)
-            for owner in cells where counts.indices.contains(owner) { counts[owner] += 1 }
-            let nationMask = importedOwnerMask ?? precomputedScenarioGIS?.ownerMask ?? precomputedSynthMask
-            for province in regions.indices where counts[province] == 0 {
-                let region = regions[province]
-                let nation = layout.owners[province]
-                var bestCell: Int?, best = Double.infinity
-                for member in region.members {
-                    for cell in partFaces[member].source where cells.indices.contains(cell) && heights[cell] >= 20 {
-                        let donor = cells[cell]
-                        guard counts.indices.contains(donor), counts[donor] > 1,
-                              layout.owners[donor] == nation || nationMask?[cell] == Int8(exactly: nation) else { continue }
-                        let point = doc.points[cell]
-                        let distance = hypot(point.0 - region.center.0, point.1 - region.center.1)
-                        if distance < best { bestCell = cell; best = distance }
-                    }
-                }
-                if let cell = bestCell {
-                    counts[cells[cell]] -= 1
-                    cells[cell] = province
-                    counts[province] += 1
-                }
-            }
-        }
+        if regionalCells == nil { restoreSelectableCells(&cells) }
         if let scenario = o.historicalScenario, let anchoredNames {
             historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
                 scenario: scenario, regions: regions, owners: layout.owners, seeds: layout.seeds,

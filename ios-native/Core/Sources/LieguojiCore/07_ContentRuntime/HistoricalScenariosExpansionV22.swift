@@ -704,7 +704,7 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "denmark_1870", name: "丹麦王国", shortName: "丹麦", color: "#A65353",
                 culture: "norse", religion: "protestant", polity: "Kingdom", style: "constitutional",
-                capitalLon: 12.57, capitalLat: 55.68, capitalName: "哥本哈根",
+                capitalLon: 12.56553, capitalLat: 55.67594, capitalName: "哥本哈根",
                 anchors: [],
                 rulerName: "克里斯蒂安九世", rulerTitle: "国王", rulerMilitary: 70, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
             ),

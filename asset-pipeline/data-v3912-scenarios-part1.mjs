@@ -1105,7 +1105,7 @@ export const SCENARIOS_PART_1 = [
       }),
       N({
         id: 'denmark_1618', name: '丹麦-挪威', shortName: '丹', color: '#B54444', culture: 'norse', religion: 'protestant', polity: 'Kingdom', style: 'absolute',
-        capLon: 12.57, capLat: 55.68, capName: '哥本哈根',
+        capLon: 12.56553, capLat: 55.67594, capName: '哥本哈根',
         anchors: [[10.75, 59.91, '奥斯陆', 1.2], [5.32, 60.39, '卑尔根', 1.18], [9.99, 53.55, '荷尔斯泰因', 1.02]],
         ruler: P('克里斯蒂安四世', '丹麦-挪威国王', 41, 82, 86, 80, 86, 'Ruler', ['Brave', 'ShipMaster', 'Administrator']),
         successors: [P('腓特烈三世', '丹麦王子', 9, 76, 80, 78, 78, 'Successor', ['Stubborn'])],
@@ -1436,7 +1436,7 @@ export const SCENARIOS_PART_1 = [
       }),
       N({
         id: 'denmark_1756', name: '丹麦-挪威', shortName: '丹', color: '#BC4749', culture: 'norse', religion: 'protestant', polity: 'Kingdom', style: 'absolute',
-        capLon: 12.57, capLat: 55.68, capName: '哥本哈根',
+        capLon: 12.56553, capLat: 55.67594, capName: '哥本哈根',
         anchors: [[10.75, 59.91, '克里斯蒂安尼亚', 1.2], [5.32, 60.39, '卑尔根', 1.18]],
         ruler: P('腓特烈五世', '丹麦-挪威国王', 33, 70, 82, 86, 84, 'Ruler', ['Diplomatic', 'Beloved']),
         successors: [P('约翰·伯恩斯托夫', '外交大臣', 44, 70, 90, 94, 86, 'Successor', ['Diplomatic', 'Administrator'])],
@@ -1759,7 +1759,7 @@ export const SCENARIOS_PART_1 = [
       N({
         id: 'sweden_1836', name: '瑞典-挪威联合王国', shortName: '瑞', color: '#2F7EC0', culture: 'norse', religion: 'protestant', polity: 'Kingdom', style: 'constitutional',
         capLon: 18.07, capLat: 59.33, capName: '斯德哥尔摩',
-        anchors: [[10.75, 59.91, '奥斯陆', 1.22], [12.57, 55.68, '哥本哈根', 1.15]],
+        anchors: [[10.75, 59.91, '奥斯陆', 1.22], [12.56553, 55.67594, '哥本哈根', 1.15]],
         ruler: P('卡尔十四世·贝尔纳多特', '拿破仑元帅国王', 73, 90, 86, 88, 86, 'Ruler', ['Strategist', 'Diplomatic', 'Veteran']),
         successors: [P('奥斯卡一世', '王储', 37, 78, 86, 86, 84, 'Successor', ['Just', 'Administrator'])],
         notables: [

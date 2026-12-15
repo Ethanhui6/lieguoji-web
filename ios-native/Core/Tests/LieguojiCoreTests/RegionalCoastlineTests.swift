@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import LieguojiCore
+@testable import LieguojiCore
 
 final class RegionalCoastlineTests: XCTestCase {
     private var atlas: URL {
@@ -41,6 +41,64 @@ final class RegionalCoastlineTests: XCTestCase {
         XCTAssertEqual(japan.surface(lon: 138.11, lat: 36.04), .land)  // W09 southeast bank
         XCTAssertEqual(japan.surface(lon: 141, lat: 35), .sea)
         XCTAssertNil(japan.surface(lon: 180, lat: 0))
+    }
+
+    func testDocumentedHistoricalSitesStayOnTheirRegionalLand() throws {
+        // Count the scenario entries, including V39 and the 1836 world map.
+        // A city marker on land does not by itself establish historical control.
+        let sites: [(name: String, lon: Double, lat: Double, total: Int)] = [
+            ("哥本哈根", 12.56553, 55.67594, 10), ("里斯本", -9.1498, 38.72509, 1),
+            ("奥斯陆", 10.74609, 59.91273, 4), ("赫尔辛基", 24.93545, 60.16952, 4),
+            ("澳门", 113.536389, 22.191111, 1), ("诹访", 138.149006, 36.008835, 1)
+        ]
+        var found: [String: Int] = [:]
+        for region in [HistoricalRegion.china, .japanDetail, .europe, .world] {
+            let coast = try XCTUnwrap(RegionalCoastline.load(region: region, atlas: atlas))
+            for sc in HistoricalScenarios.allScenarios where sc.region == region {
+                func check(_ name: String, _ lon: Double, _ lat: Double) {
+                    guard let site = sites.first(where: {
+                        abs($0.lon - lon) < 0.000001 && abs($0.lat - lat) < 0.000001
+                    }) else { return }
+                    XCTAssertEqual(EraCityNameResolver.resolve(site.name, year: sc.year), name, "\(sc.id)")
+                    XCTAssertEqual(coast.surface(lon: lon, lat: lat), .land, "\(sc.id) \(name)")
+                    found[site.name, default: 0] += 1
+                }
+                for nation in sc.nations {
+                    check(nation.capitalName, nation.capitalLon, nation.capitalLat)
+                    for a in nation.anchors { check(a.provinceName, a.lon, a.lat) }
+                }
+            }
+        }
+        for site in sites { XCTAssertEqual(found[site.name], site.total, site.name) }
+    }
+
+    func test1914ExtentUsesOnlyTheMatchingScenarioOutsideTheOldFrame() throws {
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww1_1914"))
+        let layer = try XCTUnwrap(RegionalHistoricalExtent(sc, atlas: atlas))
+        let doc = try NativeCreationTests.inputs().document
+        let field = try XCTUnwrap(RegionalPlayfield.prepare(sc, document: doc, atlas: atlas))
+        var hits: [String: Int] = [:]
+        for (i, pt) in doc.points.enumerated() where field.heights[i] >= 20 {
+            guard let ll = field.projection.coordinates(x: pt.0, y: pt.1, width: doc.width, height: doc.height),
+                  let owner = layer.owner(lon: ll.lon, lat: ll.lat) else { continue }
+            XCTAssertFalse((-11.5...46.5).contains(ll.lon) && (34.5...67.5).contains(ll.lat))
+            if let geography = field.geography {
+                XCTAssertEqual(geography.ownerMask[i], owner)
+                XCTAssertEqual(geography.popDensity[i], 0)
+            }
+            hits[sc.nations[Int(owner)].id, default: 0] += 1
+        }
+        // Independently measured against the uncropped source and the standard grid.
+        XCTAssertEqual(hits, ["russia": 695, "norway": 27, "sweden": 10, "ottoman": 99])
+        XCTAssertNil(layer.owner(lon: -19, lat: 64.8))
+        XCTAssertNil(layer.owner(lon: 24.93545, lat: 60.16952))
+        var other = sc
+        other.year = 1939
+        XCTAssertNil(RegionalHistoricalExtent(other, atlas: atlas))
+        other = sc
+        other.isOfficial = false
+        XCTAssertNil(RegionalHistoricalExtent(other, atlas: atlas))
+        XCTAssertNil(RegionalHistoricalExtent(sc, atlas: atlas.appendingPathComponent("missing")))
     }
 
     func testPlayfieldCoversNewLandAndLeavesOriginalFrameIntact() throws {

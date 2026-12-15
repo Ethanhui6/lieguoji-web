@@ -14,17 +14,29 @@ public enum CreationStatics {
     }
 
     /// 舆图预览直接使用分区环，避免为几千州的每个节点组装 JS 对象。保持与 Creation.base 相同的换算顺序。
-    static func cellProvinces(_ d: TerrainDocument, elevations: [Int], regions: [Regions.Region]) -> [Int] {
+    static func cellProvinces(_ d: TerrainDocument, elevations: [Int], regions: [Regions.Region],
+                              wastelandCells: [Bool]? = nil, faces: [Regions.Face]? = nil) -> [Int] {
         let scale = 1000 / max(d.width, d.height)
         let invScale = 1.0 / scale
-        return cellProvinces(d, elevations: elevations, count: regions.count, wastelandCells: nil,
-                             precomputedTravel: nil) { index in
+        var triangles: [Int32]?
+        if let faces {
+            var bindings = [Int32](repeating: -2, count: d.triangles.count / 3)
+            for (index, region) in regions.enumerated() {
+                for member in region.members where faces.indices.contains(member) {
+                    let tri = faces[member].triangleIndex
+                    if bindings.indices.contains(tri) { bindings[tri] = Int32(index) }
+                }
+            }
+            triangles = bindings
+        }
+        return cellProvinces(d, elevations: elevations, count: regions.count, wastelandCells: wastelandCells,
+                             precomputedTravel: nil, triangles: triangles) { index in
             regions[index].ring.map { TravelPoint(x: $0.x * scale * invScale, y: $0.y * scale * invScale) }
         }
     }
 
     private static func cellProvinces(_ d: TerrainDocument, elevations: [Int], count: Int, wastelandCells: [Bool]?,
-                                      precomputedTravel: CreationGeography.Graph?, ringAt: (Int) -> [TravelPoint]) -> [Int] {
+                                      precomputedTravel: CreationGeography.Graph?, triangles: [Int32]? = nil, ringAt: (Int) -> [TravelPoint]) -> [Int] {
         struct RingBox { let ring: [TravelPoint]; let minX: Double, minY: Double, maxX: Double, maxY: Double }
         var ringBoxes = [RingBox]()
         ringBoxes.reserveCapacity(count)
@@ -65,7 +77,7 @@ public enum CreationStatics {
         var k2 = [Int32](repeating: -1, count: n), c2 = [Int16](repeating: 0, count: n)
         var overflow = [Int: [Int32: Int16]]()
         let triCount = d.triangles.count / 3
-        var triProv: [Int32]? = nil
+        var triProv: [Int32]? = triangles
         if let g = precomputedTravel {
             var tp = [Int32](repeating: -2, count: triCount)
             for id in g.order {

@@ -4,12 +4,14 @@
 
 ## 本批十版 · 42.1.4 至 42.2.3（构建 613–622）｜真实地图、地理志与大战流畅度
 
-沿用反重力 2026-12-15 交出的十版原表。**新功能本地完成 0/10，已推送 0/10，已出包 0/10。当前先做 42.1.4。** 开局先解决海岸、州界和城市互相错位，再补历史归属与地理信息。性能按同一局、同一镜头、同一台设备比较。下表的体验和数字是验收目标。
+沿用反重力 2026-12-15 交出的十版原表。**新功能本地完成 0/10，已推送 0/10，已出包 0/10。当前做 42.1.4，并按用户要求前置全战区真实底图。** 开局先解决海岸、州界和城市互相错位，再补历史归属与地理信息。性能按同一局、同一镜头、同一台设备比较。下表的体验和数字是验收目标。
+
+**全部历史地图统一要求**　12 部经典和 26 部归档剧本均须使用有出处的岸线、水系和地形。按剧本范围选底图，区域越小越要保留岛屿、海峡和城址细节。日本战国用日本本土细图，欧洲用欧洲专图，世界图覆盖两极及日期变更线。实际地形、历史疆域和现今政区分层核对。剧本馆、开局、进局点选和航路都须验到。手绘和架空创作保留玩家的选择。
 
 | 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度 |
 |---|---|---|---|
-| **42.1.4 / 613** | **中国与华夏先换底图。** 台湾、海南、港澳、渤海湾按海岸线成形。开局预览与进局后点到的州、城一致，重开不会跳回旧图。 | Codex 编译岸线和政区，接通建图与分州。反重力接剧本预览、建图输入和开局快照。 | **双方首段已合入本地**。双区样包可读，预览与快照共用地图来源。196 个都城原点有 4 个落水。[实测与下一步](#progress613) · 游戏内换图待接。 |
-| **42.1.5 / 614** | 日本、欧洲、东亚与太平洋、地中海与欧亚、世界五区换图。高纬轮廓不横向拉长，放大能分清群岛与两岸，点选和航路跟着新位置走。 | Codex 负责五区编译、正反投影与水陆连通。反重力负责镜头、点选和逐区对图。 | 7 区名单已核。沿用 613 的包格式。 |
+| **42.1.4 / 613** | **中国与华夏先换底图。** 台湾、海南、港澳、渤海湾按海岸线成形。开局预览与进局后点到的州、城一致，重开不会跳回旧图。 | Codex 编译岸线和政区，接通建图与分州。反重力接剧本预览、建图输入和开局快照。 | **已本地接入新局水陆判定**。缩略图、开局和快照识别同一岸线。[双区分州原型](#progress613)待接入完整通行与点击。 |
+| **42.1.5 / 614** | **全 38 部分区换图。** 日本战国看本土群岛和濑户内海细岸，欧洲看峡湾、英伦和海峡，世界图展开完整地球，东亚到太平洋可跨日期变更线。 | Codex 负责五区编译、正反投影与水陆连通。反重力负责镜头、点选和逐区对图。 | **已前置交付[七区地理详览](#regional622)**。标准网格开局 38/38，2,336 条原点完成双源核对。扩大推演范围和逐年代校订待做。 |
 | **42.1.6 / 615** | **38 部历史剧本逐部校疆。** 同一地区切换年代后，国界、都城、人口分布和开局归属随剧本变化，避免拿后来的边界套进早期剧本。 | Codex 建年代来源表、逐剧本校订与测试。反重力复核选剧本和进局画面。 | 9 部需复核年代差，29 部沿用旧归属待重编。详见[逐剧本清单](#atlas622)。 |
 | **42.1.7 / 616** | 点州郡能查当时的城名、所属区域、地貌、水系、关隘与港湾。地名志目标 12,000 条以上，古今异名可以互查。 | Codex 编译地名与地理关系。反重力接州郡详情和缺资料时的显示。 | 随包实读 7,590 条。待去重和补源，别名不重复充数。 |
 | **42.1.8 / 617** | 缩小时见青藏高原、秦岭、阿尔卑斯山等大地貌，放大后见江河、湖泊与海峡名称。字沿水系排列，给国名、城名和选中目标让位。 | Codex 提供投影后的水系与标注数据。反重力负责分级显示、避让和水岸绘制。 | 可先测密集标注，正式数据接 614、616。 |
@@ -19,7 +21,7 @@
 | **42.2.2 / 621** | 大战加速推演时拖图优先跟手，松手静看后降低耗电。支持高刷的手机以触控时 120 Hz、巡航 60 Hz、静置 30 Hz 为目标。 | Codex 优化每日结算并校对回放。反重力按帧耗时、温度和设备上限调帧。 | 已有分档与温控，待补负载反馈和真机长测。 |
 | **42.2.3 / 622** | **修正跨战区切换残留。** 从一个剧本切到另一个或重读旧档时，底图、地名、城港、点选和详情同步换到当前世界。补齐新地标的实际巡览。 | 反重力修场景切换和巡览。Codex 复核 38 部、回放与性能证据，负责合入、版本和发布。 | 612 可选巡览仅出 2/7 个 52f 镜头，55l 为 0/22。补目标查找和漏拍原因。切图修复须有复现与回归。 |
 
-[文件分工与交接](#owners622) · [38 部剧本逐项核对](#atlas622) · [性能与发布验收](#checks622) · [上一批 42.1.3](#batch612) · [玩家更新志](../CHANGELOG.md)
+[文件分工与交接](#owners622) · [七区地理复核](#regional622) · [38 部剧本逐项核对](#atlas622) · [性能与发布验收](#checks622) · [上一批 42.1.3](#batch612) · [玩家更新志](../CHANGELOG.md)
 
 **上一批 42.1.3 / 612 已发布，可下载未签名 IPA。** [发布页](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v42.1.3) · [下载 612](https://github.com/Ethanhui6/lieguoji-web/releases/download/v42.1.3/lieguoji-42.1.3-build612-unsigned.ipa) · [补推运行 49448519208](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49448519208) · [测试及缺图记录](#batch612)。发布标签、远端 `main` 和运行提交均为 `cc76122f`。本地 613 的开发代码未推送。
 
@@ -27,12 +29,12 @@
 
 ### 双方分工与交付次序
 
-Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_redesign` 分支，已同步到 `cc76122f` 并回传开工复核。`detailed_modeling_optimization` 保留原交付。表内 `地理/` 指 `ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/`，`内容/` 指同级 `07_ContentRuntime/`。`App/`、`Render/` 以 `ios-native/` 为根。每个文件只有一方写入。
+Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_redesign` 分支，已同步本轮地图接口并回交 `48bf05f2`。`detailed_modeling_optimization` 保留原交付。表内 `地理/` 指 `ios-native/Core/Sources/LieguojiCore/02_GeographyGIS/`，`内容/` 指同级 `07_ContentRuntime/`。`App/`、`Render/` 以 `ios-native/` 为根。每个文件只有一方写入。
 
 | 构建 | Codex 负责的文件与交付 | 反重力负责的文件与交付 | 交接与通过条件 |
 |---|---|---|---|
 | 613 | `asset-pipeline/` 的战区编译器、`地理/VectorAtlas.swift`、`地理/CreationSupport.swift`、`GISPackLoader.swift`、`MeshCatalog.swift`、`NativeCreation.swift`、`Regions.swift`、`Resources/HistoricalAtlas/`。输出同源的地形、边、面、州属、城址、海陆邻接和轻量预览。 | `App/NativeHost.swift`、`GameModel.swift`、`HistoricalWorkshopViews.swift`、`ScenarioSnapshotCache.swift`、`HotPackManager.swift`。选中剧本后取同一份战区数据，按实际加载的地图识别预览和开局快照。 | 先交中国与华夏两个战区包，首测 `china_1931` 和 `sui_tang_618`。两端比对剧本、战区、投影版本、实际精度、分州粒度和内容摘要。换包不命中旧快照，损坏包整套回退并记录原因。 |
-| 614–615 | `地理/HistoricalBasemaps.swift`、`AdminContourAtlas.swift`、`CreationGeography.swift`、`asset-pipeline/bake-expansion-gis.mjs`、`build-core-atlas.mjs`、`scripts/bake-real-world-gis-v4212.mjs` 及 `RealWorldGeographyAccuracyV4212Tests.swift`。统一投影、编译来源和逐剧本预期。 | `App/HistoricalWorkshopViews.swift`、`Render/MapView.swift`、`MapController.swift`。按相同经纬度定位预览、城名、点选与地图画面，按剧本编号回传错位截图。 | 七区都查岛屿、海峡、高纬、边界点与反投影。每部核首都、版图、人口、开局日期、无主区及例外。最新包和旧档分别验。 |
+| 614–615 | `地理/RegionalCoastline.swift`、`App/RegionalAtlasView.swift`、`asset-pipeline/bake-regional-coasts.py`、`audit-regional-sites.py`，`地理/HistoricalBasemaps.swift`、`AdminContourAtlas.swift`、`CreationGeography.swift`、`asset-pipeline/bake-expansion-gis.mjs`、`build-core-atlas.mjs`、`scripts/bake-real-world-gis-v4212.mjs` 及 `RealWorldGeographyAccuracyV4212Tests.swift`。统一投影、编译来源和逐剧本预期。 | `App/HistoricalWorkshopViews.swift`、`Render/MapView.swift`、`MapController.swift`。按相同经纬度定位预览、城名、点选与地图画面，按剧本编号回传错位截图。 | 七区都查岛屿、海峡、高纬、边界点与反投影。每部核首都、版图、人口、开局日期、无主区及例外。最新包和旧档分别验。 |
 | 616–617 | `内容/HistoricalScenarios.swift`、`EraCityNameResolver.swift`、`地理/HistoricalGeography.swift` 与地名编译器。交稳定地点编号、时代、中文名和异名、类别、归属、经纬度、线面、显示级别及出处。 | `App/ProvinceSheet.swift`、`Render/MetalLabelRenderer.swift`、`MapOverlayLabels.swift`。点名查详情，缩放时沿用现有图层、字体和三主题。 | 同一地点的标签和详情一致。无依据的县名留缺，现代地级市边界不能直接充当古代疆域。检查长江、黄河、莱茵河、多瑙河、鄱阳湖、贝加尔湖、台湾海峡与马六甲海峡。 |
 | 618 | `地理/PixelMapAtlas.swift`、`DistrictTopology.swift`、`NativeCreation.swift`。交原城址、合法岸段、显示偏移、港位与像素反查。 | `Render/SettlementLayout.swift`、`MapRenderer.swift`、`MapRenderer+Settlements.swift`、`App/MapEditor.swift`。修临水布局、栈桥和自绘往返。 | 城池不跨州，显示偏移不改变命令、归属或通航。逐一测城门、点港、窄岸、湖岛、撤销及读档，缺合法位置时单列。 |
 | 619 | `ios-native/Tests/` 与 `scripts/check-native-tour.mjs` 的对照检查。提供旧档、固定镜头和跨世界复测步骤。 | `Render/MapRenderer+DrawPass.swift`、`MapRenderer+EffectsAndOverlays.swift`、`SpatialMeshChunks.swift`、`SettlementRoads.swift`。后台准备可见道路，按世界和镜头代次接收结果。 | 连续放大跨过 13 倍、摇移再切图。旧任务不能盖回新场景，边缘不能断线，补测港区、贸易、湖岸与战时墨迹。 |
@@ -48,7 +50,7 @@ Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_r
 
 ### 42.1.4 首段交付与下一步
 
-**当前只在本地开发。** 两份战区样包尚未放进安装包。游戏新局仍沿用原有网格，旧档和手绘图保持原样。此处记录的是原始数据、编译结果和 Swift 定向检查，未完成 iOS 开局验收。
+**双区原型仍在本地。** 此段记录中国与华夏分州网格样包。新局已接入[七区岸线](#regional622)，原有模拟网格、旧档和手绘图保持原样，尚未完成 iOS 开局验收。
 
 | 交付方 | 已交付 | 下一步及验收 |
 |---|---|---|
@@ -66,6 +68,35 @@ Codex 只在 `main` 汇合和发布。反重力 CLI 使用现有 `ui_aesthetic_r
 **按原始岸线复核。** 简化岸线会把 1946 年香港的原点误判成陆地，也会令厦门的候选点落回水面。已移除该简化。当前 196 个原点与原始海陆面分类一致。海参崴、厦门、香港分别找到约 265 米、604 米、76 米外的近岸陆点。距离指候选点相对剧本原点的位移，历史归属和通行条件尚未确认。澳门原点 `113.48°E / 22.12°N` 在 1 公里内没有符合澳门政区条件的陆点。随包地名库另记 `113.544°E / 22.189°N`，须复核地点和年代。四处原坐标均保留。
 
 **复测入口**　在仓库根目录，用 Shapely 2.1.2 运行 `python asset-pipeline/bake-vector-atlas.py --output .autopilot/batch622/full`。将 `ios-native/Tests/VectorAtlasProbe.swift` 与当前 `LieguojiCore` 链接，运行时依次传入样包目录、`ios-native/Resources` 和输出的 `full-capitals.json` 路径。再用 `python asset-pipeline/bake-vector-atlas.py --audit .autopilot/batch622/full-capitals.json` 逐点对照源数据。`HistoricalMapSourceProbe.swift` 依文件头指令单独运行。原始资料、复测输出和本机交互图留在 `.autopilot/`。
+
+<a id="regional622"></a>
+
+### 真实地理前置交付 · 38 部剧本共用七区细图
+
+**反重力交付，Codex 已合入主树。** 反重力在原界面分支交付 `48bf05f2`，12 部经典和 26 部归档共用剧本卡片的「全屏详览」。官方剧本默认看「地理」，可切到「势力」并开启推演。缺少地理资源时提示并回退。Codex 联调后，选用条件、官方图水陆和快照来源取同一套数据。自绘、导入和非官方内容不套用该底图。
+
+**Codex 交付 `e607a9f9`。** `asset-pipeline/bake-regional-coasts.py` 制作七份 `.lgc`，共 11,423,648 字节。两次编译的每份文件均逐字节一致。[制图来源与复做说明](../ios-native/Resources/HistoricalAtlas/Coasts/SOURCES.md)随包保存。新图列在既有 HistoricalAtlas 资源目录。原有两份 `.lgvt` 三角网仍是另行核对分州及通行的原型。
+
+| 地理图 | 剧本 | 都城 / 其他据点 | 两份资料都在水里 | 水陆判断不同 | 视野与下一项 |
+|---|---:|---:|---:|---:|---|
+| 日本本土 | 1 | 24 / 57 | 0 | 1 | 1560 年战国。北海道、濑户内海、九州、琵琶湖、诹访湖逐一检查。武田家诹访据点在 W09 湖面外，独立资料判为湖面，留原点查城址。 |
+| 欧洲 | 9 | 166 / 522 | 26 | 28 | 西至冰岛，北到北纬 72°。先核英吉利海峡、丹麦诸海峡、斯德哥尔摩湖岸和挪威峡湾。 |
+| 世界 | 4 | 89 / 283 | 6 | 17 | 经度覆盖 ±180°、纬度覆盖 ±90°。复核太平洋岛链、极区、跨日界航路及零经纬交点。 |
+| 东亚与太平洋 | 4 | 42 / 168 | 2 | 9 | 跨日界线至西经 148°。两个 1941 剧本分别复核夏威夷、菲律宾与东海。 |
+| 中国 | 11 | 124 / 477 | 8 | 13 | 逐一检查澳门、厦门、香港和海参崴。优先补当地岸线与地点依据。 |
+| 华夏 | 7 | 72 / 243 | 1 | 3 | 长江口、两湖与古河道要区分年代。 |
+| 地中海与欧亚 | 2 | 20 / 49 | 1 | 2 | 复核西西里、迦太基与博斯普鲁斯海峡。 |
+| 合计 | 38 | 537 / 1,799 | 44 | 73 | 2,219 条同时判为陆地。位置按各剧本独立计数。 |
+
+**日本本土细图。** 合并日本国土交通省 N03 的 47 都道府县，去掉现代内部行政线，只取群岛海岸。日本画幅的通用陆地参照共 10,089 个顶点，合并后的日本数据有 53,783 个顶点，两者覆盖对象不同。顶点数用于评估制图细节，不能外推测量精度。另从 W09 选取 34 处天然湖泊，保留湖中岛屿。避免将今天的府县边界当成 1560 年的领地。既有归属另按 615 逐年考证。
+
+**[查看 117 条待核原点](HISTORICAL_GEO_SITE_REVIEW_42_1_4.md)**。Swift 实读 2,336 条记录，全部在对应详览范围，4,921 次投影往返通过。GSHHG 2.3.7 全分辨率资料只用于交叉检查。两图都落水的 44 条中，9 条是都城，涉及厦门、澳门、里斯本、哥本哈根、奥斯陆、赫尔辛基。两图有分歧的 73 条中，17 条是都城。游戏图判水、对照判陆 16 条，反向为武昌 1 条。原始城址坐标全部保留，不能通过批量挪到最近岸上来消除差异。对照图空心圆表示两图落水，菱形表示两图判断不同。
+
+**详览和开局各自的范围。** `App/RegionalAtlasView.swift` 提供「寻地」、都城定位、1–48 倍缩放、拖动与复原。世界图采用 Equal Earth，区域图采用兰伯特方位等积投影。`地理/RegionalCoastline.swift` 按同一组陆地、湖泊轮廓为新局逐格判定水陆，相同类别保留原高程或水深。实际推演仍用原有网格及掩膜经纬范围。北海道北部、夏威夷、世界两极等扩展范围目前只在地理图显示。下一步将模拟网格、领土、气候、水路和点选按同一范围重编，避免直接拉伸旧场景或破坏历史存档。
+
+**本机验证。** Windows 用 Swift 6.1.2 分批编译当前全部 261 个 Core 文件（调试构建，含资源访问器）。通过原生开局入口逐部创建 19,928 格新世界，直接读取随包岸线，不传入人工高程。38 部均成功生成，537 个势力各有控制区。逐图比对，每个都城所属州与开局势力一致，水格没有被划入州，生成图高程与河谷处理后的输入一致。日本战国 24 个势力、282 州。该检查验证开局内的数据关系，城址的历史依据仍须另查。新数据在七份标准网格上分别修订 29、21、45、18、12、5、4 个水陆格（按本表顺序）。三项 Swift XCTest、地图和快照来源检查、SwiftUI 语法解析、严格颜色检查、lint、类型检查均通过。不同分辨率的来源标识已测，高清实际开局仍待测。
+
+**验证入口。** Windows 运行 `RegionalCoastlineProbe.swift`、`RegionalCreationProbe.swift` 和 `HistoricalMapSourceProbe.swift`。独立底图检查运行 `asset-pipeline/audit-regional-sites.py`。本机对照页 `.autopilot/batch622/列国纪-全38剧本真实地图.html` 已在浏览器逐部切换并检查筛选、定位与原始坐标。桌面及 390 像素窄屏均可打开。iOS 尚需 Xcode 编译、真机缩放与切图、60K 和 120K 开局、城港与海峡寻路、旧档回放和热更回退验收。
 
 <a id="atlas622"></a>
 

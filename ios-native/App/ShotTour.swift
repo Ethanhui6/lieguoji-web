@@ -509,6 +509,7 @@ enum ShotTour {
     static var capturingScenario = false
     private static var scenarioStage = 0
     private static var scenarioWatchdog: Task<Void, Never>? = nil
+    @MainActor private static var finishingTour = false
 
     @MainActor static func play(_ model: GameModel, show: @escaping (Panel?) -> Void, views: @escaping (Bool) -> Void) async {
         if scenarioStage == -1 {
@@ -644,14 +645,12 @@ enum ShotTour {
             scenarioWatchdog = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 260_000_000_000)
                 guard !Task.isCancelled, scenarioStage < 3 else { return }
-                scenarioStage = 3
-                capturingScenario = false
-                await shoot("done")
+                await finishTour()
             }
             model.launchHistoricalScenario(tang)
             return
         }
-        await shoot("done")
+        await finishTour()
     }
 
     /// 只走长按的展示与取消路径。没有挂载实际菜单时不生成合格截图。
@@ -891,10 +890,7 @@ enum ShotTour {
             scenarioStage = 1
             model.launchHistoricalScenario(sc918)
         } else {
-            scenarioStage = 3
-            capturingScenario = false
-            scenarioWatchdog?.cancel()
-            await shoot("done")
+            await finishTour()
         }
     }
 
@@ -1011,10 +1007,7 @@ enum ShotTour {
             model.launchHistoricalScenario(scWW2)
             return
         }
-        scenarioStage = 3
-        capturingScenario = false
-        scenarioWatchdog?.cancel()
-        await shoot("done")
+        await finishTour()
     }
 
     @MainActor private static func runScenarioWW2Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
@@ -1039,10 +1032,113 @@ enum ShotTour {
             }
             c.display = old
         }
+        await finishTour()
+    }
+
+    @MainActor private static func finishTour() async {
+        guard !finishingTour else { return }
+        finishingTour = true
         scenarioStage = 3
         capturingScenario = false
         scenarioWatchdog?.cancel()
+        scenarioWatchdog = nil
+        await wait(0.3)
+        await captureRegionalAtlases()
         await shoot("done")
+    }
+
+    @MainActor private static func hasActivityIndicator(in view: UIView) -> Bool {
+        if view is UIActivityIndicatorView, !view.isHidden, view.alpha > 0.01 { return true }
+        for sub in view.subviews where hasActivityIndicator(in: sub) { return true }
+        return false
+    }
+
+    /// 尾部补充三张真实地理详览证据（日本战国 / 二战欧洲 / 当代世界）：
+    /// 复用 `HistoricalScenarioFullPreviewSheet` 内的真实 `RegionalAtlasView`，先核实随包 `.lgc` 岸线有效并等待 `.task` 与异步 `Canvas` 落帧，避免空白图或加载转圈图。
+    @MainActor private static func captureRegionalAtlases() async {
+        guard on, !Task.isCancelled else { return }
+        let targets: [(id: String, shot: String)] = [
+            ("sengoku_1560", "56a-atlas-japan"),
+            ("ww2_europe_1939", "56b-atlas-europe"),
+            ("modern_2025", "56c-atlas-world"),
+        ]
+        guard let windowScene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let keyWindow = windowScene.windows.first(where: \.isKeyWindow) ?? windowScene.windows.first,
+              let rootVC = keyWindow.rootViewController else { return }
+        let appearance = AppAppearanceMode(
+            rawValue: UserDefaults.standard.string(forKey: AppAppearanceMode.storageKey) ?? ""
+        ) ?? .obsidian
+        let style: UIUserInterfaceStyle = appearance.resolvesDark(
+            systemIsDark: keyWindow.traitCollection.userInterfaceStyle == .dark
+        ) ? .dark : .light
+        var budget = Date().addingTimeInterval(45)
+
+        for (scenarioId, shotName) in targets {
+            guard !Task.isCancelled, Date() < budget,
+                  let scenario = HistoricalScenarios.scenario(id: scenarioId),
+                  scenario.usesRegionalCoastline else { continue }
+            let coastlineReady = await Task.detached(priority: .userInitiated) {
+                RegionalCoastline.map(for: scenario) != nil
+            }.value
+            guard coastlineReady, !Task.isCancelled, Date() < budget else { continue }
+
+            var presenter = rootVC
+            while let next = presenter.presentedViewController, !next.isBeingDismissed {
+                presenter = next
+            }
+            let transitionWait = Date().addingTimeInterval(1.5)
+            while (presenter.transitionCoordinator != nil || presenter.presentedViewController?.isBeingDismissed == true),
+                  Date() < transitionWait, !Task.isCancelled {
+                await wait(0.05)
+            }
+            guard !Task.isCancelled, Date() < budget, presenter.presentedViewController == nil else { continue }
+
+            let view = HistoricalScenarioFullPreviewSheet(
+                scenario: scenario,
+                image: nil,
+                onPlay: {}
+            )
+            .background(MemorialPaper().ignoresSafeArea())
+            .font(Theme.body)
+            .environment(\.gameAppearance, appearance)
+            .preferredColorScheme(appearance.colorScheme)
+
+            let host = UIHostingController(rootView: view)
+            host.modalPresentationStyle = .fullScreen
+            host.overrideUserInterfaceStyle = style
+            presenter.present(host, animated: false)
+
+            let appearDeadline = Date().addingTimeInterval(3.0)
+            while (host.view.window == nil || host.view.bounds.width < 200 || host.view.bounds.height < 200),
+                  Date() < appearDeadline, !Task.isCancelled {
+                await wait(0.05)
+            }
+            if host.view.window != nil, host.view.bounds.width >= 200, host.view.bounds.height >= 200 {
+                host.view.layoutIfNeeded()
+                await wait(0.4)
+                let loadDeadline = min(budget, Date().addingTimeInterval(12.0))
+                while hasActivityIndicator(in: host.view), Date() < loadDeadline, !Task.isCancelled {
+                    await wait(0.1)
+                }
+                if !Task.isCancelled, !hasActivityIndicator(in: host.view) {
+                    // 等待 `RegionalAtlasView` 的异步 `Canvas` 完成首帧绘制后再截屏。
+                    await wait(1.2)
+                    if !Task.isCancelled, host.view.window != nil, !hasActivityIndicator(in: host.view) {
+                        let sent = Date()
+                        _ = await requestShot(shotName, optional: true)
+                        budget.addTimeInterval(max(0, Date().timeIntervalSince(sent)))
+                    }
+                }
+            }
+
+            if host.presentingViewController != nil {
+                host.dismiss(animated: false)
+                let dismissDeadline = Date().addingTimeInterval(2.0)
+                while host.presentingViewController != nil, Date() < dismissDeadline, !Task.isCancelled {
+                    await wait(0.05)
+                }
+            }
+        }
     }
 
     @MainActor private static func checkWarRules(_ model: GameModel) async {

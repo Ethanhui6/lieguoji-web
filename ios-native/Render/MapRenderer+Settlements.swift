@@ -369,6 +369,7 @@ extension MapRenderer {
     }
 
     func invalidateSettlements() {
+        cancelSettlementRoutesBuild()
         layoutGeneration &+= 1
         ridges = nil
         landscapePlots = LandscapePlots()

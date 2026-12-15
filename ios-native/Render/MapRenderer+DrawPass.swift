@@ -180,34 +180,12 @@ extension MapRenderer {
         let canDrawLand = indexCount > 0 && vertexCount > 0 && positions.length >= minFieldBytes && colors.length >= minColorBytes
         let cities = reveal >= 1 && canDrawLand && mapScissor.width > 0 && mapScissor.height > 0
             ? settlements(camera: camera, viewport: (vpW, vpH)) : []
-        // Match the draw list before projecting the army or performing picks.
+        // Match the draw list asynchronously off the main thread so panning at 13×+ never stalls draw(in:).
         if camera.scale > 13, !cities.isEmpty, let roads = settlementLayout?.roads {
-            if cities != roadSites {
-                let visible = SettlementRoutes(cities, roads: roads, previous: visibleRoutes)
-                visibleRoutes = visible
-                let mesh = visible.mesh(for: cities)
-                if !mesh.isEmpty {
-                    let byteLen = mesh.count * MemoryLayout<Float>.stride
-                    if approachBufferPool.write(device: device, length: byteLen, capacity: max(4096, byteLen * 3 / 2), { buf in
-                        mesh.withUnsafeBytes { raw in
-                            if let base = raw.baseAddress { memcpy(buf.contents(), base, byteLen) }
-                        }
-                    }) != nil {
-                        approachVertexCount = mesh.count / 7
-                    } else {
-                        approachVertexCount = 0
-                    }
-                } else {
-                    approachVertexCount = 0
-                }
-                roadSites = cities
-                armyFramePending = !armySprites.isEmpty || armyFramePending
-            }
-        } else if visibleRoutes != nil {
-            visibleRoutes = nil
-            approachVertexCount = 0
-            roadSites.removeAll(keepingCapacity: true)
-            armyFramePending = !armySprites.isEmpty || armyFramePending
+            requestSettlementRoutes(for: cities, roads: roads)
+        } else if visibleRoutes != nil || approachVertexCount > 0 || !roadSites.isEmpty ||
+            routeActiveWorkerID != 0 || routePendingRequest != nil {
+            clearSettlementRoutes()
         }
         let showRidges = (display.mapDetail ?? true) && display.tabletop != false && camera.scale > 8
             && canDrawLand && palaceAssets != nil && landDepthState != nil && seaDepthState != nil

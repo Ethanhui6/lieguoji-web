@@ -31,6 +31,66 @@ import LieguojiCore
         return result
     }
 
+    /// Run on a worker. The bundled base map has no travel graph, so exercise
+    /// its real dry plots with test-only approaches. Saves use their own links.
+    static func checkPreparedRoutes(_ map: WorldMap, modern: Bool) {
+        let picker = CellPicker(map: map)
+        let layout = SettlementLayout(map, picker: picker)
+        let caps = capitals(map)
+        let camera = MapCamera(centerX: 0, centerY: 0, scale: 34).oriented(heading: 0.3, pitch: 0.61)
+        var sites = [SettlementLayout.Instance]()
+        var links = map.cityRoads
+        for (i, city) in map.meta.cities.enumerated() {
+            var lens = camera
+            lens.centerX = Double(city.x)
+            lens.centerY = Double(city.y)
+            let visible = layout.visible(camera: lens, viewport: (428,926), modern: modern, capitals: caps, previous: [])
+            guard let site = visible.first(where: { $0.city == i }) else { continue }
+            sites.append(site)
+            if map.cityRoads.isEmpty {
+                let start = site.anchor - P(0,8)
+                links.append(CityRoad(city: i, province: city.province, fromID: Int32(2*i), toID: Int32(2*i+1),
+                                      start: start, crossing: (start + site.anchor)*0.5, end: site.anchor))
+            }
+            if sites.count == 32 { break }
+        }
+        let roads = layout.roads ?? SettlementRoads(map: map, picker: picker, roads: links)
+        let original = SettlementRoutes(sites, roads: roads)
+        let vertices = original.mesh(for: sites)
+        precondition(!vertices.isEmpty && vertices.allSatisfy(\.isFinite))
+        var polls = 0
+        let snapshot = SettlementRoutes.prepare(sites, roads: roads) { polls += 1; return false }!
+        precondition(snapshot.mesh == vertices && snapshot.routes.mesh(for: sites) == vertices)
+        let shifted = Array(sites.dropFirst().reversed())
+        let reuse = SettlementRoutes.prepare(shifted, roads: roads, previous: snapshot.routes) { false }!
+        precondition(reuse.mesh == SettlementRoutes(shifted, roads: roads).mesh(for: shifted))
+        let restored = SettlementRoutes.prepare(sites, roads: roads, previous: reuse.routes) { false }!
+        precondition(restored.mesh == vertices && restored.routes.mesh(for: sites) == vertices)
+        var positions = 0
+        for site in sites {
+            for road in roads.links[site.city] ?? [] {
+                for gate in [CityGate.north, .east, .south, .west] {
+                    let p = (road.crossing + road.end)*0.5
+                    let before = original.position(city: site.city, gate: gate, confirmed: p, display: p, camera: camera)
+                    let after = restored.routes.position(city: site.city, gate: gate, confirmed: p, display: p, camera: camera)
+                    precondition(before == after)
+                    if before != nil { positions += 1 }
+                }
+            }
+        }
+        precondition(positions > 0 && polls > sites.count)
+        for limit in [1, polls / 2, polls] {
+            var seen = 0
+            let cancelled = SettlementRoutes.prepare(sites, roads: roads) { seen += 1; return seen >= limit }
+            precondition(cancelled == nil && seen == limit)
+        }
+        precondition(SettlementRoutes.prepare([], roads: roads, previous: original) { false }?.mesh == [])
+        precondition(SettlementRoutes.prepare([], roads: roads, previous: original) { true } == nil)
+        precondition(snapshot.routes.mesh(for: sites) == vertices)
+        print("PASS prepared routes", sites.count, "sites", vertices.count / 7, "vertices",
+              positions, "positions, cancellation before/during/after, empty view and reuse")
+    }
+
     static func checkEmblems(_ map: WorldMap, layout: SettlementLayout, picker: CellPicker) {
         let viewport = (width:428.0,height:926.0)
         var hits = 0, corrected = 0, moved = 0
@@ -555,12 +615,14 @@ import LieguojiCore
         return map.cityRoads
     }
 
-    static func main() throws {
+    static func main() async throws {
         checkWater()
         let args = CommandLine.arguments
         guard args.count > 1 else { return }
         let base = URL(fileURLWithPath:args[1],isDirectory:true)
-        try checkGround(WorldMap.load(directory:base.appendingPathComponent("World")))
+        let map = try WorldMap.load(directory:base.appendingPathComponent("World"))
+        checkGround(map)
+        await Task.detached { checkPreparedRoutes(map, modern: false) }.value
         guard args.count > 2 else { return }
         func read(_ p:String) throws -> Data { try Data(contentsOf:base.appendingPathComponent(p)) }
         try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),nobleCultures:read("Catalog/noble-cultures.json"),
@@ -572,6 +634,8 @@ import LieguojiCore
             engine.enableAppRules()
             precondition(engine.gameState(includeLabels:false).historicalEra == "ww2")
             checkApproaches(engine.directMap!,modern:true)
+            let historical = engine.directMap!
+            await Task.detached { checkPreparedRoutes(historical, modern: true) }.value
         }
         for day in [34,35,36] {
             let archive = try Data(contentsOf:saves.appendingPathComponent("capital-\(day).lgj"))

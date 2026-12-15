@@ -257,6 +257,142 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var visibleRoutes: SettlementRoutes?
     let approachBufferPool = MapBufferPool()
     var approachVertexCount = 0
+    struct RouteBuildRequest {
+        let sites: [SettlementLayout.Instance]
+        let layoutGeneration: UInt
+        let roads: SettlementRoads
+    }
+    var routeRequestGeneration: UInt64 = 0
+    var routeActiveWorkerID: UInt64 = 0
+    var routeWorkerCancel: CancellationFlag?
+    var routeInFlightSites: [SettlementLayout.Instance]?
+    var routeInFlightLayoutGeneration: UInt = 0
+    var routePendingRequest: RouteBuildRequest?
+    private let routeBuildQueue = DispatchQueue(label: "lgj.settlement.routes", qos: .userInitiated)
+
+    func cancelSettlementRoutesBuild() {
+        routeRequestGeneration &+= 1
+        routeWorkerCancel?.cancel()
+        routeWorkerCancel = nil
+        routeInFlightSites = nil
+        routePendingRequest = nil
+    }
+
+    func clearSettlementRoutes() {
+        cancelSettlementRoutesBuild()
+        if visibleRoutes != nil || approachVertexCount > 0 || !roadSites.isEmpty {
+            visibleRoutes = nil
+            approachVertexCount = 0
+            roadSites.removeAll(keepingCapacity: true)
+            placedCities.removeAll(keepingCapacity: true)
+            armyFramePending = !armySprites.isEmpty || armyFramePending
+        }
+    }
+
+    func requestSettlementRoutes(for cities: [SettlementLayout.Instance], roads: SettlementRoads) {
+        let currentLayoutGen = layoutGeneration
+        if cities == roadSites && visibleRoutes != nil {
+            if routeActiveWorkerID != 0 || routePendingRequest != nil {
+                cancelSettlementRoutesBuild()
+            }
+            return
+        }
+        if routeActiveWorkerID != 0 {
+            if routeInFlightLayoutGeneration == currentLayoutGen && routeInFlightSites == cities {
+                routePendingRequest = nil
+                return
+            }
+            if let pending = routePendingRequest,
+               pending.layoutGeneration == currentLayoutGen && pending.sites == cities {
+                return
+            }
+            routeRequestGeneration &+= 1
+            routeWorkerCancel?.cancel()
+            routeInFlightSites = nil
+            routePendingRequest = RouteBuildRequest(
+                sites: cities,
+                layoutGeneration: currentLayoutGen,
+                roads: roads
+            )
+            return
+        }
+        startSettlementRoutesBuild(RouteBuildRequest(
+            sites: cities,
+            layoutGeneration: currentLayoutGen,
+            roads: roads
+        ))
+    }
+
+    private func startSettlementRoutesBuild(_ request: RouteBuildRequest) {
+        routeRequestGeneration &+= 1
+        let token = routeRequestGeneration
+        let cancel = CancellationFlag()
+        routeActiveWorkerID = token
+        routeWorkerCancel = cancel
+        routeInFlightSites = request.sites
+        routeInFlightLayoutGeneration = request.layoutGeneration
+        routePendingRequest = nil
+
+        let sites = request.sites
+        let roads = request.roads
+        let layoutGen = request.layoutGeneration
+        let previous = layoutGen == self.layoutGeneration ? self.visibleRoutes : nil
+
+        routeBuildQueue.async { [weak self] in
+            guard self != nil else { return }
+            let built = cancel.isCancelled ? nil : SettlementRoutes.prepare(sites, roads: roads, previous: previous) {
+                cancel.isCancelled
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.routeActiveWorkerID == token {
+                    self.routeActiveWorkerID = 0
+                    self.routeWorkerCancel = nil
+                    self.routeInFlightSites = nil
+                }
+                guard !self.released else {
+                    self.routePendingRequest = nil
+                    return
+                }
+                if let built,
+                   !cancel.isCancelled,
+                   token == self.routeRequestGeneration,
+                   layoutGen == self.layoutGeneration,
+                   self.settlementLayout != nil,
+                   self.camera.scale > 13 {
+                    self.visibleRoutes = built.routes
+                    let mesh = built.mesh
+                    if !mesh.isEmpty {
+                        let byteLen = mesh.count * MemoryLayout<Float>.stride
+                        if self.approachBufferPool.write(device: self.device, length: byteLen, capacity: max(4096, byteLen * 3 / 2), { buf in
+                            mesh.withUnsafeBytes { raw in
+                                if let base = raw.baseAddress { memcpy(buf.contents(), base, byteLen) }
+                            }
+                        }) != nil {
+                            self.approachVertexCount = mesh.count / 7
+                        } else {
+                            self.approachVertexCount = 0
+                        }
+                    } else {
+                        self.approachVertexCount = 0
+                    }
+                    self.roadSites = sites
+                    self.placedCities.removeAll(keepingCapacity: true)
+                    self.armyFramePending = !self.armySprites.isEmpty || self.armyFramePending
+                    self.onOutlines?()
+                }
+                if self.routeActiveWorkerID == 0, let pending = self.routePendingRequest {
+                    self.routePendingRequest = nil
+                    if pending.layoutGeneration == self.layoutGeneration,
+                       self.settlementLayout != nil,
+                       self.camera.scale > 13,
+                       pending.sites != self.roadSites || self.visibleRoutes == nil {
+                        self.startSettlementRoutesBuild(pending)
+                    }
+                }
+            }
+        }
+    }
     var settlementCapitals: [Int: Bool]?
     var drawnSettlements: [SettlementLayout.Instance] = []
     var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
@@ -1066,7 +1202,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             fineDetail = buffer(ready.fine, stride: 6)
             postRoadStart = ready.postRoadStart
         } else {
-            let mouths = RiverMouth.find(map, lakes: Set(InlandWater.lakeCells(map)))
+            let mouths = RiverMouth.find(map, lakes: Set(InlandWater.displayLakeCells(map)))
             rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
             let survey = MapLayers.surveyDetail(map, mouths:mouths)
             fineDetail = buffer(survey.mesh.vertices, stride:6)
@@ -1150,6 +1286,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
+        cancelSettlementRoutesBuild()
         settlementTrim.invalidate()
         studies.invalidate()
         groveAttempt = nil
@@ -1366,6 +1503,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         units.removeAll(keepingCapacity: false)
         colorBufferPool.reset()
         prevColorBufferPool.reset()
+        cancelSettlementRoutesBuild()
         approachBufferPool.reset()
         approachVertexCount = 0
         sweepVertexPool.reset()
@@ -1406,6 +1544,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if !sameCities || next.coast.count != map.coast.count || next.rivers.count != map.rivers.count ||
             next.cityRoads != map.cityRoads {
             if !sameCities { openingStyles = SettlementLayout.openingStyles(next) }
+            cancelSettlementRoutesBuild()
             invalidateSettlements()
         }
         settlementFrame = nil

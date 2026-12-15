@@ -4,11 +4,11 @@ import LieguojiCore
 /// Geometry for land approaches only. A drawn deck carries no routing privileges.
 struct SettlementRoads: Sendable {
     typealias P = SIMD2<Float>
-    struct Span: Equatable {
+    struct Span: Equatable, Sendable {
         let first, last: Float
     }
-    struct Lane: Equatable {
-        enum Surface: UInt8 { case earth, gravel, stone }
+    struct Lane: Equatable, Sendable {
+        enum Surface: UInt8, Sendable { case earth, gravel, stone }
         let city: Int
         let road: CityRoad
         let gate: CityGate
@@ -539,11 +539,11 @@ extension SettlementRoads.Lane {
 /// Project only a confirmed incoming order that lies on one of this city's
 /// exact last legs. No nearest-city/nearest-gate selection. Unmatched and
 /// ambiguous cases retain the original map position.
-struct SettlementRoutes {
+struct SettlementRoutes: Sendable {
     typealias P = SIMD2<Float>
     typealias Lane = SettlementRoads.Lane
     static let gateCount = 4
-    private struct Entry {
+    private struct Entry: Sendable {
         let site: SettlementLayout.Instance
         let lanes: [Lane]
         let vertices: [Float]
@@ -553,7 +553,7 @@ struct SettlementRoutes {
     private var byCity: [Int:Entry] = [:]
     /// A small paved turning space or a common opening between rendered
     /// roads. It is intentionally absent from movement and path selection.
-    struct StreetEnd {
+    struct StreetEnd: Sendable {
         let city: Int
         let point: P
         let radius: Float
@@ -592,28 +592,67 @@ struct SettlementRoutes {
         }
     }
     private(set) var streetEnds = [StreetEnd]()
+    private init() {}
+
     // A visibility change on one side of the lens does not change the banks,
     // clearance or deck of a city still in frame. Retain only this frame's
     // visible entries. Map edits and world replacement drop the whole cache.
     init(_ sites: [SettlementLayout.Instance], roads: SettlementRoads, previous: Self? = nil) {
+        _ = populate(sites, roads: roads, previous: previous, isCancelled: { false })
+    }
+
+    /// Background snapshot builder with cooperative cancellation so dragging at
+    /// 13×+ never stalls the render thread or finishes obsolete work.
+    static func prepare(
+        _ sites: [SettlementLayout.Instance],
+        roads: SettlementRoads,
+        previous: Self? = nil,
+        isCancelled: () -> Bool
+    ) -> (routes: Self, mesh: [Float])? {
+        var routes = Self()
+        guard routes.populate(sites, roads: roads, previous: previous, isCancelled: isCancelled) else {
+            return nil
+        }
+        guard !isCancelled() else { return nil }
+        let vertices = routes.mesh(for: sites)
+        guard !isCancelled() else { return nil }
+        return (routes, vertices)
+    }
+
+    private mutating func populate(
+        _ sites: [SettlementLayout.Instance],
+        roads: SettlementRoads,
+        previous: Self?,
+        isCancelled: () -> Bool
+    ) -> Bool {
+        guard !isCancelled() else { return false }
         byCity.reserveCapacity(sites.count)
         for site in sites {
+            if isCancelled() { return false }
             if let hit = previous?.byCity[site.city], hit.site == site, !hit.checksNeighbours {
                 byCity[site.city] = hit
                 continue
             }
             guard let candidates = roads.links[site.city] else { continue }
             var checksNeighbours = false
-            let lanes = candidates.compactMap { road -> Lane? in
-                if let lane = roads.approach(road,site:site) { return lane }
-                guard site.bank != nil, !site.displayOnly else { return nil }
-                checksNeighbours = true
-                return roads.shoreConnection(road,site:site,avoiding:sites)
+            var lanes = [Lane]()
+            lanes.reserveCapacity(candidates.count)
+            for road in candidates {
+                if isCancelled() { return false }
+                if let lane = roads.approach(road,site:site) {
+                    lanes.append(lane)
+                } else if site.bank != nil, !site.displayOnly {
+                    checksNeighbours = true
+                    if let shore = roads.shoreConnection(road,site:site,avoiding:sites) {
+                        lanes.append(shore)
+                    }
+                }
             }
             var data = [Float]()
             data.reserveCapacity(lanes.count*504)
             var gates: UInt8 = 0
             for lane in lanes {
+                if isCancelled() { return false }
                 let count = data.count
                 lane.appendMesh(to:&data,countryEnd:roads.countryEnd(lane,at:site))
                 if data.count > count { gates |= 1 << (lane.gate.rawValue-1) }
@@ -624,17 +663,20 @@ struct SettlementRoutes {
         // Join only coincident starts with the same graph identity. A
         // boundary-only section is never a junction or an upstream street.
         let ports = sites.filter { $0.shape == 2 && $0.bank?.sea == true && $0.bank?.lake != true && !$0.displayOnly }
-        guard !ports.isEmpty else { return }
+        guard !ports.isEmpty else { return true }
         var starts = [Int32:[Lane]]()
         for site in sites {
+            if isCancelled() { return false }
             guard let entry = byCity[site.city] else { continue }
             for lane in entry.lanes where !lane.finalLegOnly {
                 starts[lane.road.fromID,default:[]].append(lane)
             }
         }
         for site in ports {
+            if isCancelled() { return false }
             guard let entry = byCity[site.city] else { continue }
             for lane in entry.lanes where !lane.finalLegOnly {
+                if isCancelled() { return false }
                 let p = lane.road.start, d = p-site.center
                 guard hypot(d.x,d.y) < 2.5*site.half.x,
                       let group = starts.removeValue(forKey:lane.road.fromID),
@@ -643,6 +685,7 @@ struct SettlementRoutes {
                 guard width >= 0.085 else { continue }
                 let rays = group.map { $0.points[1]-p }
                 for ratio: Float in [1.78,1.26] {
+                    if isCancelled() { return false }
                     let radius = width*ratio
                     guard rays.allSatisfy({ hypot($0.x,$0.y) > radius*1.5 }),
                           !touchesUnrelatedRoad(at:p,radius:radius,node:lane.road.fromID),
@@ -653,6 +696,7 @@ struct SettlementRoutes {
                 }
             }
         }
+        return !isCancelled()
     }
 
     private func touchesUnrelatedRoad(at p: P, radius: Float, node: Int32) -> Bool {

@@ -996,9 +996,14 @@ private struct HistoricalScenarioCard: View {
                 .padding(10)
             }
             .sheet(isPresented: $showFullMapPreview) {
+                let resolvedTier = inputs.map { ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count) } ?? tier
+                let resolvedFP = (resolvedTier == tier) ? gisFingerprint : HotPackManager.activeGISFingerprint(for: resolvedTier)
+                let hdIdentityKey = "\(HistoricalThumbnailCache.cacheKey(for: scenario, width: HistoricalScenarioFullPreviewSheet.hdPreviewWidth, tier: resolvedTier, granularity: granularity, gisFingerprint: resolvedFP))|r\(identityRevision)"
                 HistoricalScenarioFullPreviewSheet(
                     scenario: scenario,
                     image: cachedImage,
+                    inputs: inputs,
+                    mapIdentityKey: hdIdentityKey,
                     onPlay: {
                         showFullMapPreview = false
                         onPlay()
@@ -2703,15 +2708,20 @@ struct HistoricalScenarioPublishSheet: View {
     }
 }
 
-/// v42.1.5 历史剧本全屏舆图详览页（官方真实地理剧本默认接入 `RegionalAtlasView` 细图并支持「地理 / 势力」无损保位切换；手绘、导入及非官方保留原势力缩放预览与一键开局）。
+/// v42.1.6 历史剧本全屏舆图详览页（官方真实地理剧本默认接入 `RegionalAtlasView` 细图并支持「地理 / 势力」无损保位切换，切入官方势力图时按需离主线程生成页内 1024px 高清底图；手绘、导入及非官方保留原势力缩放预览与一键开局）。
 struct HistoricalScenarioFullPreviewSheet: View {
     private enum PreviewMode: Hashable {
         case geography
         case political
     }
 
+    /// 精确 16:9（1024×576）页内按需高清宽度：与列表 512×288 缩略图长宽比逐位一致、像素量 4×，且不写入 512px 列表内存/磁盘缓存。
+    static let hdPreviewWidth: Int = 1024
+
     let scenario: HistoricalScenario
     let image: UIImage?
+    let inputs: PreviewWorld.Inputs?
+    let mapIdentityKey: String?
     let onPlay: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -2728,14 +2738,25 @@ struct HistoricalScenarioFullPreviewSheet: View {
     @State private var atlasFocus: RegionalAtlasCameraFocus? = nil
     @State private var atlasSyncToken: UInt64 = 0
     @State private var mapViewportSize: CGSize = .zero
+    @State private var hdImage: UIImage? = nil
+    @State private var hdCompletedKey: String? = nil
+    @State private var hdRenderingKey: String? = nil
 
     private var canShowGeography: Bool {
         scenario.usesRegionalCoastline
     }
 
-    init(scenario: HistoricalScenario, image: UIImage?, onPlay: @escaping () -> Void) {
+    init(
+        scenario: HistoricalScenario,
+        image: UIImage?,
+        inputs: PreviewWorld.Inputs? = nil,
+        mapIdentityKey: String? = nil,
+        onPlay: @escaping () -> Void
+    ) {
         self.scenario = scenario
         self.image = image
+        self.inputs = inputs
+        self.mapIdentityKey = mapIdentityKey
         self.onPlay = onPlay
         _previewMode = State(initialValue: scenario.usesRegionalCoastline ? .geography : .political)
     }
@@ -2744,9 +2765,33 @@ struct HistoricalScenarioFullPreviewSheet: View {
         canShowGeography && !atlasUnavailable && previewMode == .geography
     }
 
+    private var expectedHDKey: String {
+        if let mapIdentityKey, !mapIdentityKey.isEmpty {
+            return "\(scenario.id)|\(mapIdentityKey)"
+        }
+        let resolvedTier = inputs.map { ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count) }
+            ?? NativeHost.selectedResolutionTier
+        return "\(scenario.id)|\(HistoricalThumbnailCache.cacheKey(for: scenario, width: Self.hdPreviewWidth, tier: resolvedTier))"
+    }
+
+    private var hdTaskTrigger: String {
+        guard !showingGeography,
+              canShowGeography,
+              scenario.customCoverFilename == nil,
+              inputs != nil else { return "" }
+        return expectedHDKey
+    }
+
+    private var displayedPoliticalImage: UIImage? {
+        if let hdImage, hdCompletedKey == expectedHDKey {
+            return hdImage
+        }
+        return image
+    }
+
     private var politicalImageAspect: CGFloat {
-        if let image, image.size.width > 0, image.size.height > 0 {
-            return image.size.width / image.size.height
+        if let current = displayedPoliticalImage, current.size.width > 0, current.size.height > 0 {
+            return current.size.width / current.size.height
         }
         return 1600.0 / 900.0
     }
@@ -2783,7 +2828,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
         let scaledW = fit.width * targetScale
         let scaledH = fit.height * targetScale
         let dx = max(0, (scaledW - size.width) * 0.5 + 24)
-        let maxY = max(0, (scaledH - size.height) * 0.5 + 24)
+        let maxY = max(0, (scaledH - size.height) * 0.5 + 48)
         let minY = -max(0, (scaledH - size.height) * 0.5 + 72)
         return CGSize(
             width: min(dx, max(-dx, raw.width)),
@@ -2814,7 +2859,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
             pendingPoliticalSync = false
             return
         }
-        guard image != nil, size.width > 1, size.height > 1 else {
+        guard displayedPoliticalImage != nil, size.width > 1, size.height > 1 else {
             pendingPoliticalSync = true
             return
         }
@@ -2834,7 +2879,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
 
     private func syncAtlasFromPolitical(in size: CGSize) {
         guard politicalDirty,
-              image != nil,
+              displayedPoliticalImage != nil,
               let regionAspect = regionProjectionAspect,
               size.width > 1, size.height > 1 else { return }
         let basePol = politicalBasePixelsPerUnit(in: size, regionAspect: regionAspect)
@@ -2884,7 +2929,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     private var previewModeSwitcher: some View {
         HStack(spacing: 2) {
             modeSegment(mode: .geography, title: "地理", disabled: atlasUnavailable)
-            modeSegment(mode: .political, title: "势力", disabled: image == nil && !atlasUnavailable)
+            modeSegment(mode: .political, title: "势力", disabled: displayedPoliticalImage == nil && !atlasUnavailable)
         }
         .padding(.horizontal, 3)
         .frame(height: 44)
@@ -2939,11 +2984,13 @@ struct HistoricalScenarioFullPreviewSheet: View {
 
     @ViewBuilder
     private func politicalPreviewLayer(viewportSize: CGSize) -> some View {
+        let currentImage = displayedPoliticalImage
+        let isRenderingHD = (hdRenderingKey == expectedHDKey && hdCompletedKey != expectedHDKey)
         let center = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
         let compact = viewportSize.width < 390
         let zoomGesture = MagnifyGesture()
             .onChanged { value in
-                guard image != nil else { return }
+                guard currentImage != nil else { return }
                 if !politicalPinching {
                     gestureStartScale = scale
                     gestureStartOffset = offset
@@ -2977,7 +3024,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
             }
         let dragGesture = DragGesture(minimumDistance: 5)
             .onChanged { g in
-                guard image != nil, !politicalPinching, scale > 1.01 else { return }
+                guard currentImage != nil, !politicalPinching, scale > 1.01 else { return }
                 if gestureStartOffset == nil { gestureStartOffset = offset }
                 let base = gestureStartOffset ?? offset
                 let raw = CGSize(
@@ -2993,8 +3040,8 @@ struct HistoricalScenarioFullPreviewSheet: View {
 
         ZStack {
             Theme.seaColor("warmPaper")
-            if let image {
-                Image(uiImage: image)
+            if let currentImage {
+                Image(uiImage: currentImage)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
@@ -3008,7 +3055,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
         .contentShape(Rectangle())
         .gesture(zoomGesture.simultaneously(with: dragGesture))
         .onTapGesture(count: 2, coordinateSpace: .local) { pt in
-            guard image != nil else { return }
+            guard currentImage != nil else { return }
             GameFeel.shared.tap()
             withAnimation(Motion.panel) {
                 if scale > 1.1 {
@@ -3027,8 +3074,37 @@ struct HistoricalScenarioFullPreviewSheet: View {
             }
         }
         .clipped()
+        .overlay(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 2) {
+                if canShowGeography {
+                    Text(
+                        isRenderingHD
+                            ? "\(scenario.yearDisplayText) · 势力参考版图 · 高清绘制中…"
+                            : "\(scenario.yearDisplayText) · 势力参考版图"
+                    )
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    Text("现代岸线底图 · 疆域据史料参考示意")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                } else {
+                    Text("\(scenario.yearDisplayText) · \(scenario.isOfficial ? "剧本势力预览" : "自绘/导入势力预览")")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+            .frame(maxWidth: max(180, viewportSize.width - 20), alignment: .leading)
+            .padding(10)
+            .allowsHitTesting(false)
+        }
         .overlay(alignment: .bottom) {
-            if image != nil {
+            if currentImage != nil {
                 HStack(alignment: .bottom, spacing: 8) {
                     Text(
                         compact
@@ -3177,7 +3253,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                 .onChange(of: mapProxy.size) { _, newSize in
                     mapViewportSize = newSize
                     guard !showingGeography else { return }
-                    if pendingPoliticalSync, image != nil {
+                    if pendingPoliticalSync, displayedPoliticalImage != nil {
                         syncPoliticalFromAtlas(in: newSize)
                     } else {
                         offset = clampedPoliticalOffset(offset, scale: scale, in: newSize)
@@ -3186,9 +3262,47 @@ struct HistoricalScenarioFullPreviewSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-            .onChange(of: image != nil) { _, hasImage in
+            .task(id: hdTaskTrigger) {
+                let trigger = hdTaskTrigger
+                guard !trigger.isEmpty,
+                      hdCompletedKey != trigger,
+                      let previewInputs = inputs else { return }
+                hdRenderingKey = trigger
+                await ScenarioThumbLimiter.shared.acquire()
+                if Task.isCancelled {
+                    await ScenarioThumbLimiter.shared.release()
+                    if hdRenderingKey == trigger { hdRenderingKey = nil }
+                    return
+                }
+                let targetScenario = scenario
+                let targetWidth = Self.hdPreviewWidth
+                let worker = Task.detached(priority: .utility) {
+                    HistoricalThumbnailCache.renderScenario(targetScenario, inputs: previewInputs, width: targetWidth)
+                }
+                let rendered = await withTaskCancellationHandler(
+                    operation: { await worker.value },
+                    onCancel: { worker.cancel() }
+                )
+                await ScenarioThumbLimiter.shared.release()
+                if hdRenderingKey == trigger { hdRenderingKey = nil }
+                guard !Task.isCancelled, expectedHDKey == trigger else { return }
+                if let rendered {
+                    hdImage = rendered
+                    hdCompletedKey = trigger
+                }
+            }
+            .onChange(of: displayedPoliticalImage != nil) { _, hasImage in
                 if hasImage, !showingGeography, pendingPoliticalSync {
                     syncPoliticalFromAtlas(in: mapViewportSize)
+                }
+            }
+            .onChange(of: expectedHDKey) { _, newKey in
+                if hdCompletedKey != newKey {
+                    hdImage = nil
+                    hdCompletedKey = nil
+                }
+                if hdRenderingKey != newKey {
+                    hdRenderingKey = nil
                 }
             }
             .onChange(of: scenario.id) { _, _ in
@@ -3204,6 +3318,9 @@ struct HistoricalScenarioFullPreviewSheet: View {
                 pendingPoliticalSync = false
                 atlasFocus = nil
                 atlasSyncToken = 0
+                hdImage = nil
+                hdCompletedKey = nil
+                hdRenderingKey = nil
             }
 
             EditorialDivider(inset: 0)

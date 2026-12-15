@@ -6,15 +6,20 @@ private struct AtlasDrawing: @unchecked Sendable {
     struct Level {
         let land, lakes, rivers: Path
     }
-    struct Capital {
+    struct Site {
         let name, nation: String
+        let lon, lat: Double
         let position: CGPoint
-        let onLand: Bool
+        let surface: RegionalCoastline.Surface
+        let isCapital: Bool
+        let weight: Double
+        var onLand: Bool { surface == .land }
     }
     let levels: [Level]
     let frame: Path
     let aspect: CGFloat
-    let capitals: [Capital]
+    let capitals: [Site]
+    let anchors: [Site]
     let places: [Place]
 
     struct Place {
@@ -95,17 +100,59 @@ private struct AtlasDrawing: @unchecked Sendable {
             }
         }
         let levels = paths.map { Level(land: Path($0[0]), lakes: Path($0[1]), rivers: Path($0[2])) }
-        let pins = scenario.nations.compactMap { nation -> Capital? in
+        let pins = scenario.nations.compactMap { nation -> Site? in
             let lon = nation.capitalLon, lat = nation.capitalLat
             guard let dot = point(lon, lat) else { return nil }
-            return Capital(name: nation.capitalName, nation: nation.name, position: dot,
-                           onLand: map.surface(lon: lon, lat: lat) == .land)
+            let surface = map.surface(lon: lon, lat: lat) ?? .sea
+            return Site(
+                name: nation.capitalName,
+                nation: nation.name,
+                lon: lon,
+                lat: lat,
+                position: dot,
+                surface: surface,
+                isCapital: true,
+                weight: 100
+            )
         }
+        var rawAnchors: [(order: Int, site: Site)] = []
+        var anchorSeq = 0
+        for nation in scenario.nations {
+            for anchor in nation.anchors {
+                if Task.isCancelled { return nil }
+                let trimmed = anchor.provinceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if abs(anchor.lon - nation.capitalLon) < 0.02 && abs(anchor.lat - nation.capitalLat) < 0.02 {
+                    continue
+                }
+                guard let dot = point(anchor.lon, anchor.lat) else { continue }
+                let surface = map.surface(lon: anchor.lon, lat: anchor.lat) ?? .sea
+                rawAnchors.append((
+                    order: anchorSeq,
+                    site: Site(
+                        name: trimmed,
+                        nation: nation.name,
+                        lon: anchor.lon,
+                        lat: anchor.lat,
+                        position: dot,
+                        surface: surface,
+                        isCapital: false,
+                        weight: anchor.weight
+                    )
+                ))
+                anchorSeq += 1
+            }
+        }
+        rawAnchors.sort { a, b in
+            if a.site.weight != b.site.weight { return a.site.weight > b.site.weight }
+            return a.order < b.order
+        }
+        let anchors = rawAnchors.map(\.site)
         let places = landmarks(in: scenario.region).compactMap { item -> Place? in
             guard let dot = point(item.1, item.2) else { return nil }
             return Place(name: item.0, position: dot, zoom: item.3)
         }
-        return Self(levels: levels, frame: Path(outline), aspect: CGFloat(p.aspect), capitals: pins, places: places)
+        return Self(levels: levels, frame: Path(outline), aspect: CGFloat(p.aspect), capitals: pins, anchors: anchors, places: places)
     }
 }
 
@@ -122,13 +169,18 @@ struct RegionalAtlasCameraFocus: Equatable, Sendable {
 }
 
 struct RegionalAtlasView: View {
+    private enum SelectedSite: Equatable {
+        case capital(Int)
+        case anchor(Int)
+    }
+
     let scenario: HistoricalScenario
     let onUnavailable: @MainActor () -> Void
     private var externalFocus: Binding<RegionalAtlasCameraFocus?>?
     @State private var drawing: AtlasDrawing?
     @State private var camera = Camera()
     @State private var start: Camera?
-    @State private var selected: Int?
+    @State private var selected: SelectedSite?
     @State private var pinching = false
     @State private var viewportSize: CGSize = .zero
     @State private var lastAppliedSyncToken: UInt64 = 0
@@ -288,6 +340,38 @@ struct RegionalAtlasView: View {
         applyExternalFocus(ext, art: art, size: viewportSize)
     }
 
+    private func selectedSite(in art: AtlasDrawing) -> AtlasDrawing.Site? {
+        switch selected {
+        case .capital(let i) where art.capitals.indices.contains(i):
+            return art.capitals[i]
+        case .anchor(let i) where art.anchors.indices.contains(i):
+            return art.anchors[i]
+        default:
+            return nil
+        }
+    }
+
+    private func showsAnchors(for zoom: CGFloat) -> Bool {
+        zoom >= (scenario.region == .world ? 2.8 : 2.0)
+    }
+
+    private static func formattedCoordinates(lon: Double, lat: Double) -> String {
+        let ew = lon >= 0 ? "东经" : "西经"
+        let ns = lat >= 0 ? "北纬" : "南纬"
+        return String(format: "%@%.2f° · %@%.2f°", ew, abs(lon), ns, abs(lat))
+    }
+
+    private static func originSurfaceNote(_ surface: RegionalCoastline.Surface) -> String? {
+        switch surface {
+        case .land:
+            return nil
+        case .lake:
+            return "现代岸线判为湖面 · 近岸原点待复核"
+        case .sea:
+            return "现代岸线判为海面 · 近岸原点待复核"
+        }
+    }
+
     private func applyExternalFocus(_ ext: RegionalAtlasCameraFocus, art: AtlasDrawing, size: CGSize) {
         lastAppliedSyncToken = ext.syncToken
         camera = Camera.focused(
@@ -296,8 +380,8 @@ struct RegionalAtlasView: View {
             size: size,
             aspect: art.aspect
         )
-        if let i = selected, art.capitals.indices.contains(i) {
-            let dot = camera.locate(art.capitals[i].position, size, art.aspect)
+        if let site = selectedSite(in: art) {
+            let dot = camera.locate(site.position, size, art.aspect)
             if !CGRect(origin: .zero, size: size).contains(dot) {
                 selected = nil
             }
@@ -363,27 +447,96 @@ struct RegionalAtlasView: View {
             publishFocus(art: art, size: size)
         }
         .onTapGesture(count: 1, coordinateSpace: .local) { pt in
-            var best: CGFloat = 22
-            selected = nil
+            let viewport = CGRect(origin: .zero, size: size).insetBy(dx: -24, dy: -24)
+            var bestCapital: CGFloat = 24
+            var hit: SelectedSite? = nil
             for (i, pin) in art.capitals.enumerated() {
                 let dot = camera.locate(pin.position, size, art.aspect)
+                guard viewport.contains(dot) else { continue }
                 let distance = hypot(dot.x - pt.x, dot.y - pt.y)
-                if distance < best { best = distance; selected = i }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let i = selected, art.capitals.indices.contains(i) {
-                    let pin = art.capitals[i]
-                    Text(pin.name + " · " + pin.nation).font(Theme.serif(15)).lineLimit(1)
-                    if !pin.onLand { Text("近岸城址待考").font(Theme.caption).foregroundStyle(Theme.seal) }
-                } else {
-                    Text(scenario.region.title + " · 现代岸线").font(Theme.caption).lineLimit(1)
+                if distance < bestCapital {
+                    bestCapital = distance
+                    hit = .capital(i)
                 }
             }
-            .foregroundStyle(Theme.ink)
+            if hit == nil, showsAnchors(for: camera.zoom) {
+                var bestAnchor: CGFloat = 20
+                for (i, anchor) in art.anchors.enumerated() {
+                    let dot = camera.locate(anchor.position, size, art.aspect)
+                    guard viewport.contains(dot) else { continue }
+                    let distance = hypot(dot.x - pt.x, dot.y - pt.y)
+                    if distance < bestAnchor {
+                        bestAnchor = distance
+                        hit = .anchor(i)
+                    }
+                }
+            }
+            selected = hit
+        }
+        .overlay(alignment: .topLeading) {
+            let showAnchorsNow = showsAnchors(for: camera.zoom)
+            VStack(alignment: .leading, spacing: 3) {
+                if let site = selectedSite(in: art) {
+                    HStack(spacing: 5) {
+                        Text(site.isCapital ? "都城" : "据点")
+                            .font(Theme.caption)
+                            .foregroundStyle(site.isCapital ? Theme.seal : Theme.tealInk)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Theme.wash, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(site.name + " · " + site.nation)
+                            .font(Theme.serif(15))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                    }
+                    Text(Self.formattedCoordinates(lon: site.lon, lat: site.lat) + " · 现代岸线")
+                        .font(Theme.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                    if let note = Self.originSurfaceNote(site.surface) {
+                        Text(note)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.seal)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(scenario.region.title + " · 现代岸线")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        HStack(spacing: 3) {
+                            Circle().fill(Theme.seal).frame(width: 6, height: 6)
+                            Text("都城")
+                        }
+                        if !art.anchors.isEmpty {
+                            HStack(spacing: 3) {
+                                Rectangle()
+                                    .fill(Theme.tealInk)
+                                    .frame(width: 5.5, height: 5.5)
+                                    .rotationEffect(.degrees(45))
+                                Text(showAnchorsNow ? "据点" : (compact ? "放大显据点" : "放大显示据点"))
+                            }
+                        }
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(Theme.paperLight)
+                                .overlay(Circle().stroke(Theme.seal, lineWidth: 1.2))
+                                .frame(width: 6, height: 6)
+                            Text(compact ? "空心待复核" : "空心近岸原点待复核")
+                        }
+                    }
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                }
+            }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+            .frame(maxWidth: max(180, size.width - 20), alignment: .leading)
             .padding(10)
             .allowsHitTesting(false)
         }
@@ -402,8 +555,8 @@ struct RegionalAtlasView: View {
                         }
                         let cities: [GameDialogAction] = art.capitals.indices.map { i in
                             let pin = art.capitals[i]
-                            return .normal(pin.name + " · " + pin.nation, selected: i == selected) {
-                                selected = i
+                            return .normal(pin.name + " · " + pin.nation, selected: selected == .capital(i)) {
+                                selected = .capital(i)
                                 focus(pin.position, zoom: scenario.region == .world ? 22 : 10, art: art, size: size)
                             }
                         }
@@ -497,16 +650,59 @@ struct RegionalAtlasView: View {
 
         let viewport = CGRect(origin: .zero, size: size)
         let compact = size.width < 390
+        let activeSite = selectedSite(in: art)
         let topBannerHeight: CGFloat = {
-            if let i = selected, art.capitals.indices.contains(i), !art.capitals[i].onLand {
-                return 62
+            if let site = activeSite {
+                return site.onLand ? 58 : 76
             }
-            return 48
+            return 54
         }()
         let bottomTrailingWidth: CGFloat = compact ? 204 : 216
-        var occupied = [CGRect(x: 0, y: 0, width: min(230, size.width), height: topBannerHeight),
+        var occupied = [CGRect(x: 0, y: 0, width: min(296, size.width - 16), height: topBannerHeight),
                         CGRect(x: 0, y: size.height - 64, width: compact ? 92 : 98, height: 64),
                         CGRect(x: max(0, size.width - bottomTrailingWidth), y: size.height - 64, width: bottomTrailingWidth, height: 64)]
+
+        func diamondPath(at center: CGPoint, radius r: CGFloat) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: center.x, y: center.y - r))
+            path.addLine(to: CGPoint(x: center.x + r, y: center.y))
+            path.addLine(to: CGPoint(x: center.x, y: center.y + r))
+            path.addLine(to: CGPoint(x: center.x - r, y: center.y))
+            path.closeSubpath()
+            return path
+        }
+
+        let showAnchorsNow = showsAnchors(for: camera.zoom)
+        var visibleAnchors: [(index: Int, dot: CGPoint)] = []
+        if showAnchorsNow {
+            visibleAnchors.reserveCapacity(min(art.anchors.count, 96))
+            for (i, anchor) in art.anchors.enumerated() {
+                let dot = camera.locate(anchor.position, size, art.aspect)
+                guard viewport.contains(dot) else { continue }
+                visibleAnchors.append((i, dot))
+            }
+        } else if case .anchor(let selAnchor) = selected, art.anchors.indices.contains(selAnchor) {
+            let dot = camera.locate(art.anchors[selAnchor].position, size, art.aspect)
+            if viewport.contains(dot) {
+                visibleAnchors.append((selAnchor, dot))
+            }
+        }
+
+        for (i, dot) in visibleAnchors {
+            let anchor = art.anchors[i]
+            let isSelectedAnchor = (selected == .anchor(i))
+            let outer = diamondPath(at: dot, radius: isSelectedAnchor ? 3.8 : 3.1)
+            context.fill(outer, with: .color(Theme.paperLight))
+            context.stroke(outer, with: .color(Theme.tealInk), lineWidth: 1.2)
+            if anchor.onLand {
+                context.fill(diamondPath(at: dot, radius: isSelectedAnchor ? 2.1 : 1.7), with: .color(Theme.tealInk))
+            }
+            if isSelectedAnchor {
+                let ring = CGRect(x: dot.x - 7, y: dot.y - 7, width: 14, height: 14)
+                context.stroke(Path(ellipseIn: ring), with: .color(Theme.tealInk), lineWidth: 1.5)
+            }
+        }
+
         let pins = art.capitals.map { camera.locate($0.position, size, art.aspect) }
         for (i, dot) in pins.enumerated() where viewport.contains(dot) {
             let box = CGRect(x: dot.x - 3.5, y: dot.y - 3.5, width: 7, height: 7)
@@ -517,19 +713,13 @@ struct RegionalAtlasView: View {
             if art.capitals[i].onLand {
                 context.fill(Path(ellipseIn: box.insetBy(dx: 1.4, dy: 1.4)), with: .color(Theme.seal))
             }
-            if i == selected {
+            if selected == .capital(i) {
                 context.stroke(Path(ellipseIn: box.insetBy(dx: -4, dy: -4)), with: .color(Theme.seal), lineWidth: 1.6)
             }
         }
-        var labelOrder = Array(pins.indices)
-        if let sel = selected, labelOrder.indices.contains(sel) {
-            labelOrder.remove(at: sel)
-            labelOrder.insert(sel, at: 0)
-        }
-        for i in labelOrder {
-            let dot = pins[i]
-            guard viewport.contains(dot) else { continue }
-            let text = context.resolve(Text(art.capitals[i].name).font(Theme.caption).foregroundColor(Theme.ink))
+
+        func placeLabel(_ name: String, at dot: CGPoint, color: Color) {
+            let text = context.resolve(Text(name).font(Theme.caption).foregroundColor(color))
             let extent = text.measure(in: CGSize(width: 180, height: 26))
             let candidates: [CGRect] = [
                 CGRect(x: dot.x + 6, y: dot.y - extent.height / 2, width: extent.width, height: extent.height),
@@ -544,6 +734,35 @@ struct RegionalAtlasView: View {
                 context.draw(text, in: rect)
                 occupied.append(pad)
                 break
+            }
+        }
+
+        // 1. 优先绘制当前点中的都城或据点铭牌
+        if case .capital(let selCap) = selected, pins.indices.contains(selCap), viewport.contains(pins[selCap]) {
+            placeLabel(art.capitals[selCap].name, at: pins[selCap], color: Theme.ink)
+        } else if case .anchor(let selAnc) = selected, art.anchors.indices.contains(selAnc) {
+            let dot = camera.locate(art.anchors[selAnc].position, size, art.aspect)
+            if viewport.contains(dot) {
+                placeLabel(art.anchors[selAnc].name, at: dot, color: Theme.ink)
+            }
+        }
+
+        // 2. 其余都城铭牌优先占位，确保不被据点挤占
+        for i in pins.indices {
+            if selected == .capital(i) { continue }
+            let dot = pins[i]
+            guard viewport.contains(dot) else { continue }
+            placeLabel(art.capitals[i].name, at: dot, color: Theme.ink)
+        }
+
+        // 3. 放大后按权重与避让绘制可见剧本据点铭牌
+        if showAnchorsNow {
+            for (_, dot) in visibleAnchors {
+                occupied.append(CGRect(x: dot.x - 3.2, y: dot.y - 3.2, width: 6.4, height: 6.4))
+            }
+            for (i, dot) in visibleAnchors {
+                if selected == .anchor(i) { continue }
+                placeLabel(art.anchors[i].name, at: dot, color: Theme.ink2)
             }
         }
     }

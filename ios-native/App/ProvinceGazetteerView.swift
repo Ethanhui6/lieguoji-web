@@ -8,6 +8,7 @@ struct ProvinceGazetteerCoordinates: Equatable, Sendable {
     let lon: Double
     let lat: Double
     let fromCitySite: Bool
+    var originalSite: HistoricalCityReference? = nil
 
     static func resolve(
         map: WorldMap,
@@ -50,7 +51,8 @@ struct ProvinceGazetteerCoordinates: Equatable, Sendable {
             region: region,
             lon: ll.lon,
             lat: ll.lat,
-            fromCitySite: usedCity
+            fromCitySite: usedCity,
+            originalSite: usedCity ? map.meta.openingReference(province: province, longitude: ll.lon, latitude: ll.lat) : nil
         )
     }
 }
@@ -311,7 +313,7 @@ struct ProvinceGazetteerView: View {
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(coords.fromCitySite ? "城址坐标" : "州郡中心")
+                Text(coords.fromCitySite ? "本局城址" : "州郡中心")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(1)
@@ -321,6 +323,17 @@ struct ProvinceGazetteerView: View {
                 .font(Theme.caption)
                 .monospacedDigit()
                 .foregroundStyle(Theme.ink)
+
+            if let ref = coords.originalSite, ref.distanceKm >= 3 {
+                Text("剧本原址　\(Self.formattedCoordinates(lon: ref.longitude, lat: ref.latitude))")
+                    .font(Theme.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                Text("本局城址距剧本原址\(Self.distanceText(ref.distanceKm))，地图点选和通行以本局城址为准。")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             switch effectiveState {
             case .idle, .loading:

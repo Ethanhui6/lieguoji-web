@@ -3135,7 +3135,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 118.3, lat: 27.0, provinceName: "建安", weight: 1.25),
                     HistoricalAnchor(lon: 121.0, lat: 23.8, provinceName: "夷洲", weight: 1.2),
                 ],
-                rulerName: "孙权", rulerTitle: "吴侯",
+                rulerName: "孙权", rulerTitle: "讨虏将军",
                 rulerMilitary: 80, rulerAdmin: 86, rulerDiplo: 88, rulerCharisma: 86,
                 rulerTraits: ["NavalMastery", "Diplomatic", "SeaVision"]
             ),

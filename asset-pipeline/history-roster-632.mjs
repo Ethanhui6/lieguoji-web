@@ -391,9 +391,245 @@ function asia(roster) {
 }
 
 // 只清理人物字段中没有姓名的泛称。地名、机构和当代抽象职务保留原有语义。
+function classical(roster) {
+  for (const [id, ns] of Object.entries(roster)) {
+    if (id === 'modern_2025') continue
+    for (const n of ns) n.notables = n.notables.filter(p =>
+      !/先辈|先贤|先臣|旧部|后裔|残帅|长老$|^[左右]贤王$/.test(p.name))
+  }
+  const notable = (n, name, values) => amend(n.notables.find(p => p.name === name), name, values)
+  const heir = (n, name, values) => amend(n.successors.find(p => p.name === name), name, values)
+  const gates = (n, items) => {
+    for (const [name, birthYear, earliestYear, title, relationNote] of items) {
+      heir(n, name, {birthYear, earliestYear, age: earliestYear - birthYear, title, relationNote})
+    }
+  }
+  const qin = row(roster, 'zhanguo_260bce', 0)
+  const zhao = row(roster, 'zhanguo_260bce', 1)
+  heir(qin, '嬴柱', {relationNote: '秦昭襄王之子，安国君'})
+  heir(qin, '嬴子楚', {earliestYear: -250, relationNote: '秦孝文王之子，曾质于赵'})
+  // 到秦时点或正式出任相应职务的最早可证年份。生年无定论者保留原有估龄。
+  notable(qin, '蒙恬', {earliestYear: -221, deathYear: -210, title: '秦将', relationNote: '蒙武之子'})
+  notable(qin, '李斯', {earliestYear: -247, deathYear: -208, title: '秦国客卿', relationNote: '楚国上蔡人'})
+  notable(qin, '王翦', {earliestYear: -236, title: '秦将', relationNote: '频阳人'})
+  exclude(qin, '魏冉')
+  exclude(zhao, '赵奢')
+  notable(zhao, '廉颇', {title: '上卿', relationNote: '率赵军在长平与秦军相持'})
+  notable(zhao, '李牧', {title: '赵将', relationNote: '赵国北境将领'})
+  record(zhao, {name: '赵括', surname: '赵', given: '括', title: '赵将', role: 'WarCommander',
+    age: 30, deathYear: -260, relationNote: '马服君赵奢之子'})
+  record(zhao, {name: '虞卿', surname: '虞', given: '卿', title: '赵国上卿', role: 'Diplomat',
+    age: 45, relationNote: '在长平战事中参与和战之议'})
+  const han = row(roster, 'hanwu_133bce', 0)
+  notable(han, '霍去病', {birthYear: -140, earliestYear: -123, deathYear: -117, age: 17,
+    title: '骠姚校尉', relationNote: '卫青外甥'})
+  record(han, {name: '刘弗陵', surname: '刘', given: '弗陵', title: '汉帝', age: 7, birthYear: -94,
+    earliestYear: -87, deathYear: -74, relationNote: '汉武帝少子'})
+  const cao = row(roster, 'sanguo_208', 0)
+  const sun = row(roster, 'sanguo_208', 1)
+  const liu = row(roster, 'sanguo_208', 2)
+  amend(cao.founder, '曹操', {title: '丞相', relationNote: '奉汉献帝都许'})
+  amend(sun.founder, '孙权', {title: '讨虏将军', relationNote: '领会稽太守，据有江东'})
+  amend(liu.founder, '刘备', {title: '左将军', relationNote: '与孙权合兵抗曹'})
+  exclude(cao, '郭嘉')
+  exclude(sun, '太史慈')
+  cao.successors = cao.successors.filter(p => p.name !== '司马懿')
+  liu.successors = liu.successors.filter(p => p.name !== '姜维')
+  gates(cao, [['曹丕', 187, 220, '魏王', '曹操与卞氏之子']])
+  heir(cao, '曹叡', {earliestYear: 226, relationNote: '曹丕之子'})
+  gates(sun, [
+    ['孙亮', 243, 252, '吴帝', '孙权少子'],
+    ['孙休', 235, 258, '吴帝', '孙权之子，孙亮之兄'],
+    ['孙皓', 242, 264, '吴帝', '孙和之子，孙权之孙'],
+  ])
+  gates(liu, [['刘禅', 207, 223, '汉帝', '刘备之子']])
+  notable(liu, '诸葛亮', {birthYear: 181, title: '刘备幕僚', relationNote: '出使江东联孙抗曹'})
+  for (const [name, year, end, title] of [
+    ['庞统', 211, 214, '军师中郎将'], ['法正', 211, 220, '益州使者'],
+    ['黄忠', 209, 220, '刘备部将'], ['魏延', 211, 234, '刘备部将'],
+  ]) notable(liu, name, {earliestYear: year, deathYear: end, title, relationNote: ''})
+  for (const [n, names, title] of [
+    [cao, ['张辽', '曹仁', '张郃', '徐晃', '于禁'], '曹军将领'],
+    [sun, ['周瑜', '程普'], '江东将领'], [liu, ['关羽', '张飞', '赵云'], '刘备部将'],
+  ]) for (const name of names) notable(n, name, {title, relationNote: ''})
+  const tang = row(roster, 'tang_755', 0)
+  amend(tang.founder, '李隆基', {age: 70, birthYear: 685})
+  tang.fixedEraName = '天宝'
+  gates(tang, [
+    ['李亨', 711, 756, '唐帝', '唐玄宗之子'],
+    ['李豫', 726, 762, '唐帝', '唐肃宗之子'],
+    ['李适', 742, 779, '唐帝', '唐代宗之子'],
+  ])
+  notable(tang, '李愬', {birthYear: 773, earliestYear: 817, deathYear: 821, age: 44, relationNote: '李晟之子'})
+  notable(tang, '李晟', {title: '唐军将领', relationNote: '陇右军中任职'})
+  notable(tang, '张巡', {title: '真源令', relationNote: '任职真源'})
+  notable(tang, '郭子仪', {title: '朔方将领', relationNote: '朔方军中任职'})
+  exclude(row(roster, 'tang_755', 1), '论恐热')
+  const wu = row(roster, 'wudai_936', 2)
+  const next = wu.successors.find(p => ['李昪', '徐知诰'].includes(p.name))
+  amend(next, '李昪', {name: '徐知诰', surname: '徐', given: '知诰', earliestYear: 937,
+    title: '齐帝', relationNote: '受禅后改国号，后复姓李，名昪'})
+  const qing = row(roster, 'ming_qing_1644', 0)
+  exclude(qing, '多铎')
+  exclude(row(roster, 'ming_qing_1644', 2), '李定国')
+  notable(row(roster, 'ming_qing_1644', 3), '李定国', {title: '张献忠部将', relationNote: '张献忠养子'})
+}
+
+// 同一人在不同年代的剧本保持相同生日和身份。时点变动单独标注。
+function modern(roster) {
+  const cold = i => row(roster, 'coldwar_1950', i)
+  const cuba = i => row(roster, 'cuban_1962', i)
+  const prussia = i => row(roster, 'europe_1870', i)
+  const cross = (src, dst, name, identity, posts) => {
+    const ref = [...src.notables, ...src.successors].find(p => p.name === name)
+    if (!ref) throw new Error('Missing linked person ' + name)
+    for (const post of posts) record(dst, {...ref, ...identity, ...post})
+  }
+  const same = (n, name) => n.notables.find(p => p.name === name)
+  const promote = (n, values) => {
+    const p = same(n, values.name)
+    if (p && !n.successors.some(q => q.name === p.name)) {
+      n.successors.unshift({...p, ...values, role: 'Successor'})
+    }
+  }
+  for (const [n, name, values] of [
+    [cold(0), '哈里·杜鲁门', dateOfBirth(66, 1884, 5, 8)],
+    [cold(1), '约瑟夫·斯大林', dateOfBirth(71, 1878, 12, 18)],
+    [cold(2), '毛泽东', dateOfBirth(56, 1893, 12, 26)],
+    [cold(5), '康拉德·阿登纳', dateOfBirth(74, 1876, 1, 5)],
+    [cold(7), '贾瓦哈拉尔·尼赫鲁', dateOfBirth(60, 1889, 11, 14)],
+    [cold(11), '罗伯特·孟席斯', dateOfBirth(55, 1894, 12, 20)],
+    [cuba(2), '毛泽东', dateOfBirth(68, 1893, 12, 26)],
+    [cuba(5), '夏尔·戴高乐', dateOfBirth(71, 1890, 11, 22)],
+    [cuba(6), '康拉德·阿登纳', dateOfBirth(86, 1876, 1, 5)],
+    [cuba(8), '贾瓦哈拉尔·尼赫鲁', dateOfBirth(72, 1889, 11, 14)],
+    [cuba(9), '池田勇人', dateOfBirth(62, 1899, 12, 3)],
+    [cuba(12), '若昂·古拉特', dateOfBirth(43, 1919, 3, 1)],
+    [cuba(13), '罗伯特·孟席斯', dateOfBirth(67, 1894, 12, 20)],
+    [prussia(1), '路德维希二世', dateOfBirth(24, 1845, 8, 25)],
+    [prussia(4), '弗朗茨·约瑟夫一世', dateOfBirth(39, 1830, 8, 18)],
+    [prussia(5), '亚历山大二世', dateOfBirth(52, 1818, 4, 29)],
+    [prussia(6), '维托里奥·埃马努埃莱二世', {birthYear: 1820, age: 50}],
+    [prussia(9), '利奥波德二世', dateOfBirth(35, 1835, 4, 9)],
+    [prussia(10), '威廉三世', dateOfBirth(53, 1817, 2, 19)],
+    [prussia(12), '卡尔十五世', {birthYear: 1826, age: 44}],
+    [prussia(13), '克里斯蒂安九世', dateOfBirth(52, 1818, 4, 8)],
+    [row(roster, 'beifa_1927', 6), '刘湘', {birthYear: 1888, age: 39}],
+    [row(roster, 'china_1937', 8), '刘湘', {birthYear: 1888, age: 49}],
+    [row(roster, 'ww2_eve_1936', 1), '约瑟夫·斯大林', dateOfBirth(57, 1878, 12, 18)],
+    [row(roster, 'ww2_europe_1939', 1), '约瑟夫·斯大林', dateOfBirth(60, 1878, 12, 18)],
+  ]) amend(n.founder, name, values)
+  // 李宗仁已有桂系席位。德加斯佩里、纳赛尔、庇隆、乌布利希各归所在国。
+  exclude(row(roster, 'china_1931', 0), '李宗仁')
+  exclude(cold(5), '阿尔奇德·德·加斯佩里')
+  exclude(cold(6), '瓦尔特·乌布利希', '海因茨·霍夫曼')
+  exclude(cold(9), '贾迈勒·纳赛尔')
+  exclude(cold(10), '胡安·庇隆')
+  exclude(cold(20), '阿尤布·汗')
+  amend(same(cold(5), '路德维希·艾哈德'), '路德维希·艾哈德', {title: '经济部长', ...dateOfBirth(53, 1897, 2, 4)})
+  promote(cold(5), {name: '路德维希·艾哈德', title: '联邦总理', earliestYear: 1963})
+  if (!cold(10).successors.some(p => p.name === '热图利奥·瓦加斯')) {
+    record(cold(10), {name: '热图利奥·瓦加斯', surname: '瓦加斯', given: '热图利奥', title: '巴西总统',
+      ...dateOfBirth(68, 1882, 4, 19), earliestYear: 1951, deathYear: 1954, relationNote: '1950 年大选获胜'})
+    cold(10).successors.unshift(cold(10).successors.pop())
+  }
+  const pakistan = cold(20)
+  record(pakistan, {name: '赫瓦贾·纳齐姆丁', surname: '纳齐姆丁', given: '赫瓦贾',
+    age: 55, birthYear: 1894, role: 'Chancellor', title: '巴基斯坦总督', relationNote: '1948 年就任总督'})
+  promote(pakistan, {name: '赫瓦贾·纳齐姆丁', title: '巴基斯坦总理', earliestYear: 1951})
+  cross(cold(0), cuba(0), '林登·约翰逊', {...dateOfBirth(54, 1908, 8, 27), relationNote: '肯尼迪政府副总统'}, [
+    {role: 'Chancellor', title: '美国副总统'}, {role: 'Successor', title: '美国总统', earliestYear: 1963},
+  ])
+  cross(cold(5), cuba(6), '路德维希·艾哈德', dateOfBirth(65, 1897, 2, 4), [
+    {role: 'Treasurer', title: '经济部长兼副总理'}, {role: 'Successor', title: '联邦总理', earliestYear: 1963},
+  ])
+  cross(cold(7), cuba(8), '拉尔·夏斯特里', dateOfBirth(58, 1904, 10, 2), [
+    {role: 'Chancellor', title: '印度内政部长'}, {role: 'Successor', title: '印度总理', earliestYear: 1964},
+  ])
+  cross(cold(11), cuba(13), '哈罗德·霍尔特', dateOfBirth(54, 1908, 8, 5), [
+    {role: 'Treasurer', title: '财政部长'}, {role: 'Successor', title: '澳大利亚总理', earliestYear: 1966},
+  ])
+  record(cuba(9), {name: '佐藤荣作', surname: '佐藤', given: '荣作', title: '内阁总理大臣',
+    ...dateOfBirth(63, 1901, 3, 27), earliestYear: 1964, relationNote: '池田勇人辞任后接任'})
+  record(cuba(4), {name: '亚历克·道格拉斯-霍姆', surname: '道格拉斯-霍姆', given: '亚历克',
+    ...dateOfBirth(59, 1903, 7, 2), title: '外交大臣', role: 'Diplomat', relationNote: '第十四代霍姆伯爵'})
+  promote(cuba(4), {name: '亚历克·道格拉斯-霍姆', title: '英国首相', earliestYear: 1963})
+  promote(cuba(5), {name: '乔治·蓬皮杜', title: '法国总统', earliestYear: 1969, birthYear: 1911})
+  record(cuba(9), {name: '大平正芳', surname: '大平', given: '正芳', title: '外务大臣', role: 'Diplomat',
+    birthYear: 1910, age: 52, relationNote: '1962 年 7 月改组内阁时就任'})
+  record(cuba(12), {name: '埃尔梅斯·利马', surname: '利马', given: '埃尔梅斯', title: '总理兼外交部长',
+    ...dateOfBirth(59, 1902, 12, 22), role: 'Chancellor', relationNote: '议会制时期主持内阁'})
+  const swiss = row(roster, 'ww2_eve_1936', 18)
+  record(swiss, {name: '朱塞佩·莫塔', surname: '莫塔', given: '朱塞佩', title: '联邦政治部部长',
+    ...dateOfBirth(64, 1871, 12, 29), role: 'Diplomat', relationNote: '任联邦委员，主管对外事务'})
+  promote(swiss, {name: '朱塞佩·莫塔', title: '瑞士联邦主席', earliestYear: 1937})
+  record(prussia(5), {name: '亚历山大·戈尔恰科夫', surname: '戈尔恰科夫', given: '亚历山大',
+    ...dateOfBirth(72, 1798, 6, 15), role: 'Diplomat', title: '外交大臣', relationNote: '俄国外交事务主管'})
+  record(prussia(10), {name: '彼得·范博塞', surname: '范博塞', given: '彼得', title: '财政大臣',
+    ...dateOfBirth(60, 1809, 12, 16), role: 'Treasurer', relationNote: '与福克共同主持内阁'})
+  record(prussia(13), {name: '路德维格·霍尔斯坦-霍尔斯坦堡', surname: '霍尔斯坦-霍尔斯坦堡',
+    given: '路德维格', birthYear: 1815, age: 55, role: 'Chancellor', title: '丹麦首相',
+    relationNote: '1870 年 5 月组阁'})
+  const edward = row(roster, 'jiawu_1894', 4).successors.find(p => p.name === '爱德华七世')
+  record(prussia(3), edward)
+  record(prussia(5), {name: '亚历山大三世', surname: '罗曼诺夫', given: '亚历山大', title: '沙皇',
+    ...dateOfBirth(36, 1845, 3, 10), earliestYear: 1881, relationNote: '亚历山大二世之子'})
+  record(prussia(10), {name: '威廉明娜', surname: '奥兰治-拿骚', given: '威廉明娜', title: '荷兰女王',
+    ...dateOfBirth(10, 1880, 8, 31), gender: 1, earliestYear: 1890, relationNote: '威廉三世之女，由母亲埃玛摄政'})
+  record(prussia(9), {name: '阿尔贝一世', surname: '萨克森-科堡', given: '阿尔贝', title: '比利时国王',
+    ...dateOfBirth(34, 1875, 4, 8), earliestYear: 1909, relationNote: '利奥波德二世之侄'})
+  record(prussia(12), {name: '奥斯卡二世', surname: '贝尔纳多特', given: '奥斯卡', title: '瑞典国王',
+    age: 43, birthYear: 1829, earliestYear: 1872, relationNote: '卡尔十五世之弟'})
+  record(prussia(13), {name: '弗雷德里克八世', surname: '格吕克斯堡', given: '弗雷德里克', title: '丹麦国王',
+    ...dateOfBirth(62, 1843, 6, 3), earliestYear: 1906, relationNote: '克里斯蒂安九世之子'})
+  for (const [i, surname] of [[0, '霍亨索伦'], [1, '维特尔斯巴赫'], [2, '波拿巴'], [3, '汉诺威'],
+    [4, '哈布斯堡-洛林'], [6, '萨伏伊'], [7, '奥斯曼'], [9, '萨克森-科堡'],
+    [10, '奥兰治-拿骚'], [12, '贝尔纳多特'], [13, '格吕克斯堡']]) {
+    const n = prussia(i)
+    n.founder.surname = surname
+    Object.assign(n.families.find(f => f.isRuling), {surname, label: surname + '王朝'})
+  }
+  for (const [id, i] of [['opium_1840', 4], ['jiawu_1894', 3], ['europe_1870', 5]]) {
+    const n = row(roster, id, i)
+    n.founder.surname = '罗曼诺夫'
+    Object.assign(n.families.find(f => f.isRuling), {surname: '罗曼诺夫', label: '罗曼诺夫王朝'})
+  }
+}
+
+function checkLedger(roster) {
+  let count = 0
+  for (const [id, ns] of Object.entries(roster)) {
+    const indexes = new Set()
+    const names = new Map()
+    for (const n of ns) {
+      if (indexes.has(n.nationIndex)) throw new Error('Duplicate index ' + id + ' ' + n.nationIndex)
+      indexes.add(n.nationIndex)
+      count++
+      for (const p of [n.founder, ...n.notables, ...n.successors]) {
+        if (!p.name?.trim() || /先辈|先臣|先贤|旧部|后裔|遗弟子/.test(p.name)) throw new Error('Unnamed role ' + id + ' ' + p.name)
+        if (p.deathYear && p.earliestYear && p.deathYear < p.earliestYear) throw new Error('Posthumous appointment ' + p.name)
+        if (id === 'modern_2025') continue
+        const key = p.name
+        if (names.has(key) && names.get(key) !== n.nationIndex &&
+            !(id === 'ww1_1914' && key === '斐迪南一世') &&
+            !(id === 'victorian_1836' && key === '威廉一世')) {
+          throw new Error('Cross-country appointment ' + id + ' ' + key)
+        }
+        names.set(key, n.nationIndex)
+      }
+    }
+  }
+  if (Object.keys(roster).length !== 38 || count !== 537) throw new Error('Expected all 38 official scenarios / 537 rows')
+}
+
 export function reviseRoster(roster, pack, build) {
   if (build >= 623) openingAges(roster, pack)
   if (build >= 626) japan(roster)
   if (build >= 627) europe(roster, pack)
   if (build >= 629) asia(roster)
+  if (build >= 630) {
+    classical(roster)
+    modern(roster)
+    checkLedger(roster)
+  }
 }

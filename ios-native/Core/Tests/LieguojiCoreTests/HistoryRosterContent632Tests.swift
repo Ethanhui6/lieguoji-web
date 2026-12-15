@@ -3,6 +3,54 @@ import XCTest
 @testable import LieguojiCore
 
 final class HistoryRosterContent632Tests: XCTestCase {
+    func testOfficialRowsByCountryAndHistoricalDate() throws {
+        let all = HistoricalRoster.scenarios
+        XCTAssertEqual(all.count, 38)
+        XCTAssertEqual(all.values.reduce(0) { $0 + $1.count }, 537)
+        for (id, nations) in all {
+            XCTAssertEqual(Set(nations.map { $0.nationIndex }), Set(nations.indices), id)
+            var seen = [String: Int]()
+            for n in nations {
+                for p in [n.founder] + n.notables + n.successors {
+                    XCTAssertFalse(p.name.isEmpty, id)
+                    let aliases = ["先辈", "先臣", "先贤", "旧部", "后裔", "遗弟子"]
+                    XCTAssertFalse(aliases.contains { p.name.contains($0) }, "\(id) \(p.name)")
+                    if let first = p.earliestYear, let last = p.deathYear {
+                        XCTAssertLessThanOrEqual(first, last, "\(id) \(p.name)")
+                    }
+                    // 当代职务可以同名，罗马尼亚和保加利亚、普鲁士和荷兰也各有同名君主。
+                    if id == "modern_2025" || (id == "ww1_1914" && p.name == "斐迪南一世")
+                        || (id == "victorian_1836" && p.name == "威廉一世") { continue }
+                    if let previous = seen[p.name] {
+                        XCTAssertEqual(previous, n.nationIndex, "\(id) \(p.name)")
+                    }
+                    seen[p.name] = n.nationIndex
+                }
+            }
+        }
+        func country(_ id: String, _ index: Int) throws -> HistoricalNationRoster {
+            try XCTUnwrap(all[id]?.first { $0.nationIndex == index })
+        }
+        let korea = try country("opium_1840", 3)
+        XCTAssertEqual(korea.founder.name, "李烉")
+        XCTAssertEqual(korea.founder.age, 12)
+        XCTAssertEqual(korea.successors.first?.name, "李昪")
+        let roc = try country("china_1937", 0)
+        XCTAssertEqual(roc.founder.name, "林森")
+        XCTAssertEqual(roc.successors.first?.earliestYear, 1943)
+        XCTAssertEqual(roc.notables.filter { $0.name == "蒋中正" }.count, 1)
+        let wu = try country("sanguo_208", 1)
+        XCTAssertEqual(wu.founder.title, "讨虏将军")
+        XCTAssertEqual(wu.successors.compactMap { $0.birthYear }, [243, 235, 242])
+        XCTAssertFalse(wu.notables.contains { $0.name == "太史慈" })
+        let tang = try country("tang_755", 0)
+        XCTAssertEqual(tang.founder.age, 70)
+        XCTAssertEqual(tang.notables.first { $0.name == "李愬" }?.earliestYear, 817)
+        let brazil = try country("coldwar_1950", 10)
+        XCTAssertEqual(brazil.successors.first?.name, "热图利奥·瓦加斯")
+        XCTAssertFalse(brazil.notables.contains { $0.name == "胡安·庇隆" })
+    }
+
     func testJapanDeferredAppointmentsAndSuccessionSurviveReload() throws {
         defer {
             Session.uninstall()

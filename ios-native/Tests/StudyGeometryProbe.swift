@@ -147,6 +147,9 @@ import Foundation
                 case .halberdier: sampleKey = .init(family: 0, kind: .spear); sampleEra = "medieval"; sampleUnit = "Spear"
                 case .musketeer: sampleKey = .init(family: 1, kind: .infantry); sampleEra = "gunpowder"; sampleUnit = "LineInfantry"
                 case .fieldCannon: sampleKey = .init(family: 1, kind: .crossbow); sampleEra = "gunpowder"; sampleUnit = "FieldArtillery"
+                case .steamTransport: sampleKey = .init(family: 17, kind: .transport); sampleEra = "ww2"
+                case .steppeIndianFoot: sampleKey = .init(family: 9, kind: .infantry); sampleEra = "medieval"
+                case .harborPier: sampleKey = .init(family: 0, kind: .pier); sampleEra = "medieval"
                 default: sampleKey = StudyKind.footKey; sampleEra = "medieval"
                 }
                 base = FieldMiniatures.mesh(sampleKey)
@@ -161,8 +164,11 @@ import Foundation
                     }
                     precondition(!StudyKind.acceptsFoot(StudyKind.footKey,unit:"LineInfantry",era:""))
                     precondition(!StudyKind.acceptsFoot(.init(family:1,kind:.infantry),unit:"Infantry",era:""))
-                } else if kind == .tank || kind == .battleship || kind == .rifleman || kind == .armoredCar {
+                } else if kind == .tank || kind == .battleship || kind == .rifleman || kind == .armoredCar || kind == .steamTransport {
                     precondition(StudyKind.miniature(for: .init(family: 0, kind: sampleKey.kind), unit: "Infantry", era: "medieval") != kind)
+                } else if kind == .harborPier {
+                    precondition(StudyKind.miniature(for: .init(family: 17, kind: .beacon), unit: "Port", era: "ww2") == .harborPier)
+                    precondition(StudyKind.miniature(for: .init(family: 1, kind: .pier), unit: "Port", era: "modern") == .harborPier)
                 } else if kind == .fieldCannon {
                     precondition(StudyKind.miniature(for: .init(family: 16, kind: .tracked), unit: "HeavyArtillery", era: "ww1") == .fieldCannon)
                     precondition(StudyKind.miniature(for: .init(family: 0, kind: .crossbow), unit: "Crossbow", era: "medieval") != .fieldCannon)

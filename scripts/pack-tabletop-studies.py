@@ -130,6 +130,15 @@ PHASE5_I_UNIT_SOURCES = (
     ("45_field_cannon/budget-2400.glb", "87308f283bec554530c2d04fbc9763e9e5572fdbd3302d63139e7f5f2c0f795a",
      "45_field_cannon/palette-2400.json", "4c1697109845229a4919dc38d40b9bd841dd2fcf6a7c4b417d5747bf061ad644"),
 )
+# Phase 5 Batch J offline Blender 4.5.17 LTS global units & harbor pier (+X heading, dye channel, LGM2, 0 Tripo credits).
+PHASE5_J_UNIT_SOURCES = (
+    ("46_steam_transport/budget-3000.glb", "1782a6b77db9722121722d9b45a747ad150633dda3c5c090ada6dff5232a0016",
+     "46_steam_transport/palette-3000.json", "0be5f01bdad73f1b91f6cb8e769c7a8c992077bcfde243e465cb50b495eca08d"),
+    ("47_steppe_indian_foot/budget-2400.glb", "238090f41204f9032008bff784fe20c4d67a848ce2197a3b695b2ee72d6c0623",
+     "47_steppe_indian_foot/palette-2400.json", "f516bd79c91f0ea65f90351b6df6a4f63c828c175805b85a46e25b5e97f10c34"),
+    ("48_harbor_pier/budget-3000.glb", "95a9526de4ffec64353b5b50ced53de68d602616b93560fb8a1729a89ffef062",
+     "48_harbor_pier/palette-3000.json", "73c35767ac83b00cfd932e311a3551a06ed8b79fba1d322683a5eb54f3c73aa6"),
+)
 HEADER = struct.Struct("<4sIII")
 VERTEX = struct.Struct("<8f")  # PalaceMesh.Vertex: site (xyz, lamp), paint (rgb, -dye)
 NORMAL_GLOSS = struct.Struct("<4b")  # LGM2 packed snorm8x3 smooth normal + unorm7 gloss [0, 127]
@@ -513,7 +522,8 @@ def main():
             + len(PHASE4_E_UNIT_SOURCES) + len(PHASE4_F_UNIT_SOURCES)
             + len(PHASE4_G_LANDMARK_SOURCES) + len(PHASE4_H_LANDMARK_SOURCES)
         )
-        for offset, (name, digest, pal_rel, pal_sha) in enumerate(PHASE5_I_UNIT_SOURCES):
+        phase5_units = PHASE5_I_UNIT_SOURCES + PHASE5_J_UNIT_SOURCES
+        for offset, (name, digest, pal_rel, pal_sha) in enumerate(phase5_units):
             kind = p5_base + offset
             output = DEST / (Path(name).parent.name.split("_", 1)[1] + ".lgm")
             pal_path = p5_dir / "04_lod" / pal_rel

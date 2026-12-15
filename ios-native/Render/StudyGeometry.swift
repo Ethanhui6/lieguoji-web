@@ -15,6 +15,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
     case pagoda, republicanHall
     case guildTower, lighthouse
     case halberdier, musketeer, fieldCannon
+    case steamTransport, steppeIndianFoot, harborPier
 
     var name: String {
         switch self {
@@ -59,6 +60,9 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .halberdier: return "halberdier"
         case .musketeer: return "musketeer"
         case .fieldCannon: return "field_cannon"
+        case .steamTransport: return "steam_transport"
+        case .steppeIndianFoot: return "steppe_indian_foot"
+        case .harborPier: return "harbor_pier"
         }
     }
 
@@ -127,7 +131,8 @@ enum StudyKind: Int, CaseIterable, Sendable {
              .junkWarship, .galleon, .tank, .battleship,
              .samurai, .archer, .warElephant,
              .rifleman, .armoredCar, .merchantShip,
-             .halberdier, .musketeer, .fieldCannon:
+             .halberdier, .musketeer, .fieldCannon,
+             .steamTransport, .steppeIndianFoot, .harborPier:
             return true
         default: return false
         }
@@ -139,6 +144,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
 
     static func miniature(for key: FieldMiniatures.Key, unit: String, era: String) -> StudyKind? {
         if acceptsFoot(key, unit: unit, era: era) { return .foot }
+        if key.kind == .pier || key.kind == .beacon { return .harborPier }
         if unit == "FieldArtillery" || unit == "HeavyArtillery" || (era == "gunpowder" && key.kind == .crossbow) {
             return .fieldCannon
         }
@@ -146,6 +152,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
             switch key.kind {
             case .tracked: return .tank
             case .fleet: return .battleship
+            case .transport, .merchant: return .steamTransport
             case .motor, .scout: return .armoredCar
             case .infantry, .spear, .shield, .elite, .archer, .crossbow: return .rifleman
             default: return nil
@@ -188,6 +195,7 @@ enum StudyKind: Int, CaseIterable, Sendable {
             if [1, 6, 7, 14].contains(key.family) { return .westFoot }
             if [4, 15].contains(key.family) { return .samurai }
             if key.family == 5 { return .islamicFoot }
+            if [8, 9, 10, 11, 12, 13].contains(key.family) { return .steppeIndianFoot }
             return nil
         default:
             return nil
@@ -326,6 +334,15 @@ enum StudyKind: Int, CaseIterable, Sendable {
         case .fieldCannon:
             // Global wheeled bronze field artillery & crewman scaled to commanding artillery stature (~1.44).
             v.site = SIMD4(p.x * 1.44, p.y * 1.44, p.z * 1.44, p.w)
+        case .steamTransport:
+            // Industrial/modern twin-funnel steel troopship scaled alongside naval cruisers (~1.54).
+            v.site = SIMD4(p.x * 1.54, p.y * 1.54, p.z * 1.54, p.w)
+        case .steppeIndianFoot:
+            // Global steppe, South Asian, highland & Americas curved-saber infantryman (~1.12).
+            v.site = SIMD4(p.x * 1.12, p.y * 1.12, p.z * 1.12, p.w)
+        case .harborPier:
+            // Universal coastal ashlar quay, customs warehouse, jib crane & beacon lighthouse (~1.50).
+            v.site = SIMD4(p.x * 1.50, p.y * 1.50, p.z * 1.50, p.w)
         }
     }
 }
@@ -637,7 +654,8 @@ struct StudyGeometry {
              .junkWarship, .galleon, .tank, .battleship,
              .samurai, .archer, .warElephant,
              .rifleman, .armoredCar, .merchantShip,
-             .halberdier, .musketeer, .fieldCannon:
+             .halberdier, .musketeer, .fieldCannon,
+             .steamTransport, .steppeIndianFoot, .harborPier:
             break
         case .mountainFort:
             // Warm frontier beacon-tower fire braziers and arrow-tower gate lantern visible at night.

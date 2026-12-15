@@ -131,6 +131,12 @@ extension HistoricalEvents {
             } else if !ev.choices.contains(where: \.isHistorical) {
                 issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "no_historical_choice", message: "事件缺少默认史实分支（isHistorical=true）"))
             }
+            if let day = ev.triggerDay, !(1...DiplomacyCalendar.monthLength(ev.triggerYear, ev.triggerMonth)).contains(day) {
+                issues.append(ValidationIssue(severity: .error, eventId: ev.id, code: "invalid_day", message: "事件日期不存在"))
+            }
+            if ev.requiresHistoricalChoice && ev.requiresEvent == nil {
+                issues.append(ValidationIssue(severity: .error, eventId: ev.id, code: "missing_branch", message: "缺少抉择前件"))
+            }
             if let maxY = ev.maxYear, maxY < ev.triggerYear {
                 issues.append(ValidationIssue(severity: .error, eventId: ev.id, code: "inverted_year_window", message: "过期年份 \(maxY) 早于触发年份 \(ev.triggerYear)"))
             }
@@ -353,6 +359,8 @@ extension HistoricalEvents {
         public let obsoleteIf: [ExternalConditionNode]?
         public let maxYear: Int?
         public let allowDeadTarget: Bool?
+        public var triggerDay: Int? = nil
+        public var requiresHistoricalChoice: Bool? = nil
 
         public func toEventSpec() -> EventSpec {
             let warPair: (String, String)? = (requireAtWar?.count ?? 0) >= 2 ? (requireAtWar![0], requireAtWar![1]) : nil
@@ -381,7 +389,8 @@ extension HistoricalEvents {
                 conditions: (conditions ?? []).compactMap { $0.toEventCondition() },
                 obsoleteIf: (obsoleteIf ?? []).compactMap { $0.toEventCondition() },
                 maxYear: maxYear,
-                allowDeadTarget: allowDeadTarget ?? false
+                allowDeadTarget: allowDeadTarget ?? false,
+                triggerDay: triggerDay, requiresHistoricalChoice: requiresHistoricalChoice ?? false
             )
         }
     }

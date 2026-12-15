@@ -120,7 +120,8 @@ extension HistoricalEvents {
                 requiresEvent: ev.requiresEvent, forbidsEvent: ev.forbidsEvent,
                 requireAtWar: ev.requireAtWar, requireAtPeace: ev.requireAtPeace,
                 minPowerRatio: ev.minPowerRatio, maxTargetControlRatio: ev.maxTargetControlRatio,
-                conditions: conds, obsoleteIf: ev.obsoleteIf, maxYear: maxY, allowDeadTarget: allowDead
+                conditions: conds, obsoleteIf: ev.obsoleteIf, maxYear: maxY, allowDeadTarget: allowDead,
+                triggerDay: ev.triggerDay, requiresHistoricalChoice: ev.requiresHistoricalChoice
             )
         }
     }

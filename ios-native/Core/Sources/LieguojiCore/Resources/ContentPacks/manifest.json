@@ -8,8 +8,8 @@
       "packId": "official_events_v1",
       "coreEventCount": 454,
       "v23EventCount": 412,
-      "bytes": 1148770,
-      "sha256": "7bdb4bd94798c5e9a844090561b192923791fb98c0bcf3c99b4be1c6c549012f"
+      "bytes": 1153610,
+      "sha256": "ae840ee6d7ede9a5b65a4fbab3dbdd010ffd2846071bdb22873d106af7196ddb"
     },
     {
       "file": "historical_roster_v1.lgcp",
@@ -21,5 +21,5 @@
       "sha256": "e30938f953ca4d76c82b07af2640ad34c31610addd544818f97390e3c08cc146"
     }
   ],
-  "generatedAt": "2026-12-15T09:17:51.149Z"
+  "generatedAt": "2026-12-15T09:25:05.888Z"
 }

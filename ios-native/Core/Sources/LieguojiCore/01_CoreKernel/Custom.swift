@@ -1110,6 +1110,12 @@ extension NativeEngine {
         }
         NuclearWarfare.ensureInitialized(r)
         GrandSystems.captureBaselineIfNeeded(r)
+        // Initial choices must see the created nations and the requested control mode.
+        if r.world.day.asInt <= 1, (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
+           !r.regimes["historyOpened"].isTruthy {
+            r.regimes["historyOpened"] = JS(true)
+            HistoricalEvents.tickDay(r)
+        }
         DeclarationEngine.nationIds = r.world.nations.asArray.map(\.id.asString)
         // Amphibious landing/sea crossing speed boost (+40% when naval tech >= 4).
         ContactMotion.amphibiousSpeedMultiplier = { index in

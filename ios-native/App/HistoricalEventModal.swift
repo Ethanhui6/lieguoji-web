@@ -566,6 +566,14 @@ struct HistoricalEventModalOverlay: View {
     @State private var guardTask: Task<Void, Never>?
     private static let inputGuardDuration: Double = 0.65
 
+    private var projection: Bool { HistoricalEvents.isProjection(eventId: modal.id) }
+    private var changedOutcome: Bool {
+        isResolvedNotice && modal.chosenTitle != nil && modal.choices.first?.isHistorical == false
+    }
+    private var noticeHeading: String {
+        HistoryNoticeText.heading(projection: projection, resolved: isResolvedNotice,
+                                  sandbox: route == "sandbox", changed: changedOutcome)
+    }
     private var isResolvedNotice: Bool {
         modal.resolved == true || (modal.choices.count == 1 && modal.choices[0].effectCode == "ack")
     }
@@ -739,7 +747,7 @@ struct HistoricalEventModalOverlay: View {
                             GameFeel.shared.tap()
                             onSwitchEventControl(isDecide ? "historical" : "decide")
                         } label: {
-                            Text(isDecide ? "亲手抉择" : "史实自动")
+                            Text(isDecide ? "亲手抉择" : (projection ? "自动推演" : "史实自动"))
                                 .font(Theme.sans(10, weight: .semibold))
                                 .foregroundStyle(isDecide ? Theme.tealInk : Theme.ink2)
                                 .padding(.horizontal, 7.5)
@@ -837,14 +845,14 @@ struct HistoricalEventModalOverlay: View {
     private func editorialMasthead(isLandscape: Bool) -> some View {
         let isDecide = (eventControl == "decide")
         return HStack(spacing: 6) {
-            Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
+            Text(noticeHeading)
                 .font(Theme.sans(10.5, weight: .bold))
                 .foregroundStyle(isResolvedNotice ? Theme.onAccent : Theme.onSemanticFill)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(isResolvedNotice ? GiltTokens.Palette.mapScrim.opacity(0.84) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
-            Text(modal.dateLabel)
+            Text(HistoryNoticeText.date(modal.dateLabel, projection: projection))
                 .font(Theme.sans(11, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(Theme.ink2)
@@ -860,7 +868,7 @@ struct HistoricalEventModalOverlay: View {
                         Circle()
                             .fill(isDecide ? Theme.jade : Theme.ink2.opacity(0.55))
                             .frame(width: 5.5, height: 5.5)
-                        Text(isDecide ? "亲手抉择" : "史实自动")
+                        Text(isDecide ? "亲手抉择" : (projection ? "自动推演" : "史实自动"))
                             .font(Theme.sans(10.5, weight: .semibold))
                             .foregroundStyle(isDecide ? Theme.tealInk : Theme.ink2)
                     }
@@ -1003,14 +1011,14 @@ struct HistoricalEventModalOverlay: View {
             // 竖屏顶部悬浮松烟墨日期铭牌与看战区/暂隐键
             if !isLandscape {
                 HStack(spacing: 6) {
-                    Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
+                    Text(noticeHeading)
                         .font(Theme.sans(10.5, weight: .bold))
                         .foregroundStyle(isResolvedNotice ? Theme.onAccent : Theme.onSemanticFill)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
                         .background(isResolvedNotice ? GiltTokens.Palette.mapScrim.opacity(0.84) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
-                    Text(modal.dateLabel)
+                    Text(HistoryNoticeText.date(modal.dateLabel, projection: projection))
                         .font(Theme.sans(11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(Theme.onAccent)
@@ -1229,9 +1237,9 @@ struct HistoricalEventModalOverlay: View {
             }
 
             // 仅在「已生效史实号外」或无多分支卡片时展示影响摘要，避免多选弹窗重复堆叠占高！
-            if isResolvedNotice && (!modal.effectSummary.isEmpty || !appliedChips.isEmpty) {
+            if isResolvedNotice && ((!changedOutcome && !modal.effectSummary.isEmpty) || !appliedChips.isEmpty) {
                 VStack(alignment: .leading, spacing: 5) {
-                    if !modal.effectSummary.isEmpty {
+                    if !changedOutcome && !modal.effectSummary.isEmpty {
                         Text(modal.effectSummary)
                             .font(Theme.sans(11.6))
                             .foregroundStyle(Theme.ink.opacity(0.86))
@@ -1285,7 +1293,7 @@ struct HistoricalEventModalOverlay: View {
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 4)
-                                Text(ch.isHistorical ? "史实路线" : "架空分支")
+                                Text(HistoryNoticeText.badge(projection: projection, primary: ch.isHistorical))
                                     .font(Theme.sans(9.5, weight: .bold))
                                     .foregroundStyle(accent)
                                     .padding(.horizontal, 6.5)
@@ -1445,7 +1453,7 @@ struct HistoricalExpressBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            PaperTag(text: modal.dateLabel, color: Theme.seal, size: 10)
+            PaperTag(text: HistoricalEvents.isProjection(eventId: modal.id) ? "推演" : modal.dateLabel, color: Theme.seal, size: 10)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(modal.title)
                     .font(Theme.serif(13.5))

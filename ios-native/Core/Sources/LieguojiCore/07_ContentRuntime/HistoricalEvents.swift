@@ -128,6 +128,9 @@ public enum HistoricalEvents {
         public let triggerYear: Int
         public let triggerMonth: Int
         public let minDay: Int
+        /// Day within the scenario's calendar. Nil means only the month is documented.
+        public let triggerDay: Int?
+        public let requiresHistoricalChoice: Bool
         public let title: String
         public let headline: String
         public let dateLabel: String
@@ -220,8 +223,12 @@ public enum HistoricalEvents {
             conditions: [EventCondition] = [],
             obsoleteIf: [EventCondition] = [],
             maxYear: Int? = nil,
-            allowDeadTarget: Bool = false
+            allowDeadTarget: Bool = false,
+            triggerDay: Int? = nil,
+            requiresHistoricalChoice: Bool = false
         ) {
+            self.triggerDay = triggerDay
+            self.requiresHistoricalChoice = requiresHistoricalChoice
             self.id = id; self.scenarioIds = scenarioIds
             self.triggerYear = triggerYear; self.triggerMonth = triggerMonth; self.minDay = minDay
             self.title = title; self.headline = headline; self.dateLabel = dateLabel
@@ -432,6 +439,19 @@ public enum HistoricalEvents {
         Regimes.enable(r)
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
+        if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
+            r.regimes["historyRevision"] = JS(624)
+            r.regimes["historyChoices"] = JS.object()
+            r.regimes["historyBackground"] = JS.object()
+            let startMonth = scenario.startMonth ?? 1
+            let startDay = scenario.startDay ?? 1
+            for ev in eventsByScenario[scenario.id] ?? [] {
+                let pastMonth = (ev.triggerYear, ev.triggerMonth) < (scenario.year, startMonth)
+                let pastDay = ev.triggerYear == scenario.year && ev.triggerMonth == startMonth &&
+                    (ev.triggerDay.map { $0 < startDay } ?? false)
+                if pastMonth || pastDay { r.regimes["historyBackground"][ev.id] = JS(true) }
+            }
+        }
         if scenario.chronologyVersion == 1 {
             r.regimes["chronologyVersion"] = JS(1)
             r.regimes["historyDivergence"] = JS.object()
@@ -497,7 +517,20 @@ public enum HistoricalEvents {
 
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 
+    public static func isProjection(eventId: String) -> Bool {
+        eventById[eventId]?.scenarioIds.contains("modern_2025") == true
+    }
+
     static func followsCalendar(_ r: JS, _ ev: EventSpec, year: Int, month: Int, day: Int) -> Bool {
+        // Old saves and scenarios without a specific date still use their pacing floor.
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624
+        if revised && isHistoricalRoute(r) {
+            if let d = ev.triggerDay {
+                let today = r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1
+                return (year, month, today) >= (ev.triggerYear, ev.triggerMonth, d)
+            }
+            return day >= ev.minDay && (year, month) >= (ev.triggerYear, ev.triggerMonth)
+        }
         guard day >= ev.minDay else { return false }
         let calendarReached = year > ev.triggerYear || (year == ev.triggerYear && month >= ev.triggerMonth)
         if r.regimes["chronologyVersion"].safeOptionalInt == 1 {
@@ -510,8 +543,30 @@ public enum HistoricalEvents {
         return calendarReached
     }
 
+    // The newspaper may be on screen before the player has made a decision.
+    // Persist the outcome separately, including acknowledgements and index zero.
+    private static func recordDecision(_ r: JS, id: String, index: Int, historical: Bool) {
+        guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return }
+        if r.regimes["historyChoices"].isNull { r.regimes["historyChoices"] = JS.object() }
+        let outcome = JS.object()
+        outcome["index"] = JS(index)
+        outcome["historical"] = JS(historical)
+        outcome.day = r.world.day.clone()
+        r.regimes["historyChoices"][id] = outcome
+    }
+
+    static func branchBlock(_ r: JS, _ ev: EventSpec) -> String? {
+        guard ev.requiresHistoricalChoice, let req = ev.requiresEvent,
+              (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return nil }
+        if r.regimes["historyBackground"][req].isTruthy { return nil }
+        let result = r.regimes["historyChoices"][req]
+        if result.isNull { return "前一件事还未作出决定" }
+        return result["historical"].isTruthy ? nil : "此前已选择另一条走向"
+    }
+
     private static func noteDivergence(_ r: JS, event: EventSpec, day: Int, reason: String) {
-        guard r.regimes["chronologyVersion"].safeOptionalInt == 1, isHistoricalRoute(r),
+        guard (r.regimes["chronologyVersion"].safeOptionalInt == 1 || (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624),
+              isHistoricalRoute(r),
               r.regimes["historyDivergence"][event.id].isNull else { return }
         if r.regimes["historyDivergence"].isNull { r.regimes["historyDivergence"] = JS.object() }
         let record = JS.object()
@@ -557,7 +612,8 @@ public enum HistoricalEvents {
             return max(1, min(12, (curDay % 365) / 30 + 1))
         }()
         let historical = isHistoricalRoute(r)
-        let timeline = r.regimes["chronologyVersion"].safeOptionalInt == 1
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624
+        let timeline = r.regimes["chronologyVersion"].safeOptionalInt == 1 || revised
         if r.regimes.firedEvents.isNull { r.regimes.firedEvents = .object() }
         if r.regimes.obsoleteEvents.isNull { r.regimes.obsoleteEvents = .object() }
 
@@ -589,7 +645,8 @@ public enum HistoricalEvents {
 
         var firedThisTick = 0
         for ev in scenarioEvents {
-            guard r.regimes.firedEvents[ev.id].isNull else { continue }
+            guard r.regimes["historyBackground"][ev.id].isNull,
+                  r.regimes.firedEvents[ev.id].isNull else { continue }
             guard r.regimes.obsoleteEvents[ev.id].isNull else { continue }
 
             let hasSituationGate = !ev.conditions.isEmpty
@@ -609,7 +666,9 @@ public enum HistoricalEvents {
 
             // 月度节流：交互弹窗模式（decide）严格按月封顶并每日至多 1 条，避免连环弹窗刷屏；
             // 自动推演模式（顶部非阻塞快报）保留单日最多 2 条平滑节奏，且不阻断跨月跳转后的逾期史实事件补发。
-            let isPrologue = (ev.minDay <= 10 && ev.triggerYear == scenarioStartYear && ev.triggerMonth <= scenarioStartMonth)
+            // Exact calendar events can share a month (e.g. the thirteen days of October).
+            // Keep the manual one-at-a-time barrier, without moving the fourth card into November.
+            let isPrologue = (revised && ev.triggerDay != nil) || (ev.minDay <= 10 && ev.triggerYear == scenarioStartYear && ev.triggerMonth <= scenarioStartMonth)
             let isOverdueBacklog = (ev.triggerYear * 12 + ev.triggerMonth) < (monthKey - 1)
             if !isPrologue && isInteractiveMode {
                 if monthTotal >= maxMonthTotal { break }
@@ -625,8 +684,15 @@ public enum HistoricalEvents {
             }
 
             // v14.0.0 传统局势/国力/因果链前置校验
-            if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "前置事件「\(eventById[reqEv]?.title ?? reqEv)」尚未发生。"); continue }
-            if let forbEv = ev.forbidsEvent, !r.regimes.firedEvents[forbEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "已经走向另一条历史分支。"); continue }
+            if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull, r.regimes["historyBackground"][reqEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "前置事件「\(eventById[reqEv]?.title ?? reqEv)」尚未发生。"); continue }
+            if let reason = branchBlock(r, ev) {
+                if let req = ev.requiresEvent, !r.regimes["historyChoices"][req].isNull {
+                    r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                }
+                noteDivergence(r, event: ev, day: curDay, reason: reason)
+                continue
+            }
+            if let forbEv = ev.forbidsEvent, !r.regimes.firedEvents[forbEv].isNull || r.regimes["historyBackground"][forbEv].isTruthy { noteDivergence(r, event: ev, day: curDay, reason: "已经走向另一条历史分支。"); continue }
             if let (wa, wb) = ev.requireAtWar {
                 guard let na = nationId(r, specId: wa), let nb = nationId(r, specId: wb),
                       Wars.relation(r, na, nb)?.status.asString == "war" else { noteDivergence(r, event: ev, day: curDay, reason: "所需的交战关系不成立。"); continue }
@@ -725,6 +791,7 @@ public enum HistoricalEvents {
                 pickedIndex = chosen
             }
             let choice = ev.choices[pickedIndex]
+            recordDecision(r, id: ev.id, index: pickedIndex, historical: choice.isHistorical)
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
             enqueueOrShowPendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
             evalCtx.livingNations = nil
@@ -1051,12 +1118,12 @@ public enum HistoricalEvents {
             return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))和平", met: peace, detail: peace ? "和平" : "交战", progressRatio: peace ? 1.0 : 0.0)
 
         case let .eventFired(eid):
-            let fired = !r.regimes.firedEvents[eid].isNull
+            let fired = !r.regimes.firedEvents[eid].isNull || r.regimes["historyBackground"][eid].isTruthy
             let title = eventById[eid]?.title ?? eid
             return EventConditionProgress(label: "前置：\(title)", met: fired, detail: fired ? "已发生" : "待发生", progressRatio: fired ? 1.0 : 0.0)
 
         case let .eventNotFired(eid):
-            let notFired = r.regimes.firedEvents[eid].isNull
+            let notFired = r.regimes.firedEvents[eid].isNull && !r.regimes["historyBackground"][eid].isTruthy
             let title = eventById[eid]?.title ?? eid
             return EventConditionProgress(label: "未发生：\(title)", met: notFired, detail: notFired ? "符合" : "已偏离", progressRatio: notFired ? 1.0 : 0.0)
 
@@ -1123,10 +1190,11 @@ public enum HistoricalEvents {
         var out = [EventStatusSnapshot]()
         out.reserveCapacity(list.count)
         for ev in list {
+            if r.regimes["historyBackground"][ev.id].isTruthy { continue }
             let fired = !r.regimes.firedEvents.isNull && !r.regimes.firedEvents[ev.id].isNull
             let obs = !r.regimes.obsoleteEvents.isNull && !r.regimes.obsoleteEvents[ev.id].isNull
             var progs = [EventConditionProgress]()
-            if let req = ev.requiresEvent {
+            if let req = ev.requiresEvent, !r.regimes["historyBackground"][req].isTruthy {
                 progs.append(evaluateCondition(.eventFired(req), ctx: &ctx))
             }
             if let forb = ev.forbidsEvent {
@@ -1167,8 +1235,12 @@ public enum HistoricalEvents {
                 prereqTitles.append(byId[pid]?.title ?? pid)
             }
 
-            let currentPolicy = r.regimes["chronologyVersion"].safeOptionalInt == 1
-            let freeChronicle = currentPolicy && !isHistoricalRoute(r) && ev.inferredTriggerKind == .chronicle
+            if let reason = branchBlock(r, ev) {
+                progs.append(EventConditionProgress(label: "前次抉择", met: false, detail: reason))
+            }
+            let optIn = r.regimes["chronologyVersion"].safeOptionalInt == 1
+            let currentPolicy = optIn || (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624
+            let freeChronicle = optIn && !isHistoricalRoute(r) && ev.inferredTriggerKind == .chronicle
             if currentPolicy && !fired && !obs {
                 if freeChronicle { continue }
                 if !followsCalendar(r, ev, year: curYear, month: curMonth, day: curDay) {
@@ -1549,6 +1621,9 @@ public enum HistoricalEvents {
         let code = choicesArr.isEmpty ? "ack" : (choicesArr[safeIdx].effectCode.optionalString ?? "ack")
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
+        if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
+            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy)
+        }
         if !alreadyResolved && code != "ack" {
             if let ev = eventById[curId] {
                 applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
@@ -2162,7 +2237,7 @@ public enum HistoricalEvents {
         }
     }
 
-    private static func forceHistoricalWar(_ r: JS, attacker: String, defender: String, callAllies: Bool, reason: String) {
+    static func forceHistoricalWar(_ r: JS, attacker: String, defender: String, callAllies: Bool, reason: String) {
         // v17.4.0 被宣战或主动开战时自动解除永久中立锁，避免挨打不还手（#099）
         if isPermanentNeutral(r, nationId: attacker) { setPermanentNeutral(r, nationId: attacker, neutral: false) }
         if isPermanentNeutral(r, nationId: defender) { setPermanentNeutral(r, nationId: defender, neutral: false) }
@@ -3136,7 +3211,7 @@ public enum HistoricalEvents {
         }
     }
 
-    private static func forceHistoricalPeace(_ r: JS, a: String, b: String) {
+    static func forceHistoricalPeace(_ r: JS, a: String, b: String) {
         if let rel = Wars.relation(r, a, b), rel.status.asString == "war" {
             rel.status = JS("peace")
             rel.sinceDay = r.world.day.clone()

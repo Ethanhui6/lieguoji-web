@@ -1,6 +1,43 @@
 import SwiftUI
 import LieguojiCore
 
+/// A region shares one untinted mask across scenarios, themes, pans and zooms.
+/// Build after publishing the coast paths so a cold DEM never delays first paint.
+private final class AtlasRelief: @unchecked Sendable {
+    private final class Store: @unchecked Sendable {
+        let images = NSCache<NSString, AtlasRelief>()
+        init() {
+            images.countLimit = 3
+            images.totalCostLimit = 3 * 1024 * 1024
+        }
+    }
+    private static let store = Store()
+    let region: HistoricalRegion
+    let image: CGImage
+
+    private init(region: HistoricalRegion, image: CGImage) {
+        self.region = region
+        self.image = image
+    }
+
+    static func prepare(_ region: HistoricalRegion) -> AtlasRelief? {
+        let key = region.rawValue as NSString
+        if let cached = store.images.object(forKey: key) { return cached }
+        guard !Task.isCancelled,
+              let raster = RegionalAtlasRelief.build(region: region, isCancelled: { Task.isCancelled }),
+              let provider = CGDataProvider(data: raster.grayAlpha as CFData),
+              let image = CGImage(width: raster.width, height: raster.height, bitsPerComponent: 8,
+                                  bitsPerPixel: 16, bytesPerRow: raster.width * 2,
+                                  space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              !Task.isCancelled else { return nil }
+        let result = AtlasRelief(region: region, image: image)
+        store.images.setObject(result, forKey: key, cost: raster.grayAlpha.count)
+        return result
+    }
+}
+
 /// Paths are built once on a worker. All CGMutablePaths stay local to build().
 private struct AtlasDrawing: @unchecked Sendable {
     struct Level {
@@ -15,6 +52,7 @@ private struct AtlasDrawing: @unchecked Sendable {
         let weight: Double
         var onLand: Bool { surface == .land }
     }
+    let scenarioID: String
     let levels: [Level]
     let frame: Path
     let aspect: CGFloat
@@ -152,7 +190,8 @@ private struct AtlasDrawing: @unchecked Sendable {
             guard let dot = point(item.1, item.2) else { return nil }
             return Place(name: item.0, position: dot, zoom: item.3)
         }
-        return Self(levels: levels, frame: Path(outline), aspect: CGFloat(p.aspect), capitals: pins, anchors: anchors, places: places)
+        return Self(scenarioID: scenario.id, levels: levels, frame: Path(outline), aspect: CGFloat(p.aspect),
+                    capitals: pins, anchors: anchors, places: places)
     }
 }
 
@@ -178,6 +217,8 @@ struct RegionalAtlasView: View {
     let onUnavailable: @MainActor () -> Void
     private var externalFocus: Binding<RegionalAtlasCameraFocus?>?
     @State private var drawing: AtlasDrawing?
+    @State private var relief: AtlasRelief?
+    @State private var reliefReadyFor: String?
     @State private var camera = Camera()
     @State private var start: Camera?
     @State private var selected: SelectedSite?
@@ -267,7 +308,7 @@ struct RegionalAtlasView: View {
     var body: some View {
         ZStack {
             Theme.wash
-            if let drawing {
+            if let drawing, drawing.scenarioID == scenario.id {
                 GeometryReader { proxy in
                     map(drawing, size: proxy.size)
                         .onAppear {
@@ -286,7 +327,11 @@ struct RegionalAtlasView: View {
         }
         .task(id: scenario.id) {
             drawing = nil
+            relief = nil
+            reliefReadyFor = nil
             camera = Camera()
+            start = nil
+            pinching = false
             selected = nil
             lastAppliedSyncToken = 0
             let input = scenario
@@ -299,6 +344,12 @@ struct RegionalAtlasView: View {
                 if viewportSize.width > 1, viewportSize.height > 1 {
                     handleViewportReady(viewportSize, art: result)
                 }
+                let work = Task.detached(priority: .utility) { AtlasRelief.prepare(input.region) }
+                let prepared = await withTaskCancellationHandler(operation: { await work.value },
+                                                                 onCancel: { work.cancel() })
+                guard !Task.isCancelled, drawing?.scenarioID == input.id else { return }
+                relief = prepared
+                reliefReadyFor = input.id
             } else {
                 onUnavailable()
             }
@@ -436,7 +487,7 @@ struct RegionalAtlasView: View {
         let atlasID = scenario.id
         return Canvas(rendersAsynchronously: !ShotTour.on) { context, viewport in
             draw(&context, art, size: viewport)
-            if ShotTour.on, viewport.width > 200, viewport.height > 140, !art.capitals.isEmpty {
+            if ShotTour.on, reliefReadyFor == atlasID, viewport.width > 200, viewport.height > 140, !art.capitals.isEmpty {
                 Task { @MainActor in ShotTour.drawnAtlasID = atlasID }
             }
         }
@@ -542,6 +593,7 @@ struct RegionalAtlasView: View {
             .padding(10)
             .allowsHitTesting(false)
         }
+        .overlay(alignment: .bottom) { overviewPlaces(art, size: size) }
         .overlay(alignment: .bottom) {
             HStack(alignment: .bottom, spacing: 8) {
                 GameMenuButton(
@@ -619,6 +671,77 @@ struct RegionalAtlasView: View {
         publishFocus(art: art, size: size)
     }
 
+    // Show detail in the unused margin of a portrait overview, without cropping
+    // the original frame. Reuse the atlas paths and the same focus as 寻地.
+    @ViewBuilder
+    private func overviewPlaces(_ art: AtlasDrawing, size: CGSize) -> some View {
+        let extent = Camera.baseScale(size, art.aspect)
+        // Lower controls occupy 44 points plus 10 below. Leave 6 points on each side.
+        let spare = (size.height - extent) * 0.5 - 66
+        if camera.zoom <= 1.01, selected == nil, !pinching, start == nil,
+           size.width >= 300, size.height > size.width, spare >= 44, !art.places.isEmpty {
+            let count = min(art.places.count, size.width < 345 ? 2 : 3)
+            let insetHeight: CGFloat = spare >= 76 ? min(78, spare - 30) : 0
+            HStack(spacing: 8) {
+                ForEach(0..<count, id: \.self) { i in
+                    let place = art.places[i]
+                    Button {
+                        focus(place.position, zoom: place.zoom, art: art, size: size)
+                    } label: {
+                        VStack(spacing: 0) {
+                            if insetHeight > 0 {
+                                detailWindow(place: place, art: art, extent: extent)
+                                    .frame(height: insetHeight)
+                                    .clipped()
+                            }
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: .locate, size: 12, weight: 1.5)
+                                    .foregroundStyle(Theme.tealInk)
+                                Text(place.name)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                            }
+                            .frame(height: insetHeight > 0 ? 30 : 44)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .background(Theme.paperLight)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                            .stroke(Theme.hairline, lineWidth: 0.7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(Text("放大查看" + place.name))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 60 + max(0, (spare - (insetHeight > 0 ? insetHeight + 30 : 44)) * 0.5))
+        }
+    }
+
+    private func detailWindow(place: AtlasDrawing.Place, art: AtlasDrawing, extent: CGFloat) -> some View {
+        Canvas(rendersAsynchronously: !ShotTour.on) { ctx, size in
+            // Same projected coordinates as the main overview, no independent
+            // stretch or synthetic coastal geometry in the smaller view.
+            let scale = max(1, extent * place.zoom * 0.45)
+            let level = art.levels[scale < 1450 ? 0 : (scale < 6500 ? 1 : 2)]
+            ctx.translateBy(x: size.width / 2 - place.position.x * scale,
+                            y: size.height / 2 - place.position.y * scale)
+            ctx.scaleBy(x: scale, y: scale)
+            let sea = Theme.seaColor("warmPaper")
+            let water = GiltTokens.Palette.chipTeal
+            let fill = FillStyle(eoFill: true)
+            ctx.fill(art.frame, with: .color(sea))
+            ctx.fill(level.land, with: .color(Theme.paperLight), style: fill)
+            ctx.stroke(level.land, with: .color(water), lineWidth: 0.55 / scale)
+            ctx.fill(level.lakes, with: .color(sea), style: fill)
+            ctx.stroke(level.rivers, with: .color(water), lineWidth: 0.65 / scale)
+        }
+        .accessibilityHidden(true)
+    }
+
     private func control(_ glyph: InkGlyph, _ label: String, action: @escaping () -> Void) -> some View {
         Button {
             GameFeel.shared.tap()
@@ -644,6 +767,14 @@ struct RegionalAtlasView: View {
         let rule = FillStyle(eoFill: true)
         land.fill(art.frame, with: .color(sea))
         land.fill(level.land, with: .color(Theme.paperLight), style: rule)
+        if let relief, relief.region == scenario.region, reliefReadyFor == art.scenarioID {
+            var terrain = land
+            terrain.clip(to: level.land, style: rule)
+            var mask = terrain.resolve(Image(decorative: relief.image, scale: 1).renderingMode(.template))
+            mask.shading = .color(Theme.ink)
+            terrain.opacity = 0.22
+            terrain.draw(mask, in: CGRect(x: 0, y: 0, width: art.aspect, height: 1))
+        }
         land.stroke(level.land, with: .color(river.opacity(0.68)), lineWidth: 0.65 / scale)
         land.fill(level.lakes, with: .color(sea), style: rule)
         land.stroke(level.lakes, with: .color(river.opacity(0.75)), lineWidth: 0.7 / scale)

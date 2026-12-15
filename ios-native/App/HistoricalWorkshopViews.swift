@@ -2759,6 +2759,22 @@ struct HistoricalScenarioFullPreviewSheet: View {
         canShowGeography && !atlasUnavailable && previewMode == .geography
     }
 
+    // Source years describe the political reference only. The opening date
+    // above and the terrain underneath have independent sources.
+    private var politicalSourceNote: String {
+        let year: Int
+        switch scenario.id {
+        case "china_1931": year = 1930
+        case "china_1937", "ww2_eve_1936", "ww2_europe_1939", "barbarossa_1941": year = 1938
+        case "ww2_asia_1941", "pacific_1941": year = 1945
+        case "coldwar_1950": year = 1960
+        case "modern_2025": year = 2010
+        case "ww1_1914": return "现代岸线 · 部分边界参考 1914 年地图"
+        default: return "现代岸线 · 疆域按剧本设定示意"
+        }
+        return "现代岸线 · 边界参考 \(year) 年地图"
+    }
+
     private var expectedHDKey: String {
         if let mapIdentityKey, !mapIdentityKey.isEmpty {
             return "\(scenario.id)|\(mapIdentityKey)"
@@ -3079,10 +3095,11 @@ struct HistoricalScenarioFullPreviewSheet: View {
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                    Text("现代岸线底图 · 疆域据史料参考示意")
+                    Text(politicalSourceNote)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("\(scenario.yearDisplayText) · \(scenario.isOfficial ? "剧本势力预览" : "自绘/导入势力预览")")
                         .font(Theme.caption)

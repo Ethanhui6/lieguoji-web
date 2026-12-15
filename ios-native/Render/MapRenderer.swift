@@ -3077,7 +3077,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if ranges[k0] != nil {
                     defFig = k0
                     defSlot = ensureFieldSlot(k0)
-                    if a.army >= 0 && !a.crossing {
+                    // Ships, trade vessels and harbours use a separate negative ID space.
+                    // Only classify an actual non-ghost figure from the current atlas.
+                    if (a.army >= 0 && !a.crossing) || isNaval || isMerchant || isPort {
                         defStudy = StudyKind.miniature(for: k0, unit: a.unit, era: fieldEra)
                     }
                 }
@@ -3086,6 +3088,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     if ranges[k1] != nil {
                         landFig = k1
                         landSlot = ensureFieldSlot(k1)
+                        landStudy = StudyKind.miniature(for: k1, unit: a.unit, era: fieldEra)
                     }
                 }
             }

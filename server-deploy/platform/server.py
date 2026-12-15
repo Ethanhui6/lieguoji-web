@@ -103,12 +103,12 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "42.1.5"
-DEFAULT_LATEST_BUILD = 614
+DEFAULT_LATEST_VERSION = "42.2.3"
+DEFAULT_LATEST_BUILD = 622
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【操作更顺手】历史新局开场和复位时，镜头会把各方都城一起收入画面。缩远时军标会变小，方便看清海岸和岛屿。切换剧本后，镜头不会沿用上一局的缩放。",
-    "【操作更顺手】在剧本详览中找到一座城，再切到势力图就能对照附近的地盘。直接切回地理图，还会保留刚才的放大倍数。",
-    "【问题修复】放大看海峡时，点水面不再自动跳到对岸的州郡。新地图的山影按当地地形绘制，避免装过旧地貌包后山脊和海岸对不上。",
+    "【操作更顺手】剧本馆的地理图按当地高程绘出山影。竖屏全图有空位时，可以直接点下方地标，放大查看海峡、岛屿和城镇周边。",
+    "【问题修复】修正汉武大帝剧本在 6 万格地图上可能无法开局的问题。湖边城镇会沿本州已有的陆路选址，避免落进水里。",
+    "【问题修复】修正欧洲地图把波罗的海部分海岸画成湖岸的问题。切换剧本后会清除上张地图的拖动和缩放状态。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -178,7 +178,7 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
     {
         "version": DEFAULT_LATEST_VERSION,
         "build": DEFAULT_LATEST_BUILD,
-        "date": "2026-12-03",
+        "date": "2026-12-15",
         "lines": list(DEFAULT_RELEASE_NOTES),
     },
     {
@@ -676,7 +676,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-12-08",
+    "releaseDate": "2026-12-15",
     # Never carry a previous release's checksum into an as-yet unsigned build.
     "ipaSizeMB": 0.0,
     "ipaSizeBytes": None,

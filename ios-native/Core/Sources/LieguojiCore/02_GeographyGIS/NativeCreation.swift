@@ -355,8 +355,8 @@ public enum NativeCreation {
                 try placeHistoricalCities(r, scenario: scenario, names: names, map: terrain, owners: sharedCellProvinces,
                                          travel: travel, lakes: lakes, cancelFlag: cancelFlag)
             }
-            try settleLakeSeats(r, map: terrain, owners: sharedCellProvinces, travel: travel,
-                                lakes: lakes, cancelFlag: cancelFlag)
+            travelOpt = try settleLakeSeats(r, map: terrain, owners: sharedCellProvinces, travel: travel,
+                                            lakes: lakes, cancelFlag: cancelFlag)
         } else {
             // Keep nativeWorld() byte-compatible for the original web rules.
             lakeBarrier = nil
@@ -629,10 +629,12 @@ public enum NativeCreation {
     /// This is a founding decision, never a repair applied to a live army or a
     /// loaded save. The graph uses scaled coordinates, the water and pick meshes
     /// do not. Check both the exact target and its Float32 map representation.
+    @discardableResult
     static func settleLakeSeats(_ run: JS, map: WorldMap, owners: [Int],
-                                travel: CreationGeography.Graph, lakes: LakeBarrier,
-                                cancelFlag: CancellationFlag? = nil) throws {
-        guard !lakes.isEmpty else { return }
+                                travel originalGraph: CreationGeography.Graph, lakes: LakeBarrier,
+                                cancelFlag: CancellationFlag? = nil) throws -> CreationGeography.Graph {
+        guard !lakes.isEmpty else { return originalGraph }
+        var travel = originalGraph
         let provinces = run.world.provinces.asArray, scale = run.scale.asNumber
         guard scale.isFinite, scale > 0, map.cellCount == owners.count else {
             throw CreationError.message("湖岸坐标与当前地图不一致，请重新生成。")
@@ -717,6 +719,14 @@ public enum NativeCreation {
                     }
                 }
             }
+            // At the tip of an island the terrain triangles and the selectable
+            // shore can disagree. If both centroids are wet, try moving BOTH
+            // nodes towards their existing dry gate. Never open a new edge.
+            if chosen == nil, queue.count == 2, travel.byProvince[i].count == 2,
+               let revised = dryIslandPair(queue, in: travel, scale: scale, lakes: lakes, dry: dry) {
+                travel = revised
+                chosen = queue.compactMap { revised.cells[$0.id]?.center }.min { distance($0) < distance($1) }
+            }
             guard let q = chosen else {
                 throw CreationError.message("「\(city.name.asString)」所在州郡缺少可达的湖岸城址，请调整州郡数或地图精度后重试。原地图未改动。")
             }
@@ -725,6 +735,48 @@ public enum NativeCreation {
             provinces[i].center = Creation.point(q.x, q.y, 1)
             provinces[i].label = Creation.point(q.x, q.y, 1)
         }
+        return travel
+    }
+
+    private static func dryIslandPair(_ pair: [CreationGeography.Cell], in graph: CreationGeography.Graph,
+                                      scale: Double, lakes: LakeBarrier, dry: (TravelPoint) -> Bool) -> CreationGeography.Graph? {
+        func world(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x / scale, y: p.y / scale) }
+        func foot(_ face: CreationGeography.Cell, _ other: CreationGeography.Cell) -> TravelPoint? {
+            let land = face.links.filter { graph.cells[$0.to]?.land == true }
+            guard lakes.contains(world(face.center)), land.count == 1, let link = land.first, link.to == other.id,
+                  let reverse = other.links.first(where: { $0.to == face.id }), reverse.gate == link.gate,
+                  dry(link.gate) else { return nil }
+            let gate = link.gate
+            for t in [0.5, 0.25, 0.125, 0.0625, 0.03125] {
+                let p = TravelPoint(x: gate.x + (face.center.x - gate.x) * t,
+                                    y: gate.y + (face.center.y - gate.y) * t)
+                guard dry(p), CreationGeography.inside(face, p),
+                      !lakes.blocks(world(gate), world(p)) else { continue }
+                return p
+            }
+            return nil
+        }
+        let a = pair[0], b = pair[1]
+        guard let left = foot(a, b), let right = foot(b, a), left != right else { return nil }
+        let moved = [a.id: left, b.id: right]
+        // Recalculate both directions, including the sea neighbours. Copy touched
+        // cells so that a later failure cannot partly mutate the supplied graph.
+        var cells = graph.cells
+        for id in Set([a.id, b.id] + (a.links + b.links).map(\.to)).sorted() {
+            guard let old = graph.cells[id] else { return nil }
+            let p = moved[id] ?? old.center
+            let cell = CreationGeography.Cell(id: id, face: old.face, land: old.land, province: old.province,
+                                              center: p, polygon: old.polygon)
+            for edge in old.links {
+                guard moved[id] != nil || moved[edge.to] != nil else { cell.links.append(edge); continue }
+                guard let end = moved[edge.to] ?? graph.cells[edge.to]?.center else { return nil }
+                let first = jsHypot(p.x - edge.gate.x, p.y - edge.gate.y)
+                let last = jsHypot(end.x - edge.gate.x, end.y - edge.gate.y)
+                cell.links.append(.init(to: edge.to, gate: edge.gate, distance: first + last, toGate: first))
+            }
+            cells[id] = cell
+        }
+        return .init(order: graph.order, cells: cells, byProvince: graph.byProvince)
     }
 
     private static func placeHistoricalCities(_ run: JS, scenario: HistoricalScenario, names: [String],

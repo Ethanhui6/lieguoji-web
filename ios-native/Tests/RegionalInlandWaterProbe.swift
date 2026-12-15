@@ -51,20 +51,29 @@ import Foundation
                                                   width: Double(map.width), height: Double(map.height))
             return ll.flatMap { coast.surface(lon: $0.lon, lat: $0.lat) }
         }
-        precondition(marine.allSatisfy { surface($0) == .sea })
+        precondition(marine == enclosed.filter { surface($0) == .sea })
         let confirmedLakes = enclosed.filter { surface($0) == .lake }
-        precondition(!confirmedLakes.isEmpty && confirmedLakes.isSubset(of: retained))
+        precondition(!confirmedLakes.isEmpty && confirmedLakes == retained)
 
-        // No component may be split. A neighbouring land sample made wet in
-        // a private test copy must veto any attempt to reclassify the pair.
+        // The 20K mesh merges a lagoon near 19.87 E, 54.59 N with the Baltic.
+        // Keep the source lake and sea on opposite sides of that shared edge.
+        var balticBoundary = false
         var mixed: (Int, Int)?
         for edge in map.edges {
             let a = Int(edge.a), b = Int(edge.b)
-            if enclosed.contains(a) && enclosed.contains(b) {
-                precondition(retained.contains(a) == retained.contains(b))
+            if (marine.contains(a) && retained.contains(b)) || (marine.contains(b) && retained.contains(a)) {
+                let i = retained.contains(a) ? a : b
+                if let ll = coast.projection.coordinates(x: Double(map.sites[2*i]), y: Double(map.sites[2*i+1]),
+                                                         width: Double(map.width), height: Double(map.height)),
+                   abs(ll.lon - 19.87) < 0.1 && abs(ll.lat - 54.59) < 0.1 {
+                    balticBoundary = true
+                }
             }
             if mixed == nil, marine.contains(a), map.isLand(b), surface(b) == .land { mixed = (a,b) }
         }
+        precondition(balticBoundary)
+        // A neighbouring land sample made wet in a private copy instead
+        // signals an uncertain component. Keep both cells unchanged.
         guard let (a,b) = mixed else { fatalError("No enclosed coastal pair") }
         var copy = map
         copy.elevation = [Int16](repeating: 42, count: map.cellCount)
@@ -101,6 +110,6 @@ import Foundation
               bank.sea && !bank.lake else { fatalError("Istanbul waterfront did not use the verified sea") }
         print("PASS", id, "Istanbul", cell, bank.shore, "enclosed", enclosed.count,
               "marine", marine.count, "display lakes", retained.count, "atlas lakes", confirmedLakes.count,
-              "mixed pair and missing atlas retained, legacy barrier identical")
+              "Baltic lagoon preserved, mixed land pair and missing atlas retained, legacy barrier identical")
     }
 }

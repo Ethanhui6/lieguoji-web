@@ -122,17 +122,27 @@ public enum InlandWater {
             }
         }
         if let coast = displayCoast {
-            // Check the generating sites, not a polygon centroid or a nearby
-            // city. A lake, land or unknown sample vetoes the entire component.
-            var keep = [Bool](repeating: false, count: n)
+            // A narrow coastal spit can disappear from the mesh and join a
+            // lagoon to a sea (e.g. the Baltic). Preserve each verified lake
+            // site. A land or missing sample vetoes changes to the whole basin.
+            var uncertain = [Bool](repeating: false, count: n)
+            var marine = [Bool](repeating: false, count: n)
             for c in 0..<n where !map.isLand(c) {
                 let p = root(c)
-                guard !exterior[p], !keep[p] else { continue }
+                guard !exterior[p], !uncertain[p] else { continue }
                 let ll = coast.projection.coordinates(x: Double(map.sites[2*c]), y: Double(map.sites[2*c+1]),
                                                       width: Double(map.width), height: Double(map.height))
-                if ll.flatMap({ coast.surface(lon: $0.lon, lat: $0.lat) }) != .sea { keep[p] = true }
+                switch ll.flatMap({ coast.surface(lon: $0.lon, lat: $0.lat) }) {
+                case .sea: marine[c] = true
+                case .lake: break
+                case .land, nil: uncertain[p] = true
+                }
             }
-            return (0..<n).filter { !map.isLand($0) && keep[root($0)] }
+            return (0..<n).filter { c in
+                guard !map.isLand(c) else { return false }
+                let p = root(c)
+                return !exterior[p] && (uncertain[p] || !marine[c])
+            }
         }
         return (0..<n).filter { !map.isLand($0) && !exterior[root($0)] }
     }

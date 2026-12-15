@@ -47,7 +47,7 @@ jobs:
           node-version: '24'
       - run: node scripts/check-quality-gates.mjs --strict-colors
       - run: python3 scripts/ios_release_notes.py
-      - run: node --test scripts/check-native-tour.test.mjs scripts/check-native-appearance.test.mjs
+      - run: node --test scripts/check-native-tour.test.mjs scripts/check-native-appearance.test.mjs ios-native/Tests/ShotTourProbe.mjs
       - run: node --test asset-pipeline/*.test.mjs
       - run: node scripts/secret-scan.mjs
   fetch-120k-meshes:

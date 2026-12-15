@@ -64,6 +64,7 @@ enum ShotTour {
     }
 
     @MainActor private static func requestShot(_ name: String, optional: Bool = false) async -> Bool {
+        guard name == "done" || (!finishingTour && (!optional || !Task.isCancelled)) else { return false }
         let marker = dir.appendingPathComponent("shot-\(name).ready")
         do { try Data(name.utf8).write(to: marker, options: .atomic) }
         catch { return false }
@@ -75,10 +76,12 @@ enum ShotTour {
         }
         let start = Date()
         while FileManager.default.fileExists(atPath: marker.path), Date().timeIntervalSince(start) < 60 {
-            if Task.isCancelled { return false }
+            if Task.isCancelled || (finishingTour && name != "done") { return false }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return !FileManager.default.fileExists(atPath: marker.path)
+        let acknowledged = !FileManager.default.fileExists(atPath: marker.path)
+        if acknowledged && name != "done" { lastAcknowledgedShot = name }
+        return acknowledged
     }
     static func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
@@ -639,6 +642,7 @@ enum ShotTour {
         await wait(1.0)
         show(nil); await wait(1)
         await shootPilotCapitals(model)
+        beginCloseupReport()
         if let tang = HistoricalScenarios.scenario(id: "sui_tang_618") {
             capturingScenario = true
             scenarioStage = -1
@@ -646,12 +650,12 @@ enum ShotTour {
             scenarioWatchdog = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 260_000_000_000)
                 guard !Task.isCancelled, scenarioStage < 3 else { return }
-                await finishTour()
+                await finishTour(reason: "watchdog")
             }
             model.launchHistoricalScenario(tang)
             return
         }
-        await finishTour()
+        await finishTour(reason: "missing-sui-tang")
     }
 
     /// 只走长按的展示与取消路径。没有挂载实际菜单时不生成合格截图。
@@ -765,6 +769,195 @@ enum ShotTour {
         }
     }
 
+    private static let tangStudies: [StudyKind] = [
+        .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
+        .samurai, .archer, .warElephant, .halberdier, .musketeer, .fieldCannon, .steppeIndianFoot,
+        .junkWarship, .galleon, .merchantShip, .tank, .battleship, .wharf, .harborPier,
+        .islamicBazaar, .classicalForum, .eastAsianKura
+    ]
+    private static let studies1931: [StudyKind] = [
+        .rifleman, .armoredCar, .tank, .battleship, .steamTransport, .harborPier, .industrialStation
+    ]
+    @MainActor private static var lastAcknowledgedShot = ""
+    @MainActor private static var closeupReport: [String: [String: Any]] = [:]
+
+    @MainActor private static func beginCloseupReport() {
+        let names = tangStudies.map { "55l-" + $0.name } + studies1931.map { "52f-" + $0.name } +
+            ["55k-wenzhou", "55k-huzhou", "52a-shanghai", "52b-hong-kong", "52b-nanjing",
+             "52c-summit", "52d-army", "52e-fleet"]
+        closeupReport = Dictionary(uniqueKeysWithValues: names.map { ($0, ["status": "not-reached"]) })
+        saveCloseupReport()
+    }
+
+    // Keep the existing opening-world evidence intact. Missing shots are data, never screenshot markers.
+    @MainActor private static func saveCloseupReport(reason: String = "running") {
+        let url = dir.appendingPathComponent("visual-review.json")
+        do {
+            guard var report = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { return }
+            report["closeups"] = ["stage": scenarioStage, "reason": reason,
+                                   "lastAcknowledged": lastAcknowledgedShot, "targets": closeupReport] as [String: Any]
+            try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted])
+                .write(to: url, options: .atomic)
+        } catch { print("ShotTour: could not append closeups: \(error)") }
+    }
+
+    private typealias Point = SIMD2<Float>
+    private static func inspectionCamera(_ point: Point, heading: Double = -0.43) -> MapCamera {
+        MapCamera(centerX: Double(point.x), centerY: Double(point.y), scale: 34)
+            .oriented(heading: heading, pitch: MapCamera.tabletopPitch(at: 34))
+    }
+
+    /// Discover *candidates* from this paused world only. A prediction, a file in
+    /// the app bundle or another town in the viewport is never evidence of a draw.
+    private struct CloseupTargets {
+        var models: [StudyKind: [Point]] = [:]
+        var land: [Point] = []
+        var water: [Point] = []
+        var towns: [Int: SettlementLayout.Instance] = [:]
+        var hasLayout = false
+        var hasSprites = false
+
+        @MainActor init(_ renderer: MapRenderer?) {
+            guard let renderer else { return }
+            let sprites = renderer.placedSprites()
+            hasSprites = !sprites.isEmpty
+            for entry in sprites where entry.x.isFinite && entry.y.isFinite {
+                let a = entry.sprite, point = Point(entry.x, entry.y)
+                let role = UnitArt.role(a.unit)
+                let sailing = a.embarked || role == "Fleet" || role == "Transport"
+                if !a.crossing && role != "Port" && role != "Merchant" && a.army > -100_000 {
+                    if sailing { water.append(point) } else { land.append(point) }
+                }
+                guard !a.crossing else { continue }
+                let nations = renderer.map.meta.nations
+                let fallback = nations.indices.contains(a.nation) ? nations[a.nation].culture : ""
+                let style = SettlementLayout.style(for: a.culture.isEmpty ? fallback : a.culture)
+                let transport = a.embarked || a.unit == "Transport" || (a.unit == "Fleet" && a.passenger != nil)
+                let key = FieldMiniatures.choose(style: style, era: renderer.activeEra,
+                                                role: transport ? "Transport" : role, unit: a.unit, landing: false)
+                if let kind = StudyKind.miniature(for: key, unit: a.unit, era: renderer.activeEra) {
+                    models[kind, default: []].append(point)
+                }
+            }
+
+            guard let layout = renderer.settlementLayout, let labels = renderer.metalLabels else { return }
+            hasLayout = true
+            var capitals: [Int: Bool] = [:]
+            let cities = renderer.map.meta.cities
+            for n in renderer.map.meta.nations where cities.indices.contains(n.capital) {
+                capitals[n.capital] = renderer.openingStyles.indices.contains(cities[n.capital].province)
+            }
+            // Query each dry lot in its own small viewport. A single all-map query
+            // silently drops all but 64 towns. Do not mutate the live renderer's cache.
+            layout.forEachTownFootprint { index, center, _ in
+                let candidates = layout.visible(camera: inspectionCamera(center), viewport: (80, 80),
+                                                modern: labels.isModernEra, capitals: capitals, previous: [])
+                guard let item = candidates.first(where: { $0.city == index }) else { return }
+                towns[index] = item
+                guard item.detailed else { return }
+                if let bank = item.bank, bank.sea, !bank.lake,
+                   SettlementArt.quay(item.shape, sea: true, lake: false, alternate: item.alternateQuay) == SettlementArt.coast {
+                    models[.wharf, default: []].append(bank.point)
+                }
+                let plan = renderer.architecture.plan(city: index, era: renderer.activeEra, modern: item.shape == 2,
+                    capital: item.shape == 3, waterfront: item.frontageDirection != nil, alternate: item.alternateWard,
+                    small: !item.medium, grade: item.grade, mainStreet: item.mainStreet, shore: item.frontageKind)
+                let district = renderer.precinctIndex[item.anchor] != nil && layout.firstCity[item.province] == index
+                for model in [district ? nil : plan.centre, item.medium ? plan.ward : nil] {
+                    if let model, let kind = StudyKind.building(slot: model * 2 + 1) {
+                        models[kind, default: []].append(item.center)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private final class CloseupVisit {
+        let controller: MapController
+        let world: UUID
+        let stage: Int
+        var deadline: Date
+        var hostUnavailable = false
+
+        init(_ model: GameModel, seconds: Double) {
+            controller = model.controller
+            world = model.worldID
+            stage = scenarioStage
+            deadline = Date().addingTimeInterval(seconds)
+        }
+
+        var stopReason: String? {
+            if Task.isCancelled { return "cancelled" }
+            if controller.activeWorldID != world || scenarioStage != stage { return "world-changed" }
+            if hostUnavailable { return "host-unavailable" }
+            return Date() >= deadline ? "camera-budget" : nil
+        }
+
+        func capture(_ name: String, points: [Point], missing: String, kind: StudyKind? = nil,
+                     submitted: @MainActor (MapRenderer, Point) -> Bool) async {
+            var result: [String: Any] = ["stage": stage, "world": world.uuidString,
+                                        "candidates": points.count, "attempts": 0]
+            var status = stopReason ?? (controller.renderer?() == nil ? "renderer-unavailable" : missing)
+            defer {
+                if !finishingTour {
+                    result["status"] = status
+                    closeupReport[name] = result
+                    saveCloseupReport()
+                }
+            }
+            var tried = Set<Point>()
+            for point in points where point.x.isFinite && point.y.isFinite {
+                if let reason = stopReason { status = reason; return }
+                guard let renderer = controller.renderer?() else { status = "renderer-unavailable"; return }
+                if tried.count >= 3 { break }
+                guard tried.insert(point).inserted else { continue }
+                let before = renderer.frameTime
+                result["attempts"] = tried.count
+                result["point"] = [point.x, point.y]
+                result["status"] = "waiting-for-frame"
+                closeupReport[name] = result
+                status = "camera-timeout"
+                // Separate fly and zoom requests share one animation slot. Submit
+                // one world-bound pose, then require a newer rendered frame.
+                controller.replayCameraReturn = (world, inspectionCamera(point, heading: kind == nil ? 0 : -0.43))
+                let settle = Date().addingTimeInterval(tried.count == 1 ? 2.4 : 1.25)
+                while Date() < settle {
+                    await wait(0.12)
+                    if let reason = stopReason { status = reason; return }
+                    guard controller.renderer?() === renderer else { status = "renderer-changed"; return }
+                    let lens = renderer.camera
+                    guard controller.replayCameraReturn == nil, renderer.frameTime > before,
+                          abs(lens.scale - 34) < 0.25, lens.pitch > 0.02,
+                          hypot(lens.centerX - Double(point.x), lens.centerY - Double(point.y)) < 0.65 else { continue }
+                    status = "not-submitted"
+                    if let kind, renderer.studies.drew(kind) { status = "not-at-target" }
+                    guard submitted(renderer, point) else { continue }
+                    result["camera"] = [lens.centerX, lens.centerY, lens.scale, lens.pitch]
+                    result["status"] = "awaiting-host"
+                    closeupReport[name] = result
+                    let sent = Date()
+                    let acknowledged = await requestShot(name, optional: true)
+                    deadline.addTimeInterval(max(0, Date().timeIntervalSince(sent)))
+                    if let reason = stopReason { status = reason; return }
+                    status = acknowledged ? "acknowledged" : "host-unavailable"
+                    hostUnavailable = !acknowledged
+                    return
+                }
+            }
+        }
+
+        func studies(_ kinds: [StudyKind], prefix: String, in targets: CloseupTargets) async {
+            for kind in kinds {
+                let missing = kind.isMiniature
+                    ? (targets.hasSprites ? "no-matching-unit" : "no-sprites")
+                    : (targets.hasLayout ? "no-matching-site" : "layout-unavailable")
+                await capture(prefix + kind.name, points: targets.models[kind] ?? [], missing: missing, kind: kind) {
+                    $0.submittedStudy(kind, near: $1)
+                }
+            }
+        }
+    }
+
     /// Visit an actual historical world. Only acknowledge a viewpoint when the renderer
     /// submitted the palace mesh at the requested capital, never a fallback city icon.
     @MainActor private static func runCapitalTour(_ model: GameModel) async {
@@ -829,42 +1022,22 @@ enum ShotTour {
                     }
                 }
             }
-            for place in ["温州", "湖州"] {
-                guard scenarioStage == -1, let index = map.meta.cities.firstIndex(where: { $0.name == place }) else { continue }
-                c.display.palaceNight = false
-                let target = map.meta.cities[index]
-                c.fly(x:Double(target.x), y:Double(target.y))
-                await wait(1.25)
-                if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(34 / lens.scale) }
-                await wait(1.1)
-                guard let item = c.renderer?()?.drawnSettlements.first(where:{ $0.city == index }),
-                      item.anchor == SIMD2(target.x,target.y), item.displayOnly else { continue }
-                await shoot(place == "温州" ? "55k-wenzhou" : "55k-huzhou")
-            }
-            let world = c.activeWorldID
-            let tourStudies: [StudyKind] = [
-                .foot, .heavyCavalry, .horseArcher, .westFoot, .islamicFoot,
-                .samurai, .archer, .warElephant, .halberdier, .musketeer, .fieldCannon, .steppeIndianFoot,
-                .junkWarship, .galleon, .merchantShip, .tank, .battleship, .wharf, .harborPier,
-                .islamicBazaar, .classicalForum, .eastAsianKura
-            ]
-            for kind in tourStudies {
-                guard scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world,
-                      let target = c.renderer?()?.studyTarget(kind) else { continue }
-                c.fly(x:Double(target.x),y:Double(target.y))
-                if let lens = c.cameraScale?(), lens.scale > 0 { c.zoom(34 / lens.scale) }
-                let settle = Date().addingTimeInterval(3)
-                await wait(0.85)
-                while scenarioStage == -1, !Task.isCancelled, c.activeWorldID == world, Date() < settle {
-                    if let renderer = c.renderer?(), abs(renderer.camera.scale-34) < 0.25,
-                       hypot(renderer.camera.centerX-Double(target.x),renderer.camera.centerY-Double(target.y)) < 0.65,
-                       renderer.submittedStudy(kind,near:target) {
-                        _ = await requestShot("55l-" + kind.name, optional:true)
-                        break
+            guard scenarioStage == -1, !Task.isCancelled else { return }
+            let visit = CloseupVisit(model, seconds: 48)
+            let targets = CloseupTargets(c.renderer?())
+            c.display.palaceNight = false
+            for (place, name) in [("温州", "55k-wenzhou"), ("湖州", "55k-huzhou")] {
+                let ids = map.meta.cities.indices.filter { map.meta.cities[$0].name == place }
+                let points = ids.compactMap { targets.towns[$0] }.filter(\.displayOnly).map(\.center)
+                let missing = !targets.hasLayout ? "layout-unavailable" : (ids.isEmpty ? "city-absent" : "no-corrected-lot")
+                await visit.capture(name, points: points, missing: missing) { renderer, point in
+                    renderer.drawnSettlements.contains { item in
+                        ids.contains(item.city) && item.center == point && item.displayOnly &&
+                            item.anchor == Point(map.meta.cities[item.city].x, map.meta.cities[item.city].y)
                     }
-                    await wait(0.12)
                 }
             }
+            await visit.studies(tangStudies, prefix: "55l-", in: targets)
             if scenarioStage == -1, let (a,b) = c.renderer?()?.settlementTourPair(),
                map.meta.cities.indices.contains(a), map.meta.cities.indices.contains(b) {
                 let x = map.meta.cities[a], y = map.meta.cities[b]
@@ -891,7 +1064,7 @@ enum ShotTour {
             scenarioStage = 1
             model.launchHistoricalScenario(sc918)
         } else {
-            await finishTour()
+            await finishTour(reason: "missing-china-1931")
         }
     }
 
@@ -900,85 +1073,74 @@ enum ShotTour {
     /// settled lens, then hold that view until simctl consumes its marker.
     @MainActor private static func inspect918Models(_ model: GameModel) async {
         let c = model.controller
-        guard let map = model.map, let prior = c.renderer?()?.camera, prior.scale > 0 else { return }
-        let world = c.activeWorldID, old = c.display
-        // The budget bounds camera work only. simctl can take many seconds to
-        // consume one request. Keep the camera still until the host acknowledges
-        // it, subject to the ordinary per-shot limit and the scenario watchdog.
-        var deadline = Date().addingTimeInterval(21)
-        @MainActor func live() -> Bool {
-            !Task.isCancelled && scenarioStage == 1 && c.activeWorldID == world && Date() < deadline
-        }
-        guard live() else { return }
+        guard scenarioStage == 1, !Task.isCancelled else { return }
+        let visit = CloseupVisit(model, seconds: 38)
+        guard visit.stopReason == nil else { return }
+        let old = c.display, prior = c.renderer?()?.camera
         defer {
-            if c.activeWorldID == world {
+            if c.activeWorldID == visit.world {
                 c.display = old
-                c.replayCameraReturn = (world, prior)
+                if let prior, prior.isValid { c.replayCameraReturn = (visit.world, prior) }
             }
         }
         c.display.tabletop = true
         c.display.cityIcons = true
         c.display.palaceNight = false
         c.display.mapDetail = true
-        c.zoom(34 / prior.scale)
-        await wait(0.65)
-
-        @MainActor func capture(_ name: String, at point: SIMD2<Float>?,
-                                submitted: @MainActor (MapRenderer) -> Bool) async {
-            guard live(), let point, point.x.isFinite, point.y.isFinite else { return }
-            c.fly(x: Double(point.x), y: Double(point.y))
-            let settle = Date().addingTimeInterval(1.9)
-            await wait(0.6)
-            while live(), Date() < settle {
-                if let renderer = c.renderer?() {
-                    let lens = renderer.camera
-                    if abs(lens.scale - 34) < 0.25, lens.pitch > 0.02,
-                       hypot(lens.centerX - Double(point.x), lens.centerY - Double(point.y)) < 0.65,
-                       submitted(renderer) {
-                        let sent = Date()
-                        guard await requestShot(name, optional: true) else {
-                            deadline = .distantPast
-                            return
+        // A far view may not have requested the town layout or the ridge atlas yet.
+        if let prior, prior.isValid {
+            c.replayCameraReturn = (visit.world, inspectionCamera(Point(Float(prior.centerX), Float(prior.centerY))))
+        }
+        c.renderer?()?.prepareSettlementLayout()
+        let readyBy = Date().addingTimeInterval(3)
+        while visit.stopReason == nil, Date() < readyBy,
+              c.renderer?()?.settlementLayout == nil || c.renderer?()?.metalLabels == nil { await wait(0.12) }
+        guard visit.stopReason == nil else { return }
+        let renderer = c.renderer?()
+        let targets = CloseupTargets(renderer)
+        let cities = model.map?.meta.cities ?? []
+        let places: [(SettlementArchitecture.Place, String, StudyKind)] = [
+            (.shanghai, "52a-shanghai", .dome), (.hongKong, "52b-hong-kong", .clockTower),
+            (.nanjing, "52b-nanjing", .republicanHall)
+        ]
+        for (place, name, kind) in places {
+            let ids = cities.indices.filter { SettlementArchitecture.Place(cities[$0].name) == place }
+            let points = ids.compactMap { targets.towns[$0]?.center }
+            let missing = !targets.hasLayout ? "layout-unavailable" : (ids.isEmpty ? "city-absent" : "no-visible-lot")
+            await visit.capture(name, points: points, missing: missing, kind: kind) { current, point in
+                guard current.submittedStudy(kind, near: point),
+                      let site = current.drawnSettlements.first(where: { ids.contains($0.city) && $0.center == point }),
+                      site.detailed, site.anchor == Point(cities[site.city].x, cities[site.city].y) else { return false }
+                if place == .nanjing {
+                    return current.activeCityBatches.contains { slot in
+                        StudyKind.building(slot: slot) == kind && current.settlementBatches[slot].contains {
+                            $0.scene.x == point.x && $0.scene.y == point.y
                         }
-                        deadline.addTimeInterval(max(0, Date().timeIntervalSince(sent)))
-                        return
                     }
                 }
-                await wait(0.12)
+                return current.submittedTown(site.city) && site.shape == 2 && site.medium &&
+                    site.bank?.sea == true && site.bank?.lake == false
             }
         }
-
-        for (place, name) in [("上海","52a-shanghai"), ("香港","52b-hong-kong")] {
-            guard live(), let index = map.meta.cities.firstIndex(where: { $0.name == place }) else { continue }
-            let city = map.meta.cities[index], anchor = SIMD2(city.x,city.y)
-            let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
-            await capture(name, at: center) { renderer in
-                guard renderer.submittedTown(index),
-                      place != "上海" || renderer.submittedStudy(.dome, near: center),
-                      place != "香港" || renderer.submittedStudy(.clockTower, near: center),
-                      let site = renderer.drawnSettlements.first(where: { $0.city == index }) else { return false }
-                return site.anchor == anchor && site.center == center && site.shape == 2 &&
-                    site.detailed && site.medium && site.bank?.sea == true && site.bank?.lake == false
-            }
+        guard visit.stopReason == nil else { return }
+        renderer?.prepareRidges()
+        let ridgeDeadline = Date().addingTimeInterval(2.5)
+        while visit.stopReason == nil, renderer?.ridgeBusy == true, Date() < ridgeDeadline {
+            await wait(0.12)
         }
-        if live(), let index = map.meta.cities.firstIndex(where: { $0.name == "南京" }) {
-            let city = map.meta.cities[index], anchor = SIMD2(city.x, city.y)
-            let center = c.renderer?()?.metalLabels?.lakeCenters[anchor] ?? anchor
-            await capture("52b-nanjing", at: center) { renderer in
-                renderer.submittedStudy(.republicanHall, near: center)
-            }
+        guard visit.stopReason == nil else { return }
+        let summit = renderer?.summitFocus()
+        await visit.capture("52c-summit", points: [summit].compactMap { $0 }, missing: "no-summit") { current, _ in
+            current.submittedSummit()
         }
-        await capture("52c-summit", at: c.renderer?()?.summitFocus()) { $0.submittedSummit() }
         for water in [false, true] {
-            await capture(water ? "52e-fleet" : "52d-army", at: c.renderer?()?.fieldFocus(water:water)) {
-                $0.submittedFigures(water:water)
+            let points = water ? targets.water : targets.land
+            await visit.capture(water ? "52e-fleet" : "52d-army", points: points, missing: "no-matching-unit") { current, point in
+                current.tourTarget = point
+                return current.submittedFigures(water: water)
             }
         }
-        for kind in [StudyKind.rifleman, .armoredCar, .tank, .battleship, .steamTransport, .harborPier, .industrialStation] {
-            if let pt = c.renderer?()?.studyTarget(kind) {
-                await capture("52f-" + kind.name, at: pt) { $0.submittedStudy(kind, near: pt) }
-            }
-        }
+        await visit.studies(studies1931, prefix: "52f-", in: targets)
     }
 
     @MainActor private static func runScenario918Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
@@ -1008,7 +1170,7 @@ enum ShotTour {
             model.launchHistoricalScenario(scWW2)
             return
         }
-        await finishTour()
+        await finishTour(reason: "missing-ww2-europe")
     }
 
     @MainActor private static func runScenarioWW2Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
@@ -1036,12 +1198,13 @@ enum ShotTour {
         await finishTour()
     }
 
-    @MainActor private static func finishTour() async {
+    @MainActor private static func finishTour(reason: String = "completed") async {
         guard !finishingTour else { return }
         finishingTour = true
+        saveCloseupReport(reason: reason)
         scenarioStage = 3
         capturingScenario = false
-        scenarioWatchdog?.cancel()
+        if reason != "watchdog" { scenarioWatchdog?.cancel() }
         scenarioWatchdog = nil
         await wait(0.3)
         await shoot("done")

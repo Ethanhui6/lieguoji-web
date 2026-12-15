@@ -38,7 +38,8 @@ export function reviseCrisis(v23) {
     '对峙继续，双方仍可谈判。',['执行隔离并保持接触','局势依旧紧张','tension:5'],['暂停执行','中止隔离，等待会谈','tension:-5'])
   patch(sea,[1962,10,27,11],su,us,active,'黑色星期六 · 海上险情','古巴附近的海上对峙没有演变成直接交火',
     '苏联潜艇 B-59 在与外界联系困难的情况下浮出水面。有关艇内讨论的细节来自事后回忆，不能据此断定当时有一场正式表决。',
-    '海上险情单独记入史册，外交解决仍待磋商。',['记录海上险情','不代替外交决策','tension:2'])
+    '海上险情单独记入史册，外交解决仍待磋商。',['记录险情，暂不公开','海上局势仍然紧张','tension:2'],
+    ['提议联合通报','尝试缓和局势，不代替当日密谈','tension:-2'])
   patch(talks,[1962,10,27,11],us,su,active,'黑色星期六 · 华盛顿密谈','罗伯特·肯尼迪与苏联大使多勃雷宁会面',
     '一架美机在古巴上空被击落。美国司法部长与苏联大使秘密会谈，传递美国不入侵古巴的保证，并私下谈及日后从土耳其撤走导弹。苏联尚未公开答复。',
     '继续谈判，等待莫斯科答复。拒绝接触则不会出现次日的和解。',
@@ -68,7 +69,7 @@ export function reviseCrisis(v23) {
   Object.assign(treaty.choices[0],{title:'签署合作条约',subtitle:'史实 · 加强定期协商与交流',effectCode:'ic:france_1962:2|ic:wger_1962:2|tension:-2'})
   Object.assign(treaty.choices[1],{title:'暂缓签署',subtitle:'改写 · 优先国内建设',effectCode:'ic:france_1962:2'})
   v23.push(...added)
-  // Record the non-interactive incident before presenting the one decision due that day.
+  // Resolve the sea incident first, then present the independent diplomatic decision on the same date.
   const a=v23.indexOf(byId.get(sea)), b=v23.indexOf(byId.get(talks))
   if(a>b) [v23[a],v23[b]]=[v23[b],v23[a]]
 }

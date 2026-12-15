@@ -61,6 +61,16 @@ final class HistoryCrisis632Tests: XCTestCase {
         for day in 16...28 {
             if day > 16 { engine.advance(days: 1) }
             let r = engine.run
+            if day == 27 {
+                let sea = "v39_cb_black_saturday_arkhipov"
+                XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, sea)
+                XCTAssertEqual(HistoricalEvents.pendingModal(r)?.choices.count, 2)
+                XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sea, choiceIndex: 1).ok)
+                XCTAssertEqual(r.life.currentDate.day.asInt, 27)
+                XCTAssertEqual(r.regimes["historyChoices"][sea]["index"].asInt, 1)
+                XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sea, choiceIndex: 0).ok)
+                XCTAssertEqual(r.regimes["historyChoices"][sea]["index"].asInt, 1)
+            }
             if let id = chain[day]?.last, day < 28 {
                 XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
                 XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: day == 27 ? 1 : 0).ok, id)

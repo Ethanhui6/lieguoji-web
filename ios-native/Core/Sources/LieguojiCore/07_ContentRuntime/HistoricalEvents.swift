@@ -1676,6 +1676,14 @@ public enum HistoricalEvents {
             r.regimes.pendingEvent = queued[0]
             r.regimes.eventQueue = .array(Array(queued.dropFirst()))
         }
+        // 10 月 27 日的海上通报与密谈是两次独立决定。仅在玩家刚作出
+        // 第一个决定时检查同日余下事件，保留待办队列和旧档的原有节奏。
+        if !alreadyResolved, curId == "v39_cb_black_saturday_arkhipov",
+           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
+           r.regimes.historicalScenarioId.optionalString == "cuban_1962",
+           r.regimes.pendingEvent.isNull, r.regimes.firedEvents["cb1962_black_saturday_deal"].isNull {
+            tickDay(r)
+        }
         return (true, "已批阅历史事件")
     }
 

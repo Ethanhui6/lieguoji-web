@@ -175,16 +175,24 @@ final class V8OverhaulTests: XCTestCase {
         let gerBefore = r36.world.provinces.asArray.filter { $0.controller.optionalString == gerId }.count
         let ausBefore = r36.world.provinces.asArray.filter { $0.controller.optionalString == ausId }.count
         XCTAssertGreaterThan(ausBefore, 0, "1936 开局奥地利必须拥有独立领土")
-        // 触发德奥合并事件（1938 年 3 月，第 805 日；同步更新引擎真实历法 r.life.currentDate 后依次结算前置事件）
-        r36.world.day = JS(805)
+        // 从 1938 年 3 月 11 日推进到 12 日，月份相同不能提前触发。
+        r36.world.day = JS(800)
         if !r36.life.isNull && !r36.life.currentDate.isNull {
             r36.life.currentDate.year = JS(3)
             r36.life.currentDate.month = JS(3)
+            r36.life.currentDate.day = JS(11)
         }
         if !r36.world.date.isNull {
             r36.world.date.year = JS(1938)
             r36.world.date.month = JS(3)
+            r36.world.date.day = JS(11)
         }
+        for _ in 0..<12 { HistoricalEvents.tickDay(r36) }
+        XCTAssertTrue(r36.regimes.firedEvents["anschluss_1938"].isNull)
+        XCTAssertEqual(r36.world.provinces.asArray.filter { $0.controller.optionalString == ausId }.count, ausBefore)
+        r36.world.day = JS(801)
+        r36.life.currentDate.day = JS(12)
+        if !r36.world.date.isNull { r36.world.date.day = JS(12) }
         for _ in 0..<12 {
             if !r36.regimes.firedEvents["anschluss_1938"].isNull { break }
             HistoricalEvents.tickDay(r36)

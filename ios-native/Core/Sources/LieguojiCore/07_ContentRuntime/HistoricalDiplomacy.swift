@@ -178,6 +178,14 @@ public enum HistoricalDiplomacy {
 
     /// 未升级的存档没有逐日外交时钟。未发生事件沿用原来的即时响应，已经存入待办的旧指令保持原样。
     static func compatibleEffect(_ r: JS, event: String, code: String) -> String {
+        // 1936 与 1939 共用波兰事件，只有后者的开局有参与对波作战的斯洛伐克。
+        if event == "fall_weiss_1939", code.contains("peace:germany:poland"), !code.contains("peace:slovakia:poland"),
+           r.regimes.historicalScenarioId.optionalString == "ww2_europe_1939",
+           let s = HistoricalEvents.nationId(r, specId: "slovakia"),
+           let p = HistoricalEvents.nationId(r, specId: "poland"),
+           Wars.relation(r, s, p)?.status.asString == "war" {
+            return code + "|peace:slovakia:poland"
+        }
         guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) < 624 else { return code }
         switch event {
         case "pearl_harbor_1941" where code.contains("war:japan:usa_pacific:0") && !code.contains("war:japan:philippines:"):

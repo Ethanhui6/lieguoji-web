@@ -72,6 +72,13 @@ export function reviseDiplomacy(events, pack) {
   }, {effectCode: 'peace:germany:france|peace:germany:britain|peace:germany:belgium|morale:britain:25|morale:france:25|gold:britain:400|gold:france:400'})
 
   // 1936 与 1939 共用这一选择。9 月 3 日的回应以已选分支及尚在交战为前提。
+  update('anschluss_1938', {
+    title: '德国吞并奥地利',
+    headline: '德军越过奥地利边境',
+    body: '3 月 11 日，奥地利总理舒施尼格在德国施压下辞职。12 日德军进入奥地利。历史上，奥地利新政府在 13 日签署并入德国的法律。',
+    effectSummary: '游戏从德军入境之日处理这次吞并。接受并入会将奥地利各州转交德国，抵抗则会使双方进入战争。',
+    triggerDay: 12,
+  }, { title: '并入德国（史实）', subtitle: '奥地利失去独立，德国接管各州' })
   const poland = update('fall_weiss_1939', {
     triggerDay: 1, headline: '波兰遭到入侵，英法要求德国撤军',
     body: '1939年9月1日，德国入侵波兰。英法要求德国撤军，至9月3日才先后向德国宣战。意大利此时保持非交战状态。',
@@ -82,7 +89,7 @@ export function reviseDiplomacy(events, pack) {
   })
   Object.assign(poland.choices.find(c => !c.isHistorical), {
     title: '接受调停，暂停战事（架空）', subtitle: '停止对波兰的进攻，重开谈判',
-    effectCode: 'peace:germany:poland|peace:slovakia:poland|tension:-8',
+    effectCode: 'peace:germany:poland|tension:-8',
   })
   update('poland_partition_1939', after('fall_weiss_1939'))
   update('phony_war_atlantic_1939', {requireAtWar: ['uk', 'germany']})

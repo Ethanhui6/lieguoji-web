@@ -2,7 +2,7 @@
 
 ## 古巴危机
 
-[肯尼迪图书馆逐日记录](https://microsites.jfklibrary.org/cmc/)和[美国国务院史料综述](https://history.state.gov/milestones/1961-1968/cuban-missile-crisis)用于区分 10 月 14 日摄影、16 日告知、22 日讲话、27 日罗伯特·肯尼迪与多勃雷宁的谈话、28 日公开答复。海上险情只入史册一次，不把回忆中有分歧的艇内决定写成正式投票。
+[肯尼迪图书馆逐日记录](https://microsites.jfklibrary.org/cmc/)和[美国国务院史料综述](https://history.state.gov/milestones/1961-1968/cuban-missile-crisis)用于区分 10 月 14 日摄影、16 日告知、22 日讲话、27 日罗伯特·肯尼迪与多勃雷宁的谈话、28 日公开答复。海上险情只入史册一次，不把回忆中有分歧的艇内决定写成正式投票。玩家可另选提议联合通报。这是推演选项，只影响紧张度。当天的[华盛顿密谈](https://history.state.gov/historicaldocuments/frus1961-63v11/d96)另作抉择。
 
 - [10 月 23 日致苏方的电文](https://history.state.gov/historicaldocuments/frus1961-63v06/d62)注明隔离在 24 日生效。[11 月 20 日会议记录](https://history.state.gov/historicaldocuments/frus1961-63v11/d197)记载解除决定。
 - [1963 年 6 月 20 日协议](https://2009-2017.state.gov/t/isn/4785.htm)是建立直接通信线路的协议，和[8 月 5 日签署的部分禁试条约](https://treaties.un.org/pages/showDetails.aspx?objid=08000002801313d9)各自独立。没有在 1962 年触发专线。

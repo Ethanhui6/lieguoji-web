@@ -153,6 +153,9 @@ final class HistoricalThumbnailCache {
 
     nonisolated static func renderScenario(_ scenario: HistoricalScenario, inputs: PreviewWorld.Inputs, width: Int = defaultWidth) -> UIImage? {
         HistoricalBasemaps.ensureAtlasLoaded()
+        if let field = RegionalPlayfield.prepare(scenario, document: inputs.document) {
+            return field.withMap { renderScenario(scenario, inputs: inputs, width: width) }
+        }
         let w = Double(inputs.base.width), h = Double(inputs.base.height)
         let colors = scenario.nations.map(\.color)
         let caps: [(x: Float, y: Float)] = scenario.nations.map { n in

@@ -594,7 +594,7 @@ public enum AuthoredProvinceTopology {
             let rgn = scenario.region
             let globalCities = HistoricalBasemaps.globalCities()
             let sortedGlobal = globalCities.filter { c in
-                !c.n.isEmpty && c.lon >= rgn.lonMin && c.lon <= rgn.lonMax && c.lat >= rgn.latMin && c.lat <= rgn.latMax
+                !c.n.isEmpty && c.lon >= rgn.playWest && c.lon <= rgn.playEast && c.lat >= rgn.playSouth && c.lat <= rgn.playNorth
             }.sorted { a, b in
                 if a.cap != b.cap { return a.cap > b.cap }
                 if a.pop != b.pop { return a.pop > b.pop }
@@ -683,8 +683,8 @@ public enum AuthoredProvinceTopology {
         var riverSegs = [RiverSeg]()
         if scenario.region != .custom {
             let rgn = scenario.region
-            let lonMin = rgn.lonMin - 2.0, lonMax = rgn.lonMax + 2.0
-            let latMin = rgn.latMin - 2.0, latMax = rgn.latMax + 2.0
+            let lonMin = rgn.playWest - 2.0, lonMax = rgn.playEast + 2.0
+            let latMin = rgn.playSouth - 2.0, latMax = rgn.playNorth + 2.0
             for rv in HistoricalGeography.realRivers where rv.points.count >= 2 && rv.tier >= 2 {
                 guard rv.points.contains(where: { $0.lon >= lonMin && $0.lon <= lonMax && $0.lat >= latMin && $0.lat <= latMax }) else { continue }
                 let pts = rv.points.map { HistoricalBasemaps.project(lon: $0.lon, lat: $0.lat, region: rgn, width: width, height: height) }

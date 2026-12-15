@@ -223,14 +223,20 @@ public enum AdminContourAtlas {
         let names = decodeNames(mapped, offset: entry.namesOffset, length: entry.namesLength, expected: entry.adminNameCount)
         let sx = Double(w) / width
         let sy = Double(h) / height
-        let topLeft = HistoricalBasemaps.project(lon: region.lonMin, lat: region.latMax, region: region, width: width, height: height)
-        let bottomRight = HistoricalBasemaps.project(lon: region.lonMax, lat: region.latMin, region: region, width: width, height: height)
+        let projected = RegionalPlayfield.projection(for: region)
+        let topLeft = HistoricalBasemaps.legacyProject(lon: region.lonMin, lat: region.latMax, region: region, width: width, height: height)
+        let bottomRight = HistoricalBasemaps.legacyProject(lon: region.lonMax, lat: region.latMin, region: region, width: width, height: height)
         var out = [UInt16](repeating: 0, count: points.count)
         for i in points.indices {
-            guard points[i].0 >= topLeft.x, points[i].0 <= bottomRight.x,
-                  points[i].1 >= topLeft.y, points[i].1 <= bottomRight.y else { continue }
-            let px = max(0, min(w - 1, Int((points[i].0 * sx).rounded(.down))))
-            let py = max(0, min(h - 1, Int((points[i].1 * sy).rounded(.down))))
+            var xy = points[i]
+            if let projected {
+                guard let ll = projected.coordinates(x: xy.0, y: xy.1, width: width, height: height) else { continue }
+                xy = HistoricalBasemaps.legacyProject(lon: ll.lon, lat: ll.lat, region: region, width: width, height: height)
+            }
+            guard xy.0 >= topLeft.x, xy.0 <= bottomRight.x,
+                  xy.1 >= topLeft.y, xy.1 <= bottomRight.y else { continue }
+            let px = max(0, min(w - 1, Int((xy.0 * sx).rounded(.down))))
+            let py = max(0, min(h - 1, Int((xy.1 * sy).rounded(.down))))
             var id = grid[py * w + px]
             if id == 0 {
                 // 海岸边缘点容错吸附到 1 像素邻域内的真实政区 ID

@@ -219,6 +219,7 @@ final class MetalLabelRenderer {
     private var bakedGeoBuffer: MTLBuffer?
     private var bakedGeoVertexCount: Int = 0
     private var bakedGeoRegionKey: String = ""
+    private var savedProjection: RegionalProjection?
     private var bakedGeoDirty: Bool = false
     /// 仅在地标批次重建后接收已上传的实例。平移和缩放不回读 Metal 缓冲区。
     var landmarkInstances: [MapRenderer.GPULandmarkInstance] = [] { didSet { cityFrame = nil } }
@@ -432,6 +433,7 @@ final class MetalLabelRenderer {
 
     func setWorld(map: WorldMap, fullNames: Bool, animated: Bool) {
         self.fullNames = fullNames
+        savedProjection = map.meta.regionalMapRegion.flatMap { RegionalProjection(region: $0) }
         self.mapWidth = map.width
         self.mapHeight = map.height
         self.bakedGeoDirty = true
@@ -440,7 +442,8 @@ final class MetalLabelRenderer {
     }
 
     /// v39.1.0：按当前真实地理分区更新名山大川、大洋海峡静态烘焙注记（非真实历史底图则自动清空）
-    func setHistoricalRegion(_ regionRaw: String) {
+    func setHistoricalRegion(_ currentRegion: String) {
+        let regionRaw = savedProjection?.region.rawValue ?? currentRegion
         if bakedGeoRegionKey == regionRaw && !bakedGeoDirty { return }
         bakedGeoRegionKey = regionRaw
         bakedGeoDirty = true
@@ -528,12 +531,15 @@ final class MetalLabelRenderer {
         let w = Double(mapWidth), h = Double(mapHeight)
         let padX = mapWidth * 0.04, padY = mapHeight * 0.05
         scratchVerts.removeAll(keepingCapacity: true)
+        func project(_ lon: Double, _ lat: Double) -> (x: Double, y: Double)? {
+            if let savedProjection { return savedProjection.point(lon: lon, lat: lat, width: w, height: h) }
+            return HistoricalBasemaps.project(lon: lon, lat: lat, region: region, width: w, height: h)
+        }
         for feat in Self.worldGeoFeatures {
             // 防止跨日界线太平洋在世界全图外错拉
-            if feat.lon0 > 120 && feat.lon2 < -120 && region != .world { continue }
-            let p0 = HistoricalBasemaps.project(lon: feat.lon0, lat: feat.lat0, region: region, width: w, height: h)
-            let p1 = HistoricalBasemaps.project(lon: feat.lon1, lat: feat.lat1, region: region, width: w, height: h)
-            let p2 = HistoricalBasemaps.project(lon: feat.lon2, lat: feat.lat2, region: region, width: w, height: h)
+            if feat.lon0 > 120 && feat.lon2 < -120 && savedProjection?.region != .eastAsiaJapan { continue }
+            guard let p0 = project(feat.lon0, feat.lat0), let p1 = project(feat.lon1, feat.lat1),
+                  let p2 = project(feat.lon2, feat.lat2) else { continue }
             let x0 = Float(p0.x), y0 = Float(p0.y)
             let x1 = Float(p1.x), y1 = Float(p1.y)
             let x2 = Float(p2.x), y2 = Float(p2.y)

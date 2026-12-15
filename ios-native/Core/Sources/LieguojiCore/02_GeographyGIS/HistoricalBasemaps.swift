@@ -178,18 +178,37 @@ public enum HistoricalBasemaps {
             && abs(bm.latMax - region.latMax) <= 0.06
     }
 
-    private struct RefPt: Sendable {
+    struct RefPt: Sendable {
         let x: Double
         let y: Double
     }
 
-    private struct Ref20KGrid: Sendable {
+    struct Ref20KGrid: Sendable {
         let points: [RefPt]
         let width: Double
         let height: Double
         let cols: Int
         let rows: Int
         let buckets: [[Int]]
+
+        // Use the original mask at its native spacing and stop at nearby
+        // coastline cells. A water pixel is never an ownership sample.
+        func nearest(x: Double, y: Double, mask: [Int8]) -> Int? {
+            let col = Int(x * Double(cols) / width), row = Int(y * Double(rows) / height)
+            guard (0..<cols).contains(col), (0..<rows).contains(row) else { return nil }
+            var best: Int?
+            var distance = 5.0 * width * height / Double(points.count)
+            for yIndex in max(0, row - 2)...min(rows - 1, row + 2) {
+                for xIndex in max(0, col - 2)...min(cols - 1, col + 2) {
+                    for i in buckets[yIndex * cols + xIndex] where mask[i] != -1 {
+                        let dx = points[i].x - x, dy = points[i].y - y
+                        let d = dx * dx + dy * dy
+                        if d < distance { best = i; distance = d }
+                    }
+                }
+            }
+            return best
+        }
 
         init(points: [(Double, Double)], width: Double, height: Double) {
             self.points = points.map { RefPt(x: $0.0, y: $0.1) }
@@ -211,6 +230,17 @@ public enum HistoricalBasemaps {
             }
             self.buckets = b
         }
+    }
+
+    static func ownershipGrid(_ source: BakedScenarioGIS?, scenario: HistoricalScenario,
+                              document: TerrainDocument) -> Ref20KGrid? {
+        guard let source, source.nationCount == scenario.nations.count,
+              source.ownerMask.count == source.popDensity.count, source.region == scenario.region.rawValue else { return nil }
+        if source.ownerMask.count == document.points.count {
+            return Ref20KGrid(points: document.points, width: document.width, height: document.height)
+        }
+        guard let grid = store.getReference20KGrid(), source.ownerMask.count == grid.points.count else { return nil }
+        return grid
     }
 
     private final class AtlasStore: @unchecked Sendable {
@@ -617,6 +647,14 @@ public enum HistoricalBasemaps {
     /// 彻底封堵区域底图边缘的假运河/假海岸（如欧洲东缘俄罗斯内陆边界、中国北缘西缘西伯利亚与西域边界、
     /// 地中海南缘撒哈拉边界），使舰队与渡海部队绝对不能绕行地图边缘或在假边界建港下海！
     public static func isBlockedTheaterSea(region: HistoricalRegion, x: Double, y: Double, width: Double, height: Double) -> Bool {
+        if let frame = RegionalPlayfield.projection(for: region) {
+            // The border is curved in Lambert / Equal Earth. Canvas padding
+            // must not become a navigable shortcut around the continent.
+            guard let ll = frame.coordinates(x: x, y: y, width: width, height: height) else { return true }
+            let u = (frame.longitude(ll.lon) - frame.west) / (frame.east - frame.west)
+            let v = (ll.lat - frame.south) / (frame.north - frame.south)
+            return region != .world && (min(u, 1 - u) < 0.006 || min(v, 1 - v) < 0.006)
+        }
         guard region != .world && region != .custom else { return false }
         let nx = x / max(1.0, width)
         let ny = y / max(1.0, height)
@@ -670,6 +708,9 @@ public enum HistoricalBasemaps {
 
     public static func bakedScenarioGIS(id: String, expectedCount: Int? = nil) -> BakedScenarioGIS? {
         ensureAtlasLoaded()
+        if let map = RegionalPlayfield.current, map.scenarioID == id {
+            return expectedCount == nil || expectedCount == map.heights.count ? map.geography : nil
+        }
         return store.scenario(for: id, expectedCount: expectedCount)
     }
 
@@ -693,6 +734,9 @@ public enum HistoricalBasemaps {
 
     public static func bakedHeights(region: HistoricalRegion, expectedCount: Int) -> [UInt8]? {
         ensureAtlasLoaded()
+        if let map = RegionalPlayfield.current, map.projection.region == region {
+            return map.heights.count == expectedCount ? map.heights : nil
+        }
         guard let bm = store.basemap(for: region.rawValue, expectedCount: expectedCount),
               bm.heights.count == expectedCount,
               isCompatibleBounds(bm, for: region) else { return nil }
@@ -1165,6 +1209,13 @@ public enum HistoricalBasemaps {
 
     /// 将真实经纬度 `(lon, lat)` 投影到地图画布坐标 `(x, y)`（与 `bake_v600_atlas.mjs` 逐位一致）。
     public static func project(lon: Double, lat: Double, region: HistoricalRegion, width: Double, height: Double) -> (x: Double, y: Double) {
+        if let p = RegionalPlayfield.projection(for: region) {
+            return p.pathPoint(lon: lon, lat: lat, width: width, height: height)
+        }
+        return legacyProject(lon: lon, lat: lat, region: region, width: width, height: height)
+    }
+
+    static func legacyProject(lon: Double, lat: Double, region: HistoricalRegion, width: Double, height: Double) -> (x: Double, y: Double) {
         let f = frame(region: region, width: width, height: height)
         let x = f.originX + (lon - f.lonMin) * f.cosScale * f.scale
         let y = f.originY + (f.latMax - lat) * f.scale
@@ -1173,6 +1224,9 @@ public enum HistoricalBasemaps {
 
     /// 将地图画布坐标 `(x, y)` 反算回真实经纬度 `(lon, lat)`。
     public static func unproject(x: Double, y: Double, region: HistoricalRegion, width: Double, height: Double) -> (lon: Double, lat: Double) {
+        if let p = RegionalPlayfield.projection(for: region) {
+            return p.coordinates(x: x, y: y, width: width, height: height) ?? (-181, -91)
+        }
         let f = frame(region: region, width: width, height: height)
         let lon = f.lonMin + (x - f.originX) / (f.cosScale * f.scale)
         let lat = f.latMax - (y - f.originY) / f.scale

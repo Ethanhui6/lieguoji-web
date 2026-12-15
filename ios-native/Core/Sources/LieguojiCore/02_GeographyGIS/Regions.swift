@@ -740,15 +740,29 @@ public enum Regions {
         }
         var faceCompId = [Int](repeating: -1, count: faces.count)
         var compOwner = [Int]()
+        // Several clipped faces can share a single pickable island. Count
+        // distinct land sites so a fallback hub cannot split off a district
+        // with no selectable cell or displace the island's capital.
+        let regional = RegionalPlayfield.current != nil
+        var siteCapacity = [Int]()
         do {
+            var lastComponent = [Int](repeating: -1, count: regional ? elevations.count : 0)
             var visited = [Bool](repeating: false, count: faces.count)
             for fi in faces.indices where !visited[fi] && faceOwner[fi] >= 0 {
                 let own = faceOwner[fi]
                 let cid = compOwner.count
                 compOwner.append(own)
+                siteCapacity.append(0)
                 var q = [fi]; visited[fi] = true; faceCompId[fi] = cid; var h = 0
                 while h < q.count {
                     let u = q[h]; h += 1
+                    if regional {
+                        for site in faces[u].source where lastComponent.indices.contains(site)
+                            && elevations[site] >= 20 && Int(ownerMask[site]) == own && lastComponent[site] != cid {
+                            lastComponent[site] = cid
+                            siteCapacity[cid] += 1
+                        }
+                    }
                     for nb in faces[u].neighbors where !visited[nb] && faceOwner[nb] == own {
                         visited[nb] = true; faceCompId[nb] = cid; q.append(nb)
                     }
@@ -816,6 +830,9 @@ public enum Regions {
                     ) ?? -1
                 }
                 if bestFace >= 0 {
+                    let component = faceCompId[bestFace]
+                    if regional, component >= 0, anc.tier != .capital,
+                       hardAnchorsByComp[component, default: 0] >= siteCapacity[component] { continue }
                     faceAnchorIdx[bestFace] = aIdx
                     faceAnchorPri[bestFace] = anc.tier.rawValue
                     faceRegionHash[bestFace] = anc.adminRegionHash

@@ -108,6 +108,25 @@ public enum NativeCreation {
         stageProgress: ((CreationProgress) -> Void)? = nil
     ) throws -> World {
         try cancelFlag?.throwIfCancelled()
+        func create() throws -> World {
+            try buildWorld(o, inputs: x, worldId: worldId, runId: runId, progress: progress, climate: climate,
+                           cancelFlag: cancelFlag, topologyProvider: topologyProvider,
+                           deferStaticsEncoding: deferStaticsEncoding, stageProgress: stageProgress)
+        }
+        if let sc = o.historicalScenario, o.heights == nil, o.layout == nil, o.customProvinces == nil,
+           let map = RegionalPlayfield.prepare(sc, document: x.document, cancelFlag: cancelFlag) {
+            return try map.withMap(create)
+        }
+        return try create()
+    }
+
+    private static func buildWorld(
+        _ o: Options, inputs x: CreationMap.Inputs, worldId: String, runId: String,
+        progress: ((String) -> Void)?, climate: CreationClimateConfig?, cancelFlag: CancellationFlag?,
+        topologyProvider: (any ScenarioTopologyProvider)?, deferStaticsEncoding: Bool,
+        stageProgress: ((CreationProgress) -> Void)?
+    ) throws -> World {
+        try cancelFlag?.throwIfCancelled()
         // v25.0.0 跨局确定性修复：建世阶段统一以纯净初始态（UnitKinds.enabled = false）构建基础世界，
         // 避免上一局残留的 `UnitKinds.enabled = true` 污染同种子第二局的初始军队/人物生成！
         let prevUnitKinds = UnitKinds.enabled
@@ -727,6 +746,8 @@ public enum NativeCreation {
         }
         let hubs = Dictionary(grouping: anchors, by: { resolved($0.name) })
         let gazetteer = Dictionary(grouping: HistoricalBasemaps.globalCities(), by: { resolved($0.n) })
+        let regionalCapitals = RegionalPlayfield.current == nil ? Set<String>() :
+            Set(run.world.nations.asArray.map { $0.capitalId.asString })
         let scenarioPins = scenario.nations.map { nation in
             var coordinates = [resolved(nation.capitalName): (nation.capitalLon, nation.capitalLat)]
             for anchor in nation.anchors {
@@ -775,12 +796,50 @@ public enum NativeCreation {
                 }
                 head += 1
             }
+            // A lake can leave a dry-looking triangle detached from the
+            // district. The travel graph chooses the nearest face centre,
+            // which need not be the face that contains the drawn capital.
+            let isCapital = regionalCapitals.contains(city.id.asString)
+            var reachable = Set<Int>()
+            if isCapital && !lakes.isEmpty {
+                func world(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x / scale, y: p.y / scale) }
+                var seen = Set<Int>()
+                for face in queue where !seen.contains(face.id) && !lakes.contains(world(face.center)) {
+                    var group = [face], pos = 0
+                    seen.insert(face.id)
+                    while pos < group.count {
+                        let current = group[pos]
+                        pos += 1
+                        for edge in current.links {
+                            guard component.contains(edge.to), !seen.contains(edge.to),
+                                  let next = travel.cells[edge.to],
+                                  !lakes.blocks(world(current.center), world(edge.gate)),
+                                  !lakes.blocks(world(edge.gate), world(next.center)) else { continue }
+                            group.append(next)
+                            seen.insert(edge.to)
+                        }
+                    }
+                    if group.count > reachable.count { reachable = Set(group.map(\.id)) }
+                }
+            }
             func valid(_ point: TravelPoint) -> Bool {
                 let rendered = TravelPoint(x: Double(Float(point.x)), y: Double(Float(point.y)))
                 guard let cell = picker.cell(atX: Float(point.x), y: Float(point.y)), owners[cell] == index, map.isLand(cell),
                       !lakes.contains(point), !lakes.contains(rendered),
                       let face = CreationGeography.locate(travel, TravelPoint(x: point.x * scale, y: point.y * scale), province: index),
                       component.contains(face.id) else { return false }
+                if !reachable.isEmpty {
+                    guard reachable.contains(face.id) else { return false }
+                    var nearest = face
+                    var distance = Double.infinity
+                    for id in travel.byProvince[index] {
+                        guard let candidate = travel.cells[id] else { continue }
+                        let d = hypot(candidate.center.x - point.x * scale, candidate.center.y - point.y * scale)
+                        if d < distance { nearest = candidate; distance = d }
+                    }
+                    guard reachable.contains(nearest.id),
+                          !lakes.blocks(point, TravelPoint(x: nearest.center.x / scale, y: nearest.center.y / scale)) else { return false }
+                }
                 return !lakes.blocks(point, TravelPoint(x: face.center.x / scale, y: face.center.y / scale))
             }
             var bestPoint: TravelPoint?

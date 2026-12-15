@@ -9,6 +9,8 @@
 *.md text eol=lf
 *.css text eol=lf
 *.html text eol=lf
+ios-native/Resources/HistoricalAtlas/Coasts/*.dem binary
+ios-native/Resources/HistoricalAtlas/Coasts/*.lgc binary
 src/fms/play/compat/tactics1/**/*.source text eol=lf
 .githooks/* text eol=lf
 

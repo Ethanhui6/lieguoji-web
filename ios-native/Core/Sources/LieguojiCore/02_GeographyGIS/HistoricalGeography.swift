@@ -175,14 +175,16 @@ public enum HistoricalGeography {
         }
         let padLon = region == .world ? 0.5 : 2.0
         let padLat = region == .world ? 0.5 : 2.0
-        let rMinLon = region.lonMin - padLon, rMaxLon = region.lonMax + padLon
-        let rMinLat = region.latMin - padLat, rMaxLat = region.latMax + padLat
+        let rMinLon = region.playWest - padLon, rMaxLon = region.playEast + padLon
+        let rMinLat = region.playSouth - padLat, rMaxLat = region.playNorth + padLat
         let filteredRivers = snap.rivers.filter { r in
             guard r.scaleRank <= maxRiverSR else { return false }
             if (region == .world || forThumbnail) && (r.flags & 1) != 0 { return false }
             return r.maxLon >= rMinLon && r.minLon <= rMaxLon && r.maxLat >= rMinLat && r.minLat <= rMaxLat
         }
+        let hasRegionalMap = RegionalPlayfield.projection(for: region) != nil
         let filteredLakes = snap.lakes.filter { l in
+            if hasRegionalMap && (l.flags & 1) != 0 { return false }
             guard l.scaleRank <= maxLakeSR else { return false }
             return l.maxLon >= rMinLon && l.minLon <= rMaxLon && l.maxLat >= rMinLat && l.minLat <= rMaxLat
         }
@@ -297,7 +299,16 @@ public enum HistoricalGeography {
             // v38.9.0：先对未裁剪原始环做凹多边形耳切（彻底杜绝外框 clamp 制造的共线重叠边与自交破洞），
             // 再剔除完全越界三角并温和收束外露顶点至卷轴边栏内。
             let tris = earClipPolygon(ring)
-            for (ia, ib, ic) in tris {
+            // The legacy hydro pack stores only the outer ring. Filling it
+            // again over a resolved lake drowns real islands (e.g. Onega).
+            // Keep the shoreline ribbon and the grid's own inland-water mesh.
+            // Lakes smaller than a cell still need their detailed surface.
+            let resolved = RegionalPlayfield.projection(for: region) != nil && tris.contains { tri in
+                let a = ring[tri.0], b = ring[tri.1], c = ring[tri.2]
+                let x = (a.0 + b.0 + c.0) / 3, y = (a.1 + b.1 + c.1) / 3
+                return x >= minX && x <= maxX && y >= minY && y <= maxY && elevAt(x, y) == 16
+            }
+            for (ia, ib, ic) in tris where !resolved {
                 let ra = ring[ia], rb = ring[ib], rc = ring[ic]
                 let anyIn = (ra.0 >= minX && ra.0 <= maxX && ra.1 >= minY && ra.1 <= maxY)
                     || (rb.0 >= minX && rb.0 <= maxX && rb.1 >= minY && rb.1 <= maxY)
@@ -991,8 +1002,8 @@ public enum HistoricalGeography {
         let w = max(1.0, g.width), hh = max(1.0, g.height)
         let cols = max(1, g.cellsX), rows = max(1, g.cellsY)
         let n = h.count
-        let lonMin = region.lonMin - 2.0, lonMax = region.lonMax + 2.0
-        let latMin = region.latMin - 2.0, latMax = region.latMax + 2.0
+        let lonMin = region.playWest - 2.0, lonMax = region.playEast + 2.0
+        let latMin = region.playSouth - 2.0, latMax = region.playNorth + 2.0
 
         var carveDepth = [Float](repeating: 0, count: n)
         @inline(__always)
@@ -1105,10 +1116,10 @@ public enum HistoricalGeography {
         guard region != .custom else { return [] }
         let w = g.width
         let hh = g.height
-        let lonMin = region.lonMin - 3.0
-        let lonMax = region.lonMax + 3.0
-        let latMin = region.latMin - 3.0
-        let latMax = region.latMax + 3.0
+        let lonMin = region.playWest - 3.0
+        let lonMax = region.playEast + 3.0
+        let latMin = region.playSouth - 3.0
+        let latMax = region.playNorth + 3.0
 
         // 可绘制安全边界（避开区域外缘禁航边）
         let padX = w * 0.024
@@ -1404,7 +1415,7 @@ public enum HistoricalGeography {
         let segs = 18
         for lake in realLakes {
             guard max(lake.radiusLon, lake.radiusLat) >= minRadiusDeg else { continue }
-            guard lake.lon >= region.lonMin && lake.lon <= region.lonMax && lake.lat >= region.latMin && lake.lat <= region.latMax else { continue }
+            guard lake.lon >= region.playWest && lake.lon <= region.playEast && lake.lat >= region.playSouth && lake.lat <= region.playNorth else { continue }
             let c = HistoricalBasemaps.project(lon: lake.lon, lat: lake.lat, region: region, width: w, height: hh)
             guard c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY && isLandAt(c.x, c.y) else { continue }
             let ex = HistoricalBasemaps.project(lon: lake.lon + lake.radiusLon, lat: lake.lat, region: region, width: w, height: hh)
@@ -1632,8 +1643,8 @@ public enum HistoricalGeography {
         for river in realRivers where river.tier >= 2 {
             var pts = [(Double, Double)]()
             for pt in river.points {
-                if pt.lon >= region.lonMin - 2 && pt.lon <= region.lonMax + 2 &&
-                   pt.lat >= region.latMin - 2 && pt.lat <= region.latMax + 2 {
+                if pt.lon >= region.playWest - 2 && pt.lon <= region.playEast + 2 &&
+                   pt.lat >= region.playSouth - 2 && pt.lat <= region.playNorth + 2 {
                     let xy = HistoricalBasemaps.project(lon: pt.lon, lat: pt.lat, region: region, width: width, height: height)
                     pts.append((xy.x * scale, xy.y * scale))
                 }
@@ -1688,8 +1699,8 @@ public enum HistoricalGeography {
         for river in realRivers where river.tier >= 2 {
             var prev: (Double, Double)? = nil
             for pt in river.points {
-                if pt.lon >= region.lonMin - 2 && pt.lon <= region.lonMax + 2 &&
-                   pt.lat >= region.latMin - 2 && pt.lat <= region.latMax + 2 {
+                if pt.lon >= region.playWest - 2 && pt.lon <= region.playEast + 2 &&
+                   pt.lat >= region.playSouth - 2 && pt.lat <= region.playNorth + 2 {
                     let xy = HistoricalBasemaps.project(lon: pt.lon, lat: pt.lat, region: region, width: width, height: height)
                     if let p = prev { segs.append((p.0, p.1, xy.x, xy.y)) }
                     prev = xy

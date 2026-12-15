@@ -937,6 +937,7 @@ public enum CreationMap {
         let pw = 249.3 / worldPerMap, ph = 137.2 / worldPerMap
         let parchX = g.width / 2 - pw / 2, parchY = g.height / 2 - ph / 2
         let eventSlice = Array(r.chronicle.entries.asArray.prefix(12))
+        let frameSource = RegionalPlayfield.current.map { ["regionalMapV1": $0.projection.region.rawValue] } ?? [:]
         let meta = object([
             ("format", JS("lieguoji-native-world")), ("version", JS(1)), ("seed", JS(seed)), ("template", JS(template)), ("grid", JS(gridLabel)),
             ("provinces", .array(provinces.map { p in object([("id", p.id.clone()), ("name", p.name.clone()), ("x", JS(p.center.x.asNumber / sc)), ("y", JS(p.center.y.asNumber / sc)),
@@ -951,7 +952,7 @@ public enum CreationMap {
             ("events", .array(eventSlice.map { e in object([("day", e.day.clone()), ("text", e.text.clone()), ("reason", e.reason.clone())]) })),
             ("cities", .array(cities.map { c in object([("id", c.id.clone()), ("name", c.name.clone()), ("x", JS(c.position.x.asNumber / sc)), ("y", JS(c.position.y.asNumber / sc)),
                                                         ("province", JS(provinceIndex[c.provinceId.asString] ?? -1))]) })),
-            ("source", .object()),
+            ("source", object(frameSource.map { ($0.key, JS($0.value)) })),
         ])
         let directWorld: WorldMap?
         if wantDirectWorldMap {
@@ -1020,7 +1021,7 @@ public enum CreationMap {
                 labels: directLabels,
                 events: directEvents,
                 parchment: WorldMeta.Rect(x: Float(parchX), y: Float(parchY), width: Float(pw), height: Float(ph)),
-                source: [:]
+                source: frameSource
             )
             directWorld = try? WorldMap(binary: out, meta: directMeta)
         } else {

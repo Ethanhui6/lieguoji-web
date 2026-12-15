@@ -1,6 +1,6 @@
 import Foundation
 
-/// The overview has its own coordinate system. Existing saves retain their
+/// New games and the atlas share this projection. Older saves retain their
 /// terrain frame. A Pacific sheet unwraps Hawaii across the date line.
 public struct RegionalProjection: Sendable {
     public let region: HistoricalRegion
@@ -78,6 +78,16 @@ public struct RegionalProjection: Sendable {
         guard (west...east).contains(x), (south...north).contains(lat) else { return nil }
         let p = Self.raw(x - center, lat, sin0, cos0, region == .world)
         return SIMD2(p.x - origin.x, origin.y - p.y) / height
+    }
+
+    // River segments can have one end beyond the sheet. Project the full
+    // segment and let the mesh clip it instead of clamping it to the coast.
+    func pathPoint(lon: Double, lat: Double, width w: Double, height h: Double) -> (x: Double, y: Double) {
+        let q = Self.raw(longitude(lon) - center, lat, sin0, cos0, region == .world)
+        let k = min(w / aspect, h)
+        guard q.x.isFinite, q.y.isFinite else { return (-w, -h) }
+        return (w * 0.5 + ((q.x - origin.x) / height - aspect * 0.5) * k,
+                h * 0.5 + ((origin.y - q.y) / height - 0.5) * k)
     }
 
     public func unproject(_ point: SIMD2<Double>) -> (lon: Double, lat: Double)? {
@@ -265,7 +275,10 @@ public extension RegionalCoastline {
 public extension HistoricalScenario {
     func regionalHeights(document: TerrainDocument,
                          atlas: URL? = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil)) -> [UInt8] {
-        let base = HistoricalBasemaps.generateHeights(region: region, document: document)
-        return RegionalCoastline.map(for: self, atlas: atlas)?.refining(base, document: document) ?? base
+        if let map = RegionalPlayfield.current, map.scenarioID == id, map.heights.count == document.points.count {
+            return map.heights
+        }
+        if let map = RegionalPlayfield.prepare(self, document: document, atlas: atlas) { return map.heights }
+        return HistoricalBasemaps.generateHeights(region: region, document: document)
     }
 }

@@ -76,26 +76,25 @@ final class HistoricalThumbnailCache {
         return dir.appendingPathComponent("\(schemaPrefix)_\(String(h, radix: 16)).jpg")
     }
 
-    /// 统一历史剧本缩略图缓存键（v38.8.9 改为全内容 FNV-1a 哈希：覆盖自定义地形、归属栅格、国色与都城坐标，杜绝编辑后缩略图不刷新）。
-    nonisolated static func cacheKey(for scenario: HistoricalScenario, width: Int = defaultWidth) -> String {
-        var h: UInt64 = 14695981039346656037
-        @inline(__always)
-        func mixStr(_ s: String?) {
-            guard let s else { h = (h ^ 0xFF) &* 1099511628211; return }
-            for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
-            h = (h ^ 0xFE) &* 1099511628211
-        }
-        mixStr(scenario.customHeightsBase64)
-        mixStr(scenario.customOwnerGridBase64)
-        h = (h ^ UInt64(scenario.customOwnerGridW ?? 0)) &* 1099511628211
-        h = (h ^ UInt64(scenario.customOwnerGridH ?? 0)) &* 1099511628211
-        h = (h ^ UInt64((scenario.customOverlayRealDEM ?? true) ? 1 : 0)) &* 1099511628211
-        for n in scenario.nations {
-            mixStr(n.color)
-            h = (h ^ UInt64(bitPattern: Int64((n.capitalLon * 100).rounded()))) &* 1099511628211
-            h = (h ^ UInt64(bitPattern: Int64((n.capitalLat * 100).rounded()))) &* 1099511628211
-        }
-        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(String(h, radix: 16))|\(width)"
+    /// 统一历史剧本缩略图缓存键（v42.1.4 与 `ScenarioSnapshotCache` 共用 `ScenarioMapInputIdentity`：
+    /// 覆盖实际可用网格档位、剧本分州粒度、区域、已启用真实图集指纹、手绘高程/州界/归属栅格及列国都城锚点，
+    /// 杜绝同名剧本换底图、切档位或热更后预览仍显示旧底图）。
+    nonisolated static func cacheKey(
+        for scenario: HistoricalScenario,
+        width: Int = defaultWidth,
+        tier: MapResolutionTier? = nil,
+        granularity: String? = nil,
+        gisFingerprint: String? = nil
+    ) -> String {
+        let resolvedTier = tier ?? NativeHost.selectedResolutionTier
+        let resolvedFP = gisFingerprint ?? HotPackManager.activeGISFingerprint(for: resolvedTier)
+        let identity = ScenarioMapInputIdentity(
+            scenario: scenario,
+            tier: resolvedTier,
+            granularity: granularity,
+            gisFingerprint: resolvedFP
+        )
+        return identity.thumbnailKey(width: width)
     }
 
     func image(for key: String) -> UIImage? {
@@ -275,20 +274,55 @@ private struct ScenarioThumbFrameModifier: ViewModifier {
 private struct HistoricalScenarioThumb: View {
     let scenario: HistoricalScenario
     let inputs: PreviewWorld.Inputs?
+    var tier: MapResolutionTier? = nil
+    var granularity: String? = nil
+    var gisFingerprint: String? = nil
+    var identityRevision: UInt64 = 0
     var height: CGFloat = 176
     var interactiveZoom: Bool = false
-    var onLoaded: ((UIImage) -> Void)? = nil
+    var onLoaded: ((UIImage?) -> Void)? = nil
 
     @State private var image: UIImage?
+    @State private var loadedTaskId: String = ""
+
+    private var effectiveTier: MapResolutionTier {
+        if let inputs {
+            return ScenarioMapInputIdentity.tier(forMeshCellCount: inputs.grid.points.count)
+        }
+        return tier ?? NativeHost.selectedResolutionTier
+    }
 
     private var cacheKey: String {
-        HistoricalThumbnailCache.cacheKey(for: scenario)
+        let resolvedTier = effectiveTier
+        let resolvedFP: String
+        if let gisFingerprint, let tier, tier == resolvedTier {
+            resolvedFP = gisFingerprint
+        } else {
+            resolvedFP = HotPackManager.activeGISFingerprint(for: resolvedTier)
+        }
+        return HistoricalThumbnailCache.cacheKey(
+            for: scenario,
+            tier: resolvedTier,
+            granularity: granularity,
+            gisFingerprint: resolvedFP
+        )
+    }
+
+    private var taskId: String {
+        "\(cacheKey)|\(scenario.customCoverFilename ?? "")|\(inputs != nil ? 1 : 0)|r\(identityRevision)"
     }
 
     var body: some View {
+        let currentTaskId = taskId
+        let currentKey = cacheKey
+        let displayedImage: UIImage? = {
+            if loadedTaskId == currentTaskId, let image { return image }
+            if let cover = LocalWorkshopStore.loadCoverImage(for: scenario) { return cover }
+            return HistoricalThumbnailCache.shared.image(for: currentKey)
+        }()
         ZStack {
             Theme.seaColor("warmPaper")
-            if let img = image ?? LocalWorkshopStore.loadCoverImage(for: scenario) ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
+            if let img = displayedImage {
                 Color.clear
                     .overlay {
                         Image(uiImage: img)
@@ -307,23 +341,29 @@ private struct HistoricalScenarioThumb: View {
         .frame(maxWidth: .infinity)
         .modifier(ScenarioThumbFrameModifier(fixedHeight: height))
         .clipped()
-        .task(id: "\(cacheKey)|\(scenario.customCoverFilename ?? "")") {
+        .task(id: currentTaskId) {
+            if loadedTaskId != currentTaskId {
+                image = nil
+                onLoaded?(nil)
+            }
             if let customCover = LocalWorkshopStore.loadCoverImage(for: scenario) {
+                loadedTaskId = currentTaskId
                 image = customCover
                 onLoaded?(customCover)
                 return
             }
-            let key = cacheKey
-            if let hit = HistoricalThumbnailCache.shared.image(for: key) {
+            if let hit = HistoricalThumbnailCache.shared.image(for: currentKey) {
+                loadedTaskId = currentTaskId
                 image = hit
                 onLoaded?(hit)
                 return
             }
             if let diskHit = await Task.detached(priority: .utility, operation: {
-                HistoricalThumbnailCache.loadFromDisk(for: key)
+                HistoricalThumbnailCache.loadFromDisk(for: currentKey)
             }).value {
                 guard !Task.isCancelled else { return }
-                HistoricalThumbnailCache.shared.store(diskHit, for: key, writeToDisk: false)
+                HistoricalThumbnailCache.shared.store(diskHit, for: currentKey, writeToDisk: false)
+                loadedTaskId = currentTaskId
                 image = diskHit
                 onLoaded?(diskHit)
                 return
@@ -340,7 +380,8 @@ private struct HistoricalScenarioThumb: View {
             }.value
             await ScenarioThumbLimiter.shared.release()
             guard !Task.isCancelled, let rendered else { return }
-            HistoricalThumbnailCache.shared.store(rendered, for: key)
+            HistoricalThumbnailCache.shared.store(rendered, for: currentKey)
+            loadedTaskId = currentTaskId
             image = rendered
             onLoaded?(rendered)
         }
@@ -516,6 +557,13 @@ struct HistoricalAtlasBrowserView: View {
     }
 
     var body: some View {
+        let effectivePreviewTier: MapResolutionTier = inputs.map {
+            ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count)
+        } ?? selectedTier
+        let activeGISFingerprint = HotPackManager.activeGISFingerprint(for: effectivePreviewTier)
+        let activeGranularity = selectedGranularity.rawValue
+        let activeIdentityRevision = hotPack.gisIdentityRevision
+
         LazyVStack(alignment: .leading, spacing: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -575,6 +623,7 @@ struct HistoricalAtlasBrowserView: View {
                                     if installed {
                                         selectedTier = tier
                                         NativeHost.selectedResolutionTier = tier
+                                        HotPackManager.invalidateGISFingerprintCache()
                                         onTierChanged?()
                                     } else {
                                         hotPack.showHotUpdateSheet = true
@@ -685,6 +734,10 @@ struct HistoricalAtlasBrowserView: View {
                     HistoricalScenarioCard(
                         scenario: sc,
                         inputs: inputs,
+                        tier: effectivePreviewTier,
+                        granularity: activeGranularity,
+                        gisFingerprint: activeGISFingerprint,
+                        identityRevision: activeIdentityRevision,
                         expanded: expandedId == sc.id,
                         onToggleExpand: {
                             GameFeel.shared.tap()
@@ -752,6 +805,10 @@ struct HistoricalAtlasBrowserView: View {
                             HistoricalScenarioCard(
                                 scenario: sc,
                                 inputs: inputs,
+                                tier: effectivePreviewTier,
+                                granularity: activeGranularity,
+                                gisFingerprint: activeGISFingerprint,
+                                identityRevision: activeIdentityRevision,
                                 expanded: expandedId == sc.id,
                                 onToggleExpand: {
                                     GameFeel.shared.tap()
@@ -777,12 +834,19 @@ struct HistoricalAtlasBrowserView: View {
                 }
             }
         }
+        .onChange(of: hotPack.gisIdentityRevision) { _, _ in
+            selectedTier = NativeHost.selectedResolutionTier
+        }
     }
 }
 
 private struct HistoricalScenarioCard: View {
     let scenario: HistoricalScenario
     let inputs: PreviewWorld.Inputs?
+    let tier: MapResolutionTier
+    let granularity: String
+    let gisFingerprint: String
+    let identityRevision: UInt64
     let expanded: Bool
     let onToggleExpand: () -> Void
     let onPlay: () -> Void
@@ -814,6 +878,10 @@ private struct HistoricalScenarioCard: View {
                 HistoricalScenarioThumb(
                     scenario: scenario,
                     inputs: inputs,
+                    tier: tier,
+                    granularity: granularity,
+                    gisFingerprint: gisFingerprint,
+                    identityRevision: identityRevision,
                     height: mapFrameHeight,
                     interactiveZoom: frameTier > 0 || expanded,
                     onLoaded: { cachedImage = $0 }
@@ -1305,7 +1373,7 @@ struct PlayerWorkshopBrowserView: View {
                 }
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit).clipped()
-            .task(id: row.modified) {
+            .task(id: "\(row.modified)|\(row.key)") {
                 thumbnail = nil
                 try? await Task.sleep(nanoseconds: 60_000_000)
                 guard !Task.isCancelled else { return }

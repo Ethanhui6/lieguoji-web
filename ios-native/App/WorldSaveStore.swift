@@ -34,6 +34,15 @@ enum WorldSaveStore {
             defer { gate.unlock() }
             return current == ticket
         }
+        // Only the final renames share this gate with nextTicket(). Validation,
+        // staging and directory sync must never block the UI from taking a ticket.
+        func publish(_ ticket: UInt64?, _ body: () throws -> Void) throws {
+            guard let ticket else { return try body() }
+            gate.lock()
+            defer { gate.unlock() }
+            guard current == ticket else { throw Failure.outdated }
+            try body()
+        }
     }
     private static let generation = Generation()
     @discardableResult static func nextTicket() -> UInt64 { generation.next() }
@@ -84,6 +93,17 @@ enum WorldSaveStore {
         }
     }
 
+    private static func syncParentDirectory(of url: URL) {
+        #if canImport(Darwin)
+        let dir = url.deletingLastPathComponent().path
+        let fd = Darwin.open(dir, O_RDONLY)
+        if fd >= 0 {
+            _ = Darwin.fsync(fd)
+            Darwin.close(fd)
+        }
+        #endif
+    }
+
     private static func publish(_ staged: URL, to destination: URL) throws {
         if fm.fileExists(atPath: destination.path), !regular(destination) { throw Failure.unavailable }
         #if canImport(Darwin)
@@ -105,12 +125,13 @@ enum WorldSaveStore {
             let tmp = try stage(bytes, for: destination)
             defer { try? fm.removeItem(at: tmp) }
             try publish(tmp, to: destination)
+            syncParentDirectory(of: destination)
         }
     }
 
     // A structurally valid archive can still fail when the engine decodes
     // its actual world. Remember only the failed body, never another slot.
-    private static var unreadablePrimary: (url: URL, digest: String)?
+    private static var unreadablePrimary: (path: String, digest: String)?
 
     static func backupAfterOpenFailure(_ failed: Data, primary: URL, backup: URL,
                                        validate: (Data) throws -> Void) throws -> Data {
@@ -119,7 +140,7 @@ enum WorldSaveStore {
             let candidate = try data(backup)
             guard candidate != failed else { throw Failure.invalid }
             try validate(candidate)
-            unreadablePrimary = (primary, fingerprint(failed))
+            unreadablePrimary = (primary.standardizedFileURL.path, fingerprint(failed))
             return candidate
         }
     }
@@ -130,28 +151,46 @@ enum WorldSaveStore {
         try serialized {
             if let ticket, !generation.matches(ticket) { throw Failure.outdated }
             try validate(bytes)
+            if let ticket, !generation.matches(ticket) { throw Failure.outdated }
             let body = try stage(bytes, for: url)
             defer { try? fm.removeItem(at: body) }
+            if let ticket, !generation.matches(ticket) { throw Failure.outdated }
             let card = try stage(index.data, for: index.url)
             defer { try? fm.removeItem(at: card) }
+            if let ticket, !generation.matches(ticket) { throw Failure.outdated }
+            let targetPath = url.standardizedFileURL.path
+            var rotation: (staged: URL, destination: URL)?
+            defer { if let rotation { try? fm.removeItem(at: rotation.staged) } }
             if let backup, fm.fileExists(atPath: url.path) {
                 guard regular(url) else { throw Failure.unavailable }
                 // An empty interrupted write has no body to rotate. I/O errors
                 // still abort the commit and the last useful backup stays intact.
                 let old = try Data(contentsOf: url, options: .mappedIfSafe)
-                let rejected = unreadablePrimary.map { $0.url == url && fingerprint(old) == $0.digest } ?? false
-                if !old.isEmpty && !rejected && (try? validate(old)) != nil {
-                    try write(old, to: backup)
-                } else if !old.isEmpty {
+                let rejected = unreadablePrimary.map { $0.path == targetPath && fingerprint(old) == $0.digest } ?? false
+                if !old.isEmpty {
                     // 坏主档不能挤掉最后一份可读热备。原件放在卷宗中保留，供玩家导出排查。
                     let dir = url.deletingLastPathComponent().appendingPathComponent("卷宗")
-                    try write(old, to: dir.appendingPathComponent(UUID().uuidString + ".lgj"))
+                    let usable = !rejected && (try? validate(old)) != nil
+                    if let ticket, !generation.matches(ticket) { throw Failure.outdated }
+                    let destination = usable ? backup : dir.appendingPathComponent(UUID().uuidString + ".lgj")
+                    rotation = (try stage(old, for: destination), destination)
                 }
             }
-            if let ticket, !generation.matches(ticket) { throw Failure.outdated }
-            try publish(body, to: url)
-            if unreadablePrimary?.url == url { unreadablePrimary = nil }
-            try publish(card, to: index.url)
+            // A newer save can arrive while we verify or stage the old primary.
+            // Commit all replacements under the same ticket, including the backup.
+            defer {
+                var directories = Set<URL>()
+                for file in [rotation?.destination, url, index.url].compactMap({ $0 })
+                    where directories.insert(file.deletingLastPathComponent()).inserted {
+                    syncParentDirectory(of: file)
+                }
+            }
+            try generation.publish(ticket) {
+                if let rotation { try publish(rotation.staged, to: rotation.destination) }
+                try publish(body, to: url)
+                if unreadablePrimary?.path == targetPath { unreadablePrimary = nil }
+                try publish(card, to: index.url)
+            }
         }
     }
 

@@ -246,13 +246,18 @@ public enum SaveFormatV4 {
         let dynOff = 38 + headerLen + thumbLen
         let statOff = dynOff + dynLen
         guard statOff + statLen <= data.count else { throw FormatError.truncated }
+        // A damaged full save must not become an incremental save and
+        // silently resolve its map from another file with the same key.
+        let embedded = flags & 0x02 != 0
+        guard embedded == header.hasEmbeddedStatics, embedded == (statLen > 0),
+              embedded || flags & 0x04 == 0 else { throw FormatError.corruptHeader }
 
         let rawDynSlice = Data(data[(s + dynOff)..<(s + statOff)])
         let dyn = (flags & 0x01) != 0 ? WireCodec.decompressIfNeeded(rawDynSlice) : rawDynSlice
         guard fnv64(dyn) == dynSum else { throw FormatError.checksumMismatch }
 
         var stat: Data? = nil
-        if (flags & 0x02) != 0 && statLen > 0 {
+        if embedded {
             let rawStatSlice = Data(data[(s + statOff)..<(s + statOff + statLen)])
             let dec = (flags & 0x04) != 0 ? WireCodec.decompressIfNeeded(rawStatSlice) : rawStatSlice
             guard fnv64(dec) == statSum else { throw FormatError.checksumMismatch }

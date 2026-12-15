@@ -19,6 +19,13 @@ actor NativeHost {
 
     private weak var verifiedStaticEngine: NativeEngine?
     private var verifiedStaticFile: StorageInventory.File?
+    private var verifiedStaticHash: String?
+
+    private func clearVerifiedStaticCache() {
+        verifiedStaticEngine = nil
+        verifiedStaticFile = nil
+        verifiedStaticHash = nil
+    }
 
     // 预览锁与界面在同一次主线程事件中切换。不能用异步解锁覆盖下一次回放的锁。
     final class ReplayGate: @unchecked Sendable {
@@ -836,6 +843,7 @@ actor NativeHost {
             }
         }
         link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""; lastAddress = nil
+        clearVerifiedStaticCache()
         invalidateReadCache()
     }
 
@@ -1042,6 +1050,7 @@ actor NativeHost {
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         remote?.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
         if let lastWorld { _ = localHandle("open", [:], payload: lastWorld); service.engine?.enableAppRules() }
+        clearVerifiedStaticCache()
         invalidateReadCache()
     }
     var isRemote: Bool { remote != nil }
@@ -1139,6 +1148,7 @@ actor NativeHost {
         // No suspension between admission and publication. Keep the previous
         // revision, reconnection source and frame history if decoding failed.
         advances = pending
+        clearVerifiedStaticCache()
         service.engine?.enableAppRules()
         lastResumedState = nil
         lost = false
@@ -1300,6 +1310,7 @@ actor NativeHost {
     /// v38.9.4：上一轮建图排空完成后、启动 120K 重型冷建图前释放旧引擎与全局静态桥接，避免新旧双份世界峰值叠加。
     private func releaseActiveEngineForHeavyBuild(revision: UInt64) {
         guard advances.revision == revision else { return }
+        clearVerifiedStaticCache()
         service.releaseEngine()
         lastResumedState = nil
         baselineOwners.removeAll(keepingCapacity: false)
@@ -1344,6 +1355,7 @@ actor NativeHost {
         let r = try adoptOutcome.get()
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的建世界结果") }
         guard r.ok else { throw EngineError.message(r.reason) }
+        clearVerifiedStaticCache()
         currentWorldId = runId
         currentKnownDay = 0
         displayedDayBox.reset(0)
@@ -1479,6 +1491,7 @@ actor NativeHost {
     func reclimate(precipitation: Double, temperatureOffset: Double, north: Double, south: Double) async throws -> Data {
         guard remote == nil, let e = service.engine else { throw EngineError.message("世界尚未载入。") }
         let json = try e.reclimate(try Self.loadCreationInputs(), precipitation: precipitation, temperatureOffset: temperatureOffset, north: north, south: south)
+        clearVerifiedStaticCache()
         invalidateReadCache()
         struct Map: Decodable { let bin: String }
         guard let bin = Data(base64Encoded: try JSONDecoder().decode(Map.self, from: json).bin) else { throw EngineError.message("地图数据损坏") }
@@ -1501,6 +1514,7 @@ actor NativeHost {
             _ = try? await remote?.call("close", [:], payload: nil)
         }
         _ = localHandle("close", [:], payload: nil)
+        clearVerifiedStaticCache()
         invalidateReadCache()
     }
 
@@ -1779,6 +1793,8 @@ actor NativeHost {
         dateText: String = "",
         thumbnailMap: WorldMap? = nil
     ) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        let startRevision = advances.revision
         ensureLocalStaticsHooksInstalled()
         // v38.5.7：`SaveFormatV4`（`LGC4`）增量异步秒存（FNV-64 完整性校验 + 静态地形按 `staticsHash` 仅落盘一次，
         // 自动存盘仅写压缩动态运行态，离 Actor 在 `.utility` 线程压缩，彻底消灭史诗图自动存盘冻结）。
@@ -1787,7 +1803,16 @@ actor NativeHost {
             let hash = engine.computeStaticsHash
             let staticURL = WorldSaveCodec.staticURL(hash)
             let stamp = staticURL.flatMap { StorageInventory.inspect($0, path: hash) }
-            let onDisk = engine === verifiedStaticEngine && stamp != nil && stamp == verifiedStaticFile
+            let onDisk: Bool
+            if engine === verifiedStaticEngine,
+               verifiedStaticHash == hash,
+               let stamp,
+               stamp == verifiedStaticFile,
+               WorldSaveCodec.hasVerifiedStatic(hash: hash, stamp: stamp) {
+                onDisk = true
+            } else {
+                onDisk = false
+            }
             if let v4Snap = engine.captureV4SaveSnapshot(
                 title: title,
                 dateText: dateText,
@@ -1795,50 +1820,82 @@ actor NativeHost {
                 embedStatics: embedStatics,
                 staticsAlreadyOnDisk: onDisk
             ) {
-                let packed = await Task.detached(priority: .utility) { () -> Data? in
+                let v4Task = Task.detached(priority: .utility) { () -> (archive: Data, staticsHash: String)? in
+                    guard !Task.isCancelled else { return nil }
                     do {
                         let result = try NativeEngine.finalizeV4Save(
                             v4Snap, thumbnail: thumbnailMap.flatMap(TitleMapMiniature.encode)
                         )
+                        guard !Task.isCancelled else { return nil }
                         if let raw = result.externalStaticsBlob {
                             try WorldSaveCodec.ensureStatic(raw, hash: result.staticsHash)
                         } else if !embedStatics && !onDisk { return nil }
-                        return result.archive
+                        guard !Task.isCancelled else { return nil }
+                        return (result.archive, result.staticsHash)
                     } catch {
                         return nil
                     }
-                }.value
-                if let packed {
-                    if !embedStatics, let staticURL, let current = service.engine, current === engine {
-                        verifiedStaticEngine = engine
-                        verifiedStaticFile = StorageInventory.inspect(staticURL, path: hash)
-                    }
-                    return packed
                 }
-                // 外置地形不可靠时，不提交无法打开的增量档。继续尝试包含完整地图的 LGC2。
+                let packed = await withTaskCancellationHandler {
+                    await v4Task.value
+                } onCancel: {
+                    v4Task.cancel()
+                }
+                guard !Task.isCancelled, advances.revision == startRevision,
+                      service.engine === engine, engine.computeStaticsHash == hash else { return nil }
+                if let packed {
+                    if embedStatics { return packed.archive }
+                    if packed.staticsHash == hash,
+                       let verifiedURL = WorldSaveCodec.staticURL(packed.staticsHash),
+                       let confirmedStamp = StorageInventory.inspect(verifiedURL, path: packed.staticsHash),
+                       (!onDisk || confirmedStamp == stamp),
+                       WorldSaveCodec.hasVerifiedStatic(hash: packed.staticsHash, stamp: confirmedStamp) {
+                        verifiedStaticEngine = engine
+                        verifiedStaticFile = confirmedStamp
+                        verifiedStaticHash = packed.staticsHash
+                        return packed.archive
+                    }
+                }
+                // 外置地形不可靠时，不提交无法打开的增量档。若仍为同一世界再回落完整 LGC2。
+                clearVerifiedStaticCache()
             }
             if let snap = engine.captureCompactSaveSnapshot() {
-                let packed = await Task.detached(priority: .utility) {
-                    NativeEngine.finalizeCompactSave(snap)
-                }.value
-                if let fresh = packed.freshStatics, let cur = service.engine, cur === engine {
-                    cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+                let compactTask = Task.detached(priority: .utility) {
+                    Task.isCancelled ? nil : NativeEngine.finalizeCompactSave(snap)
                 }
-                return packed.archive
+                let out = await withTaskCancellationHandler {
+                    await compactTask.value
+                } onCancel: {
+                    compactTask.cancel()
+                }
+                guard !Task.isCancelled, advances.revision == startRevision,
+                      service.engine === engine, engine.computeStaticsHash == hash, let out else { return nil }
+                if let fresh = out.freshStatics {
+                    engine.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+                }
+                return out.archive
             }
         }
+        guard !Task.isCancelled, advances.revision == startRevision else { return nil }
         let d = await call("save", ["compressed": true]).data
+        guard !Task.isCancelled, advances.revision == startRevision else { return nil }
         if remote != nil, let d {
             if let local = service.engine, local.mapJSON != nil, (try? local.replaceRun(fromRemoteSave: d)) != nil {
                 if let snap = local.captureCompactSaveSnapshot() {
-                    let packed = await Task.detached(priority: .utility) {
-                        NativeEngine.finalizeCompactSave(snap)
-                    }.value
-                    if let fresh = packed.freshStatics, let cur = service.engine, cur === local {
+                    let compactTask = Task.detached(priority: .utility) {
+                        Task.isCancelled ? nil : NativeEngine.finalizeCompactSave(snap)
+                    }
+                    let out = await withTaskCancellationHandler {
+                        await compactTask.value
+                    } onCancel: {
+                        compactTask.cancel()
+                    }
+                    guard !Task.isCancelled, advances.revision == startRevision, let out else { return nil }
+                    if let fresh = out.freshStatics, let cur = service.engine, cur === local {
                         cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
                     }
-                    lastWorld = packed.archive
-                    return packed.archive
+                    lastWorld = out.archive
+                    return out.archive
                 }
                 let full = local.saveCompressed()
                 lastWorld = full

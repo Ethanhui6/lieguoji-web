@@ -219,6 +219,7 @@ public final class NativeEngine {
     ) throws {
         let data = WireCodec.decompressIfNeeded(rawData)
         guard !data.isEmpty else { throw NativeEngineError.message("存档数据损坏或解压失败。") }
+        var localV4: (hash: String, raw: Data)?
         if SaveFormatV4.isLGC4(data) {
             let parsed = try Self.decodeV4Envelope(
                 data,
@@ -232,7 +233,9 @@ public final class NativeEngine {
             self.travelGraph = parsed.graph
             self.labelGridCache = parsed.labelGrid
             self.cachedStaticsHash = parsed.hash.isEmpty ? nil : parsed.hash
-            self.cachedFullStaticsCompressed = parsed.fullStaticsCompressed
+            if requirePlayableMap, let raw = parsed.fullStaticsRaw, !parsed.hash.isEmpty {
+                localV4 = (parsed.hash, raw)
+            }
         } else if Self.isCompactComputeFormat(data) {
             let parsed = try Self.decodeCompactEnvelope(
                 data,
@@ -268,6 +271,12 @@ public final class NativeEngine {
             }
         }
         try install()
+        // The first local autosave must verify the external bytes. Preserve
+        // the exact decoded LGST v3, including its original JSON encoding.
+        // install() can upgrade pre-lake maps and invalidate the old key.
+        if let localV4, localV4.hash == computeStaticsHash {
+            cachedFullStaticsRaw = localV4.raw
+        }
     }
     /// A run whose statics are already installed (module tests).
     init(run: JS) { self.run = run; statics = .object() }
@@ -488,7 +497,7 @@ public final class NativeEngine {
                 rawStatics: nil
             )
         }
-        let rawStatics = encodeStaticsBlob(includeMap: true)
+        let rawStatics = cachedFullStaticsRaw ?? encodeStaticsBlob(includeMap: true)
         return CompactSaveSnapshot(
             hashBytes: hashBytes,
             rawRun: rawRun,
@@ -1125,12 +1134,14 @@ public final class NativeEngine {
         onStaticsDecoded: ((String, Data) -> Void)?,
         decodedStaticsResolver: ((String) -> DecodedStatics?)?,
         onStaticsParsed: ((String, DecodedStatics) -> Void)?
-    ) throws -> (run: JS, statics: JS, graph: TravelGraph, labelGrid: (cellsX: Int, points: [Double], cells: [Int])?, hash: String, fullStaticsCompressed: (data: Data, isCompressed: Bool)?) {
+    ) throws -> (run: JS, statics: JS, graph: TravelGraph, labelGrid: (cellsX: Int, points: [Double], cells: [Int])?, hash: String, fullStaticsRaw: Data?) {
         let decoded = try SaveFormatV4.decode(data)
         let hash = decoded.header.staticsHash
         let runObj = try JS.parse(decoded.dynamicPayload)
 
-        if !hash.isEmpty, let hit = decodedStaticsResolver?(hash) {
+        // The sampled graph hash does not cover the entire display map.
+        // Only an incremental save may borrow a previously parsed world.
+        if decoded.staticsPayload == nil, !hash.isEmpty, let hit = decodedStaticsResolver?(hash) {
             return (runObj, hit.statics, hit.graph, hit.labelGrid, hash, nil)
         }
 
@@ -1166,6 +1177,7 @@ public final class NativeEngine {
         var graph = try TravelGraph(data: travelBytes)
         let staticsObj = try JS.parse(restJSON)
         try graph.installLandforms(Self.landformSource(staticsObj))
+        var fullStaticsRaw: Data?
         var labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil
         if lgstVer == 2 || lgstVer == 3 {
             let lgOff = restStart + restLen
@@ -1203,6 +1215,7 @@ public final class NativeEngine {
                 if mapLen > 0 && mapStart + mapLen <= rawStaticsBlob.count {
                     let mapSlice = rawStaticsBlob.subdata(in: (bs + mapStart)..<(bs + mapStart + mapLen))
                     staticsObj.map = try JS.parse(mapSlice)
+                    if mapStart + mapLen == rawStaticsBlob.count { fullStaticsRaw = rawStaticsBlob }
                 }
             }
         } else if !staticsObj.labelGrid.isNull {
@@ -1212,7 +1225,7 @@ public final class NativeEngine {
         if !hash.isEmpty {
             onStaticsParsed?(hash, DecodedStatics(graph: graph, statics: staticsObj, labelGrid: labelGrid))
         }
-        return (runObj, staticsObj, graph, labelGrid, hash, nil)
+        return (runObj, staticsObj, graph, labelGrid, hash, fullStaticsRaw)
     }
 }
 

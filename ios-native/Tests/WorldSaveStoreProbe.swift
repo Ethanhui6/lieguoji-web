@@ -24,9 +24,19 @@ import Foundation
         let current = Store.nextTicket()
         do { try commit("world-obsolete", ticket: obsolete); fatalError("accepted obsolete") } catch {}
         precondition(load(primary) == "world-b")
+        // A newer request can arrive while validating the *old* primary.
+        // An outdated writer must leave the good backup and its index untouched.
+        do {
+            try Store.commit(Data("world-stale".utf8), to: primary, index: (card, Data("#stale".utf8)),
+                             backup: backup, ticket: current) { data in
+                if data == Data("world-b".utf8) { Store.nextTicket() }
+            }
+            fatalError("published obsolete backup")
+        } catch Store.Failure.outdated {}
+        precondition(load(primary) == "world-b" && load(backup) == "world-a" && load(card) == "#world-b")
         let blocked = root.appendingPathComponent("blocked")
         try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
-        do { try commit("world-c", ticket:current, index:blocked); fatalError("index failure not reported") } catch {}
+        do { try commit("world-c", ticket:Store.nextTicket(), index:blocked); fatalError("index failure not reported") } catch {}
         precondition(load(backup) == "world-b" && load(primary) == "world-c")
         try Data("corrupt".utf8).write(to: primary)
         try commit("world-d")

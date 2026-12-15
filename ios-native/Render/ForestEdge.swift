@@ -530,7 +530,7 @@ struct LandscapePlots {
             for site in result.ground[i] { claim(P(site.x,site.y)) }
         }
 
-        let lakes = Set(InlandWater.lakeCells(map))
+        let lakes = Set(InlandWater.displayLakeCells(map))
         func canGrow(_ i: Int) -> Bool {
             map.province[i] >= 0 && (20...37).contains(map.elevation[i]) &&
                 ((3...9).contains(map.biome[i]) || map.biome[i] == 12)

@@ -21,7 +21,7 @@ enum LakeShelf {
         guard n > 0, n <= 90_000, map.sites.count == 2*n, map.elevation.count == n,
               map.offsets.count == n+1, Int(map.offsets[n]) == map.vertices.count/2,
               !map.edges.isEmpty, map.edges.count <= 540_000 else { return Mesh() }
-        let lakes = Set(InlandWater.lakeCells(map))
+        let lakes = Set(InlandWater.displayLakeCells(map))
         var result = Mesh()
         // Keep existing lake shores first. Empty, incomplete or oversized
         // coast data must never drop that layer or hide the fallback ink.

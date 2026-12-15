@@ -405,16 +405,13 @@ struct TitleView: View {
         }
     }
 
-    private func launchEditorAfterDismiss(_ options: GameModel.NewWorld, scenario: HistoricalScenario? = nil) {
+    private func launchEditorAfterDismiss(_ options: GameModel.NewWorld) {
         activeSheet = nil
         pendingSheetTask?.cancel()
         pendingSheetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 230_000_000)
             guard !Task.isCancelled else { return }
             model.openEditor(options)
-            if let scenario {
-                model.editor?.applyHistoricalScenario(scenario)
-            }
         }
     }
 
@@ -650,7 +647,7 @@ struct TitleView: View {
                         opts.historicalScenario = scenario
                         opts.nations = max(2, min(100, scenario.nations.count))
                         opts.provinces = String(max(opts.nations, scenario.provinceCount))
-                        launchEditorAfterDismiss(opts, scenario: scenario)
+                        launchEditorAfterDismiss(opts)
                     },
                     inputs: model.previewInputs,
                     previewRevision: model.previewInputsRevision,
@@ -672,7 +669,7 @@ struct TitleView: View {
                         opts.historicalScenario = scenario
                         opts.nations = max(2, min(100, scenario.nations.count))
                         opts.provinces = String(max(opts.nations, scenario.provinceCount))
-                        launchEditorAfterDismiss(opts, scenario: scenario)
+                        launchEditorAfterDismiss(opts)
                     },
                     onDismiss: { activeSheet = nil }
                 )

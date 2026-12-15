@@ -282,9 +282,11 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     }
 
     public static func decodeOwnerGrid(_ base64: String, expectedCount: Int) -> [Int16]? {
-        guard expectedCount > 0,
+        guard (1...16_777_216).contains(expectedCount),
+              base64.utf8.count <= ((8 + expectedCount * 3 + 2) / 3) * 4,
               let data = Data(base64Encoded: base64),
-              data.count >= 8 else { return nil }
+              data.count >= 8 + ((expectedCount + 254) / 255) * 3,
+              (data.count - 8).isMultiple(of: 3) else { return nil }
         let bytes = [UInt8](data)
         guard bytes[0] == 0x4C, bytes[1] == 0x47, bytes[2] == 0x4F, bytes[3] == 0x31 else { return nil }
         let declared = Int(bytes[4]) | (Int(bytes[5]) << 8) | (Int(bytes[6]) << 16) | (Int(bytes[7]) << 24)
@@ -292,12 +294,12 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         var out = [Int16]()
         out.reserveCapacity(expectedCount)
         var i = 8
-        while i + 2 < bytes.count && out.count < expectedCount {
+        while i < bytes.count {
             let run = Int(bytes[i])
+            guard run > 0, run <= expectedCount - out.count else { return nil }
             let bits = UInt16(bytes[i + 1]) | (UInt16(bytes[i + 2]) << 8)
             let val = Int16(bitPattern: bits)
-            let remain = min(run, expectedCount - out.count)
-            for _ in 0..<remain { out.append(val) }
+            for _ in 0..<run { out.append(val) }
             i += 3
         }
         return out.count == expectedCount ? out : nil
@@ -331,7 +333,11 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
 
     /// 解码 `encodeHeights` 生成的 Base64 RLE 高程串；长度不符或损坏时返回 nil。
     public static func decodeHeights(_ base64: String, expectedCount: Int) -> [UInt8]? {
-        guard let data = Data(base64Encoded: base64), data.count >= 8 else { return nil }
+        // A zero expected count is the workshop's inspection mode before selecting a mesh.
+        guard (0...250_000).contains(expectedCount),
+              base64.utf8.count <= ((8 + 250_000 * 2 + 2) / 3) * 4,
+              let data = Data(base64Encoded: base64), data.count >= 10,
+              (data.count - 8).isMultiple(of: 2) else { return nil }
         let bytes = [UInt8](data)
         guard bytes[0] == 0x4C, bytes[1] == 0x47, bytes[2] == 0x48, bytes[3] == 0x31 else { return nil }
         let storedCount = Int(UInt32(bytes[4])
@@ -343,15 +349,72 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         var out = [UInt8]()
         out.reserveCapacity(storedCount)
         var idx = 8
-        while idx + 1 < bytes.count {
+        while idx < bytes.count {
             let run = Int(bytes[idx])
-            let val = min(100, bytes[idx + 1])
+            let val = bytes[idx + 1]
             idx += 2
-            guard run > 0, out.count + run <= storedCount else { return nil }
+            guard val <= 100, run > 0, run <= storedCount - out.count else { return nil }
             for _ in 0..<run { out.append(val) }
         }
         guard out.count == storedCount else { return nil }
         return out
+    }
+
+    public struct CustomMap: Sendable {
+        public let heights: [UInt8]
+        public let ownerMask: [Int8]?
+        public let popDensity: [UInt8]?
+    }
+
+    static func validateProvinceCells(_ cells: [Int]?, expectedCount: Int) throws {
+        guard let cells else { return }
+        guard cells.count == expectedCount else {
+            throw NativeCreation.CreationError.message("手绘州界有 \(cells.count) 格，当前地图有 \(expectedCount) 格。请选择与原图一致的精度。")
+        }
+        // Province IDs can be sparse after erasing districts. -1 means unpainted.
+        guard cells.allSatisfy({ (-1..<250_000).contains($0) }) else {
+            throw NativeCreation.CreationError.message("手绘州界包含无效编号，请检查州界后再试。")
+        }
+    }
+
+    /// Shared by the editor, preview and new games. Only an unmodified regional
+    /// template may request the regular basemap by returning nil. Imported rasters
+    /// are independent of the destination mesh and take priority over fixed heights.
+    public func validatedCustomMap(document: TerrainDocument) throws -> CustomMap? {
+        let count = document.points.count
+        guard count > 0 else { throw NativeCreation.CreationError.message("当前地图网格为空。") }
+        try Self.validateProvinceCells(customProvinceCells, expectedCount: count)
+        if customOwnerGridW != nil || customOwnerGridH != nil || customOwnerGridBase64 != nil {
+            // Match the workshop import budget. Check both bounds before multiplication.
+            guard let w = customOwnerGridW, let h = customOwnerGridH,
+                  (8...8192).contains(w), (8...8192).contains(h), w * h <= 16_777_216,
+                  let encoded = customOwnerGridBase64,
+                  let grid = Self.decodeOwnerGrid(encoded, expectedCount: w * h) else {
+                throw NativeCreation.CreationError.message("剧本「\(title)」的归属栅格尺寸无效或数据不完整，请重新导出原图。")
+            }
+            guard (1...127).contains(nations.count),
+                  grid.allSatisfy({ $0 >= -2 && Int($0) < nations.count }) else {
+                throw NativeCreation.CreationError.message("剧本「\(title)」的舆图引用了不存在的国家，请检查归属色块。")
+            }
+            guard let projected = MapChartImporter.projectOwnerGridToDocument(
+                grid: grid, gridWidth: w, gridHeight: h, document: document, region: region,
+                nationCount: nations.count, overlayRealDEM: customOverlayRealDEM ?? true
+            ), projected.ownerMask.contains(where: { $0 >= 0 }) else {
+                throw NativeCreation.CreationError.message("当前地图精度下找不到有效的国家领地，请检查归属色块或提高地图精度。")
+            }
+            return CustomMap(heights: projected.heights.map(UInt8.init), ownerMask: projected.ownerMask,
+                             popDensity: projected.popDensity)
+        }
+        if let encoded = customHeightsBase64 {
+            guard let heights = Self.decodeHeights(encoded, expectedCount: count) else {
+                throw NativeCreation.CreationError.message("剧本「\(title)」的自绘高程损坏或与当前地图的 \(count) 格不匹配，请检查原图和精度。")
+            }
+            return CustomMap(heights: heights, ownerMask: nil, popDensity: nil)
+        }
+        guard region != .custom else {
+            throw NativeCreation.CreationError.message("剧本「\(title)」缺少自绘地形，请从原地图重新导出。")
+        }
+        return nil
     }
 }
 

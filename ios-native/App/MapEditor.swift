@@ -678,13 +678,14 @@ import LieguojiCore
         let region: HistoricalRegion
         let scenario: HistoricalScenario?
         let activeRegion: String
+        let mode: ProvinceMode
         let nations: Int
         let provinces: Int
     }
 
     private func terrainEdit(_ patch: EditorPatch<UInt8>) -> TerrainEdit {
         TerrainEdit(patch: patch, provinceCells: customProvinceCells, region: historicalRegion, scenario: activeHistoricalScenario,
-                    activeRegion: controller.activeHistoricalRegion, nations: nations, provinces: provinces)
+                    activeRegion: controller.activeHistoricalRegion, mode: provinceMode, nations: nations, provinces: provinces)
     }
 
     private func restoreTerrain(_ edit: TerrainEdit) -> TerrainEdit {
@@ -692,6 +693,9 @@ import LieguojiCore
         customProvinceCells = edit.provinceCells
         historicalRegion = edit.region; activeHistoricalScenario = edit.scenario
         controller.activeHistoricalRegion = edit.activeRegion
+        provinceMode = edit.mode
+        refreshProvincePalette()
+        controller.terrainBrush = step == .terrain || (step == .provinces && provinceMode == .manual)
         nations = edit.nations; provinces = edit.provinces
         resetProvinceHistory()
         GameFeel.shared.tap()
@@ -895,25 +899,90 @@ import LieguojiCore
         measureLand(); recompute()
     }
 
-    /// 载入官方或工坊历史剧本的地形、州郡规模与国家配置进编辑器微调。
+    struct PreparedHistoricalScenario: Sendable {
+        let scenario: HistoricalScenario
+        let heights: [UInt8]
+        let usesRegionalPlayfield: Bool
+    }
+
+    struct HistoricalScenarioLoadError: LocalizedError, Sendable {
+        let message: String
+        var errorDescription: String? { message + " 已保留原画布。" }
+    }
+
+    nonisolated static func prepareHistoricalScenario(
+        _ scenario: HistoricalScenario, inputs: PreviewWorld.Inputs, cancelFlag: CancellationFlag? = nil
+    ) -> Result<PreparedHistoricalScenario, HistoricalScenarioLoadError> {
+        let count = inputs.grid.points.count
+        guard count > 0, count == inputs.document.points.count, count == inputs.base.cellCount else {
+            return .failure(.init(message: "当前地图的格数不一致。"))
+        }
+        let heights: [UInt8]
+        let regional: Bool
+        do {
+            if let custom = try scenario.validatedCustomMap(document: inputs.document) {
+                heights = custom.heights
+                regional = false
+            } else if scenario.usesRegionalCoastline {
+                guard let field = RegionalPlayfield.prepare(scenario, document: inputs.document, cancelFlag: cancelFlag) else {
+                    return .failure(.init(message: "「\(scenario.title)」的\(scenario.region.title)底图暂不可用。"))
+                }
+                heights = field.heights
+                regional = true
+            } else {
+                heights = scenario.regionalHeights(document: inputs.document)
+                regional = false
+            }
+        } catch {
+            return .failure(.init(message: error.localizedDescription))
+        }
+        guard heights.count == count else { return .failure(.init(message: "地形与当前地图大小不符。")) }
+        return .success(.init(scenario: scenario, heights: heights, usesRegionalPlayfield: regional))
+    }
+
+    private var pendingImport: CancellationFlag?
+
     func applyHistoricalScenario(_ scenario: HistoricalScenario) {
-        pushTerrainUndo(heights)
+        pendingImport?.cancel()
+        let flag = CancellationFlag(), revision = editRevision, input = inputs
+        let oldWorld = controller.activeWorldID, generation = computing
+        pendingImport = flag
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                MapEditor.prepareHistoricalScenario(scenario, inputs: input, cancelFlag: flag)
+            }.value
+            guard let self, self.pendingImport === flag, !flag.isCancelled else { return }
+            self.pendingImport = nil
+            guard self.controller.activeWorldID == oldWorld, generation == self.computing,
+                  revision == self.editRevision, self.strokeStart == nil, self.provinceStrokeStart == nil else { return }
+            switch result {
+            case .success(let ready):
+                self.installHistoricalScenario(ready, initial: false)
+            case .failure(let problem):
+                self.message = problem.localizedDescription
+                GameFeel.shared.notify(.warning)
+            }
+        }
+    }
+
+    func installHistoricalScenario(_ resolved: PreparedHistoricalScenario, initial: Bool) {
+        let scenario = resolved.scenario
+        if !initial { pushTerrainUndo(heights) }
         historicalRegion = scenario.region
         activeHistoricalScenario = scenario
-        if let b64 = scenario.customHeightsBase64,
-           let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: inputs.grid.points.count) {
-            heights = decoded
-        } else {
-            heights = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
-        }
+        heights = resolved.heights
         nations = max(2, min(maxNations, scenario.nations.count))
         provinces = max(nations, min(maxProvinces, scenario.provinceCount))
-        if let cells = scenario.customProvinceCells, cells.count == heights.count {
-            customProvinceCells = cells
-        } else {
-            customProvinceCells = nil
+        customProvinceCells = scenario.customProvinceCells
+        if customProvinceCells != nil {
+            provinceMode = .manual
+            refreshProvincePalette()
+            controller.terrainBrush = step == .terrain || step == .provinces
+        } else if customProvinceCells == nil, provinceMode == .manual {
+            provinceMode = .auto
+            controller.terrainBrush = (step == .terrain)
         }
-        controller.activeHistoricalRegion = (scenario.region != .custom && scenario.customHeightsBase64 == nil)
+        controller.activeHistoricalRegion = resolved.usesRegionalPlayfield
             ? scenario.region.rawValue
             : ""
         message = "已载入剧本「\(scenario.title)」（\(scenario.region.title) · \(scenario.yearDisplayText) · \(meshTierLabel)）"
@@ -1227,6 +1296,8 @@ import LieguojiCore
     private var savedPaint: ((Int, SIMD2<Double>) -> Void)?
 
     func releasePaint() {
+        pendingImport?.cancel()
+        pendingImport = nil
         finishNationStroke()
         controller.paintNation = nil
         if let s = savedPaint { controller.onPaint = s; savedPaint = nil }

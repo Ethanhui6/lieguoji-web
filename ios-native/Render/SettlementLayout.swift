@@ -123,34 +123,72 @@ struct SettlementLayout: Sendable {
             let mid = corner + ((a-corner) + (b-corner)) * 0.25
             return (lane.start,a,mid,b,lane.end)
         }
+        fileprivate enum WaterfrontHit {
+            case none, dryQuay, pierOverWater
+        }
         func containsBuilding(_ p: SIMD2<Float>) -> Bool {
             let d = p - center, r = half
             if abs(d.x) <= r.x && abs(d.y) <= r.y { return true }
-            // The south gate projects past the wall. Do not expand the rest
-            // of the lot or swallow the approach beyond the outer apron.
-            return shape == 3 && d.y > r.y && d.y <= 4.0*factor && abs(d.x) <= 0.85*factor
+            guard shape == 3 else { return false }
+            // PalaceMesh outer gatehouses and stone aprons project past the main walls
+            // on all four sides (south/north to ±4.06, east/west to ±4.48 around y = 0.41).
+            if d.y > r.y && d.y <= 4.06 * factor && abs(d.x) <= 0.85 * factor { return true }
+            if d.y < -r.y && d.y >= -4.06 * factor && abs(d.x) <= 0.72 * factor { return true }
+            if abs(d.x) > r.x && abs(d.x) <= 4.48 * factor && abs(d.y - 0.41 * factor) <= 0.45 * factor { return true }
+            return false
         }
         func contains(_ p: SIMD2<Float>) -> Bool {
             if containsBuilding(p) { return true }
             return containsWaterfront(p)
         }
-        func containsWaterfront(_ p: SIMD2<Float>) -> Bool {
-            guard let bank else { return false }
-            let v = (p - bank.point) / (factor * bank.quayScale), n = bank.outward
+        private func waterfrontHit(atLocal p: SIMD2<Float>) -> WaterfrontHit {
+            guard let bank else { return .none }
+            let scale = factor * bank.quayScale
+            guard scale > 0 else { return .none }
+            let v = (p - bank.point) / scale, n = bank.outward
             let x = v.x*n.y - v.y*n.x, y = v.x*n.x + v.y*n.y
-            if bank.sea && abs(x) < 0.35 && y >= 0 && y <= 1.1 { return true }
+            if bank.sea && abs(x) < 0.35 && y >= 0 && y <= 1.11 { return .pierOverWater }
             if bank.sea && !bank.lake && alternateQuay && shape != 3 && shape != 2 && y > 0 && y <= 0.33 {
                 let hoist = (variation & 4) != 0 ? -x : x
-                if hoist >= 0.80 && hoist <= 1.12 { return true }
+                if hoist >= 0.80 && hoist <= 1.12 { return .pierOverWater }
             }
-            return y <= 0 && y >= -1.45 && abs(x) <= (bank.sea ? 1.62 : 1.38)
+            if y <= 0 && y >= -1.45 && abs(x) <= (bank.sea ? 1.62 : 1.38) { return .dryQuay }
+            if bank.sea && y < -1.45 && y >= -1.50 && abs(x) <= 0.25 { return .dryQuay }
+            return .none
+        }
+        func containsWaterfront(_ p: SIMD2<Float>) -> Bool {
+            waterfrontHit(atLocal: p) != .none
+        }
+        fileprivate func waterfrontHit(_ raw: SIMD2<Float>, camera: MapCamera) -> WaterfrontHit {
+            guard let bank else { return .none }
+            let base = waterfrontHit(atLocal: raw)
+            if base != .none { return base }
+            let scale = factor * bank.quayScale, b = SIMD4<Float>(camera.basis)
+            guard scale > 0, b.w != 0, b.z > 0 else { return .none }
+            let along = SIMD2<Float>(b.y, b.x) * (scale * b.w / b.z)
+            // Match the raised wooden jetty planks and stone quay deck (z ≈ 0.12) in tilted view.
+            let deck = waterfrontHit(atLocal: raw + along * 0.12)
+            if deck != .none { return deck }
+            // Match the elevated timber hoist crane arm on trading seafronts without expanding open water.
+            if bank.sea && !bank.lake && alternateQuay && shape != 3 && shape != 2 {
+                for z: Float in [0.55, 1.05] {
+                    let p = raw + along * z
+                    let v = (p - bank.point) / scale, n = bank.outward
+                    let x = v.x*n.y - v.y*n.x, y = v.x*n.x + v.y*n.y
+                    let hoist = (variation & 4) != 0 ? -x : x
+                    if hoist >= 0.80 && hoist <= 1.00 && y >= -0.67 && y <= 0.33 {
+                        return y > 0 ? .pierOverWater : .dryQuay
+                    }
+                }
+            }
+            return .none
         }
 
         /// The walk is flat like the pier, not on the sloping district.
-        /// Match the four actual paving strips, including their small end
-        /// overlaps. A bend never gives the town the whole enclosing box.
-        func containsRiverWalk(_ raw: SIMD2<Float>, camera: MapCamera) -> Bool {
-            guard let bank, !bank.sea, !bank.lake else { return false }
+        /// Match the four actual paving strips drawn for sea, lake and river banks,
+        /// including their small end overlaps. A bend never gives the town the whole enclosing box.
+        func containsQuayWalk(_ raw: SIMD2<Float>, camera: MapCamera) -> Bool {
+            guard let bank else { return false }
             let delta = raw-center, reach = bank.distance+2*factor
             guard abs(delta.x) <= reach, abs(delta.y) <= reach else { return false }
             let scale = factor*bank.quayScale, b = SIMD4<Float>(camera.basis)
@@ -166,6 +204,11 @@ struct SettlementLayout: Sendable {
             let path = quayWalk(to:bank)
             return paved(path.start,path.near) || paved(path.near,path.mid) ||
                    paved(path.mid,path.far) || paved(path.far,path.end)
+        }
+
+        func containsRiverWalk(_ raw: SIMD2<Float>, camera: MapCamera) -> Bool {
+            guard let bank, !bank.sea, !bank.lake else { return false }
+            return containsQuayWalk(raw, camera: camera)
         }
     }
 
@@ -217,39 +260,73 @@ struct SettlementLayout: Sendable {
         let sites: [Instance]
         var emblems = Emblems()
 
-        func cityProvince(at raw: SIMD2<Float>, map: WorldMap) -> Int? {
-            for site in sites {
-                let ground = SettlementGrade.unproject(raw,around:site.center,slope:site.grade,camera:camera)
-                let offset = raw-site.center
-                let outside = abs(offset.x) > site.half.x || abs(offset.y) > site.half.y
-                guard site.containsBuilding(ground) || (outside && site.containsWaterfront(raw)),
-                      map.meta.cities.indices.contains(site.city),
-                      map.meta.provinces.indices.contains(site.province),
-                      map.meta.cities[site.city].province == site.province else { continue }
+        private func isValidCity(_ site: Instance, map: WorldMap) -> Bool {
+            map.meta.cities.indices.contains(site.city) &&
+            map.meta.provinces.indices.contains(site.province) &&
+            map.meta.cities[site.city].province == site.province
+        }
+
+        /// Taps reuse the picker's ground result. nil is open water, a negative province is unclaimed land.
+        func cityProvince(at raw: SIMD2<Float>, map: WorldMap, landProvince: Int? = nil) -> Int? {
+            guard raw.x >= 0, raw.y >= 0, raw.x < map.width, raw.y < map.height else { return nil }
+            // 1. Main buildings and palace gates keep priority over any neighbouring waterfront.
+            var buildingWinner: (province: Int, dist2: Float)?
+            for site in sites where isValidCity(site, map: map) {
+                let ground = SettlementGrade.unproject(raw, around: site.center, slope: site.grade, camera: camera)
+                guard site.containsBuilding(ground) else { continue }
+                let d = ground - site.center
+                let d2 = d.x * d.x + d.y * d.y
+                if buildingWinner == nil || d2 < buildingWinner!.dist2 {
+                    buildingWinner = (site.province, d2)
+                }
+            }
+            if let hit = buildingWinner {
                 // A display-only shore seat can be inspected. It still has
                 // no authority to create a port, a gate or an army order.
-                return site.province
+                return hit.province
             }
-            if let hit = emblems.province(at:raw,camera:camera,map:map) { return hit }
+            // 2. Waterfront decks, sea piers and trading hoists (without a dead gap on sloped coastal lots).
+            var waterfrontWinner: (province: Int, dist2: Float)?
+            for site in sites where site.bank != nil && isValidCity(site, map: map) {
+                let hit = site.waterfrontHit(raw, camera: camera)
+                guard hit != .none, let bank = site.bank else { continue }
+                // An over-water pier must never steal a press on another province's dry shore across a strait.
+                if hit == .pierOverWater, let landProvince, landProvince != site.province { continue }
+                let d = raw - bank.point
+                let d2 = d.x * d.x + d.y * d.y
+                if waterfrontWinner == nil || d2 < waterfrontWinner!.dist2 {
+                    waterfrontWinner = (site.province, d2)
+                }
+            }
+            if let hit = waterfrontWinner { return hit.province }
+            if let hit = emblems.province(at: raw, camera: camera, map: map) { return hit }
             // Existing buildings, quays and emblems keep priority over a
             // footpath. This fallback is for inspection, never march orders.
-            for site in sites where site.containsRiverWalk(raw,camera:camera) {
-                guard map.meta.cities.indices.contains(site.city),
-                      map.meta.provinces.indices.contains(site.province),
-                      map.meta.cities[site.city].province == site.province else { continue }
-                return site.province
+            var walkWinner: (province: Int, dist2: Float)?
+            for site in sites where isValidCity(site, map: map) && site.containsQuayWalk(raw, camera: camera) {
+                let d = raw - site.center
+                let d2 = d.x * d.x + d.y * d.y
+                if walkWinner == nil || d2 < walkWinner!.dist2 {
+                    walkWinner = (site.province, d2)
+                }
             }
-            return nil
+            return walkWinner?.province
         }
 
         func pressProvince(at raw: SIMD2<Float>, map: WorldMap, picker: CellPicker) -> Int? {
             guard raw.x >= 0, raw.y >= 0, raw.x < map.width, raw.y < map.height else { return nil }
-            if let province = cityProvince(at:raw,map:map) { return province }
+            let landProvince: Int?
+            if let cell = picker.cell(atX: raw.x, y: raw.y), map.isLand(cell), map.province.indices.contains(cell) {
+                landProvince = Int(map.province[cell])
+            } else {
+                landProvince = nil
+            }
+            if let province = cityProvince(at: raw, map: map, landProvince: landProvince) {
+                return province
+            }
             // No nearest-city snap for an empty patch of water.
-            guard let cell = picker.cell(atX:raw.x,y:raw.y), map.isLand(cell),
-                  map.province.indices.contains(cell),
-                  map.meta.provinces.indices.contains(Int(map.province[cell])) else { return nil }
-            return Int(map.province[cell])
+            guard let landProvince, map.meta.provinces.indices.contains(landProvince) else { return nil }
+            return landProvince
         }
     }
 
@@ -293,6 +370,8 @@ struct SettlementLayout: Sendable {
         // The nearest water still limits building size. Only the landing
         // and its footpath may slide along that same river bank.
         var riverLanding: (edge: Bank, radius: Float, limit: Float)?
+        // Additional frontage is valid only for the exact full-size plot checked at setup.
+        var verifiedLanding: (edge: Bank, radius: Float, factor: Float)?
         var jointRiverSite = false
         let variation: UInt32
         var grade: SIMD2<Float>
@@ -336,6 +415,9 @@ struct SettlementLayout: Sendable {
             return (palace, medium, target, radius)
         }
         func frontage(factor: Float, radius: Float) -> Bank? {
+            if let checked = verifiedLanding, checked.radius == radius, checked.factor == factor {
+                return checked.edge
+            }
             if jointRiverSite, let riverLanding {
                 return riverLanding.edge.distance <= factor*(radius+3.5) ? riverLanding.edge : nil
             }
@@ -906,6 +988,93 @@ struct SettlementLayout: Sendable {
     }
 
 
+    /// The old half-distance budget is centred on the original anchor and capped
+    /// even when there is no neighbour nearby. A setback can consume that budget
+    /// twice. Check the actual settled plots and measured shore once, without
+    /// changing the town, an approach graph endpoint, or the navigation mesh.
+    private static func verifiedLanding(_ plot: Plot, slot: Int, plots: [Plot], capital: Bool?,
+                                        map: WorldMap, picker: CellPicker, rivers: RiverBankIndex,
+                                        roads: SettlementRoads, lakes: Set<Int>,
+                                        clearance: (SIMD2<Float>) -> (Float,SIMD2<Float>,Bank?))
+        -> (Bank, Float, Float)? {
+        typealias P = SIMD2<Float>
+        guard !plot.displayOnly, !plot.jointRiverSite, let bank = plot.bank else { return nil }
+        let size = plot.scaleClass(capital: capital, modern: true)
+        let full = min(size.target, plot.room / size.radius)
+        guard full > 0, bank.distance <= full * (size.radius + 3.5),
+              plot.frontage(factor: full, radius: size.radius) == nil else { return nil }
+        let f = plot.fittedScale(full, medium: size.medium)
+        var room: Float = 12.48 - square(plot.center - plot.point).squareRoot()
+        for step in [-1, 1] {
+            var j = slot + step
+            while plots.indices.contains(j) {
+                let other = plots[j]
+                if abs(other.point.x - plot.point.x) > 26 { break }
+                j += step
+                if abs(other.point.y - plot.point.y) > 26 { continue }
+                let distance = square(other.center - plot.center).squareRoot()
+                room = min(room, distance - other.footprint - 0.14)
+                if room < bank.distance + 1.95*f { return nil }
+            }
+        }
+        func home(_ p: P) -> Bool {
+            guard let cell = picker.cell(atX: p.x, y: p.y), map.isLand(cell),
+                  map.province.indices.contains(cell), Int(map.province[cell]) == plot.province else { return false }
+            return rivers.nearest(to: p, within: 0) == nil
+        }
+        guard home(plot.center) else { return nil }
+        func fits(_ edge: Bank) -> Bool {
+            guard edge.distance + 1.95*f <= room, edge.distance <= full * (size.radius + 3.5) else { return false }
+            let n = edge.outward, t = P(n.y, -n.x)
+            let width = (edge.sea ? Float(1.62) : 1.38) * f
+            for side: Float in [-1, 0, 1] {
+                let shore = edge.point + t * (side * width)
+                let lip = shore - n * (0.06*f), back = shore - n * (1.45*f)
+                guard home(lip), home(back), roads.drySetback(from: lip, to: back) else { return false }
+            }
+            if edge.sea {
+                for offset: Float in [0.04, 0.55*f, 1.11*f] {
+                    let tip = edge.point + n * offset
+                    guard let cell = picker.cell(atX: tip.x, y: tip.y), !map.isLand(cell),
+                          lakes.contains(cell) == edge.lake else { return false }
+                }
+            } else if rivers.nearest(to: edge.point, within: 0.01) == nil { return false }
+            let site = Instance(city: plot.index, province: plot.province, anchor: plot.point,
+                                center: plot.center, factor: f, shape: 2, detailed: true,
+                                bank: edge, variation: plot.variation, medium: size.medium)
+            let walk = site.quayWalk(to: edge)
+            let points = [walk.start, walk.near, walk.mid, walk.far, walk.end]
+            for (a,b) in zip(points, points.dropFirst()) where a != b {
+                let d = b-a, side = P(-d.y,d.x) * (0.16*f/hypot(d.x,d.y))
+                for offset in [-side, P.zero, side] {
+                    guard home(a+offset), home(b+offset), home((a+b)*0.5+offset),
+                          roads.drySetback(from: a+offset, to: b+offset) else { return false }
+                }
+            }
+            let half = P(width, 0.725*f)
+            for road in roads.links[plot.index] ?? [] {
+                if let lane = roads.approach(road, site: site),
+                   lane.overlaps(centre: edge.point - n * half.y, half: half, normal: n) { return false }
+            }
+            return true
+        }
+        if fits(bank) { return (bank, size.radius, full) }
+        // A corner can be the nearest point but have no room for the apron.
+        // Reproject a few probes along this shore, retaining its water type.
+        let tangent = P(bank.outward.y, -bank.outward.x)
+        for shift: Float in [-0.75, 0.75, -1.5, 1.5, -2.25, 2.25] {
+            let probe = bank.point + (tangent * shift - bank.outward * 1.5) * f
+            guard home(probe), let edge = clearance(probe).2, edge.sea == bank.sea,
+                  square(edge.point-bank.point) <= 9*f*f,
+                  edge.outward.x*bank.outward.x + edge.outward.y*bank.outward.y > 0.75 else { continue }
+            let distance = square(edge.point - plot.center).squareRoot()
+            let moved = Bank(point: edge.point, outward: edge.outward, sea: bank.sea,
+                             distance: distance, lake: bank.lake)
+            if fits(moved) { return (moved, size.radius, full) }
+        }
+        return nil
+    }
+
     /// Global recovery for dry coastal, riverside and densely packed cities whose
     /// anchor sits too close to water or a neighboring seat. Searches strictly inside
     /// the home province against actual settled neighbor footprints so shrunk seats
@@ -1177,7 +1346,7 @@ struct SettlementLayout: Sendable {
         // falls just offshore on the display mesh. Only consider seats with
         // a real inbound edge to this exact anchor. Index by the containing
         // water cell once, never search the map while the camera moves.
-        let lakes = Set(InlandWater.lakeCells(map))
+        let lakes = Set(InlandWater.displayLakeCells(map))
         var offshore: [Int: [Int]] = [:]
         var shores: [Int: [(SIMD2<Float>, SIMD2<Float>)]] = [:]
         var dryLots: [Int: (cell: Int, shore: SIMD2<Float>, gap: Float, wet:Int, side:Edge)] = [:]
@@ -1620,6 +1789,11 @@ struct SettlementLayout: Sendable {
             plot.grade = relief.slope(at:plot.center)
             if let approaches, plot.bank?.sea == false, !capitals.contains(i), !plot.jointRiverSite {
                 plot.riverLanding = Self.localLanding(plot,map:map,picker:picker,river:rivers,roads:approaches)
+            }
+            if map.meta.regionalMapRegion != nil, let approaches {
+                plot.verifiedLanding = Self.verifiedLanding(plot, slot: slot, plots: points,
+                    capital: capitals.contains(i) ? false : nil, map: map, picker: picker,
+                    rivers: rivers, roads: approaches, lakes: lakes, clearance: clearance)
             }
             if let approaches, !plot.displayOnly, approaches.links[i] != nil {
                 let size = plot.scaleClass(capital:capitals.contains(i) ? false : nil, modern:false)

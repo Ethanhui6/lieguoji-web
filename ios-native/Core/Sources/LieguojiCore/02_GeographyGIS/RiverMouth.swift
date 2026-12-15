@@ -17,7 +17,7 @@ public struct RiverMouth: Sendable {
 
     public static func append(_ map: WorldMap, to mesh: inout ColoredMesh) {
         guard map.rivers.count >= 12 else { return }
-        find(map, lakes: Set(InlandWater.lakeCells(map))).append(to: &mesh)
+        find(map, lakes: Set(InlandWater.displayLakeCells(map))).append(to: &mesh)
     }
 
     public func append(to mesh: inout ColoredMesh) {

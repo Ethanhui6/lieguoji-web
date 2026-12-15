@@ -291,7 +291,7 @@ extension MapRenderer {
         invalidateSettlements()
         openingStyles = SettlementLayout.openingStyles(next)
         if refreshSea || next.rivers != map.rivers {
-            let mouths = RiverMouth.find(next, lakes: Set(InlandWater.lakeCells(next)))
+            let mouths = RiverMouth.find(next, lakes: Set(InlandWater.displayLakeCells(next)))
             rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: next.width, height: next.height)
             let survey = MapLayers.surveyDetail(next, mouths:mouths)
             fineDetail = buffer(survey.mesh.vertices, stride:6)

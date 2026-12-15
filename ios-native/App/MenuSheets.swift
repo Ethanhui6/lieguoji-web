@@ -259,7 +259,6 @@ struct MenuSheet: View {
                     opts.nations = max(2, min(100, scenario.nations.count))
                     opts.provinces = String(max(opts.nations, min(cap, scenario.provinceCount)))
                     model.openEditor(opts)
-                    model.editor?.applyHistoricalScenario(scenario)
                 },
                 inputs: model.previewInputs,
                 previewRevision: model.previewInputsRevision,

@@ -162,24 +162,18 @@ final class HistoricalThumbnailCache {
             let pt = HistoricalBasemaps.project(lon: n.capitalLon, lat: n.capitalLat, region: scenario.region, width: w, height: h)
             return (Float(pt.x), Float(pt.y))
         }
-        // v18.0.0 优先渲染外部导入舆图（MapChart / PNG / GeoJSON / SVG）的精确归属栅格，避免缩略图与实玩脱节
-        if let gw = scenario.customOwnerGridW, let gh = scenario.customOwnerGridH,
-           let gridB64 = scenario.customOwnerGridBase64,
-           let grid = HistoricalScenario.decodeOwnerGrid(gridB64, expectedCount: gw * gh),
-           let projected = MapChartImporter.projectOwnerGridToDocument(
-            grid: grid, gridWidth: gw, gridHeight: gh, document: inputs.document,
-            region: scenario.region, nationCount: scenario.nations.count,
-            overlayRealDEM: scenario.customOverlayRealDEM ?? true
-           ) {
-            let hU8 = projected.heights.map { UInt8(max(0, min(100, $0))) }
+        let custom: HistoricalScenario.CustomMap?
+        do { custom = try scenario.validatedCustomMap(document: inputs.document) }
+        catch { return nil }
+        if let custom, let ownerMask = custom.ownerMask {
+            let hU8 = custom.heights
             let regOpt: HistoricalRegion? = (scenario.customOverlayRealDEM ?? true) && scenario.region != .custom ? scenario.region : nil
-            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps, historicalRegion: regOpt)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: ownerMask.map(Int.init), nationColors: colors, capitals: caps, historicalRegion: regOpt)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         let heights: [UInt8]
         let elevInt: [Int]
-        if let b64 = scenario.customHeightsBase64,
-           let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: inputs.grid.points.count) {
+        if let decoded = custom?.heights {
             heights = decoded
             elevInt = decoded.map(Int.init)
         } else {

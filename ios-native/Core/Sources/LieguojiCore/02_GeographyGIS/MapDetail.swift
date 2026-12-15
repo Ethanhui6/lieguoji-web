@@ -127,7 +127,7 @@ extension MapLayers {
     /// 浅水和浪沫已写入海面纹理，岸线用同一格网边单独勾墨。
     /// 此层只保留内陆湖水色和图面细节，不再二次平滑海岸或叠多条透明带。
     public static func ornaments(_ map: WorldMap) -> ColoredMesh {
-        ornaments(map, lakeCells: InlandWater.lakeCells(map))
+        ornaments(map, lakeCells: InlandWater.displayLakeCells(map))
     }
 
     static func ornaments(_ map: WorldMap, lakeCells: [Int]) -> ColoredMesh {
@@ -230,7 +230,7 @@ extension MapLayers {
     /// highland contour hachures (`山脊刻纹`), woodland ink clusters (`林野点苔`), dunes (`大漠沙丘`) & steppe tufts (`草原微纹`).
     /// 全手绘舆图精细铜版笔触，远观清雅、近看丰富，绝不杂乱遮挡国界与城池。
     public static func fineDetail(_ map: WorldMap) -> ColoredMesh {
-        let lakes = map.rivers.isEmpty ? [] : InlandWater.lakeCells(map)
+        let lakes = map.rivers.isEmpty ? [] : InlandWater.displayLakeCells(map)
         return fineDetail(map, mouths: RiverMouth.find(map, lakes: Set(lakes)))
     }
 

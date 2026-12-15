@@ -243,10 +243,16 @@ public extension RegionalCoastline {
 
     private static let recent = Recent()
 
+    // Rendering a saved map has a projection but need not have the original scenario.
+    internal static func map(for region: HistoricalRegion, atlas: URL) -> Self? {
+        guard region != .custom else { return nil }
+        return recent.read(region: region, atlas: atlas)
+    }
+
     static func map(for scenario: HistoricalScenario,
                     atlas: URL? = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil)) -> Self? {
         guard scenario.usesRegionalCoastline, let atlas else { return nil }
-        return recent.read(region: scenario.region, atlas: atlas)
+        return map(for: scenario.region, atlas: atlas)
     }
 
     /// Classify each cell at its real coordinates. Preserve DEM / bathymetry

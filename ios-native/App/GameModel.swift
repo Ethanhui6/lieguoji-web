@@ -15,16 +15,23 @@ import LieguojiCore
     @Published var tourLandscape = false
     @Published var map: WorldMap? { didSet { rebuildCityByProvCache() } }
     var cityByProvCache: [Int: WorldMeta.City] = [:]
-    private var cityByProvSignature: (Int, String, String) = (-1, "", "")
+    // Different scenarios routinely reuse the same city count and c-0…c-N
+    // identifiers. Retain the original COW array so an address cannot be
+    // recycled while it is the source of the current lookup.
+    private var indexedCities: [WorldMeta.City] = []
     private func rebuildCityByProvCache() {
         guard let cities = map?.meta.cities else {
             cityByProvCache.removeAll(keepingCapacity: true)
-            cityByProvSignature = (-1, "", "")
+            indexedCities = []
             return
         }
-        let sig = (cities.count, cities.first?.id ?? "", cities.last?.id ?? "")
-        guard sig != cityByProvSignature else { return }
-        cityByProvSignature = sig
+        if cities.count == indexedCities.count {
+            let unchanged = indexedCities.withUnsafeBufferPointer { indexed in
+                cities.withUnsafeBufferPointer { $0.baseAddress == indexed.baseAddress }
+            }
+            if unchanged { return }
+        }
+        indexedCities = cities
         cityByProvCache.removeAll(keepingCapacity: true)
         cityByProvCache.reserveCapacity(cities.count)
         for c in cities where cityByProvCache[c.province] == nil { cityByProvCache[c.province] = c }
@@ -670,6 +677,7 @@ import LieguojiCore
     /// 自绘地图: the open map editor and the world options chosen for it.
     @Published private(set) var editor: MapEditor?
     private var editorOptions = NewWorld()
+    private var editorPreparation: CancellationFlag?
 
     /// 统一原子切换世界：先推进 `controller.activeWorldID` 并静默/清理旧地图重型瞬态资源，再发布新 `map` 与 `worldID`，
     /// 彻底杜绝切换瞬间 `flushSync()` / `scheduleSync()` 将新世界状态喂给濒死旧渲染器。
@@ -687,6 +695,8 @@ import LieguojiCore
 
     /// Opens the map editor on a template terrain (drawn over, or replaced by open sea).
     func openEditor(_ options: NewWorld) {
+        editorPreparation?.cancel()
+        editorPreparation = nil
         let tier = NativeHost.selectedResolutionTier
         let activeInputs: PreviewWorld.Inputs
         if previewInputsTier == tier, let ready = previewInputs {
@@ -699,19 +709,47 @@ import LieguojiCore
             failure = "缺少原作地图网格，无法绘制"
             return
         }
+        guard let scenario = options.historicalScenario else {
+            installEditor(options, inputs: activeInputs, prepared: nil)
+            return
+        }
+        // Keep the current world alive until the new canvas has been validated.
+        let epoch = worldEpoch, oldPhase = phase
+        let flag = CancellationFlag()
+        editorPreparation = flag
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                MapEditor.prepareHistoricalScenario(scenario, inputs: activeInputs, cancelFlag: flag)
+            }.value
+            guard let self, self.editorPreparation === flag, !flag.isCancelled else { return }
+            self.editorPreparation = nil
+            guard self.worldEpoch == epoch, self.phase == oldPhase,
+                  NativeHost.selectedResolutionTier == tier else { return }
+            switch result {
+            case .success(let ready):
+                self.installEditor(options, inputs: activeInputs, prepared: ready)
+            case .failure(let error):
+                self.failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func installEditor(_ options: NewWorld, inputs activeInputs: PreviewWorld.Inputs,
+                               prepared: MapEditor.PreparedHistoricalScenario?) {
         pause()
         worldEpoch &+= 1
         state = nil; lastSubmittedOwners.removeAll(keepingCapacity: true); controller.world = nil; controller.armies = []; controller.effects = MapEffects(); controller.viewFills = nil; controller.viewLabels = nil
         controller.activeHistoricalRegion = ""
         editorOptions = options
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
-        // v38.7.3：零主线程地形阻塞开窗——先以极轻量占位底图进入编辑器，再离主线程生成地形/水系与空间桶；
-        // 若由历史剧本唤起（调用方紧接着 `applyHistoricalScenario`），直接跳过多余的随机高程生成。
-        let placeholderHeights = [UInt8](repeating: 6, count: activeInputs.grid.points.count)
+        // Never add a placeholder ocean to a historical canvas's undo stack.
+        let placeholderHeights = prepared?.heights ?? [UInt8](repeating: 6, count: activeInputs.grid.points.count)
         let ed = MapEditor(inputs: activeInputs, heights: placeholderHeights, seed: seed, template: options.template, controller: controller, deferInitialRecompute: true)
         ed.nations = min(ed.maxNations, options.nations)
         ed.provinces = min(ed.maxProvinces, options.provinceCount)
-        if options.historicalScenario == nil {
+        if let prepared {
+            ed.installHistoricalScenario(prepared, initial: true)
+        } else {
             ed.loadSeedHeightsAsync(citiesHint: options.provinceCount)
         }
         editor = ed; switchWorld(to: ed.map)
@@ -841,6 +879,8 @@ import LieguojiCore
     /// Bumped when another world is begun: whatever the last one still had under way is dropped.
     var worldEpoch = 0 {
         didSet {
+            editorPreparation?.cancel()
+            editorPreparation = nil
             discardReplaySession()
             unitOrderLedger.reset()
             recentUndoTask?.cancel()
@@ -1047,7 +1087,8 @@ import LieguojiCore
     /// 将当前正在游玩的任意世界一键烘焙真实地图作封面并收录为可编辑的自定义副本。
     @discardableResult
     func saveCurrentWorldAsCustomScenario(title: String? = nil) -> HistoricalScenario? {
-        guard let world = map else { return nil }
+        guard let world = map, world.cellCount > 0, world.cellCount == world.province.count,
+              world.sites.count == world.cellCount * 2 else { return nil }
         let nCount = state?.nations.filter(\.alive).count ?? world.meta.nations.count
         let yr = state?.displayYear ?? 1
         let era = (state?.era?.isEmpty == false ? state?.era : nil) ?? "自定纪元"
@@ -1059,7 +1100,9 @@ import LieguojiCore
             title: resolvedTitle,
             subtitle: resolvedSub,
             year: yr,
-            eraName: era
+            eraName: era,
+            heights: world.elevation.map { UInt8(clamping: $0) },
+            customProvinceCells: world.province.map { max(-1, Int($0)) }
         )
     }
 

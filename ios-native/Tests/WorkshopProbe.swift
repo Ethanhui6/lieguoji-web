@@ -112,6 +112,13 @@ private final class Meter: @unchecked Sendable {
         let saved = await store.read(mesh: draft.mesh, count: 256)
         let wrongGrid = await store.read(mesh: draft.mesh, count: 257)
         precondition(saved?.owners == owners && saved?.capitals == seeds && wrongGrid == nil)
+        let malformed = EditorDraft(schema: 1, date: Date(), mesh: draft.mesh, seed: "bad", template: "land",
+                                    heights: draft.heights, provinces: 256, nations: 21, provinceCells: [0, 1],
+                                    owners: [], capitals: [], selected: 0, stage: 0, region: .custom, scenario: nil)
+        let rejected = CancellationFlag()
+        store.enqueue(malformed) { rejected.cancel() }
+        let intact = await store.read(mesh: draft.mesh, count: 256)
+        precondition(rejected.isCancelled && intact?.owners == owners && intact?.seed == draft.seed)
         print("Workshop PASS: old JSON + cover backup, 100 unique IDs x 3 catalog scans, stable rename and isolated deletion")
         print("Editor PASS: 20 ownership/capital undo + redo, cold draft recovery and mesh refusal")
         print("Inspection PASS: invalid references, duplicate ruler, corrupt terrain, inland port, disconnected territory and portable scenario")

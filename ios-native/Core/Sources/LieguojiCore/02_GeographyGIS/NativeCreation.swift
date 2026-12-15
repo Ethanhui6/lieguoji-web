@@ -108,6 +108,13 @@ public enum NativeCreation {
         stageProgress: ((CreationProgress) -> Void)? = nil
     ) throws -> World {
         try cancelFlag?.throwIfCancelled()
+        if let sc = o.historicalScenario, !(1...250_000).contains(sc.provinceCount) {
+            throw CreationError.message("剧本州郡数量超出范围，请在工坊中检查后再试。")
+        }
+        if o.customProvinces != nil || o.heights != nil {
+            try HistoricalScenario.validateProvinceCells(o.customProvinces ?? o.historicalScenario?.customProvinceCells,
+                                                         expectedCount: x.document.points.count)
+        }
         func create() throws -> World {
             try buildWorld(o, inputs: x, worldId: worldId, runId: runId, progress: progress, climate: climate,
                            cancelFlag: cancelFlag, topologyProvider: topologyProvider,
@@ -171,27 +178,14 @@ public enum NativeCreation {
         var importedPopDensity: [UInt8]? = nil
         if let drawn = o.heights {
             guard drawn.count == doc.points.count else { throw CreationError.message("自绘地图与原作网格不一致。") }
-            heights = drawn.map { Int(min(100, $0)) }
+            guard !drawn.contains(where: { $0 > 100 }) else { throw CreationError.message("自绘地图高程超出 0 到 100 的范围。") }
+            heights = drawn.map(Int.init)
             if heights.filter({ $0 >= 20 }).count < count * 4 { throw CreationError.message("陆地太少，请再画一些陆地。") }
         } else if let sc = o.historicalScenario {
-            if let gw = sc.customOwnerGridW, let gh = sc.customOwnerGridH,
-               let gridB64 = sc.customOwnerGridBase64,
-               let grid = HistoricalScenario.decodeOwnerGrid(gridB64, expectedCount: gw * gh),
-               let projected = MapChartImporter.projectOwnerGridToDocument(
-                grid: grid,
-                gridWidth: gw,
-                gridHeight: gh,
-                document: doc,
-                region: sc.region,
-                nationCount: count,
-                overlayRealDEM: sc.customOverlayRealDEM ?? true
-               ) {
-                heights = projected.heights
-                importedOwnerMask = projected.ownerMask
-                importedPopDensity = projected.popDensity
-            } else if let b64 = sc.customHeightsBase64,
-               let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: doc.points.count) {
-                heights = decoded.map { Int(min(100, $0)) }
+            if let custom = try sc.validatedCustomMap(document: doc) {
+                heights = custom.heights.map(Int.init)
+                importedOwnerMask = custom.ownerMask
+                importedPopDensity = custom.popDensity
             } else {
                 heights = sc.regionalHeights(document: doc).map(Int.init)
             }
@@ -944,7 +938,12 @@ public enum NativeCreation {
         var wastelandCells: [Bool]? = nil
 
         let customCells = o.customProvinces ?? o.historicalScenario?.customProvinceCells
-        if let customCells, let customPart = Regions.fromCellAssignment(doc, elevations: heights, cellProvinces: customCells, surface: surface, cancelFlag: cancelFlag) {
+        if let customCells {
+            guard let customPart = Regions.fromCellAssignment(doc, elevations: heights, cellProvinces: customCells,
+                                                              surface: surface, cancelFlag: cancelFlag) else {
+                try cancelFlag?.throwIfCancelled()
+                throw CreationError.message("手绘州界未能在陆地上形成州郡，请检查州界或改用自动划分。")
+            }
             regions = customPart.regions
             partFaces = customPart.faces
             let effCount = max(2, min(count, regions.count))
@@ -957,10 +956,8 @@ public enum NativeCreation {
             } else {
                 layout = o.organicBorders ? Opening.organicLayout(regions, count: effCount, seed: o.seed) : Opening.layout(regions, count: effCount)
             }
-        } else if let sc = o.historicalScenario,
-                  o.layout == nil,
-                  let mask = importedOwnerMask,
-                  mask.count == doc.points.count,
+        } else if let sc = o.historicalScenario, o.layout == nil, let mask = importedOwnerMask {
+            guard mask.count == doc.points.count,
                   let borderPart = Regions.partitionWithinBordersWithFaces(
                     doc, elevations: heights, ownerMask: mask, cities: cityCount,
                     surface: surface,
@@ -968,7 +965,12 @@ public enum NativeCreation {
                     authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height),
                     adminUnitIds: admin?.unitIds,
                     cancelFlag: cancelFlag
-                  ) {
+                  ) else {
+                // Retry this imported boundary at the next province count. Never
+                // substitute an unrelated historical or synthesized border.
+                try cancelFlag?.throwIfCancelled()
+                return nil
+            }
             // v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）真实按导入边界切分州郡与归属，不再丢弃导入地图！
             regions = borderPart.regions
             partFaces = borderPart.faces

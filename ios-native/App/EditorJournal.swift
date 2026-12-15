@@ -75,7 +75,7 @@ struct EditorDraft: Codable, Sendable {
     }
 
     func valid(id: String, count: Int) -> Bool {
-        guard schema == 1, mesh == id, heights.count == count, (0...2).contains(stage),
+        guard schema == 1, mesh == id, (1...250_000).contains(count), heights.count == count, (0...2).contains(stage),
               (1...250_000).contains(provinces), (1...80).contains(nations), heights.allSatisfy({ $0 <= 100 }) else { return false }
         if let cells = provinceCells {
             guard cells.count == count, cells.allSatisfy({ $0 >= -1 && $0 < 250_000 }) else { return false }
@@ -107,6 +107,8 @@ final class EditorDraftStore: @unchecked Sendable {
     }
 
     func enqueue(_ draft: EditorDraft, onError: @escaping @Sendable () -> Void) {
+        // A malformed edit must not supersede the last complete draft.
+        guard draft.valid(id: draft.mesh, count: draft.heights.count) else { onError(); return }
         let ticket = UUID()
         lock.lock()
         latest[draft.mesh] = ticket

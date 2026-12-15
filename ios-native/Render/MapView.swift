@@ -1465,7 +1465,9 @@ struct MapView: UIViewRepresentable {
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
             var province: Int?
             var tappedWasteland = false
+            var landProvince: Int?
             if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell) {
+                if map.isLand(cell) { landProvince = Int(map.province[cell]) }
                 if map.province[cell] >= 0 { province = Int(map.province[cell]) }
                 else if map.isLand(cell) { tappedWasteland = true }
             }
@@ -1506,7 +1508,7 @@ struct MapView: UIViewRepresentable {
             // Tap the visible city to inspect it. Commands and terrain editing always keep
             // their original ground coordinate, even under the eaves of the gatehouse.
             let cityHit = canInspect && controller.marchingFleet == nil
-                ? settlementInspection.cityProvince(at:SIMD2(Float(w.x),Float(w.y)),map:map) : nil
+                ? settlementInspection.cityProvince(at: SIMD2(Float(w.x), Float(w.y)), map: map, landProvince: landProvince) : nil
             if let hit = cityHit {
                 province = hit
                 tappedWasteland = false

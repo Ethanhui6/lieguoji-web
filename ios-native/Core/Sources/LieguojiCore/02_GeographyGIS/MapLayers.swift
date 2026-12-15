@@ -1080,7 +1080,7 @@ public enum MapLayers {
 
     /// v37.0.0 Stage C1：纯地形静态海岸线解析 SDF 缓冲（全对局仅建一次，领土易手/选中列国 0 成本永不重建）。
     public static func sdfCoastOutlines(_ map: WorldMap) -> BorderRibbonMesh {
-        sdfCoastOutlines(map, lakeCells:InlandWater.lakeCells(map))
+        sdfCoastOutlines(map, lakeCells:InlandWater.displayLakeCells(map))
     }
 
     private static func sdfCoastOutlines(_ map: WorldMap, lakeCells: [Int]) -> BorderRibbonMesh {
@@ -1606,7 +1606,7 @@ public enum MapLayers {
         try cancelFlag?.throwIfCancelled()
         _ = cachedCoasts(map)
         try cancelFlag?.throwIfCancelled()
-        let cells = InlandWater.lakeCells(map)
+        let cells = InlandWater.displayLakeCells(map)
         let mouths = RiverMouth.find(map, lakes: Set(cells))
         try cancelFlag?.throwIfCancelled()
         #if canImport(Darwin)

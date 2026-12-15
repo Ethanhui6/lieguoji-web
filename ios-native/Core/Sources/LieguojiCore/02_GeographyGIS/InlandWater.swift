@@ -7,7 +7,7 @@ public enum InlandWater {
     /// A byte per texel, one inside an enclosed basin and zero elsewhere.
     /// Empty means there is no usable lake overlay. Cache with the coast mask.
     public static func mask(_ map: WorldMap) -> [UInt8] {
-        mask(map, cells: lakeCells(map))
+        mask(map, cells: displayLakeCells(map))
     }
 
     static func mask(_ map: WorldMap, cells: [Int]) -> [UInt8] {
@@ -59,9 +59,26 @@ public enum InlandWater {
         return output
     }
 
+    /// Topological basins used by LakeBarrier. Always independent of installed
+    /// art and projections so replay and travel keep the original geometry.
+    public static func lakeCells(_ map: WorldMap) -> [Int] {
+        closedCells(map, displayCoast: nil)
+    }
+
+    /// A strait narrower than the mesh can leave an entire sea enclosed.
+    /// Only apply atlas evidence to the display of a saved regional projection.
+    public static func displayLakeCells(
+        _ map: WorldMap, atlas: URL? = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil)
+    ) -> [Int] {
+        guard let region = map.meta.regionalMapRegion, let atlas,
+              map.sites.count == map.cellCount * 2,
+              let coast = RegionalCoastline.map(for: region, atlas: atlas) else { return lakeCells(map) }
+        return closedCells(map, displayCoast: coast)
+    }
+
     /// Edge-sharing water cells belong to one basin. Vertex contact alone is
     /// not a channel. Incomplete coast data must not manufacture a closed lake.
-    public static func lakeCells(_ map: WorldMap) -> [Int] {
+    private static func closedCells(_ map: WorldMap, displayCoast: RegionalCoastline?) -> [Int] {
         let n = map.cellCount
         guard n > 0, map.width.isFinite, map.width > 0, map.height.isFinite, map.height > 0,
               map.offsets.count == n + 1, !map.edges.isEmpty else { return [] }
@@ -103,6 +120,19 @@ public enum InlandWater {
                     break
                 }
             }
+        }
+        if let coast = displayCoast {
+            // Check the generating sites, not a polygon centroid or a nearby
+            // city. A lake, land or unknown sample vetoes the entire component.
+            var keep = [Bool](repeating: false, count: n)
+            for c in 0..<n where !map.isLand(c) {
+                let p = root(c)
+                guard !exterior[p], !keep[p] else { continue }
+                let ll = coast.projection.coordinates(x: Double(map.sites[2*c]), y: Double(map.sites[2*c+1]),
+                                                      width: Double(map.width), height: Double(map.height))
+                if ll.flatMap({ coast.surface(lon: $0.lon, lat: $0.lat) }) != .sea { keep[p] = true }
+            }
+            return (0..<n).filter { !map.isLand($0) && keep[root($0)] }
         }
         return (0..<n).filter { !map.isLand($0) && !exterior[root($0)] }
     }

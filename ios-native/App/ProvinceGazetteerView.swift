@@ -281,7 +281,7 @@ struct ProvinceGazetteerView: View {
             }
 
             if let legalOwnerName, !legalOwnerName.isEmpty {
-                Text("战时实控中，法理归属：\(legalOwnerName)")
+                Text("本局归属　\(legalOwnerName)")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.seal)
                     .fixedSize(horizontal: false, vertical: true)
@@ -290,7 +290,7 @@ struct ProvinceGazetteerView: View {
             if let primary = snapshot?.primary,
                !primary.eraName.isEmpty,
                primary.eraName != provinceName {
-                let yearPrefix = year.map { "\(Self.yearText($0))史志称：" } ?? "史志近地名："
+                let yearPrefix = year.map { "\(Self.yearText($0))地名　" } ?? "对应地名　"
                 Text("\(yearPrefix)\(primary.eraName)\(primary.distanceKm >= 5 ? "（距此\(Self.distanceText(primary.distanceKm))）" : "")")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.tealInk)
@@ -311,7 +311,7 @@ struct ProvinceGazetteerView: View {
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(coords.fromCitySite ? "城址反投影" : "州心反投影")
+                Text(coords.fromCitySite ? "城址坐标" : "州郡中心")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(1)
@@ -324,11 +324,11 @@ struct ProvinceGazetteerView: View {
 
             switch effectiveState {
             case .idle, .loading:
-                Text("正在翻检方舆地名志……")
+                Text("正在查找地名…")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
             case .unavailable:
-                Text("随包地名志暂不可用，仅保留实测反投影经纬度。")
+                Text("地名志暂不可用，仍可查看地图坐标。")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -336,24 +336,24 @@ struct ProvinceGazetteerView: View {
                 if let primary = snap.primary {
                     let placeTitle = Self.primaryModernSummary(primary)
                     if !placeTitle.isEmpty {
-                        Text("现代对应位置：\(placeTitle)")
+                        Text("现代位置　\(placeTitle)")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !primary.aliases.isEmpty {
-                        Text("古今异名：\(primary.aliases.joined(separator: " · "))")
+                        Text("古今异名　\(primary.aliases.joined(separator: " · "))")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                             .lineSpacing(2.5)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("现代区域仅标示地理方位，不等同于当时历史疆域。")
+                    Text("现代区域仅供定位，历史归属请看本局势力。")
                         .font(Theme.label)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("该实测坐标附近暂无对应城邑地名志记录，未作推测补全。")
+                    Text("附近尚未找到与该城名对应的记录。")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -444,7 +444,7 @@ struct ProvinceGazetteerView: View {
                     Text("当前地图无实测地理坐标")
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink)
-                    Text("自绘、架空或旧版画幅存档不含现代经纬度反投影，不套用真实地名志或虚构史实。")
+                    Text("这张地图没有可核对的地理坐标。")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -526,8 +526,8 @@ struct ProvinceGazetteerView: View {
             lat: coords.lat,
             withinKm: featureRadiusKm,
             kinds: [.pass, .port],
-            limit: 5
-        )
+            limit: 12
+        ).filter { $0.place.isRelevant(in: year) }
 
         let snap = Snapshot(
             primary: primary,
@@ -564,7 +564,7 @@ struct ProvinceGazetteerView: View {
             let searched = gazetteer.search(needle, limit: 6)
             var bestPlace: HistoricalGazetteer.Place?
             var bestDistance = maxSearchKm
-            for place in searched where place.kind == .city || place.kind == .administration {
+            for place in searched where (place.kind == .city || place.kind == .administration) && matchesName(place) {
                 let d = haversineKm(lon1: coords.lon, lat1: coords.lat, lon2: place.lon, lat2: place.lat)
                 if d <= bestDistance {
                     bestDistance = d
@@ -576,9 +576,7 @@ struct ProvinceGazetteerView: View {
             }
         }
 
-        if let nearest = localHits.first {
-            return makePrimary(place: nearest.place, distanceKm: nearest.distanceKm, year: year)
-        }
+        // A neighbouring settlement is not evidence of a historical alias.
         return nil
     }
 
@@ -610,13 +608,7 @@ struct ProvinceGazetteerView: View {
         var seen = Set<String>()
         var result: [FeatureItem] = []
         result.reserveCapacity(hits.count)
-        let sorted = hits.sorted { a, b in
-            if abs(a.distanceKm - b.distanceKm) > 0.5 {
-                return a.distanceKm < b.distanceKm
-            }
-            return a.place.rank > b.place.rank
-        }
-        for hit in sorted {
+        for hit in hits {
             let place = hit.place
             if let excludedID, place.id == excludedID { continue }
             guard seen.insert(place.id).inserted else { continue }
@@ -926,7 +918,7 @@ private struct GazetteerLookupSheet: View {
                 guard let gazetteer = HistoricalGazetteer.shared else {
                     return .unavailable
                 }
-                let places = gazetteer.search(needle, limit: 12)
+                let places = gazetteer.search(needle, limit: 24).filter { $0.isRelevant(in: lookupYear) }.prefix(12)
                 if Task.isCancelled { return .searching }
                 let rows = places.map { place -> SearchRow in
                     let era = ProvinceGazetteerView.resolvedName(for: place, year: lookupYear)
@@ -975,14 +967,14 @@ private struct GazetteerLookupSheet: View {
             }
 
             if !row.aliases.isEmpty {
-                Text("异名：\(row.aliases.joined(separator: " · "))")
+                Text("异名　\(row.aliases.joined(separator: " · "))")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             let regionParts = [row.modernRegion, row.countryCode].filter { !$0.isEmpty }
-            let locationLine = (regionParts.isEmpty ? [] : ["现代方位：" + regionParts.joined(separator: " · ")])
+            let locationLine = (regionParts.isEmpty ? [] : ["现代方位　" + regionParts.joined(separator: " · ")])
                 + [ProvinceGazetteerView.formattedCoordinates(lon: row.lon, lat: row.lat)]
             Text(locationLine.joined(separator: " · "))
                 .font(Theme.label)

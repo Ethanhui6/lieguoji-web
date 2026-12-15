@@ -1110,7 +1110,7 @@ struct ProvinceSheet: View {
 
         let provinceCity = model.cityByProvCache[province] ?? map.meta.cities.first(where: { $0.province == province })
         let gazetteerCoords = ProvinceGazetteerCoordinates.resolve(map: map, province: p, city: provinceCity)
-        let currentYear = model.state.map { $0.displayYear ?? $0.date.year }
+        let currentYear = model.state?.displayYear
         let legalOwnerName: String? = (info?.owner).flatMap { legalIdx in
             (legalIdx != owner && legalIdx >= 0) ? liveNationName(legalIdx, map: map) : nil
         }

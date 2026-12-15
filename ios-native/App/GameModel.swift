@@ -645,8 +645,12 @@ import LieguojiCore
             }.value
             guard let self, self.previewMeshes.finish(request, current: NativeHost.selectedResolutionTier,
                                                        actual: loaded?.actualTier), let loaded else { return }
+            let tierChanged = self.previewInputsTier != loaded.actualTier
             self.previewInputs = loaded.inputs
             self.previewInputsTier = loaded.actualTier
+            if tierChanged {
+                HotPackManager.invalidateGISFingerprintCache()
+            }
             self.previewInputsRevision &+= 1
         }
     }
@@ -968,6 +972,7 @@ import LieguojiCore
         cancelGeneration()
         NativeHost.selectedResolutionTier = targetTier
         NativeHost.invalidateCreationInputsCache()
+        HotPackManager.invalidateGISFingerprintCache()
         HistoricalBasemaps.evictNonActiveTiers(keeping: targetTier)
         guard var opts = savedOptions else { return }
         if opts.historicalScenario == nil, let num = Int(opts.provinces), num > targetTier.maxProvinces {
@@ -1238,7 +1243,15 @@ import LieguojiCore
     }
 
     func prepareLaunch(forScenario sc: HistoricalScenario, preview: UIImage? = nil) {
-        let cacheKey = HistoricalThumbnailCache.cacheKey(for: sc)
+        let activeTier = NativeHost.selectedResolutionTier
+        let effectiveGranularity = sc.provinceGranularity ?? NativeHost.selectedProvinceGranularity.rawValue
+        let activeFP = HotPackManager.activeGISFingerprint(for: activeTier)
+        let cacheKey = HistoricalThumbnailCache.cacheKey(
+            for: sc,
+            tier: activeTier,
+            granularity: effectiveGranularity,
+            gisFingerprint: activeFP
+        )
         let customCover = LocalWorkshopStore.loadCoverImage(for: sc)
         let resolvedPreview = preview ?? customCover ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
         let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
@@ -1314,12 +1327,20 @@ import LieguojiCore
             highlights: highlightLines
         )
         if resolvedPreview == nil, let inputs = previewInputs, let previewID = launchingBackdrop?.previewID {
+            let renderTier = ScenarioMapInputIdentity.tier(forMeshCellCount: inputs.grid.points.count)
+            let renderFP = (renderTier == activeTier) ? activeFP : HotPackManager.activeGISFingerprint(for: renderTier)
+            let renderKey = HistoricalThumbnailCache.cacheKey(
+                for: sc,
+                tier: renderTier,
+                granularity: effectiveGranularity,
+                gisFingerprint: renderFP
+            )
             Task { @MainActor [weak self] in
                 let img = await Task.detached(priority: .userInitiated) {
                     HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
                 }.value
                 guard let self, let img else { return }
-                HistoricalThumbnailCache.shared.store(img, for: cacheKey)
+                HistoricalThumbnailCache.shared.store(img, for: renderKey)
                 if self.phase == .founding, !self.launchStore.revealStarted, let cur = self.launchingBackdrop, cur.previewID == previewID, cur.image == nil {
                     self.launchingBackdrop?.image = img
                 }

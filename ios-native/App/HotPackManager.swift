@@ -157,6 +157,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { continue }
             if fm.fileExists(atPath: dir.appendingPathComponent("basemaps.bin").path)
                 || fm.fileExists(atPath: dir.appendingPathComponent("scenarios_gis.bin").path)
+                || fm.fileExists(atPath: dir.appendingPathComponent("atlas_core_v2.lgg2").path)
+                || fm.fileExists(atPath: dir.appendingPathComponent("admin_atlas_v1.lga1").path)
                 || fm.fileExists(atPath: dir.appendingPathComponent("cities_zh.json").path) {
                 return dir
             }
@@ -177,45 +179,35 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         return downloadedAtlasDirectoryURL()
     }
 
-    /// v38.9.2：计算当前活跃分辨率档位对应的 GIS/热更底图元数据指纹（仅 stat 大小与修改时间，<0.2ms），
-    /// 供 `ScenarioSnapshotCache` 在热更包升级或替换后自动失效旧快照。
+    nonisolated private static let gisFingerprintCache = GISAtlasFingerprintCache()
+
+    /// v42.1.4：计算并缓存当前活跃分辨率档位对应的 GIS/热更底图轻量元数据指纹
+    ///（仅 stat 文件大小与修改时间，覆盖 `basemaps.bin`/`scenarios_gis.bin`/`ne10m_hydro.bin`/`atlas_core_v2.lgg2`/`admin_atlas_v1.lga1` 与 60K/120K 网格包；
+    /// 列表刷新零重复 stat，热更激活/回退/卸载或切档时统一失效），供 `HistoricalThumbnailCache` 与 `ScenarioSnapshotCache` 共用。
     nonisolated static func activeGISFingerprint(for tier: MapResolutionTier) -> String {
-        let fm = FileManager.default
-        let hdDir = rootURL.appendingPathComponent("HDMeshes", isDirectory: true)
-        var urls: [URL] = []
-        if let atlas = bestAtlasDirectoryURL() {
-            urls.append(atlas.appendingPathComponent("basemaps.bin"))
-            urls.append(atlas.appendingPathComponent("scenarios_gis.bin"))
-            urls.append(atlas.appendingPathComponent("ne10m_hydro.bin"))
+        gisFingerprintCache.fingerprint(forTierRaw: tier.rawValue) {
+            let hdDir = rootURL.appendingPathComponent("HDMeshes", isDirectory: true)
+            let atlas = bestAtlasDirectoryURL()
+            let packVer = UserDefaults.standard.integer(forKey: "hotpack.installedVersion")
+            let schemaVer = UserDefaults.standard.integer(forKey: "hotpack.installedSchemaVersion")
+            return GISAtlasFingerprint.compute(
+                atlasDirectory: atlas,
+                hdMeshDirectory: hdDir,
+                tierRaw: tier.rawValue,
+                packVersion: packVer,
+                schemaVersion: schemaVer
+            )
         }
-        switch tier {
-        case .standard20K:
-            break
-        case .high60K:
-            urls.append(hdDir.appendingPathComponent("basemaps_60k.bin"))
-            urls.append(hdDir.appendingPathComponent("scenarios_gis_60k.bin"))
-            urls.append(hdDir.appendingPathComponent("60k/doc60k.bin"))
-        case .ultra120K:
-            urls.append(hdDir.appendingPathComponent("basemaps_120k.bin"))
-            urls.append(hdDir.appendingPathComponent("scenarios_gis_120k.bin"))
-            urls.append(hdDir.appendingPathComponent("120k/doc120k.bin"))
-        }
-        var h: UInt64 = 14695981039346656037
-        func mix(_ s: String) {
-            for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
-        }
-        let packVer = UserDefaults.standard.integer(forKey: "hotpack.installedVersion")
-        mix("hp:\(packVer)|tier:\(tier.rawValue)")
-        for u in urls {
-            if let attrs = try? fm.attributesOfItem(atPath: u.path) {
-                let sz = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                let mt = Int64((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
-                mix("|\(u.lastPathComponent):\(sz):\(mt)")
-            } else {
-                mix("|\(u.lastPathComponent):0")
+    }
+
+    /// 热更激活或网格档位变更时失效轻量 GIS 指纹缓存，并通知主线程视图刷新缩略图键。
+    nonisolated static func invalidateGISFingerprintCache(notifyUI: Bool = true) {
+        gisFingerprintCache.invalidate()
+        if notifyUI {
+            Task { @MainActor in
+                HotPackManager.shared.gisIdentityRevision &+= 1
             }
         }
-        return String(h, radix: 16)
     }
 
     nonisolated private static func atomicWrite(_ data: Data, to dst: URL) throws {
@@ -268,6 +260,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     private func reloadInstallation() {
         loadMount()
         loadInstalledIndex()
+        Self.gisFingerprintCache.invalidate()
         if let manifest {
             pendingFiles = manifest.files.filter { file in
                 installedHashes[file.path] != file.sha256 ||
@@ -658,6 +651,13 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     }
     @Published private(set) var activeAssetReport: [ActiveAssetCheck] = []
     @Published private(set) var mountedActiveBytes: Int64 = 0
+    /// GIS 图集/热更包变更版本号，驱动历史剧本浏览页在热更生效或档位变动后自动刷新预览键。
+    @Published private(set) var gisIdentityRevision: UInt64 = 0
+
+    private func invalidateGISIdentity() {
+        Self.gisFingerprintCache.invalidate()
+        gisIdentityRevision &+= 1
+    }
 
     private var installedHashes: [String: String] = [:]
     private var updateGeneration: UInt64 = 0
@@ -880,6 +880,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
             UserDefaults.standard.set(m.schemaVersion ?? 1, forKey: "hotpack.installedSchemaVersion")
             persistMount()
+            invalidateGISIdentity()
             statusMessage = "全部游戏资源与内容已是最新（\(m.releaseTag)）"
             return false
         } else {
@@ -1919,12 +1920,14 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         pendingFiles = manifest?.files ?? []
         pendingBytes = pendingFiles.reduce(0) { $0 + $1.size }
+        invalidateGISIdentity()
         statusMessage = "已清理本地热更资源缓存"
         return true
     }
 
     /// 立即热加载本地已安装的 1 GB+ 全量模块（高精 60K/120K 网格、8K–16K 卫星瓦片、45 纪元剧本、50K 城市百科、6 时代兵模与高清交响音画，免换包免重启立即生效）。
     func reloadHotContent() {
+        invalidateGISIdentity()
         extraScenarios = []
         extraMottos = []
         loreEntries = []
@@ -2002,7 +2005,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         // 而 hotpack-v7（packVersion 7–16）内全部 china / east_asia_japan.lgtr 均为缺少经纬度头部的旧版 LGTR v1（导致 24.7% 海域错位重影）。
         // 改为无条件拦截这两区的旧版 v1 瓦片（待后续 hotpack-v8 重烘为带画幅校验的 LGTR v2 后自动启用）。
         let staleV1ReliefRegions: Set<String> = ["china", "east_asia_japan"]
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let tilesDir = root.appendingPathComponent("ReliefTiles", isDirectory: true)
             if allowRelief && fm.fileExists(atPath: tilesDir.path) {
                 MapTileStreamer.shared.mountDirectory(tilesDir, excludedV1Regions: staleV1ReliefRegions)
@@ -2026,8 +2029,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 HistoricalErasCatalog.loadDirectory(erasDir)
             }
             _ = EncyclopediaIndex.shared.rebuild(hotPackRoot: root)
-            DispatchQueue.main.async {
-                HotPackManager.shared.refreshActiveAssetReport()
+            Task { @MainActor [weak self] in
+                self?.invalidateGISIdentity()
+                self?.refreshActiveAssetReport()
                 GameFeel.shared.reloadAudioEngine()
             }
         }

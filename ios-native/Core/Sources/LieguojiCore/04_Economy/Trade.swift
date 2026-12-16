@@ -356,6 +356,7 @@ extension NativeEngine {
             let v = personView(p, role: "")
             let x = JS.object()
             x.id = JS(id); x.name = v.name; x.female = v.female; x.age = v.age
+            x["ageEvidence"] = v["ageEvidence"]
             x.alive = JS(p.isAlive.optionalBool ?? ((p.deathTime.optionalNumber ?? 0) <= 0))
             x.father = JS(Self.personId(p.fatherId)); x.mother = JS(Self.personId(p.motherId)); x.spouse = JS(Self.personId(p.spouseId))
             let roles: [JS] = { if case .array(let a) = p.roles.storage { return a }; return [] }()

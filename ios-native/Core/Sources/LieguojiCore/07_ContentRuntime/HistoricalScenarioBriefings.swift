@@ -161,7 +161,7 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "zhanguo_260bce",
-                preface: "长平四十万大军对峙上党，商鞅变法后的虎狼之秦与东方六国展开决定华夏一统的终极对决。",
+                preface: "上党归赵，王龁进兵。廉颇能否留任，关乎赵军安危。魏王对秦国的顾虑，也会影响邯郸援军能否抵达。",
                 keyFocus: "长平决战 · 邯郸之围 · 合纵连横 · 郑国渠与灭六国",
                 difficultyStars: 3,
                 recommended: [
@@ -216,35 +216,35 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "chunqiu_632bce",
-                preface: "晋文公重耳复国践行退避三舍之诺，与强楚决战城濮，开启春秋百年晋楚争霸与秦晋崤函风云。",
-                keyFocus: "退避三舍 · 践土会盟 · 秦晋崤之战 · 吴越东南崛起",
+                preface: "宋都被围，晋侯已入曹，郑伯送兵助楚。齐秦尚未直接与楚交战，晋侯救宋和子玉进退将影响诸侯的选择。",
+                keyFocus: "宋都告急 · 城濮进退 · 践土会盟 · 秦晋围郑",
                 difficultyStars: 3,
                 recommended: [
-                    RecommendedFaction(id: "jin_632", name: "晋国", tag: "尊王霸主", difficulty: 2, tip: "退避三舍诱敌决战城濮，践土会盟统御中原诸侯"),
-                    RecommendedFaction(id: "chu_632", name: "楚国", tag: "问鼎中原", difficulty: 3, tip: "依托江汉广土重整军政，北争郑宋打破晋霸"),
-                    RecommendedFaction(id: "qin_632", name: "秦国", tag: "西霸关中", difficulty: 3, tip: "东伺崤函西抚戎狄，趁晋楚相持虎视中原"),
+                    RecommendedFaction(id: "jin_632", name: "晋国", tag: "尊王霸主", difficulty: 2, tip: "先决定是否救宋，解围后才有机会与郑修好"),
+                    RecommendedFaction(id: "chu_632", name: "楚国", tag: "问鼎中原", difficulty: 3, tip: "子玉是遵命撤军，还是冒着齐秦参战的风险追击晋军？"),
+                    RecommendedFaction(id: "qin_632", name: "秦国", tag: "西霸关中", difficulty: 3, tip: "援宋后留意晋郑关系，权衡东出与经营西陲"),
                 ]
             ),
             ScenarioBriefing(
                 scenarioId: "hanwu_133bce",
-                preface: "文景七十年积蓄化作大汉长锋，卫青霍去病驰骋河套河西，张骞凿空丝路，汉武盛世由此启幕。",
+                preface: "韩安国领护军，李广等将屯马邑。军臣单于发觉伏兵后，汉廷面临边境对抗与继续交涉的选择。",
                 keyFocus: "马邑启衅 · 卫青收河套 · 霍去病定河西 · 张骞通西域",
                 difficultyStars: 3,
                 recommended: [
-                    RecommendedFaction(id: "han_133", name: "大汉帝国", tag: "卫霍天军", difficulty: 2, tip: "先克河套河西联乌孙，再水陆南下荡平百越"),
+                    RecommendedFaction(id: "han_133", name: "大汉帝国", tag: "卫霍天军", difficulty: 2, tip: "权衡边郡补给与河西出兵，遣使乌孙不保证结盟"),
                     RecommendedFaction(id: "xiongnu_133", name: "匈奴帝国", tag: "控弦铁骑", difficulty: 4, tip: "死守祁连河西走廊，发挥机动骑射拖垮汉军后勤"),
                     RecommendedFaction(id: "nanyue_133", name: "南越国", tag: "岭南雄藩", difficulty: 4, tip: "坐拥番禺交趾海贸，趁汉匈激战积蓄南疆实力"),
                 ]
             ),
             ScenarioBriefing(
                 scenarioId: "wudai_936",
-                preface: "燕云十六州易手致华北门户洞开，中原五代更迭与江南十国并立交织出最波澜壮阔的乱世棋局。",
-                keyFocus: "燕云风云 · 南唐平闽楚 · 高平整军 · 钱氏保境安民",
+                preface: "石敬瑭在晋阳受册，许让燕云。杨溥仍在江都，徐知诰掌政，是否受禅尚未定局。",
+                keyFocus: "燕云岁输 · 江南禅代 · 建州与湖南 · 中原易主",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "later_jin_936", name: "后晋", tag: "中原中枢", difficulty: 4, tip: "整编禁军先定淮南再图幽云，终结五代纷乱"),
-                    RecommendedFaction(id: "liao_936", name: "大辽帝国", tag: "契丹铁骑", difficulty: 2, tip: "据燕云十六州南牧中原，威压五代群雄"),
-                    RecommendedFaction(id: "southern_tang_936", name: "南唐", tag: "江南富庶", difficulty: 3, tip: "凭江淮财赋吞并闽楚，固守长江伺机北伐"),
+                    RecommendedFaction(id: "later_jin_936", name: "后晋", tag: "中原中枢", difficulty: 4, tip: "晋阳受册后，权衡对契丹的承诺与继任安排"),
+                    RecommendedFaction(id: "liao_936", name: "契丹", tag: "契丹铁骑", difficulty: 2, tip: "维持对晋盟约，或在继位争端后介入中原"),
+                    RecommendedFaction(id: "southern_tang_936", name: "南吴", tag: "江南富庶", difficulty: 3, tip: "从江都与金陵的权力交接，走向闽地和湖南的不同选择"),
                 ]
             ),
             ScenarioBriefing(

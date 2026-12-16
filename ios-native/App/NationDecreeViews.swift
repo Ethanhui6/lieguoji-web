@@ -1165,7 +1165,7 @@ struct EnthroneSheet: View {
                                         HStack(spacing: 6) {
                                             Text(p.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1)
                                             PaperTag(text: p.role, color: idx == 0 ? Theme.seal : Theme.ink2, size: 11)
-                                            Text("\(p.female ? "女" : "男") · \(Int(p.age))岁").font(Theme.caption).foregroundStyle(Theme.ink2)
+                                            Text("\(p.female ? "女" : "男") · \(HistoryRosterLabel.age(p.age, evidence: p.ageEvidence))").font(Theme.caption).foregroundStyle(Theme.ink2)
                                         }
                                         if p.skills.count == 4 {
                                             Text("魅\(Int(p.skills[0])) · 军\(Int(p.skills[1])) · 外\(Int(p.skills[2])) · 政\(Int(p.skills[3]))")

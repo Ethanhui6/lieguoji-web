@@ -54,10 +54,10 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         let loaded = ContentPackRuntime.loadOfficialEventsPack()
         XCTAssertEqual(loaded.core.count, 454, "核心与扩充历史事件包必须完整载入 454 条事件")
-        XCTAssertEqual(loaded.v23.count, 434, "扩展事件必须完整载入 434 条")
+        XCTAssertEqual(loaded.v23.count, 447, "扩展事件必须完整载入 447 条")
 
         let report = HistoricalEvents.validateCatalog()
-        XCTAssertEqual(report.totalEvents, 912)
+        XCTAssertEqual(report.totalEvents, 925)
         XCTAssertTrue(report.isValid, "DAG 静态校验存在错误：\(report.errors)")
         XCTAssertEqual(report.errors.count, 0)
         XCTAssertEqual(report.warnings.count, 0, "DAG 静态校验存在警告：\(report.warnings)")
@@ -143,7 +143,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
         let rpcReply = svc.handle("installContentPack", [:], payload: evLGCP)
         XCTAssertTrue(rpcReply.ok, "installContentPack RPC 应成功载入合法 LGCP 模组包: \(rpcReply.reason)")
         XCTAssertNotNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 913)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 926)
 
         let statsReply = svc.handle("contentPackStats", [:], payload: nil)
         XCTAssertTrue(statsReply.ok)
@@ -153,7 +153,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         ContentPackRuntime.resetModPacks()
         XCTAssertNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 912)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 925)
     }
 
     // MARK: - 38.3.0 Protocol Alignment

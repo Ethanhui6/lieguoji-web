@@ -443,7 +443,7 @@ public enum HistoricalEvents {
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
-            r.regimes["historyRevision"] = JS(624)
+            r.regimes["historyRevision"] = JS(643)
             r.regimes["historyChoices"] = JS.object()
             r.regimes["historyBackground"] = JS.object()
             let startMonth = scenario.startMonth ?? 1
@@ -523,12 +523,18 @@ public enum HistoricalEvents {
     public static func isProjection(eventId: String) -> Bool {
         guard let event = eventById[eventId] else { return false }
         return event.scenarioIds.contains("modern_2025") ||
-            (event.scenarioIds.contains("tang_755") && event.dateLabel.contains("局势推演"))
+            ((event.scenarioIds.contains("tang_755") || event.scenarioIds.contains("wudai_936")) &&
+             event.dateLabel.contains("局势推演"))
     }
 
     static func followsCalendar(_ r: JS, _ ev: EventSpec, year: Int, month: Int, day: Int) -> Bool {
         // Old saves and scenarios without a specific date still use their pacing floor.
         let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624
+        // 古代诸役相隔数代，演义路线也不能让次年人物提前参战。
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
+           ev.scenarioIds.contains(where: { $0 == "chunqiu_632bce" || $0 == "zhanguo_260bce" || $0 == "hanwu_133bce" }) {
+            return day >= ev.minDay && (year, month) >= (ev.triggerYear, ev.triggerMonth)
+        }
         if revised && isHistoricalRoute(r) {
             if let d = ev.triggerDay {
                 let today = r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1
@@ -1679,6 +1685,19 @@ public enum HistoricalEvents {
         let code = choicesArr.isEmpty ? "ack" : (choicesArr[safeIdx].effectCode.optionalString ?? "ack")
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
+        if !alreadyResolved, (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
+           ["chunqiu_632bce", "zhanguo_260bce", "hanwu_133bce", "wudai_936"].contains(r.regimes.historicalScenarioId.optionalString ?? ""),
+           let currentEvent = eventById[curId], let reason = HistoricalParticipants.reason(r, for: currentEvent) {
+            if r.regimes.obsoleteEvents.isNull { r.regimes.obsoleteEvents = .object() }
+            r.regimes.obsoleteEvents[curId] = r.world.day.clone()
+            if let ev = eventById[curId] { noteDivergence(r, event: ev, day: r.world.day.asInt, reason: reason) }
+            if r.regimes.eventQueue.isArray && !r.regimes.eventQueue.asArray.isEmpty {
+                let queued = r.regimes.eventQueue.asArray
+                r.regimes.pendingEvent = queued[0]
+                r.regimes.eventQueue = .array(Array(queued.dropFirst()))
+            }
+            return (true, reason)
+        }
         if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
             recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: true)
         }

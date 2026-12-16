@@ -341,13 +341,13 @@ extension HistoricalScenarios {
     private static let chunqiu632BCE = HistoricalScenario(
         id: "chunqiu_632bce",
         title: "春秋争霸 · 城濮之战",
-        subtitle: "晋文复国退避三舍 · 晋楚争霸中原",
+        subtitle: "楚围宋，晋救宋 · 诸侯何时参战",
         region: .huaxia,
         year: -632,
         startMonth: 4,
         startDay: 1,
         eraName: "周襄王二十年",
-        description: "公元前632年，重耳历尽十九年流亡归国即位晋文公，值楚成王令子玉大举围宋。晋军履行诺言退避三舍诱敌深入，于城濮与楚军展开决定百年中原霸权的决战；秦穆公虎视关中，齐宋郑鲁燕吴越各怀经略。",
+        description: "鲁僖公二十八年（前632年）四月，重耳归晋即位已数年。楚军自去年冬天围宋，宋使再向晋侯告急。晋已入曹，郑曾送兵助楚。晋侯肯不肯出兵，楚令尹子玉愿不愿收兵，将决定齐、秦会否参加城濮之战。",
         author: "列国纪 M3+ 资料片",
         isOfficial: true,
         provinceCount: 220,
@@ -427,7 +427,7 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 118.18, lat: 39.63, provinceName: "无终", weight: 1.1),
                 ],
-                rulerName: "姬庄", rulerTitle: "燕襄公", rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 76
+                rulerName: "燕襄公", rulerTitle: "燕襄公", rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 76
             ),
             HistoricalNationSpec(
                 id: "wu_632", name: "吴国", shortName: "吴", color: "#2E6F95",
@@ -436,7 +436,7 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "金陵", weight: 1.15),
                 ],
-                rulerName: "姬去齐", rulerTitle: "吴君", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 76
+                rulerName: "吴君（名待考）", rulerTitle: "吴君", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 76
             ),
             HistoricalNationSpec(
                 id: "yue_632", name: "越国", shortName: "越", color: "#4D8B55",
@@ -445,17 +445,13 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 120.16, lat: 30.27, provinceName: "钱塘", weight: 1.1),
                 ],
-                rulerName: "姒无壬", rulerTitle: "越君", rulerMilitary: 76, rulerAdmin: 74, rulerDiplo: 72, rulerCharisma: 78
+                rulerName: "越君（名待考）", rulerTitle: "越君", rulerMilitary: 76, rulerAdmin: 74, rulerDiplo: 72, rulerCharisma: 78
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "chu_632", defenderId: "song_632", casusBelli: "城濮前哨·楚军围宋"),
-            HistoricalWarSpec(attackerId: "jin_632", defenderId: "chu_632", casusBelli: "城濮争霸之战"),
+            HistoricalWarSpec(attackerId: "chu_632", defenderId: "song_632", casusBelli: "楚军围宋")
         ],
-        openingAlliances: [
-            HistoricalAllianceSpec(name: "尊王攘夷盟约", memberIds: ["jin_632", "song_632", "qi_632", "qin_632"]),
-            HistoricalAllianceSpec(name: "楚郑南盟", memberIds: ["chu_632", "zheng_632"]),
-        ],
+        openingAlliances: [],
         tags: ["春秋", "华夏", "晋楚争霸", "M3+资料片"],
         rebelMode: "historical",
         eraOverride: "antiquity"
@@ -471,7 +467,7 @@ extension HistoricalScenarios {
         startMonth: 6,
         startDay: 1,
         eraName: "汉武帝元光二年",
-        description: "公元前133年，历经文景之治积蓄七十年国力的大汉帝国终结和亲屈辱，汉武帝刘彻发兵马邑揭开汉匈百年战略决战序幕。卫青、霍去病将星璀璨，张骞西使凿空丝路，南越、闽越与卫满朝鲜皆在汉家视野之中。",
+        description: "公元前133年，韩安国统率诸将伏兵马邑。和亲关系面临破裂，张骞尚未返汉。西域诸国合并参演，闽越一方包括越繇王与东越王。",
         author: "列国纪 M3+ 资料片",
         isOfficial: true,
         provinceCount: 250,
@@ -555,12 +551,10 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 79.92, lat: 37.11, provinceName: "于阗", weight: 1.2),
                     HistoricalAnchor(lon: 89.19, lat: 42.95, provinceName: "楼兰", weight: 1.05),
                 ],
-                rulerName: "安归", rulerTitle: "国主", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
+                rulerName: "西域诸国", rulerTitle: "诸部代表", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
             ),
         ],
-        openingWars: [
-            HistoricalWarSpec(attackerId: "han_133", defenderId: "xiongnu_133", casusBelli: "马邑启衅·汉匈大决战"),
-        ],
+        openingWars: [],
         openingAlliances: [],
         tags: ["西汉", "汉武帝", "河西走廊", "丝绸之路", "M3+资料片"],
         rebelMode: "historical",
@@ -571,13 +565,13 @@ extension HistoricalScenarios {
     private static let wudai936 = HistoricalScenario(
         id: "wudai_936",
         title: "五代十国 · 燕云风云",
-        subtitle: "石敬瑭割燕云十六州 · 中原乱世十国并立",
+        subtitle: "晋阳受册 · 江都与金陵",
         region: .huaxia,
         year: 936,
-        startMonth: 11,
-        startDay: 1,
+        startMonth: 12,
+        startDay: 15,
         eraName: "后晋天福元年",
-        description: "公元936年冬，河东节度使石敬瑭借契丹铁骑入主中原建号后晋，割让燕云十六州致使华北门户洞开。江南杨吴由徐知诰（李昪）摄政即将禅代为南唐，巴蜀后蜀安居天府，钱氏吴越保境安民，契丹正雄视中原。",
+        description: "936 年冬，石敬瑭在晋阳受契丹册立，许让燕云十六州。杨溥在江都，徐知诰坐镇金陵。开局取受册后的局势，日期为推演起点。后唐余部未单列，中原与燕云按后续格局合并展示。",
         author: "列国纪 M3+ 资料片",
         isOfficial: true,
         provinceCount: 240,
@@ -585,14 +579,14 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "later_jin_936", name: "后晋", shortName: "晋", color: "#7B4B2A",
                 culture: "chinese", religion: "confucian", polity: "Empire", style: "despotism",
-                capitalLon: 114.31, capitalLat: 34.80, capitalName: "汴京",
+                capitalLon: 112.48, capitalLat: 37.72, capitalName: "晋阳",
                 anchors: [
                     HistoricalAnchor(lon: 112.45, lat: 34.62, provinceName: "洛阳", weight: 1.3),
-                    HistoricalAnchor(lon: 112.55, lat: 37.87, provinceName: "晋阳", weight: 1.35),
+                    HistoricalAnchor(lon: 114.31, lat: 34.80, provinceName: "汴州", weight: 1.35),
                     HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "京兆", weight: 1.25),
                     HistoricalAnchor(lon: 117.00, lat: 36.65, provinceName: "济南", weight: 1.15),
                 ],
-                rulerName: "石敬瑭", rulerTitle: "高祖皇帝", rulerMilitary: 80, rulerAdmin: 72, rulerDiplo: 66, rulerCharisma: 72
+                rulerName: "石敬瑭", rulerTitle: "后晋皇帝", rulerMilitary: 80, rulerAdmin: 72, rulerDiplo: 66, rulerCharisma: 72
             ),
             HistoricalNationSpec(
                 id: "liao_936", name: "契丹", shortName: "契丹", color: "#B8860B",
@@ -603,19 +597,19 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 113.30, lat: 40.08, provinceName: "云州", weight: 1.3),
                     HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "辽阳", weight: 1.2),
                 ],
-                rulerName: "耶律德光", rulerTitle: "太宗皇帝", rulerMilitary: 92, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 88
+                rulerName: "耶律德光", rulerTitle: "契丹皇帝", rulerMilitary: 92, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 88
             ),
             HistoricalNationSpec(
                 id: "southern_tang_936", name: "南吴", shortName: "吴", color: "#2D6A4F",
                 culture: "chinese", religion: "confucian", polity: "Kingdom", style: "dynasty",
-                capitalLon: 118.78, capitalLat: 32.06, capitalName: "江宁",
+                capitalLon: 119.41, capitalLat: 32.39, capitalName: "江都",
                 anchors: [
-                    HistoricalAnchor(lon: 119.41, lat: 32.39, provinceName: "扬州", weight: 1.25),
+                    HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "金陵", weight: 1.25),
                     HistoricalAnchor(lon: 115.86, lat: 28.68, provinceName: "洪州", weight: 1.2),
                     HistoricalAnchor(lon: 117.28, lat: 31.86, provinceName: "庐州", weight: 1.15),
                 ],
-                rulerName: "杨溥", rulerTitle: "睿皇帝", rulerMilitary: 62, rulerAdmin: 70, rulerDiplo: 76, rulerCharisma: 74,
-                headOfGovernment: "徐知诰", headOfGovernmentTitle: "齐王摄政"
+                rulerName: "杨溥", rulerTitle: "吴帝", rulerMilitary: 62, rulerAdmin: 70, rulerDiplo: 76, rulerCharisma: 74,
+                headOfGovernment: "徐知诰", headOfGovernmentTitle: "大元帅"
             ),
             HistoricalNationSpec(
                 id: "later_shu_936", name: "后蜀", shortName: "蜀", color: "#7F4F24",
@@ -652,7 +646,7 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 108.32, lat: 22.82, provinceName: "邕州", weight: 1.15),
                 ],
-                rulerName: "刘龑", rulerTitle: "高祖皇帝", rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 76
+                rulerName: "刘龑", rulerTitle: "南汉皇帝", rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 76
             ),
             HistoricalNationSpec(
                 id: "min_936", name: "闽国", shortName: "闽", color: "#3A86FF",
@@ -661,7 +655,7 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 118.59, lat: 24.91, provinceName: "泉州", weight: 1.1),
                 ],
-                rulerName: "王继鹏", rulerTitle: "闽康宗", rulerMilitary: 68, rulerAdmin: 70, rulerDiplo: 72, rulerCharisma: 68
+                rulerName: "王昶", rulerTitle: "闽帝", rulerMilitary: 68, rulerAdmin: 70, rulerDiplo: 72, rulerCharisma: 68
             ),
             HistoricalNationSpec(
                 id: "jingnan_936", name: "荆南", shortName: "荆南", color: "#8D99AE",

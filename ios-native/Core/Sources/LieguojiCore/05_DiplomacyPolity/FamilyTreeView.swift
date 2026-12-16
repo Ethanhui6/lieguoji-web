@@ -8,6 +8,7 @@ public struct FamilyTree: Decodable, Sendable {
         public let name: String
         public let female: Bool
         public let age: Double
+        public let ageEvidence: String?
         public let alive: Bool
         public let father: Int
         public let mother: Int
@@ -24,13 +25,13 @@ public struct FamilyTree: Decodable, Sendable {
 
         public init(id: Int, name: String, female: Bool = false, age: Double = 0, alive: Bool = true, father: Int = 0, mother: Int = 0,
                     spouse: Int = 0, title: String = "", traits: [String] = [], skills: [Double] = [50, 50, 50, 50],
-                    natalHouse: String = "", collateral: Bool = false, branchTitle: String = "") {
+                    natalHouse: String = "", collateral: Bool = false, branchTitle: String = "", ageEvidence: String? = nil) {
             self.id = id; self.name = name; self.female = female; self.age = age.isFinite ? age : 0; self.alive = alive
             self.father = father; self.mother = mother; self.spouse = spouse; self.title = title; self.traits = traits
             self.skills = skills.count == 4 ? skills.map { $0.isFinite ? $0 : 0 } : [50, 50, 50, 50]
-            self.natalHouse = natalHouse; self.collateral = collateral; self.branchTitle = branchTitle
+            self.natalHouse = natalHouse; self.collateral = collateral; self.branchTitle = branchTitle; self.ageEvidence = ageEvidence
         }
-        enum Keys: String, CodingKey { case id, name, female, age, alive, father, mother, spouse, title, traits, skills, natalHouse, collateral, branchTitle }
+        enum Keys: String, CodingKey { case id, name, female, age, alive, father, mother, spouse, title, traits, skills, natalHouse, collateral, branchTitle, ageEvidence }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             func int(_ k: Keys) -> Int {
@@ -51,7 +52,8 @@ public struct FamilyTree: Decodable, Sendable {
                       skills: (try? c.decodeIfPresent([Double].self, forKey: .skills)) ?? [50, 50, 50, 50],
                       natalHouse: (try? c.decodeIfPresent(String.self, forKey: .natalHouse)) ?? "",
                       collateral: (try? c.decodeIfPresent(Bool.self, forKey: .collateral)) ?? false,
-                      branchTitle: (try? c.decodeIfPresent(String.self, forKey: .branchTitle)) ?? "")
+                      branchTitle: (try? c.decodeIfPresent(String.self, forKey: .branchTitle)) ?? "",
+                      ageEvidence: try? c.decodeIfPresent(String.self, forKey: .ageEvidence))
         }
     }
 

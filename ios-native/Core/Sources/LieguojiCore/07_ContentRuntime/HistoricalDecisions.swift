@@ -58,7 +58,7 @@ extension HistoricalEvents {
                 seats.append((nation, name, person))
             }
         }
-        let otherNames = ["honnoji_1582": "织田信忠", "mawei_mutiny_756": "杨国忠"]
+        let otherNames = ["honnoji_1582": "织田信忠", "mawei_mutiny_756": "杨国忠", "v652_cq_song_relief": "成得臣"]
         let others = otherNames[id].map { expected in
             r.kin.persons.objectValues.filter { $0.isAlive.isTruthy && $0.identity.name.optionalString == expected }
         } ?? []

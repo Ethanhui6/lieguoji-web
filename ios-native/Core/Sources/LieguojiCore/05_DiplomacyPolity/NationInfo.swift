@@ -31,7 +31,7 @@ extension NativeEngine {
         c.centralIncome = JS(Offices.centralIncome(r, id))
         c.offices = .array(Offices.central.map { office in
             let e = JS.object(); e.office = JS(office)
-            if let p = Offices.holder(r, id, office, sid) { e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0); e.fit = JS(Offices.suitabilityOfHolder(p, office)); e.person = JS(p.id.optionalNumber ?? -1) }
+            if let p = Offices.holder(r, id, office, sid) { e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0); e["ageEvidence"] = p["historicalAgeEvidence"]; e.fit = JS(Offices.suitabilityOfHolder(p, office)); e.person = JS(p.id.optionalNumber ?? -1) }
             else { e.name = JS(""); e.age = JS(0); e.fit = JS(0) }
             return e
         })
@@ -63,6 +63,7 @@ extension NativeEngine {
         c.commanders = .array(assignments.filter { $0.officeId.optionalString == "WarCommander" }.compactMap { a -> JS? in
             guard let holder = a.holderId.optionalNumber, let p = People.person(r, Int(holder)) else { return nil }
             let e = JS.object(); e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0)
+            e["ageEvidence"] = p["historicalAgeEvidence"]
             let enemy = r.people.nations.objectEntries.first { $0.1.id.safeOptionalInt == a.scopeId.safeOptionalInt }?.0
             e.enemy = JS(nationIndex(enemy)); e.person = JS(p.id.asInt); return e
         })
@@ -210,6 +211,7 @@ extension NativeEngine {
             ruler.name = JS(Self.displayPersonName(p))
             ruler.title = JS(People.rulerTitle(culture: civ.cultureId.optionalString ?? "", polity: civ.polity.optionalString ?? "", religion: civ.religionId.optionalString ?? "", gender: p.gender.safeOptionalInt ?? 0))
             ruler.age = JS(p.age.optionalNumber ?? 0)
+            ruler["ageEvidence"] = p["historicalAgeEvidence"]
             ruler.female = JS(p.gender.optionalNumber == 1)
             // For the editor (tap the ruler): id, traits and base skills.
             ruler.id = JS(leaderId.asInt)
@@ -764,6 +766,7 @@ extension NativeEngine {
         v.role = JS(role); v.id = JS(p.id.optionalNumber ?? -1)
         v.name = JS(Self.displayPersonName(p))
         let age = p.age.optionalNumber ?? 0
+        v["ageEvidence"] = p["historicalAgeEvidence"]
         v.age = JS(age.isFinite ? min(200, max(0, age)) : 0); v.female = JS(p.gender.optionalNumber == 1)
         // 容错：特质表只取字符串项，能力值只取有限数（异常存档不应让人物页、族谱闪退）。
         let traits: [JS] = { if case .array(let a) = p.traits.storage { return a }; return [] }()

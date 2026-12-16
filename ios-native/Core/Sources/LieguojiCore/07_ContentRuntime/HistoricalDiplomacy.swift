@@ -29,6 +29,21 @@ public enum HistoricalDiplomacy {
 
     // 防务协定进入双边条约表。军援与对峙为开局背景说明，不写成军事同盟。
     private static let backgrounds: [String: [Background]] = [
+        "chunqiu_632bce": [
+            Background("jin_632", "song_632", "求援", "宋人向晋侯告急，晋尚未与楚直接交战"),
+            Background("jin_632", "chu_632", "争端对峙", "晋已入曹，楚以恢复曹、卫为解宋之围的条件"),
+            Background("jin_632", "qi_632", "敛盂之盟", "二月晋齐订盟，齐军尚未参加城濮之战"),
+            Background("song_632", "qin_632", "外交接触", "宋争取秦出面交涉，是否会师另议"),
+            Background("chu_632", "zheng_632", "军援协助", "郑伯三月赴楚送兵，未与晋齐秦宋分别宣战")
+        ],
+        "zhanguo_260bce": [
+            Background("zhao", "han", "上党归属", "韩地上党转归赵国，秦赵交兵，韩军未随赵自动出战"),
+            Background("zhao", "wei", "救援未定", "平原君与信陵君有姻亲，魏王尚未决定遣军")
+        ],
+        "hanwu_133bce": [
+            Background("han_133", "xiongnu_133", "边市争端", "马邑已设伏，和亲关系面临破裂"),
+            Background("han_133", "xiyu_133", "使团在途", "张骞首次出使尚未归汉，诸国各有立场")
+        ],
         "chu_han_206bce": [
             Background("han_liu", "yong_qin", "争端对峙", "章邯受封雍王，阻隔汉军出关"),
             Background("han_liu", "sai_qin", "争端对峙", "司马欣受封塞王，驻守栎阳"),
@@ -118,7 +133,7 @@ public enum HistoricalDiplomacy {
     static func explicitOpeningPairs(_ r: JS, scenario: HistoricalScenario) -> Bool {
         guard scenario.isOfficial, (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return false }
         switch scenario.id {
-        case "chu_han_206bce", "napoleon_1812", "ww1_1914", "ww2_europe_1939", "korean_1950", "modern_2025",
+        case "zhanguo_260bce", "hanwu_133bce", "chunqiu_632bce", "chu_han_206bce", "napoleon_1812", "ww1_1914", "ww2_europe_1939", "korean_1950", "modern_2025",
              "sengoku_1560", "thirty_years_1618", "seven_years_1756", "china_1937", "barbarossa_1941",
              "ww2_asia_1941", "pacific_1941", "europe_1944": return true
         default: return false
@@ -153,7 +168,15 @@ public enum HistoricalDiplomacy {
         let alliance = Vassals.allianceOf(r, nationId)
         let members = Set(alliance?.members.asArray.map(\.asString) ?? [])
         let defense = Set(DiplomacyDeep.defensePartners(r, of: nationId))
-        let background = backgrounds[scene] ?? []
+        let spring = scene == "chunqiu_632bce"
+        let showOpening = !spring || ((r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643 &&
+            HistoricalEra.displayYear(r) == -632 && (r.life.currentDate.month.safeOptionalInt ?? 4) <= 4 &&
+            r.regimes["historyChoices"]["cq632_retreat_three_she"].isNull)
+        let isWei = scene == "zhanguo_260bce", isHan = scene == "hanwu_133bce"
+        let ancientOpening = !(isWei || isHan) || ((r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643 &&
+            HistoricalEra.displayYear(r) == (isWei ? -260 : -133) &&
+            r.regimes["historyChoices"][isWei ? "changping_260bce" : "v652_hw_mayi"].isNull)
+        let background = showOpening && ancientOpening ? (backgrounds[scene] ?? []) : []
         var result = [Link]()
         for n in r.world.nations.asArray {
             let other = n.id.asString
@@ -178,7 +201,7 @@ public enum HistoricalDiplomacy {
             } else if HistoricalEvents.isPermanentNeutral(r, nationId: other) {
                 kind = "武装中立"
                 note = "当前保持中立"
-            } else if scene == "napoleon_1812", DiplomacyDeep.hasTreaty(r, nationId, other, kind: "pact") {
+            } else if spring || scene == "napoleon_1812", DiplomacyDeep.hasTreaty(r, nationId, other, kind: "pact") {
                 kind = "互不侵犯"
                 note = "双方已签订互不侵犯条约"
             } else if let bg, bg.kind != "防务协定" || scene == "ww1_1914" {
@@ -202,6 +225,38 @@ public enum HistoricalDiplomacy {
 
     /// 史实转向也尊重玩家达成的停战、互不侵犯及已存在的同盟。
     static func turnBlocked(_ r: JS, event: String) -> String? {
+        // 城濮、围郑各有两支应邀的军队，不能只检查事件牌上的主角。
+        // 任一方已和解或结盟，就不再以原班人马发动这场战事。
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
+           ["chunqiu_632bce", "zhanguo_260bce", "hanwu_133bce"].contains(r.regimes.historicalScenarioId.optionalString ?? "") {
+            let participants: [String]
+            let opponent: String
+            switch event {
+            case "xinlingjun_qiefu_257bce": participants = ["wei"]; opponent = "qin"
+            case "handan_siege_relief_257bce": participants = ["chu"]; opponent = "qin"
+            case "five_states_hezhong_247bce": participants = ["wei", "han", "zhao", "chu", "yan"]; opponent = "qin"
+            case "v652_hw_mayi": participants = ["han_133"]; opponent = "xiongnu_133"
+            case "hw133_nanyue_campaign": participants = ["han_133"]; opponent = "nanyue_133"
+            case "v3885_hw_wiman_joseon": participants = ["han_133"]; opponent = "wiman_133"
+            case "cq632_retreat_three_she", "v3885_cq_battle_of_bi": participants = ["jin_632"]; opponent = "chu_632"
+            case "v652_cq_chengpu": participants = ["qi_632", "qin_632"]; opponent = "chu_632"
+            case "v652_cq_xinzheng": participants = ["jin_632", "qin_632"]; opponent = "zheng_632"
+            case "cq632_qin_xiao_ambush": participants = ["jin_632"]; opponent = "qin_632"
+            case "v652_cq_chu_zheng": participants = ["chu_632"]; opponent = "zheng_632"
+            case "cq632_wu_yue_rivalry": participants = ["wu_632"]; opponent = "yue_632"
+            default: return nil
+            }
+            guard let b = HistoricalEvents.nationId(r, specId: opponent) else { return "对方已不在场。" }
+            for spec in participants {
+                guard let a = HistoricalEvents.nationId(r, specId: spec) else { return "参战方已不在场。" }
+                if (Wars.relation(r, a, b)?.truceUntilDay.safeOptionalInt ?? 0) > r.world.day.asInt ||
+                    DiplomacyDeep.hasTreaty(r, a, b, kind: "pact") ||
+                    DiplomacyDeep.defensePartners(r, of: a).contains(b) || Alliances.areAllies(r, a, b) {
+                    return "参战方之间仍有停战、互不侵犯或同盟约定。"
+                }
+            }
+            return nil
+        }
         let pair: (String, String)
         switch event {
         case "v39_ch_02_chencang": pair = ("han_liu", "yong_qin")

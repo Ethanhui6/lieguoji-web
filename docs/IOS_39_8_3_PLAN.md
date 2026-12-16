@@ -1,5 +1,28 @@
 # 《列国纪》开发主计划
 
+<a id="batch652"></a>
+
+## 接续十版 · 42.4.4 至 42.5.3（构建 643–652）｜当事人、争端和真实地理
+
+**先看实测**　42.4.3 已一次推送到 [5a6dcabf](https://github.com/Ethanhui6/lieguoji-web/commit/5a6dcabf5fe6ff94efd0033136cb2335d4555686)，[自动验收与制包](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49597453534)进行中。逐一重建 38 局后，538 座城标落点可以点选，但有 28 处离录入原点超过 3 公里。912 个事件编号中 8 个兼容旧档，904 个进入新局。名册仍有 66 位领袖的开局年龄写作 44 岁却未列生年。春秋剧本的事件会把跨度数代的情节集中在开局君主身上。七位君主年龄相同，且直接交战由写入的两对扩大到八对。缺少文件时，图片读取程序仍可能按文件名猜测一张错代的图。
+
+**排期与实际分工**　先向反重力说明问题，Gemini 4 Neon XHigh 查阅主树、旧图和验收记录后回传十版建议。下表按主树复核后的顺序安排。待考、集体政权、合并阵营分别处理。同一位人物有史料才写入生年，游戏采用的年龄不作为史实。反重力在已有界面分支交付界面与检查程序，主会话审核、整合、验收。此批开发期间不逐版推送，待十版实装验收并确认前批安装包后再统一推一次。
+
+| 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度 |
+|---|---|---|---|
+| **42.4.4 / 643** | 春秋围宋、救宋与城濮参战各有前因。古代人物区分确切生年、估龄与待考，纠正跨代任职。 | Codex 管 history-roster-652、history-chengpu-652、HistoricalDiplomacy、HistoricalRoster、NationInfo。反重力管 HistoryRosterLabel 和探针，主树接入 NationSheet。 | 本地完成。春秋开局交战 8 对改为 1 对。五代、战国、汉武分步校订。38 项 Swift、47 项 Node 通过，已复读两份 642 春秋旧档。未推送。 |
+| **42.4.5 / 644** | 日本战国按 24 家分别核对家臣、继承、地域争端，改善近畿密集城标点选。 | Codex 管 HistoricalScenarios、HistoricalTransitions、名册与外交。反重力管 AtlasSiteLabels、RegionalAtlasView。 | 待做。逐家列明依据与空缺，三档复测琵琶湖、濑户内、近畿，另做触控验收。 |
+| **42.4.6 / 645** | 甲午宗藩关系与直接交战分开。修订明清、鸦片战争、军阀、北伐、解放战争的名册与争端。 | Codex 管 HistoricalScenariosExpansionV22/V23、HistoricalParticipants 和名册。反重力管 DiplomacySheets。 | 待做。重点复测甲午、北伐开战双方和当事人入场时间。 |
+| **42.4.7 / 646** | 法国总统、内阁与自由法国按当时执政者交接，补世界各剧本有据可查的在任者和生年。 | Codex 管 HistoricalTransitions、HistoricalParticipants、名册。反重力管 NationSheet 和人物显示探针。 | 待做。逐条追查 66 条年龄，区分有史料、估计和集体政权。复测 1936–1940 内阁改线后读档。 |
+| **42.4.8 / 647** | 不让某一选项误开另一分支，区分具体日期、月和年。旧档失去前件时给出可理解的原因。 | Codex 管 HistoricalEvents、HistoricalEventEngineV2、ContentPackRuntime。反重力管 ChronicleSheets、HistoryNoticeText。 | 待做。重算全目录，验证多选项、跨剧本和早期存档。 |
+| **42.4.9 / 648** | 缺失事件图不再借用其他朝代的画面，为有依据的事件补入馆藏图。 | Codex 管 HistoricalIllustration、EventArt 和来源清单。反重力管 HistoricalEventModal 图像加载。 | 待做。逐项查来源与使用许可，测空键、缺档、热包和跨事件切换。 |
+| **42.5.0 / 649** | 收窄哈瓦那、首尔等城偏移，核对其余斯德哥尔摩、海参崴及香港原点。 | Codex 管 NativeCreation、RegionalPlayfield 和 HistoryCapitalSitesProbe。反重力管 RegionalAtlasView。 | 待做。对比 538 座原点和实际落点，逐档验归属、点选、相邻行军。 |
+| **42.5.1 / 650** | 区分现代阵营和真实主权边界，细化柏林分区与两部亚太剧本的马尼拉。 | Codex 管政区编译、RegionalHistoricalExtent 和 HistoricalBoundarySources。反重力管 HistoricalWorkshopViews。 | 待做。三档核实合并地区是否被误标为领土，检查未参演地区和原有战役。 |
+| **42.5.2 / 651** | 修复北欧分州与1914 年边界资料冲突，按时期校对亚洲、欧洲、世界和日本据点水陆。 | Codex 管 Regions、HistoricalBoundarySites 和边界编译。反重力管 ProvinceSheet 和地图详览。 | 待做。回查北欧三档 4、7、8 格，逐类解释标准图 510 处留白。 |
+| **42.5.3 / 652** | 竖屏开局能更清楚地看到世界全图，长标题和历史横幅不遮挡关键信息。 | Codex 管 RegionalOpeningCamera、测试与发布。反重力管 Render/MapView、RegionalAtlasView 和 ShotTour。 | 待做。横竖屏查看日本、欧洲、世界与事件横幅，十版统一核对与发布。 |
+
+[返回 42.3.4 至 42.4.3 的详细记录和验证范围](#batch642)
+
 <a id="batch642"></a>
 
 ## 本批十版 · 42.3.4 至 42.4.3（构建 633–642）｜家族、政权与历史分支

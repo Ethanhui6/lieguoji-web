@@ -561,7 +561,7 @@ struct FamilyTreeSheet: View {
             .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
         }
         .sheet(item: $ageEdit) { m in
-            NumberEditSheet(title: m.name + "的年龄", unit: "岁", value: m.age, range: 0...110) { v in
+            NumberEditSheet(title: m.name + "的局内年龄", unit: "岁", value: m.age, range: 0...110) { v in
                 ageEdit = nil
                 let age = Int(v.rounded())
                 perform { (await model.renamePerson(m.id, first: nil, last: nil, age: age), "\(m.name)已改为\(age)岁") }
@@ -801,7 +801,7 @@ struct FamilyTreeSheet: View {
                         .background(Theme.goldWash, in: Capsule())
                 }
                 Spacer(minLength: 4)
-                Text(sp.alive ? "\(sp.female ? "女" : "男") · \(Int(sp.age))" : "已故")
+                Text(sp.alive ? "\(sp.female ? "女" : "男") · \(HistoryRosterLabel.age(sp.age, evidence: sp.ageEvidence))" : "已故")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
             }
@@ -832,7 +832,7 @@ struct FamilyTreeSheet: View {
                     if !m.title.isEmpty { Text(m.title).font(Theme.caption).foregroundStyle(Theme.seal).lineLimit(1) }
                     Spacer(minLength: 4)
                     if let s = tree.spouse(of: m) { Text("配 \(s.name)").font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1) }
-                    Text(m.alive ? "\(m.female ? "女" : "男") · \(Int(m.age))" : "已故").font(Theme.label).foregroundStyle(Theme.ink2).fixedSize()
+                    Text(m.alive ? "\(m.female ? "女" : "男") · \(HistoryRosterLabel.age(m.age, evidence: m.ageEvidence))" : "已故").font(Theme.label).foregroundStyle(Theme.ink2).fixedSize()
                     if m.alive { InkIcon(glyph: .chevronRight, size: 12, weight: 1.7).foregroundStyle(Theme.seal.opacity(busy ? 0.3 : 0.7)) }
                 }
                 let parentNote: String? = showParent ? tree.parent(of: m).map { "\($0.female ? "母" : "父") \($0.name)" } : nil
@@ -860,7 +860,7 @@ struct FamilyTreeSheet: View {
     /// 族谱操作 on a living member.
     private func actions(_ m: FamilyTree.Member, _ tree: FamilyTree) -> PressMenu {
         var items = [PressMenuItem(title: "修改姓名、能力与天赋", symbol: "slider.horizontal.3") {
-            editing = NationInfo.Person(id: m.id, role: m.title.isEmpty ? (m.id == tree.head ? "家主" : m.id == tree.heir ? "继承人" : "族人") : m.title, name: m.name, age: m.age, female: m.female, traits: m.traits, skills: m.skills)
+            editing = NationInfo.Person(id: m.id, role: m.title.isEmpty ? (m.id == tree.head ? "家主" : m.id == tree.heir ? "继承人" : "族人") : m.title, name: m.name, age: m.age, female: m.female, traits: m.traits, skills: m.skills, ageEvidence: m.ageEvidence)
         }, PressMenuItem(title: "设定年龄", symbol: "calendar") { ageEdit = m }]
         if !m.collateral && m.id != tree.head {
             items.append(PressMenuItem(title: "立为家主", symbol: "crown") { act(m, "promoteHead", "\(m.name)已立为家主") })
@@ -874,7 +874,7 @@ struct FamilyTreeSheet: View {
         items.append(PressMenuItem(title: "处死", symbol: "xmark.seal", destructive: true) { act(m, "kill", "\(m.name)已被处死") })
         let roleLabel = m.title.isEmpty ? (m.id == tree.head ? "家主" : m.id == tree.heir ? "继承人" : m.collateral ? "旁系" : "族人") : m.title
         let sk = m.skills.count >= 4 ? " · 魅\(Int(m.skills[0])) 军\(Int(m.skills[1])) 外\(Int(m.skills[2])) 政\(Int(m.skills[3]))" : ""
-        return PressMenu(title: m.name, subtitle: "\(roleLabel) · \(m.female ? "女" : "男") \(Int(m.age)) 岁\(sk)", items: items)
+        return PressMenu(title: m.name, subtitle: "\(roleLabel) · \(m.female ? "女" : "男") \(HistoryRosterLabel.age(m.age, evidence: m.ageEvidence))\(sk)", items: items)
     }
     private func act(_ m: FamilyTree.Member, _ action: String, _ success: String) {
         perform { (await model.familyAction(m.id, action: action), success) }

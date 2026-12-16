@@ -7,9 +7,9 @@
       "kind": "events",
       "packId": "official_events_v1",
       "coreEventCount": 454,
-      "v23EventCount": 434,
-      "bytes": 1151327,
-      "sha256": "32fbef43b38cd9c816e7fb545b4d1857b3c12b6e5c6e4876b7aa4df105e5a4d5"
+      "v23EventCount": 447,
+      "bytes": 1167582,
+      "sha256": "444446b4dcf20e796f0f85000abb51cbf18f21f5a26d2ba57399c2dfa320d356"
     },
     {
       "file": "historical_roster_v1.lgcp",
@@ -17,9 +17,9 @@
       "packId": "official_roster_v1",
       "scenarioCount": 38,
       "nationCount": 538,
-      "bytes": 1139390,
-      "sha256": "70bb8ce4f133120c6b80dff03df8b3321f0433f1ce1d7a1826012b2dd5f4131c"
+      "bytes": 1160509,
+      "sha256": "ccad55a91acd5fc0237873f4c2fa64a1db8ff72b8d256c0b8a5fe60275c84260"
     }
   ],
-  "generatedAt": "2026-12-16T06:55:57.999Z"
+  "generatedAt": "2026-12-16T07:30:23.628Z"
 }

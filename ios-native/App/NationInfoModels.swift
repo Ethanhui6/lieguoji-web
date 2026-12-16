@@ -7,6 +7,7 @@ import LieguojiCore
 struct NationInfo: Decodable {
     struct Ruler: Decodable {
         let name: String; let title: String; let age: Double
+        var ageEvidence: String? = nil
         var female: Bool? = nil; var id: Int? = nil; var traits: [String]? = nil; var skills: [Double]? = nil
         var styledName: String? = nil; var eraName: String? = nil; var eraYearText: String? = nil
         var honorific: String? = nil; var surnameLessImperial: Bool? = nil; var traitSummary: [String]? = nil
@@ -19,6 +20,7 @@ struct NationInfo: Decodable {
     struct Side: Decodable { let nations: [Int]; let losses: Double }
     struct War: Decodable, Identifiable { let id: Int; let casusBelli: String; let goals: [String]; let months: Double; let sides: [Side]; let side: Int; let score: Double? }
     struct Person: Decodable, Identifiable { let id: Int?; let role: String; let name: String; let age: Double; let female: Bool; let traits: [String]; let skills: [Double]
+        var ageEvidence: String? = nil
         var key: Int { id ?? -1 } }
     let name: String; let culture: String; let religion: String; let polity: String
     var baseName: String? = nil; var nameTemplate: String? = nil; var rulingSurname: String? = nil; var restorationOrdinal: String? = nil
@@ -140,8 +142,8 @@ struct NationInfo: Decodable {
     struct Truce: Decodable { let nation: Int; let years: Int; let required: Int }
     let truces: [Truce]?
     let people: [Person]?
-    struct Office: Decodable { let office: String; let name: String; let age: Double; let fit: Double; let person: Int? }
-    struct Commander: Decodable { let name: String; let age: Double; let enemy: Int; let person: Int? }
+    struct Office: Decodable { let office: String; let name: String; let age: Double; let fit: Double; let person: Int?; var ageEvidence: String? = nil }
+    struct Commander: Decodable { let name: String; let age: Double; let enemy: Int; let person: Int?; var ageEvidence: String? = nil }
     struct House: Decodable {
         let id: String?; let name: String; var surname: String? = nil; var headName: String? = nil; var keyMembers: String? = nil
         var allowFemale: Bool? = nil; let influence: Double; let provinces: Int; let ruling: Bool; var governing: Bool? = nil; var nominalRoyal: Bool? = nil

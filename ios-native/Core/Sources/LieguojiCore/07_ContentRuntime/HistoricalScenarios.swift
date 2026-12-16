@@ -2353,7 +2353,7 @@ public enum HistoricalScenarios {
             deploy("tang", cityHint: "灵武/灵州/长安", troops: 26000, name: "朔方军")
             deploy("anlushan", cityHint: "范阳/幽州/渔阳", troops: 34000, name: "范阳军")
         case "zhanguo_260bce":
-            deploy("qin", cityHint: "咸阳/长安/上党", troops: 34000, name: "白起秦国锐士主力")
+            deploy("qin", cityHint: "咸阳/长安/上党", troops: 34000, name: "王龁上党秦军")
             deploy("zhao", cityHint: "邯郸/上党/太原", troops: 30000, name: "廉颇赵国边骑军")
             deploy("chu", cityHint: "寿春/郢都/荆州", troops: 24000, name: "楚国申息之师")
         case "sengoku_1560":
@@ -2388,14 +2388,14 @@ public enum HistoricalScenarios {
             deploy("prussia_1870", cityHint: "柏林/科隆", troops: 32000, name: "毛奇普鲁士第二军团")
             deploy("france_1870", cityHint: "巴黎/梅斯/斯特拉斯堡", troops: 28000, name: "法兰西莱茵军团")
         case "chunqiu_632bce":
-            deploy("jin_632", cityHint: "太原/临汾", troops: 22000, name: "晋文公三军战车师")
-            deploy("chu_632", cityHint: "荆州/武汉", troops: 22000, name: "楚国子玉中军精锐")
+            deploy("jin_632", cityHint: "绛城/晋阳", troops: 22000, name: "晋国三军")
+            deploy("chu_632", cityHint: "郢都/襄阳", troops: 22000, name: "楚国中军")
         case "hanwu_133bce":
-            deploy("han_133", cityHint: "长安/西安/洛阳", troops: 32000, name: "卫青羽林漠南铁骑")
+            deploy("han_133", cityHint: "长安/西安/洛阳", troops: 32000, name: "韩安国马邑诸军")
             deploy("xiongnu_133", cityHint: "乌兰巴托/呼和浩特", troops: 28000, name: "单于控弦控骑主力")
         case "wudai_936":
             deploy("liao_936", cityHint: "沈阳/赤峰/北京", troops: 26000, name: "契丹皮室铁骑")
-            deploy("houjin_936", cityHint: "太原/开封", troops: 22000, name: "河东牙军")
+            deploy("later_jin_936", cityHint: "晋阳/太原/汴州", troops: 22000, name: "河东牙军")
         case "beifa_1927":
             deploy("nra_1927", cityHint: "广州/武汉/南昌", troops: 26000, name: "国民革命军第四军铁军")
             deploy("fengtian_1927", cityHint: "北京/沈阳/天津", troops: 28000, name: "安国军奉系主力")
@@ -2919,7 +2919,7 @@ public enum HistoricalScenarios {
         startMonth: 4,
         startDay: 1,
         eraName: "周赧王五十五年",
-        description: "公元前260年，秦昭襄王远交近攻、白起陈兵上党，与赵国爆发决定天下命运的长平之战。三晋合纵岌岌可危，齐楚燕虎视关东，漠北匈奴、岭南百越与西陲羌戎各据一方。",
+        description: "公元前260年，王龁进攻上党，廉颇率赵军拒秦。临阵换将、邯郸求援与信陵君合纵，将由诸侯各自抉择。匈奴、百越与羌戎各以一个阵营合并参演。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 240,
@@ -3042,7 +3042,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 101.1, lat: 42.0, provinceName: "居延", weight: 1.3),
                     HistoricalAnchor(lon: 119.0, lat: 43.2, provinceName: "大宁", weight: 1.3),
                 ],
-                rulerName: "匈奴诸部单于", rulerTitle: "单于",
+                rulerName: "匈奴诸部", rulerTitle: "诸部代表",
                 rulerMilitary: 84, rulerAdmin: 58, rulerDiplo: 62, rulerCharisma: 78,
                 rulerTraits: ["Hawkish", "Brave", "Conqueror"]
             ),
@@ -3057,7 +3057,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 105.8, lat: 21.0, provinceName: "交趾", weight: 1.3),
                     HistoricalAnchor(lon: 121.0, lat: 23.8, provinceName: "夷洲", weight: 1.2),
                 ],
-                rulerName: "百越君长", rulerTitle: "越君",
+                rulerName: "百越诸部", rulerTitle: "诸部代表",
                 rulerMilitary: 72, rulerAdmin: 66, rulerDiplo: 68, rulerCharisma: 74,
                 rulerTraits: ["NavalMastery", "BattleHardened"]
             ),
@@ -3072,7 +3072,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 100.2, lat: 25.6, provinceName: "大理", weight: 1.3),
                     HistoricalAnchor(lon: 102.7, lat: 25.0, provinceName: "滇池", weight: 1.25),
                 ],
-                rulerName: "研种羌豪", rulerTitle: "羌豪",
+                rulerName: "羌戎诸部", rulerTitle: "诸部代表",
                 rulerMilitary: 78, rulerAdmin: 56, rulerDiplo: 58, rulerCharisma: 72,
                 rulerTraits: ["Brave", "BattleHardened"]
             ),
@@ -3080,9 +3080,7 @@ public enum HistoricalScenarios {
         openingWars: [
             HistoricalWarSpec(attackerId: "qin", defenderId: "zhao", casusBelli: "长平之战 · 上党决战"),
         ],
-        openingAlliances: [
-            HistoricalAllianceSpec(name: "合纵抗秦同盟", memberIds: ["zhao", "wei", "han"]),
-        ],
+        openingAlliances: [],
         tags: ["先秦", "中国", "长平之战", "经典"],
         rebelMode: "historical",
         eraOverride: "antiquity"

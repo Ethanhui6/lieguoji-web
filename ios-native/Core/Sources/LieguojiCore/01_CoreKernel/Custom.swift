@@ -1522,6 +1522,7 @@ extension NativeEngine {
                 if case .object = lp.storage { lp.birthTime = p.birthTime.clone(); lp.age = JS(a) }
             }
             p.age = JS(a)
+            if !p["historicalAgeEvidence"].isNull { p["historicalAgeEvidence"] = JS("simulation") }
         }
         return (true, "人物已修改。")
     }

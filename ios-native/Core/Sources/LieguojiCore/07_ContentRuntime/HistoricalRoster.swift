@@ -13,6 +13,8 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var birthYear: Int?
     public var birthMonth: Int?
     public var birthDay: Int?
+    /// 来源只影响呈现。待考、估龄与合并政权仍使用原有推演时钟。
+    public var ageEvidence: String?
     /// 队列按在位前的姓名匹配本人，仅在实际继位时改用王号。
     public var accessionName: String?
     public var accessionTitle: String?
@@ -344,6 +346,7 @@ public enum HistoricalRoster {
     }
 
     static func eligible(_ r: JS, _ spec: JS) -> Bool {
+        if HistoricalWudai.blocksSuccession(r, spec: spec) { return false }
         let year = HistoricalEra.displayYear(r)
         if let first = spec.earliestYear.safeOptionalInt, first > year { return false }
         guard let birth = spec.birthYear.safeOptionalInt else { return true }
@@ -662,6 +665,7 @@ public enum HistoricalRoster {
         o.given = JS(spec.given)
         o.title = JS(spec.title)
         o.age = JS(spec.age)
+        if let evidence = spec.ageEvidence { o["ageEvidence"] = JS(evidence) }
         if let name = spec.accessionName { o["accessionName"] = JS(name) }
         if let title = spec.accessionTitle { o["accessionTitle"] = JS(title) }
         if let year = spec.birthYear { o.birthYear = JS(year) }
@@ -684,6 +688,23 @@ public enum HistoricalRoster {
     static func setBirthForAge(_ r: JS, _ p: JS, age: Int, spec: JS = .null) {
         // 只保护异常 Mod 数据。幼主、高龄大臣与延后登场者均保留实际年龄。
         let ageAtEntry = min(130, max(0, age))
+        if !spec.isNull {
+            // 年龄值也用于人物寿命，不能把推演参数反推成确切生年。
+            let evidence: String
+            switch spec["ageEvidence"].optionalString {
+            case "collective", "unknown", "estimated": evidence = spec["ageEvidence"].asString
+            default:
+                if let year = spec.birthYear.safeOptionalInt, year != 0, (-9998...9999).contains(year) {
+                    let month = spec.birthMonth.safeOptionalInt ?? 0
+                    let day = spec.birthDay.safeOptionalInt ?? 0
+                    let dated = (1...12).contains(month) && day > 0 && day <= DiplomacyCalendar.monthLength(year, month)
+                    evidence = dated ? "recorded" : "year"
+                } else {
+                    evidence = age == 44 ? "unknown" : "simulation"
+                }
+            }
+            p["historicalAgeEvidence"] = JS(evidence)
+        }
         // 角色时钟每个游戏日仅 0.1 秒。取整到 1 秒会把全体人物年龄放大十倍。
         let seconds = r.life.secondsPerDay.optionalNumber ?? 0
         let spd = seconds.isFinite && seconds > 0 ? Native.fr(seconds) : Native.fr(0.1)
@@ -1377,8 +1398,10 @@ public enum HistoricalRoster {
         let activeWars = Offices.wars(r, nationId)
         let ownedProvIndices = provinces.enumerated().compactMap { $0.element.controller.optionalString == nationId ? $0.offset + 1 : nil }
 
-        // 1812 名册明确列有外交与海军专职，不能再让他们挤占财政、首相或地方总督。
-        let preserveSpecialists = r.regimes.historicalScenarioId.optionalString == "napoleon_1812"
+        // 城濮各军将佐与告急使按任务入列，不把其他军将挪作地方官。
+        let scenarioID = r.regimes.historicalScenarioId.optionalString ?? ""
+        let keepMilitaryRoles = ["chunqiu_632bce", "hanwu_133bce", "zhanguo_260bce"].contains(scenarioID)
+        let preserveSpecialists = keepMilitaryRoles || scenarioID == "napoleon_1812"
         var chancellorFilled = false
         var stewardFilled = false
         var marshalFilled = false
@@ -1436,7 +1459,7 @@ public enum HistoricalRoster {
                 } else {
                     if !extraGuardSet { book.posts["guard"] = JS(pid); extraGuardSet = true }
                     else if !extraFrontierSet { book.posts["frontier"] = JS(pid); extraFrontierSet = true }
-                    assignGovernor(pid)
+                    if !keepMilitaryRoles { assignGovernor(pid) }
                 }
                 if !officeBook.isNull && warCmdIndex < activeWars.count {
                     Offices.appoint(ctx, "WarCommander", 2, activeWars[warCmdIndex].scopeId, pid)
@@ -1480,7 +1503,11 @@ public enum HistoricalRoster {
         }
 
         // 第二轮：若中央三公仍有空位，从未任中央官的名臣中按适配度补齐
-        if preserveSpecialists { createdList.removeAll { $0.spec.role == "Admiral" || $0.spec.role == "Diplomat" } }
+        if preserveSpecialists {
+            createdList.removeAll {
+                $0.spec.role == "Admiral" || $0.spec.role == "Diplomat" || (keepMilitaryRoles && $0.spec.role == "WarCommander")
+            }
+        }
         if !chancellorFilled, let cand = createdList.first(where: { !centralHolders.contains($0.person.id.asInt) && !governorHolders.contains($0.person.id.asInt) }) {
             if assignCentral("Chancellor", cand.person.id.asInt) {
                 chancellorFilled = true

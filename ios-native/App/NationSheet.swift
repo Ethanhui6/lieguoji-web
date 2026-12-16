@@ -832,7 +832,7 @@ struct NationSheet: View {
                 let adm = h.skills.count > 3 ? Int(h.skills[3]) : 50
                 HStack(spacing: 6) {
                     Text(ovLex.isRepublican ? "候任" : "储君").font(Theme.caption).foregroundStyle(Theme.goldDeep)
-                    Text("\(h.name)（\(Int(h.age))岁）").font(Theme.caption).foregroundStyle(Theme.ink)
+                    Text("\(h.name)（\(HistoryRosterLabel.age(h.age, evidence: h.ageEvidence))）").font(Theme.caption).foregroundStyle(Theme.ink)
                     Spacer(minLength: 4)
                     Text("武\(mil) · 政\(adm)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                 }
@@ -1263,9 +1263,9 @@ struct NationSheet: View {
                             return ""
                         }()
                         let baseRuler = (r.styledName.flatMap { $0.isEmpty ? nil : $0 }) ?? r.name
-                        let displayRuler = baseRuler + "（\(Int(r.age))岁）" + eraSuffix + (info.heads?.premierRules == true ? " · 虚位" : "")
+                        let displayRuler = baseRuler + "（\(HistoryRosterLabel.age(r.age, evidence: r.ageEvidence))）" + eraSuffix + (info.heads?.premierRules == true ? " · 虚位" : "")
                         EditRow(label: r.title, value: displayRuler) {
-                            if let id = r.id { editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50]) }
+                            if let id = r.id { editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence) }
                         }
                         if let summary = r.traitSummary, !summary.isEmpty {
                             HStack(alignment: .top, spacing: 6) {
@@ -1458,7 +1458,7 @@ struct NationSheet: View {
                         HStack(alignment: .top, spacing: 16) {
                             Button {
                                 if let r = info.ruler, let id = r.id {
-                                    editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50])
+                                    editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence)
                                 }
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
@@ -1477,7 +1477,7 @@ struct NationSheet: View {
                                     Text(info.ruler?.styledName ?? info.ruler?.name ?? "空缺")
                                         .font(Theme.serif(18)).tracking(0.8).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                                     if let r = info.ruler {
-                                        Text("\(Int(r.age)) 岁 · 点按编辑").font(Theme.sans(12)).foregroundStyle(Theme.ink2).monospacedDigit()
+                                        Text("\(HistoryRosterLabel.age(r.age, evidence: r.ageEvidence)) · 点按编辑").font(Theme.sans(12)).foregroundStyle(Theme.ink2).monospacedDigit()
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2477,7 +2477,7 @@ struct NationSheet: View {
                                 .frame(width: 70, height: 26).background(o.name.isEmpty ? Theme.wash : Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(o.name.isEmpty ? Theme.hairline : Color.clear, lineWidth: 0.75))
                             Text(o.name.isEmpty ? "空缺" : o.name).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.ink).lineLimit(1)
-                            if !o.name.isEmpty { Text("\(Int(o.age))岁").font(Theme.caption).foregroundStyle(Theme.ink2) }
+                            if !o.name.isEmpty { Text("\(HistoryRosterLabel.age(o.age, evidence: o.ageEvidence))").font(Theme.caption).foregroundStyle(Theme.ink2) }
                             Spacer(minLength: 6)
                             if !o.name.isEmpty {
                                 // Fit −1…1: how well the holder's skills suit the office.
@@ -2840,7 +2840,7 @@ struct NationSheet: View {
                         // A governor's province (the role is 总督·某州) as a small tag after the name.
                         if p.role.hasPrefix("总督·") { Text(String(p.role.dropFirst(3))).font(Theme.caption).foregroundStyle(Theme.seal).lineLimit(1) }
                         else if list.count > 1 && p.role != "君主" { Text(p.role).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1) }
-                        Text("\(p.female ? "女" : "男") · \(Int(p.age))").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                        Text("\(p.female ? "女" : "男") · \(HistoryRosterLabel.age(p.age, evidence: p.ageEvidence))").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                         Spacer()
                         if p.skills.count == 4 {
                             Text("魅\(Int(p.skills[0])) 军\(Int(p.skills[1])) 外\(Int(p.skills[2])) 政\(Int(p.skills[3]))").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()

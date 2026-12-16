@@ -74,7 +74,7 @@ struct PersonEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SheetHeader(title: person.name, subtitle: "\(person.role) · \(Int(person.age)) 岁", seal: "改")
+                SheetHeader(title: person.name, subtitle: "\(person.role) · \(HistoryRosterLabel.age(person.age, evidence: person.ageEvidence))", seal: "改")
                 SectionLabel("姓名与年岁")
                 Group2 {
                     VStack(spacing: 10) {
@@ -83,6 +83,9 @@ struct PersonEditor: View {
                             TextField("", text: $last, prompt: Text("不改").foregroundColor(Theme.ink2.opacity(0.6))).paperField()
                             Text("名").font(Theme.body).foregroundStyle(Theme.ink2).frame(width: 22)
                             TextField("", text: $first, prompt: Text("不改").foregroundColor(Theme.ink2.opacity(0.6))).paperField()
+                        }
+                        if let text = HistoryRosterLabel.caption(person.ageEvidence) {
+                            Text(text).font(Theme.caption).foregroundStyle(Theme.ink2).frame(maxWidth: .infinity, alignment: .leading)
                         }
                         PaperSlider(title: "年岁", value: $age, range: 0...100, step: 1) { "\(Int($0)) 岁" }
                     }
@@ -156,7 +159,7 @@ struct AppointSheet: View {
                             HStack(spacing: 10) {
                                 Text(ChineseNumeral.of(i + 1)).font(Theme.label).foregroundStyle(Theme.seal).frame(width: 22)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text("\(p.name)（\(p.female ? "女" : "男")，\(Int(p.age)) 岁）").font(Theme.body).foregroundStyle(Theme.ink)
+                                    Text("\(p.name)（\(p.female ? "女" : "男")，\(HistoryRosterLabel.age(p.age, evidence: p.ageEvidence))）").font(Theme.body).foregroundStyle(Theme.ink)
                                     if p.skills.count == 4 {
                                         Text("魅力 \(Int(p.skills[0])) · 军事 \(Int(p.skills[1])) · 外交 \(Int(p.skills[2])) · 行政 \(Int(p.skills[3]))").font(Theme.caption).foregroundStyle(Theme.ink2)
                                     }

@@ -48,6 +48,29 @@ enum HistoricalTransitions {
     }
 
     static func onDecision(_ r: JS, event: String, historical: Bool) {
+        if historical, event == "xinlingjun_qiefu_257bce",
+           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
+           r.regimes.historicalScenarioId.optionalString == "zhanguo_260bce",
+           let nid = HistoricalEvents.nationId(r, specId: "wei"),
+           let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0,
+           let commander = r.kin.persons.objectValues.first(where: {
+               $0.stateId.safeOptionalInt == sid && $0.identity.name.optionalString == "晋鄙" && $0.isAlive.isTruthy
+           }) {
+            People.die(r, commander)
+            return
+        }
+        if historical, event == "v652_cq_song_relief",
+           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
+           r.regimes.historicalScenarioId.optionalString == "chunqiu_632bce",
+           let nid = HistoricalEvents.nationId(r, specId: "chu_632"),
+           let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0,
+           leader(r, nid)?.identity.name.optionalString == "熊恽",
+           let commander = r.kin.persons.objectValues.first(where: {
+               $0.isAlive.isTruthy && $0.stateId.safeOptionalInt == sid && $0.identity.name.optionalString == "成得臣"
+           }) {
+            People.die(r, commander)
+            return
+        }
         if historical, let seat = accessions[event], r.regimes.historicalScenarioId.optionalString == "victorian_1836",
            !mismatch(r, event: event), let nation = HistoricalEvents.nationId(r, specId: seat.nation),
            let incumbent = leader(r, nation) {
@@ -63,6 +86,10 @@ enum HistoricalTransitions {
            let chu = HistoricalEvents.nationId(r, specId: "xichu") {
             if Vassals.overlord(r, v) == chu { Vassals.release(r, v) }
             if Alliances.areAllies(r, v, chu) { Vassals.leaveAlliance(r, v, force: true) }
+        }
+        if historical, r.regimes.historicalScenarioId.optionalString == "wudai_936" {
+            HistoricalWudai.onDecision(r, event: event)
+            return
         }
         if historical, r.regimes.historicalScenarioId.optionalString == "napoleon_1812",
            event == "treaty_of_kiel_1814", let denmark = HistoricalEvents.nationId(r, specId: "denmark"),
@@ -145,13 +172,73 @@ enum HistoricalTransitions {
         }
     }
 
+    // 按《左传》的纪月换位。没有可靠月日的只取年内执行窗口。
+    // 仅限本月在任者和名册首位同时吻合的史实局，不跨年追补或取代玩家另立的君主。
+    private static func springAutumn(_ r: JS, year: Int, month: Int) {
+        let seat: (spec: String, from: String, to: String)
+        switch (year, month) {
+        case (-628, 4): seat = ("zheng_632", "姬捷", "姬兰")
+        case (-628, 12): seat = ("jin_632", "姬重耳", "姬欢")
+        case (-627, 12): seat = ("lu_632", "姬申", "姬兴")
+        case (-626, 10): seat = ("chu_632", "熊恽", "熊商臣")
+        case (-621, 4): seat = ("qin_632", "嬴任好", "嬴罃")
+        case (-621, 8): seat = ("jin_632", "姬欢", "姬夷皋")
+        case (-620, 4): seat = ("song_632", "子王臣", "子杵臼")
+        case (-613, 5): seat = ("qi_632", "姜潘", "姜舍")
+        case (-613, 7): seat = ("chu_632", "熊商臣", "熊侣")
+        case (-613, 9): seat = ("qi_632", "姜舍", "姜商人")
+        case (-611, 11): seat = ("song_632", "子杵臼", "子鲍")
+        case (-609, 5): seat = ("qi_632", "姜商人", "姜元")
+        case (-607, 9): seat = ("jin_632", "姬夷皋", "姬黑臀")
+        case (-606, 10): seat = ("zheng_632", "姬兰", "姬夷")
+        case (-605, 6): seat = ("zheng_632", "姬夷", "姬坚")
+        case (-600, 9): seat = ("jin_632", "姬黑臀", "姬据")
+        case (-591, 7): seat = ("chu_632", "熊侣", "熊审")
+        case (-589, 8): seat = ("song_632", "子鲍", "子瑕")
+        case (-581, 6): seat = ("jin_632", "姬据", "姬寿曼")
+        default: return
+        }
+        replaceIncumbent(r, seat: seat)
+    }
+
+    private static func replaceIncumbent(_ r: JS, seat: (spec: String, from: String, to: String)) {
+        guard let nid = HistoricalEvents.nationId(r, specId: seat.spec), Vassals.alive(r, nid),
+              let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0,
+              let incumbent = leader(r, nid), incumbent.stateId.safeOptionalInt == sid,
+              incumbent.identity.name.optionalString == seat.from else { return }
+        let next = r.regimes.historicalSuccessors[nid][0]
+        guard next.name.optionalString == seat.to, HistoricalRoster.eligible(r, next) else { return }
+        if let pid = next.personId.safeOptionalInt, pid > 0 {
+            guard let heir = People.person(r, pid), heir.isAlive.isTruthy, heir.stateId.safeOptionalInt == sid,
+                  heir.identity.name.optionalString == seat.to else { return }
+        }
+        if transfer(r, nation: nid, from: seat.from, to: seat.to) {
+            // 官位已经正常交接。保留前任履历，不能让他在下一代重新入朝。
+            People.die(r, incumbent)
+        }
+    }
+
     static func advance(_ r: JS, year: Int, month: Int, day: Int) {
         guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return }
         HistoricalRoster.admitDueNotables(r)
         guard HistoricalEvents.isHistoricalRoute(r) else { return }
         let scene = r.regimes.historicalScenarioId.optionalString
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643 {
+            // 仅载年份的交接在该年内办理。只接受当事人及继承队首都吻合的局面。
+            switch (scene, year) {
+            case ("zhanguo_260bce", -243): replaceIncumbent(r, seat: ("wei", "魏圉", "魏增"))
+            case ("zhanguo_260bce", -228): replaceIncumbent(r, seat: ("wei", "魏增", "魏假"))
+            case ("hanwu_133bce", -126): replaceIncumbent(r, seat: ("xiongnu_133", "军臣", "伊稚斜"))
+            case ("hanwu_133bce", -87) where month >= 2: replaceIncumbent(r, seat: ("han_133", "刘彻", "刘弗陵"))
+            default: break
+            }
+        }
         if scene == "tang_755" {
             HistoricalTang.advance(r, year: year, month: month, day: day)
+            return
+        }
+        if scene == "chunqiu_632bce", (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643 {
+            springAutumn(r, year: year, month: month)
             return
         }
         if scene == "ww2_eve_1936", year == 1936 {
@@ -168,6 +255,10 @@ enum HistoricalTransitions {
         if scene == "europe_1944", (year, month, day) == (1944, 8, 4),
            let finland = HistoricalEvents.nationId(r, specId: "finland_1944"), Vassals.alive(r, finland) {
             transfer(r, nation: finland, from: "里斯托·吕蒂", to: "卡尔·曼纳海姆")
+        }
+        if scene == "wudai_936" {
+            HistoricalWudai.advance(r, year: year, month: month, day: day)
+            return
         }
         if scene == "sengoku_1560",
            year == 1565, month == 1, day == 1,

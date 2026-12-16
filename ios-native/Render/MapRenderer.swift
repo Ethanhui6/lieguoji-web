@@ -607,7 +607,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let ratio: Float
         let text: String
         let color: RGB?
+        let garrison: GarrisonRoster.Strength?
     }
+    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeTexts: [String: String] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeRatios: [String: Float] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeColors: [String: RGB] = [:] { didSet { badgeCacheDirty = true } }
@@ -1393,7 +1395,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         for s in armySprites {
             let k = s.key
             if let ratio = troopBadgeRatios[k], ratio.isFinite, ratio > 0 {
-                spriteBadgeCache.append(DenseBadge(ratio: ratio, text: troopBadgeTexts[k] ?? "", color: troopBadgeColors[k]))
+                spriteBadgeCache.append(DenseBadge(ratio: ratio, text: troopBadgeTexts[k] ?? "", color: troopBadgeColors[k],
+                                                   garrison: s.army >= 0 && !s.selected && !s.fighting && !s.crossing &&
+                                                       !s.embarked && !s.retreating && !s.manual && !s.reorganizing &&
+                                                       !garrisons.isEmpty ? garrisons[k] : nil))
             } else {
                 spriteBadgeCache.append(nil)
             }
@@ -1505,6 +1510,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         troopBadgeTexts.removeAll(keepingCapacity: false)
         troopBadgeRatios.removeAll(keepingCapacity: false)
         troopBadgeColors.removeAll(keepingCapacity: false)
+        garrisons.removeAll(keepingCapacity: false)
         spriteBadgeCache.removeAll(keepingCapacity: false)
         scratchTroopBadges.removeAll(keepingCapacity: false)
         badgeCacheDirty = true
@@ -2426,6 +2432,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if x.isFinite && y.isFinite && rect.contains(CGPoint(x: x, y: y)) { hits.insert(item.sprite.key) }
         }
         return hits
+    }
+
+    /// 只认本帧实际显示的合计牌。成员变化后绝不按旧数组下标选军。
+    func renderedTroopGroup(at point: CGPoint) -> [ArmySprite]? {
+        guard showArmies, showTroopBadges, reveal >= 0.99, !badgeCacheDirty,
+              let ids = metalLabels?.troopGroup(at: point, camera: camera, viewport: lastViewportSize) else { return nil }
+        var wanted = Set(ids)
+        var found = [String: ArmySprite](minimumCapacity: ids.count)
+        for sprite in armySprites where sprite.army >= 0 && wanted.remove(sprite.key) != nil {
+            found[sprite.key] = sprite
+            if wanted.isEmpty { break }
+        }
+        guard wanted.isEmpty, found.count == ids.count else { return nil }
+        return ids.compactMap { found[$0] }
     }
 
     /// 点按才投影最后实际绘出的军标。保留同点各队的稳定标识，阵亡残影、港口与商船不参与点选。

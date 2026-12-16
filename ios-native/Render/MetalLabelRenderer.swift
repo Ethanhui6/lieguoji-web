@@ -451,7 +451,7 @@ final class MetalLabelRenderer {
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
         // v16.0.0/v39.1.9：预热数字、兵力/舰队军情前缀及 AI 战术调试视图字形，运行中零 CoreText 阻塞与零图集重建
-        for ch in "0123456789.×万千亿+-·[]T: 艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
+        for ch in "0123456789.×万千亿+-·[]T: 合艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
     }
 
     // MARK: - World Setup (Viewport-Independent!)
@@ -1557,6 +1557,7 @@ final class MetalLabelRenderer {
         // 军牌在本帧后续可选绘制。即使城名命中缓存或关掉军牌，也不能沿用上一帧的占位。
         troopOccupiedGrid.clear()
         hasTroopBadges = false
+        troopLayout.clear()
         cityNeedsFrame = false
         let hasCities = (showCities || showIcons) && !cityItems.isEmpty
         let hasRegional = (!macroInk.isEmpty && bakedGeoBuffer != nil) || (showCities && preparedRegionalFeatures?.detail.isEmpty == false)
@@ -2137,23 +2138,38 @@ final class MetalLabelRenderer {
     // MARK: - Render Pass 3: GPU Troop Count Pills & Commander Flags (120Hz Zero-Lag Lock!)
 
     struct TroopBadgeInput {
+        let key: String
         let worldX: Float
         let worldY: Float
         let spreadPxX: Float
         let spreadPxY: Float
-        let text: String
-        let ratio: Float
-        let barR: Float
-        let barG: Float
-        let barB: Float
-        let isFleet: Bool
-        var priority: Int = 0
+        let sx: Float
+        let sy: Float
+        var text: String
+        var ratio: Float
+        let nationColor: RGB?
+        let priority: Int
+
+        var barColor: RGB {
+            if ratio < 0.25 { return RGB(0.84, 0.24, 0.18) }
+            if ratio < 0.48 { return RGB(0.88, 0.68, 0.22) }
+            return nationColor ?? RGB(0.32, 0.66, 0.36)
+        }
     }
     private var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
     private var hasTroopBadges = false
+    var troopLayout = TroopSummaryLayout()
+    private var badgeCamera: MapCamera?
+    private var badgeViewport = CGSize.zero
+
+    func troopGroup(at point: CGPoint, camera: MapCamera, viewport: CGSize) -> [String]? {
+        guard hasTroopBadges, camera == badgeCamera, viewport == badgeViewport else { return nil }
+        return troopLayout.hit(at: point)
+    }
 
     func drawTroopBadges(
         _ items: [TroopBadgeInput],
+        individuals: Bool,
         encoder: MTLRenderCommandEncoder,
         commandBuffer: MTLCommandBuffer,
         uniforms: inout MapRenderer.Uniforms,
@@ -2162,29 +2178,29 @@ final class MetalLabelRenderer {
         iconPixels: Float
     ) {
         guard revealAlpha > 0.95, !items.isEmpty else { return }
+        let groups = troopLayout.collect()
+        guard individuals || !groups.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
-        let e = camera.halfExtents(width: Double(viewport.width), height: Double(viewport.height))
-        let halfW = Float(e.x) + 60
-        let halfH = Float(e.y) + 60
-        let cx = Float(camera.centerX), cy = Float(camera.centerY)
         let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
         // ensureGlyph can empty the atlas in the middle of a digit run.
         // Never submit or recache UVs from both sides of a rollover.
         let generation = troopGlyphCache.generation
-        // 选中、交战、常规最多三遍顺序读取，不为每帧排序或拷贝。
-        let top = items.reduce(0) { max($0, $1.priority) }
-        for priority in stride(from: top, through: 0, by: -1) {
-            for it in items where it.priority == priority {
-                if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
-                guard !it.text.isEmpty else { continue }
-                let projected = camera.screenDelta(Double(it.worldX - cx), Double(it.worldY - cy))
-                let sx = vpHalfW + Float(projected.x) + it.spreadPxX
-                let sy = vpHalfH + Float(projected.y) + it.spreadPxY
-                // Even the narrowest pill needs 28 points and a 1.5 point
-                // margin. Avoid touching the atlas for impossible anchors.
-                guard sx >= 15.5, sx + 15.5 <= vpHalfW * 2, sy >= 0, sy <= vpHalfH * 2 else { continue }
+        // 优先选中与交战，再试合计，最后是未被成功合并的普通牌。
+        let top = individuals ? items.reduce(0) { max($0, $1.priority) } + 1 : 1
+        for phase in stride(from: top, through: individuals ? 0 : 1, by: -1) {
+            let priority = max(0, phase - 1)
+            let summary = phase == 1
+            for i in 0..<(summary ? groups.count : items.count) {
+                let index = summary ? groups[i].anchor : i
+                if !summary && (items[index].priority != priority || (phase == 0 && troopLayout.contains(index))) { continue }
+                var it = items[index]
+                if summary {
+                    it.text = troopLayout.label(groups[i].count)
+                    it.ratio = Float(groups[i].count) / Float(groups[i].capacity)
+                }
+                let sx = it.sx, sy = it.sy
                 let fontPx: Float = 10.5
                 let cached: (entries: [GlyphEntry], widthEm: Float)
                 if let hit = troopGlyphCache.lookup(it.text) {
@@ -2227,6 +2243,11 @@ final class MetalLabelRenderer {
                     viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
                     cities: cityTextGrid, badges: &troopOccupiedGrid, extraTiers: priority
                 ) else { continue }
+                if summary {
+                    let rect = CGRect(x: CGFloat(sx - pillW * 0.5), y: CGFloat(sy + dy - pillH * 0.5),
+                                      width: CGFloat(pillW), height: CGFloat(pillH))
+                    troopLayout.placed(groups[i], rect: rect, ids: groups[i].members.map { items[$0].key })
+                }
                 let pxX = it.spreadPxX
                 let pxY = it.spreadPxY + dy
 
@@ -2237,8 +2258,9 @@ final class MetalLabelRenderer {
                     let trackY = pxY + 5.5
                     let barW = max(0.6, trackW * min(1, it.ratio))
                     let barX = pxX - (trackW - barW) * 0.5
+                    let bar = it.barColor
                     emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
-                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: bar.r, g: bar.g, b: bar.b, a: revealAlpha)
                 }
                 // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
                 if !cached.entries.isEmpty {
@@ -2257,6 +2279,8 @@ final class MetalLabelRenderer {
             }
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
+        badgeCamera = camera
+        badgeViewport = viewport
         hasTroopBadges = !scratchVerts.isEmpty && submit(pool: troopPool, encoder: encoder,
             commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
     }

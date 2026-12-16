@@ -3,7 +3,7 @@ import LieguojiCore
 
 /// 只保留点击当帧看到的身份与顺序。不要把整条路线或可变化的数组下标带进抽屉。
 struct NearbyUnits: Identifiable {
-    struct Member: Identifiable {
+    struct Member: Identifiable, NearbyUnitIdentity {
         let key: String
         let fleet: Bool
         var id: String { (fleet ? "sea/" : "land/") + key }
@@ -17,7 +17,11 @@ struct NearbyUnits: Identifiable {
     init(world: UUID, sprites: [MapRenderer.ArmySprite], harbour: HarbourAnchor? = nil) {
         self.harbour = harbour
         self.world = world
-        members = sprites.map { Member(key: $0.key, fleet: $0.army < 0) }
+        var seen = Set<Member>()
+        members = sprites.compactMap {
+            let member = Member(key: $0.key, fleet: $0.army < 0)
+            return seen.insert(member).inserted ? member : nil
+        }
     }
 }
 
@@ -28,12 +32,56 @@ struct MapUnitPicker: View {
     let chooseHarbour: (HarbourAnchor) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var unavailable = false
+    private struct ReadingKey: Equatable {
+        let group: UUID
+        let world: UUID
+        let epoch: Int
+        let mapRevision: Int
+        let stateRevision: UInt64
+    }
+    private struct Country {
+        let name: String
+        let color: Color
+    }
+    private struct Reading {
+        let key: ReadingKey
+        let summary: NearbyUnitSummary<NearbyUnits.Member>
+        let countries: [Int: Country]
+    }
+    @State private var cache = PanelReading<ReadingKey, Reading?>()
+
+    private var readingKey: ReadingKey {
+        ReadingKey(group: group.id, world: model.worldID, epoch: model.worldEpoch,
+                   mapRevision: controller.worldRevision, stateRevision: model.stateRevision)
+    }
+
+    private var currentReading: Reading? {
+        guard group.world == model.worldID else { return nil }
+        let key = readingKey
+        return cache.read(key) {
+            guard let state = model.state, let map = model.map else { return nil }
+            let summary = NearbyUnitSummary(
+                members: group.members, armies: state.armies, fleets: state.fleets ?? [],
+                army: { ($0.nation, $0.troops, $0.status) },
+                fleet: { ($0.nation, $0.ships, $0.status) }
+            )
+            var countries = [Int: Country]()
+            for total in summary.nations {
+                countries[total.id] = Country(
+                    name: MilitaryOverview.resolvedNationName(total.id, state: state, map: map) ?? "归属未明",
+                    color: MilitaryOverview.resolvedNationColor(total.id, state: state, map: map)
+                )
+            }
+            return Reading(key: key, summary: summary, countries: countries)
+        }
+    }
 
     var body: some View {
+        let reading = currentReading
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(group.harbour == nil ? "此处军旅" : "港口与军旅").font(Theme.serif(22)).foregroundStyle(Theme.ink)
-                Text("\(group.members.count) 支").font(Theme.body).foregroundStyle(Theme.ink2)
+                Text("\(reading?.summary.indices.count ?? 0) 支").font(Theme.body).foregroundStyle(Theme.ink2)
                 Spacer()
                 Button("收起") { dismiss() }.font(Theme.body).foregroundStyle(Theme.tealInk)
                     .frame(minWidth: 44, minHeight: 44).buttonStyle(.giltSubtle)
@@ -65,8 +113,12 @@ struct MapUnitPicker: View {
                         .buttonStyle(.giltRow)
                         Divider2()
                     }
+                    if let reading, reading.summary.showsTotals {
+                        totals(reading)
+                        Divider2()
+                    }
                     ForEach(group.members) { member in
-                        row(member)
+                        row(member, reading: reading)
                         Divider2()
                     }
                 }
@@ -76,19 +128,43 @@ struct MapUnitPicker: View {
         .background(Theme.paper)
     }
 
-    /// 展示和选择都按身份重新找回。已整编或消失的队伍绝不回退到同下标的新队。
-    @ViewBuilder private func row(_ member: NearbyUnits.Member) -> some View {
+    /// 国别摘要和原列表一起纵向滚动，国家多时横向查看，港口入口始终排在最前。
+    private func totals(_ reading: Reading) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 20) {
+                ForEach(reading.summary.nations) { nation in
+                    if let country = reading.countries[nation.id] {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Circle().fill(country.color).frame(width: 8, height: 8).accessibilityHidden(true)
+                                Text(country.name).font(Theme.section).foregroundStyle(Theme.ink)
+                            }
+                            Text(nation.detail).font(Theme.caption).monospacedDigit().foregroundStyle(Theme.ink2)
+                        }
+                        .fixedSize()
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+        }
+    }
+
+    /// 懒加载行可能晚于父页面求值。只接受当前快照中的索引，点按时仍按身份重查。
+    @ViewBuilder private func row(_ member: NearbyUnits.Member, reading: Reading?) -> some View {
         if model.worldID == group.world, let map = model.map {
-            if member.fleet, let f = model.resolveFleet(id: member.key, fallback: nil)?.fleet, f.status != "lost" {
+            let live = reading?.key == readingKey ? reading : currentReading
+            let index = live?.summary.indices[member]
+            if member.fleet, let f = model.fleet(index), f.id == member.key, f.ships > 0, f.status != "lost" {
                 let location = f.status == "docked" && map.meta.provinces.indices.contains(f.port)
                     ? map.meta.provinces[f.port].name + "港" : FleetText.status(f.status)
-                choice(member, map: map, nation: f.nation, unit: "Fleet", name: f.name,
+                choice(member, country: live?.countries[f.nation], unit: "Fleet", name: f.name,
                        info: "\(f.ships) 艘 · \(location) · \(FleetText.decision(f.decision))")
-            } else if !member.fleet, let a = model.resolveArmy(id: member.key, fallback: nil)?.army,
+            } else if !member.fleet, let a = model.army(index), a.id == member.key,
                       a.troops > 0, a.status != "destroyed" {
                 let location = a.embarked == true ? "随船" :
                     (map.meta.provinces.indices.contains(a.province) ? map.meta.provinces[a.province].name : "途中")
-                choice(member, map: map, nation: a.nation, unit: a.embarked == true ? "Transport" : a.unit,
+                choice(member, country: live?.countries[a.nation], unit: a.embarked == true ? "Transport" : a.unit,
                        name: a.name, info: "\(a.troops) 人 · \(location) · \(Names.status(a.status))\(ArmyRow.dest(map, a)) · \(ArmyRow.command(a))")
             } else {
                 Text("已离开编制").font(Theme.body).foregroundStyle(Theme.ink2)
@@ -97,11 +173,10 @@ struct MapUnitPicker: View {
         }
     }
 
-    private func choice(_ member: NearbyUnits.Member, map: WorldMap, nation: Int, unit: String,
+    private func choice(_ member: NearbyUnits.Member, country: Country?, unit: String,
                         name: String, info: String) -> some View {
-        let country = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
         let label = country?.name ?? "归属未明"
-        let tint = country.map { Names.color($0.color) } ?? Theme.ink2
+        let tint = country?.color ?? Theme.ink2
         return Button {
             select(member)
         } label: {

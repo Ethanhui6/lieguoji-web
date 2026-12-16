@@ -1494,7 +1494,7 @@ import LieguojiCore
         controller.armies = []
         controller.troopTexts = [:]
         controller.troopRatios = [:]
-        controller.troopBarColors = [:]
+        controller.troopBarColors = [:]; controller.garrisons = [:]
         controller.effects = MapEffects()
         if let sc = options.historicalScenario, sc.region != .custom, sc.customHeightsBase64 == nil {
             controller.activeHistoricalRegion = sc.region.rawValue
@@ -1602,7 +1602,7 @@ import LieguojiCore
                     InkPlayerHostView.clearCache()
                     MapRenderer.prepared = loaded.2
                     mountBefore = controller.mapMountToken
-                    state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.effects = MapEffects(); controller.seaPorts = []
+                    state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.garrisons = [:]; controller.effects = MapEffects(); controller.seaPorts = []
                     controller.reveal = openingReveal
                     switchWorld(to: loaded.0)
                     controller.snapArmies = true
@@ -1628,7 +1628,7 @@ import LieguojiCore
                     CrashBreadcrumb.mark("gen.decoded")
                     if let layers = loaded.layers { MapRenderer.prepared = layers }
                     mountBefore = controller.mapMountToken
-                    state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.effects = MapEffects(); controller.seaPorts = []
+                    state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.garrisons = [:]; controller.effects = MapEffects(); controller.seaPorts = []
                     controller.reveal = openingReveal
                     switchWorld(to: loaded.world)
                     controller.snapArmies = true
@@ -1945,7 +1945,7 @@ import LieguojiCore
                 controller.armies = []
                 controller.troopTexts = [:]
                 controller.troopRatios = [:]
-                controller.troopBarColors = [:]
+                controller.troopBarColors = [:]; controller.garrisons = [:]
                 controller.effects = MapEffects()
                 controller.snapArmies = true
                 controller.reveal = openingReveal
@@ -2182,7 +2182,7 @@ import LieguojiCore
         controller.terrainBrush = false
         controller.boxSelecting = false
         controller.clearGroupSelection()
-        controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]
+        controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.garrisons = [:]
         phase = .title
     }
 
@@ -2500,6 +2500,8 @@ import LieguojiCore
         var counts = [String: String](minimumCapacity: badgeCount)
         var ratios = [String: Float](minimumCapacity: badgeCount)
         var barColors = [String: RGB](minimumCapacity: badgeCount)
+        var garrisons = GarrisonRoster()
+        let besieged = Set(state.sieges.map(\.province))
         let fallbackRGB = RGB(0.32, 0.56, 0.36)
         let nationPalette: [RGB] = map?.meta.nations.map { RGB(css: $0.color) ?? fallbackRGB } ?? []
         func nationRGB(_ n: Int) -> RGB {
@@ -2524,6 +2526,13 @@ import LieguojiCore
                 counts[a.id] = baseText
             }
             let denom = max(a.troops, a.full ?? a.troops, 1)
+            if !showAIDebug, a.status == "idle", a.travel == "arrived" || a.travel == "halted",
+               !a.manual, a.watched != true, a.reorganizing != true, a.embarked != true,
+               a.duty == nil || a.duty == "guarding", a.encircled != true,
+               a.seaSupplyCut != true, (a.landingDays ?? 0) <= 0, manifest.trip(for: a.id) == nil,
+               battleFronts.facing[a.id] == nil, !besieged.contains(a.province) {
+                garrisons.add(id: a.id, nation: a.nation, province: a.province, count: a.troops, capacity: denom)
+            }
             ratios[a.id] = Float(a.troops) / Float(denom)
             barColors[a.id] = nationRGB(a.nation)
         }
@@ -2552,6 +2561,7 @@ import LieguojiCore
         controller.troopTexts = counts
         controller.troopRatios = ratios
         controller.troopBarColors = barColors
+        controller.garrisons = garrisons.matches
         controller.armies = sprites
         let activeRouteId: String? = {
             if selectedShip == nil, let selected, state.armies.indices.contains(selected), state.armies[selected].travel == "moving" {

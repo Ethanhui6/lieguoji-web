@@ -94,10 +94,17 @@ def source(root):
             var showArmies = true
             var reveal: Float = 1
             var camera = MapCamera(centerX: 0, centerY: 0, scale: 1)
+            struct MapStub {
+                struct Meta { var regionalMapRegion: String? }
+                var meta = Meta()
+            }
+            var map = MapStub()
             var iconScale: Float = 1
             var lastViewportSize = CGSize(width: 428, height: 926)
             var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
         """,
+        symbol(renderer, "var regionalIconFactor:"),
+        symbol(renderer, "var mapIconPoints:"),
         symbol(renderer, "static func iconZoom("),
         symbol(renderer, "static func iconPoints("),
         symbol(renderer, "func renderedArmies(at point:"),

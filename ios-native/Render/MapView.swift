@@ -1106,6 +1106,7 @@ struct MapView: UIViewRepresentable {
                 renderer.troopBadgeTexts = controller.troopTexts
                 renderer.troopBadgeRatios = controller.troopRatios
                 renderer.troopBadgeColors = controller.troopBarColors
+                renderer.garrisons = controller.garrisons
             }
             renderer.showTroopBadges = allow
             if renderer.metalLabels != nil {
@@ -1505,7 +1506,7 @@ struct MapView: UIViewRepresentable {
             let harbour = canInspect ? renderer?.renderedHarbour(at: p, overLand: province != nil || tappedWasteland) : nil
             // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
             if canInspect, controller.armies != nil, controller.marchingFleet == nil, let renderer {
-                let hits = renderer.renderedArmies(at: p)
+                let hits = renderer.renderedTroopGroup(at: p) ?? renderer.renderedArmies(at: p)
                 if let hit = hits.first {
                     selection.selectionChanged()
                     showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)

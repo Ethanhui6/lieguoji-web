@@ -391,16 +391,23 @@ public enum MapLODLayout {
         private struct Entry: Sendable {
             let rect: ScreenRect
             let ownerId: Int
+            let next: Int
         }
         private let cellSize: Float
-        private var buckets: [Int: [Entry]] = [:]
+        // 各格只记录首项，跨格的矩形分别挂入各自的链。整帧共用一份连续存储，
+        // 清场时保留容量，不再为每个非空小格重建数组。
+        private var heads: [Int: Int] = [:]
+        private var entries: [Entry] = []
 
         public init(cellSize: Float = 64.0) {
             self.cellSize = max(16.0, cellSize)
         }
 
         public mutating func clear() {
-            buckets.removeAll(keepingCapacity: true)
+            // 偶发的超大屏幕占位不常驻。该阈值仅限制清场后保留的容量，绝不裁剪本帧。
+            let keep = entries.count <= 8192
+            heads.removeAll(keepingCapacity: keep)
+            entries.removeAll(keepingCapacity: keep)
         }
 
         private func key(_ cx: Int, _ cy: Int) -> Int {
@@ -412,11 +419,12 @@ public enum MapLODLayout {
             let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
             for cy in y0...y1 {
                 for cx in x0...x1 {
-                    if let list = buckets[key(cx, cy)] {
-                        for other in list {
-                            if let ig = ignoringOwner, other.ownerId == ig { continue }
-                            if r.intersects(other.rect) { return true }
-                        }
+                    var index = heads[key(cx, cy)] ?? -1
+                    while index >= 0 {
+                        let other = entries[index]
+                        // 只问是否相交，后插入的先检查不影响排版顺序。
+                        if ignoringOwner != other.ownerId && r.intersects(other.rect) { return true }
+                        index = other.next
                     }
                 }
             }
@@ -426,10 +434,10 @@ public enum MapLODLayout {
         public mutating func insert(_ r: ScreenRect, ownerId: Int = -1) {
             let x0 = Int(floor(r.minX / cellSize)), x1 = Int(floor(r.maxX / cellSize))
             let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
-            let entry = Entry(rect: r, ownerId: ownerId)
             for cy in y0...y1 {
                 for cx in x0...x1 {
-                    buckets[key(cx, cy), default: []].append(entry)
+                    let next = heads.updateValue(entries.count, forKey: key(cx, cy)) ?? -1
+                    entries.append(Entry(rect: r, ownerId: ownerId, next: next))
                 }
             }
         }
@@ -524,6 +532,7 @@ public enum MapLODLayout {
         }
         private var keys = [Key]()
         private var indices = [Int]()
+        fileprivate var scratch = SpatialGrid(cellSize: 64)
         public init() {}
 
         fileprivate mutating func order(_ items: [CityCandidate], sticky: Set<Int>) -> [Int] {
@@ -577,7 +586,12 @@ public enum MapLODLayout {
         stickyIds: Set<Int> = [],
         order: inout CityLabelOrder
     ) -> [PlacedLabel] {
-        var grid = SpatialGrid(cellSize: 64.0)
+        var grid = SpatialGrid(cellSize: 64)
+        swap(&grid, &order.scratch)
+        defer {
+            grid.clear()
+            swap(&grid, &order.scratch)
+        }
         for rect in preoccupied {
             grid.insert(rect)
         }
@@ -686,8 +700,11 @@ public enum MapLODLayout {
 
             if let hit = chosen {
                 grid.insert(hit.rect, ownerId: -1)
-                let er = c.emblemRadiusPx + 1.5
-                grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
+                // 国都和选中城池已经按同一 owner 预留了半径更大的 2 点边距。
+                if c.tier != .capital && !c.forceShow {
+                    let er = c.emblemRadiusPx + 1.5
+                    grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
+                }
                 placed.append(hit)
             } else if c.forceShow, c.screenX >= 0, c.screenX <= viewportWidth,
                       c.screenY >= 0, c.screenY <= viewportHeight {

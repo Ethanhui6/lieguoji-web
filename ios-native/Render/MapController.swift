@@ -225,6 +225,7 @@ import LieguojiCore
     /// Per-army strength ratio (troops / full) or fleet hull (0…1), rendered as a crisp bar directly under each icon.
     var troopRatios: [String: Float] = [:] { didSet { troopsRevision &+= 1 } }
     var troopBarColors: [String: RGB] = [:] { didSet { troopsRevision &+= 1 } }
+    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { troopsRevision &+= 1 } }
     /// 战争晕染（墨场）：本步的行军、守军、围城与最近的攻占（GameModel.refreshWashes），与世界代次（读档、换世界时变）。
     var washes = WashFrame.empty { didSet { scheduleSync() } }
     /// 本步阵亡军队（军队标识 → 阵亡时刻，秒，自本步动画开始）：图标停到那一刻，阵亡动画同时开始。

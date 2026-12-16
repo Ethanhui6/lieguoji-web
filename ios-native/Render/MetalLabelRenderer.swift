@@ -1597,6 +1597,7 @@ final class MetalLabelRenderer {
         _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
         // Only a successful submission during this frame can obscure regional names.
         hasTroopBadges = false
+        siegeMarkerFrame = nil
         cityNeedsFrame = false
         let hasCities = (showCities || showIcons) && !cityItems.isEmpty
         let summits = showSummits && showCities && legendDensity != .minimal && camera.scale > 5.5
@@ -2255,6 +2256,7 @@ final class MetalLabelRenderer {
     // Even with an unchanged camera, new city placements can displace the pills.
     private func resetCityTextGrid() {
         troopFrame = nil
+        siegeMarkerFrame = nil
         cityTextGrid.clear()
     }
 
@@ -2264,6 +2266,7 @@ final class MetalLabelRenderer {
         aboveThisFrame.removeAll(keepingCapacity: true)
         singleBadgeHits.removeAll(keepingCapacity: true)
         troopFrame = nil
+        siegeMarkerFrame = nil
         troopVertexCount = 0
         hasTroopBadges = false
         troopOccupiedGrid.clear()
@@ -2303,9 +2306,36 @@ final class MetalLabelRenderer {
         troopOccupiedGrid.insert(.init(minX: left, maxX: right, minY: top, maxY: bottom))
     }
 
-    var combatObstacles: TroopFrame? { hasTroopBadges ? troopFrame : nil }
+    private var siegeMarkerFrame: TroopFrame?
+    var combatObstacles: TroopFrame? {
+        hasTroopBadges ? troopFrame : siegeMarkerFrame
+    }
+
+    /// Even when the player hides numbers or no badge made the LOD cut,
+    /// reserve the actual siege markers for the defence and pressure labels.
+    /// This frame never advertises badge hit targets or cached glyph vertices.
+    func reserveUnbadgedSieges(_ markers: [SiegeMarker.Projection], camera: MapCamera,
+                               viewport: CGSize, icon iconSize: @autoclosure () -> Float, revision: UInt64) {
+        siegeMarkerFrame = nil
+        guard !hasTroopBadges, !markers.isEmpty else { return }
+        let icon = iconSize()
+        let vp = (width: Double(viewport.width), height: Double(viewport.height))
+        for projection in markers {
+            guard let spread = projection.offset else { continue }
+            let point = camera.toScreen(x: Double(projection.position.x), y: Double(projection.position.y), viewport: vp)
+            let size = projection.selected ? icon * 1.3 : icon
+            reserveTroopMarker(x: Float(point.x) + spread.x * size, y: Float(point.y) + spread.y * size,
+                               size: size, viewport: viewport)
+            if siegeMarkerFrame == nil {
+                siegeMarkerFrame = TroopFrame(camera: camera, viewport: viewport, iconPixels: icon, reveal: revealAlpha,
+                                              individuals: false, totals: false, priorityOnly: false, interacting: isInteracting,
+                                              revision: revision, glyphGeneration: troopGlyphCache.generation)
+            }
+        }
+    }
 
     func overlapsTroops(_ rect: CGRect) -> Bool {
+        guard combatObstacles != nil else { return false }
         let area = rect.insetBy(dx: -2, dy: -2)
         return troopOccupiedGrid.overlaps(.init(minX: Float(area.minX), maxX: Float(area.maxX),
                                                  minY: Float(area.minY), maxY: Float(area.maxY)))

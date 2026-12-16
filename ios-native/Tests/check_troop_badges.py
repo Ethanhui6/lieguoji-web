@@ -24,6 +24,7 @@ def source(root):
     geo = "Core/Sources/LieguojiCore/02_GeographyGIS/"
     return "\n".join([
         read(geo + "MapCamera.swift"), read(geo + "MapLODLayout.swift"),
+        read("Render/SiegeFormationLayout.swift"), read("Render/SiegeMarker.swift"),
         symbol(read(geo + "MapPalette.swift"), "public struct RGB:"),
         read("Render/TroopBadgePolicy.swift"), read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
         read("Render/TroopGlyphCache.swift"), read("Render/MetalLabelTerrain.swift"), STUBS,
@@ -32,6 +33,8 @@ def source(root):
         symbol(labels, "private func resetCityTextGrid(").replace("private func", "func"),
         symbol(labels, "func clearTroopBadges("), symbol(labels, "func beginTroopPass("),
         symbol(labels, "func reserveTroopMarker("),
+        symbol(labels, "var combatObstacles:"), symbol(labels, "func reserveUnbadgedSieges("),
+        symbol(labels, "func overlapsTroops("),
         symbol(labels, "private struct RegionalRun").replace("private struct", "struct"),
         symbol(labels, "private func visibleRanges(").replace("private func", "func"),
         symbol(labels, "private func drawBuffer("),
@@ -66,6 +69,7 @@ struct PassParams { let revealAlpha: Float; let nameScale: Float }
 final class MetalLabelRenderer {
     var hasTroopBadges = false, isInteracting = false, accepted = true
     var troopFrame: TroopFrame?
+    var siegeMarkerFrame: TroopFrame?
     var troopVertexCount = 0
     var scratchVerts = MTLBuffer()
     var troopGlyphCache = TroopGlyphCache<(entries: [GlyphEntry], widthEm: Float)>()
@@ -309,6 +313,7 @@ for hidden in 0..<4 {
     }
     r.frame()
     precondition(r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml.troopLayout.members.isEmpty)
+    precondition(ml.combatObstacles == nil)
     changed { r.lastViewportSize = CGSize(width: 412, height: 500); r.compactArmies = false; r.showArmies = true; r.showTroopBadges = true; r.stage = 1 }
 }
 let nextWorld = MapRenderer()
@@ -317,6 +322,25 @@ nextWorld.add(.init(army: 1, key: "newB"), x: 15)
 nextWorld.frame()
 precondition(nextWorld.renderedTroopGroup(at: tap)?.map(\.key) == ["newA", "newB"])
 precondition(nextWorld.metalLabels!.uploads == 1)
+do {
+    let labels = nextWorld.metalLabels!
+    let oldPoint = nextWorld.pillCenter(0)
+    nextWorld.showTroopBadges = false
+    nextWorld.frame()
+    precondition(labels.combatObstacles == nil)
+    let icon = Float(nextWorld.mapIconPoints)
+    let view = SiegeMarker.View(camera: nextWorld.camera, viewport: nextWorld.lastViewportSize, icon: icon)
+    let marker = SiegeMarker.Projection(marker: .init(city: .zero, attacking: true, rank: 0),
+                                       position: .zero, selected: false, view: view)
+    labels.reserveUnbadgedSieges([marker], camera: view.camera, viewport: view.viewport, icon: icon, revision: 9)
+    let origin = CGPoint(x: view.viewport.width / 2, y: view.viewport.height / 2)
+    let displaced = CGRect(x: origin.x + CGFloat(marker.offset!.x * icon) - 1, y: origin.y - 1, width: 2, height: 2)
+    precondition(labels.combatObstacles?.revision == 9 && labels.overlapsTroops(displaced))
+    precondition(labels.troopGroup(at: oldPoint, camera: view.camera, viewport: view.viewport) == nil)
+    precondition(!labels.overlapsTroops(CGRect(x: oldPoint.x - 1, y: oldPoint.y - 1, width: 2, height: 2)))
+    labels.clearTroopBadges()
+    precondition(labels.combatObstacles == nil && !labels.overlapsTroops(displaced))
+}
 print("PASS 240 static draws and reads / 1 projection pass / 1 upload, city collisions, motion, roster, colors, glyph recovery, hidden and new world")
 // Rebuild the same 190-unit scene independently on every reference frame.
 // Compare every pill parameter, one aggregate hit and one place-name per frame.

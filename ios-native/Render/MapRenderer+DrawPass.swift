@@ -263,7 +263,8 @@ extension MapRenderer {
                 return !vis.isNull && !culledWorldRect.contains(vis)
             }()
             // advanceChase 已按当前帧统一计算路径是否仍在推进，无需再次扫描 pathMotions。
-            if armyFramePending || chasing || !dying.isEmpty || needsFrustumRefill || usesCompactArmies != compactArmies {
+            if armyFramePending || chasing || !dying.isEmpty || needsFrustumRefill ||
+                usesCompactArmies != compactArmies || siegeLayoutChanged() {
                 // 手势帧的时间可能早于刚收到的数据。即使动画已经结束，仍须提交最后一次变更。
                 rebuildArmies(at: armyFramePending ? max(legStart, frameTime) : frameTime)
             }
@@ -848,6 +849,8 @@ extension MapRenderer {
                     ml.clearTroopBadges()
                 }
                 ml.drawRegionalLabels(encoder: encoder, commandBuffer: buffer, uniforms: &u)
+                ml.reserveUnbadgedSieges(encodedMarkers && stage >= 0.99 ? siegeProjections : [],
+                                         camera: camera, viewport: size, icon: Float(mapIconPoints), revision: troopBadgeRevision)
                 encodedBadgePass = showTroopBadges && stage >= 0.99
             }
         }

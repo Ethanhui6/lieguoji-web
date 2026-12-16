@@ -1621,6 +1621,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         legLead.removeAll(keepingCapacity: false)
         trajectories.removeAll(keepingCapacity: false)
         smoothSpread.removeAll(keepingCapacity: false)
+        siegeProjections.removeAll(keepingCapacity: false)
+        siegeView = nil
         stationarySince.removeAll(keepingCapacity: false)
         smoothHeading.removeAll(keepingCapacity: false)
         combatOpponent.removeAll(keepingCapacity: false)
@@ -2161,6 +2163,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var crossing = false
         var passenger: String?
         var transfer: ShoreTransfer?
+        var siege: SiegeMarker?
 
         var allowsCityMarch: Bool {
             army >= 0 && !key.isEmpty && !retreating && !embarked && !crossing && !reorganizing &&
@@ -2576,6 +2579,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var trajectories: [String: [TrajectorySample]] = [:]
     private var stableSeeds: [String: Float] = [:]
     private var smoothSpread: [String: SIMD2<Float>] = [:]
+    private(set) var siegeProjections = [SiegeMarker.Projection]()
+    private var siegeView: SiegeMarker.View?
+
+    func siegeLayoutChanged() -> Bool {
+        guard !siegeProjections.isEmpty else { return false }
+        if let previous = siegeView, previous.camera == camera, previous.viewport == lastViewportSize { return false }
+        let view = SiegeMarker.View(camera: camera, viewport: lastViewportSize, icon: Float(mapIconPoints))
+        siegeView = view
+        return siegeProjections.contains { $0.needsLayout(in: view) }
+    }
     private var smoothHeading: [String: SIMD2<Float>] = [:]
     private var combatOpponent = [String: String]()
     private var marchGaits: [String: MarchGait] = [:]
@@ -2671,7 +2684,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let squared = dx * dx + dy * dy
             let limit = max(22, size * 0.78)
             let tx = screen.x - Double(point.x), ty = screen.y - Double(point.y)
-            if squared <= limit * limit || tx * tx + ty * ty <= limit * limit {
+            // A separated siege marker has no second hit target on the city.
+            if squared <= limit * limit || (item.sprite.siege == nil && tx * tx + ty * ty <= limit * limit) {
                 hits.append((squared, item.sprite))
             }
         }
@@ -2948,9 +2962,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
                         next.fighting == s.fighting && next.facing == s.facing && next.reorganizing == s.reorganizing &&
-                        next.retreating == s.retreating &&
+                        next.retreating == s.retreating && next.siege == s.siege &&
                         next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
                         next.passenger == s.passenger && next.crossing == s.crossing && next.transfer == s.transfer
+                }
+                if s.siege != nil && (!sprites.indices.contains(index) || sprites[index].key != s.key || sprites[index].siege == nil) {
+                    // A lifting siege must not drag a departing unit after its old slot.
+                    smoothSpread.removeValue(forKey: s.key)
                 }
                 if let id = s.passenger { disembarking.insert(id) }
                 if s.reorganizing { previousReorg.insert(s.key) }
@@ -3495,6 +3513,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         compactArmies = usesCompactArmies
 
+        siegeProjections.removeAll(keepingCapacity: true)
+        siegeView = nil
+
         // 2. 平滑阻尼散开偏移 + 稳定锚槽（v42.0.6 扁平数组索引取代每帧数百次 String 字典哈希）
         if scratchTargetSpreadVec.count < sprites.count {
             scratchTargetSpreadVec = [SIMD2<Float>](repeating: .zero, count: sprites.count)
@@ -3521,6 +3542,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
                     (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
+                if let siege = a.siege, !evaluatedMoving[i], (!hasArriving || arriving[a.key] == nil),
+                   (cityMarches[a.key]?.progress ?? 1) >= 1 {
+                    let view = siegeView ?? SiegeMarker.View(camera: camera, viewport: lastViewportSize,
+                                                             icon: Float(mapIconPoints))
+                    siegeView = view
+                    let projected = SiegeMarker.Projection(marker: siege, position: e, selected: a.selected, view: view)
+                    siegeProjections.append(projected)
+                    if let offset = projected.offset {
+                        scratchTargetSpreadVec[i] = offset
+                        continue
+                    }
+                }
                 if evaluatedMoving[i] {
                     if !stationarySince.isEmpty { stationarySince.removeValue(forKey: a.key) }
                 } else {
@@ -3573,7 +3606,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let tgt = scratchTargetSpreadVec[i]
             if !hadSmoothSpread && tgt == .zero { continue }
             let cur = hadSmoothSpread ? (smoothSpread[a.key] ?? tgt) : tgt
-            let blended = a.crossing ? tgt : cur + (tgt - cur) * dampFactor
+            let blended = a.crossing || a.siege != nil ? tgt : cur + (tgt - cur) * dampFactor
             if (blended.x * blended.x + blended.y * blended.y) > 1e-5 {
                 scratchSpreadVec[i] = blended
                 nextSmoothSpread[a.key] = blended

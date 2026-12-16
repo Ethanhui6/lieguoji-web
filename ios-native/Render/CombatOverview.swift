@@ -42,6 +42,11 @@ struct CombatOverview {
                 let title = mark.caption(camera: camera)
                 if let rect = layout.place(anchor: point, title: title, blocked: blocked) {
                     labels.append(Label(index: i, title: title, rect: rect))
+                } else if mark.role == .siege, title != "围城",
+                          let rect = layout.place(anchor: point, title: "围城", blocked: blocked) {
+                    // Preserve the actual incident when city badges leave
+                    // room for two characters but not the full percentage.
+                    labels.append(Label(index: i, title: "围城", rect: rect))
                 } else if mark.role == .contact, title != mark.title,
                           let rect = layout.place(anchor: point, title: mark.title, blocked: blocked) {
                     // At a crowded screen edge keep the short contact cue.

@@ -2449,28 +2449,48 @@ import LieguojiCore
         for i in groupSet where state.armies.indices.contains(i) {
             if let id = manifest.carrier(for: state.armies[i].id) { groupShips.insert(id) }
         }
-        var sprites: [MapRenderer.ArmySprite] = state.armies.enumerated().compactMap { i, a in
+        var siegeRoster = SiegeMarker.Roster()
+        if !state.sieges.isEmpty, let provinces = map?.meta.provinces {
+            for entry in state.sieges {
+                guard let siege = entry.current(in: state), provinces.indices.contains(siege.province) else { continue }
+                let site = provinces[siege.province]
+                siegeRoster.add(province: siege.province, city: SIMD2(site.x, site.y),
+                                defender: siege.nation, attacker: siege.attacker)
+            }
+        }
+        var sprites = [MapRenderer.ArmySprite]()
+        sprites.reserveCapacity(state.armies.count)
+        for (i, a) in state.armies.enumerated() {
             guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite,
-                  manifest.carrier(for: a.id) == nil else { return nil }
+                  manifest.carrier(for: a.id) == nil else { continue }
             let isSel = i == selected || groupSet.contains(i)
             let crossing = manifest.crossing(a.id)
+            let embarked = manifest.transportIcon(for: a)
+            let facing = battleFronts.facing[a.id]
+            if !state.sieges.isEmpty {
+                siegeRoster.consider(index: sprites.count, key: a.id, province: a.province, nation: a.nation,
+                                     position: SIMD2(a.x, a.y), status: a.status, travel: a.travel,
+                                     unavailable: crossing || embarked || a.embarked == true || a.reorganizing == true,
+                                     contact: facing != nil)
+            }
             let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
-            return MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
+            sprites.append(MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
                                           tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
                                           banner: a.banner == "ruler" ? 2 : a.banner == "general" ? 1 : 0,
                                           reorganizing: a.reorganizing ?? false,
-                                          fighting: a.status == "fighting" || battleFronts.facing[a.id] != nil,
-                                          facing: battleFronts.facing[a.id],
+                                          fighting: a.status == "fighting" || facing != nil,
+                                          facing: facing,
                                           retreating: a.status == "retreating",
                                           culture: cult,
-                                          embarked: manifest.transportIcon(for: a),
+                                          embarked: embarked,
                                           pathHash: crossing ? 0 : (a.pathHash ?? 0),
                                           pathSpeed: a.pathSpeed ?? 0,
                                           pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual,
                                           cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
                                           travel: a.travel, crossing: crossing,
-                                          transfer: crossing ? manifest.transfer(for: a) : nil)
+                                          transfer: crossing ? manifest.transfer(for: a) : nil))
         }
+        siegeRoster.assign { sprites[$0].siege = $1 }
         // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
         let choosing = resolveFleet(id: selectedShip ?? controller.selectedFleetId,
                                     fallback: selectedShip == nil ? (controller.marchingFleet ?? controller.selectedFleet) : nil)?.index

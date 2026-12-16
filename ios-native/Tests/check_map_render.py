@@ -95,6 +95,8 @@ def source(root, march_only=False):
         symbol(profiler, "final class FrameStageProfiler:"),
         symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
         read("Render/BattleFronts.swift"),
+        read("Render/SiegeFormationLayout.swift"),
+        read("Render/SiegeMarker.swift"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
         # 只替代几何点选所需的输入，抽取实际投影、偏移和命中算法。
@@ -318,6 +320,24 @@ func testHit() {
     precondition(probe.renderedArmies(in: CGRect(x: 313 + spread, y: 462, width: 2, height: 2)) == ["A"])
     probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: false)
     precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).isEmpty)
+    probe.camera = still
+    // Same production projection for the selected marker, tap and selection
+    // rectangle. Its former anchor must remain available to inspect the city.
+    for heading in [0.0, 1.4, -2.1] {
+        probe.camera = still.oriented(heading: heading, pitch: 0.5)
+        var besieger = a
+        besieger.selected = true
+        besieger.siege = SiegeMarker(city: .zero, attacking: true, rank: 0)
+        let view = SiegeMarker.View(camera: probe.camera, viewport: probe.lastViewportSize, icon: Float(spread))
+        let offset = besieger.siege!.offset(at: .zero, selected: true, view: view)!
+        probe.lastEvaluatedSprites = [(0, besieger, .zero, offset)]
+        probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: false)
+        let point = CGPoint(x: 214 + Double(offset.x) * spread * 1.3, y: 463)
+        precondition(probe.renderedArmies(at: point).map(\.key) == [a.key])
+        precondition(probe.renderedArmies(at: CGPoint(x: 214, y: 463)).isEmpty)
+        precondition(probe.renderedArmies(in: CGRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2)) == [a.key])
+        precondition(probe.renderedArmies(in: CGRect(x: 212, y: 461, width: 4, height: 4)).isEmpty)
+    }
     probe.camera = still
     var ship = b
     ship.army = -1

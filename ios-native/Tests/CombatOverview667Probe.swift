@@ -37,6 +37,12 @@ import Foundation
             require(overview.labels.isEmpty)
         }
         print("PASS separate supply and encirclement, badge avoidance at near/far and fully blocked view")
+        overview.arrange([siege], camera: near, viewport: size, enabled: true, highLoad: false, now: 9,
+                         blocked: { $0.width > 44 })
+        require(overview.labels.map(\.title) == ["围城"])
+        overview.arrange([siege], camera: near, viewport: size, enabled: true, highLoad: false, now: 9,
+                         blocked: { _ in true })
+        require(overview.labels.isEmpty)
         let sparse = [push, siege, retreat]
         require(push.departure(at: 10)!.delay > 1.75)
         require(abs(push.departure(at: 11.9)!.offset - 0.14) < 0.0001)

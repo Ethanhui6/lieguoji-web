@@ -72,6 +72,7 @@ fileprivate struct GameShotFile: Identifiable {
 }
 
 struct GamePanelActions {
+    let transition: PanelTransition
     let open: (Panel) -> Void
     let isCurrent: (Panel) -> Bool
     let back: () -> Void
@@ -128,6 +129,7 @@ struct GameView: View {
     @State private var lastPanel: Panel?
     /// Going back slides the page in from the leading edge.
     @State private var backward = false
+    @State private var pageTransition = PanelTransition()
     @State private var toast: String?
     @State private var toastSerial = 0
     @State private var viewsOpen = false
@@ -188,6 +190,7 @@ struct GameView: View {
 
     private var panelActions: GamePanelActions {
         GamePanelActions(
+            transition: pageTransition,
             open: { open($0) },
             isCurrent: { panel == $0 },
             back: { back() },
@@ -466,12 +469,28 @@ struct GameView: View {
         }
     }
 
+    /// Use the same transaction as the page slide. Interruptions and back-to-back
+    /// navigation cannot settle a later page, even if it has the same identifier.
+    private func switchPage(to next: Panel, changes: () -> Void) {
+        guard panel != nil, !reduceBattleMotion else {
+            pageTransition.cancel()
+            withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap, changes)
+            return
+        }
+        let ticket = pageTransition.begin(next.id)
+        withAnimation(Motion.sheetSwap, completionCriteria: .logicallyComplete) {
+            changes()
+        } completion: {
+            pageTransition.finish(ticket)
+        }
+    }
+
     /// Opens a page from inside the sheet: the current page goes on the trail.
     private func open(_ next: Panel) {
         guard next != panel else { return }
         defer { GameFeel.shared.scrollOpen() }
         backward = false
-        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
+        switchPage(to: next) {
             if let panel {
                 let unitID: String?
                 switch panel {
@@ -515,12 +534,13 @@ struct GameView: View {
             return false
         }()
         if panel == nil {
+            pageTransition.cancel()
             trail = []
             sheetDetent = wantHigh ? Self.highDetent : Self.midDetent
             panel = next
             return
         }
-        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
+        switchPage(to: next) {
             trail = []
             if wantHigh { sheetDetent = Self.highDetent }
             else if next.usesDrawer || sheetDetent == Self.lowDetent { sheetDetent = Self.midDetent }
@@ -560,7 +580,7 @@ struct GameView: View {
         default: destination = last.panel
         }
         backward = true
-        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
+        switchPage(to: destination) {
             trail.removeLast()
             sheetDetent = last.height
             panel = destination
@@ -1218,6 +1238,7 @@ private struct GameSidePanelOverlay: View {
                         ZStack(alignment: .top) {
                             GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
                                 .id(panel.id)
+                                .environment(\.drawerSettled, reduceMotion || actions.transition.settled(panel.id))
                                 .environment(\.inSidePanel, true)
                                 .environment(\.hasBackBar, true)
                                 .environment(\.sidePanelClose, nil)
@@ -1418,6 +1439,7 @@ private struct GamePortraitSheetHost: View {
             ZStack(alignment: .top) {
                 GamePanelRouter(model: model, controller: controller, panel: active, actions: actions)
                     .id(active.id)
+                    .environment(\.drawerSettled, reduceMotion || (presented && actions.transition.settled(active.id)))
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
                     .environment(\.panelSubPage, subPageStore)
@@ -1426,7 +1448,6 @@ private struct GamePortraitSheetHost: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
-        .environment(\.drawerSettled, presented || reduceMotion)
         .background {
             if !presented && !reduceMotion {
                 DrawerInstantSnapshotCoordinator { presented = true }

@@ -200,6 +200,7 @@ struct GiltBarChart: View {
 
     @State private var selectedId: String? = nil
     @State private var appeared = false
+    @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -243,8 +244,11 @@ struct GiltBarChart: View {
                                         .strokeBorder(isSelected ? GiltTokens.Palette.goldDeep.opacity(0.55) : GiltTokens.Palette.hairline.opacity(0.6), lineWidth: 0.7)
                                 )
                                 .frame(maxWidth: 26)
-                                .frame(height: appeared || reduceMotion ? barH : 4)
-                                .scaleEffect(x: isSelected ? 1.05 : 1.0, y: 1.0, anchor: .bottom)
+                                // Keep layout fixed while the bar rises. The row, value
+                                // label and button target stay in their final positions.
+                                .frame(height: barH)
+                                .scaleEffect(x: isSelected ? 1.05 : 1.0,
+                                             y: appeared || reduceMotion ? 1 : 4 / barH, anchor: .bottom)
                                 .animation(
                                     reduceMotion ? nil : GiltMotion.chartBar.delay(Double(min(idx, 8)) * 0.032),
                                     value: appeared
@@ -276,8 +280,8 @@ struct GiltBarChart: View {
                 }
             }
         }
-        .onAppear {
-            if !appeared { appeared = true }
+        .onChange(of: drawerSettled || reduceMotion, initial: true) { _, ready in
+            if ready && !appeared { appeared = true }
         }
     }
 }

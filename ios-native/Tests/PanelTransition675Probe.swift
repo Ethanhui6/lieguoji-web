@@ -1,0 +1,25 @@
+@main enum PanelTransition675Probe {
+    static func main() {
+        let pages = PanelTransition()
+        precondition(pages.settled("a"))
+        let a = pages.begin("a")
+        precondition(!pages.settled("a") && pages.settled("b"))
+        let b = pages.begin("b")
+        precondition(pages.settled("a") && !pages.settled("b"))
+        let nextA = pages.begin("a")
+        pages.finish(a)
+        pages.finish(b)
+        precondition(!pages.settled("a"))
+        pages.finish(nextA)
+        precondition(pages.settled("a"))
+        let old = pages.begin("a")
+        pages.cancel()
+        precondition(pages.settled("a"))
+        let replacement = pages.begin("a")
+        pages.finish(old)
+        precondition(!pages.settled("a"))
+        pages.finish(replacement)
+        precondition(pages.settled("a"))
+        print("PASS outgoing content, interrupted back, repeated destinations and cancellation")
+    }
+}

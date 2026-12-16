@@ -57,13 +57,13 @@ import LieguojiCore
     var panelReadDay: Int { publishedPanelDay ?? state?.day ?? 0 }
     /// Identifies the exact value handed to an army sheet, including same-day edits.
     private(set) var stateRevision: UInt64 = 0
-    private(set) var statisticsEdit: UInt64 = 0
+    private(set) var panelEditRevision: UInt64 = 0
 
     var state: GameState? {
         didSet {
             stateRevision &+= 1
             if StatisticsRead.invalidatesBoard(previous: oldValue?.day, next: state?.day) {
-                statisticsEdit &+= 1
+                panelEditRevision &+= 1
             }
             hudClock.sync(from: state)
             if !controller.replayLocked, oldValue?.displayYear != state?.displayYear {

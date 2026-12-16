@@ -12,7 +12,20 @@ struct NationCommandDeckView: View {
     let onSwitchTab: (String) -> Void
     let onSay: (String) -> Void
 
-    @State private var finance: FinanceOverview?
+    private struct FinanceRequest: Equatable {
+        let world: UUID
+        let epoch: Int
+        let nation: Int
+        let period: Int
+        let edit: UInt64
+        let attempt: UInt64
+    }
+    private var request: FinanceRequest {
+        FinanceRequest(world: model.worldID, epoch: model.worldEpoch, nation: nationIndex,
+                       period: day / 15, edit: model.panelEditRevision, attempt: attempt)
+    }
+    @State private var attempt: UInt64 = 0
+    @State private var response: (key: FinanceRequest, value: FinanceOverview?)?
     @State private var activeDeckTab: Int = 0
     @State private var busy = false
     @Namespace private var deckNS
@@ -28,10 +41,12 @@ struct NationCommandDeckView: View {
     ]
 
     private var activeFinance: FinanceOverview? {
-        finance ?? model.cachedFinanceInfo(nationIndex)
+        guard let response, response.key == request else { return nil }
+        return response.value
     }
 
     var body: some View {
+        let key = request
         let curFinance = activeFinance
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -59,6 +74,14 @@ struct NationCommandDeckView: View {
 
             Divider2()
 
+            if response?.key == key && curFinance == nil && activeDeckTab != 2 {
+                Button { attempt &+= 1 } label: {
+                    Text("未能读取财政，点此重试").font(Theme.caption).foregroundStyle(Theme.tealInk)
+                        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+            }
             if activeDeckTab == 0 {
                 polityMilitaryDeck
             } else if activeDeckTab == 1 {
@@ -74,12 +97,15 @@ struct NationCommandDeckView: View {
                 .strokeBorder(Theme.hairline, lineWidth: 0.75)
         )
         .padding(.horizontal, 16)
-        .task(id: "\(nationIndex)-\(day / 15)") {
-            if let exact = model.cachedFinanceInfo(nationIndex, maxAgeDays: 0) {
-                if finance == nil { finance = exact }
+        .task(id: key) {
+            if key.attempt == 0, let exact = model.cachedFinanceInfo(nationIndex, maxAgeDays: 0),
+               !Task.isCancelled, request == key {
+                response = (key, exact)
                 return
             }
-            finance = await model.financeInfo(nationIndex)
+            let fresh = await model.financeInfo(nationIndex)
+            guard !Task.isCancelled, request == key else { return }
+            response = (key, fresh)
         }
     }
 
@@ -136,7 +162,7 @@ struct NationCommandDeckView: View {
                 Text("工业").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
                 ForEach(indOptions.indices, id: \.self) { i in
                     let item = indOptions[i]
-                    let on = ((activeFinance?.industrialMode ?? "balanced") == item.key)
+                    let on = (activeFinance?.industrialMode == item.key)
                     quickPill(title: item.title, active: on, groupNS: indNS, matchId: "indSel") {
                         await applyIndustrial(item.key, label: item.title)
                     }
@@ -170,15 +196,11 @@ struct NationCommandDeckView: View {
                     metricChip(title: "国库", value: Names.wan(Int(f.gold)), accent: f.gold < 0 ? Theme.seal : Theme.ink)
                     let net = Int(f.net - f.army)
                     metricChip(title: "月净入", value: "\(net >= 0 ? "+" : "")\(net)", accent: net < 0 ? Theme.seal : Theme.jade)
-                    let inf = f.priceIndex ?? 1.5
-                    metricChip(title: "通胀", value: "\(String(format: "%.1f", inf))%", accent: inf >= 12 ? Theme.seal : Theme.ink)
+                    let inflation = f.priceIndex.map { String(format: "%.1f%%", $0) } ?? "—"
+                    metricChip(title: "通胀", value: inflation, accent: (f.priceIndex ?? 0) >= 12 ? Theme.seal : Theme.ink)
                 }
                 HStack(spacing: 8) {
-                    let agri = Int(f.agriculture ?? f.taxes)
-                    let ind = Int(f.industry ?? 0)
-                    let com = Int(f.commerce ?? f.trade)
-                    let sea = Int(f.maritime ?? 0)
-                    Text("农 +\(agri) · 工 +\(ind) · 商 +\(com) · 海 +\(sea)")
+                    Text(Self.sectorLine(f))
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .monospacedDigit()
@@ -200,11 +222,19 @@ struct NationCommandDeckView: View {
                         .lineLimit(1)
                 }
             }
-        } else {
-            Text("正在载入四维财政与海疆明细…")
+        } else if response?.key != request {
+            Text("正在读取财政与海疆明细…")
                 .font(Theme.caption)
                 .foregroundStyle(Theme.ink2)
         }
+    }
+
+    static func sectorLine(_ finance: FinanceOverview) -> String {
+        func value(_ raw: Double?) -> String {
+            guard let raw, raw.isFinite, let number = Int(exactly: raw.rounded(.towardZero)) else { return "—" }
+            return number > 0 ? "+\(number)" : String(number)
+        }
+        return "农 \(value(finance.agriculture)) · 工 \(value(finance.industry)) · 商 \(value(finance.commerce)) · 海 \(value(finance.maritime))"
     }
 
     @ViewBuilder
@@ -244,12 +274,14 @@ struct NationCommandDeckView: View {
     /// 金线卷首淡金浅晕 + 1pt 淡金细框 + 交互青文字次级激活态，配滑动选块反馈。
     private func quickPill(title: String, active: Bool, groupNS: Namespace.ID, matchId: String, action: @escaping () async -> Void) -> some View {
         Button {
-            guard !busy && !active else { return }
+            guard !busy, !active, activeFinance != nil else { return }
+            let key = request
+            busy = true
             GameFeel.shared.tap()
-            Task {
-                busy = true
+            Task { @MainActor in
+                defer { busy = false }
+                guard key == request else { return }
                 await action()
-                busy = false
             }
         } label: {
             Text(title)
@@ -276,6 +308,7 @@ struct NationCommandDeckView: View {
                 }
         }
         .buttonStyle(PressStyle())
+        .disabled(activeFinance == nil || busy)
         .animation(reduceMotion ? nil : Motion.tap, value: active)
     }
 
@@ -291,15 +324,19 @@ struct NationCommandDeckView: View {
     }
 
     private func applyTax(_ key: String, label: String) async {
+        let epoch = model.worldEpoch, world = model.worldID
         let refused = await model.setTax(nationIndex, key)
-        finance = await model.financeInfo(nationIndex)
+        guard epoch == model.worldEpoch, world == model.worldID else { return }
+        if refused == nil { attempt &+= 1 }
         onSay(refused ?? "税制已改为「\(label)」")
         GameFeel.shared.notify(refused == nil ? .success : .error)
     }
 
     private func applyIndustrial(_ key: String, label: String) async {
+        let epoch = model.worldEpoch, world = model.worldID
         let refused = await model.setIndustrialMode(nationIndex, key)
-        finance = await model.financeInfo(nationIndex)
+        guard epoch == model.worldEpoch, world == model.worldID else { return }
+        if refused == nil { attempt &+= 1 }
         onSay(refused ?? "工业体制已切换为「\(label)」")
         GameFeel.shared.notify(refused == nil ? .success : .error)
     }

@@ -26,6 +26,8 @@ struct NationSheet: View {
     var focus: Focus? = nil
     enum Focus { case people, wars, talks }
     @Environment(\.hasBackBar) private var hasBackBar
+    @Environment(\.drawerSettled) private var drawerSettled
+    private var showBody: Bool { drawerSettled || focus != nil || tab != .overview || overviewSub != nil }
     @Environment(\.panelSubPage) private var panelSubPage
     @State private var subPageOwner = UUID()
     @State private var editing: NationInfo.Person?
@@ -97,6 +99,7 @@ struct NationSheet: View {
     private var history: [GameState.Event] { shownSupplement?.history ?? [] }
     private var regime: (history: [String], trait: String) { shownSupplement?.regime ?? ([], "") }
     private var extraRead: NationPageRead.Extra? {
+        guard showBody else { return nil }
         let current = shownReading
         return readKey.extra(ready: current?.key, focused: focus != nil, alive: current?.info.alive == true,
                              overviewHome: tab == .overview && overviewSub == nil, court: tab == .court,
@@ -220,17 +223,21 @@ struct NationSheet: View {
                         StatTile(label: "兵力", value: Names.wan(s.troops), edit: s.alive ? {
                             numberEdit = NumberEdit(title: "全国兵力", unit: "人", value: Double(s.troops)) { v in await model.scaleTotal(nation, key: "troops", value: v) }
                         } : nil),
-                        StatTile(label: "国库", value: Names.wan(Int(shownInfo?.gold ?? s.gold)), warn: (shownInfo?.goldPerMonth ?? 0) < 0, edit: (shownInfo?.alive ?? false) ? {
-                            if let cur = shownInfo {
-                                numberEdit = NumberEdit(title: "国库", unit: "金", value: cur.gold) { v in await model.editNation(nation, gold: v, destiny: nil, polity: nil) }
+                        StatTile(label: "国库", value: Names.wan(Int(s.gold)), warn: (shownInfo?.goldPerMonth ?? 0) < 0, edit: s.alive ? {
+                            guard let now = model.state, now.nations.indices.contains(nation),
+                                  now.nations[nation].id == s.id, now.nations[nation].alive else { return }
+                            numberEdit = NumberEdit(title: "国库", unit: "金", value: now.nations[nation].gold) { v in
+                                await model.editNation(nation, gold: v, destiny: nil, polity: nil)
                             }
                         } : nil),
                     ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
-                    if let shownInfo {
-                        tabContent(shownInfo, map, state)
-                    } else {
-                        PanelPending(failed: failed, busy: true) { Task { await reload() } }
+                    if showBody {
+                        if let shownInfo {
+                            tabContent(shownInfo, map, state)
+                        } else {
+                            PanelPending(failed: failed, busy: true) { Task { await reload() } }
+                        }
                     }
                     }
                 }
@@ -292,9 +299,9 @@ struct NationSheet: View {
                     if focus == nil {
                         if let flyNation {
                             flyNation(nation)
-                        } else if map.meta.nations.indices.contains(nation) {
-                            let p = map.meta.nations[nation].capital
-                            if p >= 0, p < map.meta.cities.count { fly(map.meta.cities[p].province) }
+                        } else if let current = model.state, let currentMap = model.map,
+                                  let seat = NationLiveSeat.resolve(nation: nation, state: current, map: currentMap) {
+                            fly(seat.province)
                         }
                     }
                 }
@@ -698,11 +705,8 @@ struct NationSheet: View {
     @ViewBuilder private func overviewLead(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
         let sNat = state.nations[nation]
-        let capName: String = {
-            guard nation < map.meta.nations.count else { return "王畿" }
-            let capIdx = map.meta.nations[nation].capital
-            return map.meta.cities.indices.contains(capIdx) ? map.meta.cities[capIdx].name : "王畿"
-        }()
+        let capital = NationLiveSeat.resolve(nation: nation, state: state, map: map)
+        let capLine = capital.map { "都城 \($0.name)" } ?? "都城未定"
         let myFleets = (state.fleets ?? []).lazy.filter { $0.nation == nation && $0.status != "lost" }
         let rulerSummary: String = {
             var base = "中枢摄理"
@@ -730,7 +734,7 @@ struct NationSheet: View {
                 EditorialFocusLead(
                     eyebrow: "战事告急 · \(info.wars.count) 场交锋" + (gaLeft > 0 ? " · 黄金盛世余\(gaLeft)月" : ""),
                     headline: "\(info.name)正值战时",
-                    detail: "都城 \(capName) · \(rulerSummary) · \(postureSummary)",
+                    detail: "\(capLine) · \(rulerSummary) · \(postureSummary)",
                     urgent: true,
                     actionTitle: "查看战况与军事",
                     onAction: { withAnimation(Motion.tap) { tab = .military } }
@@ -748,14 +752,14 @@ struct NationSheet: View {
                 EditorialFocusLead(
                     eyebrow: "黄金盛世 · 尚余 \(gaLeft) 个月 · 岁入+25% 攻+16%",
                     headline: "\(rulerSummary)",
-                    detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
+                    detail: "\(capLine) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
                     urgent: true
                 )
             } else {
                 EditorialFocusLead(
                     eyebrow: "\(info.styleLabel ?? Names.polity[info.polity] ?? info.polity) · \(Names.culture[info.culture] ?? info.culture)",
                     headline: "\(rulerSummary)",
-                    detail: "都城 \(capName) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
+                    detail: "\(capLine) · \(sNat.provinces) \(ovLex.adminUnit) \(sNat.cities) 城 · \(postureSummary)",
                     urgent: false
                 )
             }
@@ -766,10 +770,12 @@ struct NationSheet: View {
                     showingBreakdown = true
                 }
                 if info.alive {
-                    EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
-                        if nation < map.meta.nations.count, map.meta.cities.indices.contains(map.meta.nations[nation].capital) {
-                            let c = map.meta.cities[map.meta.nations[nation].capital]
-                            lower(); model.controller.showPlace(x: Double(c.x), y: Double(c.y))
+                    if let capital {
+                        EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
+                            guard let current = model.state, let currentMap = model.map,
+                                  NationLiveSeat.resolve(nation: nation, state: current, map: currentMap) == capital else { return }
+                            let city = currentMap.meta.cities[capital.city]
+                            lower(); model.controller.showPlace(x: Double(city.x), y: Double(city.y))
                         }
                     }
                     EditorialTactileButton(title: "划疆", icon: .brush, compact: true, fullWidth: true) {
@@ -2938,24 +2944,26 @@ struct NationSheet: View {
     @ViewBuilder private func tabContent(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         switch tab {
         case .overview:
-            ViewBoundary {
-                NationCommandDeckView(
-                    model: model,
-                    nationIndex: nation,
-                    day: state.day,
-                    warCount: info.wars.count,
-                    allianceName: info.alliance?.name,
-                    onSwitchTab: { target in
-                        switch target {
-                        case "military": tab = .military
-                        case "diplomacy": tab = .diplomacy
-                        case "govern": tab = .govern
-                        case "financeTrade": overviewSub = .financeTrade
-                        default: break
-                        }
-                    },
-                    onSay: { msg in say(msg) }
-                )
+            if overviewSub == nil {
+                ViewBoundary {
+                    NationCommandDeckView(
+                        model: model,
+                        nationIndex: nation,
+                        day: state.day,
+                        warCount: info.wars.count,
+                        allianceName: info.alliance?.name,
+                        onSwitchTab: { target in
+                            switch target {
+                            case "military": tab = .military
+                            case "diplomacy": tab = .diplomacy
+                            case "govern": tab = .govern
+                            case "financeTrade": overviewSub = .financeTrade
+                            default: break
+                            }
+                        },
+                        onSay: { msg in say(msg) }
+                    )
+                }
             }
             overviewTab(info, map, state)
         case .court: ViewBoundary { courtTab(info, map, state) }

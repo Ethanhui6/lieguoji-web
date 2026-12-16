@@ -77,7 +77,8 @@ struct ProvinceSheet: View {
     private typealias AnnexRows = [(nation: Int, nukes: Int)]
     @State private var annexReport: ProvinceAnnexRead<AnnexRows>?
     @State private var confirmingNuke = false
-    @State private var bodyReady = false
+    @Environment(\.drawerSettled) private var drawerSettled
+    private var bodyReady: Bool { drawerSettled || tab != .overview || battleFocus != nil }
     @State private var battleReading = PanelReading<ProvinceReadingKey, ProvinceBattleSnapshot>()
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -477,7 +478,7 @@ struct ProvinceSheet: View {
                         .padding(.horizontal, Theme.Layout.pageInset)
                     }
 
-                    // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
+                    // 州名、主权与页签先显示。直达战场或主动切页无需等待抽屉入场。
                     if bodyReady {
                         if tab == .overview, port != nil, let state = model.state {
                             let epoch = model.worldEpoch
@@ -604,12 +605,6 @@ struct ProvinceSheet: View {
             }
             .onAppear {
                 if battleFocus != nil || (ShotTour.on && Self.tourBattle != nil) { tab = .military }
-                if !bodyReady {
-                    Task { @MainActor in
-                        await Task.yield()
-                        bodyReady = true
-                    }
-                }
             }
             .task(id: model.state == nil ? nil : request) {
                 guard model.state != nil else { return }

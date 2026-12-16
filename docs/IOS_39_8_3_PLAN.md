@@ -10,8 +10,8 @@
 
 | 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度与验收 |
 |---|---|---|---|
-| **42.6.4 / 663** | 打开国力榜先看真实总分，可搜可点。后来补充明细，读取失败能重试。 | 反重力负责 StatisticsInstantProjection。Codex 管 PaperUI、GameModel、列表点击和读取日期。 | 本地实现。38 剧本 538 方与正式总分和名次逐行一致。真实开局加可控读取验证失败、重试、空榜、切换和同日改动。实机首帧待测。[结果和边界](PERF_RANKING_663.md)。 |
-| **42.6.5 / 664** | 大局第一次打开国情、州郡和军队先看主要数据。读详情时不挤走手指下的内容。 | 反重力负责 DrawerInstantSnapshotCoordinator。Codex 管 NationSheet、ProvinceSheet、ArmySheets 和读取调度。 | 待做。区分首次与复开，检查关窗中断、同屏切换与低速引擎。 |
+| **42.6.4 / 663** | 打开国力榜先看真实总分，可搜可点。后来补充明细，读取失败能重试。 | 反重力负责 StatisticsInstantProjection。Codex 管 PaperUI、GameModel、列表点击和读取日期。 | 已本地提交 020cf1a4。38 剧本 538 方与正式总分和名次逐行一致。真实开局加可控读取验证失败、重试、空榜、切换和同日改动。实机首帧待测。[结果和边界](PERF_RANKING_663.md)。 |
+| **42.6.5 / 664** | 大局第一次打开国情、州郡和军队先看主要数据。读详情时不挤走手指下的内容。 | 反重力负责 DrawerInstantSnapshotCoordinator。Codex 管 NationSheet、ProvinceSheet、ArmySheets 和读取调度。 | 本地实现。25 项都城检查、转场回调重放、财政空值与重试、军牌和地图回归通过。原生触控、首帧和手机温耗待测。[范围与边界](PERF_DRAWERS_664.md)。 |
 | **42.6.6 / 665** | 画面仍在绘制时按钮和手势能响应，松手停在正确位置，导出不带旧图。 | 反重力负责 InteractiveRenderPacer。Codex 管 MapRenderer、DrawPass、MapView、导出及 ShotTour。 | 待做。分别量取图、编码和呈现，核对旋转、前后台、录屏、降温、换局与双采样。 |
 | **42.6.7 / 666** | 平移时复用相同的静态地形，缩放、变季和改地貌后仍清晰，停下不重复画军牌。 | 反重力负责 ViewportBackingCachePlanner。Codex 管地形合成、动态分层与军队刷新。 | 待做。对照 4.8 倍、13 倍和 34 倍清晰度与显存，连续十五分钟测热态。 |
 | **42.6.8 / 667** | 缩远也能辨认围城、突破和撤退。近景保留方向、进度和战斗起落。 | 反重力负责 ScaleAdaptiveCombatBudget。Codex 管 MapEffects、BattleFeedback 与地图战况合成。 | 待做。密集与稀疏战场对照，不能吞掉关键变化，停战后核对空闲绘制。 |

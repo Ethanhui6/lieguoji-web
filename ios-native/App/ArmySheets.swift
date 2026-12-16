@@ -554,6 +554,7 @@ struct ArmySheet: View {
     let onHalt: () -> Void
     var onRetreat: () -> Void = {}
     var onClose: () -> Void = {}
+    @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.inSidePanel) private var inSidePanel
     @Environment(\.hasBackBar) private var hasBackBar
     @Environment(\.sidePanelClose) private var sidePanelClose
@@ -728,8 +729,8 @@ struct ArmySheet: View {
                 let fighting = a.status == "fighting"
                 // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
                 let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
-                let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) }
-                let canMerge = tab == .orders && !fighting && a.province >= 0
+                let unitNumber = drawerSettled ? designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) } : ""
+                let canMerge = drawerSettled && tab == .orders && !fighting && a.province >= 0
                     && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
 
                 ScrollView {
@@ -829,6 +830,10 @@ struct ArmySheet: View {
                         case .orders:
                             ViewBoundary { ordersSection(scope: scope, map: map, state: state, a: a, fighting: fighting, canMerge: canMerge) }
                                 .id("army-dispatch")
+                            // Keep the offscreen battle report out of the order card's layout pass.
+                            if (drawerSettled || fighting), a.province >= 0, a.embarked != true, a.status != "embarked" {
+                                ViewBoundary { localBattle(scope: scope, map: map, state: state, a: a) }
+                            }
                         case .reorganize:
                             ViewBoundary { reorganizeSection(scope: scope, a: a) }
                         case .service:
@@ -1177,24 +1182,24 @@ struct ArmySheet: View {
             ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting || sending, danger: true) { disbanding = true }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-        if !atSea && a.province >= 0 {
-            let snapshot = ProvinceBattleSnapshot(state: state, province: a.province, focusNation: a.nation)
-            let focus = snapshot.opponentID(for: a).map { ProvinceBattleFocus.contact(a.id, $0) }
-            BattleBoard(
-                province: a.province,
-                state: state,
-                map: map,
-                openArmy: openBattleArmy.map { openTarget in
-                    { target in
-                        openBattleTarget(target, from: a, in: scope, open: openTarget)
-                    }
-                },
-                focusNation: a.nation,
-                reading: snapshot,
-                battleFocus: focus
-            )
-        }
+    private func localBattle(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army) -> some View {
+        let snapshot = ProvinceBattleSnapshot(state: state, province: a.province, focusNation: a.nation)
+        let focus = snapshot.opponentID(for: a).map { ProvinceBattleFocus.contact(a.id, $0) }
+        return BattleBoard(
+            province: a.province,
+            state: state,
+            map: map,
+            openArmy: openBattleArmy.map { openTarget in
+                { target in
+                    openBattleTarget(target, from: a, in: scope, open: openTarget)
+                }
+            },
+            focusNation: a.nation,
+            reading: snapshot,
+            battleFocus: focus
+        )
     }
 
     // MARK: - 页签二：整编队伍（置顶标签直达，可视化编辑兵力、兵种与士气）
@@ -1836,15 +1841,6 @@ struct FleetSheet: View {
                 let nationName = LiveNationLookup.name(f.nation, state: model.state, map: map)
                 let tint = LiveNationLookup.color(f.nation, state: model.state, map: map)
                 let busy = f.decision == "busy" || f.status == "lost"
-                let enemies = Set(model.state?.nations.indices.contains(f.nation) == true ? model.state!.nations[f.nation].enemies : [])
-                let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
-                let targets = Self.destinations(in: allMapPorts, fleet: f, enemies: enemies)
-                let enemyPorts = targets.enemy, friendlyPorts = targets.friendly
-                let shownEnemy = allEnemyPorts ? enemyPorts : Array(enemyPorts.prefix(5))
-                let shownFriendly = allFriendlyPorts ? friendlyPorts : Array(friendlyPorts.prefix(6))
-                let targetIsEnemy = target >= 0 && enemyPorts.contains { $0.port.province == target }
-                let targetIsFriendly = target >= 0 && friendlyPorts.contains { $0.port.province == target }
-                let canSailTarget = targetIsEnemy || targetIsFriendly
                 let rank = FleetText.rankBadge(xp: f.experience, ships: f.ships)
                 let cls = FleetText.classes(f)
                 let curMission = f.mission ?? "patrol"
@@ -1856,6 +1852,15 @@ struct FleetSheet: View {
                         switch tab {
                         case .orders:
                             ViewBoundary {
+                                let enemies = Set(model.state.flatMap { $0.nations.indices.contains(f.nation) ? $0.nations[f.nation].enemies : nil } ?? [])
+                                let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
+                                let targets = Self.destinations(in: allMapPorts, fleet: f, enemies: enemies)
+                                let enemyPorts = targets.enemy, friendlyPorts = targets.friendly
+                                let shownEnemy = allEnemyPorts ? enemyPorts : Array(enemyPorts.prefix(5))
+                                let shownFriendly = allFriendlyPorts ? friendlyPorts : Array(friendlyPorts.prefix(6))
+                                let targetIsEnemy = target >= 0 && enemyPorts.contains { $0.port.province == target }
+                                let targetIsFriendly = target >= 0 && friendlyPorts.contains { $0.port.province == target }
+                                let canSailTarget = targetIsEnemy || targetIsFriendly
                                 fleetOrdersSection(
                                     scope: scope,
                                     map: map,
@@ -1875,7 +1880,11 @@ struct FleetSheet: View {
                         case .reorganize:
                             ViewBoundary { fleetReorganizeSection(scope: scope, f: f, cls: cls) }
                         case .ports:
-                            ViewBoundary { fleetPortsSection(map: map, f: f, tint: tint, enemies: enemies, allMapPorts: allMapPorts) }
+                            ViewBoundary {
+                                let enemies = Set(model.state.flatMap { $0.nations.indices.contains(f.nation) ? $0.nations[f.nation].enemies : nil } ?? [])
+                                let allMapPorts = (model.state?.ports ?? []).filter { map.meta.provinces.indices.contains($0.province) }
+                                fleetPortsSection(map: map, f: f, tint: tint, enemies: enemies, allMapPorts: allMapPorts)
+                            }
                         }
                     }
                     .padding(.bottom, 24)

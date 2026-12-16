@@ -653,7 +653,7 @@ struct StatisticsSheet: View {
 
     private var request: StatisticsRead {
         StatisticsRead(scope: .init(world: model.worldID, epoch: model.worldEpoch,
-                                    edit: model.statisticsEdit,
+                                    edit: model.panelEditRevision,
                                     category: category), publishedDay: model.panelReadDay, retry: retry)
     }
 

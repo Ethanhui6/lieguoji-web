@@ -1352,6 +1352,18 @@ private struct PanelBackDrag: ViewModifier {
     }
 }
 
+private struct DrawerSettledKey: EnvironmentKey {
+    // Side panels and standalone screens have no native sheet presentation.
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var drawerSettled: Bool {
+        get { self[DrawerSettledKey.self] }
+        set { self[DrawerSettledKey.self] = newValue }
+    }
+}
+
 private struct GamePortraitSheetHost: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
@@ -1362,6 +1374,7 @@ private struct GamePortraitSheetHost: View {
     @Binding var sheetDetent: PresentationDetent
     let actions: GamePanelActions
     @State private var subPageStore = PanelSubPageStore()
+    @State private var presented = false
 
     var body: some View {
         let hasBack = lastTrail != nil
@@ -1382,6 +1395,13 @@ private struct GamePortraitSheetHost: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
+        }
+        .environment(\.drawerSettled, presented || reduceMotion)
+        .background {
+            if !presented && !reduceMotion {
+                DrawerInstantSnapshotCoordinator { presented = true }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         // 旧页的退出回调只能注销自己，不能在换页时清掉新页已注册的返回动作。
         .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)

@@ -14,6 +14,22 @@ struct StatisticsRead: Equatable, Sendable {
     let publishedDay: Int
     let retry: UInt64
 
+    /// During a sheet transition present one usable score board. Its detailed
+    /// successor can wait for the slide unless a player requests it directly.
+    struct Load: Equatable {
+        let request: StatisticsRead
+        let overviewOnly: Bool
+
+        init(_ request: StatisticsRead, settled: Bool, searching: Bool) {
+            self.request = request
+            overviewOnly = !settled && !searching && request.retry == 0 && request.scope.category == "power"
+        }
+
+        func needsDetail(visible: Scope?) -> Bool {
+            !overviewOnly || visible != request.scope
+        }
+    }
+
     func accepts(_ other: StatisticsRead, cancelled: Bool) -> Bool {
         !cancelled && self == other
     }

@@ -666,9 +666,11 @@ struct StatisticsSheet: View {
     }
 
     @Namespace private var catPill
+    @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let pending = request
+        let load = StatisticsRead.Load(pending, settled: drawerSettled, searching: !search.isEmpty)
         let current = result.flatMap { $0.scope == pending.scope ? $0 : nil }
         let failed = failedRead == pending
         let rows = current?.rows ?? []
@@ -744,13 +746,14 @@ struct StatisticsSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: model.worldID) { _, _ in search = "" }
         .onChange(of: model.worldEpoch) { _, _ in search = "" }
-        .task(id: pending) {
-            await readBoard(pending)
+        .task(id: load) {
+            await readBoard(load)
         }
     }
 
     @MainActor
-    private func readBoard(_ pending: StatisticsRead) async {
+    private func readBoard(_ load: StatisticsRead.Load) async {
+        let pending = load.request
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         let scope = pending.scope
         let state = model.state
@@ -773,6 +776,7 @@ struct StatisticsSheet: View {
             guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
             result = first
         }
+        guard load.needsDetail(visible: result?.scope) else { return }
         let reply: [StatisticsRow]? = localWars ? [] : await model.statistics(scope.category)
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         guard let rows = reply,

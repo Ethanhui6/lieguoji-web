@@ -247,7 +247,10 @@ struct NationSheet: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
-            .task(id: key.primary(ready: shownReading?.key, failed: failedRead)) {
+            // The title and live state strip are already usable. Mounting a
+            // second report while the drawer moves would invalidate both again.
+            .task(id: showBody ? key.primary(ready: shownReading?.key, failed: failedRead) : nil) {
+                guard showBody else { return }
                 let request = readKey
                 if shownReading?.key != request && failedRead != request { await loadReading(request) }
                 guard !Task.isCancelled, request == readKey else { return }

@@ -1178,8 +1178,8 @@ private struct GamePanelBackRow: View {
 /// v38.6.3 横屏右侧弹性侧栏：顶部严格位于顶栏之下 `barHeight + 10pt`（彻底根治压盖右上角 `≡` 按钮），
 /// 左缘配隐形弹性拉伸把手（拖动同向弯曲、超宽阻尼拉伸回弹、右甩快速收折还海）。
 private struct GameSidePanelOverlay: View {
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
+    let model: GameModel
+    let controller: MapController
     let landscape: Bool
     let barHeight: CGFloat
     let totalWidth: CGFloat
@@ -1416,8 +1416,8 @@ extension EnvironmentValues {
 }
 
 private struct GamePortraitSheetHost: View {
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
+    let model: GameModel
+    let controller: MapController
     let active: Panel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let lastTrail: Panel?
@@ -1477,9 +1477,11 @@ private struct GamePortraitSheetHost: View {
     }
 }
 
+// The hosts and routing layers forward references. Only the destination views
+// and the entity router (live selection and world identity) observe changes.
 private struct GamePanelRouter: View {
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
+    let model: GameModel
+    let controller: MapController
     let panel: Panel
     let actions: GamePanelActions
 
@@ -1624,8 +1626,8 @@ private struct GameEntityPanelRouter: View {
 }
 
 private struct GameWorldPanelRouter: View {
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
+    let model: GameModel
+    let controller: MapController
     let panel: Panel
     let actions: GamePanelActions
 

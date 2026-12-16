@@ -65,7 +65,8 @@ struct MapView: UIViewRepresentable {
         if !controller.isSyncOwner(c, worldID: c.worldID) {
             c.bindController()
         }
-        c.sync()
+        // This synchronous update already consumes the queued model changes.
+        controller.flushSync()
     }
     static func dismantleUIView(_ view: MapContainerView, coordinator: Coordinator) { coordinator.stop() }
 

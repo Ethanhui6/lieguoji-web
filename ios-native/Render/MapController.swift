@@ -14,7 +14,11 @@ import LieguojiCore
     private var syncWorldID: UUID?
     private var onNeedsSync: (() -> Void)?
     private var onReleaseMap: (() -> Void)?
-    private var syncScheduled = false
+    // Only the current request may consume a pending map update. A Boolean
+    // cannot distinguish a cancelled callback from a newer request.
+    private var nextSyncTicket: UInt64 = 0
+    private var scheduledSync: UInt64?
+    private var deliveringSync = false
 
     func prepareForWorldSwitch(to nextWorldID: UUID) {
         let changedWorld = activeWorldID != nextWorldID
@@ -40,11 +44,15 @@ import LieguojiCore
         firstSubmitAt = nil
         openingFrame = nil
         endReveal()
-        syncScheduled = false
+        scheduledSync = nil
         onReleaseMap?()
     }
     func registerSync(owner: AnyObject, worldID: UUID, onRelease: (() -> Void)? = nil, handler: @escaping () -> Void) {
-        guard worldID == activeWorldID || syncOwner == nil else { return }
+        guard worldID == activeWorldID else { return }
+        if syncOwner !== owner || syncWorldID != worldID {
+            scheduledSync = nil
+            onReleaseMap = nil
+        }
         syncOwner = owner
         syncWorldID = worldID
         onNeedsSync = handler
@@ -52,6 +60,7 @@ import LieguojiCore
     }
     func unregisterSync(owner: AnyObject) {
         if syncOwner === owner {
+            scheduledSync = nil
             syncOwner = nil
             syncWorldID = nil
             onNeedsSync = nil
@@ -72,20 +81,28 @@ import LieguojiCore
     }
     func isSyncOwner(_ owner: AnyObject, worldID: UUID) -> Bool { syncOwner === owner && syncWorldID == worldID }
     func scheduleSync() {
-        guard syncWorldID == activeWorldID, onNeedsSync != nil else { return }
-        guard !syncScheduled else { return }
-        syncScheduled = true
+        guard scheduledSync == nil, syncWorldID == activeWorldID,
+              syncOwner != nil, onNeedsSync != nil else { return }
+        nextSyncTicket &+= 1
+        let ticket = nextSyncTicket
+        scheduledSync = ticket
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.syncScheduled = false
-            guard self.syncWorldID == self.activeWorldID else { return }
-            self.onNeedsSync?()
+            guard let self, self.scheduledSync == ticket else { return }
+            self.flushSync()
         }
     }
     func flushSync() {
-        syncScheduled = false
-        guard syncWorldID == activeWorldID else { return }
-        onNeedsSync?()
+        // Changes made by the renderer belong to the next pass. Never
+        // recurse into the renderer or clear work scheduled inside its handler.
+        if deliveringSync {
+            scheduleSync()
+            return
+        }
+        scheduledSync = nil
+        guard syncWorldID == activeWorldID, syncOwner != nil, let onNeedsSync else { return }
+        deliveringSync = true
+        defer { deliveringSync = false }
+        onNeedsSync()
     }
 
     @Published var mode: MapMode = .political { didSet { if oldValue != mode { scheduleSync() } } }

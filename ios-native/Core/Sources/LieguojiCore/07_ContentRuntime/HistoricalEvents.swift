@@ -444,6 +444,7 @@ public enum HistoricalEvents {
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
             r.regimes["historyRevision"] = JS(650)
+            if scenario.id == "cuban_1962" { r.regimes["borderCeasefire661"] = JS(true) }
             r.regimes["historyChoices"] = JS.object()
             r.regimes["historyBackground"] = JS.object()
             let startMonth = scenario.startMonth ?? 1
@@ -1829,7 +1830,11 @@ public enum HistoricalEvents {
                    let def = nationId(r, specId: parts[2]),
                    atk != def, Vassals.alive(r, atk), Vassals.alive(r, def) {
                     let callAllies = parts.count >= 4 && parts[3] == "1"
+                    let border = ev.id == HistoricalBorder661.event && !callAllies
+                        && Wars.relation(r, atk, def)?.status.optionalString != "war"
+                    let expectedID = border ? r.nativeWars.nextId.safeOptionalInt : nil
                     forceHistoricalWar(r, attacker: atk, defender: def, callAllies: callAllies, reason: ev.title)
+                    if let expectedID { HistoricalBorder661.record(r, expectedID: expectedID) }
                 }
             case "peace":
                 if parts.count >= 3,

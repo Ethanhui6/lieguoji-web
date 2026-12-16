@@ -70,6 +70,7 @@ public enum GodPowersEngine {
             if (ra == a && rb == b) || (ra == b && rb == a) {
                 rel.status = JS(status)
                 rel.sinceDay = JS(r.world.day.asInt)
+                HistoricalBorder661.invalidate(r, a: a, b: b)
                 return
             }
         }

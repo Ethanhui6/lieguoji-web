@@ -375,6 +375,8 @@ public enum HistoricalDiplomacy {
         let helsinki = east ? "v39_bb_01_operation_barbarossa" : "v39_e44_08_finland_moscow_armistice"
 
         switch (scene, year, month, day) {
+        case ("cuban_1962", 1962, 11, 22):
+            HistoricalBorder661.cease(r)
         case ("ww1_1914", 1914, 8, 3):
             if fighting("germany", "russia") {
                 enter("germany", "france", "8月3日 · 德国向法国宣战")

@@ -1228,12 +1228,19 @@ struct HistoricalEventModalOverlay: View {
 
     // MARK: - 4. 史实叙事与已生效后果区（抉择模式去冗余，直达核心分支）
 
+    /// A renamed or reconfigured pack keeps its own descriptions. Resolved
+    /// notices use the recorded result instead of the prospective text.
+    private var decisionContext: DecisionContext? {
+        isResolvedNotice ? nil : DecisionContext.preview(modal)
+    }
+
     private var narrativeContent: some View {
         let appliedChips = isResolvedNotice
             ? EventEffectChip.parse(modal.appliedEffectCode ?? "")
             : []
         return VStack(alignment: .leading, spacing: 7) {
-            Text(modal.body)
+            let context = decisionContext
+            Text(context.map { $0.first + "\n" + $0.second } ?? modal.body)
                 .font(Theme.sans(12.6))
                 .foregroundStyle(Theme.ink.opacity(0.92))
                 .lineSpacing(3.2)
@@ -1287,7 +1294,8 @@ struct HistoricalEventModalOverlay: View {
     private static let choiceNumerals = ["壹", "贰", "叁", "肆"]
 
     private var choicesStack: some View {
-        VStack(spacing: 8) {
+        let context = decisionContext
+        return VStack(spacing: 8) {
             ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
                 let chips = EventEffectChip.parse(ch.effectCode)
                 let accent: Color = Theme.tealInk
@@ -1319,8 +1327,9 @@ struct HistoricalEventModalOverlay: View {
                                     .background(ch.isHistorical ? Theme.mark : Theme.tealWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                     .fixedSize()
                             }
-                            if !ch.subtitle.isEmpty {
-                                Text(ch.subtitle)
+                            let detail = context?.consequence(effect: ch.effectCode) ?? ch.subtitle
+                            if !detail.isEmpty {
+                                Text(detail)
                                     .font(Theme.sans(11.6))
                                     .foregroundStyle(Theme.ink2)
                                     .multilineTextAlignment(.leading)

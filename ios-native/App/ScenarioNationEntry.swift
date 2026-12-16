@@ -7,6 +7,7 @@ struct ScenarioNationEntry: View {
     let scenarioID: String
     let index: Int
     let nation: HistoricalNationSpec
+    let rosters: [HistoricalNationRoster]
     let polity: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
@@ -30,10 +31,18 @@ struct ScenarioNationEntry: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(nation.name)
                             .font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                        Text("\(nation.rulerTitle) \(nation.rulerName) · 都城 \(nation.capitalName)")
-                            .font(Theme.caption).foregroundStyle(Theme.ink2)
-                        Text("\(polity) · 武\(nation.rulerMilitary) 政\(nation.rulerAdmin)")
-                            .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                        if let leader = ScenarioOpeningLeader(nation: nation, index: index, rosters: rosters) {
+                            Text("\(leader.title) \(leader.name) · 都城 \(nation.capitalName)")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            if let secondary = leader.secondary {
+                                Text(secondary).font(Theme.caption).foregroundStyle(Theme.ink2)
+                            }
+                            Text("\(polity) · 武\(leader.military) 政\(leader.administrative)")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                        } else {
+                            Text("\(polity) · 都城 \(nation.capitalName) · 名册有重复条目")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 2)
@@ -75,10 +84,10 @@ struct ScenarioNationEntry: View {
                 .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                 .task {
                     guard preview == nil else { return }
-                    let id = scenarioID, slot = index, spec = nation.id
+                    let id = scenarioID, slot = index, spec = nation.id, rows = rosters
                     let task = Task.detached(priority: .userInitiated) {
                         ScenarioNationPreview(scenarioID: id, nationIndex: slot, nationID: spec,
-                                              rosters: HistoricalRoster.roster(scenarioId: id),
+                                              rosters: rows,
                                               catalog: HistoricalEvents.allEvents)
                     }
                     let value = await task.value

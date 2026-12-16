@@ -451,6 +451,36 @@ private func historicalRegionSeal(_ region: HistoricalRegion) -> String {
 
 // MARK: - 1. 官方历史舆图剧本浏览器
 
+/// 每次展开只解一次名册。切换剧本或替换内容包会销毁原有列表和读取任务。
+private struct ScenarioNationList: View {
+    let scenario: HistoricalScenario
+    @State private var loaded: [HistoricalNationRoster]?
+
+    var body: some View {
+        Group {
+            if let loaded {
+                ForEach(Array(scenario.nations.enumerated()), id: \.element.id) { index, nation in
+                    ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: nation,
+                                        rosters: loaded,
+                                        polity: historicalStyleLabel(style: nation.style, polity: nation.polity))
+                    if index + 1 < scenario.nations.count { Divider2() }
+                }
+            } else {
+                Text("正在读取开局人物…")
+                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+            }
+        }
+        .task {
+            guard loaded == nil else { return }
+            let id = scenario.id
+            let entries = await Task.detached(priority: .userInitiated) {
+                HistoricalRoster.roster(scenarioId: id)
+            }.value
+            if !Task.isCancelled { loaded = entries }
+        }
+    }
+}
+
 struct HistoricalAtlasBrowserView: View {
     let inputs: PreviewWorld.Inputs?
     let onPlayScenario: (HistoricalScenario) -> Void
@@ -1130,18 +1160,12 @@ private struct HistoricalScenarioCard: View {
                 if expanded {
                     Divider2()
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("参战列国与史实领袖（\(scenario.nations.count) 国）")
+                        Text("开局势力与执政人物（\(scenario.nations.count) 国）")
                             .font(Theme.label)
                             .foregroundStyle(Theme.ink)
 
-                        ForEach(Array(scenario.nations.enumerated()), id: \.element.id) { index, n in
-                            ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: n,
-                                                polity: historicalStyleLabel(style: n.style, polity: n.polity))
-                                .id("\(scenario.id)/\(n.id)/\(identityRevision)")
-                            if n.id != scenario.nations.last?.id {
-                                Divider2()
-                            }
-                        }
+                        ScenarioNationList(scenario: scenario)
+                            .id("\(scenario.id)/\(identityRevision)")
 
                         if !scenario.openingWars.isEmpty {
                             let nameById = Dictionary(scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) }, uniquingKeysWith: { first, _ in first })

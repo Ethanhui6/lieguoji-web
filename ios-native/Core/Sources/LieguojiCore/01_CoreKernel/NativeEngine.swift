@@ -270,6 +270,7 @@ public final class NativeEngine {
                 throw NativeEngineError.message("存档的地图或州郡资料损坏，未切换世界。")
             }
         }
+        BattleNoticeJournal.restore(run)
         try install()
         // The first local autosave must verify the external bytes. Preserve
         // the exact decoded LGST v3, including its original JSON encoding.
@@ -448,7 +449,7 @@ public final class NativeEngine {
         if statics.labelGrid.isNull, let lg = labelGridCache {
             statics.labelGrid = CreationMap.labelGridJS(from: lg)
         }
-        let o = JS.object(); o.format = JS(Self.saveFormat); o.run = run; o.statics = statics
+        let o = JS.object(); o.format = JS(Self.saveFormat); o.run = BattleNoticeJournal.archived(run); o.statics = statics
         return o.jsonData(reserveCapacity: 4_194_304)
     }
 
@@ -487,7 +488,7 @@ public final class NativeEngine {
         }
         let hash = computeStaticsHash
         let hashBytes = Array(hash.utf8)
-        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
+        let rawRun = BattleNoticeJournal.archived(run).jsonData(reserveCapacity: 1_048_576)
         if let hit = cachedFullStaticsCompressed {
             return CompactSaveSnapshot(
                 hashBytes: hashBytes,
@@ -573,7 +574,7 @@ public final class NativeEngine {
             return nil
         }
         let hash = computeStaticsHash
-        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
+        let rawRun = BattleNoticeJournal.archived(run).jsonData(reserveCapacity: 1_048_576)
         let worldId = run.world.custom.id.optionalString ?? run.id.optionalString ?? run.world.custom.seed.optionalString ?? hash
         let resolvedScenario = scenarioId.isEmpty ? (run.regimes.scenarioId.optionalString ?? "") : scenarioId
         let day = run.world.day.asInt
@@ -861,7 +862,7 @@ public final class NativeEngine {
     public func saveForCompute() -> Data {
         let hash = computeStaticsHash
         let hashBytes = Array(hash.utf8)
-        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
+        let rawRun = BattleNoticeJournal.archived(run).jsonData(reserveCapacity: 1_048_576)
         let compRun = WireCodec.compress(rawRun)
         let runIsComp = WireCodec.isCompressed(compRun)
         let compStaticsEntry: (data: Data, isCompressed: Bool)
@@ -896,7 +897,7 @@ public final class NativeEngine {
     public func saveRunOnlyForCompute(staticsHash: String? = nil) -> Data {
         let hash = staticsHash ?? computeStaticsHash
         let hashBytes = Array(hash.utf8)
-        let rawRun = run.jsonData(reserveCapacity: 2_097_152)
+        let rawRun = BattleNoticeJournal.archived(run).jsonData(reserveCapacity: 2_097_152)
         let compRun = WireCodec.compress(rawRun)
         let runIsComp = WireCodec.isCompressed(compRun)
         let flags: UInt8 = runIsComp ? 0x02 : 0x00
@@ -953,6 +954,7 @@ public final class NativeEngine {
               }) else {
             throw NativeEngineError.message("远程存档的州郡与本机地图不匹配。")
         }
+        BattleNoticeJournal.restore(candidate)
         self.run = candidate
         self.nationTechCache = nil
         self.nationDisplayCache = nil

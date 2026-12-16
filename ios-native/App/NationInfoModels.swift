@@ -21,6 +21,10 @@ struct NationInfo: Decodable {
     struct War: Decodable, Identifiable { let id: Int; let casusBelli: String; let goals: [String]; let months: Double; let sides: [Side]; let side: Int; let score: Double? }
     struct Person: Decodable, Identifiable { let id: Int?; let role: String; let name: String; let age: Double; let female: Bool; let traits: [String]; let skills: [Double]
         var ageEvidence: String? = nil
+        var historicalTitle: String? = nil
+        var relationNote: String? = nil
+        var rosterBirthYear: Int? = nil
+        var historyEpisodes: [PersonRecordLines.Episode]? = nil
         var key: Int { id ?? -1 } }
     let name: String; let culture: String; let religion: String; let polity: String
     var baseName: String? = nil; var nameTemplate: String? = nil; var rulingSurname: String? = nil; var restorationOrdinal: String? = nil

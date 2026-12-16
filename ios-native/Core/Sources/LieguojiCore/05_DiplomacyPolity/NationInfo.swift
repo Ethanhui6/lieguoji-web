@@ -767,6 +767,26 @@ extension NativeEngine {
         v.name = JS(Self.displayPersonName(p))
         let age = p.age.optionalNumber ?? 0
         v["ageEvidence"] = p["historicalAgeEvidence"]
+        if p.identity.mode.optionalString == "historical-roster" || p.source.optionalString == "historical-roster" {
+            if let title = p.historicalTitle.optionalString, !title.isEmpty { v.historicalTitle = JS(title) }
+            if let relation = p.relationNote.optionalString, !relation.isEmpty { v.relationNote = JS(relation) }
+            if let year = p["rosterBirthYear"].safeOptionalInt { v["rosterBirthYear"] = JS(year) }
+        }
+        if p["historyEpisodes"].isArray {
+            v["historyEpisodes"] = .array(p["historyEpisodes"].asArray.suffix(8).compactMap { line in
+                guard line.id.optionalString != nil, line.title.optionalString != nil,
+                      line.day.safeOptionalInt != nil, line["choice"].optionalString != nil,
+                      !line["historical"].isNull, !line["manual"].isNull else { return nil }
+                let entry = JS.object()
+                entry.id = line.id.clone()
+                entry.title = line.title.clone()
+                entry.day = line.day.clone()
+                entry["choice"] = line["choice"].clone()
+                entry["historical"] = JS(line["historical"].isTruthy)
+                entry["manual"] = JS(line["manual"].isTruthy)
+                return entry
+            })
+        }
         v.age = JS(age.isFinite ? min(200, max(0, age)) : 0); v.female = JS(p.gender.optionalNumber == 1)
         // 容错：特质表只取字符串项，能力值只取有限数（异常存档不应让人物页、族谱闪退）。
         let traits: [JS] = { if case .array(let a) = p.traits.storage { return a }; return [] }()

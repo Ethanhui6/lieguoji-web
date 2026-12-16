@@ -49,7 +49,11 @@ extension HistoricalEvents {
         outcome["title"] = JS(title)
         outcome["manual"] = JS(manual)
         outcome.day = r.world.day.clone()
+        let firstDecision = r.regimes["historyChoices"][id].isNull
         r.regimes["historyChoices"][id] = outcome
+        if firstDecision, let event = eventById[id] {
+            HistoricalParticipants.record(r, event: event, choice: title, manual: manual, historical: historical)
+        }
         guard historical else { return }
 
         var seats = [(nation: String, name: String, person: JS)]()

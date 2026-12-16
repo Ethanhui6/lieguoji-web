@@ -130,6 +130,52 @@ enum HistoricalParticipants {
         ]
     }()
 
+    /// Keep the participation log and event eligibility on the same versioned cast.
+    private static func cast(_ r: JS, scenario: String, eventID: String) -> [Role] {
+        let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+        let ancient = scenario == "zhanguo_260bce" || scenario == "hanwu_133bce"
+        let defaults = ancient && revision >= 643 ? earlyRoles[eventID] : roles[eventID]
+        return (revision >= 650 ? (modernRoles[eventID] ?? defaults) : defaults) ?? []
+    }
+
+    /// Freeze the identity before any accession, death or change of allegiance.
+    /// An allusion in the story text and a generated namesake are not evidence.
+    static func record(_ r: JS, event: HistoricalEvents.EventSpec, choice: String,
+                       manual: Bool, historical: Bool) {
+        guard let scenario = r.regimes.historicalScenarioId.optionalString,
+              event.scenarioIds.contains(scenario), !choice.isEmpty, !event.title.isEmpty,
+              let day = r.world.day.safeOptionalInt, day >= 0 else { return }
+        for role in cast(r, scenario: scenario, eventID: event.id) {
+            guard let nid = HistoricalEvents.nationId(r, specId: role.state),
+                  let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0 else { continue }
+            func matches(_ p: JS) -> Bool {
+                p.stateId.safeOptionalInt == sid && p.isAlive.isTruthy &&
+                    p.identity.name.optionalString == role.name &&
+                    (p.identity.mode.optionalString == "historical-roster" || p.source.optionalString == "historical-roster")
+            }
+            let person: JS
+            if role.isLeader {
+                guard let current = HistoricalTransitions.leader(r, nid), matches(current) else { continue }
+                person = current
+            } else {
+                let candidates = r.kin.persons.objectValues.lazy.filter(matches).prefix(2)
+                guard candidates.count == 1, let only = candidates.first else { continue }
+                person = only
+            }
+            guard let pid = person.id.safeOptionalInt, pid > 0, People.person(r, pid) === person else { continue }
+            let previous = person["historyEpisodes"].asArray
+            guard !previous.contains(where: { $0.id.optionalString == event.id }) else { continue }
+            let line = JS.object()
+            line.id = JS(event.id)
+            line.title = JS(String(event.title.prefix(128)))
+            line.day = JS(day)
+            line["choice"] = JS(String(choice.prefix(256)))
+            line["historical"] = JS(historical)
+            line["manual"] = JS(manual)
+            person["historyEpisodes"] = .array(Array(previous.suffix(7)) + [line])
+        }
+    }
+
     static func reason(_ r: JS, for event: HistoricalEvents.EventSpec) -> String? {
         if r.regimes.historicalScenarioId.optionalString == "wudai_936", event.scenarioIds.contains("wudai_936") {
             return HistoricalWudai.reason(r, event: event.id)
@@ -161,11 +207,7 @@ enum HistoricalParticipants {
             }
         }
         if let reason = HistoricalDiplomacy.turnBlocked(r, event: event.id) { return reason }
-        let newGame = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643
-        let ancient = scenario == "zhanguo_260bce" || scenario == "hanwu_133bce"
-        let defaults = ancient && newGame ? earlyRoles[event.id] : roles[event.id]
-        let cast = revised ? (modernRoles[event.id] ?? defaults) : defaults
-        for role in cast ?? [] {
+        for role in cast(r, scenario: scenario, eventID: event.id) {
             guard let nid = HistoricalEvents.nationId(r, specId: role.state),
                   let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0 else {
                 return role.name + "所属的势力已不在场。"

@@ -315,21 +315,21 @@ public enum HistoricalRoster {
 
     /// 若新就职人物正好对应队列首位历史继任者，则将其移出队列避免重复继任。
     public static func consumeIfQueueHead(_ r: JS, nationId: String, person: JS) {
-        guard !r.regimes.isNull, !r.regimes.historicalSuccessors.isNull else { return }
+        guard matchesQueueHead(r, nationId: nationId, person: person) else { return }
         let queue = r.regimes.historicalSuccessors[nationId]
-        guard queue.isArray, queue.length > 0 else { return }
-        let head = queue[0]
-        guard eligible(r, head) else { return }
-        let pid = person.id.asInt
-        let pname = person.identity.name.optionalString ?? ""
-        let hPid = head.personId.safeOptionalInt ?? 0
-        let hName = head.name.optionalString ?? ""
-        if (hPid > 0 && hPid == pid) || (!hName.isEmpty && hName == pname) {
-            applyAccession(r, person: person, entry: head)
-            var arr = queue.asArray
-            arr.removeFirst()
-            r.regimes.historicalSuccessors[nationId] = .array(arr)
-        }
+        applyAccession(r, person: person, entry: queue[0])
+        r.regimes.historicalSuccessors[nationId] = .array(Array(queue.asArray.dropFirst()))
+    }
+
+    /// 亲属表记录在世与现属。旧档可能没有朝廷条目，若有则不能与本人身份冲突。
+    private static func belongsToCourt(_ r: JS, _ person: JS, nationId: String, stateId: Int) -> Bool {
+        guard let id = person.id.safeOptionalInt, id > 0, person.isAlive.isTruthy,
+              person.stateId.safeOptionalInt == stateId, People.person(r, id) === person else { return false }
+        let record = r.people.persons[String(id)]
+        if let pid = record.id.safeOptionalInt, pid != id { return false }
+        if let sid = record.stateId.safeOptionalInt, sid != stateId { return false }
+        if let nation = record.nationId.optionalString, nation != nationId { return false }
+        return record.alive.optionalBool != false
     }
 
     /// 判断某人是否为历史继任队列的首位候选。
@@ -338,11 +338,11 @@ public enum HistoricalRoster {
         let queue = r.regimes.historicalSuccessors[nationId]
         guard queue.isArray, queue.length > 0 else { return false }
         let head = queue[0]
-        guard eligible(r, head) else { return false }
-        let hPid = head.personId.safeOptionalInt ?? 0
-        let hName = head.name.optionalString ?? ""
-        let pname = person.identity.name.optionalString ?? ""
-        return (hPid > 0 && hPid == person.id.asInt) || (!hName.isEmpty && hName == pname)
+        guard eligible(r, head), let sid = r.people.nations[nationId].id.safeOptionalInt, sid > 0,
+              belongsToCourt(r, person, nationId: nationId, stateId: sid) else { return false }
+        if let id = head.personId.safeOptionalInt, id > 0 { return person.id.safeOptionalInt == id }
+        guard let name = head.name.optionalString, !name.isEmpty else { return false }
+        return person.identity.name.optionalString == name
     }
 
     static func eligible(_ r: JS, _ spec: JS) -> Bool {
@@ -384,47 +384,38 @@ public enum HistoricalRoster {
             let targetName = entry.name.optionalString ?? ""
             let linkedId = entry.personId.safeOptionalInt ?? 0
 
-            // 1. 若已预置为宗室储君或朝中名将（例如司马懿、羽柴秀吉、德川家康、艾森豪威尔、戴高乐、邓尼茨、周恩来），直接复用本人！
-            if linkedId > 0, let existing = People.person(r, linkedId) {
-                if existing.isAlive.asBool && existing.id.asInt != excludingPersonId {
-                    if consume {
-                        applyAccession(r, person: existing, entry: entry)
-                        arr.removeFirst()
-                        r.regimes.historicalSuccessors[nationId] = .array(arr)
-                    } else {
-                        r.regimes.historicalSuccessors[nationId] = .array(arr)
-                    }
-                    return existing
-                } else {
-                    // 该历史人物已先一步身故，顺延至队列下一位真实历史继任者
+            // 已入册者沿用存档中的本人，包括本局合法改名。失踪、身故或移籍后
+            // 不得重新按旧名寻人，更不能落到下方的首次建档流程。
+            let existing: JS?
+            if linkedId > 0 {
+                guard let linked = People.person(r, linkedId), linked.id.safeOptionalInt == linkedId else {
                     arr.removeFirst()
                     continue
                 }
-            }
-
-            // 2. 按姓名在同国在世人物中检索（避免重复建档）
-            if !targetName.isEmpty, !r.kin.isNull, !r.kin.persons.isNull {
-                if let match = r.kin.persons.objectValues.first(where: {
-                    $0.stateId.asInt == stateId &&
-                    $0.id.asInt != excludingPersonId &&
-                    $0.identity.name.optionalString == targetName
-                }) {
-                    if match.isAlive.asBool {
-                        entry.personId = match.id.clone()
-                        if consume {
-                            applyAccession(r, person: match, entry: entry)
-                            arr.removeFirst()
-                        }
-                        r.regimes.historicalSuccessors[nationId] = .array(arr)
-                        return match
-                    } else {
-                        arr.removeFirst()
-                        continue
-                    }
+                existing = linked
+            } else {
+                // 只在尚未绑定时按本国姓名衔接名臣。先查人、再排除前任，
+                // 否则唯一同名者恰好在任时会被误认成从未入档。
+                existing = targetName.isEmpty ? nil : r.kin.persons.objectValues.first {
+                    $0.stateId.safeOptionalInt == stateId && $0.identity.name.optionalString == targetName
                 }
             }
+            if let existing {
+                guard existing.id.safeOptionalInt != excludingPersonId,
+                      belongsToCourt(r, existing, nationId: nationId, stateId: stateId) else {
+                    arr.removeFirst()
+                    continue
+                }
+                if linkedId == 0 { entry.personId = existing.id.clone() }
+                if consume {
+                    applyAccession(r, person: existing, entry: entry)
+                    arr.removeFirst()
+                }
+                r.regimes.historicalSuccessors[nationId] = .array(arr)
+                return existing
+            }
 
-            // 3. 尚未入档：即时实例化完整合规的 r.kin.persons / r.life.persons / r.people.persons 记录
+            // 尚未入档，创建完整的人物、年龄与朝廷记录。
             let surname = entry.surname.optionalString ?? ""
             let familyId = notableFamily(r, nationId: nationId, stateId: stateId, surname: surname,
                                          candidate: entry.rosterFamilyId.safeOptionalInt)
@@ -688,6 +679,7 @@ public enum HistoricalRoster {
     static func setBirthForAge(_ r: JS, _ p: JS, age: Int, spec: JS = .null) {
         // 只保护异常 Mod 数据。幼主、高龄大臣与延后登场者均保留实际年龄。
         let ageAtEntry = min(130, max(0, age))
+        p.delete("rosterBirthYear")
         if !spec.isNull {
             // 年龄值也用于人物寿命，不能把推演参数反推成确切生年。
             let evidence: String
@@ -704,6 +696,11 @@ public enum HistoricalRoster {
                 }
             }
             p["historicalAgeEvidence"] = JS(evidence)
+            if evidence == "recorded" || evidence == "year",
+               let year = spec.birthYear.safeOptionalInt, year != 0, (-9998...9999).contains(year),
+               spec.birthYear.optionalNumber == Double(year) {
+                p["rosterBirthYear"] = JS(year)
+            }
         }
         // 角色时钟每个游戏日仅 0.1 秒。取整到 1 秒会把全体人物年龄放大十倍。
         let seconds = r.life.secondsPerDay.optionalNumber ?? 0

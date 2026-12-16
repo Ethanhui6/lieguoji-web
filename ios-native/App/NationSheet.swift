@@ -2922,6 +2922,12 @@ struct NationSheet: View {
                 .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltRow)
+                if p.historicalTitle != nil || p.relationNote != nil || p.rosterBirthYear != nil || p.historyEpisodes != nil {
+                    PersonRecordRow(name: p.name, lines: PersonRecordLines(
+                        role: p.role, historicalTitle: p.historicalTitle, relation: p.relationNote,
+                        recordedBirthYear: p.rosterBirthYear, episodes: p.historyEpisodes))
+                        .id(p.key)
+                }
                 if i < list.count - 1 { Divider2() }
             }
         }

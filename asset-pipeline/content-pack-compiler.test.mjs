@@ -35,18 +35,32 @@ test('bundled official historical_events_v1.lgcp and historical_roster_v1.lgcp d
   const manifest = JSON.parse(fs.readFileSync(path.join(packsDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.format, 'LGCP');
   assert.equal(manifest.packs.length, 2);
+  assert.deepEqual(manifest.packs.map(p => p.kind).sort(), ['events', 'roster']);
 
   for (const entry of manifest.packs) {
     const appBuf = fs.readFileSync(path.join(packsDir, entry.file));
     const spmBuf = fs.readFileSync(path.join(spmPacksDir, entry.file));
     assert.ok(appBuf.equals(spmBuf), `SPM 与 App 包内 ${entry.file} 必须逐字节一致`);
+    assert.equal(appBuf.length, entry.bytes);
     const decoded = decodeLGCP(appBuf);
     assert.equal(decoded.sha256, entry.sha256);
     assert.equal(decoded.kind, entry.kind);
     if (entry.kind === 'events') {
-      assert.equal(decoded.payload.coreEvents.length, 454);
-      assert.equal(decoded.payload.v23Events.length, 447);
+      const { coreEvents, v23Events } = decoded.payload;
+      assert.equal(coreEvents.length, entry.coreEventCount);
+      assert.equal(v23Events.length, entry.v23EventCount);
+      assert.equal(coreEvents.length, 454);
+      assert.equal(v23Events.length, 454);
+      const allIds = [...coreEvents, ...v23Events].map(e => e.id);
+      assert.equal(new Set(allIds).size, allIds.length, '核心与扩展事件不应重号');
+      const expandedIds = new Set(v23Events.map(e => e.id));
+      for (const id of [
+        'jw650_pyongyang_1894', 'jw650_shimonoseki_talks', 'jw650_petition_1895', 'jw650_wuxu_coup',
+        'v650_jp_eiroku', 'v650_jp_yoshihide', 'v650_jp_hojo',
+      ]) assert.ok(expandedIds.has(id), `扩展包缺少事件 ${id}`);
     } else if (entry.kind === 'roster') {
+      assert.equal(Object.keys(decoded.payload.scenarios).length, entry.scenarioCount);
+      assert.equal(Object.values(decoded.payload.scenarios).flat().length, entry.nationCount);
       assert.equal(Object.keys(decoded.payload.scenarios).length, 38);
       assert.equal(decoded.payload.scenarios.china_1937.length, 19);
       assert.equal(decoded.payload.scenarios.ww2_eve_1936.length, 28);

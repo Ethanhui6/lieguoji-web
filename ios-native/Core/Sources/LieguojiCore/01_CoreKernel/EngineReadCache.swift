@@ -39,6 +39,22 @@ public final class EngineReadCache: @unchecked Sendable {
         return c
     }
 
+    /// One lock acquisition distinguishes a local miss from a remote read.
+    /// A miss alone does not grant access to the mutable engine.
+    public enum Lookup: Sendable, Equatable {
+        case hit(Data)
+        case miss
+        case disabled
+    }
+
+    public func probe(_ key: String) -> Lookup {
+        lock.lock()
+        defer { lock.unlock() }
+        guard enabled else { return .disabled }
+        if let data = entries[key] { return .hit(data) }
+        return .miss
+    }
+
     public func lookup(_ key: String) -> Data? {
         lock.lock()
         defer { lock.unlock() }

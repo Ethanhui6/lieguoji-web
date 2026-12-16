@@ -553,17 +553,19 @@ struct ProvinceSheet: View {
             }
             .task(id: "\(world)-\(model.worldEpoch)-\(province)-\(owner)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
                 let epoch = model.worldEpoch
-                if owner >= 0 { model.prefetchNationInfo(owner) }
                 if info?.controller != owner { info = nil }
                 let next = await model.provinceInfo(province)
                 guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
                 if let next, next.controller == owner { info = next }
+                // One structured child. Closing or switching the province cancels its speculative reads.
+                async let details: Void = model.prefetchNationInfo(owner)
                 if region == nil {
                     let nextRegion = await model.regionInfo(province)
                     guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
                     region = nextRegion
                 }
                 await refreshNuclearAttackers()
+                await details
             }
             .gameChoiceDialog(
                 isPresented: $pickingGood,

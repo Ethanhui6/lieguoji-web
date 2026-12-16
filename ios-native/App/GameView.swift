@@ -238,7 +238,7 @@ struct GameView: View {
                 }
                 panel = nil
             },
-            lowerSheet: { withAnimation(Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
+            lowerSheet: { withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
             battleDetent: { province, requested in
                 guard case let .province(open, _)? = panel, open == province else { return nil }
                 if let requested, !landscape, requested != sheetDetent {
@@ -339,6 +339,7 @@ struct GameView: View {
         .onDisappear {
             shotTask?.cancel()
             shotTask = nil
+            GameFeel.shared.cancelScrollSound()
         }
         .task(id: "\(hudAutoHide)-\(idleSerial)-\(panel != nil)-\(viewsOpen)-\(cleanMap)-\(wallpaper)") {
             guard hudAutoHide, !ShotTour.on, panel == nil, !viewsOpen, !cleanMap, !wallpaper else {
@@ -431,9 +432,9 @@ struct GameView: View {
     /// Opens a page from inside the sheet: the current page goes on the trail.
     private func open(_ next: Panel) {
         guard next != panel else { return }
-        GameFeel.shared.scrollOpen()
+        defer { GameFeel.shared.scrollOpen() }
         backward = false
-        withAnimation(Motion.sheetSwap) {
+        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
             if let panel {
                 let unitID: String?
                 switch panel {
@@ -466,7 +467,7 @@ struct GameView: View {
         if model.pendingHistoricalModal != nil && !model.eventModalMinimized {
             model.minimizeHistoricalEventModal(focusProvince: nil)
         }
-        GameFeel.shared.scrollOpen()
+        defer { GameFeel.shared.scrollOpen() }
         backward = false
         let wantHigh: Bool = {
             if Self.isModalFullTab(next) { return true }
@@ -482,7 +483,7 @@ struct GameView: View {
             panel = next
             return
         }
-        withAnimation(Motion.sheetSwap) {
+        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
             trail = []
             if wantHigh { sheetDetent = Self.highDetent }
             else if next.usesDrawer || sheetDetent == Self.lowDetent { sheetDetent = Self.midDetent }
@@ -522,7 +523,7 @@ struct GameView: View {
         default: destination = last.panel
         }
         backward = true
-        withAnimation(Motion.sheetSwap) {
+        withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) {
             trail.removeLast()
             sheetDetent = last.height
             panel = destination
@@ -591,7 +592,8 @@ struct GameView: View {
     }
 
     private func closePage() {
-        withAnimation(Motion.panel) { panel = nil }
+        GameFeel.shared.cancelScrollSound()
+        withAnimation(reduceBattleMotion ? nil : Motion.panel) { panel = nil }
         trail = []
         controller.selectedProvince = nil
         if controller.marchingFleet == nil {
@@ -608,6 +610,7 @@ struct GameView: View {
 // MARK: - Modular HUD Stage (each concrete struct keeps SwiftUI AttributeGraph stack frames shallow)
 
 private struct GameRootStage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let size: CGSize
@@ -694,7 +697,7 @@ private struct GameRootStage: View {
                 actions: actions
             )
         }
-        .animation(Motion.panel, value: sideKey)
+        .animation(reduceMotion ? nil : Motion.panel, value: sideKey != nil)
         .overlay {
             if let ripple {
                 PressRipple().position(ripple).ignoresSafeArea()
@@ -1114,6 +1117,7 @@ private struct GameSidePanelOverlay: View {
 
     private var effectiveWidth: CGFloat {
         let raw = panelWidth - dragDelta
+        if reduceMotion { return min(maxW, max(minW, raw)) }
         if raw < minW {
             return max(264, minW - (minW - raw) * 0.28)
         }
@@ -1144,7 +1148,7 @@ private struct GameSidePanelOverlay: View {
                                 .environment(\.hasBackBar, true)
                                 .environment(\.sidePanelClose, nil)
                                 .environment(\.panelSubPage, subPageStore)
-                                .transition(GiltTransitions.pageSlide(backward: backward))
+                                .transition(GiltTransitions.pageSlide(backward: backward, reduceMotion: reduceMotion))
                         }
                         .animation(reduceMotion ? nil : GiltMotion.pagePush, value: panel.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1200,12 +1204,13 @@ private struct GameSidePanelOverlay: View {
                 .padding(.bottom, 8)
                 .padding(.trailing, 8)
             }
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
         }
     }
 }
 
 private struct ElasticSideHandle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let bend: CGFloat
     let active: Bool
 
@@ -1215,8 +1220,8 @@ private struct ElasticSideHandle: View {
                 active ? Theme.teal.opacity(0.85) : Theme.goldRim.opacity(0.75),
                 style: StrokeStyle(lineWidth: active ? 3.2 : 2.5, lineCap: .round)
             )
-            .frame(width: 14, height: active ? 46 : 34)
-            .animation(Motion.tap, value: active)
+            .frame(width: 14, height: active && !reduceMotion ? 46 : 34)
+            .animation(reduceMotion ? nil : Motion.tap, value: active)
     }
 }
 
@@ -1558,7 +1563,7 @@ private struct GameLifecycleModifier: ViewModifier {
 
     private func handlePanelChange(_ p: Panel?) {
         if p != nil { exitCleanMap() }
-        if let p { lastPanel = p }
+        if let p { lastPanel = p } else { GameFeel.shared.cancelScrollSound() }
         // 打开任意页面立即同步标记 pageOpen（即时止停后台传报与视频解码），不再等下一轮视图刷新。
         model.pageOpen = (p != nil)
         syncSheetFocusInsets(p)

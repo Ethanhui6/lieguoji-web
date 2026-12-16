@@ -173,7 +173,7 @@ struct NationSheet: View {
                     } else {
                     let lex = LocalizationEngine.lexicon(culture: shownInfo?.culture ?? s.culture ?? meta?.culture, polity: shownInfo?.polity ?? s.polity ?? meta?.polity, style: shownInfo?.style)
                     SheetHeader(title: s.name ?? shownInfo?.name ?? meta?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: MilitaryOverview.resolvedNationColor(nation, state: state, map: map), seal: "龙")
-                    // 第 0 帧即以实时同步态渲染核心四格数字与主签，配合州郡页预取缓存，切换瞬间绝不出现空白或数字跳闪。
+                    // 首屏沿用已同步的四项数值，月度收支与国库编辑等详情到达后再开放。
                     StatStrip(tiles: [
                         StatTile(label: "疆域", value: "\(s.provinces)\(lex.adminUnit)", edit: s.alive ? { paint(nation) } : nil),
                         StatTile(label: "人口", value: Names.wan(s.population), edit: s.alive ? {
@@ -182,7 +182,7 @@ struct NationSheet: View {
                         StatTile(label: "兵力", value: Names.wan(s.troops), edit: s.alive ? {
                             numberEdit = NumberEdit(title: "全国兵力", unit: "人", value: Double(s.troops)) { v in await model.scaleTotal(nation, key: "troops", value: v) }
                         } : nil),
-                        StatTile(label: "国库", value: shownInfo.map { Names.wan(Int($0.gold)) } ?? "—", warn: (shownInfo?.goldPerMonth ?? 0) < 0, edit: (shownInfo?.alive ?? false) ? {
+                        StatTile(label: "国库", value: Names.wan(Int(shownInfo?.gold ?? s.gold)), warn: (shownInfo?.goldPerMonth ?? 0) < 0, edit: (shownInfo?.alive ?? false) ? {
                             if let cur = shownInfo {
                                 numberEdit = NumberEdit(title: "国库", unit: "金", value: cur.gold) { v in await model.editNation(nation, gold: v, destiny: nil, polity: nil) }
                             }

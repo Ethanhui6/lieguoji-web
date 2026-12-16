@@ -10,8 +10,8 @@ import LieguojiCore
 
     @Published var music: Bool { didSet { store(); music ? play() : fadeOut() } }
     @Published var volume: Double { didSet { store(); player?.volume = Float(volume) } }
-    @Published var sfx: Bool { didSet { store(); if !sfx { stopAllSfxVoices() } } }
-    @Published var sfxVolume: Double { didSet { store(); sfxMixer.outputVolume = Float(sfxVolume) } }
+    @Published var sfx: Bool { didSet { store(); configureEffects() } }
+    @Published var sfxVolume: Double { didSet { store(); configureEffects() } }
     /// v11.0.0 音画方案：默认 `"classic"`（5 首原作实录交响配乐 + 多声道零爆音木石金铁拟音）；可选 `"studio"`（需热更重制母带）。
     @Published var audioProfile: String { didSet { store(); reloadAudioEngine() } }
     @Published var haptics: Bool { didSet { store() } }
@@ -21,15 +21,7 @@ import LieguojiCore
     @Published var showLaunchBriefing: Bool { didSet { store() } }
     @Published private(set) var track = ""
 
-    enum InkSound: String, CaseIterable {
-        case seal   = "sfx-seal"
-        case scroll = "sfx-scroll"
-        case anchor = "sfx-anchor"
-        case march  = "sfx-march"
-        case clash  = "sfx-clash"
-        case cannon = "sfx-cannon"
-        case herald = "sfx-herald"
-    }
+    typealias InkSound = InkEffect
 
     static let tracks = ["deplasa-pe", "final-stance", "guild-of-adventurers", "land-of-heroes", "wonders-and-mysteries-alt"]
     static let trackNames = ["deplasa-pe": "Deplasa Pe", "final-stance": "Final Stance", "guild-of-adventurers": "Guild of Adventurers",
@@ -42,12 +34,8 @@ import LieguojiCore
                              "era-modern-1": "铁幕电波 · 冷战深空", "era-modern-2": "多极穹顶 · 现代风云", "era-modern-3": "星河远望 · 世纪新章", "era-modern-4": "和平曙光 · 宏大终章"]
     @Published private(set) var activeEraAudio: String = ""
     private var player: AVAudioPlayer?
-    private let sfxEngine = AVAudioEngine()
-    private let sfxMixer = AVAudioMixerNode()
-    private var sfxVoices: [AVAudioPlayerNode] = []
-    private var sfxVoiceCursor = 0
-    private var sfxBuffers = [InkSound: AVAudioPCMBuffer]()
-    private var sfxEngineReady = false
+    private let effects = SoundEffectQueue { InkEffectOutput() }
+    private var effectSession = EffectSession()
     private var queue: [String] = []
 
     /// 仅当热更 v8+ 重制母带标记 `AudioHD/studio-master-v8.json` 存在且用户主动选择重制方案时启用时代交响/拟音。
@@ -60,36 +48,68 @@ import LieguojiCore
         audioProfile == "studio" && hasV8StudioMaster
     }
 
-    private func ensureSfxEngine() -> Bool {
-        if sfxEngineReady && sfxEngine.isRunning { return true }
-        if !sfxEngineReady {
-            sfxEngine.attach(sfxMixer)
-            let mixerFormat = sfxEngine.mainMixerNode.outputFormat(forBus: 0)
-            let targetFormat = AVAudioFormat(standardFormatWithSampleRate: max(44_100, mixerFormat.sampleRate), channels: 2)
-            sfxEngine.connect(sfxMixer, to: sfxEngine.mainMixerNode, format: targetFormat)
-            sfxVoices = (0..<6).map { _ in
-                let node = AVAudioPlayerNode()
-                sfxEngine.attach(node)
-                sfxEngine.connect(node, to: sfxMixer, format: targetFormat)
-                return node
-            }
-            sfxMixer.outputVolume = Float(sfxVolume)
-            sfxEngine.prepare()
-            sfxEngineReady = true
-        }
-        if !sfxEngine.isRunning {
-            try? sfxEngine.start()
-        }
-        return sfxEngine.isRunning
+    private func configureEffects(reset: Bool = false) {
+        let settings = EffectSettings(
+            enabled: effectSession.available && sfx && !ShotTour.on,
+            volume: Float(sfxVolume), studio: audioProfile == "studio", era: activeEraAudio,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+        effects.configure(settings, reset: reset)
     }
 
-    private func stopAllSfxVoices() {
-        for v in sfxVoices { v.stop() }
+    private func observeAudio() {
+        let center = NotificationCenter.default
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification,
+                     AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
+                     AVAudioSession.mediaServicesWereResetNotification, .NSProcessInfoPowerStateDidChange] {
+            center.addObserver(self, selector: #selector(audioChanged(_:)), name: name, object: nil)
+        }
+    }
+
+    /// Notifications can originate on an audio thread. Copy just the scalar reason to the UI actor.
+    @objc nonisolated private func audioChanged(_ note: Notification) {
+        let name = note.name
+        let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+        let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            switch name {
+            case UIApplication.willResignActiveNotification:
+                self.effectSession.active = false
+            case UIApplication.didBecomeActiveNotification:
+                self.effectSession.becameActive()
+            case AVAudioSession.interruptionNotification:
+                guard let type, let event = AVAudioSession.InterruptionType(rawValue: type) else { return }
+                if event == .began {
+                    self.effectSession.interrupted = true
+                } else if event == .ended {
+                    self.effectSession.interruptionEnded(
+                        mayResume: AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+                    )
+                }
+            case AVAudioSession.routeChangeNotification:
+                guard let reason, let route = AVAudioSession.RouteChangeReason(rawValue: reason),
+                      route == .oldDeviceUnavailable || route == .newDeviceAvailable || route == .routeConfigurationChange else { return }
+                self.configureEffects(reset: true)
+                return
+            case AVAudioSession.mediaServicesWereResetNotification:
+                self.effectSession.interruptionEnded(mayResume: false)
+                self.configureEffects(reset: true)
+                self.configureAudioSession(activate: false)
+                return
+            default: break // Re-evaluate the current Low Power Mode.
+            }
+            self.configureEffects()
+        }
+    }
+
+    func cancelScrollSound() {
+        effects.cancel(.scroll)
     }
 
     func reloadAudioEngine() {
-        stopAllSfxVoices()
-        sfxBuffers.removeAll()
+        configureEffects(reset: true)
         queue.removeAll()
         if music {
             player?.stop()
@@ -103,7 +123,7 @@ import LieguojiCore
         let clean = eraId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard clean != activeEraAudio else { return }
         activeEraAudio = clean
-        sfxBuffers.removeAll()
+        configureEffects(reset: true)
         guard useStudioAudio, !clean.isEmpty else { return }
         let eraTrack1 = "era-\(clean)-1"
         let eraTrack2 = "era-\(clean)-2"
@@ -164,11 +184,20 @@ import LieguojiCore
 
     /// Starts the music if it is on (ambient: it mixes with other audio and follows the silent switch).
     func start() {
+        if !effectSession.started {
+            observeAudio()
+            effectSession.started = true
+        }
+        configureAudioSession()
+        configureEffects()
+        if music && player == nil { play() }
+    }
+
+    private func configureAudioSession(activate: Bool = true) {
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
         // A longer audio buffer: under a busy simulation the music no longer drops samples (heard as crackle).
         try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.046)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        if music && player == nil { play() }
+        if activate { try? AVAudioSession.sharedInstance().setActive(true) }
     }
     private var musicFetchTask: Task<Void, Never>?
     func next() { musicFetchTask?.cancel(); player?.stop(); player = nil; play() }
@@ -223,66 +252,12 @@ import LieguojiCore
 
     private let light = UIImpactFeedbackGenerator(style: .light), heavy = UIImpactFeedbackGenerator(style: .heavy), rigid = UIImpactFeedbackGenerator(style: .rigid)
     private let notice = UINotificationFeedbackGenerator()
-    private func loadSfxBuffer(_ sound: InkSound) -> AVAudioPCMBuffer? {
-        if let hit = sfxBuffers[sound] { return hit }
-        let studioUrl: URL? = useStudioAudio ? (
-            (!activeEraAudio.isEmpty ? HotPackManager.resourceURL(name: "\(sound.rawValue)-\(activeEraAudio)", ext: "wav", subdirectory: "AudioHD/SFX") : nil)
-            ?? HotPackManager.resourceURL(name: sound.rawValue, ext: "wav", subdirectory: "AudioHD/SFX")
-        ) : nil
-        guard let url = studioUrl
-                ?? HotPackManager.resourceURL(name: sound.rawValue, ext: "wav", subdirectory: "Audio")
-                ?? Bundle.main.url(forResource: sound.rawValue, withExtension: "wav"),
-              let file = try? AVAudioFile(forReading: url) else { return nil }
-        let srcFormat = file.processingFormat
-        let frameCount = AVAudioFrameCount(file.length)
-        guard frameCount > 0, let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else { return nil }
-        do { try file.read(into: srcBuf) } catch { return nil }
-
-        let targetFormat = sfxMixer.inputFormat(forBus: 0)
-        if srcFormat.sampleRate == targetFormat.sampleRate && srcFormat.channelCount == targetFormat.channelCount && srcFormat.commonFormat == targetFormat.commonFormat {
-            sfxBuffers[sound] = srcBuf
-            return srcBuf
-        }
-        guard let converter = AVAudioConverter(from: srcFormat, to: targetFormat) else {
-            sfxBuffers[sound] = srcBuf
-            return srcBuf
-        }
-        let ratio = targetFormat.sampleRate / max(1.0, srcFormat.sampleRate)
-        let outCap = AVAudioFrameCount(ceil(Double(frameCount) * ratio)) + 64
-        guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { return nil }
-        var consumed = false
-        var err: NSError?
-        converter.convert(to: outBuf, error: &err) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return srcBuf
-        }
-        guard err == nil, outBuf.frameLength > 0 else { return nil }
-        sfxBuffers[sound] = outBuf
-        return outBuf
-    }
-
-    /// v11.0.0 6 声部零爆音多声道拟音播放（AVAudioEngine + 预解码 PCM 缓冲，连点绝不截断咔嗒、音量实时响应）
     func playSfx(_ sound: InkSound, gain: Float = 1.0) {
-        guard sfx, !ShotTour.on else { return }
+        guard sfx, sfxVolume > 0, !ShotTour.on else { return }
+        if effectSession.resumeOnGesture(sound) { configureEffects() }
+        guard effectSession.available else { return }
         guard due("sfx.\(sound.rawValue)", sound == .seal ? 0.06 : 0.22) else { return }
-        guard ensureSfxEngine(), let buf = loadSfxBuffer(sound), !sfxVoices.isEmpty else { return }
-        // 优先挑空闲声部，全部在播时按轮询自然复用（零非过零强行重头截断爆音）
-        let node: AVAudioPlayerNode
-        if let idle = sfxVoices.first(where: { !$0.isPlaying }) {
-            node = idle
-        } else {
-            node = sfxVoices[sfxVoiceCursor % sfxVoices.count]
-            sfxVoiceCursor &+= 1
-        }
-        sfxMixer.outputVolume = Float(sfxVolume)
-        node.volume = max(0.05, min(1.2, gain))
-        node.scheduleBuffer(buf, at: nil, options: .interrupts, completionHandler: nil)
-        if !node.isPlaying { node.play() }
+        effects.play(sound, gain: gain)
     }
     func tap() { if haptics { light.impactOccurred() }; playSfx(.seal, gain: 0.42) }
     func scrollOpen() { if haptics { light.impactOccurred(intensity: 0.55) }; playSfx(.scroll, gain: 0.55) }
@@ -322,6 +297,117 @@ import LieguojiCore
         last[key] = now; return true
     }
     func notify(_ kind: UINotificationFeedbackGenerator.FeedbackType) { if haptics { notice.notificationOccurred(kind) } }
+}
+
+/// The effect queue constructs this graph lazily. All audio nodes, format conversion and
+/// buffer ownership stay on that queue, including stop and disposal during a bank change.
+private final class InkEffectOutput: EffectOutput {
+    private let engine = AVAudioEngine()
+    private let mixer = AVAudioMixerNode()
+    private var voices = [AVAudioPlayerNode]()
+    private var cursor = 0
+    private var buffers = [InkEffect: AVAudioPCMBuffer]()
+    private var format: AVAudioFormat?
+
+    private func prepareGraph() -> AVAudioFormat? {
+        if let format { return format }
+        let hardware = engine.mainMixerNode.outputFormat(forBus: 0)
+        guard let target = AVAudioFormat(standardFormatWithSampleRate: max(44_100, hardware.sampleRate),
+                                         channels: 2) else { return nil }
+        engine.attach(mixer)
+        engine.connect(mixer, to: engine.mainMixerNode, format: target)
+        voices = (0..<6).map { _ in
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: mixer, format: target)
+            return node
+        }
+        engine.prepare()
+        format = target
+        return target
+    }
+
+    private func url(_ sound: InkEffect, settings: EffectSettings) -> URL? {
+        if settings.studio && FileManager.default.fileExists(
+            atPath: HotPackManager.rootURL.appendingPathComponent("AudioHD/studio-master-v8.json").path) {
+            if !settings.era.isEmpty,
+               let era = HotPackManager.resourceURL(name: "\(sound.rawValue)-\(settings.era)", ext: "wav", subdirectory: "AudioHD/SFX") {
+                return era
+            }
+            if let master = HotPackManager.resourceURL(name: sound.rawValue, ext: "wav", subdirectory: "AudioHD/SFX") {
+                return master
+            }
+        }
+        return HotPackManager.resourceURL(name: sound.rawValue, ext: "wav", subdirectory: "Audio")
+            ?? Bundle.main.url(forResource: sound.rawValue, withExtension: "wav")
+    }
+
+    func prepare(_ sound: InkEffect, settings: EffectSettings) -> Bool {
+        if buffers[sound] != nil { return true }
+        guard let target = prepareGraph(), let url = url(sound, settings: settings),
+              let file = try? AVAudioFile(forReading: url),
+              let frames = AVAudioFrameCount(exactly: file.length), frames > 0,
+              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { return false }
+        do { try file.read(into: input) } catch { return false }
+        guard input.frameLength > 0 else { return false }
+        let source = input.format
+        if source.isEqual(target) {
+            buffers[sound] = input
+            return true
+        }
+        let capacity = ceil(Double(input.frameLength) * target.sampleRate / max(1, source.sampleRate)) + 64
+        guard let count = AVAudioFrameCount(exactly: capacity),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: count),
+              let converter = AVAudioConverter(from: source, to: target) else { return false }
+        var consumed = false
+        var error: NSError?
+        let result = converter.convert(to: output, error: &error) { _, status in
+            if consumed {
+                status.pointee = .endOfStream
+                return nil
+            }
+            consumed = true
+            status.pointee = .haveData
+            return input
+        }
+        guard result != .error, error == nil, output.frameLength > 0 else { return false }
+        buffers[sound] = output
+        return true
+    }
+
+    func start() -> Bool {
+        if !engine.isRunning {
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                try engine.start()
+            } catch { return false }
+        }
+        return engine.isRunning
+    }
+
+    func setVolume(_ value: Float) {
+        mixer.outputVolume = value
+    }
+
+    func play(_ sound: InkEffect, gain: Float, volume: Float) {
+        guard engine.isRunning, let buffer = buffers[sound], !voices.isEmpty else { return }
+        let node: AVAudioPlayerNode
+        if let idle = voices.first(where: { !$0.isPlaying }) {
+            node = idle
+        } else {
+            node = voices[cursor % voices.count]
+            cursor &+= 1
+        }
+        setVolume(volume)
+        node.volume = max(0.05, min(1.2, gain))
+        node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        if !node.isPlaying { node.play() }
+    }
+
+    func stop() {
+        for voice in voices { voice.stop() }
+        engine.stop()
+    }
 }
 
 /// 在线计算服务器与云端存档（v9 真·网游级微步主动推流架构）：

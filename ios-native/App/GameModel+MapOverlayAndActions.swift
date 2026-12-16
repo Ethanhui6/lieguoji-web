@@ -567,8 +567,11 @@ extension GameModel {
 
     func financeInfo(_ index: Int) async -> FinanceOverview? {
         let rev = controller.worldRevision
+        let requestedWorld = worldID
+        let requestedDay = state?.day
         let fetched = await query(FinanceOverview.self) { await native.financeInfo(index) }
-        if let fetched, controller.worldRevision == rev {
+        guard !Task.isCancelled, controller.worldRevision == rev, requestedWorld == worldID else { return nil }
+        if let fetched, state?.day == requestedDay {
             if financeInfoCache.count > 24 { financeInfoCache.removeAll(keepingCapacity: true) }
             financeInfoCache["\(rev)-\(index)"] = (day: state?.day ?? 0, overview: fetched)
         }
@@ -630,19 +633,20 @@ extension GameModel {
         return abs(curDay - hit.day) <= maxAgeDays ? hit.snap : nil
     }
 
-    func prefetchNationInfo(_ index: Int) {
-        guard index >= 0 else { return }
-        if cachedNationInfo(index) != nil && cachedNationalSpirits(index) != nil && cachedFinanceInfo(index) != nil { return }
-        let key = "\(controller.worldRevision)-\(index)"
-        guard !prefetchingNations.contains(key) else { return }
-        prefetchingNations.insert(key)
-        Task { [weak self] in
-            guard let self else { return }
-            async let iTask = self.nationInfo(index)
-            async let sTask = self.nationalSpirits(index)
-            async let fTask = self.financeInfo(index)
-            _ = await (iTask, sTask, fTask)
-            self.prefetchingNations.remove(key)
+    func prefetchNationInfo(_ index: Int) async {
+        guard index >= 0, !Task.isCancelled else { return }
+        let infoMissing = cachedNationInfo(index) == nil
+        let spiritsMissing = cachedNationalSpirits(index) == nil
+        let financeMissing = cachedFinanceInfo(index) == nil
+        guard infoMissing || spiritsMissing || financeMissing else { return }
+        let key = "\(worldID)-\(worldEpoch)-\(controller.worldRevision)-\(index)"
+        guard prefetchingNations.insert(key).inserted else { return }
+        defer { prefetchingNations.remove(key) }
+        await PanelReadIntent.$isPrefetch.withValue(true) {
+            async let info: NationInfo? = infoMissing ? self.nationInfo(index) : nil
+            async let spirits: NationalSpirits.NationSpiritsSnapshot? = spiritsMissing ? self.nationalSpirits(index) : nil
+            async let finance: FinanceOverview? = financeMissing ? self.financeInfo(index) : nil
+            _ = await (info, spirits, finance)
         }
     }
 

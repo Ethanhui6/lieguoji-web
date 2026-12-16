@@ -357,18 +357,25 @@ actor NativeHost {
     private var cloudHandingOff = false
     /// v33.0.0 / v41.9.2 读写分离无锁面板查询缓存 + 同键单飞合并（仅本机权威在线时启用，任一状态改写/步进/换局立即原子递增 epoch 失效）。
     private let readCache = EngineReadCache(capacity: 256)
+    private struct LocalPanelRead: Sendable {
+        let op: String
+        let arg: CachedReadArg
+    }
+    private let panelReads = PanelReadScheduler<LocalPanelRead>()
     private var inFlightReads: [String: (epoch: UInt64, task: Task<Data?, Never>)] = [:]
 
     private var isLocalAuthoritative: Bool {
         !parked && !lost && (remote == nil || !worldSyncedToRemote)
     }
 
-    private func invalidateReadCache() {
+    private func invalidateReadCache(afterLocalStep: Bool = false) {
         readCache.invalidate(enabled: isLocalAuthoritative)
+        if !afterLocalStep { panelReads.invalidate() }
         inFlightReads.removeAll(keepingCapacity: true)
     }
 
     private func syncReadCacheAuthority() {
+        if readCache.isEnabled != isLocalAuthoritative { panelReads.invalidate() }
         readCache.setEnabled(isLocalAuthoritative)
     }
 
@@ -403,11 +410,43 @@ actor NativeHost {
     }
 
     nonisolated private func cachedRead(_ op: String, key: String, arg: CachedReadArg = .none) async -> Data? {
-        if let hit = readCache.lookup(key) { return hit }
-        return await executeCachedRead(op: op, key: key, arg: arg)
+        guard !Task.isCancelled else { return nil }
+        let session = panelReads.session
+        switch readCache.probe(key) {
+        case .hit(let hit): return hit
+        case .disabled:
+            return await executeCachedRead(op: op, key: key, arg: arg)
+        case .miss:
+            // Registration and cancellation must work even while this actor is
+            // occupied advancing a day. Only the actor can actually take a job.
+            let priority: TaskPriority = PanelReadIntent.isPrefetch ? .utility : .userInitiated
+            return await panelReads.read(key: key, request: LocalPanelRead(op: op, arg: arg), session: session) {
+                Task(priority: priority) { await self.servePanelReads(limit: 1) }
+            }
+        }
+    }
+
+    private func servePanelReads(limit: Int, visibleOnly: Bool = false) {
+        for _ in 0..<limit {
+            guard let job = panelReads.takeNext(visibleOnly: visibleOnly) else { return }
+            guard isLocalAuthoritative, readCache.isEnabled else {
+                panelReads.complete(job, value: nil)
+                continue
+            }
+            if let hit = readCache.lookup(job.key) {
+                panelReads.complete(job, value: hit)
+                continue
+            }
+            let epoch = readCache.currentEpoch
+            let reply = localHandle(job.request.op, job.request.arg.dict)
+            let value = reply.ok ? reply.data : nil
+            if let value { readCache.store(job.key, data: value, expectedEpoch: epoch) }
+            panelReads.complete(job, value: value)
+        }
     }
 
     private func executeCachedRead(op: String, key: String, arg: CachedReadArg) async -> Data? {
+        guard !Task.isCancelled else { return nil }
         if let hit = readCache.lookup(key) { return hit }
         let expectedEpoch = readCache.currentEpoch
         if let existing = inFlightReads[key], existing.epoch == expectedEpoch {
@@ -1612,6 +1651,9 @@ actor NativeHost {
 
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard !replayGate.locked, advances.admit(revision: revision, producer: producer) else { return nil }
+        // Bound the work before the next batch. Never interrupt an accepted
+        // step, split a day or let speculative requests delay this boundary.
+        if isLocalAuthoritative { servePanelReads(limit: 2, visibleOnly: true) }
         // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
         // 新世界后台同步云服期间（!worldSyncedToRemote）也无缝走本机推进并标明 syncingToRemote=true，不再误杀 remoteAddress！
         if remote == nil {
@@ -1621,7 +1663,7 @@ actor NativeHost {
                 invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
             }
-            invalidateReadCache()
+            invalidateReadCache(afterLocalStep: true)
             currentKnownDay = max(currentKnownDay, s.day)
             snapshotRing.publish(CompactWorldSnapshot.from(state: s, previousOwners: &snapshotOwnersCache))
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
@@ -1631,7 +1673,7 @@ actor NativeHost {
                 invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: true)
             }
-            invalidateReadCache()
+            invalidateReadCache(afterLocalStep: true)
             currentKnownDay = max(currentKnownDay, s.day)
             snapshotRing.publish(CompactWorldSnapshot.from(state: s, previousOwners: &snapshotOwnersCache))
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: liveRTTMs ?? lastRTTMs, syncingToRemote: true)

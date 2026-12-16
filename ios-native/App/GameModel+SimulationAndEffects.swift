@@ -217,7 +217,10 @@ extension GameModel {
                     // A sustained draw overrun during a drag gives input priority.
                     // Finish applying this step before requesting another one. Never
                     // discard an accepted step or change the simulation's day rules.
+                    // Applying a new day also starts visible panel reads. Let those
+                    // readers register before scheduling another local batch.
                     if !Task.isCancelled, self.playing,
+                       isRemoteNow || !(self.controller.sheetOpen || self.controller.modalOpen),
                        !self.controller.deferLocalPrefetch(speed: self.speed, remote: isRemoteNow) {
                         ahead = self.requestStep(days: days, ticket: ticket, revision: revision)
                     }

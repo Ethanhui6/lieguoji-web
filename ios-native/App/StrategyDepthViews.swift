@@ -379,7 +379,7 @@ struct WarCompareSheet: View {
 // MARK: - 3. 陆军深度战术面板（五阵型 / 四野战指令 / 精锐勋阶 / 补给线 / 兵种克制）
 
 struct ArmyTacticsPanel: View {
-    @ObservedObject var model: GameModel
+    let model: GameModel
     let army: GameState.Army
     let map: WorldMap
     let onMessage: (String) -> Void

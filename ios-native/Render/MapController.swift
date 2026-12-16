@@ -193,10 +193,15 @@ import LieguojiCore
     var troopsRevision: UInt64 = 0
     @Published var selectedArmy: Int? { didSet { if oldValue != selectedArmy { scheduleSync() } } }
     /// 选中军队的稳定 ID（推演中数组下标变化或军队覆灭时仍能准确找回，避免点军团出现空白页）。
-    @Published var selectedArmyId: String?
+    let entityPanelIdentity = EntityPanelIdentity()
+    @Published var selectedArmyId: String? {
+        didSet { entityPanelIdentity.setArmy(selectedArmyId) }
+    }
     /// A tapped fleet (index in the state's fleets); fleet sprites carry army −(index + 1).
     @Published var selectedFleet: Int? { didSet { if oldValue != selectedFleet { scheduleSync() } } }
-    @Published var selectedFleetId: String?
+    @Published var selectedFleetId: String? {
+        didSet { entityPanelIdentity.setFleet(selectedFleetId) }
+    }
     @Published var nearbyUnits: NearbyUnits?
     /// While set, the next tap on land is the march destination of this army.
     @Published var marchingArmy: Int? { didSet { if oldValue != marchingArmy { scheduleSync() } } }

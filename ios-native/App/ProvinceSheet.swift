@@ -29,11 +29,13 @@ struct ProvinceSheet: View {
     @State private var grantTarget = -1
     @State private var transferringOcc = false
     @State private var transferOccTarget = -1
-    @State private var provinceReport: ProvinceAnnexRead<ProvinceInfo>?
-    @State private var headerFinished: ProvinceAnnexReadKey?
+    private struct Header {
+        let report: ProvinceAnnexRead<ProvinceInfo>?
+        let region: RegionInfo?
+    }
+    @State private var header: ProvinceAnnexRead<Header>?
     @State private var pickingGood = false
     @State private var pickingCulture = false
-    @State private var regionReport: ProvinceAnnexRead<RegionInfo>?
     @State private var regionActions = false
     private enum RenameTarget: String, Identifiable {
         case province = "州郡"
@@ -91,18 +93,19 @@ struct ProvinceSheet: View {
             ?? map.meta.provinces[province].nation
         return ProvinceAnnexReadKey(world: model.worldID, epoch: model.worldEpoch,
                                     revision: model.controller.worldRevision, province: province,
-                                    owner: owner, publishedDay: model.panelReadDay, refresh: refreshNonce)
+                                    owner: owner, publishedDay: model.panelReadDay, refresh: refreshNonce,
+                                    editRevision: model.panelEditRevision)
     }
 
-    private var info: ProvinceInfo? { provinceReport?.header(for: reportKey) }
-    private var region: RegionInfo? { regionReport?.header(for: reportKey) }
+    private var info: ProvinceInfo? { header?.value.report?.header(for: reportKey) }
+    private var region: RegionInfo? { header?.header(for: reportKey)?.region }
     private var reportNotice: String? {
         ProvinceAnnexReadKey.notice(reportDay: info?.reportDay, currentDay: model.state?.day)
     }
 
     private var annexKey: ProvinceAnnexReadKey? {
         guard let year = model.state?.displayYear else { return nil }
-        return reportKey?.annex(ready: headerFinished, visible: bodyReady && tab != .military,
+        return reportKey?.annex(ready: header?.key, visible: bodyReady && tab != .military,
                                 era: model.controller.activeHistoricalEra, year: year)
     }
 
@@ -409,21 +412,19 @@ struct ProvinceSheet: View {
     }
 
     private func loadHeader(_ key: ProvinceAnnexReadKey) async {
-        guard key.accepts(reportKey) else { return }
+        guard key.accepts(reportKey), header?.key != key else { return }
         let next = await model.provinceInfo(province)
         guard key.accepts(reportKey) else { return }
+        // Retain a dated report on a failed monthly refresh, never across an edit.
+        var report = header?.header(for: key)?.report
         if let next, next.controller == key.owner {
-            provinceReport = ProvinceAnnexRead(key: key, value: next)
+            report = ProvinceAnnexRead(key: key, value: next)
         }
-        // Region names appear in the title. Leave the destination country's three
-        // independent reads to NationSheet if the player actually opens it.
-        if region == nil {
-            let nextRegion = await model.regionInfo(province)
-            guard key.accepts(reportKey) else { return }
-            if let nextRegion { regionReport = ProvinceAnnexRead(key: key, value: nextRegion) }
-        }
-        // Even a missing report must let the lower section load once both reads finish.
-        if headerFinished != key { headerFinished = key }
+        var name = region
+        if name == nil { name = await model.regionInfo(province) }
+        guard key.accepts(reportKey) else { return }
+        // Publish the heading and its completion together, including a missing report.
+        header = ProvinceAnnexRead(key: key, value: Header(report: report, region: name))
     }
 
     var body: some View {
@@ -467,7 +468,7 @@ struct ProvinceSheet: View {
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
                         .padding(.horizontal, Theme.Layout.pageInset)
 
-                    if headerFinished == request, provinceReport?.key != request {
+                    if header?.key == request, header?.value.report?.key != request {
                         Button { refreshNonce &+= 1 } label: {
                             Text("州报未更新，点按重试")
                                 .font(Theme.body).foregroundStyle(Theme.tealInk)
@@ -606,8 +607,8 @@ struct ProvinceSheet: View {
             .onAppear {
                 if battleFocus != nil || (ShotTour.on && Self.tourBattle != nil) { tab = .military }
             }
-            .task(id: model.state == nil ? nil : request) {
-                guard model.state != nil else { return }
+            .task(id: bodyReady && model.state != nil ? request : nil) {
+                guard bodyReady, model.state != nil else { return }
                 await loadHeader(request)
             }
             .onChange(of: annexKey) { _, _ in confirmingNuke = false }

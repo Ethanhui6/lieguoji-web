@@ -1511,6 +1511,7 @@ private struct GamePanelRouter: View {
         switch panel {
         case .quick, .province, .army, .fleet, .nation, .people, .nationWars, .nationTalks:
             GameEntityPanelRouter(model: model, controller: controller, panel: panel, actions: actions)
+                .id(model.entityPanelIdentity.worldRevision)
         case .editor, .edicts, .statistics, .nations, .military, .diplomacy, .chronicle, .menu:
             GameWorldPanelRouter(model: model, controller: controller, panel: panel, actions: actions)
         }
@@ -1518,8 +1519,10 @@ private struct GamePanelRouter: View {
 }
 
 private struct GameEntityPanelRouter: View {
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
+    // Destinations observe live game data. This layer only tracks a replacement
+    // world or a change to the selected unit within the same drawer.
+    let model: GameModel
+    let controller: MapController
     let panel: Panel
     let actions: GamePanelActions
 
@@ -1584,39 +1587,53 @@ private struct GameEntityPanelRouter: View {
             )
             .id("\(model.worldID)/\(model.worldEpoch)/\(panel.id)")
         case .army(let a):
+            let selected = controller.entityPanelIdentity.armyID
+            let revision = model.entityPanelIdentity.worldRevision
+            let currentIndex: () -> Int? = {
+                guard actions.isCurrent(panel), revision == model.entityPanelIdentity.worldRevision,
+                      selected == controller.selectedArmyId else { return nil }
+                return model.resolveArmy(id: selected, fallback: a)?.index
+            }
             ArmySheet(
                 model: model,
                 army: a,
-                armyId: controller.selectedArmyId,
+                armyId: selected,
                 openCarrier: revealFleet,
                 openBattleArmy: revealArmy,
                 say: actions.say,
-                locate: { actions.locateArmy(a) },
-                onMarch: { actions.orderMarch(a, false) },
+                locate: { if let index = currentIndex() { actions.locateArmy(index) } },
+                onMarch: { if let index = currentIndex() { actions.orderMarch(index, false) } },
                 onHalt: {
-                    Task { [id = controller.selectedArmyId, epoch = model.worldEpoch] in
-                        guard epoch == model.worldEpoch, id == controller.selectedArmyId,
-                              let current = model.resolveArmy(id: id, fallback: a) else {
+                    Task { @MainActor in
+                        guard let index = currentIndex() else {
                             actions.say("军团已变动，请核对去向。")
                             return
                         }
-                        if let e = await model.order(army: current.index, to: nil) { actions.say(e) }
+                        if let e = await model.order(army: index, to: nil),
+                           revision == model.entityPanelIdentity.worldRevision { actions.say(e) }
                     }
                 },
-                onRetreat: { actions.orderMarch(a, true) },
+                onRetreat: { if let index = currentIndex() { actions.orderMarch(index, true) } },
                 onClose: actions.closePage
             )
-            .id(controller.selectedArmyId)
+            .id(selected)
         case .fleet(let f):
+            let selected = controller.entityPanelIdentity.fleetID
+            let revision = model.entityPanelIdentity.worldRevision
             FleetSheet(
                 model: model,
                 fleet: f,
-                fleetId: controller.selectedFleetId,
+                fleetId: selected,
                 openPassenger: revealArmy,
-                pickOnMap: { actions.orderFleet(f) },
+                pickOnMap: {
+                    guard actions.isCurrent(panel), revision == model.entityPanelIdentity.worldRevision,
+                          selected == controller.selectedFleetId,
+                          let current = model.resolveFleet(id: selected, fallback: f) else { return }
+                    actions.orderFleet(current.index)
+                },
                 onClose: actions.closePage
             )
-            .id(controller.selectedFleetId)
+            .id(selected)
         case .nation(let n):
             NationSheet(
                 model: model,

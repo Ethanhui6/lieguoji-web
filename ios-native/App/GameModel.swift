@@ -58,6 +58,7 @@ import LieguojiCore
         panelSnapshots = PanelSnapshots()
         recentPowerBoard = nil
     }
+    let entityPanelIdentity = EntityPanelIdentity()
     let statisticsSheetVM = StatisticsSheetVM()
     var statisticsPublication: StatisticsRead.Publication {
         .init(world: worldID, epoch: worldEpoch, edit: panelEditRevision, day: panelReadDay)
@@ -391,6 +392,7 @@ import LieguojiCore
     /// Bumped whenever a different world is opened, so the map view rebuilds.
     @Published private(set) var worldID = UUID() {
         didSet {
+            if oldValue != worldID { entityPanelIdentity.changeWorld() }
             resetPanelPublication()
             discardReplaySession()
             battleFronts = BattleFronts()
@@ -907,6 +909,7 @@ import LieguojiCore
     /// Bumped when another world is begun: whatever the last one still had under way is dropped.
     var worldEpoch = 0 {
         didSet {
+            if oldValue != worldEpoch { entityPanelIdentity.changeWorld() }
             resetPanelPublication()
             editorPreparation?.cancel()
             editorPreparation = nil

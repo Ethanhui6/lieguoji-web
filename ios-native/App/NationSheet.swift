@@ -78,8 +78,7 @@ struct NationSheet: View {
     @State private var showSpiritBreakdown = false
 
     private var readKey: NationPageRead {
-        .init(owner: .init(world: model.worldID, epoch: model.worldEpoch,
-                           revision: model.controller.worldRevision, nation: nation),
+        .init(owner: model.nationReportOwner(nation),
               publishedDay: model.panelReadDay, edit: refreshNonce)
     }
     private var shownReading: Reading? {

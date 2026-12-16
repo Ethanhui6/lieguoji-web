@@ -7,6 +7,15 @@ struct NationPageRead: Equatable, Sendable {
         let epoch: Int
         let revision: Int
         let nation: Int
+        let nationID: String?
+        let editRevision: UInt64
+
+        // Both reports share the same identity. Local retries bypass cached
+        // values but the fresh reply can still be reused after reopening.
+        var cacheKey: String {
+            let identity = nationID.map { "id:" + $0 } ?? "legacy"
+            return "\(world)/\(epoch)/\(revision)/\(nation)/\(editRevision)/\(identity)"
+        }
     }
     let owner: Owner
     let publishedDay: Int

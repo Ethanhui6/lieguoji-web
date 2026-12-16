@@ -619,29 +619,35 @@ extension GameModel {
     }
     /// 国家详情与十二维国家精神内存预取缓存（按世界版本 + 国家编号缓存，点击州郡时即刻预热所属国家，切入国家详情零闪烁、零二次重排卡顿）。
 
+    func nationReportOwner(_ index: Int) -> NationPageRead.Owner {
+        let identity = state.flatMap { $0.nations.indices.contains(index) ? $0.nations[index].id : nil }
+        return .init(world: worldID, epoch: worldEpoch, revision: controller.worldRevision,
+                     nation: index, nationID: identity, editRevision: panelEditRevision)
+    }
+
     func cachedNationInfo(_ index: Int, maxAgeDays: Int = 30) -> NationInfo? {
-        let key = "\(controller.worldRevision)-\(index)"
-        guard let hit = nationInfoCache[key] else { return nil }
-        let curDay = state?.day ?? hit.day
-        return abs(curDay - hit.day) <= maxAgeDays ? hit.info : nil
+        guard let state, state.nations.indices.contains(index),
+              let hit = nationInfoCache[nationReportOwner(index).cacheKey],
+              state.day >= hit.day, state.day - hit.day <= maxAgeDays else { return nil }
+        return hit.info
     }
 
     func cachedNationalSpirits(_ index: Int, maxAgeDays: Int = 30) -> NationalSpirits.NationSpiritsSnapshot? {
-        let key = "\(controller.worldRevision)-\(index)"
-        guard let hit = nationalSpiritsCache[key] else { return nil }
-        let curDay = state?.day ?? hit.day
-        return abs(curDay - hit.day) <= maxAgeDays ? hit.snap : nil
+        guard let state, state.nations.indices.contains(index),
+              let hit = nationalSpiritsCache[nationReportOwner(index).cacheKey],
+              state.day >= hit.day, state.day - hit.day <= maxAgeDays else { return nil }
+        return hit.snap
     }
 
     func nationInfo(_ index: Int) async -> NationInfo? {
-        let rev = controller.worldRevision
-        let requestedDay = state?.day ?? 0
-        let requestedWorld = worldID
+        guard let requestedDay = state?.day, state?.nations.indices.contains(index) == true else { return nil }
+        let owner = nationReportOwner(index)
         let fetched = await panelQuery(NationInfo.self) { await native.nationInfo(index) }
-        guard !Task.isCancelled, controller.worldRevision == rev, requestedWorld == worldID else { return nil }
+        guard !Task.isCancelled, state?.nations.indices.contains(index) == true,
+              owner == nationReportOwner(index) else { return nil }
         if let fetched, state?.day == requestedDay {
             if nationInfoCache.count > 24 { nationInfoCache.removeAll(keepingCapacity: true) }
-            nationInfoCache["\(rev)-\(index)"] = (day: state?.day ?? 0, info: fetched)
+            nationInfoCache[owner.cacheKey] = (day: requestedDay, info: fetched)
         }
         return fetched
     }

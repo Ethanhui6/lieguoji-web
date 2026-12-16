@@ -10,8 +10,10 @@ struct ProvinceAnnexReadKey: Equatable, Sendable {
     let owner: Int
     let period: Int
     let refresh: Int
+    let editRevision: UInt64
 
-    init(world: UUID, epoch: Int, revision: Int, province: Int, owner: Int, publishedDay: Int, refresh: Int) {
+    init(world: UUID, epoch: Int, revision: Int, province: Int, owner: Int, publishedDay: Int,
+         refresh: Int, editRevision: UInt64) {
         self.world = world
         self.epoch = epoch
         self.revision = revision
@@ -19,6 +21,7 @@ struct ProvinceAnnexReadKey: Equatable, Sendable {
         self.owner = owner
         self.period = publishedDay / 30
         self.refresh = refresh
+        self.editRevision = editRevision
     }
 
     func accepts(_ current: Self?) -> Bool {
@@ -39,7 +42,7 @@ struct ProvinceAnnexReadKey: Equatable, Sendable {
     func canKeepHeader(for other: Self) -> Bool {
         world == other.world && epoch == other.epoch && revision == other.revision
             && province == other.province && owner == other.owner && refresh == other.refresh
-            && period <= other.period
+            && editRevision == other.editRevision && period <= other.period
     }
 }
 

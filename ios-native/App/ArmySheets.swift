@@ -609,6 +609,7 @@ struct ArmySheet: View {
 
     @State private var designation = PanelReading<RosterKey, String>()
     @State private var mergeAvailable = PanelReading<RosterKey, Bool>()
+    @State private var battleReading = PanelReading<RosterKey, ProvinceBattleSnapshot>()
 
     /// 同一军团通常仍在原下标。重排时按稳定 ID 查找，已离场时不能继承旧下标的新部队。
     private func resolve(in armies: [GameState.Army]) -> Int? {
@@ -840,7 +841,7 @@ struct ArmySheet: View {
                                 .id("army-dispatch")
                             // Keep the offscreen battle report out of the order card's layout pass.
                             if (drawerSettled || fighting), a.province >= 0, a.embarked != true, a.status != "embarked" {
-                                ViewBoundary { localBattle(scope: scope, map: map, state: state, a: a) }
+                                ViewBoundary { localBattle(roster: roster, map: map, state: state, a: a) }
                             }
                         case .reorganize:
                             ViewBoundary { reorganizeSection(scope: scope, a: a) }
@@ -1197,8 +1198,11 @@ struct ArmySheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
-    private func localBattle(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army) -> some View {
-        let snapshot = ProvinceBattleSnapshot(state: state, province: a.province, focusNation: a.nation)
+    private func localBattle(roster: RosterKey, map: WorldMap, state: GameState, a: GameState.Army) -> some View {
+        let scope = roster.scope
+        let snapshot = battleReading.read(roster) {
+            ProvinceBattleSnapshot(state: state, province: a.province, focusNation: a.nation)
+        }
         let focus = snapshot.opponentID(for: a).map { ProvinceBattleFocus.contact(a.id, $0) }
         return BattleBoard(
             province: a.province,

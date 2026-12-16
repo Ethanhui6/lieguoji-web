@@ -8,8 +8,10 @@ struct NationPageReadProbe {
         typealias Key = NationPageRead
         let world = UUID()
         func key(_ day: Int = 20, epoch: Int = 4, revision: Int = 7,
-                 nation: Int = 2, edit: Int = 0, id: UUID? = nil) -> Key {
-            Key(owner: .init(world: id ?? world, epoch: epoch, revision: revision, nation: nation),
+                 nation: Int = 2, edit: Int = 0, id: UUID? = nil,
+                 nationID: String? = "one", editRevision: UInt64 = 6) -> Key {
+            Key(owner: .init(world: id ?? world, epoch: epoch, revision: revision, nation: nation,
+                             nationID: nationID, editRevision: editRevision),
                 publishedDay: day, edit: edit)
         }
         let base = key()
@@ -38,7 +40,16 @@ struct NationPageReadProbe {
         precondition(first != key(30).primary(ready: nil, failed: base))
         precondition(base.accepts(current: key(30), started: 21, finished: 31, cancelled: false, firstRead: true))
         precondition(!base.accepts(current: key(30), started: 21, finished: 31, cancelled: false))
-        for changed in [key(19), key(epoch: 5), key(revision: 8), key(nation: 3), key(edit: 1), key(id: UUID())] {
+        precondition(base.owner.cacheKey == key(30).owner.cacheKey)
+        precondition(base.owner.cacheKey == key(edit: 1).owner.cacheKey)
+        let replacements = [key(epoch: 5), key(revision: 8), key(nation: 3), key(id: UUID()),
+                            key(nationID: "two"), key(nationID: nil), key(editRevision: 7)]
+        for changed in replacements {
+            precondition(base.owner.cacheKey != changed.owner.cacheKey)
+            precondition(first != changed.primary(ready: nil, failed: nil))
+            precondition(!base.mayDisplay(whileReading: changed, currentEdit: 0))
+        }
+        for changed in replacements + [key(19), key(edit: 1)] {
             precondition(!base.accepts(current: changed, started: 21, finished: 22, cancelled: false, firstRead: true))
             precondition(changed.extra(ready: base, focused: false, alive: true, overviewHome: true,
                                        court: false, history: false, profile: false) == nil)

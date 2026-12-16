@@ -672,6 +672,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var captureRequest: UUID?
     var confirmedCapture: (id: UUID, camera: MapCamera)?
     func invalidateSurface(release: Bool = false) {
+        submittedTroops = nil
         captureRequest = nil
         confirmedCapture = nil
         surface.invalidate(release: release)
@@ -2512,12 +2513,34 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var activeUntilTime: CFTimeInterval = 0
     var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
 
+    // A gesture can advance the live camera before a drawable is available.
+    // Keep the projection of the submitted pass, without copying the roster.
+    struct TroopProjection {
+        let camera: MapCamera
+        let viewport: CGSize
+        let icon: Double
+        let markers: Bool
+        let badges: Bool
+    }
+    var submittedTroops: TroopProjection?
+
+    func recordTroopProjection(viewport: CGSize, markers: Bool, badges: Bool) {
+        guard showArmies, markers || badges, !lastEvaluatedSprites.isEmpty,
+              viewport.width > 1, viewport.height > 1 else {
+            submittedTroops = nil
+            return
+        }
+        submittedTroops = TroopProjection(camera: camera, viewport: viewport, icon: mapIconPoints,
+                                          markers: markers, badges: badges)
+    }
+
     /// Use the same last submitted city position and per-army separation for
     /// both box selection and taps. The controller resolves current live IDs.
     func renderedArmies(in rect: CGRect) -> Set<String> {
-        guard showArmies, reveal >= 0.99, lastViewportSize.width > 1, lastViewportSize.height > 1 else { return [] }
-        let vp = (width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
-        let icon = mapIconPoints
+        guard showArmies, reveal >= 0.99, let frame = submittedTroops, frame.markers,
+              frame.viewport == lastViewportSize else { return [] }
+        let vp = (width: Double(frame.viewport.width), height: Double(frame.viewport.height))
+        let camera = frame.camera, icon = frame.icon
         var hits = Set<String>()
         for item in lastEvaluatedSprites where item.sprite.army >= 0 && !item.sprite.key.isEmpty {
             let screen = camera.toScreen(x: Double(item.pos.x), y: Double(item.pos.y), viewport: vp)
@@ -2531,7 +2554,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 只认本帧实际显示的陆军或舰队单牌及驻军合计牌。成员变化后绝不按旧数组下标选军。
     func renderedTroopGroup(at point: CGPoint) -> [ArmySprite]? {
         guard showArmies, showTroopBadges, reveal >= 0.99, !badgeCacheDirty,
-              let ids = metalLabels?.troopGroup(at: point, camera: camera, viewport: lastViewportSize) else { return nil }
+              let frame = submittedTroops, frame.badges, frame.viewport == lastViewportSize,
+              let ids = metalLabels?.troopGroup(at: point, camera: frame.camera, viewport: frame.viewport) else { return nil }
         var found = [ArmySprite]()
         found.reserveCapacity(ids.count)
         guard Set(ids).count == ids.count else { return nil }
@@ -2551,9 +2575,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 点按才投影最后实际绘出的军标。保留同点各队的稳定标识，阵亡残影、港口与商船不参与点选。
     func renderedArmies(at point: CGPoint) -> [ArmySprite] {
         guard showArmies, reveal >= 0.99, point.x.isFinite, point.y.isFinite,
-              lastViewportSize.width > 1, lastViewportSize.height > 1 else { return [] }
-        let vp = (width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
-        let icon = mapIconPoints
+              let frame = submittedTroops, frame.markers, frame.viewport == lastViewportSize else { return [] }
+        let vp = (width: Double(frame.viewport.width), height: Double(frame.viewport.height))
+        let camera = frame.camera, icon = frame.icon
         var hits: [(distance: Double, sprite: ArmySprite)] = []
         for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
             guard item.pos.x.isFinite, item.pos.y.isFinite else { continue }
@@ -3259,6 +3283,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
+        // A roster rebuild may run outside a draw. Its new positions cannot
+        // be hit using an older submission until the next frame is encoded.
+        submittedTroops = nil
         troopBadgeRevision &+= 1
         armyFramePending = false
         marchInk.beginContacts()

@@ -380,6 +380,7 @@ extension MapRenderer {
             layer.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
         }
 
+        var encodedMarkers = false, encodedBadgePass = false
         if mapScissor.width > 0 && mapScissor.height > 0 {
             encoder.setScissorRect(mapScissor)
             // Shaders branch on weatherState before sampling. Bind a valid
@@ -729,6 +730,7 @@ extension MapRenderer {
                         encoder.setFragmentTexture(unit.texture, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: unit.count)
                         unit.pool.recordRead(in: buffer)
+                        encodedMarkers = true
                     }
                 }
             }
@@ -831,6 +833,7 @@ extension MapRenderer {
                     ml.clearTroopBadges()
                 }
                 ml.drawRegionalLabels(encoder: encoder, commandBuffer: buffer, uniforms: &u)
+                encodedBadgePass = showTroopBadges && stage >= 0.99
             }
         }
 
@@ -932,6 +935,7 @@ extension MapRenderer {
             }
             #endif
         }
+        recordTroopProjection(viewport: size, markers: encodedMarkers, badges: encodedBadgePass)
         submitted = true
         if view.presentsWithTransaction {
             buffer.commit()

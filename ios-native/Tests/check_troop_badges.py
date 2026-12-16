@@ -38,6 +38,8 @@ def source(root):
         symbol(labels, "func troopGroup(at point:"), symbol(labels, "func drawTroopBadges("),
         "}", FIXTURE, roster, symbol(render, "struct DenseBadge {"),
         symbol(render, "func rebuildBadgeCacheIfNeeded()"),
+        symbol(render, "struct TroopProjection {"), "var submittedTroops: TroopProjection?",
+        symbol(render, "func recordTroopProjection(viewport:"),
         symbol(render, "func renderedTroopGroup(at point:"),
         START_FRAME, draw[start:end], "}}", TESTS
     ])
@@ -156,6 +158,7 @@ final class MapRenderer {
 START_FRAME = r"""
     func frame() {
         frameID += 1
+        defer { recordTroopProjection(viewport: lastViewportSize, markers: true, badges: showTroopBadges) }
         let ml = metalLabels!, size = lastViewportSize, buffer = frameID
         encoder.drawn = []
         var u = 0
@@ -188,9 +191,14 @@ precondition(ml.uploads == 1 && r.projections == 1 && ml.troopPool.reads == Arra
 r.armySprites.swapAt(0,1)
 precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
 r.armySprites.swapAt(0,1)
-r.camera.centerX += 0.1
+let savedLens = r.camera
+r.camera = MapCamera(centerX: 56, centerY: 22, scale: 23).oriented(heading: 1.8, pitch: 0.65)
+precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
+r.lastViewportSize.width += 1
 precondition(r.renderedTroopGroup(at: tap) == nil)
-r.camera.centerX = 0
+r.lastViewportSize.width -= 1
+r.camera = savedLens
+print("PASS submitted badge hit survives a pending camera and rejects resized view")
 ml.troopPool.buffer = nil
 ml.accepted = false
 r.frame()

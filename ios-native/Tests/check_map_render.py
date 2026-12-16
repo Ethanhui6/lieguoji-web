@@ -115,6 +115,8 @@ def source(root, march_only=False):
         symbol(renderer, "var mapIconPoints:"),
         symbol(renderer, "static func iconZoom("),
         symbol(renderer, "static func iconPoints("),
+        symbol(renderer, "struct TroopProjection {"), "var submittedTroops: TroopProjection?",
+        symbol(renderer, "func recordTroopProjection(viewport:"),
         symbol(renderer, "func renderedArmies(at point:"),
         symbol(renderer, "func renderedArmies(in rect:"),
         "}", TESTS,
@@ -302,12 +304,21 @@ func testHit() {
     let a = ArmySprite(army: 10, x: 0, y: 0, unit: "Infantry", nation: 1, selected: false, key: "A")
     let b = ArmySprite(army: 11, x: 100, y: 0, unit: "Infantry", nation: 1, selected: false, key: "B")
     probe.lastEvaluatedSprites = [(0, a, SIMD2(100, 0), SIMD2(1, 0)), (1, b, .zero, .zero)]
+    precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).isEmpty)
+    probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: true)
     let spread = HitFixture.iconPoints(1, iconScale: 1)
     precondition(probe.renderedArmies(in: CGRect(x: 313 + spread, y: 462, width: 2, height: 2)) == ["A"])
     precondition(probe.renderedArmies(in: CGRect(x: 313, y: 462, width: 2, height: 2)).isEmpty)
     precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).first?.key == "B")
     precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).first?.key == "A")
     precondition(probe.renderedArmies(at: CGPoint(x: 58, y: 80)).isEmpty)
+    let still = probe.camera
+    probe.camera = MapCamera(centerX: -50, centerY: 0, scale: 23).oriented(heading: 1.8, pitch: 0.7)
+    precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).first?.key == "A")
+    precondition(probe.renderedArmies(in: CGRect(x: 313 + spread, y: 462, width: 2, height: 2)) == ["A"])
+    probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: false)
+    precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).isEmpty)
+    probe.camera = still
     var ship = b
     ship.army = -1
     ship.unit = "Fleet"
@@ -322,6 +333,7 @@ func testHit() {
         precondition(abs(dx * coast.y - dy * coast.x) < 0.001 && dx * coast.x + dy * coast.y > 0)
         precondition(transfer.offset(at: transfer.land, camera: probe.camera, size: size) == .zero)
         probe.lastEvaluatedSprites = [(0, a, .zero, o), (1, ship, .zero, .zero)]
+        probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: false)
         precondition(probe.renderedArmies(at: CGPoint(x: 214+dx, y: 463+dy)).first?.key == a.key)
         precondition(probe.renderedArmies(at: CGPoint(x: 214, y: 463)).first?.key == ship.key)
     }
@@ -342,6 +354,7 @@ func testHit() {
     probe.lastEvaluatedSprites.append((60, port, .zero, .zero))
     for zoom in [0.2, 0.5, 1, 4, 13, 23] {
         probe.camera.scale = zoom
+        probe.recordTroopProjection(viewport: probe.lastViewportSize, markers: true, badges: false)
         let hits = probe.renderedArmies(at: CGPoint(x: 214, y: 463))
         precondition(hits.count == 60 && hits.first?.key == "test-0" && Set(hits.map(\.key)).count == 60)
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Bounded, presentation-only evidence between snapshots. No save data or simulation rules.
+/// Bounded presentation evidence. An optional archive field survives resume without changing live rule state.
 public struct BattleNotice: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case contact, siege, breakthrough, retreat, eliminated, encircled
@@ -78,6 +78,76 @@ enum BattleNoticeJournal {
     static let limit = 192
     private static let horizon = 64
 
+    // The live simulation and scenario exports must not acquire UI fields. Only a shallow
+    // copy of the run written to an archive carries these rows, in stable province ID order
+    // for the contact dictionary. Loading reattaches the window to the new run identity.
+    private static let archiveKey = "_lgjBattleWindowV1"
+
+    static func archived(_ run: JS) -> JS {
+        let today = run.world.day.asInt
+        let saved: ([Entry], [String: Int])? = store.synchronized {
+            guard let w = store.windows[ObjectIdentifier(run)], w.run === run, w.day <= today else { return nil }
+            return (w.rows, w.recentContact)
+        }
+        guard let (rows, recent) = saved else { return run }
+        let notices = JS.array()
+        for entry in rows where entry.day >= today - horizon && entry.day <= today {
+            let row = JS.array([JS(entry.kind.rawValue), JS(entry.day), JS(entry.province)])
+            if let army = entry.army { row.push(JS(army)) }
+            notices.push(row)
+        }
+        let contacts = JS.array()
+        for id in recent.keys.sorted() {
+            guard let last = recent[id], last >= today - 7, last <= today else { continue }
+            contacts.push(.array([JS(id), JS(last)]))
+        }
+        guard notices.length > 0 || contacts.length > 0 else { return run }
+        let copy = run.shallowClone()
+        copy[archiveKey] = .array([JS(today), notices, contacts])
+        return copy
+    }
+
+    static func restore(_ run: JS) {
+        let data = run[archiveKey]
+        guard !data.isNull else { return }
+        run.delete(archiveKey)
+        let today = run.world.day.asInt
+        guard data.isArray, data.length == 3, data[0].optionalNumber == Double(today),
+              let rows = data[1].optionalArray, rows.count <= limit,
+              let contacts = data[2].optionalArray, contacts.count <= limit else { return }
+        let window = Window(run, day: today)
+        for row in rows {
+            guard row.isArray, row.length == 3 || row.length == 4,
+                  let raw = row[0].optionalString, let kind = BattleNotice.Kind(rawValue: raw),
+                  let date = row[1].optionalNumber, let day = Int(exactly: date),
+                  day >= (window.rows.last?.day ?? (today - horizon)), day <= today,
+                  let place = row[2].optionalString, !place.isEmpty,
+                  row.length == 3 || row[3].optionalString != nil else { return }
+            window.rows.append(Entry(kind: kind, day: day, province: place,
+                                     army: row.length == 4 ? row[3].optionalString : nil))
+        }
+        for item in contacts {
+            guard item.isArray, item.length == 2, let id = item[0].optionalString, !id.isEmpty,
+                  let date = item[1].optionalNumber, let day = Int(exactly: date),
+                  day >= today - 7, day <= today else { return }
+            window.recentContact[id] = day
+        }
+        guard !window.rows.isEmpty || !window.recentContact.isEmpty else { return }
+        store.synchronized {
+            install(window, for: ObjectIdentifier(run))
+            store.writes &+= 1
+            window.lastWrite = store.writes
+        }
+    }
+
+    private static func install(_ window: Window, for key: ObjectIdentifier) {
+        store.windows = store.windows.filter { $0.value.run != nil }
+        if store.windows.count >= 16, let oldest = store.windows.min(by: { $0.value.lastWrite < $1.value.lastWrite }) {
+            store.windows.removeValue(forKey: oldest.key)
+        }
+        store.windows[key] = window
+    }
+
     static func record(_ run: JS, _ kind: BattleNotice.Kind, province: String, army: String? = nil) {
         guard !province.isEmpty, UnitKinds.enabled, !run.regimes.isNull, run.regimes.enabled.isTruthy else { return }
         let today = run.world.day.asInt
@@ -88,12 +158,8 @@ enum BattleNoticeJournal {
             if let cached = store.windows[key], cached.run === run, cached.day <= today {
                 w = cached
             } else {
-                store.windows = store.windows.filter { $0.value.run != nil }
-                if store.windows.count >= 16, let oldest = store.windows.min(by: { $0.value.lastWrite < $1.value.lastWrite }) {
-                    store.windows.removeValue(forKey: oldest.key)
-                }
                 w = Window(run, day: today)
-                store.windows[key] = w
+                install(w, for: key)
             }
             store.writes &+= 1
             w.lastWrite = store.writes

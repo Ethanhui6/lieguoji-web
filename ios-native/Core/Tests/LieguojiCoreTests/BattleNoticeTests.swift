@@ -40,6 +40,74 @@ final class BattleNoticeTests: XCTestCase {
         XCTAssertNil(BattleNoticeJournal.snapshot(r, provinces: places))
     }
 
+    func testOptionalWindowKeepsContactCooldownWithoutTouchingLiveRun() throws {
+        let old = UnitKinds.enabled
+        defer { UnitKinds.enabled = old }
+        UnitKinds.enabled = true
+        let source = noticeRun()
+        let live = source.jsonData()
+        let places = ["p": 3]
+        XCTAssertEqual(BattleNoticeJournal.archived(source).jsonData(), live)
+        BattleNoticeJournal.record(source, .contact, province: "p")
+        BattleNoticeJournal.record(source, .retreat, province: "p", army: "army-5")
+        let bytes = BattleNoticeJournal.archived(source).jsonData()
+        XCTAssertEqual(source.jsonData(), live)
+        let loaded = try JS.parse(bytes)
+        BattleNoticeJournal.restore(loaded)
+        XCTAssertEqual(loaded.jsonData(), live)
+        XCTAssertEqual(BattleNoticeJournal.archived(loaded).jsonData(), bytes)
+        XCTAssertEqual(BattleNoticeJournal.snapshot(loaded, provinces: places),
+                       BattleNoticeJournal.snapshot(source, provinces: places))
+        for engine in [loaded, source] {
+            engine.world.day = JS(16)
+            BattleNoticeJournal.record(engine, .contact, province: "p")
+            XCTAssertEqual(BattleNoticeJournal.snapshot(engine, provinces: places)?.count, 2)
+            engine.world.day = JS(24)
+            BattleNoticeJournal.record(engine, .contact, province: "p")
+            XCTAssertEqual(BattleNoticeJournal.snapshot(engine, provinces: places)?.count, 3)
+            engine.world.day = JS(100)
+            XCTAssertEqual(BattleNoticeJournal.archived(engine).jsonData(), engine.jsonData())
+        }
+        // A mismatched day or malformed optional presentation field cannot inject a report.
+        let stale = try JS.parse(bytes)
+        stale.world.day = JS(11)
+        BattleNoticeJournal.restore(stale)
+        XCTAssertNil(BattleNoticeJournal.snapshot(stale, provinces: places))
+        let damaged = try JS.parse(bytes)
+        damaged["_lgjBattleWindowV1"][1][0][0] = JS("invented")
+        BattleNoticeJournal.restore(damaged)
+        XCTAssertNil(BattleNoticeJournal.snapshot(damaged, provinces: places))
+        XCTAssertEqual(damaged.jsonData(), live)
+    }
+
+    func testBattleWindowTravelsWithLocalAndComputeArchives() throws {
+        let old = UnitKinds.enabled
+        defer { Session.uninstall(); UnitKinds.enabled = old }
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let data = try Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json"))
+        let engine = try NativeEngine(world: data)
+        let r = engine.run
+        UnitKinds.enabled = true
+        if r.regimes.isNull { r.regimes = .object() }
+        r.regimes.enabled = JS(true)
+        let id = try XCTUnwrap(r.world.provinces[0].id.optionalString)
+        let places = [id: 0]
+        BattleNoticeJournal.record(r, .contact, province: id)
+        let expected = try XCTUnwrap(BattleNoticeJournal.snapshot(r, provinces: places))
+        let archives = [engine.save(), engine.saveCompressed(), engine.saveForCompute(),
+                        try engine.saveV4(embedStatics: true).archive]
+        let remote = engine.saveRunOnlyForCompute()
+        for data in archives {
+            let copy = try NativeEngine(world: data)
+            XCTAssertEqual(BattleNoticeJournal.snapshot(copy.run, provinces: places), expected)
+            XCTAssertTrue(copy.run["_lgjBattleWindowV1"].isNull)
+        }
+        let peer = try NativeEngine(world: data)
+        try peer.replaceRun(fromRemoteSave: remote)
+        XCTAssertEqual(BattleNoticeJournal.snapshot(peer.run, provinces: places), expected)
+        XCTAssertTrue(peer.run["_lgjBattleWindowV1"].isNull)
+    }
+
     func testMultiDaySameDayRepeatedFrameAndContactSuppression() throws {
         let old = UnitKinds.enabled
         UnitKinds.enabled = true

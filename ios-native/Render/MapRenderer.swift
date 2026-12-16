@@ -619,6 +619,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var troopBadgeTexts: [String: String] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeRatios: [String: Float] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeColors: [String: RGB] = [:] { didSet { badgeCacheDirty = true } }
+    private var badgeIndex = [String: Int]()
+    private(set) var hasPriorityBadge = false
     private var badgeCacheDirty = true
     // Every evaluated position or fresh roster can change a projected pill.
     // A single army snapshot can produce many distinct interpolated positions.
@@ -1430,9 +1432,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         troopBadgeRevision &+= 1
         spriteBadgeCache.removeAll(keepingCapacity: true)
         spriteBadgeCache.reserveCapacity(armySprites.count)
-        for s in armySprites {
+        badgeIndex.removeAll(keepingCapacity: true)
+        badgeIndex.reserveCapacity(armySprites.count)
+        hasPriorityBadge = false
+        for (index, s) in armySprites.enumerated() {
             let k = s.key
             if let ratio = troopBadgeRatios[k], ratio.isFinite, ratio > 0 {
+                if !k.isEmpty && s.army > -100_000 {
+                    badgeIndex[k] = badgeIndex[k] == nil ? index : -1
+                    if s.selected || s.fighting || s.retreating { hasPriorityBadge = true }
+                }
                 spriteBadgeCache.append(DenseBadge(ratio: ratio, text: troopBadgeTexts[k] ?? "", color: troopBadgeColors[k],
                                                    garrison: s.army >= 0 && !s.selected && !s.fighting && !s.crossing &&
                                                        !s.embarked && !s.retreating && !s.manual && !s.reorganizing &&
@@ -2522,14 +2531,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func renderedTroopGroup(at point: CGPoint) -> [ArmySprite]? {
         guard showArmies, showTroopBadges, reveal >= 0.99, !badgeCacheDirty,
               let ids = metalLabels?.troopGroup(at: point, camera: camera, viewport: lastViewportSize) else { return nil }
-        var wanted = Set(ids)
-        var found = [String: ArmySprite](minimumCapacity: ids.count)
-        for sprite in armySprites where (sprite.army >= 0 || (ids.count == 1 && sprite.army > -100_000)) && wanted.remove(sprite.key) != nil {
-            found[sprite.key] = sprite
-            if wanted.isEmpty { break }
+        var found = [ArmySprite]()
+        found.reserveCapacity(ids.count)
+        guard Set(ids).count == ids.count else { return nil }
+        for key in ids {
+            guard let index = badgeIndex[key], index >= 0 else { return nil }
+            // Usually a direct lookup. A roster can be re-ordered between
+            // presentation and the tap. Never select the replacement at its slot.
+            let match = armySprites.indices.contains(index) && armySprites[index].key == key
+                ? armySprites[index] : armySprites.first { $0.key == key }
+            guard let sprite = match,
+                  sprite.army >= 0 || (ids.count == 1 && sprite.army > -100_000) else { return nil }
+            found.append(sprite)
         }
-        guard wanted.isEmpty, found.count == ids.count else { return nil }
-        return ids.compactMap { found[$0] }
+        return found
     }
 
     /// 点按才投影最后实际绘出的军标。保留同点各队的稳定标识，阵亡残影、港口与商船不参与点选。

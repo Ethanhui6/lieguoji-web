@@ -2246,7 +2246,7 @@ final class MetalLabelRenderer {
         let camera: MapCamera
         let viewport: CGSize
         let iconPixels, reveal: Float
-        let individuals, totals, interacting: Bool
+        let individuals, totals, priorityOnly, interacting: Bool
         let revision, glyphGeneration: UInt64
     }
     private var troopFrame: TroopFrame?
@@ -2272,13 +2272,13 @@ final class MetalLabelRenderer {
 
     // A returned frame needs projection and layout. A cache hit still binds and
     // draws the same vertices, keeping taps and regional occlusion in lockstep.
-    func beginTroopPass(individuals: Bool, totals: Bool, revision: UInt64,
+    func beginTroopPass(individuals: Bool, totals: Bool, priorityOnly: Bool, revision: UInt64,
                         encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer,
                         uniforms: inout MapRenderer.Uniforms, camera: MapCamera,
                         viewport: CGSize, iconPixels: Float) -> TroopFrame? {
-        guard revealAlpha > 0.95, individuals || totals else { clearTroopBadges(); return nil }
+        guard revealAlpha > 0.95, individuals || totals || priorityOnly else { clearTroopBadges(); return nil }
         let frame = TroopFrame(camera: camera, viewport: viewport, iconPixels: iconPixels, reveal: revealAlpha,
-                               individuals: individuals, totals: totals, interacting: isInteracting,
+                               individuals: individuals, totals: totals, priorityOnly: priorityOnly, interacting: isInteracting,
                                revision: revision, glyphGeneration: troopGlyphCache.generation)
         if frame == troopFrame, troopVertexCount > 0, let buffer = troopPool.buffer {
             var params = PassParams(revealAlpha: revealAlpha, nameScale: 1)
@@ -2323,7 +2323,7 @@ final class MetalLabelRenderer {
         let individuals = frame.individuals, iconPixels = frame.iconPixels, viewport = frame.viewport
         var complete = true
         let groups = troopLayout.collect()
-        guard individuals || !groups.isEmpty else { return }
+        guard individuals || frame.priorityOnly || !groups.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
@@ -2331,7 +2331,7 @@ final class MetalLabelRenderer {
         // Never submit or recache UVs from both sides of a rollover.
         let generation = troopGlyphCache.generation
         // 优先选中与交战，再试合计，最后是未被成功合并的普通牌。
-        let top = individuals ? items.reduce(0) { max($0, $1.priority) } + 1 : 1
+        let top = (individuals || frame.priorityOnly) ? items.reduce(0) { max($0, $1.priority) } + 1 : 1
         for phase in stride(from: top, through: individuals ? 0 : 1, by: -1) {
             let priority = max(0, phase - 1)
             let summary = phase == 1

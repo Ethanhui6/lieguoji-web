@@ -779,12 +779,14 @@ extension MapRenderer {
             if let ml = metalLabels {
                 ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size,
                               showSummits: chart && (mode == .terrain || (mode == .political && viewKey.isEmpty)))
-                if stage >= 0.99 && showArmies && showTroopBadges && !compactArmies && !lastEvaluatedSprites.isEmpty {
+                if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(mapIconPoints)
-                    let individuals = iconPx >= 15.8 && camera.scale >= 1.15
-                    let totals = ml.troopLayout.begin(scale: camera.scale) && !garrisons.isEmpty
-                    if individuals || totals { rebuildBadgeCacheIfNeeded() }
-                    if let frame = ml.beginTroopPass(individuals: individuals, totals: totals, revision: troopBadgeRevision,
+                    let policy = TroopBadgePolicy(width: Double(size.width), height: Double(size.height),
+                                                  scale: camera.scale, compact: compactArmies, iconPixels: iconPx)
+                    let totals = ml.troopLayout.begin(scale: camera.scale) && policy.allowGroups && !garrisons.isEmpty
+                    if policy.showPriority || policy.showSingles || totals { rebuildBadgeCacheIfNeeded() }
+                    let priorityOnly = !policy.showSingles && policy.showPriority && hasPriorityBadge
+                    if let frame = ml.beginTroopPass(individuals: policy.showSingles, totals: totals, priorityOnly: priorityOnly, revision: troopBadgeRevision,
                                                      encoder: encoder, commandBuffer: buffer, uniforms: &u,
                                                      camera: camera, viewport: size, iconPixels: iconPx) {
                         scratchTroopBadges.removeAll(keepingCapacity: true)
@@ -805,7 +807,10 @@ extension MapRenderer {
                             let sy = h * 0.5 + Float(delta.y) + spread.y
                             ml.reserveTroopMarker(x: sx, y: sy, size: markerSize, viewport: size)
                             guard spriteBadgeCache.indices.contains(item.spriteIdx), let b = spriteBadgeCache[item.spriteIdx],
-                                  individuals || b.garrison != nil, !b.text.isEmpty else { continue }
+                                  !b.text.isEmpty else { continue }
+                            let priority = policy.priority(selected: item.sprite.selected, fighting: item.sprite.fighting,
+                                                           retreating: item.sprite.retreating)
+                            guard policy.accepts(priority: priority, grouped: totals && b.garrison != nil) else { continue }
                             guard sx >= 15.5, sx + 15.5 <= w, sy >= 0, sy <= h else { continue }
                             if totals, let g = b.garrison, let province = item.sprite.cityProvince {
                                 ml.troopLayout.add(.init(index: scratchTroopBadges.count, nation: item.sprite.nation,
@@ -814,7 +819,7 @@ extension MapRenderer {
                             scratchTroopBadges.append(.init(key: item.sprite.key, worldX: item.pos.x, worldY: item.pos.y,
                                 spreadPxX: spread.x, spreadPxY: spread.y, sx: sx, sy: sy,
                                 text: b.text, ratio: b.ratio, nationColor: b.color,
-                                priority: item.sprite.selected ? 2 : (item.sprite.fighting ? 1 : 0)))
+                                priority: priority))
                         }
                         if !scratchTroopBadges.isEmpty {
                             ml.drawTroopBadges(scratchTroopBadges, frame: frame, encoder: encoder,

@@ -25,7 +25,7 @@ def source(root):
     return "\n".join([
         read(geo + "MapCamera.swift"), read(geo + "MapLODLayout.swift"),
         symbol(read(geo + "MapPalette.swift"), "public struct RGB:"),
-        read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
+        read("Render/TroopBadgePolicy.swift"), read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
         read("Render/TroopGlyphCache.swift"), read("Render/MetalLabelTerrain.swift"), STUBS,
         symbol(labels, "struct TroopBadgeInput {"),
         symbol(labels, "struct TroopFrame:"),
@@ -203,7 +203,22 @@ r.frame()
 precondition(ml.log == [-65,65,0,15] && r.renderedTroopGroup(at: tap)?.map(\.key) == ["a"])
 r.camera.scale = 1.0
 r.frame()
-precondition(ml.log == [0] && r.renderedTroopGroup(at: tap)?.count == 2)
+precondition(ml.log == [-65,65,0] && r.renderedTroopGroup(at: tap)?.count == 2)
+r.compactArmies = true
+r.frame()
+precondition(r.renderedTroopGroup(at: r.pillCenter(0))?.map(\.key) == ["c"])
+precondition(r.renderedTroopGroup(at: r.pillCenter(1))?.map(\.key) == ["d"])
+precondition(r.renderedTroopGroup(at: r.pillCenter(2))?.map(\.key) == ["a","b"])
+let compact = MapRenderer()
+compact.compactArmies = true
+compact.camera.scale = 0.7
+compact.add(.init(army: 0, key: "retreat", retreating: true), x: 0)
+compact.garrisons = [:]
+compact.frame()
+precondition(compact.renderedTroopGroup(at: compact.pillCenter(0))?.map(\.key) == ["retreat"])
+precondition(!TroopBadgePolicy(width: 0, height: 42, scale: 0.5, compact: true, iconPixels: 18).valid)
+print("PASS compact portrait priority, retreat, garrison and matching taps")
+r.compactArmies = false
 r.showTroopBadges = false
 r.frame()
 precondition(ml.log.isEmpty && r.renderedTroopGroup(at: tap) == nil && ml.allowsRegionalName(at: tap))
@@ -279,14 +294,14 @@ precondition(!ml.rollover && r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml
 changed {}
 for hidden in 0..<4 {
     switch hidden {
-    case 0: r.compactArmies = true
+    case 0: r.compactArmies = true; r.lastViewportSize = CGSize(width: 844, height: 390)
     case 1: r.showArmies = false
     case 2: r.showTroopBadges = false
     default: r.stage = 0.6
     }
     r.frame()
     precondition(r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml.troopLayout.members.isEmpty)
-    changed { r.compactArmies = false; r.showArmies = true; r.showTroopBadges = true; r.stage = 1 }
+    changed { r.lastViewportSize = CGSize(width: 412, height: 500); r.compactArmies = false; r.showArmies = true; r.showTroopBadges = true; r.stage = 1 }
 }
 let nextWorld = MapRenderer()
 nextWorld.add(.init(army: 0, key: "newA"), x: 0)

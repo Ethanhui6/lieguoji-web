@@ -24,6 +24,8 @@ struct NationSheet: View {
     var openReplay: (() -> Void)? = nil
     /// A secondary page opened from the nation sheet. Nil is the nation sheet itself.
     var focus: Focus? = nil
+    let mapEntry: NationEntry
+    let isCurrent: () -> Bool
     enum Focus { case people, wars, talks }
     @Environment(\.hasBackBar) private var hasBackBar
     @Environment(\.drawerSettled) private var drawerSettled
@@ -166,9 +168,6 @@ struct NationSheet: View {
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var showAllCourtLogs = false
-    @State private var appearWorkTask: Task<Void, Never>? = nil
-    /// v26.0.0：跨实例共享的延迟退场清除句柄——退场动画结束后再卸载地图外交染色，若在退场期间无缝切入另一国则立即取消清除，彻底消灭关闭国家抽屉时的全图重绘卡顿！
-    private static var pendingRelationClearTask: Task<Void, Never>? = nil
     enum Pick: String, Identifiable {
         case war = "宣战", alliance = "缔结盟约", vassal = "收为附庸", annex = "吞并"
         case pact = "互不侵犯条约", marriage = "王室联姻", trade = "通商协定", defense = "共同防御条约"
@@ -274,8 +273,10 @@ struct NationSheet: View {
                 withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
             }
             .onAppear {
-                Self.pendingRelationClearTask?.cancel()
-                Self.pendingRelationClearTask = nil
+                guard isCurrent() else { return }
+                if let identity = mapIdentity {
+                    mapEntry.begin(page: subPageOwner, identity: identity, camera: cameraRequests)
+                }
                 if let t = Self.tourTab {
                     tab = t
                     if let sub = Self.tourGovernSub { governSub = sub }
@@ -287,44 +288,14 @@ struct NationSheet: View {
                     confirmNukeProvince = pending.province
                 }
                 attachSubPageBar(section)
-                // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
-                appearWorkTask?.cancel()
-                appearWorkTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 360_000_000)
-                    guard !Task.isCancelled else { return }
-                    if model.controller.relationsNation != nation {
-                        model.controller.relationsNation = nation
-                    }
-                    let nextRel = relationColors()
-                    if !nextRel.isEmpty && model.controller.relations != nextRel {
-                        model.controller.relations = nextRel
-                    }
-                    if focus == nil {
-                        if let flyNation {
-                            flyNation(nation)
-                        } else if let current = model.state, let currentMap = model.map,
-                                  let seat = NationLiveSeat.resolve(nation: nation, state: current, map: currentMap) {
-                            fly(seat.province)
-                        }
-                    }
-                }
+                if drawerSettled { settleMapEntry() }
             }
-            // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
+            .onChange(of: drawerSettled) { _, settled in
+                if settled { settleMapEntry() }
+            }
             .onDisappear {
                 panelSubPage?.clear(owner: subPageOwner)
-                appearWorkTask?.cancel()
-                appearWorkTask = nil
-                let closingNation = nation
-                let ctrl = model.controller
-                Self.pendingRelationClearTask?.cancel()
-                Self.pendingRelationClearTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 240_000_000)
-                    guard !Task.isCancelled else { return }
-                    if ctrl.relationsNation == closingNation {
-                        ctrl.relationsNation = nil
-                        ctrl.relations = [:]
-                    }
-                }
+                leaveMapEntry()
             }
             .sheet(item: $appointing) { target in
                 AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in
@@ -2789,6 +2760,48 @@ struct NationSheet: View {
         }
     }
 
+    private var mapIdentity: NationEntry.Identity? {
+        guard model.controller.activeWorldID == model.worldID, !model.controller.replayLocked,
+              !model.replayActive, let state = model.state, state.nations.indices.contains(nation) else { return nil }
+        return .init(world: model.worldID, epoch: model.worldEpoch, nation: nation, nationID: state.nations[nation].id)
+    }
+
+    private var cameraRequests: NationEntry.Camera {
+        let c = model.controller
+        return .init(touch: c.lastUserTouchTime, interacting: c.isInteracting,
+                     province: c.focus?.id, nation: c.focusNation?.id, point: c.focusPoint?.id,
+                     pan: c.panAboveSheet?.id, spotlight: c.spotlight?.id,
+                     zoom: c.zoomRequest?.id, orientation: c.orientationRequest?.id)
+    }
+
+    private func settleMapEntry() {
+        guard isCurrent(), let current = mapIdentity else { return }
+        let action = mapEntry.settle(page: subPageOwner, current: current, camera: cameraRequests, overview: focus == nil)
+        guard action != .ignore else { return }
+        let controller = model.controller
+        if controller.relationsNation != nation { controller.relationsNation = nation }
+        // Even an empty report must retire the previous country's highlights.
+        updateRelations(info ?? (refreshNonce == 0 ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil))
+        guard action == .highlightAndCenter else { return }
+        if let flyNation {
+            flyNation(nation)
+        } else if let state = model.state, let map = model.map,
+                  let seat = NationLiveSeat.resolve(nation: nation, state: state, map: map) {
+            fly(seat.province)
+        }
+    }
+
+    private func leaveMapEntry() {
+        // The drawer keeps its page mounted through dismissal. A replacement
+        // page may already have taken over, including one for the same nation.
+        let c = model.controller
+        guard let departing = mapEntry.leave(page: subPageOwner), departing.world == model.worldID,
+              departing.epoch == model.worldEpoch, c.activeWorldID == departing.world,
+              !c.replayLocked, !model.replayActive else { return }
+        if c.relationsNation != nil { c.relationsNation = nil }
+        if !c.relations.isEmpty { c.relations = [:] }
+    }
+
     private var readDate: DateMark? {
         guard let state = model.state, state.nations.indices.contains(nation) else { return nil }
         return DateMark(day: state.day, text: state.pureDateText)
@@ -2814,9 +2827,9 @@ struct NationSheet: View {
         }
         if failedRead != nil { failedRead = nil }
         reading = Reading(key: key, info: fresh, start: start, end: end)
-        if model.controller.relationsNation == nation {
-            let nextRel = relationColors()
-            if model.controller.relations != nextRel { model.controller.relations = nextRel }
+        if isCurrent(), let current = mapIdentity, model.controller.relationsNation == nation,
+           mapEntry.acceptsReading(page: subPageOwner, current: current) {
+            updateRelations(fresh)
         }
     }
 
@@ -2850,8 +2863,13 @@ struct NationSheet: View {
         next.end = end
         supplement = next
     }
+    private func updateRelations(_ info: NationInfo?) {
+        let next = relationColors(info)
+        if model.controller.relations != next { model.controller.relations = next }
+    }
+
     /// StateRelationsHighlighter colours（克制古典矿物色：朱砂 / 靛蓝 / 黛绿 / 紫檀，拒绝刺眼纯霓虹色）。
-    private func relationColors() -> [Int: UInt32] {
+    private func relationColors(_ info: NationInfo?) -> [Int: UInt32] {
         guard let info else { return [:] }
         var out = [Int: UInt32]()
         for e in info.enemies where e >= 0 { out[e] = 0xb53a2d }

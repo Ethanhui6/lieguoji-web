@@ -73,6 +73,7 @@ fileprivate struct GameShotFile: Identifiable {
 
 struct GamePanelActions {
     let transition: PanelTransition
+    let nationEntry: NationEntry
     let open: (Panel) -> Void
     let isCurrent: (Panel) -> Bool
     let back: () -> Void
@@ -130,6 +131,7 @@ struct GameView: View {
     /// Going back slides the page in from the leading edge.
     @State private var backward = false
     @State private var pageTransition = PanelTransition()
+    @State private var nationEntry = NationEntry()
     @State private var toast: String?
     @State private var toastSerial = 0
     @State private var viewsOpen = false
@@ -191,6 +193,7 @@ struct GameView: View {
     private var panelActions: GamePanelActions {
         GamePanelActions(
             transition: pageTransition,
+            nationEntry: nationEntry,
             open: { open($0) },
             isCurrent: { panel == $0 },
             back: { back() },
@@ -1611,14 +1614,18 @@ private struct GameEntityPanelRouter: View {
                 openPeople: { actions.open(.people(n)) },
                 openWars: { actions.open(.nationWars(n)) },
                 openTalks: { actions.open(.nationTalks(n)) },
-                openReplay: { actions.requestReplay(nil) }
+                openReplay: { actions.requestReplay(nil) },
+                mapEntry: actions.nationEntry, isCurrent: { actions.isCurrent(panel) }
             )
         case .people(let n):
-            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .people)
+            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .people,
+                        mapEntry: actions.nationEntry, isCurrent: { actions.isCurrent(panel) })
         case .nationWars(let n):
-            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .wars)
+            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .wars,
+                        mapEntry: actions.nationEntry, isCurrent: { actions.isCurrent(panel) })
         case .nationTalks(let n):
-            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .talks)
+            NationSheet(model: model, nation: n, say: actions.say, fly: { controller.fly(to: $0) }, focus: .talks,
+                        mapEntry: actions.nationEntry, isCurrent: { actions.isCurrent(panel) })
         default:
             EmptyView()
         }

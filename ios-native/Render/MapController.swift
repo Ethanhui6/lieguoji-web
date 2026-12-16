@@ -37,6 +37,8 @@ import LieguojiCore
             focusNation = nil
             panAboveSheet = nil
             spotlight = nil
+            if relationsNation != nil { relationsNation = nil }
+            if !relations.isEmpty { relations = [:] }
         }
         orientationRequest = nil
         replayCameraReturn = nil

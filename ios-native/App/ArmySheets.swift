@@ -601,7 +601,7 @@ struct ArmySheet: View {
     static let units = UnitKinds.kinds.map { ($0.key, $0.name) }
 
     private struct RosterKey: Equatable {
-        let world: UUID
+        let scope: ArmyScope
         let index: Int
         let culture: String
         let stateRevision: UInt64
@@ -647,6 +647,7 @@ struct ArmySheet: View {
         let unit: String
         let tint: Color
         @AppStorage("hotpack.installedVersion") private var packVersion = 0
+        @Environment(\.drawerSettled) private var drawerSettled
         @State private var loaded: (key: String, image: UIImage)?
         private static let cache: NSCache<NSString, UIImage> = {
             let c = NSCache<NSString, UIImage>()
@@ -658,9 +659,12 @@ struct ArmySheet: View {
         var body: some View {
             let file = commander.flatMap { name in ArmySheet.portraitKeys.first { name.contains($0.match) }?.file }
             let key = "\(packVersion)/\(file ?? "")"
+            // A warm badge belongs to the first frame. Read an uncached
+            // portrait only once this sheet owns a settled presentation.
+            let image = loaded?.key == key ? loaded?.image : Self.cache.object(forKey: key as NSString)
             Group {
-                if let loaded, loaded.key == key {
-                    Image(uiImage: loaded.image)
+                if let image {
+                    Image(uiImage: image)
                         .resizable().interpolation(.high).scaledToFill()
                         .frame(width: 48, height: 48)
                         .clipShape(Circle())
@@ -670,14 +674,10 @@ struct ArmySheet: View {
                 }
             }
             .frame(width: 48, height: 48)
-            .task(id: key) {
-                guard let file else { loaded = nil; return }
-                if let hit = Self.cache.object(forKey: key as NSString) {
-                    loaded = (key, hit)
-                    return
-                }
-                let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    guard let url = HotPackManager.resourceURL(name: "gen_\(file)", ext: "png", subdirectory: "GeneralPortraits"),
+            .task(id: drawerSettled ? key : nil) {
+                guard drawerSettled, let file, image == nil, !Task.isCancelled else { return }
+                let decode = Task.detached(priority: .utility) { () -> UIImage? in
+                    guard !Task.isCancelled, let url = HotPackManager.resourceURL(name: "gen_\(file)", ext: "png", subdirectory: "GeneralPortraits"),
                           let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
                     let options: [CFString: Any] = [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -685,12 +685,20 @@ struct ArmySheet: View {
                         kCGImageSourceThumbnailMaxPixelSize: 160,
                         kCGImageSourceShouldCacheImmediately: true
                     ]
-                    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+                    guard !Task.isCancelled,
+                          let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
                     return UIImage(cgImage: cg)
-                }.value
-                guard !Task.isCancelled, let image, let cg = image.cgImage else { return }
-                Self.cache.setObject(image, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
-                loaded = (key, image)
+                }
+                let decoded = await withTaskCancellationHandler {
+                    await decode.value
+                } onCancel: {
+                    decode.cancel()
+                }
+                guard let decoded, let cg = decoded.cgImage else { return }
+                // A completed thumbnail is reusable even if the row has left.
+                Self.cache.setObject(decoded, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+                guard !Task.isCancelled else { return }
+                loaded = (key, decoded)
             }
         }
     }
@@ -728,7 +736,7 @@ struct ArmySheet: View {
                 let tint = LiveNationLookup.color(a.nation, state: state, map: map)
                 let fighting = a.status == "fighting"
                 // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
-                let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
+                let roster = RosterKey(scope: scope, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
                 let unitNumber = drawerSettled ? designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) } : ""
                 let canMerge = drawerSettled && tab == .orders && !fighting && a.province >= 0
                     && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }

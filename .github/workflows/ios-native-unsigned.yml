@@ -78,7 +78,8 @@ jobs:
     needs: [fetch-120k-meshes]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    # Cold Swift builds can use 55 minutes before the six-scenario audit even starts.
+    timeout-minutes: 90
     container: swift:5.10
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +100,7 @@ jobs:
           key: core-linux-swift510-${{ hashFiles('ios-native/Core/Package.swift', 'ios-native/Core/Sources/**/*.swift') }}
           restore-keys: |
             core-linux-swift510-
-      # Build and run real 120K create benchmark fail-fast before the full 497-test suite.
+      # Build and run real 120K create benchmark fail-fast before the full test suite.
       - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
       - name: Run real 120K creation benchmark & VmHWM check
         run: ios-native/Core/.build/release/LieguojiBench --bench-create --tier 120k --hotpack-root "$(pwd)/.ci-cache/hotpack-120k" --scenarios china_1931,ww2_europe_1939 --max-rss-mb 700 --max-create-sec 30

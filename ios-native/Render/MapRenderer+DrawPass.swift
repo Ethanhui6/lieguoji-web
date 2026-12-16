@@ -311,10 +311,16 @@ extension MapRenderer {
             }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6*cells)
         }
-        let zoomCull = camera.scale > 2.2
+        // The same scale can show the whole map on an iPad or a small part of it on a phone.
+        // Mesh chunks enclose complete primitives, including triangles that cross a tile edge.
+        let detailWorldRect = ViewportCoverage.clipped(
+            currentVisibleWorldRect(paddingMultiplier: 1.08, includeMarkerMargin: false),
+            mapWidth: map.width, mapHeight: map.height)
+        let zoomCull = !detailWorldRect.isNull
+        // Wide strokes need extra space for their screen-space expansion. Keep the smaller
+        // ordered detail lists on their existing near-view path to avoid broad CPU index uploads.
         let visibleWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08) : .null
-        // 陆地、战墨、河流与地貌按完整图元裁剪。保留 8% 余量，外扩的边界线仍用较宽的范围。
-        let detailWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08, includeMarkerMargin: false) : .null
+        let orderedWorldRect = camera.scale > 2.2 ? detailWorldRect : CGRect.null
 
         func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, detail: OrderedDetailPass? = nil) {
             guard let layer, layer.count > 0, alpha > 0 else { return }
@@ -322,7 +328,7 @@ extension MapRenderer {
             encoder.setRenderPipelineState(coloredPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-            if detail?.draw(visible: detailWorldRect, count: layer.count, device: device, encoder: encoder, command: buffer) != true {
+            if detail?.draw(visible: orderedWorldRect, count: layer.count, device: device, encoder: encoder, command: buffer) != true {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
             }
             u.alpha = 1
@@ -346,7 +352,7 @@ extension MapRenderer {
             encoder.setRenderPipelineState(coloredPipeline)
             encoder.setVertexBuffer(layer.buffer,offset:start*6*MemoryLayout<Float>.stride,index:0)
             encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
-            if detail?.draw(visible: detailWorldRect, count: layer.count - start, device: device, encoder: encoder, command: buffer) != true {
+            if detail?.draw(visible: orderedWorldRect, count: layer.count - start, device: device, encoder: encoder, command: buffer) != true {
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
             }
         }

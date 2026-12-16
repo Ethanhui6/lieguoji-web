@@ -182,7 +182,7 @@ extension MapRenderer {
             groups.append((list, frontSeeds.isEmpty ? (capitalPoint(n).map { [$0] } ?? []) : frontSeeds, nil))
         }
         guard !groups.isEmpty else { return [] }
-        let prevSweepModes = sweep.mode, prevSweepArrive = sweep.arrive, prevOld = washOld
+        let prevSweepModes = sweep.mode, prevSweepArrive = sweep.arrive
         let taken = sweep.startDirected(groups, recolour: true, now: now)
         if washOld.count != t.vertexCount * 3 { washOld = [Float](repeating: 0, count: t.vertexCount * 3) }
         for p in taken where p >= 0 && p < t.provinceCells.count {
@@ -191,11 +191,11 @@ extension MapRenderer {
             for c in t.provinceCells[p] {
                 for v in t.vertexRange(Int(c)) where v >= 0 && v * 3 + 2 < washOld.count {
                     var col = landFade.shown(v, at: now)
-                    if v < prevSweepModes.count, v < prevSweepArrive.count, prevSweepModes[v] > 0.5, prevOld.count >= v * 3 + 3 {
+                    if v < prevSweepModes.count, v < prevSweepArrive.count, prevSweepModes[v] > 0.5, washOld.count >= v * 3 + 3 {
                         let edgeDenom = max(Float(1e-4), FlipSweep.edge)
                         let x = min(Float(1), max(0, ((now - prevSweepArrive[v]) / edgeDenom + 1) / 2))
                         let r = x * x * (3 - 2 * x)
-                        let oldC = SIMD3(prevOld[v * 3], prevOld[v * 3 + 1], prevOld[v * 3 + 2])
+                        let oldC = SIMD3(washOld[v * 3], washOld[v * 3 + 1], washOld[v * 3 + 2])
                         col = oldC + (col - oldC) * r
                     }
                     // 若该顶点在易主/正式割让前已被新主人的战时墨迹覆盖，从当前墨色无缝衔接新主底色，杜绝闪回旧国底色 1 帧。
@@ -265,7 +265,13 @@ extension MapRenderer {
                     visibleRect: CGRect = .null, cull: Bool = false) {
         let now = clock(frameTime)
         if let sweep {
-            sweep.tick(now)
+            let beforeTick = sweep.revision
+            if sweep.tick(now), let cached = sweepMeshCache, cached.revision == beforeTick {
+                // tick only retires provinces at least 0.91 s after their last
+                // vertex arrived. Their shader alpha is already zero. Any new
+                // capture changes the revision before tick and forces a rebuild.
+                sweepMeshCache = sweep.isEmpty ? nil : (sweep.revision, cached.vertices, cached.indices, cached.count)
+            }
             if !sweep.isEmpty, let mesh = sweepMesh(sweep) {
                 let detail = Float(min(1, max(0, (camera.scale - 0.7) / 0.6)))
                 let scale = max(Float(0.05), sweep.topology.scale)

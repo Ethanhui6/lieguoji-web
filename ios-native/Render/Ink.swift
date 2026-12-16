@@ -108,6 +108,8 @@ final class InkField {
     private(set) var snapshot: InkCells.RenderSnapshot?
     /// 顶点数据：每次更新写进另一块，正在被显卡读的那块不动。
     let vertexBuffers = MapBufferPool()
+    let sparseIndices = MapBufferPool()
+    private(set) var sparseCount: Int?
     /// 每个顶点：主人国号、高度灰（线性）、山影、陆地标记；地形色（未加山影）。
     var terrain: MTLBuffer?
     /// 预缓存的不变地形高度灰与山影，以及双缓冲 owners 顶点池（避免每次易主在主线程重新分配 4MB Metal 缓冲与重算地形色）。
@@ -122,32 +124,61 @@ final class InkField {
 
     init(map: WorldMap) { world = SIMD2(Float(max(1, map.width)), Float(max(1, map.height))) }
 
-    /// 有新数据就拷进另一块缓冲（推演每步一次，约两百万字节的内存拷贝）。
-    private func upload(_ device: MTLDevice, _ data: [Float]) -> Bool {
+    /// A partial vertex upload is valid only with the matching sparse index list.
+    /// If allocation fails, copy all vertices before reverting to the full land mesh.
+    private func upload(_ device: MTLDevice, _ data: [Float], mesh: InkCellTriangles?) -> Bool {
+        var sparse = mesh
+        if let mesh {
+            if mesh.indices.isEmpty { sparseCount = 0; return true }
+            let bytes = mesh.indices.count * MemoryLayout<UInt32>.stride
+            if sparseIndices.write(device: device, length: bytes, capacity: max(256, bytes * 3 / 2), { target in
+                mesh.indices.withUnsafeBytes { raw in
+                    if let src = raw.baseAddress { memcpy(target.contents(), src, bytes) }
+                }
+            }) == nil { sparse = nil }
+        }
         let byteCount = data.count * MemoryLayout<Float>.stride
         let length = max(16, byteCount)
         let uploaded = vertexBuffers.write(device: device, length: length) { buffer in
-            if byteCount == 0 {
+            if let sparse {
+                data.withUnsafeBytes { raw in
+                    guard let src = raw.baseAddress else { return }
+                    for r in sparse.ranges {
+                        let start = r.lowerBound * 4 * MemoryLayout<Float>.stride
+                        memcpy(buffer.contents().advanced(by: start), src.advanced(by: start),
+                               r.count * 4 * MemoryLayout<Float>.stride)
+                    }
+                }
+            } else if byteCount == 0 {
                 memset(buffer.contents(), 0, length)
             } else {
                 data.withUnsafeBytes { if let address = $0.baseAddress { memcpy(buffer.contents(), address, byteCount) } }
             }
         }
-        return uploaded != nil
+        // An index slot might already have rotated. Never draw the prior
+        // snapshot with that slot if the matching vertex upload failed.
+        guard uploaded != nil else { snapshot = nil; sparseCount = nil; return false }
+        sparseCount = sparse?.indices.count
+        return true
     }
 
     /// 在后台改格子模型，算完回主线程上传并要求重绘。
     func update(_ renderer: MapRenderer, _ change: @escaping (InkCells) -> Void) {
         guard let cells else { return }
         let generation = self.generation
+        let limit = renderer.indexCount / 4
         queue.async { [weak self, weak renderer] in
             let revision = cells.revision
             change(cells)
             guard revision != cells.revision else { return }
             let snapshot = cells.renderSnapshot()
+            let t = cells.topology
+            let mesh = snapshot.visibleUntil <= 0 ? InkCellTriangles() :
+                InkCellTriangles.make(vertices: snapshot.vertices, cellCount: t.cellCount,
+                                      limit: limit) { t.vertexRange($0) }
             DispatchQueue.main.async {
                 guard let self, let renderer, !renderer.isReleased, renderer.ink === self, self.cells === cells,
-                      self.generation == generation, self.upload(renderer.device, snapshot.vertices) else { return }
+                      self.generation == generation, self.upload(renderer.device, snapshot.vertices, mesh: mesh) else { return }
                 self.snapshot = snapshot
                 renderer.onOutlines?()
             }
@@ -313,7 +344,12 @@ extension MapRenderer {
         encoder.setVertexBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 5)
         encoder.setFragmentBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 0)
         encoder.setFragmentBuffer(colours, offset: 0, index: 1)
-        if let landChunks {
+        if let count = ink.sparseCount {
+            guard count > 0, let sparse = ink.sparseIndices.buffer else { return }
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint32,
+                                          indexBuffer: sparse, indexBufferOffset: 0)
+            ink.sparseIndices.recordRead(in: command)
+        } else if let landChunks {
             landChunks.draw(encoder: encoder, visibleRect: visibleRect, cull: cull)
         } else {
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)

@@ -79,6 +79,7 @@ struct ProvinceQuickSheet: View {
     let province: Int
     let world: SIMD2<Double>
     var openProvince: () -> Void = {}
+    let openNearbySeat: (Int) -> Void
     var openNation: (Int) -> Void = { _ in }
     var openArmy: (Int) -> Void = { _ in }
     var close: () -> Void = {}
@@ -288,6 +289,10 @@ struct ProvinceQuickSheet: View {
                         color: nation.map { Names.color($0.color) } ?? Theme.tealInk,
                         seal: "令"
                     )
+
+                    if pressed?.sameWorld(model) != false {
+                        SeatLocatorRow(model: model, province: province, open: openNearbySeat)
+                    }
 
                     FolioCard(accent: nation.map { Names.color($0.color) } ?? Theme.gold, padding: 12) {
                         VStack(spacing: 10) {

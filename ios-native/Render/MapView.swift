@@ -74,6 +74,7 @@ struct MapView: UIViewRepresentable {
         let controller: MapController
         let worldID: UUID
         private let picker: CellPicker
+        private let seats: SeatLocatorIndex
         private var container: MapContainerView?
         private var mtk: MTKView?
         private var renderer: MapRenderer?
@@ -239,7 +240,7 @@ struct MapView: UIViewRepresentable {
         private var spotlightID: UUID?
         private var nukeFlashID: UUID?
         /// The seal ring over a spotlit place; it follows the map while it shows.
-        private var spot: (x: Double, y: Double, layer: CALayer)?
+        private var spot: (x: Double, y: Double, layer: CALayer, pendingSeat: Int?)?
         /// 落指点选水晕同样锚定世界坐标，随地图平移缩放同步跟随。
         private var tapRipples: [(id: UUID, layer: CALayer, x: Double, y: Double)] = []
         /// 战略核打击冲击波层（锚定受击州世界坐标，1.1s 后自动移除，零持续帧开销）。
@@ -249,6 +250,14 @@ struct MapView: UIViewRepresentable {
             let vp = viewport
             guard vp.width > 0, vp.height > 0 else { return }
             CATransaction.begin(); CATransaction.setDisableActions(true)
+            // If the dry plots arrived after the tap, move only the existing ring.
+            // A new camera animation here would take control away from a drag.
+            if let pending = spot?.pendingSeat, renderer.settlementLayout != nil,
+               let actual = focusAnchor(pending, explicitSeat: true) {
+                spot?.x = Double(actual.x)
+                spot?.y = Double(actual.y)
+                spot?.pendingSeat = nil
+            }
             if let spot {
                 let p = renderer.camera.toScreen(x: spot.x, y: spot.y, viewport: vp)
                 if p.x.isFinite && p.y.isFinite { spot.layer.position = CGPoint(x: p.x, y: p.y) }
@@ -265,7 +274,7 @@ struct MapView: UIViewRepresentable {
         }
         /// 朱印高亮: two vermilion rings close in on the place like a seal pressed on paper, a soft wash
         /// of cinnabar under them, and they pulse three times before fading.
-        private func showSpot(x: Double, y: Double) {
+        private func showSpot(x: Double, y: Double, seat: Int? = nil) {
             guard x.isFinite && y.isFinite else { return }
             spot?.layer.removeFromSuperlayer()
             let seal = UIColor(red: 0.706, green: 0.255, blue: 0.18, alpha: 1)
@@ -287,7 +296,7 @@ struct MapView: UIViewRepresentable {
             let turn = CABasicAnimation(keyPath: "transform.rotation.z"); turn.fromValue = 0; turn.toValue = Double.pi / 2; turn.duration = duration
             outer.add(turn, forKey: "turn")
             for a in [press, fade] as [CAKeyframeAnimation] { a.duration = duration; a.timingFunctions = nil; a.calculationMode = .cubic; a.isRemovedOnCompletion = false; a.fillMode = .forwards; root.add(a, forKey: a.keyPath) }
-            spot = (x, y, root); placeSpot()
+            spot = (x, y, root, renderer?.settlementLayout == nil ? seat : nil); placeSpot()
             DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) { [weak self, weak root] in
                 root?.removeFromSuperlayer()
                 if let self, self.spot?.layer === root { self.spot = nil }
@@ -415,7 +424,10 @@ struct MapView: UIViewRepresentable {
         private var appliedRevealSerial = -1
 
         init(map: WorldMap, controller: MapController, worldID: UUID) {
-            self.map = map; self.controller = controller; self.worldID = worldID; picker = CellPicker(map: map)
+            self.map = map; self.controller = controller; self.worldID = worldID
+            let picker = CellPicker(map: map)
+            self.picker = picker
+            seats = SeatLocatorIndex(map: map, picker: picker)
             super.init()
             resetID = controller.resetRequest
             unrollID = controller.unrollRequest
@@ -481,6 +493,7 @@ struct MapView: UIViewRepresentable {
                 if let renderer = self.renderer, renderer.camera.scale > 8 {
                     self.updateLens(for: renderer, viewport: self.viewport)
                 }
+                if self.spot?.pendingSeat != nil { self.placeSpot() }
                 // The submitted frame can discover a new fade. Static outlines need no second tick.
                 self.requestAsyncMetalRedraw(force: true)
             }
@@ -547,6 +560,7 @@ struct MapView: UIViewRepresentable {
             }) { [weak self] in
                 self?.sync()
             }
+            controller.registerSeats(seats, owner: self, worldID: worldID)
             controller.onRevealClock = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
                 self.revealStarted()
@@ -1421,6 +1435,16 @@ struct MapView: UIViewRepresentable {
             controller.pickPrompt == nil && controller.marchingArmy == nil &&
                 controller.groupArmies.isEmpty && !controller.placingArmy && !specialDragMode
         }
+        private func focusAnchor(_ province: Int, explicitSeat: Bool) -> SIMD2<Float>? {
+            guard map.meta.provinces.indices.contains(province) else { return nil }
+            if explicitSeat || seats.needsMarker(province) {
+                return SettlementLayout.seatPoint(in: province, map: map, drawn: renderer?.drawnSettlements ?? [],
+                                                  lakeCenters: renderer?.settlementLayout?.lakeCenters ?? [:])
+            }
+            let p = map.meta.provinces[province]
+            return p.x.isFinite && p.y.isFinite ? SIMD2(p.x, p.y) : nil
+        }
+
         private var settlementInspection: SettlementLayout.Inspection {
             let inspect = canInspectMap && controller.marchingFleet == nil
             var snapshot = SettlementLayout.Inspection(camera:camera,sites:inspect ? (renderer?.drawnSettlements ?? []) : [])
@@ -2357,12 +2381,16 @@ struct MapView: UIViewRepresentable {
             let effBottom = effTrailing > 0.05 ? 0.0 : (controller.sheetBottomFraction > 0.05 ? controller.sheetBottomFraction : (controller.sheetOpen ? 0.50 : 0.0))
             if let f = controller.focus, f.id != focusID {
                 focusID = f.id
-                if map.meta.provinces.indices.contains(f.province) {
-                    let p = map.meta.provinces[f.province]
-                    if p.x.isFinite && p.y.isFinite {
-                        let targetScale = max(camera.scale, bounds.lowerBound * 4)
-                        animate(to: MapCamera.focused(worldX: Double(p.x), worldY: Double(p.y), scale: targetScale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing, heading: usesTabletop && targetScale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: targetScale) : 0), duration: 0.48)
-                    }
+                let spotlight = f.id == controller.seatSpotID
+                if let point = focusAnchor(f.province, explicitSeat: spotlight) {
+                    let base = seats.focusScale(f.province, current: camera.scale, bounds: bounds)
+                    let scale = spotlight ? min(bounds.upperBound, max(base, bounds.lowerBound * 10)) : base
+                    let bottom = spotlight && effTrailing <= 0.05 && controller.sheetOpen ? max(effBottom, 0.38) : effBottom
+                    animate(to: MapCamera.focused(worldX: Double(point.x), worldY: Double(point.y),
+                        scale: scale, viewport: viewport, bottomFraction: bottom, trailingFraction: effTrailing,
+                        heading: usesTabletop && scale > 3 ? camera.heading : 0,
+                        pitch: usesTabletop ? MapCamera.tabletopPitch(at: scale) : 0), duration: spotlight ? 0.72 : 0.48)
+                    if spotlight { showSpot(x: Double(point.x), y: Double(point.y), seat: f.province) }
                 }
             }
             if let fn = controller.focusNation, fn.id != focusNationID {
@@ -2404,8 +2432,7 @@ struct MapView: UIViewRepresentable {
             if let pa = controller.panAboveSheet, pa.id != panAboveSheetID {
                 panAboveSheetID = pa.id
                 if !interactiveGestureActive, map.meta.provinces.indices.contains(pa.province), viewport.width > 0, viewport.height > 0 {
-                    let p = map.meta.provinces[pa.province]
-                    if p.x.isFinite && p.y.isFinite {
+                    if let p = focusAnchor(pa.province, explicitSeat: false) {
                         let bottomFrac = min(0.90, max(0, effBottom))
                         let sc = camera.toScreen(x: Double(p.x), y: Double(p.y), viewport: viewport)
                         let coveredPortrait = bottomFrac > 0.05 && (sc.y > viewport.height * (1.0 - bottomFrac) - 52 || sc.y < 86)

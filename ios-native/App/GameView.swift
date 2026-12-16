@@ -73,6 +73,7 @@ fileprivate struct GameShotFile: Identifiable {
 
 struct GamePanelActions {
     let open: (Panel) -> Void
+    let isCurrent: (Panel) -> Bool
     let back: () -> Void
     let closePage: () -> Void
     let say: (String) -> Void
@@ -83,7 +84,7 @@ struct GamePanelActions {
     let placeArmy: (Int) -> Void
     let pickProvince: (Int, String, @escaping (Int) -> Void) -> Void
     let lowerSheet: () -> Void
-    let battleDetent: (Int, PresentationDetent?) -> PresentationDetent?
+    let provinceDetent: (Int, PresentationDetent?) -> PresentationDetent?
     let requestReplay: (Int?) -> Void
     let enterWallpaper: () -> Void
     let mapShot: () -> Void
@@ -187,6 +188,7 @@ struct GameView: View {
     private var panelActions: GamePanelActions {
         GamePanelActions(
             open: { open($0) },
+            isCurrent: { panel == $0 },
             back: { back() },
             closePage: { closePage() },
             say: { say($0) },
@@ -241,7 +243,7 @@ struct GameView: View {
                 panel = nil
             },
             lowerSheet: { withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
-            battleDetent: { province, requested in
+            provinceDetent: { province, requested in
                 guard case let .province(open, _)? = panel, open == province else { return nil }
                 if let requested, !landscape, requested != sheetDetent {
                     withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = requested }
@@ -1426,6 +1428,17 @@ private struct GameEntityPanelRouter: View {
     let panel: Panel
     let actions: GamePanelActions
 
+    private func openNearbySeat(_ alt: Int) {
+        // A second tap on the outgoing page must not push another entry.
+        guard actions.isCurrent(panel) else { return }
+        actions.open(.province(alt))
+        // Save the original height in the trail before revealing the map.
+        if actions.provinceDetent(alt, nil) == GameView.highDetent {
+            _ = actions.provinceDetent(alt, GameView.midDetent)
+        }
+        controller.showSeat(alt)
+    }
+
     private func revealArmy(_ index: Int) {
         guard let live = model.resolveArmy(id: nil, fallback: index) else {
             actions.say("这支军团已不在编。")
@@ -1457,6 +1470,7 @@ private struct GameEntityPanelRouter: View {
                 province: p,
                 world: world,
                 openProvince: { actions.open(.province(p)) },
+                openNearbySeat: openNearbySeat,
                 openNation: { n in actions.open(.nation(n)) },
                 openArmy: revealArmy,
                 close: actions.closePage
@@ -1465,11 +1479,12 @@ private struct GameEntityPanelRouter: View {
             ProvinceSheet(
                 model: model,
                 province: p,
+                openNearbySeat: openNearbySeat,
                 openNation: { n in actions.open(.nation(n)) },
                 openArmy: revealArmy,
                 openFleet: revealFleet,
                 lower: actions.lowerSheet,
-                battleDetent: actions.battleDetent,
+                battleDetent: actions.provinceDetent,
                 battleFocus: focus
             )
             .id("\(model.worldID)/\(model.worldEpoch)/\(panel.id)")
@@ -1946,9 +1961,12 @@ private struct GameSelectionModifier: ViewModifier {
                     controller.marchingFleet = nil
                     marchRetreat = false
                     show(.province(province))
+                    let world = model.worldID, epoch = model.worldEpoch
                     panProvinceTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 80_000_000)
                         guard !Task.isCancelled, !controller.replayLocked,
+                              model.worldID == world, model.worldEpoch == epoch,
+                              panel == .province(province),
                               controller.selectedProvince == province else { return }
                         controller.panAboveSheetIfNeeded(province: province)
                     }

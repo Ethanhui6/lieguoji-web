@@ -26,6 +26,8 @@ import LieguojiCore
         if changedWorld {
             zoomRequest = nil
             focus = nil
+            seatSpotID = nil
+            seats = nil
             focusPoint = nil
             focusNation = nil
             panAboveSheet = nil
@@ -417,6 +419,30 @@ import LieguojiCore
     /// Slow drift of the title backdrop.
     @Published var drifting = false
     func fly(to province: Int) { focus = (province, UUID()) }
+
+    private var seats: SeatLocatorIndex?
+    private(set) var seatSpotID: UUID?
+
+    func registerSeats(_ index: SeatLocatorIndex, owner: AnyObject, worldID: UUID) {
+        guard worldID == activeWorldID, isSyncOwner(owner, worldID: worldID) else { return }
+        seats = index
+    }
+
+    func seatAlternatives(in province: Int, worldID: UUID) -> [Int] {
+        guard worldID == activeWorldID, syncWorldID == worldID else { return [] }
+        return seats?.alternatives(in: province) ?? []
+    }
+
+    /// Send one camera request. A separate raw-point spotlight would override
+    /// the zoom and shift the ring back to the province's terrain coordinate.
+    func showSeat(_ province: Int) {
+        guard !replayLocked, province >= 0 else { return }
+        let id = UUID()
+        seatSpotID = id
+        panAboveSheet = nil
+        spotlight = nil
+        focus = (province, id)
+    }
     /// 聚焦整个国家核心疆域与国名中心（避免国家大字被底部抽屉顶边截断）。
     var focusNation: (nation: Int, id: UUID)? { didSet { scheduleSync() } }
     func fly(toNation nation: Int) { focusNation = (nation, UUID()) }

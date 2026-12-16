@@ -9,6 +9,7 @@ struct ProvinceSheet: View {
     @MainActor static var tourBattle: Bool?
     @ObservedObject var model: GameModel
     let province: Int
+    let openNearbySeat: (Int) -> Void
     var openNation: (Int) -> Void = { _ in }
     var openArmy: (Int) -> Void = { _ in }
     var openFleet: (String) -> Void = { _ in }
@@ -337,12 +338,13 @@ struct ProvinceSheet: View {
         if !visit.restore(model, detent: battleDetent) { flash = "视图已变更，保留当前观察点。" }
     }
 
-    private func revealProvince(_ map: WorldMap) {
-        guard map.meta.provinces.indices.contains(province) else { return }
-        let place = map.meta.provinces[province]
+    private func revealProvince(_ source: ProvinceAnnexReadKey) {
+        guard source.world == model.worldID, source.epoch == model.worldEpoch,
+              model.phase == .playing, !model.replayActive, !model.controller.replayLocked,
+              model.map?.meta.provinces.indices.contains(province) == true,
+              battleDetent(province, nil) != nil else { return }
         lower()
-        model.controller.showPlace(x: Double(place.x), y: Double(place.y))
-        model.controller.fly(to: province)
+        model.controller.showSeat(province)
     }
 
     private func revealArmy(_ army: GameState.Army, in world: UUID, epoch: Int) {
@@ -454,6 +456,8 @@ struct ProvinceSheet: View {
                         seal: lex.adminUnit
                     )
 
+                    SeatLocatorRow(model: model, province: province, open: openNearbySeat)
+
                     // 1. 置顶主权国家大卡：第 0 帧即呈现，点击任意处直达「国家详情」
                     ViewBoundary { sovereignHeroCard(map: map, provinceName: p.name, owner: owner, sovereign: sovereign, info: info) }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -499,7 +503,7 @@ struct ProvinceSheet: View {
                                         openArmy: { [epoch = model.worldEpoch] in
                                             revealArmy($0, in: world, epoch: epoch)
                                         }, reading: reading,
-                                        locate: { revealProvince(map) }, showEmpty: tab == .military,
+                                        locate: { revealProvince(request) }, showEmpty: tab == .military,
                                         battleFocus: battleFocus)
                                 .id("province-battle")
                             if tab == .military || !reading.fronts.isEmpty || !reading.borderContacts.isEmpty {

@@ -3,6 +3,31 @@ import LieguojiCore
 
 /// Coordinates used to draw a settlement never replace the city's simulation or route anchor.
 struct SettlementLayout: Sendable {
+    /// This is only the centre of the visible seal. The route and terrain keep
+    /// their original cell. Match the same order as MetalLabelRenderer.
+    static func seatPoint(in province: Int, map: WorldMap, drawn: [Instance],
+                          lakeCenters: [SIMD2<Float>: SIMD2<Float>]) -> SIMD2<Float>? {
+        guard map.meta.provinces.indices.contains(province) else { return nil }
+        let p = map.meta.provinces[province]
+        func valid(_ point: SIMD2<Float>) -> Bool {
+            point.x >= 0 && point.y >= 0 && point.x < map.width && point.y < map.height
+        }
+        let raw = SIMD2(p.x, p.y)
+        let city = map.meta.cities.firstIndex { $0.province == province && $0.x == p.x && $0.y == p.y }
+            ?? map.meta.cities.firstIndex { $0.province == province && valid(SIMD2($0.x, $0.y)) }
+        if let city {
+            if let site = drawn.first(where: { $0.city == city && $0.province == province }), valid(site.center) {
+                return site.center
+            }
+            let c = map.meta.cities[city]
+            let anchor = SIMD2(c.x, c.y)
+            if let dry = lakeCenters[anchor], valid(dry) { return dry }
+            if valid(anchor) { return anchor }
+        }
+        if let dry = lakeCenters[raw], valid(dry) { return dry }
+        return valid(raw) ? raw : nil
+    }
+
     enum Shore: UInt8, Sendable { case sea, river, lake }
     struct Bank: Equatable, Sendable {
         let point: SIMD2<Float>

@@ -123,7 +123,19 @@ public extension RegionalProjection {
     func coordinates(x: Double, y: Double, width: Double, height: Double) -> (lon: Double, lat: Double)? {
         let k = min(width / aspect, height)
         guard k > 0 else { return nil }
-        return unproject(SIMD2((x - width * 0.5) / k + aspect * 0.5, (y - height * 0.5) / k + 0.5))
+        func decode(_ x: Double, _ y: Double) -> (lon: Double, lat: Double)? {
+            unproject(SIMD2((x - width * 0.5) / k + aspect * 0.5, (y - height * 0.5) / k + 0.5))
+        }
+        if let exact = decode(x, y) { return exact }
+        // Saved sites use Float32. Only retry within the quantization bin
+        // of a stored value. Do not clamp an out-of-frame Double or expand
+        // the geographic tolerance of the projection itself.
+        let fx = Float(x), fy = Float(y)
+        guard fx.isFinite, fy.isFinite, Double(fx) == x, Double(fy) == y else { return nil }
+        let xLo = (Double(fx.nextDown) + x) * 0.5, xHi = (Double(fx.nextUp) + x) * 0.5
+        let yLo = (Double(fy.nextDown) + y) * 0.5, yHi = (Double(fy.nextUp) + y) * 0.5
+        return decode(x, yLo) ?? decode(x, yHi) ?? decode(xLo, y) ?? decode(xHi, y)
+            ?? decode(xLo, yLo) ?? decode(xLo, yHi) ?? decode(xHi, yLo) ?? decode(xHi, yHi)
     }
 }
 

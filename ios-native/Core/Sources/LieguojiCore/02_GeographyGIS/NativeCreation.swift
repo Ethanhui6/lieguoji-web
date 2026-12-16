@@ -847,9 +847,11 @@ public enum NativeCreation {
             // which need not be the face that contains the drawn capital.
             let isCapital = regionalCapitals.contains(city.id.asString)
             var reachable = Set<Int>()
+            var shoreGroup = [Int: Int]()
             if isCapital && !lakes.isEmpty {
                 func world(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x / scale, y: p.y / scale) }
                 var seen = Set<Int>()
+                var connected = Set<Int>()
                 for face in queue where !seen.contains(face.id) && !lakes.contains(world(face.center)) {
                     var group = [face], pos = 0
                     seen.insert(face.id)
@@ -865,8 +867,25 @@ public enum NativeCreation {
                             seen.insert(edge.to)
                         }
                     }
+                    for member in group { shoreGroup[member.id] = face.id }
                     if group.count > reachable.count { reachable = Set(group.map(\.id)) }
+                    // A river or lake may separate the capital from the largest
+                    // group of faces. A smaller group is just as usable when
+                    // it has a dry gate to the surrounding land network.
+                    if group.contains(where: { cell in
+                        cell.links.contains { edge in
+                            guard let next = travel.cells[edge.to], next.province != index else { return false }
+                            // A coastal group with a dry approach to a shore gate
+                            // can serve an island seat. This adds no sea/land edges.
+                            if !next.land {
+                                return group.count > 1 && !lakes.blocks(world(cell.center), world(edge.gate))
+                            }
+                            return !lakes.blocks(world(cell.center), world(edge.gate)) &&
+                                !lakes.blocks(world(edge.gate), world(next.center))
+                        }
+                    }) { connected.formUnion(group.map(\.id)) }
                 }
+                if !connected.isEmpty { reachable = connected }
             }
             func valid(_ point: TravelPoint) -> Bool {
                 let rendered = TravelPoint(x: Double(Float(point.x)), y: Double(Float(point.y)))
@@ -883,7 +902,7 @@ public enum NativeCreation {
                         let d = hypot(candidate.center.x - point.x * scale, candidate.center.y - point.y * scale)
                         if d < distance { nearest = candidate; distance = d }
                     }
-                    guard reachable.contains(nearest.id),
+                    guard reachable.contains(nearest.id), shoreGroup[nearest.id] == shoreGroup[face.id],
                           !lakes.blocks(point, TravelPoint(x: nearest.center.x / scale, y: nearest.center.y / scale)) else { return false }
                 }
                 return !lakes.blocks(point, TravelPoint(x: face.center.x / scale, y: face.center.y / scale))
@@ -932,6 +951,12 @@ public enum NativeCreation {
                 }
                 let tx = target.x * scale, ty = target.y * scale
                 for face in queue where reachable.isEmpty || reachable.contains(face.id) {
+                    // At a winding shore the closest polygon edge may have
+                    // no dry route. Sample toward each nearby dry centroid.
+                    for fraction in [0.03125, 0.0625, 0.125, 0.25, 0.5, 0.75] {
+                        refine(TravelPoint(x: target.x + (face.center.x / scale - target.x) * fraction,
+                                           y: target.y + (face.center.y / scale - target.y) * fraction))
+                    }
                     guard var a = face.polygon.last else { continue }
                     for b in face.polygon {
                         let dx = b.x - a.x, dy = b.y - a.y
@@ -944,6 +969,17 @@ public enum NativeCreation {
                             refine(TravelPoint(x: (x + (face.center.x - x) * inset) / scale,
                                                y: (y + (face.center.y - y) * inset) / scale))
                         }
+                    }
+                }
+                // Keep every trial on a verified dry approach. A trial that
+                // fails cannot replace the last safe, reachable capital.
+                if let safe = bestPoint {
+                    var low = 0.0, high = 1.0
+                    for _ in 0..<9 {
+                        let t = (low + high) / 2, before = bestDistance
+                        refine(TravelPoint(x: target.x + (safe.x - target.x) * t,
+                                           y: target.y + (safe.y - target.y) * t))
+                        if bestDistance < before { high = t } else { low = t }
                     }
                 }
             }
@@ -1215,45 +1251,54 @@ public enum NativeCreation {
             restoreSelectableCells(&coverage)
             var counts = [Int](repeating: 0, count: regions.count)
             for c in coverage where counts.indices.contains(c) { counts[c] += 1 }
+            let reserved = Set(field.capitalCells.values)
             for nation in layout.seeds.indices {
-                guard let site = field.capitalCells[nation], coverage.indices.contains(site) else { continue }
+                guard let site = field.capitalCells[nation], coverage.indices.contains(site),
+                      sc.nations.indices.contains(nation), heights[site] >= 20 else { continue }
                 let p = coverage[site]
-                guard layout.owners.indices.contains(p), layout.owners[p] == nation else { continue }
-                layout.seeds[nation] = p
-                guard counts[p] > 1, sc.nations.indices.contains(nation) else { continue }
+                guard layout.owners.indices.contains(p) else { continue }
+                if layout.owners[p] == nation { layout.seeds[nation] = p }
                 let cap = sc.nations[nation]
-                guard field.coast.surface(lon: cap.capitalLon, lat: cap.capitalLat) == .land,
+                guard importedOwnerMask == nil, field.geography?.ownerMask[site] == Int8(exactly: nation),
+                      field.coast.surface(lon: cap.capitalLon, lat: cap.capitalLat) == .land,
                       let projected = field.projection.point(lon: cap.capitalLon, lat: cap.capitalLat,
                                                               width: doc.width, height: doc.height) else { continue }
                 let point = TravelPoint(x: projected.x, y: projected.y)
-                func includesCapital(_ index: Int) -> Bool {
+                func containsSeat(_ index: Int) -> Bool {
                     regions[index].members.contains { m in
-                        let part = partFaces[m]
-                        guard part.source.contains(site) else { return false }
-                        return CreationGeography.contains(part.ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
+                        CreationGeography.contains(partFaces[m].ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
                     }
                 }
-                guard !includesCapital(p), let match = regions[p].neighbors.first(where: {
-                    regions.indices.contains($0) && layout.owners[$0] == nation && includesCapital($0)
+                // The selectable mesh uses nearest sites. Travel uses clipped
+                // triangles, which need not have that site among their vertices.
+                // Accept only an actual containing land face of the same nation.
+                guard !containsSeat(p), let match = regions.indices.first(where: {
+                    layout.owners[$0] == nation && containsSeat($0)
                 }) else { continue }
-                // A coastal region can have a second dry component. Require
-                // the capital to lie in its majority, with an all-land approach.
-                let members = regions[match].members
-                var inland = Set(members.filter { m in partFaces[m].source.allSatisfy { heights[$0] >= 20 } })
-                guard inland.count * 2 > members.count, let start = members.first(where: { m in
-                    let face = partFaces[m]
-                    return inland.contains(m) && face.source.contains(site)
-                        && CreationGeography.contains(face.ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
-                }) else { continue }
-                var component = [start], cursor = 0
-                inland.remove(start)
-                while cursor < component.count {
-                    for n in partFaces[component[cursor]].neighbors where inland.remove(n) != nil { component.append(n) }
-                    cursor += 1
+                let oldOwner = layout.owners[p]
+                guard oldOwner == nation || (field.scenarioID == "zhanguo_260bce" && cap.id == "chu") else { continue }
+                if counts[p] == 1 {
+                    // Prefer a spare corner of the same country. When only
+                    // one point exists for two domestic districts, give that
+                    // point to the actual capital. Never increase the number
+                    // of districts without a selectable point.
+                    let corners = regions[p].members.flatMap { partFaces[$0].source }
+                    let spare = corners.filter { i in
+                        let donor = coverage[i]
+                        return !reserved.contains(i) && heights[i] >= 20 &&
+                            counts.indices.contains(donor) && counts[donor] > 1 &&
+                            layout.owners[donor] == oldOwner && field.geography?.ownerMask[i] == Int8(exactly: oldOwner)
+                    }.min { a, b in
+                        let c = regions[p].center
+                        return hypot(doc.points[a].0 - c.0, doc.points[a].1 - c.1) <
+                            hypot(doc.points[b].0 - c.0, doc.points[b].1 - c.1)
+                    }
+                    if let spare {
+                        counts[coverage[spare]] -= 1
+                        counts[p] += 1
+                        coverage[spare] = p
+                    } else if oldOwner != nation || counts[match] != 0 { continue }
                 }
-                guard component.count * 2 > members.count else { continue }
-                // The same nation's adjacent province owns the actual containing
-                // face. Keep the selectable capital cell and its travel face together.
                 counts[p] -= 1
                 counts[match] += 1
                 coverage[site] = match

@@ -704,6 +704,21 @@ public enum Regions {
             }
         }
 
+        // Chen (260 BCE): the verified Chu seat is a point on a disputed
+        // boundary. Preserve only its containing face when its own land vertex
+        // agrees with the official capital. Leave all adjacent votes intact.
+        if let field = RegionalPlayfield.current, field.scenarioID == "zhanguo_260bce",
+           let seat = authoredAnchors.first(where: { $0.tier == .capital && $0.name == "陈郢" }),
+           let site = field.capitalCells[seat.ownerIndex], ownerMask.indices.contains(site),
+           ownerMask[site] == Int8(exactly: seat.ownerIndex), elevations[site] >= 20,
+           field.coast.surface(lon: seat.lon, lat: seat.lat) == .land,
+           let i = faces.indices.first(where: { i in
+               faces[i].source.contains(site) && CreationGeography.contains(
+                   faces[i].ring.map { TravelPoint(x: $0.x, y: $0.y) }, TravelPoint(x: seat.x, y: seat.y))
+           }), faceOwner[i] >= 0 {
+            faceOwner[i] = seat.ownerIndex
+        }
+
         // 3. 统计各国真实面积、地理密度加权有效面积（effArea）、面数与连通分块数（跳过 -2 无人之地）：
         // v10.0.0：低密度广袤荒原（西伯利亚/青藏/戈壁）自动压低密度权重合并为大州，稠密要冲（欧陆核心/日本/中原/台湾/香港/新加坡）自动抬高权重细分出精巧小州！
         var nationArea = [Int: Double]()

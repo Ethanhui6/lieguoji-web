@@ -2083,7 +2083,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var totalDist: Float
         var localDist: Float
         var speedPerSimDay: Float
-        var correctionVel: Float
+        var phaseAdjustment: Float = 0
+        private var catchUpVelocity: Float = 0
+        private(set) var displayedSpeed: Float = 0
         private(set) var confirmedDist: Float = 0
         var lastAnchor: SIMD2<Float>
         var lastUpdateTime: CFTimeInterval
@@ -2114,7 +2116,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.totalDist = total
             self.localDist = 0
             self.speedPerSimDay = speedPerSimDay
-            self.correctionVel = 0
             self.lastAnchor = anchor
             self.lastUpdateTime = now
             self.lastServerTime = now
@@ -2124,6 +2125,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func acknowledge(_ distance: Float) {
             guard distance.isFinite else { return }
             confirmedDist = min(totalDist, max(confirmedDist, distance))
+        }
+
+        mutating func resetClock(_ instant: Double) {
+            lastUpdateTime = instant
+            catchUpVelocity = 0
+            displayedSpeed = 0
+            phaseAdjustment = 0
+        }
+
+        /// 升速过滤推演间隔的尖峰。降档时先收回旧倍速的惯性，避免继续按快进速度向前预测。
+        static func presentationRate(previous: Double, requested: Double, dt: Double) -> Double {
+            guard requested.isFinite, requested > 0.001 else { return 0 }
+            guard previous.isFinite, previous > 0.001 else { return requested }
+            let start = min(previous, requested * 1.2)
+            let target = min(requested, max(1.5, start * 1.55))
+            let interval = dt.isFinite ? max(0, min(1.0 / 30, dt)) : 0
+            return start + (target - start) * (1 - exp(-8 * interval))
         }
 
         static func landing(_ step: ShoreTransfer, target: SIMD2<Float>, now: CFTimeInterval) -> Self? {
@@ -2163,6 +2181,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     for i in old.points.indices where old.cumDist[i] > from.dist && old.cumDist[i] < to.dist {
                         path.append(old.points[i])
                     }
+                } else if from.perpErr < 0.02 && to.perpErr < 0.02 && from.dist > to.dist {
+                    // 旧命令预测过弯后才收到撤回命令，先沿原路返回分叉点。
+                    for i in old.points.indices.reversed() where old.cumDist[i] < from.dist && old.cumDist[i] > to.dist {
+                        path.append(old.points[i])
+                    }
                 }
             }
             if needsBridge { path.append(anchor) }
@@ -2179,7 +2202,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         struct Arrival {
             let path: PathMotionState?
             let origin, join, target: SIMD2<Float>
-            let arc, length: Float
+            let arc, length, direction: Float
             let duration: Double
             let manualStep: Bool
             private(set) var elapsed: Double = 0
@@ -2187,22 +2210,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             init?(path: PathMotionState?, visible: SIMD2<Float>, target: SIMD2<Float>,
                   scale: Double, now: Double, manualStep: Bool) {
+                guard visible != target else { return nil }
                 var end = visible
                 var along: Float = 0
                 if let path {
                     let projection = path.project(point: target)
-                    if projection.perpErr <= 3 && projection.dist > path.localDist {
+                    // 接战点落在刚走过的路段时，回到确认点也须沿弯道收步。
+                    let forward = projection.dist > path.localDist && projection.perpErr <= 3
+                    let reverse = projection.dist < path.localDist && projection.perpErr < 0.02
+                    if forward || reverse {
                         end = path.sample(atDist: projection.dist).pos
                         along = projection.dist - path.localDist
                     }
                 }
-                let distance = along + hypot(target.x - end.x, target.y - end.y)
+                let distance = abs(along) + hypot(target.x - end.x, target.y - end.y)
                 guard distance.isFinite, distance > 0.001 else { return nil }
                 self.path = path
                 self.origin = visible
                 self.join = end
                 self.target = target
-                self.arc = along
+                self.arc = abs(along)
+                self.direction = along < 0 ? -1 : 1
                 self.length = distance
                 self.duration = min(0.85, 0.115 + Double(distance) * max(0.1, scale) / 630)
                 self.lastFrame = now
@@ -2216,7 +2244,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let t = Float(elapsed / duration)
                 let d = length * (t + t * t * (1 - t))
                 if let path, d < arc {
-                    return path.sample(atDist: path.localDist + d).pos
+                    return path.sample(atDist: path.localDist + direction * d).pos
                 }
                 guard length > arc else { return target }
                 return join + (target - join) * min(1, max(0, (d - arc) / (length - arc)))
@@ -2233,27 +2261,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double) {
             let dt = now - lastUpdateTime
             guard dt.isFinite, dt > 0 else { return }
+            guard simDaysPerSec.isFinite, simDaysPerSec > 0.001 else {
+                resetClock(now)
+                return
+            }
             lastUpdateTime = now
-            let clampedDt = min(0.08, dt)
-            guard simDaysPerSec.isFinite, simDaysPerSec > 0.001 else { return }
+            let clampedDt = min(1.0 / 30, dt)
             // v17.8.0（#216 根治弱网走过头）：严禁 6.0s 盲目狂奔！
             // 超过 0.12s 静默即指数减速，超过 0.35s 平滑悬停等待服务端，绝不冲过头再被拉回！
             let silence = max(0.0, now - lastServerTime)
             let baseVel = Double(speedPerSimDay) * simDaysPerSec
-            let phaseRate = baseVel > 1e-4 ? max(0.12, min(1.45, 1.0 + Double(correctionVel) / baseVel)) : 1.0
             let nextDist = MotionSmoothingV178.WeakNetMotion.advanceMonotonic(
                 currentDist: Double(localDist),
                 totalDist: Double(totalDist),
                 baseVel: baseVel,
-                phaseRate: phaseRate,
+                phaseRate: 1 + Double(phaseAdjustment),
                 silenceSec: silence,
                 dt: clampedDt
             )
-            // 已确认的进度与向未来的预测分开。停顿后第一帧也只补一小段。
-            let catchUp = max(0, confirmedDist - localDist) * (1 - exp(-Float(min(clampedDt, 1.0 / 30.0)) * 13))
-            localDist = min(totalDist, max(Float(nextDist), localDist + catchUp))
-            correctionVel *= exp(-Float(clampedDt) * 3.8)
-            if abs(correctionVel) < 0.01 { correctionVel = 0 }
+            // 只对已确认的缺口做临界阻尼。补走从当前速度起步，不能越过确认点后继续滑行。
+            let prior = localDist
+            let gap = confirmedDist - prior
+            let step = Float(clampedDt)
+            if gap > 0 {
+                let frequency: Float = 18
+                let decay = exp(-frequency * step)
+                let slope = frequency * gap - catchUpVelocity
+                let remaining = max(0, (gap + slope * step) * decay)
+                catchUpVelocity = max(0, (catchUpVelocity + frequency * slope * step) * decay)
+                localDist = max(prior, confirmedDist - remaining)
+            }
+            localDist = min(totalDist, max(Float(nextDist), localDist))
+            if localDist >= confirmedDist { catchUpVelocity = 0 }
+            displayedSpeed = (localDist - prior) / max(0.001, step)
+            phaseAdjustment *= exp(-step * 3.8)
+            if abs(phaseAdjustment) < 0.0001 { phaseAdjustment = 0 }
         }
 
         func sample(atDist d: Float) -> (pos: SIMD2<Float>, tangent: SIMD2<Float>, reachedEnd: Bool) {
@@ -2323,7 +2365,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             combatClock.suspend()
             for key in Array(cityMarches.keys) { cityMarches[key]?.resetClock(instant) }
             for key in Array(arriving.keys) { arriving[key]?.lastFrame = instant }
-            for key in Array(pathMotions.keys) { pathMotions[key]?.lastUpdateTime = instant }
+            for key in Array(pathMotions.keys) { pathMotions[key]?.resetClock(instant) }
             if simDaysPerSecond <= 0.001 { smoothedSimDaysPerSecond = 0 }
         }
     }
@@ -2638,8 +2680,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if let walk = cityMarches[s.key] { return walk.position }
         if let tail = arriving[s.key] { return tail.position }
         let now = pinnedFrameTime ?? CACurrentMediaTime()
-        if !s.key.isEmpty, var pm = pathMotions[s.key] {
-            pm.advance(to: now, simDaysPerSec: simDaysPerSecond)
+        if !s.key.isEmpty, let pm = pathMotions[s.key] {
             return pm.sample(atDist: pm.localDist).pos
         }
         if !s.key.isEmpty, let samples = trajectories[s.key] {
@@ -2702,8 +2743,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let p = tail.position
                 return (s, p.x, p.y)
             }
-            if !s.key.isEmpty, var pm = pathMotions[s.key] {
-                pm.advance(to: now, simDaysPerSec: simDaysPerSecond)
+            if !s.key.isEmpty, let pm = pathMotions[s.key] {
                 let p = pm.sample(atDist: pm.localDist).pos
                 return (s, p.x, p.y)
             }
@@ -2775,6 +2815,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
                         next.fighting == s.fighting && next.facing == s.facing && next.reorganizing == s.reorganizing &&
+                        next.retreating == s.retreating &&
                         next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
                         next.passenger == s.passenger && next.crossing == s.crossing && next.transfer == s.transfer
                 }
@@ -2827,9 +2868,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let clampedSpeed: Float = isFleet ? min(s.pathSpeed, 20.0) : s.pathSpeed
                 // v16.4.0：路径参数化 120Hz 航位推演更新（同一路径静音期间零回拉，服务端心跳锚点平滑相位校准，换路 C⁰ 无缝接续）
                 // v17.1.1：客户端同步对舰队 pathSpeed 设安全上限，即便连接旧版云服也绝不狂飙瞬移；商船不走路径超调。
-                if !snap && !s.fighting && s.unit != "Merchant" && s.pathHash != 0 && clampedSpeed > 0.001 && !s.pathPoints.isEmpty {
+                if !snap && !s.fighting && s.travel == "moving" && s.unit != "Merchant" &&
+                    s.pathHash != 0 && clampedSpeed > 0.001 && !s.pathPoints.isEmpty {
                     if var existing = pathMotions[s.key], existing.hash == s.pathHash {
-                        existing.advance(to: now, simDaysPerSec: simDaysPerSecond)
+                        // 同一绘制帧可能收到多份战况。这里只更新路线与确认里程，
+                        // 进度统一在 rebuildArmies 中按画面时钟推进一次。
                         let anchorMoved = hypot(target.x - existing.lastAnchor.x, target.y - existing.lastAnchor.y) > 0.025
                         let tailExtended: Bool = {
                             guard let newTail = s.pathPoints.last, let oldTail = existing.points.last else { return false }
@@ -2859,7 +2902,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 existing.acknowledge(proj.dist)
                                 let baseVel = Double(existing.speedPerSimDay) * max(0.5, simDaysPerSecond)
                                 let mult = MotionSmoothingV178.WeakNetMotion.phaseRateMultiplier(phaseErr: Double(phaseErr), baseVel: baseVel)
-                                existing.correctionVel = Float((mult - 1.0) * baseVel)
+                                existing.phaseAdjustment = Float(mult - 1.0)
                                 existing.lastAnchor = target
                             }
                         }
@@ -2869,10 +2912,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         var startPt = target
                         if let tail = arriving[s.key] {
                             startPt = tail.position
-                        } else if var oldPath = pathMotions[s.key] {
-                            oldPath.advance(to: now, simDaysPerSec: simDaysPerSecond)
-                            let curVis = oldPath.sample(atDist: oldPath.localDist).pos
-                            startPt = curVis
+                        } else if let oldPath = pathMotions[s.key] {
+                            startPt = oldPath.sample(atDist: oldPath.localDist).pos
                         } else if let ring = trajectories[s.key] {
                             let curVis = sampleTrajectory(ring, at: evalTNow).pos
                             startPt = curVis
@@ -2972,8 +3013,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let p: SIMD2<Float>
                     if let tail = arriving[s.key] {
                         p = tail.position
-                    } else if var oldPm = pathMotions[s.key] {
-                        oldPm.advance(to: now, simDaysPerSec: simDaysPerSecond)
+                    } else if let oldPm = pathMotions[s.key] {
                         p = oldPm.sample(atDist: oldPm.localDist).pos
                     } else {
                         p = trajectories[s.key].map { sampleTrajectory($0, at: evalT).pos } ?? SIMD2(s.x, s.y)
@@ -3220,17 +3260,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         // 双向限斜率流速平滑：单日推演偶发尖刺不再引起全图军队集体急刹再猛冲。
         let rawRate = (simDaysPerSecond.isFinite && simDaysPerSecond > 0) ? simDaysPerSecond : 0.0
-        if rawRate <= 0.001 {
-            let brake = min(1.0, dt * 18.0)
-            smoothedSimDaysPerSecond += (0.0 - smoothedSimDaysPerSecond) * brake
-            if smoothedSimDaysPerSecond < 0.005 { smoothedSimDaysPerSecond = 0.0 }
-        } else if smoothedSimDaysPerSecond <= 0.01 {
-            smoothedSimDaysPerSecond = rawRate
-        } else {
-            let clampedTarget = min(max(rawRate, smoothedSimDaysPerSecond * 0.58), max(smoothedSimDaysPerSecond * 1.55, 1.5))
-            let blend = min(1.0, dt * 8.0)
-            smoothedSimDaysPerSecond += (clampedTarget - smoothedSimDaysPerSecond) * blend
-        }
+        smoothedSimDaysPerSecond = PathMotionState.presentationRate(previous: smoothedSimDaysPerSecond,
+                                                                  requested: rawRate, dt: dt)
         let simRate = smoothedSimDaysPerSecond
 
         let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
@@ -3289,11 +3320,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
                 pathMotions[a.key] = pm
                 let sampled = pm.sample(atDist: pm.localDist)
-                let phase = MotionSmoothingV178.WeakNetMotion.deadReckonVelocityScale(silenceSec: max(0, frameNow - pm.lastServerTime))
-                let baseVel = pm.speedPerSimDay * Float(max(0, simRate) * phase)
-                let moving = simRate > 0.001 && !sampled.reachedEnd && baseVel > 0.01
+                let moving = simRate > 0.001 && !sampled.reachedEnd && pm.displayedSpeed > 0.01
                 scratchEvalPos.append(sampled.pos)
-                scratchEvalVel.append(moving ? sampled.tangent * baseVel : .zero)
+                scratchEvalVel.append(moving ? sampled.tangent * pm.displayedSpeed : .zero)
                 scratchEvalMoving.append(moving)
             } else if hasTrajectories, let ring = trajectories[a.key] {
                 let s = sampleTrajectory(ring, at: evalT)

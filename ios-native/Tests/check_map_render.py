@@ -26,9 +26,23 @@ def symbol(text, declaration):
     return text[match.start():end.end()] + "\n"
 
 
-def source(root):
+def source(root, march_only=False):
     def read(path):
         return (root / path).read_text(encoding="utf-8-sig")
+
+    renderer = read("Render/MapRenderer.swift")
+    motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
+    march = [
+        read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift"),
+        "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
+        "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
+        symbol(read("Render/PassageManifest.swift"), "struct ShoreTransfer:"),
+        symbol(renderer, "struct PathMotionState {"),
+    ]
+    if march_only:
+        return "\n".join(march + [symbol(TESTS, "func testMarchClock()"),
+                                    symbol(TESTS, "func testRouteHandoff()"),
+                                    "testMarchClock()\ntestRouteHandoff()"])
 
     # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
     root_view = read("App/LieguojiApp.swift")
@@ -53,11 +67,8 @@ def source(root):
     if ".sheet(isPresented: $platform.showUpdateSheet)" not in root_view or any(
             not re.search(record, code) for code in (root_view, manual)):
         raise ValueError("自动与手动入口都应在实际展示后记录提醒")
-    renderer = read("Render/MapRenderer.swift")
     labels = read("Render/MetalLabelRenderer.swift")
     profiler = read("Render/PerfLog.swift")
-    motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
-    camera = read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift")
     parts = [
         symbol(read("App/GameModel+FoundingAndEvents.swift"), "struct EventReadingState {"),
         symbol(read("App/Engine.swift"), "struct ChronicleEntry:"),
@@ -70,7 +81,7 @@ def source(root):
         symbol(read("App/OnlinePlatform.swift"), "struct PublishedClient:"),
         symbol(read("App/ReleaseNotesSheet.swift"), "enum ReleaseLedger {"),
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
-        camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
+        *march,
         symbol(renderer, "struct MapArtworkBlend {"),
         read("Render/SeaSurface.swift"),
         symbol(renderer, "struct ScrollMountLayout {"),
@@ -82,13 +93,10 @@ def source(root):
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
-        "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
-        symbol(read("Render/PassageManifest.swift"), "struct ShoreTransfer:"),
         read("Render/BattleFronts.swift"),
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "struct MarchInk {"),
-        symbol(renderer, "struct PathMotionState {"),
         # 只替代几何点选所需的输入，抽取实际投影、偏移和命中算法。
         """final class HitFixture {
             var showArmies = true
@@ -496,6 +504,47 @@ func testUpdates() {
     precondition(ReleaseLedger.visibleCount(all, installed: "39.7.3") == 11 && all[10].version == "39.6.4")
     print("PASS published-only update, exact asset, digest, refresh windows, ten entries and cloud merge")
 }
+func testMarchClock() {
+    let frame = 1.0 / 60
+    let faster = PathMotionState.presentationRate(previous: 2, requested: 180, dt: frame)
+    let slower = PathMotionState.presentationRate(previous: 180, requested: 1, dt: frame)
+    precondition(faster > 2 && faster < 2.2 && slower >= 1 && slower <= 1.2)
+    precondition(PathMotionState.presentationRate(previous: 180, requested: 0, dt: frame) == 0)
+    var p = PathMotionState(hash: 1, start: .zero, waypoints: [SIMD2(200, 0)],
+                            speedPerSimDay: 1, anchor: .zero, now: 0)!
+    var stalled = p
+    stalled.advance(to: 0.11, simDaysPerSec: 180)
+    precondition(stalled.localDist > 0 && stalled.localDist <= 6.001)
+    for i in 1...100 { p.acknowledge(Float(i)) }
+    precondition(p.localDist == 0)
+    p.advance(to: frame, simDaysPerSec: 1)
+    let first = p.localDist
+    precondition(first > 0 && first < 4 && p.displayedSpeed > 0)
+    p.advance(to: frame, simDaysPerSec: 180)
+    p.advance(to: 2, simDaysPerSec: 0)
+    precondition(p.localDist == first && p.displayedSpeed == 0)
+    p.resetClock(12)
+    p.advance(to: 12 + frame, simDaysPerSec: 1)
+    precondition(p.localDist > first && p.localDist - first < 4)
+    let bank = [SIMD2<Float>(0,4), SIMD2(4,4), SIMD2(4,0)]
+    var old = PathMotionState(hash: 2, start: .zero, waypoints: bank, speedPerSimDay: 3, anchor: .zero, now: 0)!
+    old.localDist = 11
+    let seen = old.sample(atDist: old.localDist).pos
+    let retreat = PathMotionState.joined(hash: 3, visible: seen, anchor: .zero, waypoints: [SIMD2(-3,0)],
+                                         speed: 3, now: 1, overland: true, previous: old)!
+    precondition(retreat.confirmedDist == 11 && retreat.sample(atDist: 5).pos == SIMD2(2,4))
+    var stop = PathMotionState.Arrival(path: old, visible: seen, target: .zero, scale: 23, now: 0, manualStep: false)!
+    precondition(stop.position == seen && stop.arc == 11)
+    for i in 1...60 {
+        stop.advance(to: Double(i) * frame, playing: true)
+        let pt = stop.position
+        precondition(pt.x == 4 || pt.y == 4 || pt.x == 0)
+    }
+    precondition(stop.position == .zero && stop.done)
+    precondition(PathMotionState.Arrival(path: old, visible: seen, target: seen, scale: 23, now: 0, manualStep: false) == nil)
+    print("PASS march clock, pause, slow-down, stalled frame, retreat and contact around bends; first step", first)
+}
+testMarchClock()
 func testRouteHandoff() {
     let start = SIMD2<Float>(1, 0), anchor = SIMD2<Float>(301, 0)
     let end = SIMD2<Float>(301, 180)
@@ -968,6 +1017,7 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--swiftc", default=os.environ.get("SWIFTC", "swiftc"))
+    parser.add_argument("--march-only", action="store_true", help="仅检查行军时钟、改令与接战收步")
     options = parser.parse_args()
     if options.root:
         base = options.root.resolve()
@@ -980,7 +1030,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lgj-map-check-") as temp:
         file = Path(temp) / "main.swift"
         binary = Path(temp) / ("map-probe.exe" if os.name == "nt" else "map-probe")
-        file.write_text(source(root), encoding="utf-8")
+        file.write_text(source(root, march_only=options.march_only), encoding="utf-8")
         subprocess.run([options.swiftc, "-swift-version", "5", "-O", str(file), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 

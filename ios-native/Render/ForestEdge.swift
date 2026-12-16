@@ -236,10 +236,13 @@ struct LandscapePlots {
     static func prepare(_ map: WorldMap, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil,
                         lots: [SIMD3<Float>] = [], historical: Bool = false) -> Self {
         let n = map.cellCount
-        guard n > 0, n <= 90_000, map.sites.count == 2*n, map.biome.count == n,
+        // 史诗档实际有 120,120 格。沿用同一批地面候选和每层限额，拒绝超出已支持网格的输入。
+        guard n > 0, n <= MapResolutionTier.ultra120K.expectedCells,
+              map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
               map.rivers.count <= 1_200_000, map.width.isFinite, map.height.isFinite,
               map.width > 0, map.height > 0 else { return Self() }
+        let fineCells = n > 90_000
         let seed = map.meta.seed.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
         var blocked = LandscapeClearance(width:map.width,height:map.height)
         var bankReserve = blocked.bankGrid(width:map.width,height:map.height)
@@ -309,7 +312,8 @@ struct LandscapePlots {
             return map.meta.provinces.indices.contains(province) && settled.contains(province)
         }
         var grades = [P](repeating:.zero,count:n)
-        var unsuitable = Set<Int>()
+        // 每格只需记录一次禁用状态，避免大图沿每条边反复扩张和查询哈希表。
+        var unsuitable = [Bool](repeating:false,count:n)
         var cliff = [Bool](repeating:false,count:n)
         var cover = [SIMD2<UInt8>](repeating:.zero,count:n)
         let edgeScale = 12 / sqrt(max(0.001,map.width*map.height/Float(n)))
@@ -334,8 +338,8 @@ struct LandscapePlots {
                     if treeA { cover[b].x += amount }
                 }
             }
-            if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable.insert(b) }
-            if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable.insert(a) }
+            if map.elevation[a] < 20 || map.elevation[a] >= 40 { unsuitable[b] = true }
+            if map.elevation[b] < 20 || map.elevation[b] >= 40 { unsuitable[a] = true }
             let rise = Float(map.elevation[b]) - Float(map.elevation[a])
             if abs(rise) > 12 { cliff[a] = true; cliff[b] = true }
             guard rise != 0 && (plain(a) || plain(b) || riverBench(a) || riverBench(b)) else { continue }
@@ -443,7 +447,7 @@ struct LandscapePlots {
         cells.take(2048) { i in
             guard terraces[i] == nil else { return false }
             let onRidge = map.elevation[i] >= 44
-            guard onRidge || !unsuitable.contains(i) else { return false }
+            guard onRidge || !unsuitable[i] else { return false }
             guard let kind = GroundPatch(map,cell:i), map.elevation[i] >= 21 else { return false }
             if kind.forest {
                 guard !cliff[i], onRidge ? map.elevation[i] <= 73 : (22...36).contains(map.elevation[i])
@@ -458,11 +462,20 @@ struct LandscapePlots {
             // Every ridge site is an existing vertex. Keep its exact
             // coordinate, even when the flatland kit uses lateral jitter.
             if onRidge { site.x = center.x; site.y = center.y }
-            let p = P(site.x,site.y), radius = max(kind.forest ? 1 : 0,kind.radius*site.z)
-            let reserved = kind.forest ? forestReserve.contains(p) : (bankReserve ?? blocked).contains(p)
-            guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
-                  !reserved, inside(p,i,radius:radius),
-                  water.nearest(to:p,within:radius+0.12) == nil else { return false }
+            let radius = max(kind.forest ? 1 : 0,kind.radius*site.z)
+            func fits(_ p: P) -> Bool {
+                let reserved = kind.forest ? forestReserve.contains(p) : (bankReserve ?? blocked).contains(p)
+                return p.x > radius && p.y > radius && p.x < map.width-radius && p.y < map.height-radius
+                    && !reserved && inside(p,i,radius:radius) && water.nearest(to:p,within:radius+0.12) == nil
+            }
+            var p = P(site.x,site.y)
+            if !fits(p) {
+                // 细格有时容不下平地的横向散布。只在本格真中心再试一次，保留原尺寸和全部避让。
+                guard fineCells, !onRidge, fits(center) else { return false }
+                p = center
+                site.x = p.x
+                site.y = p.y
+            }
             if kind.forest {
                 let openness = forestReserve.openness(at:p,within:5.5)
                 let fringe = Float(hash(i+180_002) >> 16)/65536
@@ -588,8 +601,11 @@ struct LandscapePlots {
         if !map.rivers.isEmpty {
             let stride = max(1,(n+11_999)/12_000)
             let start = Int(seed % UInt32(stride))
+            // 细格地图的河岸可能只占一小片。按分区轮流取适生陆格，仍最多查 12,000 次河带。
+            var remaining = 12_000
             cells.take(1024-result.banks.count) { i in
-                guard i % stride == start, canGrow(i) else { return false }
+                guard (fineCells ? remaining > 0 : i % stride == start), canGrow(i) else { return false }
+                if fineCells { remaining -= 1 }
                 let center = P(map.sites[i*2],map.sites[i*2+1])
                 guard center.x > 0, center.y > 0, center.x < map.width, center.y < map.height,
                       let edge = water.nearest(to:center,within:7.5) else { return false }
@@ -617,7 +633,7 @@ struct LandscapePlots {
                 claim(p)
                 return true
             }
-            guard plain(i), !unsuitable.contains(i) else { return false }
+            guard plain(i), !unsuitable[i] else { return false }
             let h = hash(i)
             guard h & 3 != 0 else { return false }
             let p = P(map.sites[2*i],map.sites[2*i+1])

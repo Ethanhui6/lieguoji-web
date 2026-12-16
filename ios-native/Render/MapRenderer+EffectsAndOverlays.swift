@@ -297,8 +297,7 @@ extension MapRenderer {
             let mouths = RiverMouth.find(next, lakes: Set(InlandWater.displayLakeCells(next)))
             rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: next.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: next.width, height: next.height)
             let survey = MapLayers.surveyDetail(next, mouths:mouths)
-            fineDetail = buffer(survey.mesh.vertices, stride:6)
-            postRoadStart = survey.roadStart
+            installSurvey(survey.mesh.vertices, roadStart: survey.roadStart, map: next)
         }
         map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
         prepareSettlementLayout()
@@ -335,7 +334,7 @@ extension MapRenderer {
             armyFramePending = !armySprites.isEmpty || armyFramePending
             uploadSea(); seaLaneKey = []; seaLanes = nil; seaLaneRevision = nil
             rebuildInfraLandmarks()
-            ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6)
+            installOrnaments(MapLayers.ornaments(next).vertices, map: next)
         }
         ink?.terrain = nil
         recolor()

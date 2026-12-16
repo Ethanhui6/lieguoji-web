@@ -62,6 +62,9 @@ import LieguojiCore
         didSet {
             stateRevision &+= 1
             hudClock.sync(from: state)
+            if !controller.replayLocked, oldValue?.displayYear != state?.displayYear {
+                controller.regionalLabelYear = RegionalFeatureLabels.labelYear(state?.displayYear)
+            }
             publishState()
         }
     }

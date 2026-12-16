@@ -1954,7 +1954,7 @@ final class MetalLabelRenderer {
                 r = 0.16; g = 0.35; b = 0.46
                 baseAlpha = 0.68; haloStrength = 0.80
                 fontPx = min(11.0, max(8.2, 7.8 + scale * 0.46))
-            case .landform:
+            case .landform, .pass:
                 r = 0.30; g = 0.21; b = 0.13
                 baseAlpha = 0.68; haloStrength = 0.82
                 fontPx = min(11.2, max(8.4, 8.0 + scale * 0.44))

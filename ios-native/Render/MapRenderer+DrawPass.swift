@@ -284,14 +284,18 @@ extension MapRenderer {
         }
         let zoomCull = camera.scale > 2.2
         let visibleWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08) : .null
+        // 海饰、地貌和驿道按完整图元包围盒裁剪，不带军标的额外屏幕偏移。
+        let detailWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08, includeMarkerMargin: false) : .null
 
-        func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
+        func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, detail: OrderedDetailPass? = nil) {
             guard let layer, layer.count > 0, alpha > 0 else { return }
             u.alpha = alpha
             encoder.setRenderPipelineState(coloredPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+            if detail?.draw(visible: detailWorldRect, count: layer.count, device: device, encoder: encoder, command: buffer) != true {
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+            }
             u.alpha = 1
         }
         func coloredChunked(_ layer: ChunkedVertexLayer?, alpha: Float = 1) {
@@ -304,7 +308,7 @@ extension MapRenderer {
             u.alpha = 1
         }
         func cartographicStrokes(_ layer: (buffer: MTLBuffer, count: Int)?, start: Int = 0,
-                                  alpha: Float, cap: Float) {
+                                  alpha: Float, cap: Float, detail: OrderedDetailPass? = nil) {
             guard let layer, start >= 0, start < layer.count, (layer.count-start).isMultiple(of:6),
                   alpha > 0 else { return }
             var strokes = u
@@ -313,7 +317,9 @@ extension MapRenderer {
             encoder.setRenderPipelineState(coloredPipeline)
             encoder.setVertexBuffer(layer.buffer,offset:start*6*MemoryLayout<Float>.stride,index:0)
             encoder.setVertexBytes(&strokes,length:uniformLength,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
+            if detail?.draw(visible: detailWorldRect, count: layer.count - start, device: device, encoder: encoder, command: buffer) != true {
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:layer.count-start)
+            }
         }
         func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, shelf: Float = 0) {
             guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
@@ -593,13 +599,13 @@ extension MapRenderer {
             if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
             if display.gridLines == true && stage >= 1 { colored(gridLines) }
             let chart = display.mapDetail ?? true
-            if chart { colored(ornaments, alpha: ramp(0.44)) }
+            if chart { colored(ornaments, alpha: ramp(0.44), detail: ornamentPass) }
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01, let fine = fineDetail {
                 let strength = ramp(0.44)*fineFade
-                colored((fine.buffer,min(postRoadStart,fine.count)), alpha:strength)
+                colored((fine.buffer,min(postRoadStart,fine.count)), alpha:strength, detail: finePass)
                 let focus = display.tabletop == false ? 0 : max(0,min(1,(u.scale-8)/6))
-                cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45)
+                cartographicStrokes(fine,start:postRoadStart,alpha:strength*(1-focus),cap:1.45,detail:postRoadPass)
             }
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
             borderSdfChunked(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68), shelf:drewShelf)

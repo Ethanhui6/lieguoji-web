@@ -4,7 +4,7 @@ import LieguojiCore
 /// v42.1.8 真实地理山川水系分级标注准备器：
 /// - 首次访问 `HistoricalGazetteer.shared`、筛选地名志与拟合河流折线均在后台队列执行，不在主线程或每帧扫描全表；
 /// - 严格使用 `RegionalProjection(region:)` 与地图实际画幅投影，旧档与自绘/架空图不误套新投影；
-/// - `rank` 小者优先展示：远景层（`macro`）优先大山系、高原、平原与大洋大海，近景层（`detail`）按倍率渐现江河（沿局部真实河线走向）、湖泊、海域与海峡。
+/// - 远景层（`macro`）优先大山系、高原、平原与大洋大海，近景层（`detail`）按倍率渐现江河、湖海、海峡、自然山口与当年可考的关址。
 enum RegionalFeatureLabels {
 
     struct Spine: Equatable, Sendable {
@@ -46,6 +46,15 @@ enum RegionalFeatureLabels {
         let width: Int
         let height: Int
         let year: Int?
+    }
+
+    /// 仅供此层的两条渲染路径复用。按 places.lgp 中本层所有类别的起年、止年 + 1 划分。
+    /// 历代异名仅关联 .city，不在此层。RegionalPass655Probe 复算全部分界，主线程不打开地名志。
+    private static let labelYearStarts = [234, 701, 790, 1345, 1372, 1381, 1505, 1619, 1870]
+
+    static func labelYear(_ year: Int?) -> Int? {
+        guard let year else { return nil }
+        return labelYearStarts.last { $0 <= year } ?? (labelYearStarts[0] - 1)
     }
 
     private final class CacheStore: @unchecked Sendable {
@@ -136,6 +145,7 @@ enum RegionalFeatureLabels {
 
         var macroRaw: [RawCandidate] = []
         var detailRaw: [RawCandidate] = []
+        var passRaw: [RawCandidate] = []
         macroRaw.reserveCapacity(64)
         detailRaw.reserveCapacity(256)
 
@@ -148,9 +158,11 @@ enum RegionalFeatureLabels {
             case .river:    kindOrder = 2
             case .strait:   kindOrder = 3
             case .lake:     kindOrder = 4
-            case .city, .administration, .pass, .port:
+            case .pass:     kindOrder = 5
+            case .city, .administration, .port:
                 continue
             }
+            guard place.isRelevant(in: key.year) else { continue }
 
             let px: Float
             let py: Float
@@ -187,7 +199,9 @@ enum RegionalFeatureLabels {
                 displayRank: displayRank,
                 kindOrder: kindOrder
             )
-            if classifyMacro(place: place, rank: displayRank, region: key.region) {
+            if place.kind == .pass {
+                passRaw.append(cand)
+            } else if classifyMacro(place: place, rank: displayRank, region: key.region) {
                 macroRaw.append(cand)
             } else {
                 detailRaw.append(cand)
@@ -202,6 +216,13 @@ enum RegionalFeatureLabels {
         }
         macroRaw.sort(by: compare)
         detailRaw.sort(by: compare)
+        // 同地相邻的关址和自然山口在屏幕上发生碰撞时，优先当年有依据的关址。
+        passRaw.sort { a, b in
+            let datedA = a.place.fromYear != nil || a.place.throughYear != nil
+            let datedB = b.place.fromYear != nil || b.place.throughYear != nil
+            return datedA != datedB ? datedA : compare(a, b)
+        }
+        detailRaw.append(contentsOf: passRaw)
 
         let maxMacro = 34
         let maxDetail = 96
@@ -258,11 +279,14 @@ enum RegionalFeatureLabels {
         }
 
         var detailOut: [Entry] = []
-        detailOut.reserveCapacity(min(maxDetail, detailRaw.count))
+        detailOut.reserveCapacity(min(maxDetail + passRaw.count, detailRaw.count))
 
         for cand in detailRaw {
             if cancellation?.isCancelled == true { return nil }
-            guard detailOut.count < maxDetail else { break }
+            // 山口是稀疏的实测点，留给渲染器按屏幕间距取舍，避免局部放大后仍丢失。
+            // 排在原 96 个地貌水系名额之后，不挤掉旧标注，也不提高每帧绘制上限。
+            let isPass = cand.place.kind == .pass
+            guard isPass || detailOut.count < maxDetail else { continue }
             guard !seenNames.contains(cand.text) else { continue }
 
             let fitted = fitSpine(
@@ -282,13 +306,14 @@ enum RegionalFeatureLabels {
             guard cx >= padX * 0.7, cx <= wf - padX * 0.7,
                   cy >= padY * 0.7, cy <= hf - padY * 0.7 else { continue }
 
-            let spaced = detailOut.allSatisfy { other in
+            let spaced = isPass || detailOut.allSatisfy { other in
                 let minSep = (other.kind == cand.place.kind) ? detailSameKindDist : detailCrossKindDist
                 return hypot(cx - other.x, cy - other.y) >= minSep
             }
             guard spaced else { continue }
 
-            let params = detailTypography(place: cand.place, text: cand.text, span: fitted.spine.span, hasPath: fitted.hasPath)
+            let params = detailTypography(place: cand.place, text: cand.text, span: fitted.spine.span,
+                                          hasPath: fitted.hasPath, region: key.region)
             seenNames.insert(cand.text)
             detailOut.append(Entry(
                 id: cand.place.id,
@@ -377,7 +402,8 @@ enum RegionalFeatureLabels {
         place: HistoricalGazetteer.Place,
         text: String,
         span: Float,
-        hasPath: Bool
+        hasPath: Bool,
+        region: HistoricalRegion
     ) -> (worldEm: Float, minPx: Float, minScale: Float) {
         let rankBump = Float(max(0, min(6, place.rank - 1))) * 0.24
         switch place.kind {
@@ -392,7 +418,9 @@ enum RegionalFeatureLabels {
             return (7.8, 7.8, 1.40 + rankBump)
         case .landform:
             return (7.4, 8.2, 1.85 + rankBump)
-        case .city, .administration, .pass, .port:
+        case .pass:
+            return (6.5, 8.5, region == .world ? 6.0 : 3.4)
+        case .city, .administration, .port:
             return (6.5, 8.5, 2.5)
         }
     }

@@ -194,7 +194,7 @@ final class MapLabelsView: UIView {
         let waterInk = UIColor(red: 0.16, green: 0.34, blue: 0.45, alpha: 1)
 
         func makeGeoLabel(_ entry: RegionalFeatureLabels.Entry) -> Label {
-            let isWater = entry.kind != .landform
+            let isWater = entry.kind != .landform && entry.kind != .pass
             let l = Label(
                 text: entry.text,
                 x: Double(entry.x),

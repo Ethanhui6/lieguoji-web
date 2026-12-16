@@ -674,6 +674,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var ornaments: (buffer: MTLBuffer, count: Int)?
     var fineDetail: (buffer: MTLBuffer, count: Int)?
     var postRoadStart = 0
+    var ornamentPass: OrderedDetailPass?
+    var finePass: OrderedDetailPass?
+    var postRoadPass: OrderedDetailPass?
+
+    func installOrnaments(_ data: [Float], map: WorldMap) {
+        ornaments = buffer(data, stride: 6)
+        ornamentPass = OrderedDetailPass(vertices: data, range: 0..<(data.count / 6), primitive: 3,
+                                          width: map.width, height: map.height)
+    }
+
+    func installSurvey(_ data: [Float], roadStart: Int, map: WorldMap) {
+        fineDetail = buffer(data, stride: 6)
+        let count = data.count / 6
+        postRoadStart = min(count, max(0, roadStart))
+        finePass = OrderedDetailPass(vertices: data, range: 0..<postRoadStart, primitive: 3,
+                                      width: map.width, height: map.height)
+        postRoadPass = OrderedDetailPass(vertices: data, range: postRoadStart..<count, primitive: 6,
+                                          width: map.width, height: map.height)
+    }
     var seaLanes: (buffer: MTLBuffer, count: Int)?
     var gangwayRequests: [String: ShoreTransfer] = [:]
     var gangways: [String: ShoreTransfer] = [:]
@@ -1213,21 +1232,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         provinceLines = chunkedBuffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         if let ready {
             rivers = chunkedBuffer(ready.rivers, stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
-            fineDetail = buffer(ready.fine, stride: 6)
-            postRoadStart = ready.postRoadStart
+            installSurvey(ready.fine, roadStart: ready.postRoadStart, map: map)
         } else {
             let mouths = RiverMouth.find(map, lakes: Set(InlandWater.displayLakeCells(map)))
             rivers = chunkedBuffer(MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips), stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
             let survey = MapLayers.surveyDetail(map, mouths:mouths)
-            fineDetail = buffer(survey.mesh.vertices, stride:6)
-            postRoadStart = survey.roadStart
+            installSurvey(survey.mesh.vertices, roadStart: survey.roadStart, map: map)
         }
         relief = chunkedBuffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6, vertsPerPrimitive: 3, width: map.width, height: map.height)
         coastOutlines = chunkedBuffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         frontierOutlines = chunkedBuffer(ready?.sdfFrontiers ?? MapLayers.sdfFrontierOutlines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         lastFrontierLineKey = map.meta.nations.map(\.line)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
-        ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
+        installOrnaments(ready?.ornaments ?? MapLayers.ornaments(map).vertices, map: map)
         coastRefined = !map.coast.isEmpty
         seaMask = ready?.sea ?? MapLayers.waterlines(map)
         lakeMask = ready?.lakes ?? InlandWater.mask(map)
@@ -1451,6 +1468,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         icons = nil
         ornaments = nil
         fineDetail = nil
+        ornamentPass = nil
+        finePass = nil
+        postRoadPass = nil
         seaLanes = nil
         infraLandmarks = nil
         metalLabels?.landmarkInstances = []
@@ -2360,14 +2380,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var lastViewportSize: CGSize = .zero
     var culledWorldRect: CGRect = .null
 
-    func currentVisibleWorldRect(paddingMultiplier: Double = 1.0) -> CGRect {
+    func currentVisibleWorldRect(paddingMultiplier: Double = 1.0, includeMarkerMargin: Bool = true) -> CGRect {
         guard lastViewportSize.width > 1, lastViewportSize.height > 1, camera.scale.isFinite, camera.scale > 0.001 else {
             return .null
         }
         let e = camera.halfExtents(width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
         let halfW = e.x * paddingMultiplier
         let halfH = e.y * paddingMultiplier
-        let minPad = max(48.0, 140.0 / camera.scale)
+        let minPad = includeMarkerMargin ? max(48.0, 140.0 / camera.scale) : 0
         return CGRect(
             x: camera.centerX - halfW - minPad,
             y: camera.centerY - halfH - minPad,

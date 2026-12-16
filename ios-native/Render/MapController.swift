@@ -189,6 +189,8 @@ import LieguojiCore
     var effects = MapEffects() { didSet { scheduleSync() } }
     /// The live world (ownership and nation labels follow the engine); nil keeps the opening map.
     var world: WorldMap? { didSet { worldRevision &+= 1; scheduleSync() } }
+    /// 仅给地理标注使用的年代分段。游戏日期和城名仍用原始年份。
+    var regionalLabelYear: Int? { didSet { if oldValue != regionalLabelYear { scheduleSync() } } }
     /// Bumped on every world change: the map compares this instead of every province.
     private(set) var worldRevision = 0
     /// v38.0.2 零整图拷贝增量领土易主队列（仅传变更州 ID 与新归属，主线程跳过整张 WorldMap 深拷贝）。

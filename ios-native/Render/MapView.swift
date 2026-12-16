@@ -1960,6 +1960,8 @@ struct MapView: UIViewRepresentable {
                 applySheetState()
             }
             var dirty = false
+            renderer?.metalLabels?.setHistoricalYear(controller.regionalLabelYear)
+            labels?.setHistoricalYear(controller.regionalLabelYear)
             if let renderer, renderer.seasonPhase != controller.seasonPhase {
                 renderer.seasonPhase = controller.seasonPhase
                 let sBucket = controller.seasonPhase < 0 ? -1 : Int((controller.seasonPhase * 24).rounded())

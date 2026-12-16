@@ -104,7 +104,7 @@ class MTLRenderPassDescriptor {
 }
 class MapRenderer {
     class FrameProbe {
-        var attachmentFallbacks = 0, combinedRequests = 0, pendingAcquisitions = 0, saturated = 0, missingDrawable = 0
+        var attachmentFallbacks = 0, combinedRequests = 0, pendingAcquisitions = 0, saturated = 0, interactionDeferrals = 0, missingDrawable = 0
         var gateMs = [Double](), workerQueueMs = [Double](), commandBufferMs = [Double]()
         var nextDrawableMs = [Double](), resumeMs = [Double]()
     }
@@ -166,7 +166,11 @@ checks = r"""
             var visible = true
             let full = view.bounds
             view.bounds = .zero
-            surface.configure(view) { visible }
+            var pendingCamera: Int?
+            surface.configure(view, beforeEncoding: {
+                if let pendingCamera { renderer.camera = pendingCamera }
+                pendingCamera = nil
+            }) { visible }
             precondition(view.drawableSize == .zero)
             view.bounds = full
             surface.resizeIfIdle(view)
@@ -219,6 +223,23 @@ checks = r"""
             surface.didEncode(true, in: view)
             surface.didEncode(false, in: view)
             precondition(view.wakes == 5)
+            let gate = renderer.submissions
+            precondition(gate.begin() && gate.begin() && gate.begin())
+            let previousReads = layer.reads
+            for step in 1...120 {
+                pendingCamera = 1000 + step
+                precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
+            }
+            precondition(surface.isAwaitingFrame && TestQueue.work.isEmpty && layer.reads == previousReads)
+            precondition(probe.interactionDeferrals == 120 && probe.pendingAcquisitions == 0)
+            precondition(!gate.finish() && surface.isAwaitingFrame && pendingCamera == 1120)
+            precondition(gate.finish() && gate.consumeWake() && !surface.isAwaitingFrame)
+            precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
+            pendingCamera = 1200
+            precondition(surface.isAwaitingFrame)
+            TestQueue.advance()
+            precondition(pendingCamera == nil && renderer.lastCamera == 1200 && !surface.isAwaitingFrame)
+            precondition(!gate.finish() && !gate.consumeWake())
             surface.invalidate(release: true)
             view.device!.fail = true
             request(); TestQueue.advance()
@@ -228,7 +249,7 @@ checks = r"""
             precondition(!renderer.submissions.begin())
             precondition(probe.pendingAcquisitions == 0 && TestQueue.work.isEmpty && TestQueue.deliveries.isEmpty)
         }
-        print("PASS async acquire, latest camera, 1x/2x pass, reuse, rotation, freeze, background, retry, fallback and three slots")
+        print("PASS async acquire, latest camera, 1x/2x pass, reuse, rotation, freeze, background, retry, fallback, 120 merged camera updates, two moving slots and three stationary slots")
     }
 }
 """

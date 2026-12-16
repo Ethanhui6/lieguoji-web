@@ -18,6 +18,7 @@ final class FrameFixture {
     final class Surface {
         var surface: Surface { self }
         var isAcquiring = false
+        var isAwaitingFrame: Bool { isAcquiring }
         var window: Int? = 1, metalLabels: Int? = 1, pinnedFrameTime: Double?
         var enableSetNeedsDisplay = true, presentsWithTransaction = false
         var isMotionAnimating = false, hasActiveGPUFx = false

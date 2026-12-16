@@ -49,7 +49,8 @@ extension MapRenderer {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         lastViewportSize = size
         let probe = Self.frameProbe
-        if surface.request(in: view, renderer: self, probe: probe) { return }
+        if surface.request(in: view, renderer: self, probe: probe,
+                           interactive: metalLabels?.isInteracting == true) { return }
 
         // UIKit labels have to present in the same transaction as their map.
         let started = CACurrentMediaTime()

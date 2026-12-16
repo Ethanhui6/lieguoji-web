@@ -35,7 +35,10 @@ extension MapRenderer {
 final class InteractiveRenderSurface {
     private let worker = DispatchQueue(label: "lieguoji.map.acquire", qos: .userInteractive)
     private var pacer = InteractiveRenderPacer()
-    @MainActor var isAcquiring: Bool { pacer.isAcquiring }
+    private weak var blockedGate: FrameSubmissionGate?
+    @MainActor var isAwaitingFrame: Bool {
+        pacer.isAcquiring || blockedGate?.awaitingCapacity == true
+    }
     private var depth: MTLTexture?
     private var multisample: MTLTexture?
     private var enabled = false
@@ -77,6 +80,7 @@ final class InteractiveRenderSurface {
 
     func invalidate(release: Bool = false) {
         pacer.invalidate()
+        blockedGate = nil
         retriedEncoding = false
         if release {
             depth = nil
@@ -100,7 +104,8 @@ final class InteractiveRenderSurface {
 
     /// False selects the ordinary MTKView path for the entire frame. No
     /// synchronous acquisition is allowed while the worker owns a ticket.
-    @MainActor func request(in view: MTKView, renderer: MapRenderer, probe: MapRenderer.FrameProbe?) -> Bool {
+    @MainActor func request(in view: MTKView, renderer: MapRenderer, probe: MapRenderer.FrameProbe?,
+                            interactive: Bool = false) -> Bool {
         if !enabled, resumeAfter > 0, CACurrentMediaTime() >= resumeAfter {
             resumeAfter = 0
             enabled = true
@@ -120,12 +125,17 @@ final class InteractiveRenderSurface {
             return true
         }
         let gate = renderer.submissions
-        guard gate.begin() else {
+        guard gate.begin(interactive: interactive) else {
             _ = pacer.finish(ticket, available: false, visible: false)
+            // No drawable or command buffer belongs to this request. Leave
+            // pending input untouched until the GPU frees enough capacity.
+            blockedGate = gate
             PerfLog.stages.recordGPUBackpressure()
-            probe?.saturated += 1
+            if interactive { probe?.interactionDeferrals += 1 }
+            else { probe?.saturated += 1 }
             return true
         }
+        blockedGate = nil
         if view.drawableSize != desired { view.drawableSize = desired }
         let queued = CACurrentMediaTime()
         probe?.gateMs.append((queued - gateStart) * 1000)

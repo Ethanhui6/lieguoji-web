@@ -1666,7 +1666,8 @@ enum ShotTour {
             // Retain only actual Metal presentations for paired device runs.
             // A simulator or an occluded map may legitimately have none.
             "presentationIntervalsMs": probe.presented.filter { $0.isFinite && $0 > 0 },
-            "saturated": probe.saturated, "missingDrawable": probe.missingDrawable,
+            "saturated": probe.saturated, "interactionDeferrals": probe.interactionDeferrals,
+            "missingDrawable": probe.missingDrawable,
             "unorderedPresentations": probe.unordered, "thermalEnd": ProcessInfo.processInfo.thermalState.rawValue,
             "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled
         ]

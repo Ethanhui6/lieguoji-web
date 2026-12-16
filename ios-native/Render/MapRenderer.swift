@@ -191,7 +191,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var nextDrawableMs = [Double](), resumeMs = [Double]()
         var combinedRequests = 0, pendingAcquisitions = 0, pendingGPU = 0, pendingPresentation = 0
         var lastPresent: CFTimeInterval = 0
-        var saturated = 0, unordered = 0, missingDrawable = 0
+        var saturated = 0, interactionDeferrals = 0, unordered = 0, missingDrawable = 0
         var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
         var screenHz = 0
     }

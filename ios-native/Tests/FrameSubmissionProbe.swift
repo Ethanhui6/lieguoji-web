@@ -17,6 +17,19 @@ struct FrameSubmissionProbe {
             precondition(gate.begin())
             precondition(!gate.consumeWake())
             for _ in 0..<3 { precondition(!gate.finish()) }
+            // A queued idle wake must not let an interaction run ahead.
+            precondition(gate.begin() && gate.begin() && gate.begin() && !gate.begin())
+            precondition(gate.finish() && !gate.begin(interactive: true))
+            precondition(!gate.consumeWake() && gate.awaitingCapacity)
+            precondition(gate.finish() && gate.consumeWake() && !gate.awaitingCapacity)
+            precondition(gate.begin(interactive: true) && !gate.begin(interactive: true))
+            // Releasing the gesture allows the regular three-slot path again.
+            precondition(gate.begin() && !gate.awaitingCapacity)
+            for _ in 0..<3 { precondition(!gate.finish()) }
+            precondition(gate.begin() && gate.begin() && gate.begin())
+            for _ in 0..<48 { precondition(!gate.begin(interactive: true)) }
+            DispatchQueue.concurrentPerform(iterations: 3) { _ in gate.finish() }
+            precondition(gate.consumeWake() && !gate.consumeWake())
             // A missing drawable must release its slot immediately.
             precondition(gate.begin())
             precondition(!gate.finish())

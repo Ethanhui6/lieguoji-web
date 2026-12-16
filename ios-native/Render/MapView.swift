@@ -1089,9 +1089,8 @@ struct MapView: UIViewRepresentable {
             }
             placeSpot()
         }
-        /// v16.0.0 零主线程 GPU 阻塞满帧滑屏：
-        /// 当纯 Metal `metalLabels` 启用时（国名、城名、军牌全在同一个 Metal RenderPass 内原子绘制），彻底废除会触发主线程
-        /// `waitUntilScheduled()` 卡顿的 `presentsWithTransaction = true`，全速走异步三缓冲 120Hz ProMotion 提帧，拖屏顺滑度直接飙升 3×！
+        /// Metal 文字与地图在同一帧绘制，移动中限制在途帧数。
+        /// UIKit 文字仍需同事务提交，避免屏幕上的地名与地点分离。
         private func syncPresentCameraFrame(skipLabels: Bool, purePan: Bool = false, forceSync: Bool = false, fromLayout: Bool = false, forceAsyncRedraw: Bool = false) {
             guard let renderer, let mtk else { return }
             let vpSize = mtk.bounds.size
@@ -1837,7 +1836,7 @@ struct MapView: UIViewRepresentable {
             let waking = link == nil || linkPace != .full
             startLink()
             if let link { pace(link, to: .full) }
-            if waking && !isDrawingInline && renderer?.surface.isAcquiring != true {
+            if waking && !isDrawingInline && renderer?.surface.isAwaitingFrame != true {
                 consumeGesture(pending)
             }
         }
@@ -1982,7 +1981,7 @@ struct MapView: UIViewRepresentable {
                 return
             }
             let revealing = advanceReveal()
-            let waiting = renderer?.surface.isAcquiring == true
+            let waiting = renderer?.surface.isAwaitingFrame == true
             if let pending = pendingCamera {
                 pace(l, to: .full)
                 // Gesture recognizers accumulate against pendingCamera.

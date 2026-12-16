@@ -6,19 +6,29 @@ import Foundation
 final class FrameSubmissionGate: @unchecked Sendable {
     private let lock = NSLock()
     private var available = 3
-    private var missed = false
+    // While the camera is moving there may be one frame on the GPU
+    // and one in preparation. Keep the third slot for stationary scenes.
+    private var slotsNeeded = 0
     private var queued = false
 
-    func begin() -> Bool {
+    var awaitingCapacity: Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard available > 0 else {
-            missed = true
+        return slotsNeeded > 0
+    }
+
+    func begin(interactive: Bool = false) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        // A new request supersedes even a queued wake for the old limit.
+        queued = false
+        let required = interactive ? 2 : 1
+        guard available >= required else {
+            slotsNeeded = required
             return false
         }
         available -= 1
-        missed = false
-        queued = false
+        slotsNeeded = 0
         return true
     }
 
@@ -29,8 +39,8 @@ final class FrameSubmissionGate: @unchecked Sendable {
         defer { lock.unlock() }
         precondition(available < 3)
         available += 1
-        guard missed, !queued else { return false }
-        missed = false
+        guard slotsNeeded > 0, available >= slotsNeeded, !queued else { return false }
+        slotsNeeded = 0
         queued = true
         return true
     }

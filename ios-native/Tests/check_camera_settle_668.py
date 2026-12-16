@@ -68,7 +68,7 @@ source = [
     }
     final class Renderer {
         var surface: Renderer { self }
-        var isAcquiring = false, settlementLayout: Int?
+        var isAwaitingFrame = false, settlementLayout: Int?
         var camera = initial, metalLabels: Sink? = Sink(), reveal = 1.0
     }
     struct Pan { func stop() {} }

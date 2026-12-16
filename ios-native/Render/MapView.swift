@@ -470,6 +470,14 @@ struct MapView: UIViewRepresentable {
             let initialReveal = controller.revealNow ?? controller.reveal
             renderer?.setReveal(initialReveal)
             mtkView.delegate = renderer
+            renderer?.captureView = mtkView
+            if let renderer, renderer.metalLabels != nil {
+                renderer.surface.configure(mtkView) { [weak self] in
+                    guard let self else { return false }
+                    return self.canPresent && !self.presentationSuspended &&
+                        self.controller.isSyncOwner(self, worldID: self.worldID)
+                }
+            }
             renderer?.onDraw = { [weak self] t, drawSeconds in self?.frameDrawn(t, drawSeconds: drawSeconds) }
             renderer?.onOpeningFrame = { [weak self] timestamp, presented in
                 guard let self, self.controller.activeWorldID == self.worldID,
@@ -662,12 +670,15 @@ struct MapView: UIViewRepresentable {
                 sheetThrottled = true
 
                 if controller.sheetCoversMap {
+                    renderer?.invalidateSurface()
+                    // A static camera can still be waiting for its final drawable.
+                    // Thawing into a half sheet must repaint even without a live link.
+                    pendingFlushAfterSheet = true
                     mapFrozenForSheet = true
                     effects.setPaused(true)
                     stopFrameLink()
                     if isFlinging {
                         panMotion.stop()
-                        pendingFlushAfterSheet = true
                         settleLabels()
                     }
                     mtk?.isPaused = true
@@ -769,6 +780,7 @@ struct MapView: UIViewRepresentable {
             }
             presentationSuspended = suspended
             if suspended {
+                renderer?.invalidateSurface(release: true)
                 mapFrozenForSheet = true
                 pendingFlushAfterSheet = true
                 stopFrameLink()
@@ -843,7 +855,11 @@ struct MapView: UIViewRepresentable {
             if mtk.frame != b || lastOverlayFullBounds != b {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                if mtk.frame != b { mtk.frame = b }
+                if mtk.frame != b {
+                    renderer.invalidateSurface()
+                    mtk.frame = b
+                }
+                renderer.surface.resizeIfIdle(mtk)
                 lastOverlayFullBounds = b
                 overlayCanvas.transform = .identity
                 overlayAnchorCamera = nil
@@ -2275,7 +2291,12 @@ struct MapView: UIViewRepresentable {
                 Energy.load = Double(controller.play.simLoad) / 100
                 EffectsView.fps = controller.play.effectFPS
                 let scale = min(DisplayScreenMetrics.scale, controller.play.renderScale)
-                if let mtk, mtk.contentScaleFactor != scale { mtk.contentScaleFactor = scale; dirty = true }
+                if let mtk, mtk.contentScaleFactor != scale {
+                    renderer.invalidateSurface()
+                    mtk.contentScaleFactor = scale
+                    renderer.surface.resizeIfIdle(mtk)
+                    dirty = true
+                }
                 if controller.play != appliedPlay {
                     appliedPlay = controller.play
                     if !mapFrozenForSheet {

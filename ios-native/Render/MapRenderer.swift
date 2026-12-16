@@ -187,8 +187,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     final class FrameProbe {
         var encode = [Double](), wash = [Double](), gpu = [Double](), presented = [Double](), recolor = [Double]()
         var drawableWait = [Double](), cpuDraw = [Double](), encodeEndToPresent = [Double]()
+        var gateMs = [Double](), workerQueueMs = [Double](), commandBufferMs = [Double]()
+        var nextDrawableMs = [Double](), resumeMs = [Double]()
+        var combinedRequests = 0, pendingAcquisitions = 0, pendingGPU = 0, pendingPresentation = 0
         var lastPresent: CFTimeInterval = 0
         var saturated = 0, unordered = 0, missingDrawable = 0
+        var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
         var screenHz = 0
     }
     static var frameProbe: FrameProbe?
@@ -656,6 +660,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
     /// v38.0.7 / v38.1.4 真实海上领土、战略商路/补给线与 GPU 战箭三缓冲持久化显存池（帧内 0 次 device.makeBuffer）。
     let submissions = FrameSubmissionGate()
+    let surface = InteractiveRenderSurface()
+    weak var captureView: MTKView?
+    var captureRequest: UUID?
+    var confirmedCapture: (id: UUID, camera: MapCamera)?
+    func invalidateSurface(release: Bool = false) {
+        captureRequest = nil
+        confirmedCapture = nil
+        surface.invalidate(release: release)
+    }
     var sampledGesture: CFTimeInterval?
     func recordGesture(_ time: CFTimeInterval) {
         if sampledGesture == nil { sampledGesture = time }
@@ -1317,6 +1330,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
+        invalidateSurface(release: true)
         settlementGrowth = SettlementBatchGrowth()
         placedCities.removeAll()
         cancelSettlementRoutesBuild()

@@ -1,0 +1,242 @@
+"""Run production drawable coordination with stand-ins for queues, views and render targets."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1] / "Render"
+source = (root / "InteractiveRenderSurface.swift").read_text(encoding="utf8")
+source = source[source.index("extension MapRenderer"): ]
+source = source.replace("DispatchQueue", "TestQueue").replace(".private", ".gpuPrivate")
+stubs = r"""
+import Foundation
+func CACurrentMediaTime() -> Double { ProcessInfo.processInfo.systemUptime }
+func autoreleasepool(_ body: () -> Void) { body() }
+enum PerfLog { static let stages = Trace() }
+class Trace { func recordGPUBackpressure() {} }
+class TestQueue {
+    enum QoS { case userInteractive }
+    static var work = [() -> Void](), deliveries = [() -> Void]()
+    static let main = TestQueue(label: "main", qos: .userInteractive)
+    static var busy = false
+    init(label: String, qos: QoS) {}
+    func async(_ body: @escaping () -> Void) {
+        if self === Self.main { Self.deliveries.append(body) } else { Self.work.append(body) }
+    }
+    static func advance() {
+        precondition(work.count == 1 && deliveries.isEmpty)
+        busy = true
+        work.removeFirst()()
+        busy = false
+        precondition(deliveries.count == 1)
+        deliveries.removeFirst()()
+    }
+}
+enum MTLPixelFormat { case bgra8Unorm, depth16Unorm }
+enum State { case foregroundActive, background }
+class UIWindow { var windowScene: Scene? = Scene() }
+class Scene { var activationState = State.foregroundActive }
+class MTKView {
+    var layer: AnyObject = CAMetalLayer()
+    var depthStencilPixelFormat = MTLPixelFormat.depth16Unorm
+    var colorPixelFormat = MTLPixelFormat.bgra8Unorm
+    var sampleCount = 2, autoResizeDrawable = true, presentsWithTransaction = false
+    var contentScaleFactor: CGFloat = 2
+    var bounds = CGRect(x: 0, y: 0, width: 310, height: 600)
+    var drawableSize = CGSize.zero { didSet { (layer as! CAMetalLayer).size = drawableSize } }
+    var device: Device? = Device()
+    var clearColor = "paper"
+    var window: UIWindow? = UIWindow()
+    weak var delegate: MapRenderer?
+    var wakes = 0
+    func setNeedsDisplay() { wakes += 1 }
+}
+class MTLTexture {
+    var width: Int, height: Int, pixelFormat: MTLPixelFormat
+    var sampleCount = 1
+    init(_ w: Int, _ h: Int, _ f: MTLPixelFormat = .bgra8Unorm) {
+        width = w; height = h; pixelFormat = f
+    }
+}
+class CAMetalDrawable {
+    let texture: MTLTexture
+    init(_ size: CGSize) { texture = MTLTexture(Int(size.width), Int(size.height)) }
+}
+class CAMetalLayer {
+    var fail = false, reads = 0
+    var size = CGSize.zero
+    func nextDrawable() -> CAMetalDrawable? {
+        precondition(TestQueue.busy)
+        reads += 1
+        return fail ? nil : CAMetalDrawable(size)
+    }
+}
+class Queue {
+    func makeCommandBuffer() -> Int? { precondition(TestQueue.busy); return 1 }
+}
+class MTLTextureDescriptor: MTLTexture {
+    enum Kind { case type2D, type2DMultisample }
+    enum Usage { case renderTarget }
+    enum Storage { case memoryless, gpuPrivate }
+    var textureType = Kind.type2D, usage = Usage.renderTarget, storageMode = Storage.gpuPrivate
+    static func texture2DDescriptor(pixelFormat: MTLPixelFormat, width: Int, height: Int, mipmapped: Bool) -> MTLTextureDescriptor {
+        MTLTextureDescriptor(width, height, pixelFormat)
+    }
+}
+class Device {
+    var fail = false, allocations = 0
+    func makeTexture(descriptor: MTLTextureDescriptor) -> MTLTexture? {
+        precondition(!TestQueue.busy)
+        allocations += 1
+        return fail ? nil : descriptor
+    }
+}
+class Attachment {
+    var texture: MTLTexture?, resolveTexture: MTLTexture?
+    enum Store { case multisampleResolve, store }
+    enum Load { case clear }
+    var storeAction = Store.store, loadAction = Load.clear
+    var clearColor = ""
+}
+class MTLRenderPassDescriptor {
+    var colorAttachments: [Attachment?] = [Attachment()]
+    var depthAttachment = Attachment()
+}
+class MapRenderer {
+    class FrameProbe {
+        var attachmentFallbacks = 0, combinedRequests = 0, pendingAcquisitions = 0, saturated = 0, missingDrawable = 0
+        var gateMs = [Double](), workerQueueMs = [Double](), commandBufferMs = [Double]()
+        var nextDrawableMs = [Double](), resumeMs = [Double]()
+    }
+    let submissions = FrameSubmissionGate()
+    let queue = Queue()
+    var released = false, draws = 0, camera = 0, lastCamera = -1
+    weak var captureView: MTKView?
+    var captureRequest: UUID?
+    var confirmedCapture: (id: UUID, camera: Int)?
+    func encodeFrame(in view: MTKView, pass: MTLRenderPassDescriptor, drawable: CAMetalDrawable, buffer: Int,
+                     probe: FrameProbe?, started: Double, wait: Double, backgroundWait: Double) {
+        precondition(!TestQueue.busy && probe?.pendingAcquisitions == 0)
+        let depth = pass.depthAttachment.texture!, color = pass.colorAttachments[0]!
+        precondition(depth.width == drawable.texture.width && depth.height == drawable.texture.height)
+        precondition(depth.pixelFormat == .depth16Unorm && color.clearColor == view.clearColor)
+        precondition(depth.sampleCount == view.sampleCount && color.texture?.sampleCount == view.sampleCount)
+        if view.sampleCount == 2 {
+            precondition(color.storeAction == .multisampleResolve && color.resolveTexture === drawable.texture)
+        } else {
+            precondition(color.storeAction == .store && color.texture === drawable.texture)
+        }
+        lastCamera = camera
+        draws += 1
+        submissions.finish()
+    }
+}
+"""
+checks = r"""
+@main enum Check {
+    @MainActor static func main() async {
+        let owner = MapRenderer(), screen = MTKView()
+        owner.captureView = screen
+        screen.delegate = owner
+        let id = UUID()
+        let pending = Task { @MainActor in await owner.currentCaptureWindow(id: id) }
+        while owner.captureRequest == nil { await Task.yield() }
+        owner.confirmedCapture = (id, owner.camera)
+        owner.camera += 1
+        for _ in 0..<100 where screen.wakes < 2 { try? await Task.sleep(nanoseconds: 2_000_000) }
+        precondition(screen.wakes == 2 && owner.confirmedCapture == nil)
+        owner.confirmedCapture = (id, owner.camera)
+        let confirmed = await pending.value
+        precondition(confirmed === screen.window && owner.captureRequest == nil)
+        let rotated = Task { @MainActor in await owner.currentCaptureWindow(id: UUID()) }
+        while owner.captureRequest == nil { await Task.yield() }
+        screen.bounds.size.width += 1
+        let wrongSize = await rotated.value
+        precondition(wrongSize == nil && owner.captureRequest == nil)
+        let stopped = Task { @MainActor in await owner.currentCaptureWindow(id: UUID()) }
+        while owner.captureRequest == nil { await Task.yield() }
+        stopped.cancel()
+        let cancelled = await stopped.value
+        precondition(cancelled == nil && owner.captureRequest == nil)
+        print("PASS capture rejects stale camera, rotation and cancellation")
+        for samples in [1, 2] {
+            let view = MTKView(), surface = InteractiveRenderSurface(), renderer = MapRenderer()
+            view.sampleCount = samples
+            view.delegate = renderer
+            var visible = true
+            let full = view.bounds
+            view.bounds = .zero
+            surface.configure(view) { visible }
+            precondition(view.drawableSize == .zero)
+            view.bounds = full
+            surface.resizeIfIdle(view)
+            precondition(view.drawableSize.width == 620)
+            let probe = MapRenderer.FrameProbe()
+            let layer = view.layer as! CAMetalLayer
+            @MainActor func request() { precondition(surface.request(in: view, renderer: renderer, probe: probe)) }
+            for n in 1...500 { renderer.camera = n; request() }
+            precondition(layer.reads == 0 && probe.pendingAcquisitions == 1 && probe.combinedRequests == 499)
+            TestQueue.advance()
+            precondition(renderer.lastCamera == 500 && renderer.draws == 1)
+            request(); TestQueue.advance()
+            precondition(view.device!.allocations == samples)
+            request()
+            surface.invalidate()
+            view.bounds.size.width = 600
+            surface.resizeIfIdle(view)
+            precondition(view.drawableSize.width == 620)
+            request()
+            TestQueue.advance()
+            precondition(view.wakes == 1 && renderer.draws == 2)
+            request(); TestQueue.advance()
+            precondition(renderer.draws == 3 && view.drawableSize.width == 1200)
+            request(); visible = false; surface.invalidate(release: true); TestQueue.advance()
+            request()
+            precondition(TestQueue.work.isEmpty && renderer.draws == 3)
+            visible = true
+            request()
+            view.window?.windowScene?.activationState = .background
+            TestQueue.advance()
+            precondition(renderer.draws == 3)
+            view.window?.windowScene?.activationState = .foregroundActive
+            layer.fail = true
+            request(); TestQueue.advance(); request(); TestQueue.advance()
+            precondition(view.wakes == 2 && probe.missingDrawable == 2)
+            layer.fail = false
+            request(); TestQueue.advance()
+            precondition(renderer.draws == 4)
+            request()
+            view.presentsWithTransaction = true
+            request()
+            TestQueue.advance()
+            precondition(renderer.draws == 4 && view.wakes == 3)
+            precondition(!surface.request(in: view, renderer: renderer, probe: probe))
+            precondition(TestQueue.work.isEmpty)
+            view.presentsWithTransaction = false
+            surface.didEncode(false, in: view)
+            surface.didEncode(false, in: view)
+            precondition(view.wakes == 4)
+            surface.didEncode(true, in: view)
+            surface.didEncode(false, in: view)
+            precondition(view.wakes == 5)
+            surface.invalidate(release: true)
+            view.device!.fail = true
+            request(); TestQueue.advance()
+            precondition(probe.attachmentFallbacks == 1)
+            precondition(view.autoResizeDrawable && !surface.request(in: view, renderer: renderer, probe: probe))
+            precondition(renderer.submissions.begin() && renderer.submissions.begin() && renderer.submissions.begin())
+            precondition(!renderer.submissions.begin())
+            precondition(probe.pendingAcquisitions == 0 && TestQueue.work.isEmpty && TestQueue.deliveries.isEmpty)
+        }
+        print("PASS async acquire, latest camera, 1x/2x pass, reuse, rotation, freeze, background, retry, fallback and three slots")
+    }
+}
+"""
+with tempfile.TemporaryDirectory(prefix="lgj-surface-") as tmp:
+    swift = Path(tmp) / "Surface.swift"
+    exe = Path(tmp) / ("probe.exe" if os.name == "nt" else "probe")
+    swift.write_text(stubs + "\n" + source + "\n" + checks, encoding="utf8")
+    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-swift-version", "5", "-parse-as-library",
+                    str(root / "InteractiveRenderPacer.swift"), str(root / "FrameSubmissionGate.swift"),
+                    str(swift), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)

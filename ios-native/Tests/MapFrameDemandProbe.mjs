@@ -18,7 +18,9 @@ function body(source, start, end) {
 const stepEnd = '        // MARK: SwiftUI → map';
 const driftEnd = '\n    }\n}';
 const code = [
+    readFileSync('ios-native/Render/MapGestureMotion.swift', 'utf8').replace('import LieguojiCore', ''),
     'import Foundation\nextension FrameFixture {',
+    body(now, 'stopMotion(', '        private func wakeForGesture(').split('\n')[0],
     body(old, 'step(', stepEnd).replace('func step(', 'func oldStep('),
     body(old, 'driftStep(', driftEnd).replace('func driftStep(', 'func oldDriftStep('),
     body(now, 'stopFrameLink(', '        private func startLink('),

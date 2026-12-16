@@ -165,6 +165,7 @@ struct GameView: View {
     static let hudSpring = GiltMotion.sheetSnap
     @State private var shot: GameShotFile?
     @State private var shotTask: Task<Void, Never>?
+    @State private var shotID: UUID?
 
     init(model: GameModel) {
         self.model = model
@@ -299,6 +300,17 @@ struct GameView: View {
                 },
                 customSideWidth: $customSideWidth
             )
+            // MapView is a sibling. Hide all chrome, including toasts and the
+            // wallpaper exit chip, without removing the live game hierarchy.
+            .opacity(shotID == nil ? 1 : 0)
+            .allowsHitTesting(shotID == nil)
+            .accessibilityHidden(shotID != nil)
+            .overlay {
+                if let id = shotID {
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                        .onTapGesture { if shotID == id { shotTask?.cancel() } }
+                }
+            }
             .onChange(of: geo.size.width, initial: true) { _, newWidth in
                 mapViewportWidth = newWidth
                 if sideKey != nil { syncSheetFocusInsets(for: panel) }
@@ -361,6 +373,7 @@ struct GameView: View {
         }
         .onDisappear {
             shotTask?.cancel()
+            shotID = nil
             shotTask = nil
             GameFeel.shared.cancelScrollSound()
         }
@@ -595,23 +608,40 @@ struct GameView: View {
     /// 导出地图截图: the controls step aside for a moment, the screen is drawn to an image and shared.
     private func mapShot() {
         closePage()
-        withAnimation(Motion.fade) { wallpaper = true }
+        let id = UUID(), world = model.worldID, epoch = model.worldEpoch
         shotTask?.cancel()
+        withAnimation(Motion.fade) { shotID = id }
         shotTask = Task { @MainActor in
+            defer {
+                if shotID == id {
+                    withAnimation(Motion.fade) { shotID = nil }
+                }
+            }
+            // Leave the existing control fade intact. The subsequent frame
+            // confirmation prevents exporting an old surface after a busy zoom.
             try? await Task.sleep(nanoseconds: 600_000_000)
-            guard !Task.isCancelled else {
-                withAnimation(Motion.fade) { wallpaper = false }
+            guard !Task.isCancelled, shotID == id, panel == nil, !model.replayActive,
+                  world == model.worldID, epoch == model.worldEpoch else { return }
+            guard let renderer = controller.renderer?(),
+                  let window = await renderer.currentCaptureWindow(id: id) else {
+                if !Task.isCancelled, shotID == id, world == model.worldID, epoch == model.worldEpoch {
+                    say("地图仍在刷新，请稍后再试。")
+                }
                 return
             }
-            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-            var url: URL?
-            if let window {
-                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-                let file = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪地图.png")
-                if (try? image.pngData()?.write(to: file)) != nil { url = file }
+            guard !Task.isCancelled, shotID == id, world == model.worldID, epoch == model.worldEpoch,
+                  controller.renderer?() === renderer, panel == nil, !model.replayActive,
+                  window.rootViewController?.presentedViewController == nil else { return }
+            var drawn = false
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
-            withAnimation(Motion.fade) { wallpaper = false }
-            shot = url.map(GameShotFile.init)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪地图.png")
+            guard drawn, let data = image.pngData(), (try? data.write(to: file, options: .atomic)) != nil else {
+                say("未能保存这张地图，请重试。")
+                return
+            }
+            shot = GameShotFile(url: file)
         }
     }
 

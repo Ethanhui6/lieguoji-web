@@ -179,6 +179,7 @@ enum ShotTour {
             await wait(1.15)
             let timing = meter.measure()
             MapRenderer.frameProbe = prior
+            await Self.drain(probe)
             if let camera = c.renderer?()?.camera {
                 var row: [String: Any] = ["name": name, "x": camera.centerX, "y": camera.centerY,
                                           "scale": camera.scale, "link": timing,
@@ -1625,6 +1626,16 @@ enum ShotTour {
     }
     /// Main-thread frame gaps on the display link: average, 95th percentile, worst, and how many over
     /// 50 ms (a visible hitch).
+    /// Stop accepting new frames before draining. Late work remains attached
+    /// to its original capture, never the next camera or wash experiment.
+    @MainActor static func drain(_ probe: MapRenderer.FrameProbe) async {
+        let deadline = CACurrentMediaTime() + 0.5
+        while probe.pendingAcquisitions + probe.pendingGPU + probe.pendingPresentation > 0,
+              CACurrentMediaTime() < deadline, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+    }
+
     @MainActor static func renderReport(_ probe: MapRenderer.FrameProbe) -> [String: Any] {
         func distribution(_ values: [Double]) -> [String: Any] {
             FramePacingReport.stats(intervals: values, refreshHz: 0)
@@ -1633,6 +1644,13 @@ enum ShotTour {
         // samples as null, including simulators without a presented timestamp.
         return [
             "drawableWaitMs": distribution(probe.drawableWait),
+            "gateMs": distribution(probe.gateMs), "workerQueueMs": distribution(probe.workerQueueMs),
+            "commandBufferMs": distribution(probe.commandBufferMs), "nextDrawableMs": distribution(probe.nextDrawableMs),
+            "resumeMs": distribution(probe.resumeMs), "combinedRequests": probe.combinedRequests,
+            "pendingAcquisitions": probe.pendingAcquisitions, "pendingGPU": probe.pendingGPU,
+            "pendingPresentation": probe.pendingPresentation,
+            "asyncCommitted": probe.asyncCommitted, "syncCommitted": probe.syncCommitted,
+            "attachmentFallbacks": probe.attachmentFallbacks,
             "cpuDrawToEncodeEndMs": distribution(probe.cpuDraw),
             "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
             "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),

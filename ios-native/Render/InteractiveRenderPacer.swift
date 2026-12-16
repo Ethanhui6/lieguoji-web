@@ -1,0 +1,71 @@
+import Foundation
+
+/// 纯 Swift 交互取图协调状态机（主线程独占，无线程、无共享状态、无 UI/Metal 依赖）。
+/// 边界：仅管理单在途取图、请求合并、代次作废与最多一次空帧补画；不取图、不渲染、不阻塞。
+struct InteractiveRenderPacer: Sendable {
+    struct Ticket: Equatable, Sendable {
+        fileprivate let ownerID: UUID
+        fileprivate let id: UInt64
+        fileprivate let generation: UInt64
+    }
+
+    enum Action: Equatable, Sendable { case draw, retry, discard }
+
+    private let ownerID: UUID
+    private var generation: UInt64 = 0
+    private var nextTicketID: UInt64 = 0
+    private var activeTicket: Ticket?
+    private var hasPendingRequest = false
+    private var consecutiveEmptyCount = 0
+
+    var isAcquiring: Bool { activeTicket != nil }
+    init() { ownerID = UUID() }
+
+    /// 无在途任务时签发新票；已有在途任务时记录合并并返回 nil，始终最多单个进行中的取图。
+    mutating func request() -> Ticket? {
+        if activeTicket != nil {
+            hasPendingRequest = true
+            return nil
+        }
+        nextTicketID &+= 1
+        let ticket = Ticket(ownerID: ownerID, id: nextTicketID, generation: generation)
+        activeTicket = ticket
+        hasPendingRequest = false
+        return ticket
+    }
+
+    /// 冻结、换局或画布变化时作废待回任务与此前合并；不抢占在途任务，也不提前释放 isAcquiring。
+    mutating func invalidate() {
+        generation &+= 1
+        hasPendingRequest = false
+        consecutiveEmptyCount = 0
+    }
+
+    /// 结算取图结果：无关旧票或重复回调直接丢弃且不改状态；隐身丢弃含合并的全部请求；
+    /// 已作废仅在作废后另有合并且可见时 .retry；有效可用则 .draw 并吸收合并；连续第二次空结果停止。
+    /// 返回 .retry 时不会自动持有新任务，由调用方下一次异步 request() 发起。
+    mutating func finish(_ ticket: Ticket, available: Bool, visible: Bool) -> Action {
+        guard activeTicket == ticket else { return .discard }
+        let hadPendingRequest = hasPendingRequest
+        activeTicket = nil
+        hasPendingRequest = false
+        guard visible else {
+            consecutiveEmptyCount = 0
+            return .discard
+        }
+        if ticket.generation != generation {
+            return hadPendingRequest ? .retry : .discard
+        }
+        if available {
+            consecutiveEmptyCount = 0
+            return .draw
+        }
+        guard consecutiveEmptyCount == 0 else {
+            // 本轮已用完一次补画，下一次外部输入获得独立的预算。
+            consecutiveEmptyCount = 0
+            return .discard
+        }
+        consecutiveEmptyCount = 1
+        return .retry
+    }
+}

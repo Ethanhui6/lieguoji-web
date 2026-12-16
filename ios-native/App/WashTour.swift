@@ -68,12 +68,13 @@ extension ShotTour {
             }
             return count
         }
-        func stop() -> [String: Any] {
+        func stop() async -> [String: Any] {
             link?.invalidate(); link = nil
             let s = gaps.sorted()
             func q(_ p: Int) -> Double { s.isEmpty ? 0 : s[min(s.count - 1, s.count * p / 100)] }
             let probe = MapRenderer.frameProbe
             MapRenderer.frameProbe = nil
+            if let probe { await ShotTour.drain(probe) }
             func stats(_ x: [Double]) -> [String: Double] {
                 let v = x.sorted(); guard !v.isEmpty else { return ["samples": 0] }
                 return ["samples": Double(v.count), "averageMs": v.reduce(0, +) / Double(v.count), "p95Ms": v[min(v.count - 1, v.count * 95 / 100)], "maxMs": v.last!]
@@ -161,7 +162,7 @@ extension ShotTour {
         // 6 B 路解围撤走：墨慢慢褪去。
         sieges[chain[3]] = nil; holding = nil
         await drive(2.5) { k in armyB = along([centre(chain[3]), centre(chain[0])], k) }
-        var out = recorder.stop()
+        var out = await recorder.stop()
         out["sweepActiveLeft"] = c.renderer?()?.sweep?.active.count ?? -1
         // 全部停战时依然绘制正在淡出的墨。
         if let renderer = c.renderer?(), let snapshot = renderer.ink?.snapshot {
@@ -208,7 +209,7 @@ extension ShotTour {
             c.objectWillChange.send()
             await wait(0.1)
         }
-        var heavy = stress.stop()
+        var heavy = await stress.stop()
         heavy["provinces"] = crowd.count
         out["stress"] = heavy
         // 收尾：恢复归属与演示开关。

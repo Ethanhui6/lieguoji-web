@@ -31,7 +31,8 @@ final class FrameFixture {
     var mtk: Surface? = Surface(), renderer: Surface? = Surface()
     var controller = Controller(), camera = MapCamera(centerX: 800, centerY: 450, scale: 12)
     let bounds = 0.1...40.0, mapSize = (1600.0, 900.0), viewport = (390.0, 844.0), scrollEdgeMargin = 26.0
-    var animation: (from: MapCamera, to: MapCamera, start: Double, duration: Double)?
+    var animation: MapCameraFlight?
+    var panMotion = MapPanMotion()
     var pendingCamera: MapCamera?, pendingPurePan = false, firstGestureSample: Double?
     var link: CADisplayLink?, drift: CADisplayLink?, appliedFrameRange: Int?
     var linkPace = Pace.full, driftFrame = 0, velocity = CGPoint.zero

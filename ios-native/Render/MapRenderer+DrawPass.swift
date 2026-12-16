@@ -43,28 +43,54 @@ extension MapRenderer {
         ready(time, presented)
     }
 
-    func draw(in view: MTKView) {
-        let tDrawStart = CACurrentMediaTime()
-        defer { PerfLog.stages.record(.draw, ms: (CACurrentMediaTime() - tDrawStart) * 1000) }
+    @MainActor func draw(in view: MTKView) {
         guard !released else { return }
         let size = view.bounds.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         lastViewportSize = size
-        let tWait = CACurrentMediaTime()
         let probe = Self.frameProbe
+        if surface.request(in: view, renderer: self, probe: probe) { return }
+
+        // UIKit labels have to present in the same transaction as their map.
+        let started = CACurrentMediaTime()
         guard submissions.begin() else {
             PerfLog.stages.recordGPUBackpressure()
             probe?.saturated += 1
             return
         }
-        var submitted = false
-        defer { if !submitted { submissions.finish() } }
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buffer = queue.makeCommandBuffer() else {
+        let allowed = CACurrentMediaTime()
+        probe?.gateMs.append((allowed - started) * 1000)
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else {
+            submissions.finish()
             probe?.missingDrawable += 1
             return
         }
-        let waitMs = (CACurrentMediaTime() - tWait) * 1000
+        let acquired = CACurrentMediaTime()
+        probe?.nextDrawableMs.append((acquired - allowed) * 1000)
+        guard let buffer = queue.makeCommandBuffer() else {
+            submissions.finish()
+            probe?.missingDrawable += 1
+            return
+        }
+        let ready = CACurrentMediaTime()
+        probe?.commandBufferMs.append((ready - acquired) * 1000)
+        encodeFrame(in: view, pass: pass, drawable: drawable, buffer: buffer, probe: probe,
+                    started: started, wait: ready - started, backgroundWait: nil)
+    }
+
+    // Both paths own exactly one submission slot on entry. Only a committed
+    // buffer transfers responsibility for it to the GPU completion callback.
+    @MainActor func encodeFrame(in view: MTKView, pass: MTLRenderPassDescriptor, drawable: CAMetalDrawable,
+                     buffer: MTLCommandBuffer, probe: FrameProbe?, started tDrawStart: CFTimeInterval,
+                     wait: CFTimeInterval, backgroundWait: CFTimeInterval?) {
+        defer { PerfLog.stages.record(.draw, ms: (CACurrentMediaTime() - tDrawStart) * 1000) }
+        var submitted = false
+        defer {
+            if !submitted { submissions.finish() }
+            surface.didEncode(submitted, in: view)
+        }
+        let size = view.bounds.size
+        let waitMs = wait * 1000
         PerfLog.stages.record(.gpuWait, ms: waitMs)
         if let probe {
             probe.drawableWait.append(waitMs)
@@ -244,13 +270,16 @@ extension MapRenderer {
                 rebuildArmies(at: armyFramePending ? max(legStart, frameTime) : frameTime)
             }
         }
-        metalLabels?.flushMipmapsIfNeeded(commandBuffer: buffer, now: frameTime)
+        let refreshedGlyphs = metalLabels?.flushMipmapsIfNeeded(commandBuffer: buffer, now: frameTime) == true
 
         // 深度缓冲纯片上 SRAM 暂态使用（.dontCare 零 DRAM 带宽写回）
         pass.depthAttachment.clearDepth = 1.0
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .dontCare
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else {
+            if refreshedGlyphs { metalLabels?.retryMipmapFlush() }
+            return
+        }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
 
         // 只有露出画心外缘时才绘制背景。
@@ -809,19 +838,22 @@ extension MapRenderer {
             probe.cpuDraw.append((encodedAt - tDrawStart) * 1000)
             let encodeMs = (encodedAt - now) * 1000
             if encodeMs.isFinite && encodeMs >= 0 { probe.encode.append(encodeMs) }
+            probe.pendingGPU += 1
             buffer.addCompletedHandler { [weak probe] b in
                 let g = (b.gpuEndTime - b.gpuStartTime) * 1000
-                guard g.isFinite && g >= 0 else { return }
                 DispatchQueue.main.async { [weak probe] in
-                    probe?.gpu.append(g)
+                    probe?.pendingGPU -= 1
+                    if g.isFinite && g >= 0 { probe?.gpu.append(g) }
                 }
             }
             #if !targetEnvironment(simulator)
+            probe.pendingPresentation += 1
             drawable.addPresentedHandler { [weak probe] d in
                 let t = d.presentedTime
-                guard t.isFinite && t > 0 else { return }
                 DispatchQueue.main.async { [weak probe] in
                     guard let probe else { return }
+                    probe.pendingPresentation -= 1
+                    guard t.isFinite && t > 0 else { return }
                     guard t > probe.lastPresent else { probe.unordered += 1; return }
                     if t >= encodedAt { probe.encodeEndToPresent.append((t - encodedAt) * 1000) }
                     if probe.lastPresent > 0 { probe.presented.append((t - probe.lastPresent) * 1000) }
@@ -837,6 +869,25 @@ extension MapRenderer {
             drawable.addPresentedHandler { presented in
                 let time = presented.presentedTime
                 if time > 0 { PerfLog.stages.record(.gestureToPresent, ms: (time - sample) * 1000) }
+            }
+            #endif
+        }
+        if let id = captureRequest, confirmedCapture?.id != id || confirmedCapture?.camera != camera {
+            let painted = camera
+            let pixels = view.drawableSize
+            let confirm = { [weak self, weak view] in
+                guard let self, let view, !self.released, self.captureRequest == id,
+                      self.captureView === view, view.delegate === self, view.drawableSize == pixels,
+                      self.camera == painted else { return }
+                self.confirmedCapture = (id, painted)
+            }
+            #if targetEnvironment(simulator)
+            buffer.addCompletedHandler { result in
+                if result.status == .completed { DispatchQueue.main.async { confirm() } }
+            }
+            #else
+            drawable.addPresentedHandler { d in
+                if d.presentedTime > 0 { DispatchQueue.main.async { confirm() } }
             }
             #endif
         }
@@ -864,6 +915,8 @@ extension MapRenderer {
             buffer.present(drawable)
             buffer.commit()
         }
+        if backgroundWait == nil { probe?.syncCommitted += 1 }
+        else { probe?.asyncCommitted += 1 }
         // v16.1.0：按合并节拍安排单次闲时 Mipmap 补帧（绝不忙等 120Hz 空转，也不连续帧触发 16MB GPU Blit）
         if let ml = metalLabels, ml.hasDirtyMipmaps && !ml.isInteracting && !mipmapFollowUpScheduled {
             mipmapFollowUpScheduled = true
@@ -881,6 +934,6 @@ extension MapRenderer {
             }
         }
         let finished = CACurrentMediaTime()
-        onDraw?(finished, finished - tDrawStart)
+        onDraw?(finished, finished - tDrawStart + (backgroundWait ?? 0))
     }
 }

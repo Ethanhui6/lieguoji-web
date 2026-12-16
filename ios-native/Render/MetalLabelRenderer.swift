@@ -390,7 +390,8 @@ final class MetalLabelRenderer {
     var revealAlpha: Float = 1.0
     /// v16.0.0：手势拖屏/双指缩放/惯性滑行期间严格禁止 CoreText 光栅化与 16MB Mipmap 全图重建，锁定满帧丝滑手感！
     var isInteracting: Bool = false
-    var hasDirtyMipmaps: Bool { atlasDirtyMipmaps }
+    private var blitUnavailable = false
+    var hasDirtyMipmaps: Bool { atlasDirtyMipmaps && !blitUnavailable }
 
     var isAnimating: Bool {
         let now = CACurrentMediaTime()
@@ -1157,17 +1158,28 @@ final class MetalLabelRenderer {
     }
 
     /// 若本帧有新汉字入图集且不在交互拖拽中，在开始 RenderPass 之前由 BlitEncoder 合并生成硬件 Mipmap（v16.1.0 合并限频 ≥0.28s 或满 16 字，彻底消除连续帧 16MB GPU 停顿）。
-    func flushMipmapsIfNeeded(commandBuffer: MTLCommandBuffer, now: CFTimeInterval = CACurrentMediaTime()) {
-        guard atlasDirtyMipmaps, !isInteracting else { return }
+    func flushMipmapsIfNeeded(commandBuffer: MTLCommandBuffer, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        guard atlasDirtyMipmaps, !isInteracting else { return false }
         let elapsed = now - lastMipmapFlushAt
-        guard lastMipmapFlushAt == 0 || dirtyGlyphCount >= 16 || elapsed >= 0.28 else { return }
-        atlasDirtyMipmaps = false
+        guard lastMipmapFlushAt == 0 || dirtyGlyphCount >= 16 || elapsed >= 0.28 else { return false }
         dirtyGlyphCount = 0
         lastMipmapFlushAt = now
-        if let blit = commandBuffer.makeBlitCommandEncoder() {
-            blit.generateMipmaps(for: atlasTexture)
-            blit.endEncoding()
+        guard let blit = commandBuffer.makeBlitCommandEncoder() else {
+            // Wait for a real redraw. Repeated allocation failures must not wake an idle map.
+            blitUnavailable = true
+            return false
         }
+        blitUnavailable = false
+        blit.generateMipmaps(for: atlasTexture)
+        blit.endEncoding()
+        atlasDirtyMipmaps = false
+        return true
+    }
+
+    // A blit recorded into an uncommitted frame never reaches the GPU.
+    func retryMipmapFlush() {
+        atlasDirtyMipmaps = true
+        lastMipmapFlushAt = 0
     }
 
     /// 距离下一次合并 Mipmap 刷新所需的等待时间（0 表示下一帧即可立即刷）。

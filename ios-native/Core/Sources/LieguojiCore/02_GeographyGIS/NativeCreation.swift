@@ -905,7 +905,14 @@ public enum NativeCreation {
                     guard reachable.contains(nearest.id), shoreGroup[nearest.id] == shoreGroup[face.id],
                           !lakes.blocks(point, TravelPoint(x: nearest.center.x / scale, y: nearest.center.y / scale)) else { return false }
                 }
-                return !lakes.blocks(point, TravelPoint(x: face.center.x / scale, y: face.center.y / scale))
+                guard !lakes.blocks(point, TravelPoint(x: face.center.x / scale, y: face.center.y / scale)) else { return false }
+                if isCapital, let field = RegionalPlayfield.current {
+                    for p in [point, rendered] {
+                        guard let ll = field.projection.coordinates(x: p.x, y: p.y, width: width, height: height),
+                              field.coast.surface(lon: ll.lon, lat: ll.lat) == .land else { return false }
+                    }
+                }
+                return true
             }
             var bestPoint: TravelPoint?
             var bestDistance = Double.infinity
@@ -1014,7 +1021,7 @@ public enum NativeCreation {
     ) throws -> OpeningResult? {
         try cancelFlag?.throwIfCancelled()
         let surface = knownSurface ?? Climate.surface(doc, elevations: heights, config: climateConfig)
-        let regions: [Regions.Region]
+        var regions: [Regions.Region]
         let partFaces: [Regions.Face]
         var layout: (seeds: [Int], owners: [Int])
         let admin = o.historicalScenario.flatMap {
@@ -1324,6 +1331,10 @@ public enum NativeCreation {
                         layout.seeds[nation] = candidate
                     }
                 }
+            }
+            if importedOwnerMask == nil {
+                Regions.alignCapitalFaces(&regions, faces: partFaces, coverage: &coverage,
+                                          field: field, scenario: sc, seeds: &layout.seeds, owners: layout.owners, doc: doc)
             }
             regionalCells = coverage
         }

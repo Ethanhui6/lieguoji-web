@@ -69,6 +69,7 @@ public struct RegionalPlayfield: Sendable {
         let pitch = sqrt(doc.width * doc.height / Double(n))
         var reserved = Set<Int>()
         var capitalCells = [Int: Int]()
+        var drySeats = [Int: SIMD2<Double>]()
         func pin(_ lon: Double, _ lat: Double, owner: Int?, isCapital: Bool = false,
                  preserveSite: Bool = false) {
             guard let point = p.point(lon: lon, lat: lat, width: doc.width, height: doc.height) else { return }
@@ -95,7 +96,10 @@ public struct RegionalPlayfield: Sendable {
                 owners[i] = index
                 density[i] = max(10, density[i])
                 reserved.insert(i)
-                if isCapital { capitalCells[owner] = i }
+                if isCapital {
+                    capitalCells[owner] = i
+                    if dry { drySeats[i] = SIMD2(point.x, point.y) }
+                }
             }
         }
         RegionalHistoricalExtent.excludeDPRK(scenario, atlas: atlas, projection: p, document: doc, owners: &owners)
@@ -117,12 +121,46 @@ public struct RegionalPlayfield: Sendable {
                 pin(town.lon, town.lat, owner: jp, preserveSite: true)
             }
         }
+        fitCoastalSeats(drySeats, document: doc, heights: &elevation)
         let gis = grid == nil ? nil : HistoricalBasemaps.BakedScenarioGIS(
             id: scenario.id, region: region.rawValue, nationCount: scenario.nations.count,
             ownerMask: owners, popDensity: density)
         return Self(projection: p, coast: coast, capitalCells: capitalCells, heights: elevation, geography: gis, scenarioID: scenario.id)
     }
 
+    /// Clip mixed triangles against a verified dry capital. The scalar shoreline uses
+    /// height 20. Deep offshore samples can push its intersection inland, even across
+    /// the sole dry point of a small island. Adjust only the submerged side, keeping
+    /// every wet vertex below 20 and preserving both the land and sea edge topology.
+    private static func fitCoastalSeats(_ seats: [Int: SIMD2<Double>], document: TerrainDocument,
+                                        heights: inout [UInt8]) {
+        guard !seats.isEmpty else { return }
+        let triangles = document.triangles, points = document.points
+        for k in stride(from: 0, to: triangles.count - 2, by: 3) {
+            let a = triangles[k], b = triangles[k+1], c = triangles[k+2]
+            let ha = heights[a], hb = heights[b], hc = heights[c]
+            guard min(ha,hb,hc) < 20, max(ha,hb,hc) > 20,
+                  let seat = seats[a] ?? seats[b] ?? seats[c] else { continue }
+            let x = seat.x - points[a].0, y = seat.y - points[a].1
+            let ux = points[b].0 - points[a].0, uy = points[b].1 - points[a].1
+            let vx = points[c].0 - points[a].0, vy = points[c].1 - points[a].1
+            let det = ux * vy - uy * vx
+            guard det != 0 else { continue }
+            let wb = (x * vy - y * vx) / det, wc = (y * ux - x * uy) / det
+            let wa = 1 - wb - wc
+            guard min(wa,wb,wc) > 0 else { continue }
+            let h = wa * Double(ha) + wb * Double(hb) + wc * Double(hc)
+            guard h < 20 else { continue }
+            let room = wa * max(0,19 - Double(ha)) + wb * max(0,19 - Double(hb)) + wc * max(0,19 - Double(hc))
+            // Leave an interior margin for Float32 map storage. If even the shallowest
+            // water could not preserve this seat, keep the original shoreline.
+            guard room > 0, h + room >= 20.01 else { continue }
+            let fraction = min(1, (20.01 - h) / room)
+            for i in [a,b,c] where heights[i] < 19 {
+                heights[i] += UInt8(ceil(Double(19 - heights[i]) * fraction))
+            }
+        }
+    }
 }
 
 public extension RegionalProjection {

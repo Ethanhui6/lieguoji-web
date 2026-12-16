@@ -1738,3 +1738,127 @@ struct OrderedSet {
     var first: Int? { mutating get { while head < items.count && !alive.contains(items[head]) { head += 1 }; return head < items.count ? items[head] : nil } }
     @discardableResult mutating func remove(_ id: Int) -> Bool { alive.remove(id) != nil }
 }
+
+extension Regions {
+    /// A selectable seat can lie in a triangle whose other corners belong to a
+    /// different province. Move only that shared boundary, after picking and
+    /// ownership have been fixed. Never merge islands or split a province.
+    static func alignCapitalFaces(_ regions: inout [Region], faces: [Face], coverage: inout [Int],
+                                  field: RegionalPlayfield, scenario: HistoricalScenario,
+                                  seeds: inout [Int], owners: [Int], doc: TerrainDocument) {
+        guard let geo = field.geography else { return }
+        var cells = [Int](repeating: -1, count: faces.count)
+        for i in regions.indices { for f in regions[i].members { cells[f] = i } }
+        alignLakeDistricts(&regions, faces: faces, coverage: coverage, field: field, seeds: seeds,
+                           owners: owners, doc: doc, cells: &cells)
+        var candidates = [(face: Int, seat: Int, site: Int, nation: Int)]()
+        var reserved = Set<Int>()
+        for (nation, cap) in scenario.nations.enumerated() {
+            guard let site = field.capitalCells[nation], coverage.indices.contains(site), seeds.indices.contains(nation),
+                  geo.ownerMask[site] == Int8(exactly: nation), field.coast.surface(lon: cap.capitalLon, lat: cap.capitalLat) == .land,
+                  let p = field.projection.point(lon: cap.capitalLon, lat: cap.capitalLat, width: doc.width, height: doc.height) else { continue }
+            let seat = coverage[site]
+            guard regions.indices.contains(seat), owners[seat] == nation, seeds[nation] == seat else { continue }
+            let point = TravelPoint(x: p.x, y: p.y)
+            guard let i = faces.indices.first(where: { i in
+                faces[i].source.contains(site) && CreationGeography.contains(
+                    faces[i].ring.map { TravelPoint(x: $0.x, y: $0.y) }, point)
+            }) else { continue }
+            if !reserved.insert(i).inserted {
+                candidates.removeAll { $0.face == i }
+            } else if cells[i] != seat { candidates.append((i,seat,site,nation)) }
+        }
+        for (f, original, site, nation) in candidates {
+            let donor = cells[f], face = faces[f]
+            guard regions.indices.contains(donor), regions[donor].members.count > 1 else { continue }
+            var seat = original
+            if !face.neighbors.contains(where: { cells[$0] == original }) {
+                // A pointed boundary can meet the selected district only at a
+                // vertex. Use a bordering domestic district, never a point join.
+                let neighbors = face.neighbors.map { cells[$0] }.filter {
+                    owners.indices.contains($0) && owners[$0] == nation && regions[original].neighbors.contains($0)
+                }
+                guard let neighbor = neighbors.min(),
+                      coverage.indices.contains(where: { $0 != site && coverage[$0] == original }) else { continue }
+                seat = neighbor
+            }
+            guard let added = mergeRing(regions[seat].ring, face.ring, maxVertices: 480),
+                  let left = mergeRing(regions[donor].ring, Array(face.ring.reversed()), maxVertices: 480) else { continue }
+            let amount = polygonArea(face.ring)
+            guard abs(polygonArea(added) - regions[seat].area - amount) < 1e-6,
+                  abs(polygonArea(left) - regions[donor].area + amount) < 1e-6 else { continue }
+            var changed: Set<Int> = [donor, seat]
+            for n in face.neighbors where cells[n] >= 0 { changed.insert(cells[n]) }
+            cells[f] = seat
+            coverage[site] = seat
+            seeds[nation] = seat
+            for id in changed {
+                let r = regions[id]
+                var members = r.members, ring = r.ring, center = r.center
+                if id == seat { members.append(f); ring = added }
+                if id == donor {
+                    members.removeAll { $0 == f }
+                    ring = left
+                    if !CreationGeography.contains(left.map { TravelPoint(x: $0.x, y: $0.y) }, TravelPoint(x: center.0, y: center.1)) {
+                        center = middle(faces[members[0]].ring)
+                    }
+                }
+                var neighbors = Set<Int>()
+                for m in members {
+                    for n in faces[m].neighbors where cells[n] >= 0 && cells[n] != id { neighbors.insert(cells[n]) }
+                }
+                regions[id] = Region(ring: ring, area: polygonArea(ring), center: center, height: r.height,
+                                     members: members, neighbors: neighbors.sorted())
+            }
+        }
+    }
+
+    /// A one-face district can have its sole selectable site two triangles
+    /// farther along a lake. Extend the district around that same lake vertex
+    /// only if both triangles share its sole domestic neighbour. There is no
+    /// change to the pick map, neighbour list, land graph or lake barriers.
+    private static func alignLakeDistricts(_ regions: inout [Region], faces: [Face], coverage: [Int],
+                                           field: RegionalPlayfield, seeds: [Int], owners: [Int],
+                                           doc: TerrainDocument, cells: inout [Int]) {
+        guard let mask = field.geography?.ownerMask else { return }
+        var singles = [Int: Int]()
+        for i in regions.indices where regions[i].members.count == 1 && regions[i].neighbors.count == 1 {
+            let f = regions[i].members[0]
+            if !faces[f].source.contains(where: { coverage[$0] == i }) { singles[i] = -1 }
+        }
+        guard !singles.isEmpty else { return }
+        for (site, i) in coverage.enumerated() {
+            if let first = singles[i] { singles[i] = first == -1 ? site : -2 }
+        }
+        for i in singles.keys.sorted() {
+            guard let site = singles[i], site >= 0, !field.capitalCells.values.contains(site) else { continue }
+            let old = regions[i], f = old.members[0], j = old.neighbors[0], donor = regions[j]
+            guard owners[i] == owners[j], mask[site] == Int8(exactly: owners[i]),
+                  !seeds.contains(i), !seeds.contains(j), donor.members.count > 2,
+                  let lake = faces[f].source.first(where: { mask[$0] == -1 }),
+                  let ll = field.projection.coordinates(x: doc.points[lake].0, y: doc.points[lake].1,
+                                                        width: doc.width, height: doc.height),
+                  field.coast.surface(lon: ll.lon, lat: ll.lat) == .lake else { continue }
+            for step in faces[f].neighbors where cells[step] == j && faces[step].source.contains(lake) {
+                guard let end = faces[step].neighbors.first(where: {
+                    cells[$0] == j && faces[$0].source.contains(site) && faces[$0].source.contains(lake)
+                }), (faces[step].neighbors + faces[end].neighbors).allSatisfy({
+                    cells[$0] < 0 || cells[$0] == i || cells[$0] == j
+                }), let a = mergeRing(old.ring, faces[step].ring, maxVertices: 480),
+                    let shared = mergeRing(a, faces[end].ring, maxVertices: 480),
+                    let b = mergeRing(donor.ring, Array(faces[step].ring.reversed()), maxVertices: 480),
+                    let rest = mergeRing(b, Array(faces[end].ring.reversed()), maxVertices: 480),
+                    abs(polygonArea(rest) + polygonArea(shared) - donor.area - old.area) < 1e-6,
+                    CreationGeography.contains(rest.map { TravelPoint(x: $0.x, y: $0.y) },
+                                               TravelPoint(x: donor.center.0, y: donor.center.1)) else { continue }
+                regions[i] = Region(ring: shared, area: polygonArea(shared), center: old.center,
+                                    height: old.height, members: old.members + [step, end], neighbors: old.neighbors)
+                regions[j] = Region(ring: rest, area: polygonArea(rest), center: donor.center, height: donor.height,
+                                    members: donor.members.filter { $0 != step && $0 != end }, neighbors: donor.neighbors)
+                cells[step] = i
+                cells[end] = i
+                break
+            }
+        }
+    }
+}

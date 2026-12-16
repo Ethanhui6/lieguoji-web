@@ -74,13 +74,16 @@ if (process.argv[2] === '--audit') {
     const epochs = compiler.split('const epochs = {')[1].split('};')[0];
     const expected = new Map([...epochs.matchAll(/(\w+):\s*(\d{4})/g)].map(([, sc, year]) => [sc, year]));
     const actual = new Map();
-    const source = view.split('private var politicalSourceNote: String')[1].split('private var expectedHDKey')[0];
-    for (const [, group, year] of source.matchAll(/case (.+?): year = (\d{4})/g)) {
-      for (const [, id] of group.matchAll(/"(\w+)"/g)) actual.set(id, year);
+    const source = readFileSync(new URL('../Core/Sources/LieguojiCore/02_GeographyGIS/HistoricalBoundarySources.swift', import.meta.url), 'utf8');
+    assert.match(view, /HistoricalBoundarySources\.note\(for: scenario\)/);
+    for (const [, id, year] of source.matchAll(/case \("(\w+)", \d+\):\s*return "[^"\n]*?政区参考 (\d{4}) 年/g)) {
+      actual.set(id, year);
     }
     assert.equal(expected.size, 9);
     assert.deepEqual(actual, expected);
-    assert.match(source, /"ww1_1914": return ".*部分边界.*1914/);
+    assert.match(source, /"ww1_1914", 1914\):\s*return "[^"]*留白不代表中立/);
+    assert.match(source, /"europe_1944", 1944\):\s*return "[^"]*维斯岛/);
+    assert.match(source, /"modern_2025", 2025\):\s*return "[^"]*朝鲜未参演/);
   });
   test('the two scenario lists resolve to the original 7 and 22 asset names', () => {
     const script = readFileSync(new URL('../App/ShotTour.swift', import.meta.url), 'utf8');

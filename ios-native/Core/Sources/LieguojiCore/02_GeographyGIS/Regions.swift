@@ -607,6 +607,8 @@ public enum Regions {
             }
         }
 
+        HistoricalBoundarySites.preserveTowns(d, anchors: authoredAnchors, mask: ownerMask, faces: faces, owners: &faceOwner)
+
         // 预计算各陆面中心与海岸标记（供 Step 2 碎角清理与 Step 3 锚点吸附共用，零重复计算）
         var faceCenters = [(Double, Double)]()
         faceCenters.reserveCapacity(faces.count)

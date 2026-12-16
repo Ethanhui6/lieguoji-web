@@ -40,6 +40,7 @@ test('禁烟、来航、铁路立法与随后战争、和亲、通车是三组�
   assert.ok(!get('yalta_conference_1945').choices[0].effectCode.includes('usa'))
   assert.ok(get('v39_e44_14_yalta_conference').conditions.some(c=>c.type==='atWar' && c.specId==='usa'))
   assert.equal(get('v39_vc_13_qing_self_strengthening').triggerDay,20)
+  assert.ok(get('v642_vc_alexander').choices.some(c=>c.isHistorical===false))
   assert.equal(get('v39_vc_14_russia_serf_emancipation').triggerDay,3)
   assert.equal(get('v39_vc_14_russia_serf_emancipation').requiresEvent,'v642_vc_alexander')
 })

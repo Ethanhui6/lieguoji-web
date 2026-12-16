@@ -89,8 +89,17 @@ final class RegionalCoastlineTests: XCTestCase {
             hits[sc.nations[Int(owner)].id, default: 0] += 1
         }
         // Independently measured against the uncropped source and the standard grid.
-        XCTAssertEqual(hits, ["russia": 695, "norway": 27, "sweden": 10, "ottoman": 99])
-        XCTAssertNil(layer.owner(lon: -19, lat: 64.8))
+        XCTAssertEqual(hits, ["russia": 724, "norway": 27, "sweden": 10, "ottoman": 99,
+                              "france": 138, "denmark": 49])
+        XCTAssertEqual(hits.values.reduce(0, +), 1_047)
+        func country(_ lon: Double, _ lat: Double) -> String? {
+            layer.owner(lon: lon, lat: lat).map { sc.nations[Int($0)].id }
+        }
+        XCTAssertEqual(country(-19, 64.8), "denmark")
+        XCTAssertEqual(country(2.88, 33.8), "france")
+        XCTAssertEqual(country(49.85, 40.41), "russia")
+        XCTAssertNil(country(51.4, 35.7))    // Persia has no opening faction
+        XCTAssertNil(country(9.5, 33.8))     // do not equate a protectorate with Algeria
         XCTAssertNil(layer.owner(lon: 24.93545, lat: 60.16952))
         var other = sc
         other.year = 1939

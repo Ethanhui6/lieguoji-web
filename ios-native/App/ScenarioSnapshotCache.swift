@@ -131,6 +131,28 @@ struct ScenarioMapInputIdentity: Equatable, Sendable {
         return result
     }()
 
+    // Keep the immutable supplemental layers in the input identity even
+    // when a separately installed atlas provides the base terrain.
+    static func boundaryDigest(atlas: URL, files: [String]) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for file in files {
+            guard let data = try? Data(contentsOf: atlas.appendingPathComponent("History/" + file)) else {
+                hash = (hash ^ 0xFF) &* 1099511628211
+                continue
+            }
+            for byte in data { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        }
+        return String(hash, radix: 16)
+    }
+
+    private static let boundaries: [String: String] = {
+        guard let atlas = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil) else { return [:] }
+        return [
+            "ww1_1914": boundaryDigest(atlas: atlas, files: ["1914.json", "1914_additions.json"]),
+            "modern_2025": boundaryDigest(atlas: atlas, files: ["2010_dprk.json"])
+        ]
+    }()
+
     static func tier(forMeshCellCount count: Int) -> MapResolutionTier {
         if count >= 90_000 { return .ultra120K }
         if count >= 45_000 { return .high60K }
@@ -159,7 +181,10 @@ struct ScenarioMapInputIdentity: Equatable, Sendable {
         }
         // The same installed atlas can now be sampled against a different
         // bundled coastline. Invalidate both old snapshots and thumbnails.
-        if sc.usesRegionalCoastline { string("LGC1-playfield2-" + (Self.coastIDs[sc.region] ?? "fallback")) }
+        if sc.usesRegionalCoastline {
+            string("LGC1-playfield3-" + (Self.coastIDs[sc.region] ?? "fallback"))
+            string(Self.boundaries[sc.id])
+        }
         number(sc.provinceCount)
         number(sc.year)
         number(sc.startMonth)

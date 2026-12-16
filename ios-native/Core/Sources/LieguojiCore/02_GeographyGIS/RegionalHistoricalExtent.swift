@@ -64,19 +64,46 @@ struct RegionalHistoricalExtent {
         guard scenario.usesRegionalCoastline, scenario.id == "ww1_1914",
               scenario.year == 1914, scenario.region == .europe,
               let frame = RegionalProjection(region: scenario.region) else { return nil }
-        let url = atlas.appendingPathComponent("History/1914.json")
-        guard let bytes = try? Data(contentsOf: url), bytes.count < 2_000_000,
-              let record = try? JSONDecoder().decode(Record.self, from: bytes),
-              record.schema == 1, record.scenario == scenario.id, record.year == scenario.year,
-              record.region == scenario.region.rawValue, !record.polygons.isEmpty else { return nil }
-        var shapes = [Polygon]()
-        for shape in record.polygons {
-            guard let i = scenario.nations.firstIndex(where: { $0.id == shape.nation }),
-                  let n = Int8(exactly: i), let polygon = Polygon(shape, owner: n, frame: frame) else { return nil }
-            shapes.append(polygon)
+        func layer(_ file: String) -> [Polygon]? {
+            let url = atlas.appendingPathComponent("History/" + file)
+            guard let bytes = try? Data(contentsOf: url), bytes.count < 2_000_000,
+                  let record = try? JSONDecoder().decode(Record.self, from: bytes),
+                  record.schema == 1, record.scenario == scenario.id, record.year == scenario.year,
+                  record.region == scenario.region.rawValue, !record.polygons.isEmpty else { return nil }
+            var shapes = [Polygon]()
+            for shape in record.polygons {
+                guard let i = scenario.nations.firstIndex(where: { $0.id == shape.nation }),
+                      let n = Int8(exactly: i), let polygon = Polygon(shape, owner: n, frame: frame) else { return nil }
+                shapes.append(polygon)
+            }
+            return shapes
         }
-        polygons = shapes
+        guard let base = layer("1914.json") else { return nil }
+        // Preserve the verified base in installations without the supplement.
+        polygons = base + (layer("1914_additions.json") ?? [])
         region = scenario.region
+    }
+
+    // Only the 2025 scenario merged the two Koreas under Seoul. The northern
+    // area has no faction in this roster. Keep it outside playable territory.
+    static func excludeDPRK(_ scenario: HistoricalScenario, atlas: URL, projection: RegionalProjection,
+                            document: TerrainDocument, owners: inout [Int8]) {
+        guard scenario.id == "modern_2025", scenario.usesRegionalCoastline,
+              scenario.year == 2025, scenario.region == .world,
+              !scenario.nations.contains(where: { $0.id == "north_korea" }),
+              let south = scenario.nations.firstIndex(where: { $0.id == "south_korea" }),
+              let bytes = try? Data(contentsOf: atlas.appendingPathComponent("History/2010_dprk.json")),
+              bytes.count < 100_000, let record = try? JSONDecoder().decode(Record.self, from: bytes),
+              record.schema == 1, record.scenario == scenario.id, record.year == 2010,
+              record.region == scenario.region.rawValue, !record.polygons.isEmpty,
+              record.polygons.allSatisfy({ $0.nation == "north_korea" }) else { return }
+        let shapes = record.polygons.compactMap { Polygon($0, owner: -2, frame: projection) }
+        guard shapes.count == record.polygons.count else { return }
+        for (i, pt) in document.points.enumerated() where Int(owners[i]) == south {
+            guard let ll = projection.coordinates(x: pt.0, y: pt.1, width: document.width, height: document.height),
+                  shapes.contains(where: { $0.contains(ll.lon, ll.lat) }) else { continue }
+            owners[i] = -2
+        }
     }
 
     func owner(lon: Double, lat: Double) -> Int8? {

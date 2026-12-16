@@ -141,10 +141,11 @@ export function reviseDates(roster, all, pack) {
       ['设立总理衙门','统一协调交涉','stability:qing:3|tension:-2'],
       ['仍由各省分办','保留地方办理权限','gold_months:qing:0.5']])
   delete office.requiresEvent
-  edit('v642_vc_alexander',1855,3,2,'俄国皇位交接','尼古拉一世去世，亚历山大继位',
-    '俄国旧历二月十八日，皇位传至尼古拉一世之子亚历山大。新君此时尚未颁布解放农奴的宣言。',
-    '皇储接任，朝廷开始交接政务。',[
-      ['亚历山大继位','确认新的在位君主','stability:russia:1']],{actorSpecId:'russia'})
+  edit('v642_vc_alexander',1855,3,2,'俄国皇位交接','俄国皇位面临交接',
+    '史实中，俄国旧历二月十八日尼古拉一世去世，皇位传至其子亚历山大。新君此时尚未颁布解放农奴的宣言。',
+    '接受交接可继续推进改革。改走其他路线时，后续宣言不会照常出现。',[
+      ['亚历山大继位','确认新的在位君主','stability:russia:1'],
+      ['保留旧君，另议继承安排','改写继位经过，宫廷争议加剧','stability:russia:-4']],{actorSpecId:'russia'})
   edit('v39_vc_14_russia_serf_emancipation',1861,3,3,'解放农奴宣言','亚历山大二世签署改革文件',
     '俄国旧历二月十九日，宣言赋予农奴人身自由。土地份额和赎买问题仍需在各地落实。','改革改变社会关系，后续落实仍需支出。',[
       ['签署宣言和配套法令','推行改革并负担过渡开支','stability:russia:5|gold_months:russia:-1'],

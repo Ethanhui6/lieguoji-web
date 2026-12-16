@@ -22,6 +22,14 @@ import LieguojiCore
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let t1 = Date(timeIntervalSince1970: 1_700_000_120)
 
+        let layers = ["1914.json", "1914_additions.json"]
+        let prior = ScenarioMapInputIdentity.boundaryDigest(atlas: atlasA, files: layers)
+        try writeFile(atlasA.appendingPathComponent("History/1914_additions.json"), body: "Algiers", mtime: t0)
+        let updated = ScenarioMapInputIdentity.boundaryDigest(atlas: atlasA, files: layers)
+        precondition(prior != updated)
+        try writeFile(atlasA.appendingPathComponent("History/1914_additions.json"), body: "Iceland", mtime: t0)
+        precondition(updated != ScenarioMapInputIdentity.boundaryDigest(atlas: atlasA, files: layers))
+
         for name in GISAtlasFingerprint.atlasFiles {
             try writeFile(atlasA.appendingPathComponent(name), body: "v1-\(name)", mtime: t0)
             try writeFile(atlasB.appendingPathComponent(name), body: "v1-\(name)", mtime: t0)

@@ -69,7 +69,8 @@ public struct RegionalPlayfield: Sendable {
         let pitch = sqrt(doc.width * doc.height / Double(n))
         var reserved = Set<Int>()
         var capitalCells = [Int: Int]()
-        func pin(_ lon: Double, _ lat: Double, owner: Int?, isCapital: Bool = false) {
+        func pin(_ lon: Double, _ lat: Double, owner: Int?, isCapital: Bool = false,
+                 preserveSite: Bool = false) {
             guard let point = p.point(lon: lon, lat: lat, width: doc.width, height: doc.height) else { return }
             let dry = coast.surface(lon: lon, lat: lat) == .land
             var land: Int?, water: Int?
@@ -87,7 +88,7 @@ public struct RegionalPlayfield: Sendable {
             // Preserve a verified island or coastal seat in the cell that actually
             // contains it, even if the next cell happens to be mainland. Never use
             // a water sample as evidence for reclaiming a cell.
-            let preferSeat = isCapital && dry && waterD < landD && water != nil
+            let preferSeat = (isCapital || preserveSite) && dry && waterD < landD && water != nil
             guard let i = preferSeat ? water : (land ?? water) else { return }
             if elevation[i] < 20 { elevation[i] = max(23, relief.sample(lon, lat)); owners[i] = -2 }
             if let owner, grid != nil, let index = Int8(exactly: owner), isCapital || owners[i] == -2 {
@@ -97,6 +98,8 @@ public struct RegionalPlayfield: Sendable {
                 if isCapital { capitalCells[owner] = i }
             }
         }
+        RegionalHistoricalExtent.excludeDPRK(scenario, atlas: atlas, projection: p, document: doc, owners: &owners)
+        HistoricalBoundarySites.apply(scenario, projection: p, document: doc, heights: elevation, owners: &owners)
         for (index, nation) in scenario.nations.enumerated() {
             pin(nation.capitalLon, nation.capitalLat, owner: index, isCapital: true)
         }
@@ -104,6 +107,15 @@ public struct RegionalPlayfield: Sendable {
             let us = scenario.nations.firstIndex { $0.id == "usa_pacific" || $0.id == "usa" }
             pin(-157.86, 21.32, owner: us)
             pin(-155.5, 19.6, owner: us)
+            // Both 1941 sheets contain a verified Taipei anchor. Its standard
+            // mesh site samples the sea even though the city lies on dry land.
+            if scenario.isOfficial, scenario.year == 1941,
+               scenario.id == "ww2_asia_1941" || scenario.id == "pacific_1941",
+               let jp = scenario.nations.firstIndex(where: { $0.id == "japan" }),
+               let town = scenario.nations[jp].anchors.first(where: { $0.provinceName == "台北" }),
+               coast.surface(lon: town.lon, lat: town.lat) == .land {
+                pin(town.lon, town.lat, owner: jp, preserveSite: true)
+            }
         }
         let gis = grid == nil ? nil : HistoricalBasemaps.BakedScenarioGIS(
             id: scenario.id, region: region.rawValue, nationCount: scenario.nations.count,

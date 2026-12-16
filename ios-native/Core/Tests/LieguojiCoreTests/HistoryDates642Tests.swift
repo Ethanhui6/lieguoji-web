@@ -93,6 +93,26 @@ final class HistoryDates642Tests: XCTestCase {
         XCTAssertEqual(HistoricalTransitions.leader(changed.run, britain)?.identity.name.optionalString, "威廉四世")
     }
 
+    func testDecliningAccessionLeavesNoAutomaticReformAfterReload() throws {
+        let game = try start("victorian_1836")
+        let r = game.run
+        let reform = "v39_vc_14_russia_serf_emancipation"
+        let ru = try XCTUnwrap(HistoricalEvents.nationId(r, specId: "russia"))
+        focus(r, on: [alex, reform])
+        XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "decide").ok)
+        try tick(r, 1855, 3, 2)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, alex)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: alex, choiceIndex: 1).ok)
+        let saved = try NativeEngine(world: game.save())
+        saved.enableAppRules()
+        try tick(saved.run, 1861, 3, 3)
+        XCTAssertEqual(HistoricalTransitions.leader(saved.run, ru)?.identity.name.optionalString, "尼古拉一世")
+        XCTAssertFalse(saved.run.regimes["historyChoices"][alex]["historical"].isTruthy)
+        XCTAssertTrue(saved.run.regimes.firedEvents[reform].isNull)
+        XCTAssertFalse(saved.run.regimes.obsoleteEvents[reform].isNull)
+        XCTAssertNotNil(HistoricalEvents.upcomingEventStatuses(saved.run).first { $0.id == reform }?.decision?.reason)
+    }
+
     func testHumenDoesNotStartWarAndAnAlternativeDoesNotTriggerTheBlockade() throws {
         let game = try start("victorian_1836")
         let r = game.run

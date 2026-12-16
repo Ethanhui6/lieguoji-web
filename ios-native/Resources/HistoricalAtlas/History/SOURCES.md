@@ -34,6 +34,14 @@
 | 1914.json（UTF-8，LF） | `1bc178d49b4a99b333f829e20d782942ace243c6011c9f511282db678d277377` |
 | 上游 LICENSE | `8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903` |
 
+## 42.4.3 增补
+
+2026-12-16，列国纪项目依据上文同一固定提交、同一份 GPL 第 3 版许可选取和转换两份可编辑的经纬度数据。下列文件与第一批的 `1914.json` 分开保存，原许可全文见本页末尾。历史辖区的对应、剩余留白与实测见[本批核对说明](../../../../docs/HISTORY_BOUNDARIES_642.md)。
+
+- `1914_additions.json` 从同一份 1914 年原图裁出法属阿尔及利亚、自治冰岛、格陵兰东部和俄国高加索南部的有据地块，共九个多边形。文件摘要为 `4c582458640779bab9dcbb668fb96ebafef8280e4cdd1e5bcad57c7878fb2589`。
+- `2010_dprk.json` 从 [world_2010.geojson](https://raw.githubusercontent.com/aourednik/historical-basemaps/1c2afdafb5f63dcb6761cbda57011aa6eab2e41a/geojson/world_2010.geojson) 选取朝鲜要素并转换格式，仅用于把 2025 剧本未参演的朝鲜地区排除出韩方。原图摘要为 `d18dcbe41df5e68ec174e5f3887578142bf70fba72f56e204c9de5a8571ae0f4`，转换后为 `790e3e172e52b191a9a69c4f578d0bb943e62f1f5f41ee2d84bab322470e18e1`。
+- 在项目根目录使用 `python asset-pipeline/bake-regional-supplements-642.py --fetch --check` 复核。去掉 `--fetch` 使用与第一批相同的本地来源目录。
+
 ## 许可
 
 `1914.json` 是可直接编辑的地理数据，按上游 [GNU General Public License 第 3 版](https://raw.githubusercontent.com/aourednik/historical-basemaps/1c2afdafb5f63dcb6761cbda57011aa6eab2e41a/LICENSE) 提供，不附带担保。原始许可全文随数据保留如下。

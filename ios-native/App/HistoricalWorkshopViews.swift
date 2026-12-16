@@ -2762,25 +2762,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     // Source years describe the political reference only. The opening date
     // above and the terrain underneath have independent sources.
     private var politicalSourceNote: String {
-        let year: Int
-        switch scenario.id {
-        case "china_1931": year = 1930
-        case "china_1937", "ww2_eve_1936", "ww2_europe_1939", "barbarossa_1941": year = 1938
-        case "ww2_asia_1941", "pacific_1941": year = 1945
-        case "coldwar_1950": year = 1960
-        case "modern_2025": year = 2010
-        case "ww1_1914": return "现代岸线 · 部分边界缺少 1914 年资料，扩区留白不表示中立"
-        case "europe_1944": return "现代岸线 · 1944 年战场按剧本示意，实际控制线随战局变化"
-        default: return "现代岸线 · 疆域按剧本设定示意"
-        }
-        switch scenario.id {
-        case "ww2_asia_1941":
-            return "1941 年亚太开局 · 13 方，政区底图参考 \(year) 年，战线为推定"
-        case "pacific_1941":
-            return "1941 年太平洋开局 · 14 方，岛屿归属按剧本推定，政区底图参考 \(year) 年"
-        default:
-            return "现代岸线 · 政区参考 \(year) 年资料，开局控制范围为推定"
-        }
+        HistoricalBoundarySources.note(for: scenario) ?? "现代岸线 · 疆域按剧本设定示意"
     }
 
     private var expectedHDKey: String {
@@ -3106,7 +3088,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                     Text(politicalSourceNote)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
-                        .lineLimit(2)
+                        .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("\(scenario.yearDisplayText) · \(scenario.isOfficial ? "剧本势力预览" : "自绘/导入势力预览")")

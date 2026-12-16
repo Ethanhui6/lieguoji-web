@@ -169,7 +169,7 @@ enum ShotTour {
             let meter = HitchMeter()
             let probe = MapRenderer.FrameProbe()
             let prior = MapRenderer.frameProbe
-            let startScale = c.cameraScale?()?.scale
+            let startScale = c.cameraScale?().scale
             let thermal = ProcessInfo.processInfo.thermalState.rawValue
             MapRenderer.frameProbe = probe
             meter.start()

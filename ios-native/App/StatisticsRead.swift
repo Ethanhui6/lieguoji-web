@@ -26,6 +26,12 @@ struct StatisticsRead: Equatable, Sendable {
     let publishedDay: Int
     let retry: UInt64
 
+    // A bounded local projection avoids inserting a spinner before the first rows.
+    // Large or incomplete worlds still use the asynchronous path.
+    func canPreviewInline(nations: Int) -> Bool {
+        scope.category == "power" && retry == 0 && (1...64).contains(nations)
+    }
+
     /// During a sheet transition present one usable score board. Its detailed
     /// successor can wait for the slide unless a player requests it directly.
     struct Load: Equatable {

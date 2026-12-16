@@ -8,14 +8,8 @@ struct StatisticsOpeningChart: View {
         let displayedItems = Array(items.prefix(StatisticsOpeningChartLayout.maxItems))
 
         ZStack {
-            Canvas { context, size in
-                StatisticsOpeningChartRenderer.draw(
-                    items: displayedItems,
-                    in: context,
-                    size: size
-                )
-            }
-            .accessibilityHidden(true)
+            StatisticsOpeningChartCanvas(items: displayedItems)
+                .equatable()
 
             HStack(spacing: StatisticsOpeningChartLayout.columnSpacing) {
                 ForEach(displayedItems, id: \.id) { item in
@@ -34,6 +28,21 @@ struct StatisticsOpeningChart: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: StatisticsOpeningChartLayout.totalHeight)
+    }
+}
+
+private struct StatisticsOpeningChartCanvas: View, Equatable {
+    let items: [GiltBarChartItem]
+
+    var body: some View {
+        Canvas { context, size in
+            StatisticsOpeningChartRenderer.draw(
+                items: items,
+                in: context,
+                size: size
+            )
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -650,6 +650,7 @@ struct StatisticsSheet: View {
         let top: Double
     }
     @State private var result: Result?
+    @State private var opening = PanelReading<StatisticsRead, Result?>()
     @State private var preparedOverview: StatisticsRead?
     @State private var failedRead: StatisticsRead?
     @State private var retry: UInt64 = 0
@@ -660,9 +661,10 @@ struct StatisticsSheet: View {
 
     private func displayedBoard(for pending: StatisticsRead) -> Result? {
         if let result, result.scope == pending.scope { return result }
-        guard let recent = model.recentPowerBoard, recent.request == pending,
-              recent.revision == model.stateRevision else { return nil }
-        return recent.board
+        if let recent = model.recentPowerBoard, recent.request == pending,
+           recent.revision == model.stateRevision { return recent.board }
+        guard let state = model.state, pending.canPreviewInline(nations: state.nations.count) else { return nil }
+        return opening.read(pending) { Self.powerPreview(pending.scope, state: state) }
     }
 
     private func select(_ row: StatisticsRow, in source: Result?) {
@@ -781,7 +783,7 @@ struct StatisticsSheet: View {
         }
         if let board = displayedBoard(for: pending) {
             if result?.id != board.id { result = board }
-        } else if let state = model.state {
+        } else if let state = model.state, !pending.canPreviewInline(nations: state.nations.count) {
             let first = await Self.initialPower(pending.scope, state: state)
             guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
             if let first { result = first }
@@ -824,14 +826,24 @@ struct StatisticsSheet: View {
     }
 
     nonisolated private static func initialPower(_ scope: StatisticsRead.Scope, state: GameState) async -> Result? {
-        guard let rows = StatisticsInstantProjection.power(state.nations), !Task.isCancelled else { return nil }
-        return await prepare(scope, state: state, map: nil, rows: rows, date: state.dateText, preview: true)
+        guard !Task.isCancelled else { return nil }
+        return powerPreview(scope, state: state)
+    }
+
+    nonisolated private static func powerPreview(_ scope: StatisticsRead.Scope, state: GameState) -> Result? {
+        guard let rows = StatisticsInstantProjection.power(state.nations) else { return nil }
+        return board(scope, state: state, map: nil, rows: rows, date: state.dateText, preview: true)
+    }
+
+    nonisolated private static func prepare(_ scope: StatisticsRead.Scope, state: GameState?,
+                                             map: WorldMap?, rows: [StatisticsRow], date: String?) async -> Result {
+        board(scope, state: state, map: map, rows: rows, date: date, preview: false)
     }
 
     /// 汇总、排名和图表一次发布，搜索只访问当前这份榜。
-    nonisolated private static func prepare(_ scope: StatisticsRead.Scope, state: GameState?,
-                                             map: WorldMap?, rows: [StatisticsRow], date: String?,
-                                             preview: Bool = false) async -> Result {
+    nonisolated private static func board(_ scope: StatisticsRead.Scope, state: GameState?,
+                                          map: WorldMap?, rows: [StatisticsRow], date: String?,
+                                          preview: Bool) -> Result {
         let requested = scope.category
         let next = requested == "wars" ? currentWars(state, map) : rows
         let displayed = StatisticsRow.podiumCount(category: requested, count: next.count, searching: false)
@@ -900,6 +912,7 @@ struct StatisticsSheet: View {
         let row: StatisticsRow
         let i: Int
         let frac: Double
+        let reserveDetail: Bool
 
         var body: some View {
             HStack(spacing: 12) {
@@ -926,8 +939,10 @@ struct StatisticsSheet: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
-                    if let subMetric {
-                        Text(subMetric)
+                    // Keep the score preview and full board at the same row height.
+                    if subMetric != nil || reserveDetail {
+                        Text(subMetric ?? " ")
+                            .accessibilityHidden(subMetric == nil)
                             .font(Theme.sans(10.5))
                             .foregroundStyle(Theme.ink2)
                             .monospacedDigit()
@@ -1013,7 +1028,7 @@ struct StatisticsSheet: View {
         return Button {
             select(row, in: source)
         } label: {
-            RankLine(row: row, i: i, frac: frac).equatable()
+            RankLine(row: row, i: i, frac: frac, reserveDetail: source?.scope.category == "power").equatable()
         }
         .buttonStyle(PressStyle())
         .padding(.bottom, last ? 0 : 0.75)

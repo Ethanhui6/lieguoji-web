@@ -136,6 +136,7 @@ struct MapView: UIViewRepresentable {
         private var allowFlingAfter: CFTimeInterval = 0
         private var firstGestureSample: CFTimeInterval?
         private var sheetThrottled = false
+        private var restoringSheetFrame = false
         private var mapFrozenForSheet = false
         private var lastUnitRoot: URL?
         var unitPackChanged: Bool { !mapFrozenForSheet && lastUnitRoot != UnitArt.hotPackEraUnitsRoot }
@@ -164,7 +165,8 @@ struct MapView: UIViewRepresentable {
             let clipped = raw.intersection(CGRect(origin: .zero, size: viewport))
             return clipped.isNull ? .zero : clipped
         }
-        private func syncWaves() {
+        private func syncWaves(restoring: Bool = false) {
+            guard !restoringSheetFrame || restoring else { return }
             let ambientOn = !(controller.display.reducedMapFX ?? false) && (controller.display.ambientMapFX ?? true)
             let want = Energy.animateWaves(
                 playing: controller.simDaysPerSecond > 0.001 && !controller.highSpeed,
@@ -207,7 +209,8 @@ struct MapView: UIViewRepresentable {
                 forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: handleThermal
             ))
         }
-        private func syncWeather(purePan: Bool = false) {
+        private func syncWeather(purePan: Bool = false, restoring: Bool = false) {
+            guard !restoringSheetFrame || restoring else { return }
             let simPaused = controller.simDaysPerSecond <= 0.001
             if panning || pinching || controller.highSpeed || controller.modalOpen {
                 weather.setPaused(true)
@@ -611,6 +614,10 @@ struct MapView: UIViewRepresentable {
             }
             controller.onSheet = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
+                // A detent may move without changing the map's presentation.
+                // An explicit wake with no sheet must always get through.
+                if self.sheetThrottled, self.controller.sheetOpen || self.controller.modalOpen,
+                   self.mapFrozenForSheet == self.controller.sheetCoversMap { return }
                 self.applySheetState()
             }
             controller.cameraInFlight = { [weak self] in self?.animation != nil }
@@ -721,8 +728,7 @@ struct MapView: UIViewRepresentable {
                         let hadPending = pendingFlushAfterSheet
                         pendingFlushAfterSheet = false
                         if hadPending {
-                            sync()
-                            flushFrozenCameraFrame(forceRedraw: true)
+                            restoreSheetFrame()
                         }
                         if contentDemand() != .idle || animation != nil || (controller.revealClock != nil && !controller.revealDone) {
                             startLink()
@@ -741,17 +747,14 @@ struct MapView: UIViewRepresentable {
                 let restoredFPS = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
                 mtk?.preferredFramesPerSecond = restoredFPS
                 effects.setPaused(false)
-                syncWaves()
-                syncWeather()
-                if controller.drifting { startDrift() }
-                if wasFrozen || hadPending {
-                    if hadPending {
-                        sync()
-                        flushFrozenCameraFrame(forceRedraw: true)
-                    } else if let mtk, mtk.window != nil {
-                        mtk.setNeedsDisplay()
-                    }
+                if hadPending {
+                    restoreSheetFrame()
+                } else {
+                    syncWaves()
+                    syncWeather()
+                    if wasFrozen, let mtk, mtk.window != nil { mtk.setNeedsDisplay() }
                 }
+                if controller.drifting { startDrift() }
                 if contentDemand() != .idle || animation != nil || (controller.revealClock != nil && !controller.revealDone) {
                     startLink()
                 }
@@ -761,8 +764,14 @@ struct MapView: UIViewRepresentable {
             }
         }
 
-        private func flushFrozenCameraFrame(forceRedraw: Bool) {
-            guard let renderer, let mtk else { return }
+        /// Merge the covered world's updates first. Restore ambient layers once
+        /// at the final camera before either a UIKit draw or a Metal submission.
+        private func restoreSheetFrame() {
+            guard !restoringSheetFrame, let renderer, let mtk else { return }
+            restoringSheetFrame = true
+            defer { restoringSheetFrame = false }
+            sync()
+            guard !mapFrozenForSheet, !presentationSuspended, worldID == controller.activeWorldID else { return }
             if let a = animation, CACurrentMediaTime() - a.start >= a.duration {
                 animation = nil
                 renderer.camera = a.to
@@ -770,7 +779,9 @@ struct MapView: UIViewRepresentable {
             if mtk.window != nil {
                 renderer.pinnedFrameTime = CACurrentMediaTime()
             }
-            syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: false, fromLayout: false, forceAsyncRedraw: forceRedraw)
+            syncWaves(restoring: true)
+            syncWeather(restoring: true)
+            syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: false, fromLayout: false, forceAsyncRedraw: true)
         }
 
         /// 世界切换前静默本旧视图：立即停掉显示链路、漂移与浪花并释放重型瞬态墨场/拓扑内存，避免与新世界叠加触发真机 Jetsam。
@@ -2637,7 +2648,7 @@ struct MapView: UIViewRepresentable {
             if link == nil, (renderer?.reveal ?? 0) >= 0.99, contentDemand() != .idle {
                 startLink()
             }
-            if dirty {
+            if dirty && !restoringSheetFrame {
                 let ticking = link != nil && (linkPace == .glide || linkPace == .effect)
                 if MapFrameDemand.coalesceUpdate(hasTick: ticking, playing: !nowPaused,
                                                  covered: controller.sheetOpen || mapFrozenForSheet,

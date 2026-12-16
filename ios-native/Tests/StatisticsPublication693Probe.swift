@@ -8,6 +8,11 @@ import Foundation
         precondition(model.published == nil && model.publish(first))
         for _ in 0..<240 { precondition(!model.publish(first)) }
         let request = first.request(category: "power", retry: 0)
+        precondition(!request.canPreviewInline(nations: 0))
+        precondition(request.canPreviewInline(nations: 1) && request.canPreviewInline(nations: 64))
+        precondition(!request.canPreviewInline(nations: 65))
+        precondition(!first.request(category: "wars", retry: 0).canPreviewInline(nations: 32))
+        precondition(!first.request(category: "power", retry: 1).canPreviewInline(nations: 32))
         precondition(!request.accepts(first.request(category: "wars", retry: 0), cancelled: false))
         precondition(!request.accepts(first.request(category: "power", retry: 1), cancelled: false))
         for change in [

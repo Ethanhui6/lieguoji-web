@@ -1548,7 +1548,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         stationarySince.removeAll(keepingCapacity: false)
         smoothHeading.removeAll(keepingCapacity: false)
         combatOpponent.removeAll(keepingCapacity: false)
-        smoothMoveBlend.removeAll(keepingCapacity: false)
+        marchGaits.removeAll(keepingCapacity: false)
         spread.removeAll(keepingCapacity: false)
         fresh.removeAll(keepingCapacity: false)
         fieldOrder.removeAll()
@@ -2094,6 +2094,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var cumDist: [Float]
         var totalDist: Float
         var localDist: Float
+        var visibleLeg = 0
         var speedPerSimDay: Float
         var phaseAdjustment: Float = 0
         private var catchUpVelocity: Float = 0
@@ -2310,16 +2311,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if abs(phaseAdjustment) < 0.0001 { phaseAdjustment = 0 }
         }
 
-        func sample(atDist d: Float) -> (pos: SIMD2<Float>, tangent: SIMD2<Float>, reachedEnd: Bool) {
+        func sample(atDist d: Float) -> (pos: SIMD2<Float>, tangent: SIMD2<Float>, reachedEnd: Bool, leg: Int) {
             let clamped = min(totalDist, max(0, d))
             let n = points.count
-            if n < 2 { return (points.first ?? .zero, SIMD2(1, 0), true) }
+            if n < 2 { return (points.first ?? .zero, SIMD2(1, 0), true, 0) }
             if clamped >= totalDist - 1e-4 {
                 let a = points[n - 2], b = points[n - 1]
                 let delta = b - a
                 let len = hypot(delta.x, delta.y)
                 let tan = len > 1e-4 ? (delta / len) : SIMD2(1, 0)
-                return (b, tan, true)
+                return (b, tan, true, n - 2)
             }
             // 对累计弧长做 lowerBound，长途路线无需每军每帧从第一段扫起。
             var lo = 1, hi = n - 1
@@ -2336,7 +2337,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let delta = b - a
             let len = hypot(delta.x, delta.y)
             let tan = len > 1e-4 ? (delta / len) : SIMD2(1, 0)
-            return (pos, tan, false)
+            return (pos, tan, false, seg)
         }
 
         func project(point p: SIMD2<Float>) -> (dist: Float, perpErr: Float) {
@@ -2496,7 +2497,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var smoothSpread: [String: SIMD2<Float>] = [:]
     private var smoothHeading: [String: SIMD2<Float>] = [:]
     private var combatOpponent = [String: String]()
-    private var smoothMoveBlend: [String: Float] = [:]
+    private var marchGaits: [String: MarchGait] = [:]
     private var lastEvalFrameTime: CFTimeInterval = 0
     private var emaStepInterval: Double = 0.085
     private var emaJitter: Double = 0.014
@@ -3055,7 +3056,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if snap {
                 smoothHeading.removeAll(keepingCapacity: true)
                 combatOpponent.removeAll(keepingCapacity: true)
-                smoothMoveBlend.removeAll(keepingCapacity: true)
+                marchGaits.removeAll(keepingCapacity: true)
                 stationarySince.removeAll(keepingCapacity: true)
                 smoothSpread.removeAll(keepingCapacity: true)
                 stableSeeds.removeAll(keepingCapacity: true)
@@ -3063,13 +3064,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 for previous in armySprites where nextTraj[previous.key] == nil {
                     smoothHeading.removeValue(forKey: previous.key)
                     combatOpponent.removeValue(forKey: previous.key)
-                    smoothMoveBlend.removeValue(forKey: previous.key)
+                    marchGaits.removeValue(forKey: previous.key)
                     stationarySince.removeValue(forKey: previous.key)
                     stableSeeds.removeValue(forKey: previous.key)
                 }
                 for ghost in dying {
                     smoothHeading.removeValue(forKey: ghost.key)
-                    smoothMoveBlend.removeValue(forKey: ghost.key)
+                    marchGaits.removeValue(forKey: ghost.key)
                     stableSeeds.removeValue(forKey: ghost.key)
                 }
             }
@@ -3109,7 +3110,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var centerShift: SIMD4<Float> // xy = world center, zw = screen shift (in sprite units)
         var tint: SIMD4<Float>        // rgb = tint color, w = fade/state flag
         var dirAnim: SIMD4<Float>     // xy = normalized heading, z = moveBlend, w = stable phase seed
-        var sizePad: SIMD4<Float>     // x = base icon size, y = stern wake
+        var sizePad: SIMD4<Float>     // y = stern (1), vessel (0), land (-1 - phase), still (-10)
     }
 
     private let armyRoleBuffers = SpriteBatchStore<SpriteInstance>()
@@ -3306,13 +3307,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         studyMiniatureCounts.removeAll(keepingCapacity: true)
         studyMiniatureTotal = 0
         var modelWeight: Float = 0
+        var gaitMode: Float = 0
+        var terrainBudget = 8
         armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
-                sizePad: SIMD4(size, role == "0stern" ? 1 : 0, modelWeight, (role == "0stern" || role == "0fleetwake") ? 0 : 1)
+                sizePad: SIMD4(size, role == "0stern" ? 1 : gaitMode, modelWeight, (role == "0stern" || role == "0fleetwake") ? 0 : 1)
             )
             armyRoleBuffers.append(inst, role: role)
         }
@@ -3346,8 +3349,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 else { arriving[a.key] = tail }
             } else if hasPathMotions, !a.key.isEmpty, var pm = pathMotions[a.key] {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
-                pathMotions[a.key] = pm
                 let sampled = pm.sample(atDist: pm.localDist)
+                pm.visibleLeg = sampled.leg
+                pathMotions[a.key] = pm
                 let moving = simRate > 0.001 && !sampled.reachedEnd && pm.displayedSpeed > 0.01
                 scratchEvalPos.append(sampled.pos)
                 scratchEvalVel.append(moving ? sampled.tangent * pm.displayedSpeed : .zero)
@@ -3517,12 +3521,29 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             } else if !isGhost && a.army >= 0 && smoothHeading[a.key] == nil {
                 smoothHeading[a.key] = dir
             }
-            let targetBlend: Float = (evaluatedMoving[idx] && !isGhost) ? min(1.0, speed / 2.2) : 0.0
-            let prevBlend = smoothMoveBlend[a.key] ?? targetBlend
-            let moveBlend = prevBlend + (targetBlend - prevBlend) * dampFactor
-            if moveBlend > 1e-4 || prevBlend > 1e-4 {
-                smoothMoveBlend[a.key] = moveBlend
+            let walking = a.army >= 0 && !m.isNaval && !a.embarked && !a.crossing && !engaged && !isGhost
+            let moving = evaluatedMoving[idx] && !isGhost && !engaged
+            var gait = marchGaits[a.key] ?? MarchGait()
+            if (moving || gait.blend > 0) && rawRate > 0.001 && !calmCombat {
+                var slope: Float = 0
+                if walking && moving && !compactArmies,
+                   let path = pathMotions[a.key], path.visibleLeg + 1 < path.points.count,
+                   let picker = settlementPicker {
+                    let i = path.visibleLeg
+                    slope = gait.terrain(from: path.points[i], to: path.points[i + 1],
+                                         revision: proceduralReliefGen, budget: &terrainBudget) { p in
+                        guard let cell = picker.cell(atX: p.x, y: p.y), map.elevation.indices.contains(cell),
+                              map.isLand(cell) else { return nil }
+                        return map.elevation[cell]
+                    }
+                }
+                gait.advance(position: at, speed: moving ? speed : 0, dt: dt, damping: dampFactor,
+                             walking: walking, playing: true, slope: slope)
+                if moving || gait.blend > 0.0001 { marchGaits[a.key] = gait }
+                else { marchGaits.removeValue(forKey: a.key) }
             }
+            let moveBlend: Float = calmCombat ? 0 : gait.blend
+            gaitMode = calmCombat ? -10 : (walking ? -1 - gait.phase : 0)
             let seed = m.seed
 
             if !isGhost {

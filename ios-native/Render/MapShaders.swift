@@ -1406,7 +1406,7 @@ extension MapRenderer {
         float4 centerShift; // xy = world center, zw = screen shift (sprite units)
         float4 tint;        // rgb = tint color, w = fade/state flag
         float4 dirAnim;     // xy = heading dir, z = moveBlend, w = stable phase seed
-        float4 sizePad;     // x = icon size, y = stern wake, z = 3D figurine fade, w = outline toggle
+        float4 sizePad;     // y = stern (1), vessel (0), march (-1 - phase), still (-10)
     };
     struct SpriteOut { float4 position [[position]]; float2 uv; float4 tint; float outline; };
     vertex SpriteOut spriteVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -1464,17 +1464,20 @@ extension MapRenderer {
             // 港口是静态图钉，不参与军团呼吸、踏步或倾斜动效。
             tint.a *= 1.0 - clamp(u.halfWidth, 0.0, 1.0);
             shift = float2(0.0);
-        } else if (!dying) {
-            // 连续平滑过渡：静止呼吸 ↔ 行军稳步踏步倾身，0 跳变、0 抽搐！
+        } else if (!dying && s.sizePad.y > -9.0) {
             float breath = sin(time * 2.4 + seed) * 0.014 * (1.0 - moveBlend);
             corner *= float2(1.0 - breath * 0.5, 1.0 + breath);
-            if (moveBlend > 0.01) {
-                float stride = sin(time * 8.6 + seed);
+            if (moveBlend > 0.01 && s.sizePad.y < -0.5) {
+                // Use the same projected heading as the trail under a rotated
+                // or tilted map. Footfall is driven by travel, not wall time.
+                float2 heading = groundDelta(dir, u);
+                float2 forward = heading / max(0.001, length(heading));
+                float stride = sin((-s.sizePad.y - 1.0) + seed);
                 float stepLift = abs(stride) * moveBlend;
-                extraPx += dir * (stride * moveBlend * min(1.0, pixels * 0.032)) + float2(0.0, -stepLift * min(1.6, pixels * 0.054));
+                extraPx += forward * (stride * moveBlend * min(1.0, pixels * 0.032)) + float2(0.0, -stepLift * min(1.6, pixels * 0.054));
                 float stretchY = 1.0 + (stepLift - 0.5 * moveBlend) * 0.048;
                 corner = float2(corner.x / sqrt(max(0.5, stretchY)), corner.y * stretchY);
-                float lean = clamp((dir.x * 0.075 + dir.y * 0.030 + stride * 0.036) * moveBlend, -0.14, 0.14);
+                float lean = clamp((forward.x * 0.075 + forward.y * 0.030 + stride * 0.036) * moveBlend, -0.14, 0.14);
                 float ca = cos(lean), sa = sin(lean);
                 corner = float2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca);
             }

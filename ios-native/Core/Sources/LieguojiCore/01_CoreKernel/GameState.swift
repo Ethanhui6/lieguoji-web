@@ -87,6 +87,8 @@ public struct GameState: Codable, Equatable, Sendable {
         public var aiTargetY: Float? = nil
         public var aiLineKind: Int? = nil
         public var aiTalent: Int? = nil
+        /// Only recent, confirmed land contacts. Absent on old snapshots.
+        public var battleFactors: [BattleFactors]? = nil
     }
     /// A fleet at its actual sea point (open-sea worlds) and its naval command.
     /// Actual fleet stores consumed at day settlement. Old senders omit the slip.

@@ -433,6 +433,7 @@ private struct ProvinceFrontDetail: View {
                     .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
+            BattleFactorNotes(items: factorNotes).id(front.id)
             Text("仅计本地在场野战军。城防守军、在途和撤离部队不计入。")
                 .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -501,6 +502,25 @@ private struct ProvinceFrontDetail: View {
         }
         .onChange(of: collapsibleOpponentKeys) { _, valid in
             expandedOpponents.formIntersection(valid)
+        }
+    }
+
+    private var factorNotes: [BattleFactorNotes.Item] {
+        guard !front.combatFactors.isEmpty else { return [] }
+        var names = [String: String]()
+        for side in [front.left, front.right] {
+            for army in side.present where !army.id.isEmpty {
+                names[army.id] = army.name.isEmpty ? name(army.nation) : army.name
+            }
+        }
+        var seen = Set<BattleFactors.ID>()
+        return front.combatFactors.compactMap { factor -> BattleFactorNotes.Item? in
+            guard seen.insert(factor.id).inserted, let source = names[factor.attackerID],
+                  let target = names[factor.opponentID] else { return nil }
+            let notes = factor.notes
+            guard !notes.isEmpty else { return nil }
+            let id = "\(factor.attackerID.utf8.count)/\(factor.attackerID)\(factor.opponentID)"
+            return BattleFactorNotes.Item(id: id, source: source, target: target, notes: notes)
         }
     }
 

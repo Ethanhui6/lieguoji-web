@@ -69,6 +69,10 @@ public struct ProvinceBattleSnapshot: Sendable {
         public let troops: Int
         public let engagedTroops: Int
         public let engagedIDs: Set<String>
+        /// Only present troops. A blocked sea route or low reserves alone
+        /// do not establish that a unit has lost its entire supply line.
+        public var encircledCount: Int { present.lazy.filter { $0.encircled == true }.count }
+        public var cutSupplyCount: Int { present.lazy.filter { $0.supplyState == "cut" }.count }
 
         public func roster(engagedOnly: Bool) -> [GameState.Army] {
             engagedOnly ? present.filter { engagedIDs.contains($0.id) } : present
@@ -116,6 +120,8 @@ public struct ProvinceBattleSnapshot: Sendable {
         public let contactCount: Int
         /// Only the opposing units on this particular front, ordered by stable ID.
         public let opponents: [String: [Opponent]]
+        /// Most recent confirmed modifiers per directed local contact.
+        public fileprivate(set) var combatFactors: [BattleFactors] = []
         public var engagedShare: Double? {
             let total = Double(left.engagedTroops) + Double(right.engagedTroops)
             return total > 0 ? Double(left.engagedTroops) / total : nil
@@ -241,6 +247,16 @@ public struct ProvinceBattleSnapshot: Sendable {
             if $0.here.id != $1.here.id { return $0.here.id < $1.here.id }
             return $0.there.id < $1.there.id
         }
+        // Remote frames can arrive with a reordered roster. Index once by
+        // stable IDs, then intersect with each front's live contacts below.
+        var factors = [BattleFactors.ID: BattleFactors]()
+        for unit in here {
+            guard let records = unit.battleFactors else { continue }
+            for item in records where item.attackerID == unit.id && item.hasEffect {
+                if let newer = factors[item.id], newer.tick >= item.tick { continue }
+                factors[item.id] = item
+            }
+        }
         var results = [Front](), covered = Set<Pair>()
         func append(id: String, war: GameState.War?, left: Set<Int>, right: Set<Int>, first: Int, second: Int) {
             let home = left.contains(controller)
@@ -248,6 +264,12 @@ public struct ProvinceBattleSnapshot: Sendable {
             guard !visibleRight.isEmpty, home || !visibleLeft.isEmpty else { return }
             var leftIDs = Set<String>(), rightIDs = Set<String>(), contactCount = 0
             var foes = [String: [Opponent]]()
+            var readings = [BattleFactors]()
+            func include(_ a: GameState.Army, _ b: GameState.Army) {
+                let key = BattleFactors.ID(attacker: a.id, opponent: b.id)
+                guard let item = factors[key], item.matches(a, b, owner: controller, day: state.day) else { return }
+                readings.append(item)
+            }
             for pair in contacts {
                 let a = state.armies[pair.a], b = state.armies[pair.b]
                 if left.contains(a.nation), right.contains(b.nation) {
@@ -258,6 +280,13 @@ public struct ProvinceBattleSnapshot: Sendable {
                 contactCount += 1
                 foes[a.id, default: []].append(Opponent(b))
                 foes[b.id, default: []].append(Opponent(a))
+                if !factors.isEmpty {
+                    include(a, b)
+                    include(b, a)
+                }
+            }
+            readings.sort {
+                $0.attackerID == $1.attackerID ? $0.opponentID < $1.opponentID : $0.attackerID < $1.attackerID
             }
             for key in foes.keys where (foes[key]?.count ?? 0) > 1 {
                 foes[key]?.sort { $0.id < $1.id }
@@ -274,7 +303,7 @@ public struct ProvinceBattleSnapshot: Sendable {
                 return state.day - conflict.startDay
             }
             results.append(Front(id: id, war: war, elapsedWarDays: elapsed, defendsProvince: home, left: l, right: r,
-                                 phase: phase, contactCount: contactCount, opponents: foes))
+                                 phase: phase, contactCount: contactCount, opponents: foes, combatFactors: readings))
             for a in home ? visibleLeft.union([controller]) : visibleLeft {
                 for b in visibleRight { covered.insert(Pair(a, b)) }
             }

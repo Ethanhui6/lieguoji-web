@@ -5,6 +5,7 @@ import Foundation
 /// indices), contacts, and the contact reconciliation after a political change.
 public final class ForceBridge {
     public let graph: TravelGraph
+    let battleFactors = BattleFactorLedger()
     let index: [Int: Int]
     var staticRegions: [Int: Int]?
     var staticRegionArray: [Int] = []

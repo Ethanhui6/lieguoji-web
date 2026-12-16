@@ -25,6 +25,136 @@ final class ProvinceBattleSnapshotTests: XCTestCase {
               participants: [.init(nation: 1, side: 0), .init(nation: 0, side: 1), .init(nation: 2, side: 1)])
     }
 
+    func testBattleFactorsRespectContactIdentityOwnershipAndOlderFrames() throws {
+        var a = army("a", 0, 800), b = army("b", 1, 960), c = army("c", 1, 500)
+        var leaving = army("d", 1, 120, status: "retreating")
+        let legacy = try JSONEncoder().encode(a)
+        XCTAssertNil(try JSONDecoder().decode(GameState.Army.self, from: legacy).battleFactors)
+        let now = 239.0 * 120
+        func record(_ tick: Double, target: String = "a") -> BattleFactors {
+            BattleFactors(attackerID: "b", opponentID: target, attackerNation: 1, opponentNation: 0,
+                          province: 0, holder: 0, tick: tick, terrain: "mountain", terrainFit: 0.84, frontage: 1,
+                          local: .init(river: 0.805, isolation: 0.85, seaSupply: 1, supply: 0.94, supplyCut: false))
+        }
+        let item = record(now)
+        XCTAssertEqual(item.notes, ["山地适应 −16%", "渡河进攻 −19.5%", "补给吃紧 −6%", "合围受困 −15%"])
+        a.seaSupplyCut = true
+        b.encircled = true
+        b.supplyState = "strained"
+        c.supplyState = "cut"
+        leaving.supplyState = "cut"
+        leaving.encircled = true
+        b.battleFactors = [item, record(now - 1), record(now, target: "other")]
+        let roundTrip = try JSONDecoder().decode(GameState.Army.self, from: JSONEncoder().encode(b))
+        let units = [a, roundTrip, c, leaving]
+        func line(_ rows: [GameState.Army], _ pairs: [[Int]], owner: Int = 0) throws -> ProvinceBattleSnapshot.Front {
+            let state = fixture(rows, owner: owner, wars: [war], contacts: pairs)
+            return try XCTUnwrap(ProvinceBattleSnapshot(state: state, province: 0).fronts.first)
+        }
+        let current = try line(units, [[0,1], [1,0], [0,3]])
+        XCTAssertEqual(current.combatFactors, [item])
+        XCTAssertEqual(current.left.cutSupplyCount, 0)
+        XCTAssertEqual(current.right.cutSupplyCount, 1)
+        XCTAssertEqual(current.right.encircledCount, 1)
+        XCTAssertEqual(try line([b,c,a], [[2,0]]).combatFactors, [item])
+        XCTAssertTrue(try line(units, [[0,2]]).combatFactors.isEmpty)
+        XCTAssertTrue(try line(units, [[0,1]], owner: 1).combatFactors.isEmpty)
+        b.battleFactors = [record(now - 121)]
+        XCTAssertTrue(try line([a,b], [[0,1]]).combatFactors.isEmpty)
+        b.battleFactors = [record(now + 120)]
+        XCTAssertTrue(try line([a,b], [[0,1]]).combatFactors.isEmpty)
+    }
+
+    func testBattleFactorsExpireAndNeutralHitsReplaceEarlierOnes() {
+        let book = BattleFactorLedger()
+        let run = JS.object()
+        run.world = .object()
+        run.clock = .object()
+        run.world.day = JS(239)
+        let tick = 239.0 * 120
+        run.clock.tick = JS(tick)
+        let item = BattleFactors(attackerID: "a", opponentID: "b", attackerNation: 0, opponentNation: 1,
+                                 province: 0, holder: 0, tick: tick, terrain: "forest", terrainFit: 1.08,
+                                 frontage: 1, local: .init())
+        let ids = ["aa": "a", "bb": "b"]
+        let hits = [Volley.Hit(attacker: "aa", victim: "bb", damage: 7)]
+        func read(_ world: JS) -> [BattleFactors]? {
+            var rows = [army("b", 1, 250), army("a", 0, 750)]
+            book.attach(world, to: &rows, contacts: [[0,1], [1,0]], owners: [0])
+            return rows[1].battleFactors
+        }
+        book.accept(run, at: tick, hits: [], armyIDs: ids, observed: [item.id: item])
+        XCTAssertNil(read(run))
+        book.accept(run, at: tick, hits: hits, armyIDs: ids, observed: [item.id: item])
+        XCTAssertEqual(read(run), [item])
+        XCTAssertNil(read(run.clone()))
+        run.clock.tick = JS(tick + 121)
+        XCTAssertNil(read(run))
+        run.clock.tick = JS(tick + 3)
+        book.accept(run, at: tick + 3, hits: hits, armyIDs: ids, observed: [:])
+        XCTAssertNil(read(run))
+    }
+
+    func testActualVolleyPublishesOnlyTheAppliedDirectionAndNoSyntheticReplay() throws {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        func read(_ path: String) throws -> Data { try Data(contentsOf: resources.appendingPathComponent(path)) }
+        try NativeEngine.loadCatalogs(traits: read("Catalog/traits.json"), nobleCultures: read("Catalog/noble-cultures.json"),
+                                      cultures: read("World/cultures.json"))
+        let oldUnits = UnitKinds.enabled, oldTemper = DeclarationEngine.temper, oldPact = DeclarationEngine.pact
+        let oldStance = DeclarationEngine.stance, oldAutonomy = ArmyAutonomy.temper
+        defer {
+            Session.uninstall()
+            UnitKinds.enabled = oldUnits
+            DeclarationEngine.temper = oldTemper
+            DeclarationEngine.pact = oldPact
+            DeclarationEngine.stance = oldStance
+            ArmyAutonomy.temper = oldAutonomy
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: tests.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let run = engine.run, bridge = try XCTUnwrap(Armies.bridge), p = run.world.provinces[0]
+        let cell = try XCTUnwrap(bridge.graph.targetCell(province: 0))
+        let point = bridge.graph.targets[0], cellID = Int(bridge.graph.ids[cell])
+        let a = try XCTUnwrap(run.world.armies.asArray.first { $0.nationId.asString != p.controller.asString })
+        let b = try XCTUnwrap(run.world.armies.asArray.first { $0.nationId.asString == p.controller.asString })
+        for unit in [a,b] {
+            unit.troops = JS(20000)
+            unit.morale = JS(95)
+            unit.status = JS("fighting")
+            let travel = JS.object()
+            travel.version = JS(1)
+            travel.armyId = unit.id.clone()
+            bridge.write(.stationed(at: point, cell: cell), to: travel)
+            run.armyPositions.records[unit.id.asString] = travel
+        }
+        let war = JS.object()
+        war.a = a.nationId.clone()
+        war.b = b.nationId.clone()
+        war.status = JS("war")
+        run.world.statecraft.relations = .array([war])
+        p.hasRiver = JS(true)
+        run.terrainContext.provinces[p.id.asString].mountain = JS(true)
+        run.units[a.id.asString] = JS("Infantry")
+        let key = Daily.key("army", a.id.asString)
+        let pair = ForceContact(a: key, b: Daily.key("army", b.id.asString), cellA: cellID, cellB: cellID,
+                                pointA: point, pointB: point, area: "land/" + p.id.asString)
+        run.forceContacts.pairs = .array([ForceBridge.json(pair)])
+        bridge.invalidateForcesCache()
+        XCTAssertEqual(RunWindow.volley(run, due: [key]).hits, 1)
+        let state = engine.gameState(includeLabels: false)
+        let entry = try XCTUnwrap(state.armies.first { $0.id == a.id.asString }?.battleFactors?.first)
+        XCTAssertEqual(entry.attackerID, a.id.asString)
+        XCTAssertEqual(entry.opponentID, b.id.asString)
+        XCTAssertEqual(entry.terrainFit, HistoricalDepthV176.terrainUnitAdaptation(unitKey: "Infantry", terrain: "mountain"))
+        XCTAssertLessThan(entry.local.river, 1)
+        XCTAssertNil(state.armies.first { $0.id == b.id.asString }?.battleFactors)
+        run.forceContacts.pairs = .array()
+        XCTAssertTrue(engine.gameState(includeLabels: false).armies.allSatisfy { $0.battleFactors == nil })
+        let restored = try NativeEngine(world: engine.save())
+        XCTAssertTrue(restored.gameState(includeLabels: false).armies.allSatisfy { $0.battleFactors == nil })
+    }
+
     func testArmyFocusFindsRealOpponentWhenCountryFightsOnTwoFronts() {
         let extra = GameState.War(id: 4, attacker: 3, defender: 0, casusBelli: "", goal: "",
                                   startDay: 15, participants: [])

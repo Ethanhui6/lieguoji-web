@@ -932,7 +932,7 @@ extension NativeEngine {
                             attacker: s.attacker.optionalString.flatMap { ni[$0] })
         }
         let siegeRoster = SiegeRoster(appTechActive ? sieges : [], owners: owners, nations: nationRows)
-        let armyRows = space.map { v -> GameState.Army in
+        var armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelStatus = v.travel.fieldString("status")
             // Port access can change without moving the unit or replacing its travel record.
@@ -1820,6 +1820,9 @@ extension NativeEngine {
         let arrows = battleArrows.all.map { a in [Double(a.source), Double(a.target), Double(a.attacker), Double(a.defender), a.start.x / safeScale, a.start.y / safeScale, a.control.x / safeScale, a.control.y / safeScale, a.end.x / safeScale, a.end.y / safeScale] }
         let events = r.chronicle.entries.asArray.suffix(slim ? 8 : 30).map { e in
             GameState.Event(day: e.day.asInt, text: e.text.optionalString ?? "", kind: e.kind.optionalString ?? "", province: e.place.id.optionalString.flatMap { pi[$0] })
+        }
+        if appTechActive, !contacts.isEmpty {
+            bridge?.battleFactors.attach(r, to: &armyRows, contacts: contacts, owners: owners)
         }
         var out = GameState(day: w.day.asInt, date: date, owners: owners, labels: labelBoxes, nations: nationRows, armies: armyRows, wars: wars, sieges: sieges, events: events)
         out.fleets = fleetRows; out.yards = yards; out.ports = ports; out.forts = forts; out.holy = holy

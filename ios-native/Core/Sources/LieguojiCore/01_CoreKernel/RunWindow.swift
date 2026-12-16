@@ -394,7 +394,7 @@ public enum RunWindow {
         Daily.event(r, "battle", "\(a.name.asString)在故乡重组", "兵力打光后于\(home.name.asString)以一成兵力重新集结，按原作重组时长逐步补满。")
         return true
     }
-    static func volley(_ r: JS, due: [String]) -> (hits: Int, losses: Int) {
+    static func volley(_ r: JS, due: [String], at instant: Double? = nil) -> (hits: Int, losses: Int) {
         guard let bridge = Armies.bridge else { return (0, 0) }
         let forces = bridge.forces(r)
         var armies = [String: JS](minimumCapacity: r.world.armies.length)
@@ -446,9 +446,15 @@ public enum RunWindow {
         let encDaysJS = regimesActive ? r.regimes.encircledDays : JS.null
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
         var volleyRelief: [String: Int]?
+        // Volley reads one army, then resolves each of its actual opponents.
+        // Keep provisional factors out of the world until a hit is confirmed.
+        let volleyTick = instant ?? r.clock.tick.asNumber
+        var localFactors: (id: String, province: Int, input: BattleFactors.Local)?
+        var observed = [BattleFactors.ID: BattleFactors]()
         let hits = Volley.hits(forces: forces, contacts: contacts, due: due, enemy: hostile,
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
                                       army: { force in
+                                          localFactors = nil
                                           guard let armyObj = armies[force.id] else {
                                               return Volley.ArmyInput(efficiency: 0, damageToArmy: 0, multiplier: 1)
                                           }
@@ -458,8 +464,11 @@ public enum RunWindow {
                                               volleySupplyCtx = supply
                                               volleyRelief = SiegeGarrisonEngine.reliefColumns(r, soa: supply.soa, space: space)
                                           }
-                                          let c = CombatReader.inputs(r, armyObj, provinceIndex(bridge, force.travel),
-                                                                      supplyCtx: &volleySupplyCtx, relief: volleyRelief)
+                                          let province = provinceIndex(bridge, force.travel)
+                                          let c = CombatReader.inputs(r, armyObj, province,
+                                                                      supplyCtx: &volleySupplyCtx, relief: volleyRelief) { input in
+                                              if let province { localFactors = (force.id, province, input) }
+                                          }
                                           return Volley.ArmyInput(efficiency: Efficiency.compute(c.input), damageToArmy: c.damageToArmy, multiplier: Double(c.multiplier))
                                       },
                                       navy: { force in Naval.combatInput(r, nationsArr.indices.contains(force.nation) ? nationsArr[force.nation].id.asString : "") },
@@ -509,8 +518,19 @@ public enum RunWindow {
                                                   hasRiver = false
                                               }
                                               let width = CombatWidth.maxDeployedTroops(terrain: battleTerrain ?? "plain", defenseLevel: defLevel, riverCrossing: hasRiver)
+                                              var frontage = 1.0
                                               if let target = forceIndex[b.key], let sideTotal = deployed[target]?[a.nation] {
-                                                  tacticalScale *= CombatWidth.stackingEfficiency(totalSideTroops: sideTotal, maxWidth: width)
+                                                  frontage = CombatWidth.stackingEfficiency(totalSideTroops: sideTotal, maxWidth: width)
+                                                  tacticalScale *= frontage
+                                              }
+                                              if let local = localFactors, local.id == a.id, !a.withdrawing, !b.withdrawing,
+                                                 let p = targetPidx, local.province == p, provsArr.indices.contains(p),
+                                                 let holder = nationIdx[provsArr[p].controller.asString] {
+                                                  let item = BattleFactors(attackerID: a.id, opponentID: b.id, attackerNation: a.nation,
+                                                                           opponentNation: b.nation, province: p, holder: holder,
+                                                                           tick: volleyTick, terrain: battleTerrain ?? "", terrainFit: terrainFit,
+                                                                           frontage: frontage, local: local.input)
+                                                  if item.hasEffect { observed[item.id] = item }
                                               }
                                               tacticalScale *= CombatWidth.siegeBreakerBonus(unitKey: atkUnitKey, defenseLevel: defLevel)
                                               if !encDaysJS.isNull {
@@ -535,6 +555,9 @@ public enum RunWindow {
                                           return counterMult * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef * tacticalScale
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
+        if regimesActive {
+            bridge.battleFactors.accept(r, at: volleyTick, hits: hits, armyIDs: armyKeys, observed: observed)
+        }
         // creditArmyKills47.
         if !regimesActive && !r.originalArmy47.isNull && !r.originalArmy47.kills.isNull {
             let kills = r.originalArmy47.kills
@@ -1055,7 +1078,7 @@ public enum RunWindow {
                         : r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
                     if !due.isEmpty {
                         for k in due { reschedule(r, k, now: now) }
-                        let out = Profile.measure("w.volley") { volley(r, due: due) }
+                        let out = Profile.measure("w.volley") { volley(r, due: due, at: now) }
                         volleys.append(Salvo(at: now, due: due, hits: out.hits, losses: out.losses))
                         var capturedAfterVolley = false
                         Profile.measure("w.occupy") { occupy(r, now: now, due: Set(due), soa: getBoundarySoA(), capturedOut: &capturedAfterVolley) }

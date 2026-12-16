@@ -63,7 +63,8 @@ public enum CombatReader {
     }
 
     static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?,
-                       soa: WorldSoA? = nil, relief: [String: Int]?) -> MilitaryState.Combat {
+                       soa: WorldSoA? = nil, relief: [String: Int]?,
+                       observe: ((BattleFactors.Local) -> Void)? = nil) -> MilitaryState.Combat {
         let nation = a.nationId.asString, state = r.upperCombat.nations[nation], snapshot = r.combatPersonnel.armies[a.id.asString], base = r.upperCombat.armies[a.id.asString]
         let p: JS? = index.flatMap { ($0 >= 0 && $0 < r.world.provinces.length) ? r.world.provinces[$0] : nil }
         let owner = p.map { r.upperCombat.nations[$0.controller.asString] }, defense = p.map { r.upperCombat.provinces[$0.id.asString] }
@@ -215,10 +216,12 @@ public enum CombatReader {
                 polAtk = f(polAtk * f(1.0 + offshorePower * 0.18))
                 dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.35))
             }
+            var factors = BattleFactors.Local()
             // 海港功能②：海外补给线遭敌舰封锁或无港孤悬切断：攻防各降 16%
             if !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[aid].isTruthy {
-                polAtk = f(polAtk * f(0.84))
-                polDef = f(polDef * f(0.84))
+                factors.seaSupply = f(0.84)
+                polAtk = f(polAtk * factors.seaSupply)
+                polDef = f(polDef * factors.seaSupply)
             }
             // v39.0.9 真实大河强渡进攻折损（大江 ≥3 级河 −22%、支流 −14%，工程军科最高缓解 +12%）
             if attacking, let land, (land.hasMajorRiver.isTruthy || (p?.hasRiver.isTruthy == true)) {
@@ -227,7 +230,8 @@ public enum CombatReader {
                 let milLvlNow = WorldDepth.techLevel(r, nation: nation, branch: .military)
                 let engMit = min(0.12, Double(max(0, milLvlNow - 2)) * 0.025)
                 let riverMul = max(0.76, 1.0 - max(0.04, basePen - engMit))
-                polAtk = f(polAtk * f(riverMul))
+                factors.river = f(riverMul)
+                polAtk = f(polAtk * factors.river)
             }
             // v14.0.0/v25.0.0/v39.0.9 跨军团复用单次 SupplyContext + WorldSoA，并按合围断供阶段递增战力折损（−15% → −40%）
             var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa, space: Armies.space(r))
@@ -236,8 +240,9 @@ public enum CombatReader {
             if encDaysNow > 0 || ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {
                 let stage = CombatWidth.encirclementStage(days: max(1, encDaysNow))
                 let encMul: Double = stage >= 4 ? 0.60 : (stage == 3 ? 0.70 : (stage == 2 ? 0.78 : 0.85))
-                polAtk = f(polAtk * f(encMul))
-                polDef = f(polDef * f(encMul))
+                factors.isolation = f(encMul)
+                polAtk = f(polAtk * factors.isolation)
+                polDef = f(polDef * factors.isolation)
             }
             // 真实士气杠杆：高昂士气（≥80）激发至高 +12% 突击锐气；士气崩塌（<35）导致至多 −25% 战力溃散
             let rawMorale = a.morale.optionalNumber ?? 80.0
@@ -273,9 +278,12 @@ public enum CombatReader {
             }
             if sup.state != .full {
                 let sf = f(sup.state.combatFactor)
+                factors.supply = sf
+                factors.supplyCut = sup.state == .cut
                 polAtk = f(polAtk * sf)
                 polDef = f(polDef * sf)
             }
+            observe?(factors)
             let milLvl = WorldDepth.techLevel(r, nation: nation, branch: .military)
             if milLvl > 1 {
                 let tf = f(1.0 + Double(milLvl - 1) * 0.05)

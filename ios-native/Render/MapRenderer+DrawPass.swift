@@ -232,22 +232,18 @@ extension MapRenderer {
         studies.beginFrame(scale:camera.scale,enabled:canDrawLand && display.tabletop != false &&
             display.mapDetail != false && reveal >= 1 && camera.pitch > 0.02)
         let closeToPier = camera.scale >= 13
-        if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
+        let settlementsChanged = cities != drawnSettlements
+        if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && settlementsChanged) {
             pierMagnified = closeToPier
             alignPierPins(closeToPier ? cities : [])
-            if drawFigures && !armySprites.isEmpty { armyFramePending = true }
         }
-        if precinctDirty || cities != drawnSettlements ||
+        if precinctDirty || settlementsChanged ||
             (!precinctIndex.isEmpty && !cities.isEmpty && abs(camera.scale - lastPrecinctScale) >= 0.25) {
             lastPrecinctScale = camera.scale
             updatePrecinctPins(cities)
         }
-        if cities != drawnSettlements {
-            marchSites.removeAll(keepingCapacity: true)
-            for site in cities where settlementLayout?.firstCity[site.province] == site.city {
-                marchSites[site.province] = site
-            }
-            if !armySprites.isEmpty { armyFramePending = true }
+        if settlementsChanged {
+            updateMarchSites(cities)
             if cities.isEmpty {
                 drawnSettlements = []
                 metalLabels?.palaceCenter = nil

@@ -295,7 +295,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             approachVertexCount = 0
             roadSites.removeAll(keepingCapacity: true)
             placedCities.removeAll(keepingCapacity: true)
-            armyFramePending = !armySprites.isEmpty || armyFramePending
+            if settlementDependencies.usesApproach { armyFramePending = true }
         }
     }
 
@@ -388,7 +388,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     }
                     self.roadSites = sites
                     self.placedCities.removeAll(keepingCapacity: true)
-                    self.armyFramePending = !self.armySprites.isEmpty || self.armyFramePending
+                    if self.settlementDependencies.usesApproach { self.armyFramePending = true }
                     self.onOutlines?()
                 }
                 if self.routeActiveWorkerID == 0, let pending = self.routePendingRequest {
@@ -423,6 +423,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var activePrecinctBatches = [Int]()
 
     var marchSites: [Int: SettlementLayout.Instance] = [:]
+    private var nextMarchSites: [Int: SettlementLayout.Instance] = [:]
+    private var settlementDependencies = SettlementArmyDependencies()
+
+    func updateMarchSites(_ cities: [SettlementLayout.Instance]) {
+        nextMarchSites.removeAll(keepingCapacity: true)
+        for site in cities where !site.displayOnly && settlementLayout?.firstCity[site.province] == site.city {
+            nextMarchSites[site.province] = site
+        }
+        if settlementDependencies.sitesChanged(from: marchSites, to: nextMarchSites) {
+            armyFramePending = true
+        }
+        swap(&marchSites, &nextMarchSites)
+    }
+
     var cityMarches: [String: SettlementMarch] = [:]
     private var nextCityMarches: [String: SettlementMarch] = [:]
     var gateAnimating = false
@@ -749,9 +763,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                                outward:bank.outward, picker:picker, map:map)
             }
         }
-        guard next != pierOffsets else { return }
-        pierOffsets = next
-        rebuildInfraLandmarks()
+        if next != pierOffsets {
+            pierOffsets = next
+            rebuildInfraLandmarks()
+        }
+        // setSeaPorts can clear the landmark offsets before this pass.
+        // Compare against the shifts actually used by the army instances.
+        if drawFigures && settlementDependencies.portsChanged(to: next) {
+            armyFramePending = true
+        }
     }
     var seaLaneRevision: UInt64?
     var fortKey: [SIMD2<Float>] = []
@@ -1538,6 +1558,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         clearMarchInk()
         armyFramePending = false
         armySprites.removeAll(keepingCapacity: false)
+        settlementDependencies = SettlementArmyDependencies()
+        nextMarchSites.removeAll(keepingCapacity: false)
         dying.removeAll(keepingCapacity: false)
         deathDelays.removeAll(keepingCapacity: false)
         routePoints.removeAll(keepingCapacity: false)
@@ -2086,6 +2108,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var crossing = false
         var passenger: String?
         var transfer: ShoreTransfer?
+
+        var allowsCityMarch: Bool {
+            army >= 0 && !key.isEmpty && !retreating && !embarked && !crossing && !reorganizing &&
+                (travel == "moving" || travel == "arrived")
+        }
     }
 
     /// v16.4.0：客户端 120Hz 路径参数化航位推演器（Path-Parametric Dead Reckoner）
@@ -2891,7 +2918,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var from = [String: SIMD2<Float>](), to = [String: SIMD2<Float>]()
             let evalTNow = now - renderDelay
 
+            settlementDependencies.beginRoster()
             for s in sprites where !s.key.isEmpty {
+                if s.cityGate != nil, let province = s.cityProvince, s.allowsCityMarch {
+                    settlementDependencies.bindGate(in: province)
+                }
                 let target = SIMD2(s.x, s.y)
                 // 岸船交接直接取本帧落点，不能延用旧行军或进港路径向前外推。
                 if s.crossing, let previous = priorGangways[s.key], !previous.landing,
@@ -3145,8 +3176,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         formationBasis = camera.basis
         nextCityMarches.removeAll(keepingCapacity: true)
         gateAnimating = false
-        for (i, a) in sprites.enumerated() where a.army >= 0 && !a.key.isEmpty &&
-            !a.retreating && !a.embarked && !a.crossing && !a.reorganizing && !scratchGhosts.contains(a.key) {
+        for (i, a) in sprites.enumerated() where a.allowsCityMarch && !scratchGhosts.contains(a.key) {
             let prior = cityMarches[a.key]
             guard a.cityGate != nil || prior != nil,
                   var walk = SettlementMarch.project(previous: prior, sites: marchSites, nation: a.nation,
@@ -3154,8 +3184,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     waypoints: a.pathPoints, closingTail: arriving[a.key] != nil, now: now, playing: playing,
                     reduced: reduced || (!playing && a.travel == "arrived" && prior?.pending != true), fighting: a.fighting)
             else { continue }
-            if let routes = visibleRoutes, a.travel == "moving", !walk.exiting,
-               let gate = a.cityGate, a.cityProvince == walk.province {
+            let followsApproach = a.travel == "moving" && !walk.exiting &&
+                a.cityGate != nil && a.cityProvince == walk.province
+            settlementDependencies.recordMarch(in: walk.province, followsApproach: followsApproach)
+            if followsApproach, let routes = visibleRoutes, let gate = a.cityGate {
                 // A rejected shore crossing or ambiguous edge must not snap
                 // a moving army to a gate on the other side of the water.
                 let point = routes.position(city: walk.city, gate: gate, confirmed: SIMD2(a.x,a.y),
@@ -3394,7 +3426,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 scratchEvalMoving.append(false)
             }
         }
-        if !marchSites.isEmpty || !cityMarches.isEmpty {
+        settlementDependencies.beginArmyFrame()
+        if !cityMarches.isEmpty || (settlementDependencies.hasGates && !marchSites.isEmpty) {
             projectCityMarches(sprites, now: frameNow, dt: dt, playing: rawRate > 0.001)
         }
         let evaluatedPos = scratchEvalPos
@@ -3601,6 +3634,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var figurineKey: FieldMiniatures.Key?
             var candidateStudy: StudyKind?
             if drawFigures && !isGhost && (!m.isPort || cityIconsVisible) {
+                if m.isPort { settlementDependencies.recordPort(at, offset: pierOffsets[at]) }
                 if m.isPort && hasPierOffsets && pierOffsets[at] != nil && m.landingSlot >= 0 {
                     figurineSlot = m.landingSlot
                     figurineKey = m.landingFigurine

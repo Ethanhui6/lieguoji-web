@@ -106,7 +106,7 @@ struct MapView: UIViewRepresentable {
         private var shownAirViewKey: String = ""
         private var shownWarArrows: Bool = true
         private var shownBattleFX: Bool = true
-        private var shownArmiesRevision = -1
+        private var armyFrame = ArmyFrameGate()
         private var shownEditorRevision = 0
         private var shownViewLabels: [GroupLabel]?
         private var appliedTroopsRevision: UInt64 = .max
@@ -643,7 +643,11 @@ struct MapView: UIViewRepresentable {
                 self.requestAsyncMetalRedraw()
             }
             controller.placed = { [weak self] key in
-                guard let p = self?.renderer?.placedSprites().first(where: { $0.sprite.key == key }) else { return nil }
+                // A covered map still holds the previous animation. Let the caller
+                // locate the current army or carrier from the live model instead.
+                guard let self, !self.armyFrame.deferred,
+                      !(self.mapFrozenForSheet || self.controller.sheetCoversMap),
+                      let p = self.renderer?.placedSprites().first(where: { $0.sprite.key == key }) else { return nil }
                 return (Double(p.x), Double(p.y))
             }
             MapTileStreamer.shared.onTileReady = { [weak self] in
@@ -2213,26 +2217,29 @@ struct MapView: UIViewRepresentable {
                     startLink()
                 }
             }
-            if controller.armiesRevision != shownArmiesRevision, let armies = controller.armies {
-                shownArmiesRevision = controller.armiesRevision
-                // v15.0.0：持续推演期间始终线性连续滑行（取消 0.3s 阈值乒乓切换 ease 造成的行军一顿一顿感！），仅手动单步轻缓
-                let snapped = controller.snapArmies
-                renderer?.simDaysPerSecond = controller.simDaysPerSecond
-                renderer?.tweenDuration = controller.tween
-                renderer?.tweenEase = false
-                renderer?.deathDelays = controller.deathDelays
-                renderer?.setArmies(armies, route: controller.route, snap: snapped)
-                controller.snapArmies = false
-                dirty = true
-                if !mapFrozenForSheet {
-                    if (renderer?.reveal ?? 0) >= 0.99 {
+            if let armies = controller.armies, let renderer {
+                switch armyFrame.update(revision: controller.armiesRevision, covered: mapFrozenForSheet,
+                                        snap: controller.snapArmies) {
+                case .unchanged:
+                    break
+                case .deferred:
+                    pendingFlushAfterSheet = true
+                case .display(let snapped):
+                    renderer.simDaysPerSecond = controller.simDaysPerSecond
+                    renderer.tweenDuration = controller.tween
+                    renderer.tweenEase = false
+                    renderer.deathDelays = controller.deathDelays
+                    renderer.setArmies(armies, route: controller.route, snap: snapped)
+                    controller.snapArmies = false
+                    dirty = true
+                    if renderer.reveal >= 0.99 {
                         if overlayTransformActive {
                             deferredTroopsUpdate = true
                         } else if !controller.sheetOpen {
                             updateTroops()
                         }
                     } else {
-                        syncTroopVisibility(reveal: renderer?.reveal ?? 0)
+                        syncTroopVisibility(reveal: renderer.reveal)
                     }
                 }
             }

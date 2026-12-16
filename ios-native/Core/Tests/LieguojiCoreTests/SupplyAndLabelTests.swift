@@ -126,4 +126,25 @@ final class SupplyAndLabelTests: XCTestCase {
         XCTAssertNil(place(2, 40))
         XCTAssertNil(place(.nan, 40))
     }
+
+    func testFocusedBadgesNeverHideCitiesOrPullOffscreenUnitsIn() {
+        var cities = MapLODLayout.SpatialGrid()
+        var badges = MapLODLayout.SpatialGrid()
+        cities.insert(.init(minX: 66, maxX: 114, minY: 53, maxY: 107))
+        func place(_ priority: Int, y: Float = 80) -> Float? {
+            MapLODLayout.placeTroopBadge(x: 90, y: y, lift: 20, width: 46, height: 16,
+                viewportWidth: 220, viewportHeight: 160, cities: cities, badges: &badges, extraTiers: priority)
+        }
+        XCTAssertNil(place(0))
+        XCTAssertNil(place(2, y: -1))
+        XCTAssertNil(place(2, y: 161))
+        XCTAssertNil(place(2, y: .nan))
+        XCTAssertEqual(place(1), 40)
+        XCTAssertEqual(place(1), -40)
+        XCTAssertNil(place(1))
+        XCTAssertEqual(place(2), 60)
+        XCTAssertEqual(place(2), -60)
+        XCTAssertNil(place(.max))
+        XCTAssertFalse(badges.overlaps(.init(minX: 66, maxX: 114, minY: 53, maxY: 107)))
+    }
 }

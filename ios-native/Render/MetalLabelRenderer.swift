@@ -307,7 +307,7 @@ final class MetalLabelRenderer {
     private var cityViewport = CityViewport(points: [], width: 0, height: 0)
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
-    private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
+    private var troopGlyphCache = TroopGlyphCache<(entries: [GlyphEntry], widthEm: Float)>()
     // 城市图层仅依赖镜头、选区、地名和显示设置。军团、天气与时间推进不改变它。
     private struct CityFrame: Equatable {
         let basis: SIMD4<Float>
@@ -2170,6 +2170,9 @@ final class MetalLabelRenderer {
         let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
+        // ensureGlyph can empty the atlas in the middle of a digit run.
+        // Never submit or recache UVs from both sides of a rollover.
+        let generation = troopGlyphCache.generation
         // 选中、交战、常规最多三遍顺序读取，不为每帧排序或拷贝。
         let top = items.reduce(0) { max($0, $1.priority) }
         for priority in stride(from: top, through: 0, by: -1) {
@@ -2179,10 +2182,12 @@ final class MetalLabelRenderer {
                 let projected = camera.screenDelta(Double(it.worldX - cx), Double(it.worldY - cy))
                 let sx = vpHalfW + Float(projected.x) + it.spreadPxX
                 let sy = vpHalfH + Float(projected.y) + it.spreadPxY
-                guard sx.isFinite && sy.isFinite else { continue }
+                // Even the narrowest pill needs 28 points and a 1.5 point
+                // margin. Avoid touching the atlas for impossible anchors.
+                guard sx >= 15.5, sx + 15.5 <= vpHalfW * 2, sy >= 0, sy <= vpHalfH * 2 else { continue }
                 let fontPx: Float = 10.5
                 let cached: (entries: [GlyphEntry], widthEm: Float)
-                if let hit = troopGlyphCache[it.text] {
+                if let hit = troopGlyphCache.lookup(it.text) {
                     cached = hit
                 } else {
                     var entries: [GlyphEntry] = []
@@ -2201,9 +2206,14 @@ final class MetalLabelRenderer {
                             wEm += 0.55
                         }
                     }
+                    guard generation == troopGlyphCache.generation else {
+                        scratchVerts.removeAll(keepingCapacity: true)
+                        troopOccupiedGrid.clear()
+                        hasTroopBadges = false
+                        return
+                    }
                     if allReady && !entries.isEmpty {
-                        if troopGlyphCache.count > 512 { troopGlyphCache.removeAll(keepingCapacity: true) }
-                        troopGlyphCache[it.text] = (entries, max(0.5, wEm))
+                        troopGlyphCache.store(it.text, (entries, max(0.5, wEm)))
                     }
                     guard allReady, !entries.isEmpty else { continue }
                     cached = (entries, max(0.5, wEm))
@@ -2215,7 +2225,7 @@ final class MetalLabelRenderer {
                     x: sx, y: sy, lift: baseLiftY,
                     width: pillW, height: pillH,
                     viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
-                    cities: cityTextGrid, badges: &troopOccupiedGrid
+                    cities: cityTextGrid, badges: &troopOccupiedGrid, extraTiers: priority
                 ) else { continue }
                 let pxX = it.spreadPxX
                 let pxY = it.spreadPxY + dy

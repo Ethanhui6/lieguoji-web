@@ -440,15 +440,19 @@ public enum MapLODLayout {
     public static func placeTroopBadge(
         x: Float, y: Float, lift: Float, width: Float, height: Float,
         viewportWidth: Float, viewportHeight: Float,
-        cities: SpatialGrid, badges: inout SpatialGrid
+        cities: SpatialGrid, badges: inout SpatialGrid, extraTiers: Int = 0
     ) -> Float? {
         let halfW = width * 0.5 + 1.5
         let halfH = height * 0.5 + 1.0
         guard width > 0, height > 0, lift > 0,
-              x >= halfW, x + halfW <= viewportWidth,
+              x >= halfW, x + halfW <= viewportWidth, y >= 0, y <= viewportHeight,
               viewportWidth.isFinite, viewportHeight.isFinite else { return nil }
-        for side in 0..<2 {
-            let dy = side == 0 ? lift : -lift
+        // Ordinary markers try two sides. Only focused units get further
+        // positions, always directly above/below their unchanged map point.
+        let attempts = 2 + 2 * min(2, max(0, extraTiers))
+        for side in 0..<attempts {
+            let distance = lift + Float(side / 2) * (height + 4)
+            let dy = side.isMultiple(of: 2) ? distance : -distance
             let centerY = y + dy
             guard centerY >= halfH, centerY + halfH <= viewportHeight else { continue }
             let rect = ScreenRect(minX: x - halfW, maxX: x + halfW, minY: centerY - halfH, maxY: centerY + halfH)

@@ -333,13 +333,20 @@ public final class FlipSweep {
             origin /= Float(max(1, seeds.count))
 
             var dist = [(Int, Float)](), lo = Float.infinity, hi: Float = -.infinity
+            let single = seeds.count == 1 ? seeds[0] : nil
             for p in list {
                 for c in t.provinceCells[p] {
                     for v in t.vertexRange(Int(c)) {
                         let x = t.position(v)
-                        var euclid2 = Float.infinity
-                        for s in seeds { euclid2 = min(euclid2, washDistance2(x, s)) }
-                        let euclid = euclid2.squareRoot()
+                        let euclid: Float
+                        if let single {
+                            let dx = x.x - single.x, dy = x.y - single.y
+                            euclid = (dx * dx + dy * dy).squareRoot()
+                        } else {
+                            var euclid2 = Float.infinity
+                            for s in seeds { euclid2 = min(euclid2, washDistance2(x, s)) }
+                            euclid = euclid2.squareRoot()
+                        }
                         let metric: Float
                         if let dir {
                             let rel = x - origin
@@ -362,9 +369,20 @@ public final class FlipSweep {
             for p in list { ends[p] = end; taken.append(p) }
         }
         guard !taken.isEmpty else { return [] }
-        var cells = Set(active)
-        for p in taken { for c in t.provinceCells[p] { cells.insert(c) } }
-        active = cells.sorted()
+        // 全图易主时直接标记并按格号取出，省去成千上万次散列和比较。小规模仍只碰受影响的格子。
+        let candidates = taken.reduce(active.count) { $0 + t.provinceCells[$1].count }
+        if candidates > t.cellCount / 16 {
+            var marked = [Bool](repeating: false, count: t.cellCount)
+            for c in active { marked[Int(c)] = true }
+            for p in taken { for c in t.provinceCells[p] { marked[Int(c)] = true } }
+            active.removeAll(keepingCapacity: true)
+            active.reserveCapacity(min(candidates, t.cellCount))
+            for c in marked.indices where marked[c] { active.append(Int32(c)) }
+        } else {
+            var cells = Set(active)
+            for p in taken { for c in t.provinceCells[p] { cells.insert(c) } }
+            active = cells.sorted()
+        }
         revision += 1
         return taken
     }

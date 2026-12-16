@@ -21,7 +21,7 @@ public final class InkCells: @unchecked Sendable {
     public private(set) var leave: [Float]
     private var touched: [Int32]
     /// 每格的渗开阻力（地势与固定起伏）。
-    private let resistance: [Float]
+    private let edgeCost: [Float]
     /// 每格预算的固定起伏（0.8…1.2）：同样远的格子有的够得着、有的够不着，边缘参差。
     private let reach: [Float]
     /// 每个顶点 4 个数：落墨国、显出时刻、淡去时刻、覆盖比例（这一点周围的陆地格里有几成是这一国的墨）。
@@ -34,13 +34,18 @@ public final class InkCells: @unchecked Sendable {
     /// 格心的网格索引（点 → 所在格）。
     private let bucket: Float
     private let bucketWidth: Int, bucketHeight: Int
-    private let buckets: [[Int32]]
+    private struct Site {
+        let x: Float, y: Float, cell: Int
+    }
+    private struct Bucket {
+        let start: Int, end: Int
+        let minX: Float, minY: Float, maxX: Float, maxY: Float
+    }
+    private let sites: [Site]
+    private let buckets: [Bucket]
     private let origin: SIMD2<Float>
-    /// Dijkstra 的复用缓冲。
-    private var distance: [Float]
-    private var delayOf: [Float]
-    private var seen: [Int32] = []
-    private var heap: [(d: Float, c: Int32)] = []
+    /// 在一次独占访问内更新整次搜索的缓冲，避免每次进堆、出堆都写回不同的类属性。
+    private var search: InkSearch
     private var siegeVisited: [(c: Int, d: Float)] = []
     /// 本步改动的格子（列表 + 标记，免得每步建集合）。
     private var dirty: [Int32] = []
@@ -102,8 +107,7 @@ public final class InkCells: @unchecked Sendable {
         arrive = Array(repeating: 0, count: n)
         leave = Array(repeating: Self.never, count: n)
         touched = Array(repeating: 0, count: n)
-        distance = Array(repeating: .infinity, count: n)
-        delayOf = Array(repeating: 0, count: n)
+        search = InkSearch(count: n)
         dirtyMark = Array(repeating: 0, count: n)
         refreshMark = Array(repeating: 0, count: n)
         prevNation = Array(repeating: -1, count: n)
@@ -127,7 +131,17 @@ public final class InkCells: @unchecked Sendable {
             g ^= g >> 13; g = g &* 3_266_489_917; g ^= g >> 16
             reachOf[c] = 0.8 + 0.4 * Float(g & 0xFFFF) / 65535
         }
-        resistance = r; reach = reachOf
+        reach = reachOf
+        // 拓扑只连接共享边的陆地格。地势在本对象存续期内固定，预先按 CSR 顺序计算通行阻力。
+        var costs = [Float]()
+        costs.reserveCapacity(topology.nbList.count)
+        for c in 0..<n {
+            for i in Int(topology.nbStart[c])..<Int(topology.nbStart[c + 1]) {
+                let other = Int(topology.nbList[i])
+                costs.append(washDistance(topology.site[c], topology.site[other]) * (r[c] + r[other]) / 2)
+            }
+        }
+        edgeCost = costs
         // 格心分桶：桶边约半个格距。
         var lo = SIMD2<Float>(.infinity, .infinity), hi = SIMD2<Float>(-.infinity, -.infinity)
         for s in topology.site { lo = SIMD2(min(lo.x, s.x), min(lo.y, s.y)); hi = SIMD2(max(hi.x, s.x), max(hi.y, s.y)) }
@@ -139,7 +153,21 @@ public final class InkCells: @unchecked Sendable {
             let s = topology.site[c]
             b[min(h - 1, Int((s.y - lo.y) / size)) * w + min(w - 1, Int((s.x - lo.x) / size))].append(Int32(c))
         }
-        bucket = size; bucketWidth = w; bucketHeight = h; buckets = b; origin = lo
+        bucket = size; bucketWidth = w; bucketHeight = h; origin = lo
+        var points = [Site](), ranges = [Bucket]()
+        points.reserveCapacity(b.reduce(0) { $0 + $1.count })
+        ranges.reserveCapacity(b.count)
+        for group in b {
+            let start = points.count
+            var x0 = Float.infinity, y0 = Float.infinity, x1 = -Float.infinity, y1 = -Float.infinity
+            for c in group {
+                let p = topology.site[Int(c)]
+                x0 = min(x0, p.x); y0 = min(y0, p.y); x1 = max(x1, p.x); y1 = max(y1, p.y)
+                points.append(Site(x: p.x, y: p.y, cell: Int(c)))
+            }
+            ranges.append(Bucket(start: start, end: points.count, minX: x0, minY: y0, maxX: x1, maxY: y1))
+        }
+        sites = points; buckets = ranges
     }
 
     /// 读档、换世界：全部收起。
@@ -155,19 +183,41 @@ public final class InkCells: @unchecked Sendable {
     /// 点所在的陆地格（最近的格心）。
     public func cell(at p: SIMD2<Float>) -> Int? {
         guard p.x.isFinite, p.y.isFinite, bucket > 0 else { return nil }
-        let bx = Int((p.x - origin.x) / bucket), by = Int((p.y - origin.y) / bucket)
+        let fx = (p.x - origin.x) / bucket, fy = (p.y - origin.y) / bucket
+        guard fx > -4, fy > -4, fx < Float(bucketWidth + 3), fy < Float(bucketHeight + 3) else { return nil }
+        let bx = Int(fx), by = Int(fy)
         var best = -1, bestD = Float.infinity
-        for ring in 0...3 {
-            for y in (by - ring)...(by + ring) where y >= 0 && y < bucketHeight {
-                for x in (bx - ring)...(bx + ring) where x >= 0 && x < bucketWidth {
-                    if ring > 0 && abs(x - bx) < ring && abs(y - by) < ring { continue }
-                    for c in buckets[y * bucketWidth + x] {
-                        let d = washDistance2(topology.site[Int(c)], p)
-                        if d < bestD { bestD = d; best = Int(c) }
+        // 保持原有顺序：本桶、第一圈、必要时再逐圈搜索。桶内真实格心的包围盒只用于排除不可能更近的桶。
+        var ring = 0
+        while ring <= 3 {
+            var y = max(0, by - ring)
+            let lastY = min(bucketHeight - 1, by + ring)
+            let firstX = max(0, bx - ring), lastX = min(bucketWidth - 1, bx + ring)
+            while y <= lastY {
+                var x = firstX
+                while x <= lastX {
+                    let index = y * bucketWidth + x
+                    let skip = ring > 0 && abs(x - bx) < ring && abs(y - by) < ring
+                    x += 1
+                    if skip { continue }
+                    let bounds = buckets[index]
+                    if bounds.start == bounds.end { continue }
+                    let dx = p.x < bounds.minX ? bounds.minX - p.x : (p.x > bounds.maxX ? p.x - bounds.maxX : 0)
+                    let dy = p.y < bounds.minY ? bounds.minY - p.y : (p.y > bounds.maxY ? p.y - bounds.maxY : 0)
+                    if dx * dx + dy * dy >= bestD { continue }
+                    var i = bounds.start
+                    while i < bounds.end {
+                        let s = sites[i]
+                        let a = s.x - p.x, b = s.y - p.y
+                        let d = a * a + b * b
+                        if d < bestD { bestD = d; best = s.cell }
+                        i += 1
                     }
                 }
+                y += 1
             }
-            if best >= 0 && ring >= 1 { break }
+            if best >= 0 && (ring >= 1 || bestD == 0) { break }
+            ring += 1
         }
         return best >= 0 ? best : nil
     }
@@ -309,21 +359,13 @@ public final class InkCells: @unchecked Sendable {
         // 仅聚合相距 <= 0.42 * scale 的贴身并肩友军，收紧单军染墨半径（0.58 -> 0.34）与驻留上限（+50% -> +30%），
         // 确保“军队真正走过哪里，哪里才洇墨”，彻底消除大军压境时远隔半州却把城池围出一圈假围城墨晕的倒退。
         let marches = frame.inputs.filter { $0.kind == .march && $0.armies.count == 2 }
-        var byAttacker = [Int: [Int]]()
-        for (i, m) in marches.enumerated() {
-            byAttacker[m.attacker, default: []].append(i)
-        }
-        var keys = Set<String>()
-        let nearR = t.scale * 0.42
-        let nearR2 = nearR * nearR
+        let combined = Self.marchStrengths(marches, radius: t.scale * 0.42)
+        var keys = Set<String>(minimumCapacity: marches.count)
         for (i, m) in marches.enumerated() {
             let key = m.key.isEmpty ? "\(m.attacker)-\(i)" : m.key
             keys.insert(key)
             let from = m.armies[0], to = m.armies[1]
-            var troops = m.troops
-            for j in byAttacker[m.attacker] ?? [] where j != i {
-                if washDistance2(marches[j].armies[1], to) < nearR2 { troops += marches[j].troops }
-            }
+            let troops = combined[i]
             let prevStay = dwelt[key]
             var stay = prevStay ?? (to, 0)
             let movedDistance2 = washDistance2(stay.at, to)
@@ -406,6 +448,48 @@ public final class InkCells: @unchecked Sendable {
         refresh()
     }
 
+    /// 相邻友军从原输入顺序逐个贡献兵力。不能按桶累加小计，浮点加法换序会改变临界格的墨色。
+    static func marchStrengths(_ marches: [WashInput], radius: Float) -> [Float] {
+        var totals = marches.map(\.troops)
+        guard marches.count > 1, radius > 0 else { return totals }
+        let r2 = radius * radius
+        let points = marches.map { $0.armies[1] }
+        let limit = Double(Int.max / 2) * Double(radius)
+        if marches.count < 32 || !points.allSatisfy({ abs(Double($0.x)) < limit && abs(Double($0.y)) < limit }) {
+            for i in marches.indices {
+                for j in marches.indices where j != i && marches[i].attacker == marches[j].attacker {
+                    if washDistance2(points[i], points[j]) < r2 { totals[i] += marches[j].troops }
+                }
+            }
+            return totals
+        }
+        struct Bin: Hashable {
+            let nation: Int, x: Int, y: Int
+        }
+        let width = Double(radius)
+        var bins = [Bin: [Int]](minimumCapacity: marches.count)
+        var locations = [Bin]()
+        locations.reserveCapacity(marches.count)
+        for i in marches.indices {
+            let x = Int(floor(Double(points[i].x) / width)), y = Int(floor(Double(points[i].y) / width))
+            let bin = Bin(nation: marches[i].attacker, x: x, y: y)
+            bins[bin, default: []].append(i)
+            locations.append(bin)
+        }
+        for j in marches.indices {
+            let bin = locations[j]
+            for dy in -1...1 {
+                for dx in -1...1 {
+                    guard let nearby = bins[Bin(nation: bin.nation, x: bin.x + dx, y: bin.y + dy)] else { continue }
+                    for i in nearby where i != j && washDistance2(points[i], points[j]) < r2 {
+                        totals[i] += marches[j].troops
+                    }
+                }
+            }
+        }
+        return totals
+    }
+
     @inline(__always) private func markDirty(_ c: Int) { if dirtyMark[c] != stamp { dirtyMark[c] = stamp; dirty.append(Int32(c)) } }
 
     /// 某国的领土上清掉所有不再与主人交战的墨（换视图、读档后主人整批变了时调用）。
@@ -423,46 +507,83 @@ public final class InkCells: @unchecked Sendable {
 
     /// 多源 Dijkstra：相邻格的距离乘两格阻力的平均；`within` 限定在某州内。
     private func spread(from seeds: [(cell: Int, delay: Float)], budget: Float, within province: Int?, _ visit: (Int, Float, Float) -> Void) {
-        let t = topology
-        for c in seen { distance[Int(c)] = .infinity }
-        seen.removeAll(keepingCapacity: true)
-        heap.removeAll(keepingCapacity: true)
-        func push(_ d: Float, _ c: Int32) {
-            heap.append((d, c)); var i = heap.count - 1
-            while i > 0 { let p = (i - 1) / 2; if heap[p].d <= heap[i].d { break }; heap.swapAt(p, i); i = p }
+        search.spread(topology, reach: reach, edgeCost: edgeCost, seeds: seeds,
+                      budget: budget, within: province, visit)
+    }
+
+    private struct InkSearch {
+        var distance: [Float]
+        var delayOf: [Float]
+        var seen: [Int32] = []
+        var heap: [(d: Float, c: Int32)] = []
+
+        init(count: Int) {
+            distance = Array(repeating: .infinity, count: count)
+            delayOf = Array(repeating: 0, count: count)
         }
-        func pop() -> (d: Float, c: Int32) {
-            let top = heap[0]; let last = heap.removeLast()
-            if !heap.isEmpty {
-                heap[0] = last; var i = 0
-                while true {
-                    let l = i * 2 + 1, r = l + 1; var m = i
-                    if l < heap.count && heap[l].d < heap[m].d { m = l }
-                    if r < heap.count && heap[r].d < heap[m].d { m = r }
-                    if m == i { break }; heap.swapAt(m, i); i = m
+
+        mutating func spread(_ t: WashTopology, reach: [Float], edgeCost: [Float],
+                             seeds: [(cell: Int, delay: Float)], budget: Float, within province: Int?,
+                             _ visit: (Int, Float, Float) -> Void) {
+            for c in seen { distance[Int(c)] = .infinity }
+            seen.removeAll(keepingCapacity: true)
+            // 以逻辑长度复用前一次的堆，沿路径搬移父/子结点。等距时仍按原次序优先左子结点。
+            var count = 0
+            func push(_ d: Float, _ c: Int32) {
+                var i = count
+                if count == heap.count { heap.append((d, c)) }
+                count += 1
+                while i > 0 {
+                    let p = (i - 1) / 2, parent = heap[p]
+                    if parent.d <= d { break }
+                    heap[i] = parent
+                    i = p
                 }
+                heap[i] = (d, c)
             }
-            return top
-        }
-        for s in seeds where t.land[s.cell] && (province == nil || Int(t.province[s.cell]) == province!) {
-            if distance[s.cell] > 0 { if distance[s.cell] == .infinity { seen.append(Int32(s.cell)) }; distance[s.cell] = 0; delayOf[s.cell] = s.delay; push(0, Int32(s.cell)) }
-        }
-        while !heap.isEmpty {
-            let (d, c) = pop()
-            let ci = Int(c)
-            guard d <= distance[ci] else { continue }
-            // 每格的预算另带一点固定起伏：同样远的格子有的够得着、有的够不着，边缘参差。
-            guard d <= budget * reach[ci] || d == 0 else { continue }
-            visit(ci, d, delayOf[ci])
-            for nb in t.neighbors(ci) {
-                let ni = Int(nb)
-                guard t.land[ni], province == nil || Int(t.province[ni]) == province! else { continue }
-                let step = washDistance(t.site[ci], t.site[ni]) * (resistance[ci] + resistance[ni]) / 2
-                let nd = d + step
-                if nd < distance[ni] {
-                    if distance[ni] == .infinity { seen.append(nb) }
-                    distance[ni] = nd; delayOf[ni] = delayOf[ci]
-                    if nd <= budget * 1.2 { push(nd, nb) }
+            func pop() -> (d: Float, c: Int32) {
+                let top = heap[0]
+                count -= 1
+                if count > 0 {
+                    let last = heap[count]
+                    var i = 0
+                    while i * 2 + 1 < count {
+                        var child = i * 2 + 1
+                        if child + 1 < count && heap[child + 1].d < heap[child].d { child += 1 }
+                        let next = heap[child]
+                        if next.d >= last.d { break }
+                        heap[i] = next
+                        i = child
+                    }
+                    heap[i] = last
+                }
+                return top
+            }
+            let cutoff = budget * 1.2
+            for s in seeds where t.land[s.cell] && (province == nil || Int(t.province[s.cell]) == province!) {
+                if distance[s.cell] > 0 { if distance[s.cell] == .infinity { seen.append(Int32(s.cell)) }; distance[s.cell] = 0; delayOf[s.cell] = s.delay; push(0, Int32(s.cell)) }
+            }
+            while count > 0 {
+                let (d, c) = pop()
+                let ci = Int(c)
+                guard d <= distance[ci] else { continue }
+                // 每格的预算另带一点固定起伏：同样远的格子有的够得着、有的够不着，边缘参差。
+                guard d <= budget * reach[ci] || d == 0 else { continue }
+                visit(ci, d, delayOf[ci])
+                var i = Int(t.nbStart[ci])
+                let end = Int(t.nbStart[ci + 1])
+                while i < end {
+                    let nd = d + edgeCost[i], nb = t.nbList[i]
+                    i += 1
+                    // 没有格子的可达比例会超过 1.2。更远的候选从不进堆，也无须记入清理表。
+                    guard nd <= cutoff else { continue }
+                    let ni = Int(nb)
+                    if let province, Int(t.province[ni]) != province { continue }
+                    if nd < distance[ni] {
+                        if distance[ni] == .infinity { seen.append(nb) }
+                        distance[ni] = nd; delayOf[ni] = delayOf[ci]
+                        push(nd, nb)
+                    }
                 }
             }
         }

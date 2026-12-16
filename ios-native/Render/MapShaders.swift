@@ -594,7 +594,7 @@ extension MapRenderer {
         RiverOut o;
         o.position = clip(float2(rv.position), u, float2(0.0));
         o.uv = float2(rv.uv);
-        // River strips stay in [-1,1]. A sea triangle may have two
+        // River strips stay in [-1,1]. A shore triangle may have two
         // surveyed ends, always at slots 0 and 1. Keep their weights
         // separate so two nearby capes do not bow the whole segment.
         o.turns = float2(0.0);
@@ -644,21 +644,18 @@ extension MapRenderer {
         float grain = vnoise(in.world*float2(4.1,5.3)+bay*1.9);
         float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
         float span = 0.35 + 0.63*shelf;
-        float t = in.uv.x/span;
+        // Adjacent cells agree at the surveyed edge. Ease each endpoint to
+        // zero before the midpoint so two nearby bends never fill a strait.
+        float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(0.94),abs(in.turns));
+        float curl = profile.x + profile.y;
+        float reach = abs(curl);
+        float t = in.uv.x/mix(span,1.0,reach*0.94);
         float wash = 1.0-smoothstep(0.24,1.0,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
+        float across = (2.0*wet-1.0)*t + (tidal ? 0.72 : 0.52)*curl;
+        float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.76*reach);
         if (tidal) {
-            // Each fan meets its neighbours with the same weight at the
-            // corner and zero slope before the midpoint. Bend the wet grit,
-            // never the polygons. Shingle at a headland, sand inside a bay.
-            float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(1.0),abs(in.turns));
-            float curl = profile.x + profile.y;
-            float reach = abs(curl);
-            t = in.uv.x/mix(span,1.0,reach*0.88);
-            wash = 1.0-smoothstep(0.24,1.0,t);
             sand = saturate(sand-0.29*curl);
-            float across = (2.0*wet-1.0)*t + 0.52*curl;
-            float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.56*reach);
             float tide = smoothstep(-0.27,0.29,across+channel);
             half hSand = half(sand);
             half hTide = half(tide);
@@ -677,11 +674,14 @@ extension MapRenderer {
             return float4(float3(inMoonlightHalf(beach,half(u.landTint.w),hTide)),smoothstep(3.8,13.0,in.scale)*wash*full);
         }
         half hSand = half(sand);
-        half hWet = half(wet);
+        // Meet on damp clay instead of snapping from soil to lake bed at
+        // the triangle edge. Snow still belongs to the dry polygon only.
+        float strand = across + 0.56*channel;
+        half hWet = half(smoothstep(-0.22,0.24,strand));
         half3 clay = mix(half3(0.29h,0.27h,0.20h),half3(0.72h,0.61h,0.39h),hSand);
         half3 bed = mix(half3(0.26h,0.45h,0.40h),half3(0.67h,0.73h,0.51h),hSand);
         half3 color = mix(clay,bed,hWet);
-        float fringe = 1.0-smoothstep(0.0,0.34,t + 0.11*(grain-0.5));
+        float fringe = 1.0-smoothstep(0.0,0.34,abs(strand));
         color = mix(color,half3(0.39h,0.40h,0.28h)+hSand*0.17h,half(fringe*0.76));
         color += half((grain-0.50)*0.21);
         color *= mix(half3(u.landTint.xyz),half3(u.seaTint.xyz),hWet);
@@ -690,7 +690,7 @@ extension MapRenderer {
             color = half3(snowOnBank(float3(color),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
         }
         float focus = smoothstep(3.8,13.0,in.scale);
-        float alpha = focus*wash*(0.51+0.24*fringe+0.09*shelf);
+        float alpha = focus*wash*mix(0.51+0.24*fringe+0.09*shelf,1.0,reach);
         return float4(float3(inMoonlightHalf(color,half(u.landTint.w),hWet)),alpha);
     }
     // Negative stationing is exclusive to a surveyed sea outlet. Its
@@ -698,8 +698,11 @@ extension MapRenderer {
     static float outletCoverage(float along, float across, float scale, float detail) {
         if (along >= 0.0 || along <= -2.0 || detail < 0.5 || scale <= 4.0) return 1.0;
         float side = smoothstep(0.0,0.88,across);
+        // Only a confirmed outlet gets a negative station. Keep the core
+        // wet through station -1, where the offshore current takes over.
         float threadLength = 0.14 + 0.78*side;
-        float tail = smoothstep(0.0,threadLength,max(0.0,-1.0-along));
+        float core = 0.56*(1.0-side);
+        float tail = mix(core,1.0,smoothstep(0.0,threadLength,max(0.0,-1.0-along)));
         return mix(1.0,tail,smoothstep(4.0,12.0,scale));
     }
     fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],

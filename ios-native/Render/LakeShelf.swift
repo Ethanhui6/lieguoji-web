@@ -42,13 +42,9 @@ enum LakeShelf {
         for index in stride(from:0,to:mesh.count,by:3) {
             guard mesh.count+3 <= maxVertices else { break }
             let tip = mesh[index], left = mesh[index+1], right = mesh[index+2]
-            guard tip.z != 1, left.z == 1, right.z == 1, tip.z != 0 || abs(tip.w) < 2.5 else { continue }
+            guard abs(tip.z) >= 2, left.z == 1, right.z == 1 else { continue }
             let first = Point(left.x-tip.x,left.y-tip.y), second = Point(right.x-tip.x,right.y-tip.y)
-            let short = hypot(first.x,first.y), long = hypot(second.x,second.y)
-            let chord = first + second
-            let span = hypot(chord.x,chord.y)
-            guard min(short,long) > 0.24, span > 0.35*(short+long), span < 0.94*(short+long) else { continue }
-            let arc = chord * min(0.64,0.5*(short+long)/span)
+            guard let arc = ShoreCornerSmoother.midpoint(first,second) else { continue }
             let middle = Vertex(tip.x+arc.x,tip.y+arc.y,1,tip.w)
             mesh[index+2] = middle
             mesh.append(contentsOf:[tip,middle,right])
@@ -68,23 +64,42 @@ enum LakeShelf {
     // Keep the original colour at a town anchor and where the last
     // sections of a river cross the strand. This runs once per map.
     private static func protectedCorners(_ map: WorldMap, joins: [Point:Join]) -> Set<Point> {
-        func bin(_ p: Point) -> Point { (p / 1.6).rounded(.down) }
-        var occupied = Set<Point>()
-        for city in map.meta.cities { occupied.insert(bin(Point(city.x,city.y))) }
+        // Look up only candidate bends. A broad 3x3 bin veto used to
+        // suppress a whole headland beside a town while missing the middle
+        // of a long river reach whose two endpoints were in other bins.
+        let tips = joins.compactMap { p, join in (join.turn ?? 0) == 0 ? nil : p }
+        guard !tips.isEmpty else { return [] }
+        guard map.width.isFinite, map.height.isFinite, map.width > 0, map.height > 0 else { return Set(tips) }
+        func valid(_ p: Point) -> Bool {
+            p.x >= 0 && p.y >= 0 && p.x <= map.width && p.y <= map.height
+        }
+        guard tips.allSatisfy(valid) else { return Set(tips) }
+        let index = UniformGrid2D(points: tips.map { (Double($0.x),Double($0.y)) },
+                                  minX: 0, minY: 0, maxX: Double(map.width), maxY: Double(map.height))
+        var blocked = Set<Point>()
+        func protect(_ a: Point, _ b: Point, radius: Float) {
+            guard valid(a), valid(b), radius.isFinite else { return }
+            let d = b-a, size = max(0.000001,d.x*d.x+d.y*d.y)
+            index.forEachInBox(minX: Double(min(a.x,b.x)-radius), minY: Double(min(a.y,b.y)-radius),
+                               maxX: Double(max(a.x,b.x)+radius), maxY: Double(max(a.y,b.y)+radius)) { i in
+                let p = tips[i], v = p-a
+                let u = min(1,max(0,(d.x*v.x+d.y*v.y)/size))
+                let offset = v-u*d
+                if offset.x*offset.x + offset.y*offset.y <= radius*radius { blocked.insert(p) }
+            }
+        }
+        for city in map.meta.cities {
+            let p = Point(city.x,city.y)
+            protect(p,p,radius:1.6)
+        }
         let river = map.rivers
         for i in stride(from:0,to:river.count - 11,by:12) {
-            let a = Point(river[i+4],river[i+5]), b = Point(river[i+8],river[i+9])
-            if a.x >= 0 && b.x >= 0 { occupied.insert(bin((a+b)*0.5)) }
-        }
-        var blocked = Set<Point>()
-        for (p,join) in joins where (join.turn ?? 0) != 0 {
-            let k = bin(p)
-            outer: for x: Float in [-1,0,1] {
-                for y: Float in [-1,0,1] where occupied.contains(k + Point(x,y)) {
-                    blocked.insert(p)
-                    break outer
-                }
-            }
+            func vertex(_ k: Int) -> Point { Point(river[i+k],river[i+k+1]) }
+            let l = vertex(0), r = vertex(2), nextL = vertex(4), nextR = vertex(8)
+            // Exclude lake triangles and the sentinel introducing a lake ring.
+            guard r == vertex(6), nextL == vertex(10), valid(l), valid(r), valid(nextL), valid(nextR) else { continue }
+            let w = max(hypot(l.x-r.x,l.y-r.y),hypot(nextL.x-nextR.x,nextL.y-nextR.y))
+            protect((l+r)*0.5,(nextL+nextR)*0.5,radius:0.58+0.71*w)
         }
         return blocked
     }
@@ -182,7 +197,7 @@ enum LakeShelf {
                 guard let q else {
                     // The actual distance at either end is zero. Encode a
                     // turn outside the shared river vertex range [-1,1].
-                    return Vertex(p.x,p.y,sea ? 4*bend : 0,material)
+                    return Vertex(p.x,p.y,4*bend,material)
                 }
                 let d = q-p
                 let reach: Float = sea ? (wet ? 2.92 : 1.84) : (wet ? 2.45 : 1.52)

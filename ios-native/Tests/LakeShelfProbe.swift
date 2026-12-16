@@ -27,7 +27,8 @@ import LieguojiCore
                 let p = (a+b+c)/3
                 let cell = picker.cell(atX:p.x,y:p.y)!
                 for v in [a,b,c] where v.z != 0 && v.z != 1 {
-                    precondition(abs(v.z) >= 2 && abs(v.z) <= 4 && abs(v.w) >= 3)
+                    precondition((2...4).contains(abs(v.z)))
+                    precondition((1...2).contains(abs(v.w)) || (3...4).contains(abs(v.w)))
                     let position = SIMD2(v.x,v.y)
                     if let old = turns[position] { precondition(old == v.z) }
                     turns[position] = v.z

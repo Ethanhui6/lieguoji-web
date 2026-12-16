@@ -111,10 +111,34 @@ enum HistoricalParticipants {
         ]
     }()
 
+    private static let modernRoles: [String: [Role]] = {
+        let qing = "qing_1894", japan = "japan_1894"
+        let mission = [Role(qing, "李鸿章", leader: false), Role(qing, "李经方", leader: false),
+                       Role(japan, "伊藤博文", leader: false), Role(japan, "陆奥宗光", leader: false)]
+        let emperor = Role(qing, "爱新觉罗·载湉")
+        return [
+            "jw650_pyongyang_1894": [Role(qing, "左宝贵", leader: false)],
+            "jw1894_yellow_sea_battle": [Role(qing, "丁汝昌", leader: false), Role(qing, "邓世昌", leader: false),
+                                         Role(japan, "伊东祐亨", leader: false)],
+            "jw650_shimonoseki_talks": mission,
+            "v3885_jw_shimonoseki_taiwan": mission,
+            "v3885_jw_li_lobanov_treaty": [Role(qing, "李鸿章", leader: false)],
+            "jw1894_wuxu_modernization": [emperor],
+            "jw650_wuxu_coup": [emperor],
+            "odawara_hojo_1564": [Role("hojo", "北条氏政"), Role("uesugi", "长尾景虎")],
+            "kyoto_joraku_1568": [Role("oda", "织田信长")]
+        ]
+    }()
+
     static func reason(_ r: JS, for event: HistoricalEvents.EventSpec) -> String? {
         if r.regimes.historicalScenarioId.optionalString == "wudai_936", event.scenarioIds.contains("wudai_936") {
             return HistoricalWudai.reason(r, event: event.id)
         }
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 650
+        if !revised && (event.id.hasPrefix("v650_jp_") || event.id.hasPrefix("jw650_")) {
+            return "保留旧档中的人物和战况，不补发新剧本事件。"
+        }
+        if revised, let reason = HistoricalSengoku650.reason(r, event.id) { return reason }
         if event.id == "v652_hw_mayi", (r.regimes["historyRevision"].safeOptionalInt ?? 0) < 643 {
             return "旧存档保留汉匈原有战况，不再补发马邑之谋。"
         }
@@ -139,7 +163,9 @@ enum HistoricalParticipants {
         if let reason = HistoricalDiplomacy.turnBlocked(r, event: event.id) { return reason }
         let newGame = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643
         let ancient = scenario == "zhanguo_260bce" || scenario == "hanwu_133bce"
-        for role in (ancient && newGame ? earlyRoles[event.id] : roles[event.id]) ?? [] {
+        let defaults = ancient && newGame ? earlyRoles[event.id] : roles[event.id]
+        let cast = revised ? (modernRoles[event.id] ?? defaults) : defaults
+        for role in cast ?? [] {
             guard let nid = HistoricalEvents.nationId(r, specId: role.state),
                   let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0 else {
                 return role.name + "所属的势力已不在场。"

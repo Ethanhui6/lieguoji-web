@@ -165,4 +165,52 @@ final class HistoryDates642Tests: XCTestCase {
         print("跨年代和地区插图回退", protected.count)
         XCTAssertTrue(HistoricalEvents.validateCatalog().issues.isEmpty)
     }
+
+    func testJiawuOpeningNegotiationPeaceAndReformUseSeparateDates() throws {
+        let game = try start("jiawu_1894")
+        let r = game.run
+        let dates: [(String, Int, Int, Int)] = [
+            ("v3885_jw_pungdo_declaration", 1894, 8, 1),
+            ("jw650_pyongyang_1894", 1894, 9, 15),
+            ("jw1894_yellow_sea_battle", 1894, 9, 17),
+            ("jw1894_pyongyang_yalu_front", 1894, 10, 24),
+            ("jw1894_weihaiwei_last_stand", 1895, 2, 15),
+            ("jw650_shimonoseki_talks", 1895, 3, 20),
+            ("v3885_jw_shimonoseki_taiwan", 1895, 4, 17),
+            ("jw650_petition_1895", 1895, 5, 2),
+            ("jw1894_wuxu_modernization", 1898, 6, 11),
+            ("jw650_wuxu_coup", 1898, 9, 21)
+        ]
+        focus(r, on: Set(dates.map { $0.0 }))
+        let japan = try XCTUnwrap(HistoricalEvents.nationId(r, specId: "japan_1894"))
+        for (id, year, month, day) in dates {
+            // Dates alone never imply conquest. Verify the block first,
+            // then reproduce the territorial prerequisite on the real map.
+            if id == "jw1894_pyongyang_yalu_front" || id == "jw1894_weihaiwei_last_stand" {
+                try tick(r, year, month, day)
+                XCTAssertTrue(r.regimes.firedEvents[id].isNull, id)
+                var ctx = HistoricalEvents.ConditionEvalContext(r: r, curYear: year, curMonth: month)
+                let city = year == 1894 ? "平壤" : "旅顺"
+                let province = try XCTUnwrap(ctx.matchingProvinces(keywords: [city]).first, city)
+                province.controller = JS(japan)
+                try tick(r, year, month, day + 1)
+            } else if id.hasPrefix("jw650_") || id == "jw1894_wuxu_modernization" {
+                try tick(r, year, month, day - 1)
+                XCTAssertTrue(r.regimes.firedEvents[id].isNull, id)
+            }
+            if id != "jw1894_pyongyang_yalu_front" && id != "jw1894_weihaiwei_last_stand" {
+                try tick(r, year, month, day)
+            }
+            XCTAssertTrue(r.regimes["historyChoices"][id]["historical"].isTruthy,
+                id + (r.regimes["historyDivergence"][id].reason.optionalString ?? ""))
+        }
+        let restored = try NativeEngine(world: game.save())
+        restored.enableAppRules()
+        let w = restored.run
+        for (id, _, _, _) in dates {
+            XCTAssertTrue(w.regimes["historyChoices"][id]["historical"].isTruthy, id)
+        }
+        w.regimes["historyChoices"]["jw1894_wuxu_modernization"]["historical"] = JS(false)
+        XCTAssertNotNil(HistoricalEvents.branchBlock(w, try XCTUnwrap(HistoricalEvents.eventById["jw650_wuxu_coup"])))
+    }
 }

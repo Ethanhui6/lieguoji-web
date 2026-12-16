@@ -443,7 +443,7 @@ public enum HistoricalEvents {
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
-            r.regimes["historyRevision"] = JS(643)
+            r.regimes["historyRevision"] = JS(650)
             r.regimes["historyChoices"] = JS.object()
             r.regimes["historyBackground"] = JS.object()
             let startMonth = scenario.startMonth ?? 1
@@ -534,6 +534,12 @@ public enum HistoricalEvents {
         if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
            ev.scenarioIds.contains(where: { $0 == "chunqiu_632bce" || $0 == "zhanguo_260bce" || $0 == "hanwu_133bce" }) {
             return day >= ev.minDay && (year, month) >= (ev.triggerYear, ev.triggerMonth)
+        }
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 650,
+           ev.scenarioIds.contains(where: { $0 == "sengoku_1560" || $0 == "jiawu_1894" }),
+           !isHistoricalRoute(r) {
+            let today = r.life.currentDate.day.safeOptionalInt ?? r.world.date.day.safeOptionalInt ?? 1
+            guard (year, month, today) >= (ev.triggerYear, ev.triggerMonth, ev.triggerDay ?? 1) else { return false }
         }
         if revised && isHistoricalRoute(r) {
             if let d = ev.triggerDay {
@@ -1686,7 +1692,8 @@ public enum HistoricalEvents {
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
         if !alreadyResolved, (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 643,
-           ["chunqiu_632bce", "zhanguo_260bce", "hanwu_133bce", "wudai_936"].contains(r.regimes.historicalScenarioId.optionalString ?? ""),
+           ["chunqiu_632bce", "zhanguo_260bce", "hanwu_133bce", "wudai_936", "sengoku_1560", "jiawu_1894"]
+                .contains(r.regimes.historicalScenarioId.optionalString ?? ""),
            let currentEvent = eventById[curId], let reason = HistoricalParticipants.reason(r, for: currentEvent) {
             if r.regimes.obsoleteEvents.isNull { r.regimes.obsoleteEvents = .object() }
             r.regimes.obsoleteEvents[curId] = r.world.day.clone()

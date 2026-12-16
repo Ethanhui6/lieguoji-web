@@ -71,4 +71,96 @@ final class HistoryJapan632Tests: XCTestCase {
         XCTAssertFalse(final.regimes.historicalSuccessors[oda].asArray.contains { $0.name.asString == "织田信忠" })
         XCTAssertTrue(HistoricalTransitions.mismatch(final, event: "honnoji_1582"))
     }
+
+    func testEirokuVacancyInvestitureKyotoAndOdawara() throws {
+        let game = try start("sengoku_1560", "decide")
+        let w = game.run
+        let seat = try XCTUnwrap(HistoricalEvents.nationId(w, specId: "ashikaga"))
+        let hojo = try XCTUnwrap(HistoricalEvents.nationId(w, specId: "hojo"))
+        let head = try XCTUnwrap(HistoricalTransitions.leader(w, hojo))
+        XCTAssertEqual(head.identity.name.optionalString, "北条氏政")
+        XCTAssertEqual(w.regimes.historicalSuccessors[hojo][0].name.optionalString, "北条氏直")
+        XCTAssertGreaterThanOrEqual(w.regimes["historyRevision"].asInt, 650)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(w, eventId: "okehazama_1560", choiceIndex: 0).ok)
+        let sequence = ["v650_jp_eiroku", "v650_jp_yoshihide", "kyoto_joraku_1568", "v650_jp_hojo"]
+        for ev in HistoricalEvents.allEvents where ev.scenarioIds.contains("sengoku_1560") && !sequence.contains(ev.id) {
+            w.regimes.firedEvents[ev.id] = JS(1)
+        }
+        func reach(_ r: JS, _ index: Int) throws {
+            let ev = try XCTUnwrap(HistoricalEvents.eventById[sequence[index]])
+            r.life.currentDate.year = JS(ev.triggerYear - 1559)
+            r.life.currentDate.month = JS(ev.triggerMonth)
+            r.life.currentDate.day = JS(ev.triggerDay ?? 1)
+            r.world.day = JS(365 * (ev.triggerYear - 1560) + 30 * ev.triggerMonth)
+            HistoricalEvents.tickDay(r)
+            XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, ev.id)
+        }
+        let former = try XCTUnwrap(HistoricalTransitions.leader(w, seat))
+        try reach(w, 0)
+        let pending = game.save()
+        XCTAssertTrue(HistoricalEvents.resolveChoice(w, eventId: sequence[0], choiceIndex: 1).ok)
+        XCTAssertTrue(former.isAlive.isTruthy)
+        XCTAssertNotNil(HistoricalSengoku650.reason(w, sequence[1]))
+        XCTAssertTrue(HistoricalTransitions.mismatch(w, event: sequence[2]))
+        let resumed = try NativeEngine(world: pending)
+        resumed.enableAppRules()
+        let r = resumed.run
+        let incumbent = try XCTUnwrap(HistoricalTransitions.leader(r, seat))
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sequence[0], choiceIndex: 0).ok)
+        XCTAssertFalse(incumbent.isAlive.isTruthy)
+        let candidate = try XCTUnwrap(HistoricalTransitions.leader(r, seat))
+        XCTAssertEqual(candidate.identity.name.optionalString, "足利义荣")
+        XCTAssertEqual(candidate.historicalTitle.optionalString, "将军候选人")
+        try reach(r, 1)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sequence[1], choiceIndex: 0).ok)
+        XCTAssertEqual(candidate.historicalTitle.optionalString, "征夷大将军")
+        try reach(r, 2)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sequence[2], choiceIndex: 0).ok)
+        XCTAssertEqual(HistoricalTransitions.leader(r, seat)?.identity.name.optionalString, "足利义昭")
+        let parent = try XCTUnwrap(HistoricalTransitions.leader(r, hojo))
+        try reach(r, 3)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: sequence[3], choiceIndex: 0).ok)
+        XCTAssertEqual(HistoricalTransitions.leader(r, hojo)?.identity.name.optionalString, "北条氏直")
+        XCTAssertTrue(parent.isAlive.isTruthy)
+        XCTAssertFalse(HistoricalEvents.illustrationFits(eventId: sequence[0], key: "scroll_sekigahara_1600"))
+        XCTAssertTrue(HistoricalEvents.illustrationFits(eventId: "sekigahara_1600", key: "scroll_sekigahara_1600"))
+    }
+
+    func testOldRevisionsAndChangedCast() throws {
+        let game = try start("jiawu_1894")
+        let r = game.run
+        let mission = try XCTUnwrap(HistoricalEvents.eventById["jw650_shimonoseki_talks"])
+        XCTAssertNil(HistoricalParticipants.reason(r, for: mission))
+        let delegate = try XCTUnwrap(r.kin.persons.objectValues.first { $0.identity.name.optionalString == "陆奥宗光" })
+        delegate.isAlive = JS(false)
+        XCTAssertTrue(HistoricalParticipants.reason(r, for: mission)?.contains("陆奥宗光") == true)
+        r.regimes["historyRevision"] = JS(643)
+        for id in ["jw650_shimonoseki_talks", "jw650_pyongyang_1894", "jw650_petition_1895",
+                   "jw650_wuxu_coup", "v650_jp_hojo", "v650_jp_eiroku", "v650_jp_yoshihide"] {
+            let event = try XCTUnwrap(HistoricalEvents.eventById[id])
+            XCTAssertTrue(HistoricalParticipants.reason(r, for: event)?.contains("旧档") == true)
+        }
+    }
+
+    func testActualCabinetsAndPresidentsDuring1936() throws {
+        let game = try start("ww2_eve_1936")
+        let r = game.run
+        let fr = try XCTUnwrap(HistoricalEvents.nationId(r, specId: "france"))
+        let pl = try XCTUnwrap(HistoricalEvents.nationId(r, specId: "poland"))
+        func verify(_ id: String, _ name: String) {
+            let sid = r.people.nations[id].id.asInt
+            XCTAssertEqual(Offices.holder(r, id, "Chancellor", sid)?.identity.name.optionalString, name)
+            XCTAssertEqual(r.regimes.historicalHeadOfGov[id].name.optionalString, name)
+        }
+        verify(fr, "皮埃尔·赖伐尔")
+        verify(pl, "马里安·曾德拉姆-科希恰乌科夫斯基")
+        HistoricalTransitions.advance(r, year: 1936, month: 1, day: 24)
+        verify(fr, "阿尔贝·萨罗")
+        HistoricalTransitions.advance(r, year: 1936, month: 5, day: 15)
+        verify(pl, "费利齐安·斯瓦沃伊-斯克瓦德科夫斯基")
+        HistoricalTransitions.advance(r, year: 1936, month: 6, day: 4)
+        verify(fr, "莱昂·布鲁姆")
+        XCTAssertEqual(HistoricalTransitions.leader(r, fr)?.identity.name.optionalString, "阿尔贝·勒布伦")
+        XCTAssertEqual(HistoricalTransitions.leader(r, pl)?.identity.name.optionalString, "伊格纳齐·莫希齐茨基")
+    }
 }

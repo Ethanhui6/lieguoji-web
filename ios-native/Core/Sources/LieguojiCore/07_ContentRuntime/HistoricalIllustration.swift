@@ -12,7 +12,8 @@ extension HistoricalEvents {
         case "scroll_guandu_200", "event_chibi_208": scenes = ["sanguo_208"]
         case "scroll_anshi_755": scenes = ["tang_755"]
         case "scroll_yancheng_1140": scenes = ["song_jin_1142"]
-        case "event_sengoku_gun", "scroll_sekigahara_1600": scenes = ["sengoku_1560"]
+        case "event_sengoku_gun": scenes = ["sengoku_1560"]
+        case "scroll_sekigahara_1600": return eventId == "sekigahara_1600" && event.triggerYear == 1600
         case "scroll_austerlitz_1805", "scroll_borodino_1812", "event_winter_1812": scenes = ["napoleon_1812"]
         case "event_schlieffen_1914", "scroll_tannenberg_1914", "scroll_marne_1914", "scroll_jutland_1916", "scroll_verdun_1916":
             scenes = ["ww1_1914"]

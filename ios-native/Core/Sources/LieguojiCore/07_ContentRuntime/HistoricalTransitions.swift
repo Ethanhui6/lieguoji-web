@@ -40,6 +40,9 @@ enum HistoricalTransitions {
            (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 {
             return HistoricalTang.mismatch(r, event: event)
         }
+        if HistoricalSengoku650.handles(r, event) {
+            return HistoricalSengoku650.reason(r, event) != nil
+        }
         guard let change = changes[event], r.regimes.historicalScenarioId.optionalString == "sengoku_1560",
               (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return false }
         guard let nid = HistoricalEvents.nationId(r, specId: change.spec),
@@ -101,6 +104,10 @@ enum HistoricalTransitions {
             HistoricalTang.onDecision(r, event: event)
             return
         }
+        if historical, HistoricalSengoku650.handles(r, event) {
+            HistoricalSengoku650.apply(r, event)
+            return
+        }
         guard historical, let change = changes[event],
               r.regimes.historicalScenarioId.optionalString == "sengoku_1560",
               !mismatch(r, event: event), let nid = HistoricalEvents.nationId(r, specId: change.spec),
@@ -137,14 +144,35 @@ enum HistoricalTransitions {
         return true
     }
 
-    private static func cabinet(_ r: JS, from: String, to: String) {
-        guard let nid = HistoricalEvents.nationId(r, specId: "france"), Vassals.alive(r, nid),
-              let president = leader(r, nid), president.identity.name.optionalString == "阿尔贝·勒布伦" else { return }
+    private static func cabinet(_ r: JS, nation: String = "france", from: String, to: String) {
+        let poland = nation == "poland"
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 650
+        guard !poland || revised, let nid = HistoricalEvents.nationId(r, specId: nation), Vassals.alive(r, nid),
+              let president = leader(r, nid),
+              president.identity.name.optionalString == (poland ? "伊格纳齐·莫希齐茨基" : "阿尔贝·勒布伦") else { return }
         let row = r.regimes.historicalHeadOfGov[nid]
         guard row.name.optionalString == from, row.leaderId.safeOptionalInt == president.id.safeOptionalInt else { return }
+        if revised {
+            guard let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0,
+                  let current = Offices.holder(r, nid, "Chancellor", sid),
+                  current.identity.name.optionalString == from, current.isAlive.isTruthy,
+                  let next = r.kin.persons.objectValues.first(where: {
+                      $0.isAlive.isTruthy && $0.stateId.safeOptionalInt == sid && $0.identity.name.optionalString == to
+                  }) else { return }
+            let book = Regimes.book(r, nid)
+            Offices.appoint(Offices.context(r, nid), "Chancellor", 0, sid, next.id.asInt)
+            for key in book.posts.objectKeys where book.posts[key].safeOptionalInt == next.id.safeOptionalInt {
+                book.posts[key] = .null
+            }
+            book.posts["personnel"] = next.id.clone()
+            book.premierSeen = next.id.clone()
+            current.historicalTitle = JS("前总理")
+            next.historicalTitle = JS(poland ? "波兰总理兼内务部长" : "法国总理")
+        }
         row.name = JS(to)
-        _ = People.announce(r, kind: "diplomacy", text: "法国改组内阁，\(to)接任总理",
-                            reason: "勒布伦继续担任共和国总统。", nations: [nid], province: nil)
+        let label = poland ? "波兰" : "法国"
+        _ = People.announce(r, kind: "diplomacy", text: "\(label)改组内阁，\(to)接任总理",
+                            reason: "\(president.identity.name.asString)继续担任共和国总统。", nations: [nid], province: nil)
     }
 
     private static func madrid(_ r: JS, id: String, month: Int, day: Int) {
@@ -244,6 +272,9 @@ enum HistoricalTransitions {
         if scene == "ww2_eve_1936", year == 1936 {
             if (month, day) == (1, 24) {
                 cabinet(r, from: "皮埃尔·赖伐尔", to: "阿尔贝·萨罗")
+            } else if (month, day) == (5, 15) {
+                cabinet(r, nation: "poland", from: "马里安·曾德拉姆-科希恰乌科夫斯基",
+                        to: "费利齐安·斯瓦沃伊-斯克瓦德科夫斯基")
             } else if (month, day) == (6, 4) {
                 cabinet(r, from: "阿尔贝·萨罗", to: "莱昂·布鲁姆")
             }

@@ -5,6 +5,8 @@ import {fileURLToPath} from 'node:url'
 import {decodeLGCP,encodeLGCP} from './content-pack-compiler.mjs'
 import {reviseRoster652} from './history-roster-652.mjs'
 import {reviseChengpu} from './history-chengpu-652.mjs'
+import {reviseCabinets} from './history-cabinets-652.mjs'
+import {reviseSengoku} from './history-sengoku-652.mjs'
 import {reviseWudai} from './history-wudai-652.mjs'
 import {reviseWeiHan} from './history-wei-han-652.mjs'
 
@@ -37,6 +39,10 @@ async function revise() {
   add(reviseChengpu(all,pack))
   add(reviseWeiHan(roster.scenarios,all))
   add(reviseWudai(roster.scenarios,all,pack))
+  if (build >= 650) {
+    add(reviseCabinets(roster.scenarios,all,pack))
+    add(reviseSengoku(roster.scenarios,all))
+  }
 }
 await revise()
 const after=JSON.stringify({pack,roster,events})

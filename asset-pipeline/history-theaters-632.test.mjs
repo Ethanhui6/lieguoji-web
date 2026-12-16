@@ -53,9 +53,15 @@ test('按构建号增量更新，保留 ID、顺序、其他剧本和内容包�
   assert.deepEqual(roundTrip.payload, payloadObject)
 })
 
-test('日本三十条采用旧历，三处同役奖励拆为准备和交战', () => {
+test('日本三十三条采用旧历，三处同役奖励拆为准备和交战', () => {
   const jp = eventsFor('sengoku_1560')
-  assert.equal(jp.length, 30)
+  assert.equal(jp.length, 33)
+  assert.equal(jp.filter(e => !e.id.startsWith('v650_jp_')).length, 30)
+  assert.deepEqual(date('v650_jp_eiroku'), [1565,5,19])
+  assert.deepEqual(date('v650_jp_yoshihide'), [1568,2,null])
+  assert.deepEqual(date('v650_jp_hojo'), [1580,8,null])
+  assert.equal(get('v650_jp_yoshihide').requiresEvent, 'v650_jp_eiroku')
+  assert.equal(get('v650_jp_yoshihide').requiresHistoricalChoice, true)
   assert.equal(new Set(jp.map(e => e.title)).size, jp.length)
   for (const e of jp) {
     assert.match(e.dateLabel, /旧历/)

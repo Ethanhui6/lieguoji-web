@@ -3611,9 +3611,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 139.49, lat: 35.92, provinceName: "川越", weight: 0.95),
                     HistoricalAnchor(lon: 140.22, lat: 35.72, provinceName: "佐仓", weight: 1.0),
                 ],
-                rulerName: "北条氏康", rulerTitle: "相模守",
-                rulerMilitary: 88, rulerAdmin: 92, rulerDiplo: 84, rulerCharisma: 86,
-                rulerTraits: ["Administrator", "Diligent", "Veteran"]
+                rulerName: "北条氏政", rulerTitle: "北条家当主",
+                rulerMilitary: 80, rulerAdmin: 84, rulerDiplo: 78, rulerCharisma: 78,
+                rulerTraits: ["Administrator", "Patient", "Stubborn"]
             ),
             HistoricalNationSpec(
                 id: "mori", name: "毛利家", shortName: "毛利", color: "#27AE60",
@@ -4718,9 +4718,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 18.6, lat: 54.3, provinceName: "格但斯克", weight: 0.9),
                     HistoricalAnchor(lon: 24.0, lat: 49.8, provinceName: "利沃夫", weight: 0.95),
                 ],
-                rulerName: "爱德华·希米格维", rulerTitle: "元帅",
-                rulerMilitary: 80, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 82,
-                rulerTraits: ["Brave", "Hawkish", "Veteran"]
+                rulerName: "伊格纳齐·莫希齐茨基", rulerTitle: "波兰共和国总统",
+                rulerMilitary: 56, rulerAdmin: 80, rulerDiplo: 82, rulerCharisma: 76,
+                rulerTraits: [],
+                headOfGovernment: "马里安·曾德拉姆-科希恰乌科夫斯基", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3C8D40",
@@ -5103,9 +5104,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 24.0, lat: 49.8, provinceName: "利沃夫", weight: 1.0),
                     HistoricalAnchor(lon: 23.7, lat: 52.1, provinceName: "布列斯特", weight: 0.95),
                 ],
-                rulerName: "爱德华·希米格维", rulerTitle: "元帅",
-                rulerMilitary: 76, rulerAdmin: 68, rulerDiplo: 70, rulerCharisma: 76,
-                rulerTraits: ["Brave", "BattleHardened"]
+                rulerName: "伊格纳齐·莫希齐茨基", rulerTitle: "波兰共和国总统",
+                rulerMilitary: 56, rulerAdmin: 80, rulerDiplo: 82, rulerCharisma: 76,
+                rulerTraits: [],
+                headOfGovernment: "费利齐安·斯瓦沃伊-斯克瓦德科夫斯基", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3B8749",

@@ -1400,7 +1400,9 @@ public enum HistoricalRoster {
 
         // 城濮各军将佐与告急使按任务入列，不把其他军将挪作地方官。
         let scenarioID = r.regimes.historicalScenarioId.optionalString ?? ""
-        let keepMilitaryRoles = ["chunqiu_632bce", "hanwu_133bce", "zhanguo_260bce"].contains(scenarioID)
+        let keepMilitaryRoles = ["chunqiu_632bce", "hanwu_133bce", "zhanguo_260bce",
+                                 "jiawu_1894", "china_1931", "ww1_1914", "ww2_eve_1936",
+                                 "ww2_europe_1939"].contains(scenarioID)
         let preserveSpecialists = keepMilitaryRoles || scenarioID == "napoleon_1812"
         var chancellorFilled = false
         var stewardFilled = false

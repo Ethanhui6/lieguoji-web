@@ -30,12 +30,24 @@ enum HistoricalParticipants {
             "cb1962_black_saturday_deal": [john, nikita],
             "cb1962_public_response": [john, nikita],
             "v39_cb_degaulle_force_de_frappe": [Role("france_1962", "夏尔·戴高乐"), Role("wger_1962", "康拉德·阿登纳")],
+            "salamanca_1812": [Role("britain", "阿瑟·韦尔斯利", leader: false)],
+            "v642_np_madrid_1812": [Role("britain", "阿瑟·韦尔斯利", leader: false)],
+            "vitoria_spain_1813": [Role("britain", "阿瑟·韦尔斯利", leader: false)],
+            "sweden_coalition_1813": [Role("sweden", "卡尔·约翰", leader: false)],
+            "prussia_liberation_1813": [Role("prussia", "腓特烈·威廉三世")],
+            "austria_coalition_1813": [Role("austria", "克莱门斯·梅特涅", leader: false)],
             "niemen_crossing_1812": [emperor],
             "borodino_1812": [emperor],
             "maloyaroslavets_1812": [emperor],
             "dresden_1813": [emperor],
             "v39_ch_01_dengtan": [han, general, Role("han_liu", "萧何", leader: false)],
+            "v39_ch_02_chencang": [han, general, Role("yong_qin", "章邯")],
+            "v39_ch_03_tianrong_qi": [Role("qi_tian", "田荣")],
+            "v642_ch_qi_campaign": [chu, Role("qi_tian", "田荣")],
+            "v642_ch_luoyang": [han, chu],
             "v39_ch_05_pengcheng": [chu, han],
+            "v39_ch_10_suihe_yingbu": [han, chu, Role("jiujiang", "英布")],
+            "v39_ch_17_hengshan_wurui": [han, Role("hengshan", "吴芮")],
             "v39_ch_08_jingxing": [general],
             "v39_ch_14_honggou_treaty": [han, chu],
             "v39_ch_15_gaixia_ambush": [han, chu],
@@ -45,10 +57,10 @@ enum HistoricalParticipants {
 
     static func reason(_ r: JS, for event: HistoricalEvents.EventSpec) -> String? {
         guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
-              let checks = roles[event.id],
               let scenario = r.regimes.historicalScenarioId.optionalString,
               event.scenarioIds.contains(scenario) else { return nil }
-        for role in checks {
+        if let reason = HistoricalDiplomacy.turnBlocked(r, event: event.id) { return reason }
+        for role in roles[event.id] ?? [] {
             guard let nid = HistoricalEvents.nationId(r, specId: role.state),
                   let sid = r.people.nations[nid].id.safeOptionalInt, sid > 0 else {
                 return role.name + "所属的势力已不在场。"

@@ -29,6 +29,22 @@ public enum HistoricalDiplomacy {
 
     // 防务协定进入双边条约表。军援与对峙为开局背景说明，不写成军事同盟。
     private static let backgrounds: [String: [Background]] = [
+        "chu_han_206bce": [
+            Background("han_liu", "yong_qin", "争端对峙", "章邯受封雍王，阻隔汉军出关"),
+            Background("han_liu", "sai_qin", "争端对峙", "司马欣受封塞王，驻守栎阳"),
+            Background("han_liu", "di_qin", "争端对峙", "董翳受封翟王，驻守高奴"),
+            Background("xichu", "qi_tian", "分封争议", "田荣拒绝项羽对齐地的安排，正与田都争夺临淄"),
+            Background("xichu", "jiujiang", "分封关系", "英布受封九江王，自掌兵众，是否出兵另议"),
+            Background("xichu", "hengshan", "分封关系", "吴芮受封衡山王，临江王另为共敖"),
+            Background("xichu", "yong_qin", "分封关系", "项羽分封章邯镇守关中西部")
+        ],
+        "napoleon_1812": [
+            Background("france", "prussia", "辅助军协约", "普鲁士依二月协约提供辅助军，编在大军团北翼"),
+            Background("france", "austria", "辅助军协约", "奥地利依三月协约提供辅助军，部署在大军团南翼"),
+            Background("sweden", "russia", "俄瑞协约", "四月签订圣彼得堡协约，瑞典尚未出兵德意志"),
+            Background("britain", "russia", "外交接触", "两国尚待签约恢复和平，海上已无持续交战"),
+            Background("ottoman", "russia", "和约", "五月已签订布加勒斯特和约，结束俄土战争")
+        ],
         "sengoku_1560": [
             Background("hojo", "uesugi", "争端对峙", "北条氏与长尾景虎争夺关东的主导权")
         ],
@@ -102,7 +118,7 @@ public enum HistoricalDiplomacy {
     static func explicitOpeningPairs(_ r: JS, scenario: HistoricalScenario) -> Bool {
         guard scenario.isOfficial, (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return false }
         switch scenario.id {
-        case "ww1_1914", "ww2_europe_1939", "korean_1950", "modern_2025",
+        case "chu_han_206bce", "napoleon_1812", "ww1_1914", "ww2_europe_1939", "korean_1950", "modern_2025",
              "sengoku_1560", "thirty_years_1618", "seven_years_1756", "china_1937", "barbarossa_1941",
              "ww2_asia_1941", "pacific_1941", "europe_1944": return true
         default: return false
@@ -162,7 +178,15 @@ public enum HistoricalDiplomacy {
             } else if HistoricalEvents.isPermanentNeutral(r, nationId: other) {
                 kind = "武装中立"
                 note = "当前保持中立"
+            } else if scene == "napoleon_1812", DiplomacyDeep.hasTreaty(r, nationId, other, kind: "pact") {
+                kind = "互不侵犯"
+                note = "双方已签订互不侵犯条约"
             } else if let bg, bg.kind != "防务协定" || scene == "ww1_1914" {
+                if scene == "napoleon_1812", let spec {
+                    let pair = Set([me, spec])
+                    if pair == ["france", "prussia"], r.regimes["historyChoices"]["v39_np_tauroggen_prussia"]["historical"].isTruthy { continue }
+                    if pair == ["france", "austria"], !r.regimes["historyChoices"]["armistice_plaswitz_1813"].isNull { continue }
+                }
                 // 停战后不能再把原有对峙显示为正在发生。
                 guard (rel?.truceUntilDay.safeOptionalInt ?? 0) == 0,
                       (rel?.sinceDay.safeOptionalInt ?? 0) == 0 else { continue }
@@ -174,6 +198,36 @@ public enum HistoricalDiplomacy {
             result.append(Link(partnerId: other, partnerName: n.name.asString, kind: kind, note: note))
         }
         return result
+    }
+
+    /// 史实转向也尊重玩家达成的停战、互不侵犯及已存在的同盟。
+    static func turnBlocked(_ r: JS, event: String) -> String? {
+        let pair: (String, String)
+        switch event {
+        case "v39_ch_02_chencang": pair = ("han_liu", "yong_qin")
+        case "v642_ch_qi_campaign": pair = ("xichu", "qi_tian")
+        case "v642_ch_luoyang": pair = ("han_liu", "xichu")
+        case "v39_ch_10_suihe_yingbu": pair = ("jiujiang", "xichu")
+        case "prussia_liberation_1813": pair = ("prussia", "france")
+        case "austria_coalition_1813": pair = ("austria", "france")
+        case "sweden_coalition_1813": pair = ("sweden", "france")
+        case "v642_np_holstein_1813": pair = ("sweden", "denmark")
+        default: return nil
+        }
+        guard let a = HistoricalEvents.nationId(r, specId: pair.0),
+              let b = HistoricalEvents.nationId(r, specId: pair.1) else { return nil }
+        if (Wars.relation(r, a, b)?.truceUntilDay.safeOptionalInt ?? 0) > r.world.day.asInt ||
+            DiplomacyDeep.hasTreaty(r, a, b, kind: "pact") {
+            return "双方已约定休战或互不侵犯。"
+        }
+        if event != "v39_ch_10_suihe_yingbu" && Alliances.areAllies(r, a, b) { return "双方仍在同一同盟。" }
+        if event == "prussia_liberation_1813", let rus = HistoricalEvents.nationId(r, specId: "russia"),
+           !Alliances.areAllies(r, a, rus) { return "普俄同盟已解除。" }
+        if event == "sweden_coalition_1813", let uk = HistoricalEvents.nationId(r, specId: "britain"),
+           !Alliances.areAllies(r, a, uk) { return "英瑞同盟已解除。" }
+        if event == "v642_np_holstein_1813", let france = HistoricalEvents.nationId(r, specId: "france"),
+           !Alliances.areAllies(r, b, france) { return "丹麦已退出法丹同盟。" }
+        return nil
     }
 
     /// 未升级的存档没有逐日外交时钟。未发生事件沿用原来的即时响应，已经存入待办的旧指令保持原样。

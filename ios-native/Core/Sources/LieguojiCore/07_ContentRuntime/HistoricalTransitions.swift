@@ -30,6 +30,21 @@ enum HistoricalTransitions {
     }
 
     static func onDecision(_ r: JS, event: String, historical: Bool) {
+        // A defection only releases the old tie after acceptance. Old saves may
+        // still carry a forced vassal contract from the initial Chu–Han setup.
+        if historical, r.regimes.historicalScenarioId.optionalString == "chu_han_206bce",
+           event == "v39_ch_10_suihe_yingbu" || event == "v39_ch_17_hengshan_wurui",
+           let v = HistoricalEvents.nationId(r, specId: event == "v39_ch_10_suihe_yingbu" ? "jiujiang" : "hengshan"),
+           let chu = HistoricalEvents.nationId(r, specId: "xichu") {
+            if Vassals.overlord(r, v) == chu { Vassals.release(r, v) }
+            if Alliances.areAllies(r, v, chu) { Vassals.leaveAlliance(r, v, force: true) }
+        }
+        if historical, r.regimes.historicalScenarioId.optionalString == "napoleon_1812",
+           event == "treaty_of_kiel_1814", let denmark = HistoricalEvents.nationId(r, specId: "denmark"),
+           let france = HistoricalEvents.nationId(r, specId: "france"),
+           Alliances.areAllies(r, denmark, france) {
+            Vassals.leaveAlliance(r, denmark, force: true)
+        }
         if historical, r.regimes.historicalScenarioId.optionalString == "tang_755" {
             HistoricalTang.onDecision(r, event: event)
             return

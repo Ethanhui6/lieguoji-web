@@ -2367,7 +2367,7 @@ public enum HistoricalScenarios {
         case "napoleon_1812":
             deploy("france", cityHint: "华沙/柯尼斯堡/维尔纽斯", troops: 36000, name: "法兰西大军团近卫军")
             deploy("russia", cityHint: "莫斯科/斯摩棱斯克", troops: 32000, name: "俄罗斯西部第一集团军")
-            if let uk = specIdToNationId["uk"] {
+            if let uk = specIdToNationId["britain"] {
                 HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "伦敦", ships: 14, fleetName: "皇家海军海峡舰队")
             }
         case "coldwar_1950":
@@ -3881,7 +3881,7 @@ public enum HistoricalScenarios {
         startMonth: 6,
         startDay: 24,
         eraName: "法兰西第一帝国",
-        description: "1812年夏，拿破仑率六十万大军强渡涅曼河远征莫斯科。法兰西第一帝国及其莱茵邦联、华沙大公国与意大利诸邦雄踞欧陆，大英帝国以制海权与西班牙半岛战线牵制法军，俄、奥、普、奥斯曼与北欧诸王各自博弈。英国乔治三世在位，威尔士亲王乔治摄政，利物浦伯爵组阁。葡萄牙女王玛丽亚一世与摄政王若昂的宫廷在里约热内卢。瑞典国王卡尔十三世在位，王储卡尔·约翰（贝尔纳多特）主持政务。",
+        description: "1812年6月24日，法军主力开始越过涅曼河。普鲁士和奥地利依约派出辅助军。丹麦与法国结盟，仍与英国交战。法兰西第一帝国及其莱茵邦联、华沙大公国与意大利诸邦雄踞欧陆，大英帝国以制海权与西班牙半岛战线牵制法军，俄、奥、普、奥斯曼与北欧诸王各自博弈。英国乔治三世在位，威尔士亲王乔治摄政，利物浦伯爵组阁。葡萄牙女王玛丽亚一世与摄政王若昂的宫廷在里约热内卢。瑞典国王卡尔十三世在位，王储卡尔·约翰（贝尔纳多特）主持政务。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 260,
@@ -4051,10 +4051,12 @@ public enum HistoricalScenarios {
             HistoricalWarSpec(attackerId: "france", defenderId: "russia", casusBelli: "1812俄法战争 · 远征莫斯科"),
             HistoricalWarSpec(attackerId: "france", defenderId: "britain", casusBelli: "拿破仑战争 · 欧陆封锁"),
             HistoricalWarSpec(attackerId: "france", defenderId: "spain", casusBelli: "伊比利亚半岛战争"),
+            HistoricalWarSpec(attackerId: "france", defenderId: "portugal", casusBelli: "半岛战争中的英葡联军"),
+            HistoricalWarSpec(attackerId: "denmark", defenderId: "britain", casusBelli: "1807 年以来的丹英海上战争"),
         ],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "反法同盟", memberIds: ["britain", "russia", "portugal", "spain"]),
-            HistoricalAllianceSpec(name: "法兰西大陆同盟", memberIds: ["france", "denmark"]),
+            HistoricalAllianceSpec(name: "半岛抗法同盟", memberIds: ["britain", "portugal", "spain"]),
+            HistoricalAllianceSpec(name: "法丹同盟", memberIds: ["france", "denmark"]),
         ],
         tags: ["拿破仑", "欧洲", "近代", "列强"],
         rebelMode: "historical",

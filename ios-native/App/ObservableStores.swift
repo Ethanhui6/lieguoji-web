@@ -134,22 +134,51 @@ final class LaunchStore {
     }
 }
 
-/// v38.9.3：二级子页顶栏代理（当外部 `GamePanelBackRow` 已存在时，由国家页等二级子页就地接管返回动作，消除双层返回栏堆叠）。
+/// 子页登记自己的返回动作。即使没有外层返回栏，抽屉边缘手势也应先退回当前分类。
 @MainActor
 @Observable
-final class PanelSubPageStore {
-    var parentTitle: String = ""
-    var title: String = ""
-    var onBack: (() -> Void)? = nil
+final class PanelSubPageStore: Equatable {
+    nonisolated static func == (lhs: PanelSubPageStore, rhs: PanelSubPageStore) -> Bool { lhs === rhs }
+
+    @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored private var returning = false
+    private(set) var panelID: String?
+    private(set) var parentTitle = ""
+    private(set) var title = ""
+    private(set) var onBack: (() -> Void)?
+    /// 同名子页重开、切页签或旋转重建时，旧手势不得在新页落下。
+    private(set) var gestureID = ""
     var isActive: Bool { onBack != nil }
 
-    func set(parentTitle: String, title: String, onBack: @escaping () -> Void) {
-        self.parentTitle = parentTitle
-        self.title = title
-        self.onBack = onBack
+    func attach(owner: UUID, panelID: String) {
+        self.owner = owner
+        self.panelID = panelID
+        gestureID = ""
+        parentTitle = ""
+        title = ""
+        onBack = nil
     }
 
-    func clear() {
+    func set(owner: UUID, parentTitle: String = "", title: String = "", onBack: (() -> Void)? = nil) {
+        guard self.owner == owner else { return }
+        let token = UUID().uuidString
+        gestureID = token
+        self.parentTitle = parentTitle
+        self.title = title
+        returning = false
+        guard let onBack else { self.onBack = nil; return }
+        self.onBack = { [weak self] in
+            guard let self, self.owner == owner, self.gestureID == token, !self.returning else { return }
+            self.returning = true
+            onBack()
+        }
+    }
+
+    func clear(owner: UUID) {
+        guard self.owner == owner else { return }
+        self.owner = nil
+        panelID = nil
+        gestureID = ""
         parentTitle = ""
         title = ""
         onBack = nil

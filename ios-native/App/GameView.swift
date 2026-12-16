@@ -1065,7 +1065,8 @@ private struct GamePanelBackRow: View {
     let onClose: () -> Void
 
     var body: some View {
-        let subActive = subPage?.isActive == true
+        let capturedSubBack = subPage?.onBack
+        let subActive = capturedSubBack != nil
         let backLabel: String? = subActive ? ("返回" + (subPage?.parentTitle ?? "")) : last.map { "返回" + $0.title }
         let displayTitle = subActive ? (subPage?.title ?? current.title) : current.title
         VStack(spacing: 0) {
@@ -1079,7 +1080,7 @@ private struct GamePanelBackRow: View {
             HStack(spacing: 8) {
                 if let backLabel {
                     Button {
-                        if subActive, let subBack = subPage?.onBack {
+                        if let subBack = capturedSubBack {
                             subBack()
                         } else {
                             onBack()
@@ -1173,13 +1174,15 @@ private struct GameSidePanelOverlay: View {
 
     var body: some View {
         if landscape, let panel, !panel.usesDrawer {
+            let subpage = subPageStore.panelID == panel.id ? subPageStore : nil
+            let subBack = subpage?.onBack
             let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ZStack(alignment: .leading) {
                     VStack(spacing: 0) {
                         // v38.9.3：横屏侧栏顶部常驻锚点栏，关闭键位置在顶层/二级/子页间全程固定不跳动。
-                        GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, subPage: subPageStore, onBack: actions.back, onClose: actions.closePage)
+                        GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, subPage: subpage, onBack: actions.back, onClose: actions.closePage)
                         ZStack(alignment: .top) {
                             GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
                                 .id(panel.id)
@@ -1202,7 +1205,11 @@ private struct GameSidePanelOverlay: View {
                         }
                         .clipped()
                     }
-                    .onChange(of: panel.id) { _, _ in subPageStore.clear() }
+                    .modifier(PanelBackDrag(page: panel.id, subpage: subpage?.gestureID ?? "",
+                                            enabled: !dragging && (lastTrail != nil || subpage?.isActive == true),
+                                            reservedEdge: 19) {
+                        if let pop = subBack { pop() } else if lastTrail != nil { actions.back() }
+                    })
                     .font(Theme.section)
                     .frame(width: effectiveWidth)
                     .frame(maxHeight: .infinity)
@@ -1304,53 +1311,38 @@ private struct PanelBackDrag: ViewModifier {
     let page: String
     let subpage: String
     let enabled: Bool
+    var reservedEdge: CGFloat = 0
     let back: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
-    @GestureState private var tracking: Tracking?
-
-    private struct Tracking {
-        let page: String
-        let subpage: String
-        let width: CGFloat
-        var dx: CGFloat = 0
-        var cancelled = false
-    }
-
-    private var valid: Bool {
-        guard enabled, let t = tracking else { return false }
-        return !t.cancelled && t.page == page && t.subpage == subpage && t.width == width
-    }
+    @GestureState private var session: PanelBackSession?
 
     func body(content: Content) -> some View {
-        let x = valid && !reduceMotion ? (tracking?.dx ?? 0) : 0
+        let x = reduceMotion ? 0 : (session?.offset(page: page, subpage: subpage, width: width, enabled: enabled) ?? 0)
         content
             .offset(x: x)
-            .animation(tracking == nil && !reduceMotion ? GiltMotion.rowSpring : nil, value: x)
+            .animation(session == nil && !reduceMotion ? GiltMotion.rowSpring : nil, value: x)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
-                    .updating($tracking) { v, state, transaction in
-                        guard enabled else { return }
+                    .updating($session) { v, state, transaction in
                         if state == nil {
-                            // A vertical list drag must never take over halfway through.
-                            guard v.startLocation.x <= 44 else { return }
-                            state = Tracking(page: page, subpage: subpage, width: width)
-                            state?.cancelled = PanelGestureIntent.backOffset(startX: v.startLocation.x,
-                                dx: v.translation.width, dy: v.translation.height, width: width) == 0
+                            // 正常滚动与侧栏把手的拖拽无须触发整张抽屉重绘。
+                            guard v.startLocation.x >= reservedEdge, v.startLocation.x <= 44 else { return }
+                            state = PanelBackSession(page: page, subpage: subpage, width: width,
+                                                     startX: v.startLocation.x, enabled: enabled, reservedEdge: reservedEdge)
                         }
-                        guard state?.cancelled == false else { return }
                         transaction.animation = nil
-                        state?.dx = PanelGestureIntent.backOffset(startX: v.startLocation.x,
-                            dx: v.translation.width, dy: v.translation.height, width: width)
+                        state?.update(page: page, subpage: subpage, width: width, enabled: enabled,
+                                      dx: v.translation.width, dy: v.translation.height)
                     }
                     .onEnded { v in
-                        guard valid, PanelGestureIntent.shouldGoBack(startX: v.startLocation.x,
-                            dx: v.translation.width, dy: v.translation.height,
-                            predictedX: v.predictedEndTranslation.width, width: width) else { return }
+                        guard session?.commit(page: page, subpage: subpage, width: width, enabled: enabled,
+                                              dx: v.translation.width, dy: v.translation.height,
+                                              predictedX: v.predictedEndTranslation.width) == true else { return }
                         GameFeel.shared.scrollOpen()
                         back()
                     }
@@ -1371,28 +1363,36 @@ private struct GamePortraitSheetHost: View {
 
     var body: some View {
         let hasBack = lastTrail != nil
+        let subpage = subPageStore.panelID == active.id ? subPageStore : nil
+        let subBack = subpage?.onBack
         VStack(spacing: 0) {
             SheetTopSafeClearance()
             if let lastTrail {
-                GamePanelBackRow(last: lastTrail, current: active, isSidePanel: false, subPage: subPageStore, onBack: actions.back, onClose: actions.closePage)
+                GamePanelBackRow(last: lastTrail, current: active, isSidePanel: false, subPage: subpage, onBack: actions.back, onClose: actions.closePage)
             }
             ZStack(alignment: .top) {
                 GamePanelRouter(model: model, controller: controller, panel: active, actions: actions)
                     .id(active.id)
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
-                    .environment(\.panelSubPage, hasBack ? subPageStore : nil)
+                    .environment(\.panelSubPage, subPageStore)
                     .transition(GiltTransitions.pageSlide(backward: backward, reduceMotion: reduceMotion))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
-        .onChange(of: active.id) { _, _ in subPageStore.clear() }
+        // 旧页的退出回调只能注销自己，不能在换页时清掉新页已注册的返回动作。
         .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
-        .modifier(PanelBackDrag(page: active.id, subpage: subPageStore.title, enabled: hasBack) {
-            if let pop = subPageStore.onBack { pop() } else { actions.back() }
+        .modifier(PanelBackDrag(page: active.id, subpage: subpage?.gestureID ?? "",
+                                enabled: hasBack || subpage?.isActive == true) {
+            if let pop = subBack { pop() } else if hasBack { actions.back() }
         })
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityAction(.escape) {
+            if let pop = subBack { pop() }
+            else if hasBack { actions.back() }
+            else { actions.closePage() }
+        }
         .presentationDetents([GameView.lowDetent, GameView.midDetent, GameView.highDetent], selection: $sheetDetent)
         .presentationCompactAdaptation(.none)
         .presentationContentInteraction(.resizes)

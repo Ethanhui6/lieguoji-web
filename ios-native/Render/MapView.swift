@@ -142,7 +142,7 @@ struct MapView: UIViewRepresentable {
         private var pendingPurePan = false
         private var gestureCamera: MapCamera { pendingCamera ?? camera }
         private var fingerDragging: Bool { pinching || panning || rotating }
-        private var isFlinging: Bool { velocity.x.isFinite && velocity.y.isFinite && hypot(velocity.x, velocity.y) > 24 }
+        private var isFlinging: Bool { panMotion.isMoving }
         private var interactiveGestureActive: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging }
         private var cameraInteractive: Bool { interactiveGestureActive || animation != nil }
         private var cameraMoving: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging || animation != nil || controller.drifting }
@@ -220,8 +220,8 @@ struct MapView: UIViewRepresentable {
         private var needsMotionTail = false
         private var lastReport: CFTimeInterval = 0
         private var link: CADisplayLink?
-        private var velocity = CGPoint.zero
-        private var animation: (from: MapCamera, to: MapCamera, start: CFTimeInterval, duration: Double)?
+        private var panMotion = MapPanMotion()
+        private var animation: MapCameraFlight?
         private var lastPinch = CGPoint.zero
         private var pinching = false, pinchTouches = 2
         private var placed = false
@@ -651,6 +651,11 @@ struct MapView: UIViewRepresentable {
                     mapFrozenForSheet = true
                     effects.setPaused(true)
                     stopFrameLink()
+                    if isFlinging {
+                        panMotion.stop()
+                        pendingFlushAfterSheet = true
+                        settleLabels()
+                    }
                     mtk?.isPaused = true
                     mtk?.enableSetNeedsDisplay = false
                     mtk?.presentsWithTransaction = false
@@ -762,7 +767,7 @@ struct MapView: UIViewRepresentable {
                 if fingerDragging || pendingCamera != nil || isFlinging {
                     let final = pendingCamera
                     panning = false; pinching = false; rotating = false
-                    velocity = .zero
+                    panMotion.stop()
                     pendingCamera = nil
                     pendingPurePan = false
                     firstGestureSample = nil
@@ -1239,9 +1244,11 @@ struct MapView: UIViewRepresentable {
             // UIKit 的中心在增减手指时会突变。两指平移先交给 pan，pinch 识别后只由 pinch 处理。
             if g.state == .began {
                 rebasePan = false
+                panMotion.resetTranslation()
                 allowFlingAfter = 0
             } else if rebasePan {
                 rebasePan = false
+                panMotion.resetTranslation()
                 g.setTranslation(.zero, in: mtk)
                 allowFlingAfter = CACurrentMediaTime() + 0.12
                 if g.state == .changed {
@@ -1253,64 +1260,47 @@ struct MapView: UIViewRepresentable {
             }
             if g.numberOfTouches > 1 { allowFlingAfter = CACurrentMediaTime() + 0.12 }
             switch g.state {
-            case .began:
+            case .began, .changed:
                 panning = true
-                stopMotion()
-                controller.isInteracting = true
-                controller.onMapBrowsing?(true)
-                let t = g.translation(in: mtk)
-                if t.x.isFinite && t.y.isFinite {
+                if g.state == .began {
+                    stopMotion()
+                    controller.isInteracting = true
+                    controller.onMapBrowsing?(true)
+                } else if !controller.isInteracting { controller.isInteracting = true }
+                let t = panMotion.delta(g.translation(in: mtk))
+                if t != .zero {
                     sampleGesture()
                     pendingCamera = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                     pendingPurePan = true
                 }
-                g.setTranslation(.zero, in: mtk)
-                wakeForGesture()
-            case .changed:
-                panning = true
-                if !controller.isInteracting { controller.isInteracting = true }
-                let t = g.translation(in: mtk)
-                if t.x.isFinite && t.y.isFinite {
-                    sampleGesture()
-                    pendingCamera = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                    pendingPurePan = true
-                }
-                g.setTranslation(.zero, in: mtk)
                 wakeForGesture()
             case .ended:
+                let rawVelocity = g.velocity(in: mtk)
+                let now = CACurrentMediaTime()
+                let t = panMotion.delta(g.translation(in: mtk))
                 panning = false
                 controller.onMapBrowsing?(false)
-                let t = g.translation(in: mtk)
-                let finalCam: MapCamera?
-                if t != .zero && t.x.isFinite && t.y.isFinite {
-                    finalCam = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                    g.setTranslation(.zero, in: mtk)
-                } else {
-                    finalCam = pendingCamera?.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                }
+                let finalCam = t == .zero ? pendingCamera : gestureCamera.panned(dx: Double(t.x), dy: Double(t.y))
+                    .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                 pendingCamera = nil
                 pendingPurePan = false
                 commitGestureSample()
-                let rawVel = g.velocity(in: mtk)
-                let safeVel = (rawVel.x.isFinite && rawVel.y.isFinite) ? rawVel : .zero
-                let speed = hypot(safeVel.x, safeVel.y)
-                // v10.1.0 稳固拖拽手感：普通拖动松手即稳稳停在当前位置不乱滑；仅明确快速甩屏（>220 pt/s）保留极短克制惯性
-                if speed > 220 && CACurrentMediaTime() >= allowFlingAfter {
-                    let cap: CGFloat = 1100
-                    let scaleDown = speed > cap ? (cap / speed) : 1.0
-                    velocity = CGPoint(x: safeVel.x * scaleDown * 0.65, y: safeVel.y * scaleDown * 0.65)
+                if t != .zero && animation?.zoomAnchor != nil { stopMotion() }
+                if canPresent { panMotion.release(rawVelocity, at: now, allowAfter: allowFlingAfter) }
+                else { panMotion.stop() }
+                if isFlinging {
+                    animation = nil
                     if let finalCam {
                         set(finalCam, fastPan: true)
                     }
                     startLink()
                     if let l = link { pace(l, to: .full) }
                 } else {
-                    velocity = .zero
                     settleLabels(cameraOverride: finalCam)
                 }
             default:
                 panning = false
-                velocity = .zero
+                panMotion.stop()
                 controller.onMapBrowsing?(false)
                 let pending = pendingCamera
                 pendingCamera = nil
@@ -1417,13 +1407,13 @@ struct MapView: UIViewRepresentable {
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
             impact.impactOccurred()
-            animate(to: camera.zoomed(by: 2, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds, tabletop: usesTabletop))
+            zoom(by: 2, around: p)
         }
         @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
-            animate(to: camera.zoomed(by: 0.5, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds, tabletop: usesTabletop))
+            zoom(by: 0.5, around: p)
         }
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
@@ -1648,16 +1638,24 @@ struct MapView: UIViewRepresentable {
             }
         }
 
-        private func animate(to target: MapCamera, duration: Double = 0.38) {
+        private func zoom(by factor: Double, around point: CGPoint, duration: Double = 0.38) {
+            let target = gestureCamera.zoomed(by: factor, anchorX: Double(point.x), anchorY: Double(point.y),
+                                              viewport: viewport, bounds: bounds, tabletop: usesTabletop)
+            animate(to: target, duration: duration, zoomAnchor: point)
+        }
+        private func animate(to target: MapCamera, duration: Double = 0.38, zoomAnchor: CGPoint? = nil) {
             guard target.isValid else { return }
             var t = target
             t.scale = min(bounds.upperBound, max(bounds.lowerBound, t.scale))
-            let start = camera.isValid ? camera : MapCamera.cover(map: mapSize, viewport: viewport)
-            animation = (start, t.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin), CACurrentMediaTime(), max(0.05, duration))
-            velocity = .zero
+            let source = zoomAnchor == nil ? camera : gestureCamera
+            let start = source.isValid ? source : MapCamera.cover(map: mapSize, viewport: viewport)
+            animation = MapCameraFlight(from: start, to: t.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin),
+                                        start: CACurrentMediaTime(), duration: max(0.05, duration),
+                                        zoomAnchor: zoomAnchor, tabletop: usesTabletop)
+            panMotion.stop()
             startLink()
         }
-        private func stopMotion() { velocity = .zero; animation = nil }
+        private func stopMotion() { panMotion.stop(); animation = nil }
         private var canPresent: Bool {
             !mapFrozenForSheet && mtk?.window != nil && worldID == controller.activeWorldID
         }
@@ -1679,6 +1677,7 @@ struct MapView: UIViewRepresentable {
         }
         private func wakeForGesture() {
             guard canPresent, let pending = pendingCamera else { return }
+            if animation?.zoomAnchor != nil { stopMotion() }
             if pending == camera {
                 pendingCamera = nil
                 pendingPurePan = false
@@ -1829,8 +1828,6 @@ struct MapView: UIViewRepresentable {
                 stopFrameLink()
                 return
             }
-            let rawDt = l.targetTimestamp - l.timestamp
-            let dt = rawDt.isFinite ? min(0.05, max(0.001, rawDt)) : (1.0 / 60.0)
             let revealing = advanceReveal()
             if let pending = pendingCamera {
                 pace(l, to: .full)
@@ -1843,7 +1840,7 @@ struct MapView: UIViewRepresentable {
                 let eased = x < 0.5 ? 4 * x * x * x : 1 - pow(-2 * x + 2, 3) / 2
                 let done = x >= 1
                 if done { animation = nil }
-                let targetCam = MapCamera.arcInterpolate(a.from, a.to, eased, bounds: bounds)
+                let targetCam = a.sample(eased, viewport: viewport, bounds: bounds)
                 if done {
                     settleLabels(cameraOverride: targetCam)
                 } else {
@@ -1852,25 +1849,10 @@ struct MapView: UIViewRepresentable {
                 return
             } else if isFlinging {
                 pace(l, to: .full)
-                let prevCam = camera
-                let dx = Double(velocity.x) * dt
-                let dy = Double(velocity.y) * dt
-                let nextCam = prevCam.panned(dx: dx, dy: dy)
-                // v10.1.0 干脆利落阻尼衰减（0.988），松手瞬间稳稳刹停、绝不左右飘移
-                let decay = CGFloat(pow(0.988, dt * 1000))
-                let nextVel = CGPoint(x: velocity.x * decay, y: velocity.y * decay)
-                let clampedNext = nextCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                let pinnedAgainstEdge = hypot(dx, dy) > 0.5
-                    && abs(clampedNext.centerX - prevCam.centerX) < 1e-6
-                    && abs(clampedNext.centerY - prevCam.centerY) < 1e-6
-                let stopping = pinnedAgainstEdge || hypot(nextVel.x, nextVel.y) <= 24
-                if stopping {
-                    velocity = .zero
-                    settleLabels(cameraOverride: nextCam)
-                } else {
-                    velocity = nextVel
-                    set(nextCam, fastPan: true)
-                }
+                guard let next = panMotion.advance(camera, at: CACurrentMediaTime(), map: mapSize,
+                                                   viewport: viewport, margin: scrollEdgeMargin) else { return }
+                if isFlinging { set(next, fastPan: true) }
+                else { settleLabels(cameraOverride: next) }
                 return
             }
             switch contentDemand(revealing: revealing) {
@@ -1902,7 +1884,7 @@ struct MapView: UIViewRepresentable {
             case .motion:
                 needsMotionTail = true
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .glide)
-                velocity = .zero
+                panMotion.stop()
                 if let mtk {
                     if !mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = true }
                     if mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
@@ -1915,7 +1897,7 @@ struct MapView: UIViewRepresentable {
             case .effect:
                 needsMotionTail = true
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .effect)
-                velocity = .zero
+                panMotion.stop()
                 if let mtk {
                     if !mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = true }
                     if mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
@@ -1926,7 +1908,7 @@ struct MapView: UIViewRepresentable {
             case .idle:
                 let tail = needsMotionTail
                 stopFrameLink()
-                velocity = .zero
+                panMotion.stop()
                 if !fingerDragging && needsFullLabelUpdate {
                     settleLabels()
                 } else {
@@ -2469,7 +2451,7 @@ struct MapView: UIViewRepresentable {
             }
             if let z = controller.zoomRequest, z.id != zoomID {
                 zoomID = z.id
-                animate(to: camera.zoomed(by: z.factor, anchorX: viewport.width / 2, anchorY: viewport.height / 2, viewport: viewport, bounds: bounds, tabletop: usesTabletop), duration: 0.3)
+                zoom(by: z.factor, around: CGPoint(x: viewport.width / 2, y: viewport.height / 2), duration: 0.3)
             }
             applyFramingRequests()
             // Consume after focus/zoom so a final replay flight cannot win over the return pose.

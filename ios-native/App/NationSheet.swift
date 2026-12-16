@@ -27,6 +27,7 @@ struct NationSheet: View {
     enum Focus { case people, wars, talks }
     @Environment(\.hasBackBar) private var hasBackBar
     @Environment(\.panelSubPage) private var panelSubPage
+    @State private var subPageOwner = UUID()
     @State private var editing: NationInfo.Person?
     @State private var pickingLivelihood = false
     @State private var tree: TreePick?
@@ -199,6 +200,7 @@ struct NationSheet: View {
             let key = readKey
             let extra = extraRead
             let shownInfo = info ?? (key.edit == 0 ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil)
+            let section = displayedSection(canCustomize: shownInfo?.alive ?? s.alive)
             ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -247,8 +249,12 @@ struct NationSheet: View {
             .task(id: extra) {
                 if let extra { await loadSupplement(extra) }
             }
+            .onChange(of: panelSubPage) { previous, _ in
+                previous?.clear(owner: subPageOwner)
+                attachSubPageBar(section)
+            }
+            .onChange(of: section) { _, next in syncSubPageBar(next) }
             .onChange(of: overviewSub) { _, next in
-                syncSubPageBar(next)
                 if next != nil {
                     withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
                 }
@@ -270,7 +276,7 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                syncSubPageBar(overviewSub)
+                attachSubPageBar(section)
                 // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
                 appearWorkTask?.cancel()
                 appearWorkTask = Task { @MainActor in
@@ -295,7 +301,7 @@ struct NationSheet: View {
             }
             // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
             .onDisappear {
-                panelSubPage?.clear()
+                panelSubPage?.clear(owner: subPageOwner)
                 appearWorkTask?.cancel()
                 appearWorkTask = nil
                 let closingNation = nation
@@ -3118,12 +3124,14 @@ struct NationSheet: View {
     /// 分类页顶栏：返回总览，与一排可横滑的分类签（直接跳到别的类，不用退回去再找）。
     private func customBar(_ pane: CustomPane) -> some View {
         HStack(spacing: 10) {
-            Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = nil } } label: {
-                HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
-                    .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
+            if !(hasBackBar && panelSubPage != nil) {
+                Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = nil } } label: {
+                    HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
+                        .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow)
+                Rectangle().fill(Theme.line).frame(width: 0.8, height: 18)
             }
-            .buttonStyle(.giltRow)
-            Rectangle().fill(Theme.line).frame(width: 0.8, height: 18)
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -3746,14 +3754,53 @@ struct NationSheet: View {
         }
     }
 
-    private func syncSubPageBar(_ sub: OverviewSub?) {
-        guard hasBackBar, let bar = panelSubPage else { return }
-        if let sub {
-            bar.set(parentTitle: "概览", title: sub.title) {
-                withAnimation(Motion.tap) { overviewSub = nil }
+    /// 只看当前显示的页签，离开定制时记住的分类不能接管其它页的返回动作。
+    private enum DisplayedSection: Equatable {
+        case tab(Tab), overview(OverviewSub), govern(String), custom(CustomPane)
+    }
+
+    private func displayedSection(canCustomize: Bool) -> DisplayedSection {
+        guard focus == nil else { return .tab(tab) }
+        if tab == .overview, let overviewSub { return .overview(overviewSub) }
+        if tab == .govern {
+            if governSub == "custom", canCustomize, let customPane { return .custom(customPane) }
+            return .govern(governSub)
+        }
+        return .tab(tab)
+    }
+
+    private func attachSubPageBar(_ section: DisplayedSection) {
+        let panel: Panel
+        switch focus {
+        case .people: panel = .people(nation)
+        case .wars: panel = .nationWars(nation)
+        case .talks: panel = .nationTalks(nation)
+        case nil: panel = .nation(nation)
+        }
+        panelSubPage?.attach(owner: subPageOwner, panelID: panel.id)
+        syncSubPageBar(section)
+    }
+
+    private func syncSubPageBar(_ section: DisplayedSection) {
+        guard let bar = panelSubPage else { return }
+        let currentTab = $tab
+        switch section {
+        case .overview(let sub):
+            let current = $overviewSub
+            bar.set(owner: subPageOwner, parentTitle: "概览", title: sub.title) {
+                guard currentTab.wrappedValue == .overview, current.wrappedValue == sub else { return }
+                withAnimation(Motion.tap) { current.wrappedValue = nil }
             }
-        } else {
-            bar.clear()
+        case .custom(let pane):
+            let category = $governSub
+            let current = $customPane
+            bar.set(owner: subPageOwner, parentTitle: "定制总览", title: pane.rawValue) {
+                guard currentTab.wrappedValue == .govern, category.wrappedValue == "custom",
+                      current.wrappedValue == pane else { return }
+                withAnimation(Motion.fade) { current.wrappedValue = nil }
+            }
+        case .tab, .govern:
+            bar.set(owner: subPageOwner)
         }
     }
 

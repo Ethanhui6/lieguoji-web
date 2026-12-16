@@ -555,8 +555,7 @@ extension GameModel {
     }
     /// Preserve a failed or cancelled read separately from a genuine empty category.
     func statistics(_ category: String) async -> [StatisticsRow]? {
-        guard !Task.isCancelled, let data = await native.statistics(category), !Task.isCancelled else { return nil }
-        return await Self.decode([StatisticsRow].self, from: data)
+        await panelQuery([StatisticsRow].self) { await native.statistics(category) }
     }
 
     func cachedFinanceInfo(_ index: Int, maxAgeDays: Int = 15) -> FinanceOverview? {
@@ -587,7 +586,7 @@ extension GameModel {
     func setTax(_ n: Int, _ value: String) async -> String? { await finish(native.setTax(n, value)) }
     func setIndustrialMode(_ n: Int, _ value: String) async -> String? { await finish(native.setIndustrialMode(n, value)) }
     func regionInfo(_ province: Int) async -> RegionInfo? {
-        await query(RegionInfo.self) { await native.regionInfo(province) }
+        await panelQuery(RegionInfo.self) { await native.regionInfo(province) }
     }
     func renameRegion(_ province: Int, _ name: String) async -> String? {
         await edit("renameRegion", ["province": province, "name": name])
@@ -613,7 +612,7 @@ extension GameModel {
     func setLivelihood(_ n: Int, _ value: String) async -> String? { await finish(native.setLivelihood(n, value)) }
     func setSpecialty(_ province: Int, _ good: Int?) async -> String? { await finish(native.setSpecialty(province, good)) }
     func armyRecord(_ id: String) async -> ArmyService? {
-        await query(ArmyService.self) { await native.armyRecord(id) }
+        await panelQuery(ArmyService.self) { await native.armyRecord(id) }
     }
     func diplomacyInfo(_ index: Int) async -> DiplomacyOverview? {
         await query(DiplomacyOverview.self) { await native.diplomacyInfo(index) }
@@ -638,7 +637,7 @@ extension GameModel {
         let rev = controller.worldRevision
         let requestedDay = state?.day ?? 0
         let requestedWorld = worldID
-        let fetched = await query(NationInfo.self) { await native.nationInfo(index) }
+        let fetched = await panelQuery(NationInfo.self) { await native.nationInfo(index) }
         guard !Task.isCancelled, controller.worldRevision == rev, requestedWorld == worldID else { return nil }
         if let fetched, state?.day == requestedDay {
             if nationInfoCache.count > 24 { nationInfoCache.removeAll(keepingCapacity: true) }
@@ -685,7 +684,7 @@ extension GameModel {
     func revokeFief(_ n: Int, family: String) async -> String? { await edit("revokeFief", ["n": n, "family": family]) }
 
     func provinceInfo(_ index: Int) async -> ProvinceInfo? {
-        await query(ProvinceInfo.self) { await native.province(index) }
+        await panelQuery(ProvinceInfo.self) { await native.province(index) }
     }
 
     // MARK: v6.0.0 HOI4 战略核武 · 工业动员 · 叛乱模式 · 时代军制

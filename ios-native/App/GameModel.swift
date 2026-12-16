@@ -52,6 +52,12 @@ import LieguojiCore
     private var nextLaunchToken: UInt64 = 0
     private(set) var lastAttemptedNewWorld: NewWorld?
     private var panelGate = PanelPublishGate()
+    private var panelSnapshots = PanelSnapshots()
+    var recentPowerBoard: (request: StatisticsRead, revision: UInt64, board: StatisticsSheet.Result)?
+    private func releasePanelSnapshots() {
+        panelSnapshots = PanelSnapshots()
+        recentPowerBoard = nil
+    }
     private var publishedPanelDay: Int?
     /// A refresh key only. Never use this value to date a newly read report.
     var panelReadDay: Int { publishedPanelDay ?? state?.day ?? 0 }
@@ -126,6 +132,7 @@ import LieguojiCore
     }
 
     private func resetPanelPublication() {
+        releasePanelSnapshots()
         panelGate.reset()
         publishedPanelDay = nil
     }
@@ -582,6 +589,7 @@ import LieguojiCore
         // v16.9.0：全局统一内存预警清理中枢（一键释放非必需详情缓存、瓦片纹理、字图与兵模缓存，防 4GB/6GB 机 Jetsam 闪退）
         let pressureObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.releasePanelSnapshots()
                 self?.nationInfoCache.removeAll(keepingCapacity: false)
                 self?.nationalSpiritsCache.removeAll(keepingCapacity: false)
                 self?.financeInfoCache.removeAll(keepingCapacity: false)
@@ -2218,6 +2226,16 @@ import LieguojiCore
         guard let data = await fetch(), epoch == worldEpoch else { return nil }
         let value = await Self.decode(T.self, from: data)
         return epoch == worldEpoch ? value : nil
+    }
+
+    /// Request a fresh reply before reusing any decoded value. Only value-type
+    /// panel reports use this path. World snapshots retain their binary decoder.
+    func panelQuery<T: Decodable>(_ type: T.Type, _ fetch: () async -> Data?) async -> T? {
+        guard state != nil, !Task.isCancelled else { return nil }
+        let world = worldID, epoch = worldEpoch
+        guard let data = await fetch(), !Task.isCancelled, worldID == world, worldEpoch == epoch else { return nil }
+        let value = await panelSnapshots.read(type, data: data)
+        return !Task.isCancelled && worldID == world && worldEpoch == epoch ? value : nil
     }
 
     /// Measured seconds one simulated day costs (step and apply), smoothed; the pace follows it.

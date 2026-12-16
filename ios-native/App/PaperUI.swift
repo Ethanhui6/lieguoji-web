@@ -633,7 +633,7 @@ struct StatisticsSheet: View {
         let resultID: UUID?
     }
     @State private var filtered = PanelReading<RankSearch, [Int]?>()
-    private struct Result: Sendable {
+    struct Result: Sendable {
         let id = UUID()
         let scope: StatisticsRead.Scope
         let origin: [GameState.Nation]
@@ -754,8 +754,17 @@ struct StatisticsSheet: View {
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         let scope = pending.scope
         let state = model.state
+        let revision = model.stateRevision
         let localWars = scope.category == "wars"
         let map = localWars ? model.map : nil
+
+        // Restore the finished board before starting an asynchronous read.
+        // Revalidate with the engine even when the simulation is paused.
+        let previous = model.recentPowerBoard
+        if let previous, previous.request == pending, previous.revision == revision,
+           result?.id != previous.board.id {
+            result = previous.board
+        }
 
         // Only the first usable board needs a provisional ranking. During
         // playback keep the dated detail on screen instead of flashing twice.
@@ -771,11 +780,19 @@ struct StatisticsSheet: View {
             failedRead = pending
             return
         }
+        if let previous, previous.request == pending, previous.revision == revision,
+           revision == model.stateRevision, previous.board.rows == rows {
+            failedRead = nil
+            return
+        }
         let end = localWars ? state?.dateText : model.state?.dateText
         let updated = await Self.prepare(scope, state: state, map: map, rows: rows,
                                          date: StatisticsRead.period(start: state?.dateText, end: end))
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         failedRead = nil
+        if scope.category == "power", revision == model.stateRevision {
+            model.recentPowerBoard = (pending, revision, updated)
+        }
         result = updated
     }
 

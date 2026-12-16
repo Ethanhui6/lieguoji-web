@@ -105,6 +105,127 @@ final class CoordinatedOrder658Tests: XCTestCase {
         XCTAssertNil(NativeEngine.liveOrderReason(f.row, destination: pid, retreat: false, tick: now + 120))
     }
 
+    func testOrdinaryMarchKeepsAcceptedReasonInSlimAndFullStateAfterReview() throws {
+        let f = try fixture(), r = f.r
+        let original = Armies.space(r), loc = try XCTUnwrap(original.first)
+        let reason = "轮换驻地，沿原路入城。"
+        XCTAssertTrue(ArmyOrders.issue(r, f.id, .move(province: f.home, retreat: false),
+                                       space: original, here: loc, coordinatedReason: reason, assignment: "garrison"))
+        let pid = r.world.provinces[f.home].id.asString, now = r.clock.tick.asInt
+        XCTAssertEqual(f.row.orderReceipts[0].source.optionalString, "auto")
+        let before = r.armyPositions.records[f.id].jsonData(), orders = f.row.orderReceipts.jsonData()
+        f.row.reason = JS("正在沿原定路线前往驻地，保留既有行军进度。")
+        for slim in [false, true] {
+            XCTAssertEqual(try f.display(slim: slim).dispatchNote, reason)
+        }
+        let saved = try JS.parse(f.row.jsonData())
+        XCTAssertEqual(NativeEngine.liveOrderReason(saved, destination: pid, retreat: false, tick: now), reason)
+        XCTAssertNil(NativeEngine.liveOrderReason(saved, destination: "other", retreat: false, tick: now))
+        saved.issuedTick = JS(now + 1)
+        XCTAssertNil(NativeEngine.liveOrderReason(saved, destination: pid, retreat: false, tick: now + 2))
+        // A second planner still owns the old spatial snapshot. It may not
+        // stop the new march, write a receipt, or reset the departure point.
+        XCTAssertFalse(ArmyOrders.issue(r, f.id, .halt, space: original, here: loc))
+        XCTAssertEqual(r.armyPositions.records[f.id].jsonData(), before)
+        XCTAssertEqual(f.row.orderReceipts.jsonData(), orders)
+        f.row.decision = JS("no-route")
+        XCTAssertNil(try f.display().dispatchNote)
+    }
+
+    func testRefusedLandingDoesNotInstallCampaignOrLoseARealWithdrawal() throws {
+        let f = try fixture(), r = f.r
+        let snapshot = r.armyPositions.records[f.id].jsonData()
+        // The target is on this very cell. There is no sea crossing to escort.
+        XCTAssertFalse(ArmyOrders.issue(r, f.id, .move(province: f.home, retreat: false),
+                                        coordinatedReason: "跨海", assignment: "attacking", landingSea: 0))
+        XCTAssertEqual(r.armyPositions.records[f.id].jsonData(), snapshot)
+        XCTAssertTrue(f.row.orderReceipts.isNull)
+        XCTAssertTrue(r.regimes.campaignOrders[f.id].isNull)
+        XCTAssertTrue(r.regimes.cmdLock[f.id].isNull)
+        r.armyAutonomy.armies.delete(f.id)
+        XCTAssertTrue(ArmyOrders.issue(r, f.id, .move(province: f.home, retreat: true),
+                                       coordinatedReason: "回到驻地休整。"))
+        XCTAssertEqual(f.row.decision.optionalString, "returning")
+        XCTAssertEqual(try f.display(slim: true).dispatchNote, "回撤 · 回到驻地休整。")
+    }
+
+    func testSameCityRetreatChangesOrdersOnceAtCurrentPosition() throws {
+        let f = try fixture(), r = f.r
+        XCTAssertTrue(try f.send(f.home, reason: "先到城内集结。"))
+        let live = r.armyPositions.records[f.id]
+        live.offset = JS(5)
+        RunWindow.noteTravelRecordMutation()
+        let point = f.bridge.graph.location(f.bridge.travel(live)).point
+        XCTAssertTrue(try f.send(f.home, reason: "撤至城内休整。", retreat: true))
+        let next = f.bridge.travel(r.armyPositions.records[f.id])
+        XCTAssertEqual(next.origin, point)
+        XCTAssertEqual(try f.display().dispatchNote, "回撤 · 撤至城内休整。")
+        XCTAssertFalse(try f.send(f.home, reason: "重复撤回。", retreat: true))
+        XCTAssertEqual(f.row.orderReceipts.length, 2)
+        XCTAssertEqual(f.bridge.travel(r.armyPositions.records[f.id]), next)
+    }
+
+    func testRestoredColumnWithoutCouncilRowBindsItsFirstReliefOrder() throws {
+        let f = try fixture(distance: 34), r = f.r
+        let pid = r.world.provinces[f.home].id.asString
+        HistoricalEvents.registerCampaignOrder(r, armyId: f.id, targetProvinceId: pid,
+                                                untilDay: r.world.day.asInt + 5, amphibious: false, role: "reinforce")
+        r.armyAutonomy.armies.delete(f.id)
+        ArmyOrders.selection(r, [f.id])
+        XCTAssertEqual(f.row.targetId.optionalString, pid)
+        XCTAssertEqual(f.row.decision.optionalString, "supporting")
+        XCTAssertEqual(f.row.orderReceipts.length, 1)
+        XCTAssertEqual(try f.display().dispatchNote, "奉命赶往受援城池。")
+        ArmyOrders.selection(r, [f.id])
+        XCTAssertEqual(f.row.orderReceipts.length, 1)
+        XCTAssertEqual(try f.display(slim: true).dispatchNote, "奉命赶往受援城池。")
+    }
+
+    func testReturnSearchChecksBeyondNearestFourAndSurvivesReload() throws {
+        let owned = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9]
+        var row = JS.object()
+        row.decision = JS("no-route")
+        row.strandedTick = JS(0)
+        row.returnCursor = JS(-40)
+        row.returnFromCell = JS(12)
+        var tried = [Int]()
+        for expected in [[1, 0, 3, 2], [5, 4, 6, 7], [8, 9]] {
+            let search = ArmyOrders.returnPosts(owned, row: row, cell: 12) { Double($0 / 2) }
+            XCTAssertEqual(search.posts, expected)
+            tried.append(contentsOf: search.posts)
+            ArmyOrders.clearReturnSearch(row)
+            if let next = search.next {
+                row.returnCursor = JS(next)
+                row.returnFromCell = JS(12)
+                XCTAssertEqual(ArmyOrders.returnPosts(owned, row: row, cell: 1) { Double($0 / 2) }.posts,
+                               [1, 0, 3, 2])
+            }
+            row = try JS.parse(row.jsonData())
+        }
+        XCTAssertTrue(row.strandedTick.isNull)
+        XCTAssertTrue(row.returnCursor.isNull)
+        XCTAssertEqual(tried.sorted(), owned.sorted())
+    }
+
+    func testManualAndInServiceColumnsAreNeverClaimedByAnotherOperation() throws {
+        let f = try fixture(), r = f.r
+        let day = r.world.day.asInt
+        func available() -> Bool { ArmyOrders.availableForOperation(r, id: f.id, day: day, manual: []) }
+        XCTAssertTrue(available())
+        XCTAssertFalse(ArmyOrders.availableForOperation(r, id: f.id, day: day, manual: [f.id]))
+        if r.regimes.campaignOrders.isNull { r.regimes.campaignOrders = .object() }
+        let camp = JS.object()
+        camp.untilDay = JS(day)
+        camp.role = JS("reinforce")
+        r.regimes.campaignOrders[f.id] = camp
+        XCTAssertFalse(available())
+        camp.untilDay = JS(day - 1)
+        XCTAssertTrue(available())
+        if r.regimes.armyWaypoints.isNull { r.regimes.armyWaypoints = .object() }
+        r.regimes.armyWaypoints[f.id] = .array([JS("p1")])
+        XCTAssertFalse(available())
+    }
+
     func testCachedRallyChecksOwnershipAndStoresBeforeLeavingHome() throws {
         let f = try fixture(distance: 0), r = f.r
         let nation = f.army.nationId.asString

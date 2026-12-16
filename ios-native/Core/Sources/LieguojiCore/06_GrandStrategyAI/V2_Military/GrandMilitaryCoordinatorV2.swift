@@ -389,6 +389,8 @@ public enum GrandMilitaryCoordinatorV2 {
         if r.regimes.aiDebugTags.isNull { r.regimes.aiDebugTags = .object() }
 
         let nowTick = r.clock.tick.asNumber
+        let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let today = r.world.day.asInt
         let cooldownTicks = max(40.0, AIConfig.current.antiJitter.armyDecisionCooldownTicks)
         var executed = 0
 
@@ -397,7 +399,9 @@ public enum GrandMilitaryCoordinatorV2 {
                   let loc = spaceById[aid] else { continue }
             let aJS = loc.army
             guard aJS.fieldNumber("troops") > 0.0,
-                  aJS.fieldString("status") != "destroyed" else { continue }
+                  aJS.fieldString("status") != "destroyed", aJS.fieldString("status") != "retreating",
+                  r.armyPositions.records[aid] === loc.travel,
+                  ArmyOrders.availableForOperation(r, id: aid, day: today, manual: manual) else { continue }
             // 正在激烈野战交锋中的军团除紧急撤退突围（priority >= 90）外绝不打断抽动！
             if aJS.fieldString("status") == "fighting" && !(dir.isRetreat && dir.priority >= 90.0) {
                 continue
@@ -440,7 +444,20 @@ public enum GrandMilitaryCoordinatorV2 {
                 finalMoveTarget = refinedTarget
             }
 
-            if ArmyOrders.issue(r, aid, .move(province: finalMoveTarget, retreat: dir.isRetreat), space: space, here: loc, soa: soa) {
+            let assignment: String
+            switch dir.role {
+            case .reliefColumn: assignment = "supporting"
+            case .consolidationGuard, .coastalDefense: assignment = "guarding"
+            case .strategicReserve, .recoveryRotation: assignment = "marching"
+            default: assignment = "attacking"
+            }
+            // The planner's rationale can name the final objective. On a
+            // different hop only describe the role and the current transfer.
+            let reason = finalMoveTarget == dir.targetProvinceIdx && !dir.rationale.isEmpty
+                ? dir.rationale : "执行\(dir.role.label)任务，先沿当前路线转移。"
+            if ArmyOrders.issue(r, aid, .move(province: finalMoveTarget, retreat: dir.isRetreat),
+                                space: space, here: loc, soa: soa, coordinatedReason: reason,
+                                assignment: finalMoveTarget == dir.targetProvinceIdx ? assignment : "marching") {
                 r.regimes.v2OrderCooldown[aid] = JS(nowTick)
                 executed += 1
             }

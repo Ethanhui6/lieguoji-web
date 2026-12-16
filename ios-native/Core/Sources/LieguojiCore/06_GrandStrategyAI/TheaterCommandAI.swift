@@ -1177,16 +1177,18 @@ public enum TheaterCommandAI {
                 guard let pr = v.province else { return false }
                 let aid = v.army.fieldString("id")
                 let st = v.army.fieldString("status")
-                if st == "fighting" || st == "retreating" || manualSet.contains(aid) { return false }
+                guard st == "idle", ["arrived", "halted"].contains(v.travel.fieldString("status")),
+                      r.armyPositions.records[aid] === v.travel,
+                      ArmyOrders.availableForOperation(r, id: aid, day: day, manual: manualSet) else { return false }
                 if v.army.troops.asNumber < minExpTroops { return false }
                 let ctrl = pr.fieldString("controller")
                 guard ctrl == nid || soa.hasAccess(nid, ctrl) else { return false }
-                // 跳过已在执行有效两栖战役军令的部队
-                let co = r.regimes.campaignOrders[aid]
-                if !co.isNull && co.amphibious.isTruthy && (co.untilDay.safeOptionalInt ?? 0) >= day { return false }
                 return true
             }
-            available.sort { a, b in a.army.troops.asNumber > b.army.troops.asNumber }
+            available.sort { a, b in
+                let x = a.army.troops.asNumber, y = b.army.troops.asNumber
+                return x != y ? x > y : Collate.less(a.army.fieldString("id"), b.army.fieldString("id"))
+            }
             var usableCount = max(0, available.count - homeReserve)
             let prof = AIProfile.evaluate(r, nationId: nid, soa: soa)
 
@@ -1204,27 +1206,28 @@ public enum TheaterCommandAI {
                 // 高协同国家严守制海权≥60%才起航；低协同国家可能直接冒险发船
                 let requiredRatio = prof.requiresStrictEscort ? 0.60 : (prof.isLooseCoordination ? 0.25 : 0.45)
                 let ready = tgt.seaRatio >= requiredRatio || tgt.enemySeaPow < 1.5
-                var phase = ready ? (tgt.bridgeheadHeld ? "reinforcing" : "launching") : "securing_sea"
+                var phase = ready ? "staging" : "securing_sea"
                 var launchedArmyId = ""
                 if ready && usableCount > 0 && inUse < seaCap, let pick = available.first {
                     let aid = pick.army.fieldString("id")
-                    // v39.1.9 修复致命字段名不匹配：同时写入 targetId / untilDay / role（与 ArmyOrders 读取契约完全一致！）
-                    let co = JS.object()
-                    co.targetId = JS(tgt.targetPid)
-                    co.target = JS(tgt.targetPid)
-                    co.untilDay = JS(day + 24)
-                    co.role = JS("assault")
-                    co.amphibious = JS(true)
-                    co.day = JS(day)
-                    r.regimes.campaignOrders[aid] = co
-                    if ArmyOrders.issue(r, aid, .move(province: tgt.provIdx, retreat: false), space: space, here: pick, soa: soa) {
+                    let reason = tgt.bridgeheadHeld ? "奉命经港口渡海，支援已控制的登陆点。" : "奉命经港口渡海，前往对岸的战役目标。"
+                    if ArmyOrders.issue(r, aid, .move(province: tgt.provIdx, retreat: false),
+                                        space: space, here: pick, soa: soa, coordinatedReason: reason,
+                                        assignment: tgt.bridgeheadHeld ? "supporting" : "attacking", landingSea: tgt.comp) {
+                        let co = JS.object()
+                        co.targetId = JS(tgt.targetPid)
+                        co.target = JS(tgt.targetPid)
+                        co.untilDay = JS(day + 24)
+                        co.role = JS(tgt.bridgeheadHeld ? "reinforce" : "assault")
+                        co.amphibious = JS(true)
+                        co.landingSea = JS(tgt.comp)
+                        co.day = JS(day)
+                        r.regimes.campaignOrders[aid] = co
+                        phase = tgt.bridgeheadHeld ? "reinforcing" : "launching"
                         launchedArmyId = aid
                         available.removeFirst()
                         usableCount -= 1
                         inUse += 1
-                    } else {
-                        r.regimes.campaignOrders.delete(aid)
-                        phase = "staging"
                     }
                 }
                 let op = JS.object()

@@ -74,6 +74,87 @@ final class LandformMarchTests: XCTestCase {
         XCTAssertNil(read(t))
     }
 
+    func testSixtyDayOldSaveCannotSkipBlockedReturnLeg() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
+        let stance = DeclarationEngine.stance, autonomy = ArmyAutonomy.temper
+        let priorSea = Naval.sea, priorBridge = Armies.bridge, homes = Armies.homeCells, borders = CombatReader.borders
+        defer {
+            Session.uninstall()
+            Naval.sea = priorSea
+            Naval.clearCaches()
+            Armies.bridge = priorBridge
+            Armies.homeCells = homes
+            CombatReader.borders = borders
+            UnitKinds.enabled = enabled
+            DeclarationEngine.temper = temper
+            DeclarationEngine.pact = pact
+            DeclarationEngine.stance = stance
+            ArmyAutonomy.temper = autonomy
+            ArmyOrders.clearWarPlanCache()
+            WorldSoA.clearSharedCache()
+        }
+        let engine = try NativeEngine(world: Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json")))
+        engine.enableAppRules()
+        let r = engine.run, provinces = r.world.provinces.asArray
+        let army = try XCTUnwrap(r.world.armies.asArray.first { $0.status.asString == "idle" })
+        let id = army.id.asString, nation = army.nationId.asString
+        let other = try XCTUnwrap(r.world.nations.asArray.first { $0.id.asString != nation })
+        r.world.armies = .array([army])
+        r.world.statecraft.relations = .array()
+        r.voyages.manualArmies = .array()
+        r.battles.engagements = .array()
+        r.forceContacts.pairs = .array()
+        r.reorganization.active.delete(id)
+        for p in provinces { p.controller = other.id.clone(); p.legalOwner = other.id.clone() }
+        provinces[2].controller = JS(nation)
+        provinces[2].legalOwner = JS(nation)
+        army.status = JS("retreating")
+        army.provinceId = provinces[0].id.clone()
+        r.tactics.forces[id].homeId = provinces[2].id.clone()
+        let xy: [(Double, Double)] = [(0,0), (10,0), (20,0), (30,0)]
+        func install(_ edges: [[Int]]) throws -> ForceBridge {
+            let g = try graph(xy, edges: edges, faces: [0,1,2,3], provinces: [0,1,2,3], targets: [0,1,2,3])
+            let bridge = ForceBridge(graph: g)
+            Armies.bridge = bridge
+            Armies.homeCells = Dictionary(uniqueKeysWithValues: (0..<4).map { (provinces[$0].id.asString, $0) })
+            Naval.sea = nil
+            ArmyOrders.clearWarPlanCache()
+            WorldSoA.clearSharedCache()
+            RunWindow.noteTravelRecordMutation()
+            return bridge
+        }
+        let closed = try install([[1], [0], [3], [2]])
+        let rec = JS.object(), row = r.armyAutonomy.armies[id]
+        rec.version = JS(1)
+        rec.armyId = JS(id)
+        let start = closed.graph.centers[0]
+        closed.write(.stationed(at: start, cell: 0), to: rec)
+        r.armyPositions.records[id] = rec
+        r.clock.tick = JS(61 * 120)
+        row.strandedTick = JS(0)
+        row.nextTick = JS(0)
+        row.decision = JS("no-route")
+        let before = rec.jsonData()
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].jsonData(), before)
+        XCTAssertEqual(army.provinceId.asString, provinces[0].id.asString)
+        XCTAssertEqual(army.status.asString, "retreating")
+        XCTAssertEqual(row.decision.optionalString, "no-route")
+        XCTAssertTrue(row.strandedTick.isNull)
+        XCTAssertTrue(row.orderReceipts.isNull)
+        XCTAssertGreaterThan(row.nextTick.asInt, r.clock.tick.asInt)
+        let open = try install([[1], [0,2], [1,3], [2]])
+        r.clock.tick = row.nextTick.clone()
+        ArmyOrders.selection(r, [id])
+        let trip = open.travel(r.armyPositions.records[id])
+        XCTAssertEqual(trip.origin, start)
+        XCTAssertEqual(trip.nodes, [0,1,2])
+        XCTAssertEqual(trip.status, .moving)
+        XCTAssertEqual(row.orderReceipts.length, 1)
+        XCTAssertEqual(row.orderReceipts[0].source.optionalString, "retreat")
+    }
+
     func testEveryIslandDepartureNeedsItsOwnUsablePort() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact
@@ -158,13 +239,18 @@ final class LandformMarchTests: XCTestCase {
         XCTAssertEqual(waiting.status, .blocked)
         XCTAssertEqual(g.location(waiting).cell, 2)
         XCTAssertEqual(waiting.nodes, route.nodes)
-        func readOrder() throws -> GameState.Army {
-            try XCTUnwrap(engine.gameState(includeLabels: false).armies.first { $0.id == id })
+        func readOrder(slim: Bool = false) throws -> GameState.Army {
+            try XCTUnwrap(engine.gameState(includeLabels: false, slim: slim).armies.first { $0.id == id })
         }
         let recordBeforeReading = r.armyPositions.records[id].json
         let stranded = try readOrder()
         XCTAssertEqual(stranded.destination, 2)
         XCTAssertTrue(stranded.routeNote?.contains("出发港已被占领") == true, stranded.routeNote ?? "missing")
+        for slim in [true, false, true] {
+            let reread = try readOrder(slim: slim)
+            XCTAssertEqual(reread.destination, 2)
+            XCTAssertEqual(reread.routeNote, stranded.routeNote)
+        }
         // The ship can no longer reach the next sea. Do not reuse the old reason for this stationary unit.
         let disconnected = sea.clone()
         disconnected.ports = .array(Array(sea.ports.asArray.prefix(2)))
@@ -173,6 +259,7 @@ final class LandformMarchTests: XCTestCase {
         disconnected.ports = .array(Array(sea.ports.asArray.prefix(1)))
         Naval.sea = Naval.Sea(disconnected)
         XCTAssertTrue(try readOrder().routeNote?.contains("本州没有出发港") == true)
+        XCTAssertEqual(try readOrder(slim: true).destination, 2)
         Naval.sea = Naval.Sea(sea)
         XCTAssertEqual(r.armyPositions.records[id].json, recordBeforeReading)
         port.occupierId = JS(nation)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 编译本文件、ArmyOrderExplanationModel.swift 和 UnitOrderLedger.swift，导入同版 LieguojiCore。
+/// 编译本文件、ArmyOrderExplanationModel.swift、ArmyCommandPhrase.swift 和 UnitOrderLedger.swift，导入同版 LieguojiCore。
 #if canImport(LieguojiCore)
 import LieguojiCore
 #endif
@@ -78,6 +78,13 @@ import LieguojiCore
         check(receive(a).isEmpty && receive(f).isEmpty, "首帧不能捏造历史")
         check(a != f && ledger.unitCount == 2, "海陆同 ID 隔离")
         check(a.note == nil && a.headline.contains("未记录"), "ETA 不是调度原因")
+        let manualMove = army(2, note: "预计明日抵达", dispatch: "旧调度", manual: true)
+        check(manualMove.note == nil && !manualMove.headline.contains("旧调度")
+            && !manualMove.headline.contains("未记录"), "玩家接手后只显示当前命令")
+        let inCombat = army(1, status: "fighting", dispatch: "旧调度", manual: true)
+        check(inCombat.note == nil && inCombat.headline.contains("交战")
+            && !inCombat.headline.contains("未记录"), "交战中不复用旧令")
+        check(army(1, travel: "blocked", note: "渡口已封", manual: true).headline == "渡口已封", "手令受阻优先实际理由")
         let withdrawal = "回撤 · 原撤退终点已失去通行权，改走核准的返乡路线。"
         check(army(1, status: "retreating", dispatch: withdrawal).headline == withdrawal, "核对过的撤回原因")
         check(army(1, status: "retreating", dispatch: "旧调度").note == nil, "撤回不沿用进攻理由")

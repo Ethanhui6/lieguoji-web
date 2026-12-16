@@ -77,7 +77,8 @@ public enum UnifiedMilitaryDirector {
         authority: OrderAuthority,
         score: Double,
         soa: WorldSoA?,
-        day: Int
+        day: Int,
+        startingRetreat: Bool = false
     ) -> Bool {
         guard isAppActive(r) else { return true }
         let locks = r.regimes.cmdLock
@@ -89,9 +90,10 @@ public enum UnifiedMilitaryDirector {
         let lockedTarget = entry.t.safeOptionalInt ?? -1
         let untilDay = entry.u.safeOptionalInt ?? 0
 
-        // 已经在前往同一目的地途中且承诺未过期：直接去重，零重复寻路、零重置前端插值路径。
+        // A switch to withdrawal changes transit permissions even if the city
+        // stays the same. resolve0 checks access from the current point again.
         if moving && lockedTarget == targetProvinceIdx && day <= untilDay {
-            return false
+            return startingRetreat && authority >= .emergency
         }
 
         // 已到达/驻停/受阻的部队允许立即重新领命，绝不把静止部队锁死在原地。
@@ -176,7 +178,8 @@ public enum UnifiedMilitaryDirector {
         space: [Armies.Located],
         here: Armies.Located?,
         soa: WorldSoA,
-        reason: String? = nil
+        reason: String? = nil,
+        landingSea: Int? = nil
     ) -> Bool {
         let day = r.world.day.asInt
         guard shouldAcceptOrder(
@@ -187,7 +190,8 @@ public enum UnifiedMilitaryDirector {
             authority: authority,
             score: score,
             soa: soa,
-            day: day
+            day: day,
+            startingRetreat: retreat && here?.army.fieldString("status") == "idle"
         ) else {
             return false
         }
@@ -200,7 +204,8 @@ public enum UnifiedMilitaryDirector {
             here: here,
             soa: soa,
             bypassLock: true,
-            coordinatedReason: reason
+            coordinatedReason: reason,
+            landingSea: landingSea
         )
         if ok {
             recordCommitment(

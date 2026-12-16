@@ -143,6 +143,10 @@ struct UnitOrderReading: Equatable {
 
     var headline: String {
         if let note { return note }
+        if key.kind == .army, let current = ArmyCommandPhrase.current(
+            manual: manual, state: state, travel: travel, hasTarget: target != nil,
+            embarked: embarked, duty: activity
+        ) { return current }
         let fact: String
         if state == "fighting" || activity == "busy" { fact = "正在交战" }
         else if state == "retreating" {
@@ -151,10 +155,7 @@ struct UnitOrderReading: Equatable {
             else { fact = "正在撤退" }
         }
         else if manual { fact = travel == "blocked" ? "玩家指挥中，行程受阻" : "玩家指挥中" }
-        else if activity == "converging" {
-            if travel == "moving" { return "正在向友军靠拢，抵达后再检查能否合编。" }
-            fact = travel == "blocked" ? "汇合途中受阻" : "等待与友军汇合"
-        }
+        else if activity == "converging" && travel == "blocked" { fact = "汇合途中受阻" }
         else if travel == "blocked" { fact = "行程受阻" }
         else if repairing { fact = "正在修整" }
         else if blockading { fact = "正在封锁" }

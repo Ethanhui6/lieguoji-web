@@ -281,7 +281,7 @@ public enum UnitedFront {
             if !c.isEmpty { aliveSet.insert(c) }
         }
         let playerNation = r.regimes.playerNation.optionalString
-        var manualSet = Set<String>()
+        var manualSet = Set(r.voyages.manualArmies.asArray.map(\.asString))
         if !r.armyOrders.isNull, !r.armyOrders.manual.isNull {
             for (k, v) in r.armyOrders.manual.objectEntries where v.isTruthy { manualSet.insert(k) }
         }
@@ -375,7 +375,8 @@ public enum UnitedFront {
                     let moving = loc.travel.fieldString("status") == "moving"
                     if hostileSet.contains(pCtrl) || (pCtrl == leader && moving) {
                         alreadyFront += 1
-                    } else if !moving && loc.army.troops.asNumber >= 1500 {
+                    } else if !moving && loc.army.troops.asNumber >= 1500 &&
+                                ArmyOrders.availableForOperation(r, id: aid, day: day, manual: manualSet) {
                         idleHome.append(loc)
                     }
                 }
@@ -385,7 +386,9 @@ public enum UnitedFront {
                 for loc in idleHome.prefix(needSend) {
                     let tgt = frontTargets[cursor % frontTargets.count]
                     cursor += 1
-                    _ = ArmyOrders.issue(r, loc.army.fieldString("id"), .move(province: tgt.idx, retreat: false), space: space, here: loc, soa: soa)
+                    _ = ArmyOrders.issue(r, loc.army.fieldString("id"), .move(province: tgt.idx, retreat: false),
+                                         space: space, here: loc, soa: soa,
+                                         coordinatedReason: "奉联合战线调令，前往前线支援盟军。", assignment: "supporting")
                 }
             }
         }

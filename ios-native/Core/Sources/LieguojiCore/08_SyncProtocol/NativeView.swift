@@ -5,16 +5,35 @@ extension NativeEngine {
     /// A receipt can outlive both its destination and its issuer. A change in
     /// the current objective never borrows an explanation from an older trip.
     static func liveOrderReason(_ row: JS, destination: String, retreat: Bool, tick: Int) -> String? {
-        guard !destination.isEmpty, let last = row.orderReceipts.asArray.last,
-              last.targetId.optionalString == destination,
+        guard !destination.isEmpty else { return nil }
+        guard let last = row.orderReceipts.asArray.last else {
+            // Earlier saves predate receipts. Only an actual dated, matching
+            // assignment may explain a march. Do not invent a withdrawal.
+            guard !retreat, row.targetId.optionalString == destination,
+                  let issued = row.issuedTick.safeOptionalInt, issued >= 0, issued <= tick,
+                  let reason = row.reason.optionalString, !reason.isEmpty else { return nil }
+            switch row.decision.optionalString {
+            case "garrison", "attacking", "supporting", "guarding", "staging": return reason
+            default: return nil
+            }
+        }
+        guard last.targetId.optionalString == destination,
               last.action.optionalString == (retreat ? "retreat" : "move"),
-              last.source.optionalString == (retreat ? "retreat" : "coordination"),
               let issued = last.tick.safeOptionalInt, issued >= 0, issued <= tick,
               issued >= (row.issuedTick.safeOptionalInt ?? 0),
               let reason = last.reason.optionalString, !reason.isEmpty else { return nil }
+        let source = last.source.optionalString
         if retreat {
-            guard row.targetId.optionalString == destination, row.issuedTick.safeOptionalInt == issued,
+            guard source == "retreat", row.targetId.optionalString == destination, row.issuedTick.safeOptionalInt == issued,
                   row.decision.optionalString == "returning" else { return nil }
+        } else if source == "auto" {
+            guard row.targetId.optionalString == destination, row.issuedTick.safeOptionalInt == issued else { return nil }
+            switch row.decision.optionalString {
+            case "garrison", "attacking", "supporting", "guarding", "staging", "marching", "returning": break
+            default: return nil
+            }
+        } else if source != "coordination" {
+            return nil
         }
         return reason
     }
@@ -937,15 +956,16 @@ extension NativeEngine {
             let travelStatus = v.travel.fieldString("status")
             // Port access can change without moving the unit or replacing its travel record.
             let blocked = appTechActive && travelStatus == "blocked"
+            let moving = travelStatus == "moving"
+            let needsRoute = moving || blocked
             let prevHit: ArmyViewCacheEntry?
             let watched = a.fieldBool("watchedByPlayer")
-            if !blocked, let cached = armyViewCache[id], (cached.row.watched == true) == watched,
+            if !needsRoute, let cached = armyViewCache[id], (cached.row.watched == true) == watched,
                cached.travelRecord === v.travel, cached.key.travelStatus == travelStatus {
                 prevHit = cached
             } else {
                 prevHit = nil
             }
-            let moving = travelStatus == "moving"
             let statusStr = a.fieldString("status")
             let unitKey = unitsObj.optFieldString(id) ?? "Infantry"
             let provIdx: Int
@@ -1051,7 +1071,7 @@ extension NativeEngine {
             }
             let armyName = a.fieldString("name")
             let isKernelEncircled = appTechActive && !kernelEncircled.isEmpty && kernelEncircled.contains(id)
-            if !blocked && !moving && !isKernelEncircled && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
+            if !needsRoute && !isKernelEncircled && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
                 let bInfo = hasBanners ? banners[id] : nil
                 let cmdRec = (UnitKinds.enabled && hasArmyCommanders) ? armyCommandersObj[id] : JS.null
                 let tacRec = (appTechActive && hasArmyTactics) ? armyTacticsObj[id] : JS.null
@@ -1180,10 +1200,9 @@ extension NativeEngine {
             let travel: ArmyTravel?
             var dest = -1
             var verifiedGate: CityGate?
-            var landPoint: TravelPoint?
             let rx: Double
             let ry: Double
-            if !moving, clashHit == nil, let prev = prevHit, prev.key.cell == v.cell {
+            if !needsRoute, clashHit == nil, let prev = prevHit, prev.key.cell == v.cell {
                 // v28.0.0：静止且 travel 记录未变但兵员/士气/补给更新时，直接复用缓存坐标（免 NSLock 查 bridge.travel 与 displayPoint！）
                 travel = nil
                 rx = prev.point.0
@@ -1197,7 +1216,7 @@ extension NativeEngine {
                 // apart by the map instead.
                 if let bridge, let parsed {
                     let graph = bridge.graph
-                    if moving || blocked, let last = parsed.nodes.last, graph.provinces.indices.contains(last) {
+                    if needsRoute, let last = parsed.nodes.last, graph.provinces.indices.contains(last) {
                         let q = Int(graph.provinces[last])
                         if provinces.indices.contains(q) { dest = q }
                         if moving { verifiedGate = cityGate(dest, parsed) }
@@ -1207,7 +1226,6 @@ extension NativeEngine {
                     // after contact. The renderer already interpolates along the path.
                     let p = physicalLand ? graph.location(parsed).point
                                          : graph.displayPoint(parsed, window: 4 * safeScale)
-                    if physicalLand { landPoint = p }
                     at = (p.x, p.y)
                 } else { at = (0, 0) }
                 if !physicalLand, let m = clashHit {
@@ -1306,14 +1324,13 @@ extension NativeEngine {
                 } else if dest >= 0, dest < provinces.count {
                     let endID = provinces[dest].fieldString("id")
                     if let live = Self.liveOrderReason(autoRow, destination: endID, retreat: false, tick: r.clock.tick.asInt) {
-                        if autoRow.optFieldString("targetId") != endID || autoRow.optFieldString("reason") != live {
+                        if autoRow.optFieldString("targetId") != endID ||
+                            (autoRow.optFieldString("reason") != live && autoRow.orderReceipts.asArray.last?.source.optionalString != "auto") {
                             x.duty = nil
                         }
                         x.dispatchNote = live
-                    } else if autoRow.optFieldString("targetId") != endID {
+                    } else {
                         x.duty = nil
-                    } else if x.duty != nil, let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
-                        x.dispatchNote = reason
                     }
                 } else {
                     x.duty = nil

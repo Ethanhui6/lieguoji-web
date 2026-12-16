@@ -949,7 +949,8 @@ public enum TheaterCommandAI {
                         commitDays: 6,
                         space: space,
                         here: loc,
-                        soa: soa
+                        soa: soa,
+                        reason: ord.reason
                     ) {
                         retreatsIssued += 1
                     }

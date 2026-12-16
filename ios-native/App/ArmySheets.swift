@@ -962,6 +962,7 @@ struct ArmySheet: View {
                             if a.embarked == true || a.status == "embarked" { return "渡海中" }
                             return a.travel == "moving" ? "海上航行" : "海上待命"
                         }
+                        if a.status == "retreating", a.travel == "moving" { return "撤退中" }
                         return a.travel == "moving" ? "行军中" : Names.status(a.status)
                     }()
                     let statusColor: Color = {
@@ -1041,14 +1042,17 @@ struct ArmySheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityIdentifier("army.seaStatus")
-                } else if !fighting, !atSea, a.travel == "moving",
-                          let rawRoute = a.routeNote?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !rawRoute.isEmpty, rawRoute != reading.headline {
-                    HStack(spacing: 5) {
+                } else if let line = MarchLine.text(moving: a.travel == "moving", fighting: fighting,
+                                                    atSea: atSea, retreating: a.status == "retreating",
+                                                    destination: directDestName, estimate: a.routeNote,
+                                                    headline: reading.headline) {
+                    HStack(alignment: .top, spacing: 5) {
                         InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
-                        Text(rawRoute).font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .padding(.top, 2).accessibilityHidden(true)
+                        Text(line).font(Theme.caption).foregroundStyle(Theme.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .accessibilityIdentifier("army.marchRoute")
                 }
                 Divider2()
                 HStack(spacing: 8) {

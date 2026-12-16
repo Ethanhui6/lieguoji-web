@@ -2,6 +2,23 @@ import Foundation
 
 /// The compact state the app's views read (src/native-bridge/engine.ts state()), from the Swift run.
 extension NativeEngine {
+    /// A receipt can outlive both its destination and its issuer. A change in
+    /// the current objective never borrows an explanation from an older trip.
+    static func liveOrderReason(_ row: JS, destination: String, retreat: Bool, tick: Int) -> String? {
+        guard !destination.isEmpty, let last = row.orderReceipts.asArray.last,
+              last.targetId.optionalString == destination,
+              last.action.optionalString == (retreat ? "retreat" : "move"),
+              last.source.optionalString == (retreat ? "retreat" : "coordination"),
+              let issued = last.tick.safeOptionalInt, issued >= 0, issued <= tick,
+              issued >= (row.issuedTick.safeOptionalInt ?? 0),
+              let reason = last.reason.optionalString, !reason.isEmpty else { return nil }
+        if retreat {
+            guard row.targetId.optionalString == destination, row.issuedTick.safeOptionalInt == issued,
+                  row.decision.optionalString == "returning" else { return nil }
+        }
+        return reason
+    }
+
 
     /// Only explain a rejected departure at the current shore. Reading a frame
     /// must never change the itinerary or reserve a different port.
@@ -1265,22 +1282,26 @@ extension NativeEngine {
             x.routeNote = routeNote
             // ETA is not the reason for an order. Never propagate stale "no route"
             // while a live convergence or a new target is taking the unit elsewhere.
-            if canExplain, moving, let tr = travel, tr.leg + 1 < tr.nodes.count {
-                if !convergence.isNull, let anchor = convergence[id].optionalString, !anchor.isEmpty,
+            if !isManual, statusStr != "fighting", moving, let tr = travel, !tr.nodes.isEmpty {
+                if statusStr == "retreating" {
+                    if provinces.indices.contains(dest),
+                       let reason = Self.liveOrderReason(autoRow, destination: provinces[dest].fieldString("id"),
+                                                        retreat: true, tick: r.clock.tick.asInt) {
+                        x.dispatchNote = "回撤 · " + reason
+                    }
+                } else if !convergence.isNull, let anchor = convergence[id].optionalString, !anchor.isEmpty,
                    anchor != id, !r.armyPositions.records[anchor].isNull {
                     x.duty = "converging"
                     x.dispatchNote = "正在向友军靠拢，抵达后再检查能否合编。"
                 } else if dest >= 0, dest < provinces.count {
                     let endID = provinces[dest].fieldString("id")
-                    if autoRow.optFieldString("targetId") != endID {
-                        // A theatre order can supersede a council post. Never attach
-                        // the previous post's purpose to this live destination.
-                        x.duty = nil
-                        if let actual = autoRow.orderReceipts.asArray.last,
-                           actual.source.optionalString == "coordination",
-                           actual.targetId.optionalString == endID {
-                            x.dispatchNote = actual.reason.optionalString
+                    if let live = Self.liveOrderReason(autoRow, destination: endID, retreat: false, tick: r.clock.tick.asInt) {
+                        if autoRow.optFieldString("targetId") != endID || autoRow.optFieldString("reason") != live {
+                            x.duty = nil
                         }
+                        x.dispatchNote = live
+                    } else if autoRow.optFieldString("targetId") != endID {
+                        x.duty = nil
                     } else if x.duty != nil, let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
                         x.dispatchNote = reason
                     }

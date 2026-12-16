@@ -175,7 +175,8 @@ public enum UnifiedMilitaryDirector {
         commitDays: Int,
         space: [Armies.Located],
         here: Armies.Located?,
-        soa: WorldSoA
+        soa: WorldSoA,
+        reason: String? = nil
     ) -> Bool {
         let day = r.world.day.asInt
         guard shouldAcceptOrder(
@@ -198,7 +199,8 @@ public enum UnifiedMilitaryDirector {
             space: space,
             here: here,
             soa: soa,
-            bypassLock: true
+            bypassLock: true,
+            coordinatedReason: reason
         )
         if ok {
             recordCommitment(

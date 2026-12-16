@@ -616,7 +616,8 @@ public enum OperationalAI {
                             commitDays: 14,
                             space: space,
                             here: strong,
-                            soa: soa
+                            soa: soa,
+                            reason: "跨海调度已获准，按计划前往登陆地。"
                         ) {
                             if heldComp != nil {
                                 recordPassage(r, order: co, army: aid, embark: embarkPort, target: targetPid,
@@ -645,7 +646,8 @@ public enum OperationalAI {
                             commitDays: 6,
                             space: space,
                             here: strong,
-                            soa: soa
+                            soa: soa,
+                            reason: "先到出发港集结，准备渡海。"
                         )
                         if accepted { assignedArmyIds.insert(aid) }
                         else { waiting = "等待可用路线" }
@@ -673,7 +675,8 @@ public enum OperationalAI {
                                 commitDays: 6,
                                 space: space,
                                 here: v,
-                                soa: soa
+                                soa: soa,
+                                reason: "先到出发港与友军会合，等待整编。"
                             ) else { continue }
                         }
                         assignedArmyIds.insert(aid)

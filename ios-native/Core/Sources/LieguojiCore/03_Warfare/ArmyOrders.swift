@@ -1002,7 +1002,8 @@ public enum ArmyOrders {
     // Receipts live on the existing autonomy row, which Daily.retire removes.
     // Only an actual accepted issue may advance the six-entry history.
     static func recordOrder(_ r: JS, _ id: String, _ action: Action, player: Bool,
-                            coordinated: Bool = false, merge: Bool = false, rejected: Bool = false) {
+                            coordinated: Bool = false, merge: Bool = false, rejected: Bool = false,
+                            coordinatedReason: String? = nil) {
         guard r.regimes.enabled.isTruthy else { return }
         let row = r.armyAutonomy.armies[id]
         guard !row.isNull else { return }
@@ -1047,7 +1048,10 @@ public enum ArmyOrders {
         }
         if player { event.reason = JS(merge ? "玩家指定部队会合。" : verb == "hold" ? "玩家下令停止行军。" : "玩家下达新军令。") }
         else if merge { event.reason = JS("已确认与友军的会合路线。") }
-        else if coordinated { event.reason = JS(verb == "retreat" ? "接到撤退令，沿已核准的路线回撤。" : "调度指令已生效。") }
+        else if coordinated {
+            let fallback = verb == "retreat" ? "接到撤退令，沿已核准的路线回撤。" : "调度指令已生效。"
+            event.reason = JS(coordinatedReason.flatMap { $0.isEmpty ? nil : String($0.prefix(160)) } ?? fallback)
+        }
         var history = Array(row.orderReceipts.asArray.suffix(5))
         history.append(event)
         row.orderReceipts = .array(history)
@@ -1077,7 +1081,7 @@ public enum ArmyOrders {
 
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
-    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil, bypassLock: Bool = false) -> Bool {
+    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil, bypassLock: Bool = false, coordinatedReason: String? = nil) -> Bool {
         let dayNow = (!player && !bypassLock) ? r.world.day.asInt : 0
         if !player && !bypassLock {
             switch action {
@@ -1103,7 +1107,7 @@ public enum ArmyOrders {
         }
         guard case .success(let value) = resolve(r, id, action, player: player, space: preSpace, here: preHere, soa: soa, presentAtIdx: presentAtIdx) else { return false }
         guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
-        recordOrder(r, id, action, player: player, coordinated: bypassLock)
+        recordOrder(r, id, action, player: player, coordinated: bypassLock, coordinatedReason: coordinatedReason)
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)
         let retreat: Bool
@@ -1136,7 +1140,7 @@ public enum ArmyOrders {
                 record.pledge = .null
                 record.pledgeTick = .null
                 record.decision = JS("returning")
-                record.reason = JS("接到撤退令，沿已核准的路线回撤。")
+                record.reason = record.orderReceipts.asArray.last?.reason.clone() ?? JS("接到撤退令，沿已核准的路线回撤。")
             }
         }
         r.battles.plans.delete(id)
@@ -2113,7 +2117,16 @@ public enum ArmyOrders {
                                     continue
                                 }
                                 if camp.fails.asInt > 0 && row.decision.asString == "no-route" && tick < row.nextTick.asInt { continue }
-                            } else if isMovingNow && hereProvIdx != cIdx && row.optFieldString("targetId") == cTargetPid {
+                            } else if isMovingNow, let city = g.targetCell(province: cIdx),
+                                      bridge.travel(here.travel).nodes.last == city {
+                                // A coordinated order can supersede a council post. Reissuing its
+                                // live destination is rejected as a duplicate, not a failed march.
+                                if row.optFieldString("targetId") != cTargetPid {
+                                    row.targetId = JS(cTargetPid)
+                                    row.campaignId = .null
+                                    note("attacking", "沿原路继续前往战役目标。")
+                                }
+                                if camp.fails.asInt > 0 { camp.fails = JS(0) }
                                 row.nextTick = JS(tick + nationRetry)
                                 continue
                             }
@@ -2611,7 +2624,7 @@ public enum ArmyOrders {
                     if urgentRelief && p == relief {
                         sent = UnifiedMilitaryDirector.issueCoordinated(r, armyId: id, nationIdx: nationIdx,
                             targetProvinceIdx: p, retreat: false, authority: .emergency, score: 88, commitDays: 3,
-                            space: space, here: here, soa: batchSoA)
+                            space: space, here: here, soa: batchSoA, reason: why)
                     } else {
                         sent = issue(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
                     }
@@ -2859,7 +2872,15 @@ public enum ArmyOrders {
                     }
                     continue
                 }
-                guard issue(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
+                // checkPost has validated access. A unit physically at the city can
+                // take the post without issuing another zero-distance move. Entry
+                // into the province or siege radius alone does not meet this test.
+                let atPost = originalTargets && !ongoing && currentTrip.status == .arrived
+                    && aStatus != "retreating" && here.province != nil && hereProvIdx == p.id
+                    && EncounterGeometry.touching(location.point, g.targets[p.id])
+                if !atPost {
+                    guard issue(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
+                }
                 chosen = p.id
                 break
             }

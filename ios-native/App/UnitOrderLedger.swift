@@ -76,6 +76,10 @@ struct UnitOrderReading: Equatable {
         let rawNote: String?
         if blocked && state != "fighting" {
             rawNote = a.routeNote
+        } else if !manual, state == "retreating", travel == "moving", target != nil,
+                  let dispatch = a.dispatchNote, dispatch.hasPrefix("回撤 · ") {
+            // Only the engine's verified withdrawal receipt may explain a retreat.
+            rawNote = dispatch
         } else if priorOrder {
             rawNote = nil
         } else if travel == "moving" {

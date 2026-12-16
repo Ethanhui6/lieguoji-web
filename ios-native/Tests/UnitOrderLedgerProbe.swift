@@ -6,11 +6,11 @@ import LieguojiCore
 #endif
 
 @main struct UnitOrderLedgerProbe {
-    static func army(_ target: Int?, id: String = "same", travel: String = "moving",
+    static func army(_ target: Int?, id: String = "same", travel: String = "moving", status: String = "idle",
                      note: String? = nil, dispatch: String? = nil, manual: Bool = false, watched: Bool = false) -> UnitOrderReading {
         var fields: [String: Any] = [
             "id": id, "name": "第七军", "nation": 2, "troops": 1234, "unit": "Infantry",
-            "status": "idle", "travel": travel, "province": 3, "supplies": 81,
+            "status": status, "travel": travel, "province": 3, "supplies": 81,
             "morale": 12, "x": 20, "y": 30, "manual": manual
         ]
         if let target { fields["destination"] = target }
@@ -54,6 +54,12 @@ import LieguojiCore
         check(receive(a).isEmpty && receive(f).isEmpty, "首帧不能捏造历史")
         check(a != f && ledger.unitCount == 2, "海陆同 ID 隔离")
         check(a.note == nil && a.headline.contains("未记录"), "ETA 不是调度原因")
+        let withdrawal = "回撤 · 原撤退终点已失去通行权，改走核准的返乡路线。"
+        check(army(1, status: "retreating", dispatch: withdrawal).headline == withdrawal, "核对过的撤回原因")
+        check(army(1, status: "retreating", dispatch: "旧调度").note == nil, "撤回不沿用进攻理由")
+        check(army(1, status: "retreating", dispatch: withdrawal, manual: true).note == nil, "接管不沿用撤回令")
+        check(army(nil, status: "retreating", dispatch: withdrawal).note == nil, "丢失目的地不得沿用撤回令")
+        check(army(1, travel: "blocked", status: "retreating", note: "前方受阻", dispatch: withdrawal).note == "前方受阻", "受阻优先")
         let received = army(1, note: "山路，预计十二日抵达", dispatch: "前往边境集结")
         check(received.headline == "前往边境集结", "移动时收到的原因独立显示")
         check(received == army(1, note: "山路，预计九日抵达", dispatch: "前往边境集结"), "预计用时不影响军令")

@@ -65,8 +65,9 @@ struct MapView: UIViewRepresentable {
         if !controller.isSyncOwner(c, worldID: c.worldID) {
             c.bindController()
         }
-        // This synchronous update already consumes the queued model changes.
-        controller.flushSync()
+        // A newly mounted unit pack lives outside the model's change stream.
+        if c.unitPackChanged { controller.flushSync() }
+        else { controller.flushScheduledSync() }
     }
     static func dismantleUIView(_ view: MapContainerView, coordinator: Coordinator) { coordinator.stop() }
 
@@ -136,6 +137,8 @@ struct MapView: UIViewRepresentable {
         private var firstGestureSample: CFTimeInterval?
         private var sheetThrottled = false
         private var mapFrozenForSheet = false
+        private var lastUnitRoot: URL?
+        var unitPackChanged: Bool { !mapFrozenForSheet && lastUnitRoot != UnitArt.hotPackEraUnitsRoot }
         private var pendingFlushAfterSheet = false
         private var sheetMapRefresh = SheetMapRefresh()
         private var sheetSettleWork: DispatchWorkItem?
@@ -577,6 +580,8 @@ struct MapView: UIViewRepresentable {
             }) { [weak self] in
                 self?.sync()
             }
+            // A new owner must consume current state even if no value changed.
+            controller.scheduleSync()
             controller.registerSeats(seats, owner: self, worldID: worldID)
             controller.onRevealClock = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
@@ -2072,8 +2077,33 @@ struct MapView: UIViewRepresentable {
             guard worldID == controller.activeWorldID, renderer != nil else { return }
             guard !presentationSuspended else { pendingFlushAfterSheet = true; return }
             if mapFrozenForSheet != controller.sheetCoversMap || (controller.sheetOpen || controller.modalOpen) != sheetThrottled {
+                let consumesOnThaw = mapFrozenForSheet && !controller.sheetCoversMap && pendingFlushAfterSheet
                 applySheetState()
+                if consumesOnThaw { return } // applySheetState already performed the visible sync.
             }
+            mtk?.isUserInteractionEnabled = controller.interactive
+            let maxPanTouches = specialDragMode ? 1 : 2
+            if mapPan?.maximumNumberOfTouches != maxPanTouches { mapPan?.maximumNumberOfTouches = maxPanTouches }
+            if !controller.interactive {
+                panning = false
+                pinching = false
+                pendingCamera = nil
+                pendingPurePan = false
+                firstGestureSample = nil
+                rebasePan = false
+                controller.isInteracting = false
+            }
+            guard !mapFrozenForSheet else {
+                // Keep requests on the controller. The first visible pass reads
+                // current state once, including any explicit camera commands.
+                pendingFlushAfterSheet = true
+                if controller.armies != nil {
+                    _ = armyFrame.update(revision: controller.armiesRevision, covered: true,
+                                         snap: controller.snapArmies)
+                }
+                return
+            }
+            lastUnitRoot = UnitArt.hotPackEraUnitsRoot
             var dirty = false
             renderer?.metalLabels?.setHistoricalYear(controller.regionalLabelYear)
             labels?.setHistoricalYear(controller.regionalLabelYear)
@@ -2151,13 +2181,15 @@ struct MapView: UIViewRepresentable {
                     }
                     dirty = true
                 }
-            } else if controller.territoryDeltaRevision != shownTerritoryDeltaRevision, !controller.pendingTerritoryDelta.isEmpty {
+            }
+            // New deltas can follow a full snapshot while the sheet is open.
+            // Apply both in order before submitting the first visible frame.
+            if controller.territoryDeltaRevision != shownTerritoryDeltaRevision, !controller.pendingTerritoryDelta.isEmpty {
                 if overlayTransformActive {
                     deferredWorldUpdate = true
                 } else {
                     shownTerritoryDeltaRevision = controller.territoryDeltaRevision
-                    let changes = controller.pendingTerritoryDelta
-                    controller.pendingTerritoryDelta.removeAll(keepingCapacity: true)
+                    let changes = controller.pendingTerritoryDelta.take()
                     var next = map
                     var anyDiff = false
                     for ch in changes where next.meta.provinces.indices.contains(ch.province) {
@@ -2199,23 +2231,11 @@ struct MapView: UIViewRepresentable {
                 effects.alpha = CGFloat(max(0, min(1, (controller.reveal - 0.9) / 0.1)))
                 if !mapFrozenForSheet { syncTroopVisibility(reveal: controller.reveal) }
             }
-            mtk?.isUserInteractionEnabled = controller.interactive
-            let maxPanTouches = specialDragMode ? 1 : 2
-            if mapPan?.maximumNumberOfTouches != maxPanTouches { mapPan?.maximumNumberOfTouches = maxPanTouches }
             effects.gapBadgeStyle = controller.display.gapBadgeStyle ?? "zoom"
             effects.showWarSmoke = controller.display.showWarSmoke ?? true
             effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
             effects.showPortBlockadeFX = controller.display.showPortBlockadeFX ?? true
             effects.showDeathFX = controller.display.showDeathFX ?? true
-            if !controller.interactive {
-                panning = false
-                pinching = false
-                pendingCamera = nil
-                pendingPurePan = false
-                firstGestureSample = nil
-                rebasePan = false
-                controller.isInteracting = false
-            }
             if controller.drifting && !controller.sheetOpen && !mapFrozenForSheet { startDrift() }
             if !mapFrozenForSheet { syncWaves() }
             let nextApp = (mode: controller.mode, highlight: controller.selectedProvince, relations: controller.relations, fills: controller.viewFills, view: controller.viewKey)
@@ -2473,26 +2493,6 @@ struct MapView: UIViewRepresentable {
                 dirty = true
             }
             metrics.isHidden = !controller.showMetrics
-
-            // 二级菜单/高抽屉覆盖主画面时仅保持轻量数据同步，彻底跳过 CADisplayLink、覆盖层排版与 Metal 重绘（0fps 零发热）。
-            if mapFrozenForSheet {
-                let hasDeferredWork = controller.effects != shownEffects
-                    || controller.focus?.id != focusID
-                    || controller.focusNation?.id != focusNationID
-                    || controller.panAboveSheet?.id != panAboveSheetID
-                    || controller.focusPoint?.id != focusPointID
-                    || controller.spotlight?.id != spotlightID
-                    || controller.nukeFlash?.id != nukeFlashID
-                    || controller.replayCameraReturn != nil
-                    || controller.orientationRequest?.id != orientationID
-                    || controller.zoomRequest?.id != zoomID
-                    || controller.unrollRequest != unrollID
-                    || controller.resetRequest != resetID
-                if dirty || hasDeferredWork || renderer?.isAnimating == true {
-                    pendingFlushAfterSheet = true
-                }
-                return
-            }
 
             let effTrailing = controller.sheetTrailingFraction
             let effBottom = effTrailing > 0.05 ? 0.0 : (controller.sheetBottomFraction > 0.05 ? controller.sheetBottomFraction : (controller.sheetOpen ? 0.50 : 0.0))

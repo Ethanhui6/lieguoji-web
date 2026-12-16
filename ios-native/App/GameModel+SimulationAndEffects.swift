@@ -692,7 +692,18 @@ extension GameModel {
                     }
                     map?.meta.nations = world.meta.nations
                 }
-                if changed { controller.world = world }
+                if changed {
+                    // Label-only and legend-only snapshots also replace any
+                    // queued deltas. Carry forward the last submitted owners,
+                    // including those not yet drawn behind a full sheet.
+                    if !shouldApplyTerritory || !ownerChanged {
+                        for i in world.meta.provinces.indices where i < lastSubmittedOwners.count
+                            && world.meta.provinces[i].nation != lastSubmittedOwners[i] {
+                            world.meta.provinces[i].nation = lastSubmittedOwners[i]
+                        }
+                    }
+                    controller.world = world
+                }
             }
             refreshMaritimeOverlay(owners: next.owners, wars: next.wars, force: false)
             refreshStrategicFlows(force: false)

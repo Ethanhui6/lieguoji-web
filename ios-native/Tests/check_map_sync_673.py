@@ -46,8 +46,10 @@ for _ in 0..<60 {
     ManualQueue.drain()
 }
 precondition(ac == 60)
+for _ in 0..<120 { m.flushScheduledSync() }
+precondition(ac == 60 && ManualQueue.callbacks.isEmpty)
 m.scheduleSync()
-m.flushSync()
+m.flushScheduledSync()
 m.scheduleSync()
 ManualQueue.callbacks.removeFirst()()
 precondition(ac == 61)
@@ -87,6 +89,27 @@ m.unregisterSync(owner: b)
 ManualQueue.drain()
 precondition(bc == 4)
 print("PASS 60 immediate updates, 0 duplicates, replacement, world switch and reentrancy")
+"""
+render = Path(__file__).resolve().parents[1] / 'Render'
+code += (render / 'TerritoryUpdates.swift').read_text(encoding='utf8')
+code += (render / 'ArmyFrameGate.swift').read_text(encoding='utf8')
+code += """
+var updates = TerritoryUpdates()
+var armies = ArmyFrameGate()
+precondition(armies.update(revision: 1, covered: false, snap: false) == .display(snap: false))
+for day in 2...121 {
+    updates.append([(7, day), (3, day + 1), (7, day + 2)])
+    precondition(armies.update(revision: day, covered: true, snap: false) == .deferred)
+}
+let latest = updates.take()
+precondition(latest.count == 2 && updates.isEmpty)
+precondition(latest[0] == (7, 123) && latest[1] == (3, 122))
+precondition(armies.update(revision: 121, covered: false, snap: false) == .display(snap: true))
+precondition(armies.update(revision: 121, covered: false, snap: false) == .unchanged)
+updates.append([(3, 9)])
+let next = updates.take()
+precondition(next.count == 1 && next[0] == (3, 9))
+print("PASS 120 idle panel callbacks skipped, 360 owner changes to 2, one latest army frame")
 """
 with tempfile.TemporaryDirectory() as tmp:
     main = Path(tmp) / 'main.swift'

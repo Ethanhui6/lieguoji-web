@@ -37,6 +37,7 @@ import LieguojiCore
             focusNation = nil
             panAboveSheet = nil
             spotlight = nil
+            pendingTerritoryDelta = TerritoryUpdates()
             if relationsNation != nil { relationsNation = nil }
             if !relations.isEmpty { relations = [:] }
         }
@@ -92,6 +93,11 @@ import LieguojiCore
             guard let self, self.scheduledSync == ticket else { return }
             self.flushSync()
         }
+    }
+    /// SwiftUI may update the representable for a change confined to a panel.
+    /// Direct simulation steps and explicit requests can still force a sync.
+    func flushScheduledSync() {
+        if scheduledSync != nil { flushSync() }
     }
     func flushSync() {
         // Changes made by the renderer belong to the next pass. Never
@@ -212,17 +218,24 @@ import LieguojiCore
     /// Battles, sieges and capture flashes over the map.
     var effects = MapEffects() { didSet { scheduleSync() } }
     /// The live world (ownership and nation labels follow the engine); nil keeps the opening map.
-    var world: WorldMap? { didSet { worldRevision &+= 1; scheduleSync() } }
+    var world: WorldMap? {
+        didSet {
+            // A complete snapshot supersedes deltas that precede it.
+            if !pendingTerritoryDelta.isEmpty { pendingTerritoryDelta = TerritoryUpdates() }
+            worldRevision &+= 1
+            scheduleSync()
+        }
+    }
     /// 仅给地理标注使用的年代分段。游戏日期和城名仍用原始年份。
     var regionalLabelYear: Int? { didSet { if oldValue != regionalLabelYear { scheduleSync() } } }
     /// Bumped on every world change: the map compares this instead of every province.
     private(set) var worldRevision = 0
     /// v38.0.2 零整图拷贝增量领土易主队列（仅传变更州 ID 与新归属，主线程跳过整张 WorldMap 深拷贝）。
-    var pendingTerritoryDelta: [(province: Int, owner: Int)] = []
+    var pendingTerritoryDelta = TerritoryUpdates()
     private(set) var territoryDeltaRevision: UInt64 = 0
     func enqueueTerritoryDelta(_ changes: [(province: Int, owner: Int)]) {
         guard !changes.isEmpty else { return }
-        pendingTerritoryDelta.append(contentsOf: changes)
+        pendingTerritoryDelta.append(changes)
         territoryDeltaRevision &+= 1
         scheduleSync()
     }
@@ -247,11 +260,11 @@ import LieguojiCore
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
-    var troopTexts: [String: String] = [:] { didSet { troopsRevision &+= 1 } }
+    var troopTexts: [String: String] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
     /// Per-army strength ratio (troops / full) or fleet hull (0…1), rendered as a crisp bar directly under each icon.
-    var troopRatios: [String: Float] = [:] { didSet { troopsRevision &+= 1 } }
-    var troopBarColors: [String: RGB] = [:] { didSet { troopsRevision &+= 1 } }
-    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { troopsRevision &+= 1 } }
+    var troopRatios: [String: Float] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    var troopBarColors: [String: RGB] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
     /// 战争晕染（墨场）：本步的行军、守军、围城与最近的攻占（GameModel.refreshWashes），与世界代次（读档、换世界时变）。
     var washes = WashFrame.empty { didSet { scheduleSync() } }
     /// 本步阵亡军队（军队标识 → 阵亡时刻，秒，自本步动画开始）：图标停到那一刻，阵亡动画同时开始。
@@ -260,7 +273,7 @@ import LieguojiCore
     /// CI 巡览演示占领晕染时为真：推演不覆盖演示输入。
     var washDemo = false
     /// 当前着色视图的标识（同一视图里填色随推演刷新时渐变，换视图时瞬切）。
-    var viewKey = ""
+    var viewKey = "" { didSet { if oldValue != viewKey { scheduleSync() } } }
     /// 四时节气光影相位（0..1，由模拟日期驱动）。
     var seasonPhase: Float = -1 { didSet { scheduleSync() } }
     /// 当前真实历史地理分区（用于流式加载 HotPack v6 8K–16K 卫星地貌瓦片 `ReliefTiles/{region}.lgtr`）。
@@ -303,7 +316,7 @@ import LieguojiCore
     @Published var placeCount = 1
     var placementBusy = false
     /// 自绘地图: one finger draws terrain (world point per move; nil = the stroke ended).
-    var terrainBrush = false
+    var terrainBrush = false { didSet { if oldValue != terrainBrush { scheduleSync() } } }
     var onTerrainStroke: ((Double, Double) -> Void)?
     var onTerrainStrokeEnd: (() -> Void)?
     /// The drawn terrain to show; bump the revision to redraw (sea texture too when seaDirty).
@@ -429,17 +442,17 @@ import LieguojiCore
         scheduleSync()
     }
     /// Title screen: the map is a backdrop and takes no gestures (locked off by default until gameplay starts).
-    @Published var interactive = false
+    @Published var interactive = false { didSet { if oldValue != interactive { scheduleSync() } } }
     /// 山河回放期间锁定地图单击与长按（允许自由拖拽缩放舆图，但不弹出州郡/军团/快捷面板干扰回放）。
-    @Published var replayLocked = false
+    @Published var replayLocked = false { didSet { if oldValue != replayLocked { scheduleSync() } } }
     /// 山河回放单步／播放推进时开启墨晕扫色、战役箭头与行军军队动效（快速拖滑条时关闭以保持零延迟跟手）。
     var replayAnimate = false
     /// v38.9.6：山河回放战火/箭线/刀兵涟漪开关（默认开启，可在回放面板一键开关）。
     @Published var replayShowFX = true { didSet { scheduleSync() } }
     /// 山河回放快速拖拽时间轴期间为真：仅刷新各州颜色，延后重建国界与国名框，松手时一次性补齐。
-    var replayScrubbing = false
+    var replayScrubbing = false { didSet { if oldValue != replayScrubbing { scheduleSync() } } }
     /// Slow drift of the title backdrop.
-    @Published var drifting = false
+    @Published var drifting = false { didSet { if oldValue != drifting { scheduleSync() } } }
     func fly(to province: Int) { focus = (province, UUID()) }
 
     private var seats: SeatLocatorIndex?

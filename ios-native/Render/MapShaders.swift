@@ -866,7 +866,11 @@ extension MapRenderer {
                 // Red/blue encode warm NW exposed slopes and cool SE sheltered valleys.
                 // Trilinear mipmaps keep mountain ranges crisp far-out and smooth close-up.
                 float aspect = smoothstep(-0.045, 0.060, groundRelief.r - groundRelief.b);
-                float ridgeShade = clamp((groundRelief.g - 0.78) * 1.15, -0.14, 0.14);
+                // Near the ground favour the baked hillshade over paper
+                // grain. No extra texture fetch or geometry for each zoom.
+                float landform = smoothstep(3.5, 13.0, in.scale) * smoothstep(0.02, 0.48, groundRelief.a);
+                float ridgeShade = clamp((groundRelief.g - mix(0.78, 0.84, landform)) *
+                                         (1.15 + 0.82 * landform), -0.14 - 0.10 * landform, 0.14 + 0.05 * landform);
                 float landWeight = mix(0.48, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
                 half3 warmth = mix(half3(0.912h, 0.956h, 1.032h), half3(1.078h, 1.036h, 0.958h), half(aspect));
                 rgb *= mix(half3(1.0h), warmth, half(landWeight * (0.48 + 0.52 * highland)));
@@ -885,7 +889,8 @@ extension MapRenderer {
 
                 if (in.scale > 2.2 && u.fxParams2.z > 0.5) {
                     // Continuous world-locked ground substrate & biome material from mid-zoom onward.
-                    float reliefZoom = smoothstep(2.2, 14.0, in.scale) * k;
+                    float reliefZoom = smoothstep(2.2, 14.0, in.scale) * k *
+                                       (1.0 - 0.36 * highland * smoothstep(5.0, 13.0, in.scale));
                     float2 ground = in.world;
                     float earth = fbm2(ground * 0.63 + fineTooth * 6.0);
                     float fleck = fbm2(ground * float2(2.7, 3.45) + earth * 1.6);

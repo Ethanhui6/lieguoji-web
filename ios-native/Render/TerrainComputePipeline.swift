@@ -4,7 +4,7 @@ import simd
 import LieguojiCore
 
 /// v38.5.2（Phase 2）Metal Compute GPU 3D 地形法线晕渲与分层等高线烘焙管线（`TerrainComputePipeline`）：
-/// 将 `PixelMapAtlas` 的 `UInt8` 高程层直传 Apple Silicon GPU Compute Kernel，
+/// 将 `PixelMapAtlas` 的原始高程与连续坡面一并交给 Apple Silicon GPU Compute Kernel，
 /// 在毫秒级内实时生成融入《列国纪》暖宣古籍色温的 3D 山影晕渲与等高线 `.rgba8Unorm` 贴图；
 /// 支持全图烘焙与 **脏瓦片局部烘焙（Dirty Tile Dispatch）**，编辑器逐像素刷山谷时零卡顿。
 final class TerrainComputePipeline {
@@ -41,8 +41,13 @@ final class TerrainComputePipeline {
         uint pad1;
     };
 
+    static float slopeHeight(uint packedHeight, float center) {
+        float surface = float(packedHeight & 65535u) * (1.0f / 256.0f);
+        return surface > 0.0f ? surface : center;
+    }
+
     kernel void bakePixelHillshade(
-        const device uchar* elevations [[buffer(0)]],
+        const device uint* elevations [[buffer(0)]],
         constant ReliefUniforms& u [[buffer(1)]],
         texture2d<float, access::write> outTex [[texture(0)]],
         uint2 gid [[thread_position_in_grid]]
@@ -52,7 +57,7 @@ final class TerrainComputePipeline {
         if (x >= u.width || y >= u.height) { return; }
 
         uint idx = y * u.width + x;
-        uchar rawE = elevations[idx];
+        uint rawE = elevations[idx] >> 16;
         float e = float(rawE);
 
         if (uint(rawE) < u.seaLevel) {
@@ -68,15 +73,18 @@ final class TerrainComputePipeline {
         uint ym = y > 0 ? (y - 1) : 0;
         uint yp = (y + 1 < u.height) ? (y + 1) : (u.height - 1);
 
+        // Sample the baked continuous slope, clamping sea neighbours to
+        // the local land height to avoid a dark cliff along every coast.
+        float mid = slopeHeight(elevations[idx], e);
         // v39.2.7: 3x3 Sobel isotropic gradient + multi-directional oblique-weighted (MDOW) relief.
-        float eTL = float(elevations[ym * u.width + xm]);
-        float eTC = float(elevations[ym * u.width + x]);
-        float eTR = float(elevations[ym * u.width + xp]);
-        float eML = float(elevations[y * u.width + xm]);
-        float eMR = float(elevations[y * u.width + xp]);
-        float eBL = float(elevations[yp * u.width + xm]);
-        float eBC = float(elevations[yp * u.width + x]);
-        float eBR = float(elevations[yp * u.width + xp]);
+        float eTL = slopeHeight(elevations[ym * u.width + xm], mid);
+        float eTC = slopeHeight(elevations[ym * u.width + x], mid);
+        float eTR = slopeHeight(elevations[ym * u.width + xp], mid);
+        float eML = slopeHeight(elevations[y * u.width + xm], mid);
+        float eMR = slopeHeight(elevations[y * u.width + xp], mid);
+        float eBL = slopeHeight(elevations[yp * u.width + xm], mid);
+        float eBC = slopeHeight(elevations[yp * u.width + x], mid);
+        float eBR = slopeHeight(elevations[yp * u.width + xp], mid);
 
         float exaggeration = u.lightAndExag.w;
         float ambient = u.toneParams.x;
@@ -95,8 +103,8 @@ final class TerrainComputePipeline {
 
         // Crisp ridge highlights & concave valley ambient occlusion for legible mountain chains at all zooms.
         float eAvg = (eTL + eTC + eTR + eML + eMR + eBL + eBC + eBR) * 0.125f;
-        float cavity = clamp((e - eAvg) / 11.5f, -1.0f, 1.0f);
-        float shade = clamp(dotM * 1.22f + cavity * 0.092f, 0.0f, 1.28f);
+        float cavity = clamp((mid - eAvg) * 1.8f + (e - mid) * 0.046f, -1.0f, 1.0f);
+        float shade = clamp(dotM * 1.22f + cavity * 0.19f, 0.0f, 1.28f);
         float lum = ambient + (1.0f - ambient) * shade;
 
         // Smooth anti-aliased elevation contours with subtle emphasis on every 5th index band.
@@ -155,11 +163,12 @@ final class TerrainComputePipeline {
     ) {
         guard atlas.width > 0, atlas.height > 0,
               targetTexture.width == atlas.width, targetTexture.height == atlas.height else { return }
-        let elevLen = atlas.elevations.count
-        guard elevLen >= atlas.width * atlas.height,
-              let elevBuf = atlas.elevations.withUnsafeBytes({ raw -> MTLBuffer? in
+        guard tiles?.isEmpty != true,
+              let field = ReliefSlopeField.bake(atlas.elevations, width: atlas.width,
+                                                height: atlas.height, seaLevel: PixelMapAtlas.seaLevel),
+              let elevBuf = field.withUnsafeBytes({ raw -> MTLBuffer? in
                   guard let base = raw.baseAddress else { return nil }
-                  return device.makeBuffer(bytes: base, length: elevLen, options: .storageModeShared)
+                  return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
               }),
               let enc = commandBuffer.makeComputeCommandEncoder() else {
             return

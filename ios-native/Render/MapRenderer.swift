@@ -398,6 +398,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
     // Placements are in world coordinates. A pan, zoom or dawn/dusk change needs only
     // new uniforms. Keep the previous arrays until visible cities, era or gates change.
+    var settlementGrowth = SettlementBatchGrowth()
     var placedCities: [SettlementLayout.Instance] = []
     var showsMarketGates = false
     var activeCityBatches: [Int] = []
@@ -1190,6 +1191,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         sea = device.makeTexture(descriptor: seaDescriptor)
         seaSource = map.seaRGBA
         super.init()
+        observeSettlementResources()
         settlementTrim.onReady = { [weak self] in self?.onOutlines?() }
         studies.onReady = { [weak self] in self?.onOutlines?() }
 
@@ -1286,6 +1288,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
+        settlementGrowth = SettlementBatchGrowth()
+        placedCities.removeAll()
         cancelSettlementRoutesBuild()
         settlementTrim.invalidate()
         studies.invalidate()
@@ -1389,6 +1393,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 切换世界卸载旧地图时主动释放重型顶点与墨场缓冲，防止真机内存叠加触发 Jetsam 闪退。
     func releaseResources() {
         released = true
+        stopObservingSettlementResources()
         _ = workRevision.replaceMap()
         onDraw = nil
         onOpeningFrame = nil

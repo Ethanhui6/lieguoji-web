@@ -87,13 +87,7 @@ extension MapRenderer {
         static let laneParts = 4
         static let firstGate = firstLane + laneParts * 2
         static let slots = firstGate + SettlementRoutes.gateCount
-        struct Placement {
-            let scene: SIMD4<Float>
-            let basis: SIMD4<Float> // cosine, sine, signed mirror, height scale
-            // w >= 1 for buildings (xy = world slope), 0 for waterfront (xy = translation).
-            // Preserve the 48-byte stride and 3072-byte maximum per 64 placements.
-            var offset = SIMD4<Float>(0,0,1,0)
-        }
+        typealias Placement = SettlementBatchGrowth.Placement
         private let device: MTLDevice
         private let lock = NSLock()
         let pipeline: MTLRenderPipelineState
@@ -368,8 +362,36 @@ extension MapRenderer {
         }
     }
 
+    private static var settlementResourceChanges: [Notification.Name] {
+        [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification,
+         UIApplication.didReceiveMemoryWarningNotification, ProcessInfo.thermalStateDidChangeNotification,
+         .NSProcessInfoPowerStateDidChange]
+    }
+
+    func observeSettlementResources() {
+        for name in Self.settlementResourceChanges {
+            NotificationCenter.default.addObserver(self, selector: #selector(clearSettlementRows(_:)),
+                                                   name: name, object: nil)
+        }
+    }
+
+    func stopObservingSettlementResources() {
+        for name in Self.settlementResourceChanges {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
+    }
+
+    @objc private func clearSettlementRows(_ notification: Notification) {
+        // A thermal transition can originate on a background queue.
+        DispatchQueue.main.async { [weak self] in
+            self?.settlementGrowth = SettlementBatchGrowth()
+            self?.placedCities.removeAll()
+        }
+    }
+
     func invalidateSettlements() {
         cancelSettlementRoutesBuild()
+        settlementGrowth = SettlementBatchGrowth()
         layoutGeneration &+= 1
         ridges = nil
         landscapePlots = LandscapePlots()
@@ -475,12 +497,26 @@ extension MapRenderer {
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
         guard !items.isEmpty, let assets = palaceAssets else { return }
         let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachVertexCount > 0
+        updateCityBatches(items, gates: gates)
+        encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
+    }
+
+    private func updateCityBatches(_ items: [SettlementLayout.Instance], gates: Bool) {
         if placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
+            // Market entrances use an exact route-site match. Never carry them across a scale change.
+            if !gates, !showsMarketGates, architectureEra == activeEra,
+               settlementGrowth.refresh(from: placedCities, to: items,
+                                        batches: &settlementBatches, slots: activeCityBatches,
+                                        districts: &precinctBatches, districtSlots: activePrecinctBatches,
+                                        firstLane: PalaceAssets.firstLane) {
+                placedCities = items
+                return
+            }
+            settlementGrowth.invalidate()
             showsMarketGates = gates
             architectureEra = activeEra
             prepareCityBatches(items)
         }
-        encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
     }
 
     private func prepareCityBatches(_ items: [SettlementLayout.Instance]) {
@@ -539,20 +575,10 @@ extension MapRenderer {
                 shoreScene.w *= bank.quayScale
                 queueBuilding(shore,.init(scene: shoreScene, basis: SIMD4(n.y,-n.x,mirror,1),
                                                       offset: SIMD4(delta.x,delta.y,1,0)))
-                let lane = item.quayWalk(to: bank)
                 let laneBase = PalaceAssets.firstLane + (item.shape == 2 ? PalaceAssets.laneParts : 0)
-                func pave(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ part: Int) {
-                    let vector = b-a, length = hypot(vector.x,vector.y)
-                    guard length > 0.001 else { return }
-                    let along = vector / length, start = a-item.center-along*(shoreScene.w*0.09)
-                    queueBuilding(laneBase+part,.init(scene: shoreScene,
-                        basis: SIMD4(along.y,-along.x,1,1),
-                        offset: SIMD4(start.x,start.y,length/shoreScene.w+0.18,0)))
+                SettlementBatchGrowth.walk(item, bank: bank, size: shoreScene.w) { part, lane in
+                    queueBuilding(laneBase + part, lane)
                 }
-                pave(lane.start,lane.near,0)
-                pave(lane.near,lane.mid,1)
-                pave(lane.mid,lane.far,2)
-                pave(lane.far,lane.end,3)
             }
         }
         // Preserve the original stable draw order at shared depth edges.

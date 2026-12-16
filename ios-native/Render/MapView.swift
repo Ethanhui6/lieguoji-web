@@ -885,7 +885,8 @@ struct MapView: UIViewRepresentable {
         }
         private func applyOverlays(skipLabels: Bool, purePan: Bool, fastGesture: Bool, camera clamped: MapCamera, viewport vpSize: CGSize, clipRect: CGRect, fullBounds: CGRect) {
             guard let renderer else { return }
-            if lastOverlayFullBounds != fullBounds {
+            let resized = lastOverlayFullBounds != fullBounds
+            if resized {
                 lastOverlayFullBounds = fullBounds
                 overlayCanvas.transform = .identity
                 overlayAnchorCamera = nil
@@ -897,25 +898,17 @@ struct MapView: UIViewRepresentable {
             }
             updateOverlayClipMask(clipRect: clipRect, fullBounds: fullBounds)
 
-            // v10.0.0 O(1) GPU 手势变换快路径：拖拽/双指缩放/惯性滑行期间零 CPU 遍历地名、特效与兵力条，
-            // 直接以固定中心支点的 GPU 仿射矩阵跟手同步（支点不动，绝不抖动、绝不闪动）！
-            if fastGesture && !skipLabels && clamped.basis == (overlayAnchorCamera ?? lastOverlayCamera)?.basis {
-                if overlayAnchorCamera == nil, let prev = lastOverlayCamera {
-                    overlayAnchorCamera = prev
-                }
-                if let anchor = overlayAnchorCamera, anchor.scale > 1e-6 {
-                    let ratio = clamped.scale / anchor.scale
-                    if ratio >= 0.52 && ratio <= 1.92 && ratio.isFinite {
-                        let shift = clamped.screenDelta(anchor.centerX - clamped.centerX, anchor.centerY - clamped.centerY)
-                        let tx = shift.x, ty = shift.y
-                        if tx.isFinite && ty.isFinite {
-                            overlayCanvas.transform = CGAffineTransform(translationX: CGFloat(tx), y: CGFloat(ty))
-                                .scaledBy(x: CGFloat(ratio), y: CGFloat(ratio))
-                            needsFullLabelUpdate = true
-                            return
-                        }
-                    }
-                }
+            // 以最后一次实际排布为基准，连续俯仰时也保持世界点与画布同位。
+            // 旋转、尺寸变化及松手精排仍走下面的完整布局。
+            if fastGesture && !skipLabels, !resized,
+               let anchor = overlayAnchorCamera ?? lastOverlayCamera,
+               let t = MapOverlayProjection.transform(from: anchor, to: clamped) {
+                overlayAnchorCamera = anchor
+                overlayCanvas.transform = CGAffineTransform(a: CGFloat(t.a), b: CGFloat(t.b),
+                                                            c: CGFloat(t.c), d: CGFloat(t.d),
+                                                            tx: CGFloat(t.tx), ty: CGFloat(t.ty))
+                needsFullLabelUpdate = true
+                return
             }
 
             if overlayCanvas.transform != .identity {

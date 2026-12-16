@@ -495,6 +495,50 @@ public enum MapLODLayout {
         return best
     }
 
+    /// Kept by one viewport. Reuse the ordering only, never the projected
+    /// positions, occupancy, selected anchor or layout outcome of another frame.
+    public struct CityLabelOrder: Sendable {
+        private struct Key: Equatable, Sendable {
+            let id: Int
+            let tier: CityTier
+            let priority: Float
+            let force: Bool
+
+            init(_ item: CityCandidate, sticky: Set<Int>) {
+                id = item.id
+                tier = item.tier
+                priority = item.priority + (sticky.contains(item.id) ? 350 : 0)
+                force = item.forceShow
+            }
+
+            func before(_ other: Key) -> Bool {
+                if force != other.force { return force }
+                if tier != other.tier { return tier.rawValue < other.tier.rawValue }
+                if priority != other.priority { return priority > other.priority }
+                return id < other.id
+            }
+        }
+        private var keys = [Key]()
+        private var indices = [Int]()
+        public init() {}
+
+        fileprivate mutating func order(_ items: [CityCandidate], sticky: Set<Int>) -> [Int] {
+            if keys.count == items.count {
+                var unchanged = true
+                for i in items.indices where keys[i] != Key(items[i], sticky: sticky) {
+                    unchanged = false
+                    break
+                }
+                if unchanged { return indices }
+            }
+            keys.removeAll(keepingCapacity: true)
+            keys.reserveCapacity(items.count)
+            for item in items { keys.append(Key(item, sticky: sticky)) }
+            indices = items.indices.sorted { keys[$0].before(keys[$1]) }
+            return indices
+        }
+    }
+
     /// 8 方位智能防遮挡排布（v19.0.0 增强稳态锚点记忆与粘性防闪烁）：
     /// - 恒定 4pt 城标呼吸间距（`clearance = 4.0`）；
     /// - 优先复用上一帧稳定方位 `preferredAnchors` 并为已在屏城名 `stickyIds` 提供同级稳态加权，彻底消灭微拖/微缩放闪跳；
@@ -509,6 +553,25 @@ public enum MapLODLayout {
         clearancePx: Float = 4.0,
         preferredAnchors: [Int: Int] = [:],
         stickyIds: Set<Int> = []
+    ) -> [PlacedLabel] {
+        var order = CityLabelOrder()
+        return placeLabels(candidates: candidates, preoccupied: preoccupied,
+                           viewportWidth: viewportWidth, viewportHeight: viewportHeight,
+                           lod: lod, density: density, clearancePx: clearancePx,
+                           preferredAnchors: preferredAnchors, stickyIds: stickyIds, order: &order)
+    }
+
+    public static func placeLabels(
+        candidates: [CityCandidate],
+        preoccupied: [ScreenRect],
+        viewportWidth: Float,
+        viewportHeight: Float,
+        lod: ZoomLOD,
+        density: LegendDensity = .standard,
+        clearancePx: Float = 4.0,
+        preferredAnchors: [Int: Int] = [:],
+        stickyIds: Set<Int> = [],
+        order: inout CityLabelOrder
     ) -> [PlacedLabel] {
         var grid = SpatialGrid(cellSize: 64.0)
         for rect in preoccupied {
@@ -527,17 +590,11 @@ public enum MapLODLayout {
         let maxCount = max(10, Int((lodBase * areaFactor * density.budgetMultiplier).rounded()))
 
         // 先按 forceShow > tier > (priority + 同级粘性防抖加权) 排序
-        let ordered = candidates.sorted { a, b in
-            if a.forceShow != b.forceShow { return a.forceShow }
-            if a.tier != b.tier { return a.tier.rawValue < b.tier.rawValue }
-            let pa = a.priority + (stickyIds.contains(a.id) ? 350.0 : 0.0)
-            let pb = b.priority + (stickyIds.contains(b.id) ? 350.0 : 0.0)
-            if pa != pb { return pa > pb }
-            return a.id < b.id
-        }
+        let ordered = order.order(candidates, sticky: stickyIds)
 
         // 先把高优先级帝都城标自身占位写入网格（带 ownerId：避免其他城名压到帝都徽标，同时不误伤帝都自身城名！）
-        for c in ordered {
+        for index in ordered {
+            let c = candidates[index]
             if let model = c.settlement {
                 grid.insert(model.district)
                 if let quay = model.waterfront { grid.insert(quay) }
@@ -555,7 +612,8 @@ public enum MapLODLayout {
         let padX: Float = 4.0
         let padY: Float = 2.5
 
-        for c in ordered {
+        for index in ordered {
+            let c = candidates[index]
             if !c.forceShow && placed.count >= maxCount { break }
             // LOD 层级筛选：L1 只显国都（或详尽模式少量重镇），L2 显国都+州治，L3/L4 全开
             if !c.forceShow {

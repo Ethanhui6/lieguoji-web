@@ -302,6 +302,7 @@ final class MetalLabelRenderer {
     private var nationalMotionEnds: CFTimeInterval = 0
     private var bakedPlacementOrder: [Int]?
     private var cityItems: [CityItem] = []
+    private var cityOrder = MapLODLayout.CityLabelOrder()
     private var tierIndex = CityLabelIndex()
     private var cityViewport = CityViewport(points: [], width: 0, height: 0)
     private var mapWidth: Float = 1600
@@ -951,7 +952,8 @@ final class MetalLabelRenderer {
             placed.append((c.x, c.y, c.halfWPx, c.halfHPx))
             grid[cellKey(gx, gy), default: []].append(idx)
             let tier: MapLODLayout.CityTier = c.isCapital ? .capital : (c.isSeat ? .provinceSeat : .county)
-            result.append(CityItem(text: c.text, chars: Array(c.text), x: c.x, y: c.y, isCapital: c.isCapital, tier: tier, province: c.province, revealScale: reqScale, priority: c.priority))
+            result.append(CityItem(text: c.text, chars: Array(c.text), x: c.x, y: c.y, isCapital: c.isCapital, tier: tier, province: c.province, revealScale: reqScale, priority: c.priority,
+                                   cachedTotalAdv: Self.estimateTextEmWidth(c.text)))
         }
         // v19.0.0 预热前 72 座优先都城与核心州治字形（开局一次完成，彻底消灭拖屏与缩放时的缺字逐帧闪现）
         for i in 0..<min(72, result.count) where result[i].isCapital || result[i].tier == .provinceSeat {
@@ -1053,7 +1055,10 @@ final class MetalLabelRenderer {
             bakedGeoDirty = true
             troopGlyphCache.removeAll(keepingCapacity: true)
             geoDetailGlyphs.removeAll(keepingCapacity: true)
-            for i in cityItems.indices { cityItems[i].cachedGlyphs = nil }
+            for i in cityItems.indices {
+                cityItems[i].cachedGlyphs = nil
+                cityItems[i].cachedTotalAdv = Self.estimateTextEmWidth(cityItems[i].text)
+            }
             bakedNationDirty = true
             let zeros = [UInt8](repeating: 0, count: atlasWidth * atlasHeight * 2)
             atlasTexture.replace(region: MTLRegionMake2D(0, 0, atlasWidth, atlasHeight), mipmapLevel: 0, withBytes: zeros, bytesPerRow: atlasWidth * 2)
@@ -1669,7 +1674,12 @@ final class MetalLabelRenderer {
         // 3) 筛选视锥内城池并按 v19.0.0 高倍缩放门槛绘制统一圆形微章（远中景通透不挡视角！）
         var candidates = [MapLODLayout.CityCandidate]()
         candidates.reserveCapacity(min(cityItems.count, 240))
-        var fontPxByIdx = [Int: Float]()
+        func fontSize(_ c: CityItem) -> Float {
+            if c.isCapital { return min(12.6, max(9.8, 9.2 + scale * 0.65)) }
+            return c.tier == .provinceSeat
+                ? min(11.0, max(8.8, 8.4 + scale * 0.44))
+                : min(10.0, max(8.2, 7.8 + scale * 0.34))
+        }
 
         let displayed = hasCities ? (tierIndex.visible(scale: scale, selection: selectedProvince)
             ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH))
@@ -1714,12 +1724,8 @@ final class MetalLabelRenderer {
                 if !isSel && emFade <= 0.04 { continue }
                 let effReveal = isSel ? 0.0 : c.revealScale
                 if !isSel && scale < effReveal * 0.72 && !c.isCapital && lod < .l3Theater { continue }
-                let fontPx: Float = c.isCapital
-                    ? min(12.6, max(9.8, 9.2 + scale * 0.65))
-                    : (c.tier == .provinceSeat ? min(11.0, max(8.8, 8.4 + scale * 0.44)) : min(10.0, max(8.2, 7.8 + scale * 0.34)))
-                let estAdv = c.cachedGlyphs != nil ? c.cachedTotalAdv : Self.estimateTextEmWidth(c.text)
-                let textW = estAdv * fontPx
-                fontPxByIdx[idx] = fontPx
+                let fontPx = fontSize(c)
+                let textW = c.cachedTotalAdv * fontPx
                 candidates.append(MapLODLayout.CityCandidate(
                     id: idx,
                     screenX: sx,
@@ -1747,7 +1753,7 @@ final class MetalLabelRenderer {
                 density: legendDensity,
                 clearancePx: 6.5,
                 preferredAnchors: cityPreferredAnchors,
-                stickyIds: cityStickyIds
+                stickyIds: cityStickyIds, order: &cityOrder
             )
             var nextSticky = Set<Int>()
             nextSticky.reserveCapacity(placed.count)
@@ -1794,7 +1800,7 @@ final class MetalLabelRenderer {
                     cityItems[idx].cachedTotalAdv = adv
                 }
                 guard let entries = cityItems[idx].cachedGlyphs, !entries.isEmpty else { continue }
-                let fontPx = fontPxByIdx[idx] ?? (c.isCapital ? 11.0 : 9.4)
+                let fontPx = fontSize(c)
                 let isSel = (selectedProvince != nil && c.province == selectedProvince)
                 let targetFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
                 let prevA = cityLabelAlphas[idx] ?? (isSel ? 1.0 : 0.0)

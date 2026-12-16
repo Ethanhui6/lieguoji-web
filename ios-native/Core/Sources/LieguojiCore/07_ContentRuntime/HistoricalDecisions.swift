@@ -11,6 +11,8 @@ extension HistoricalEvents {
         public let changes: [String]
         public let reason: String?
         public let delayedDay: Int?
+        /// Frozen at the time the event was offered, before any of its effects.
+        public let triggerReason: String?
     }
 
     static func decisionSnapshot(_ r: JS, _ event: EventSpec) -> DecisionSnapshot? {
@@ -34,7 +36,8 @@ extension HistoricalEvents {
             manual: chosen["manual"].isNull ? nil : chosen["manual"].isTruthy,
             day: chosen.day.safeOptionalInt, awaiting: awaiting,
             changes: chosen["changes"].asArray.compactMap { $0.optionalString },
-            reason: delayed.reason.optionalString, delayedDay: delayed.day.safeOptionalInt
+            reason: delayed.reason.optionalString, delayedDay: delayed.day.safeOptionalInt,
+            triggerReason: r.regimes["historyTriggers"][event.id].optionalString
         )
     }
 

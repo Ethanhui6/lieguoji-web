@@ -1246,6 +1246,7 @@ struct HistoricalEventModalOverlay: View {
                 .lineSpacing(3.2)
                 .fixedSize(horizontal: false, vertical: true)
 
+            EventTriggerNote(reason: modal.triggerReason)
             if isResolvedNotice, let chosen = modal.chosenTitle, !chosen.isEmpty {
                 HStack(spacing: 5.5) {
                     Text("历史走向")

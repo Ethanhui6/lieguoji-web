@@ -70,7 +70,7 @@ extension HistoricalEvents {
             allEventRefs.append(eid)
         case let .eventNotFired(eid):
             allEventRefs.append(eid)
-        case let .nationAlive(specId):
+        case let .nationAlive(specId), let .participant(specId, _, _):
             specRefs.append(specId)
         case let .nationDead(specId):
             specRefs.append(specId)
@@ -249,6 +249,7 @@ extension HistoricalEvents {
         public let threshold: Double?
         public let months: [Int]?
         public let children: [ExternalConditionNode]?
+        public let personName: String?
 
         public init(
             type: String,
@@ -262,7 +263,8 @@ extension HistoricalEvents {
             eventId: String? = nil,
             threshold: Double? = nil,
             months: [Int]? = nil,
-            children: [ExternalConditionNode]? = nil
+            children: [ExternalConditionNode]? = nil,
+            personName: String? = nil
         ) {
             self.type = type
             self.specId = specId
@@ -276,6 +278,7 @@ extension HistoricalEvents {
             self.threshold = threshold
             self.months = months
             self.children = children
+            self.personName = personName
         }
 
         public func toEventCondition() -> EventCondition? {
@@ -307,6 +310,10 @@ extension HistoricalEvents {
             case "eventNotFired":
                 guard let eid = eventId, !eid.isEmpty else { return nil }
                 return .eventNotFired(eid)
+            case "personAlive", "leaderIs":
+                guard let s = specId, !s.isEmpty,
+                      let name = personName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+                return .participant(specId: s, name: name, leader: type == "leaderIs")
             case "nationAlive":
                 guard let s = specId else { return nil }
                 return .nationAlive(s)
@@ -319,12 +326,11 @@ extension HistoricalEvents {
             case "seasonMonths":
                 guard let ms = months, !ms.isEmpty else { return nil }
                 return .seasonMonths(ms)
-            case "anyOf":
-                let subs = (children ?? []).compactMap { $0.toEventCondition() }
-                return subs.isEmpty ? nil : .anyOf(subs)
-            case "allOf":
-                let subs = (children ?? []).compactMap { $0.toEventCondition() }
-                return subs.isEmpty ? nil : .allOf(subs)
+            case "anyOf", "allOf":
+                guard let children, !children.isEmpty else { return nil }
+                let subs = children.compactMap { $0.toEventCondition() }
+                guard subs.count == children.count else { return nil }
+                return type == "anyOf" ? .anyOf(subs) : .allOf(subs)
             default:
                 return nil
             }
@@ -499,7 +505,23 @@ extension HistoricalEvents {
 
     @discardableResult
     public static func loadExternalEventPack(_ pack: ExternalEventPack) -> ExternalPackLoadResult {
-        let incoming = pack.events.map { $0.toEventSpec() }
+        // Removing an unknown subcondition from an AND can turn an episode
+        // about a particular person into an unconditional calendar event.
+        var incoming = [EventSpec]()
+        incoming.reserveCapacity(pack.events.count)
+        for rule in pack.events {
+            let spec = rule.toEventSpec()
+            guard spec.conditions.count == (rule.conditions?.count ?? 0),
+                  spec.obsoleteIf.count == (rule.obsoleteIf?.count ?? 0),
+                  rule.requireAtWar == nil || spec.requireAtWar != nil,
+                  rule.requireAtPeace == nil || spec.requireAtPeace != nil else {
+                let issue = ValidationIssue(severity: .error, eventId: rule.id, code: "invalid_condition",
+                                            message: "条件缺少参数或含有无法识别的子条件。")
+                return ExternalPackLoadResult(ok: false, packId: pack.packId, loadedCount: 0,
+                    totalCatalogCount: allEvents.count, errors: [issue], warnings: [], reason: issue.message)
+            }
+            incoming.append(spec)
+        }
         // 检查入包自身是否包含重复 ID
         var incomingSeen = Set<String>()
         var dupIssues = [ValidationIssue]()

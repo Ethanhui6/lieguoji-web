@@ -1041,6 +1041,7 @@ struct ChronicleSheet: View {
             }
 
             if let decision = item.decision {
+                EventTriggerNote(reason: decision.triggerReason)
                 let lines = HistoryDecisionText.lines(
                     title: decision.title, historical: decision.historical, manual: decision.manual,
                     day: decision.day, awaiting: decision.awaiting, changes: decision.changes,

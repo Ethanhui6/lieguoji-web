@@ -20,6 +20,7 @@ struct MapEffects: Equatable {
         var ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0
         /// Troops on each side, for the strength bar over the fight.
         var leftTroops = 0, rightTroops = 0
+        var closeTitle: String?
         /// v12.0.0 有效综合战力（兵力×科技×工业×空优×兵种）：交锋条按真实战力比而非纯人头比分割！
         var leftPower: Double = 0, rightPower: Double = 0
         /// 显著装备/科技/空优代差（v38.9.7：去除刺眼红底方块，改为战力条微标 + 近景无底宣纸描边小字）。
@@ -1234,11 +1235,13 @@ final class EffectsView: UIView {
                                    role: .siege))
             }
             marks.append(contentsOf: incoming.retreats)
-            if policy.staticContacts {
-                for b in incoming.battles {
-                    marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
-                                       title: b.key.hasPrefix("s") ? "海战" : "交锋", role: .contact))
-                }
+            // Reuse the collision-aware status layer, including when combat
+            // animation is off. A live reading survives a pause without a timer.
+            for b in incoming.battles where policy.staticContacts || b.closeTitle != nil {
+                marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
+                                   title: b.key.hasPrefix("s") ? "海战" : "交锋",
+                                   minimumScale: policy.staticContacts ? 0 : BattleFeedback.Marker.contactDetailScale,
+                                   role: .contact, closeTitle: b.closeTitle))
             }
         }
         combatMarkers = marks

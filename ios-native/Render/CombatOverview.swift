@@ -41,6 +41,10 @@ struct CombatOverview {
                 let title = mark.caption(camera: camera)
                 if let rect = layout.place(anchor: point, title: title) {
                     labels.append(Label(index: i, title: title, rect: rect))
+                } else if mark.role == .contact, title != mark.title,
+                          let rect = layout.place(anchor: point, title: mark.title) {
+                    // At a crowded screen edge keep the short contact cue.
+                    labels.append(Label(index: i, title: mark.title, rect: rect))
                 }
                 continue
             }

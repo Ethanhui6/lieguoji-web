@@ -1180,8 +1180,29 @@ extension GameModel {
             battle.modern = isModernFirepower
             if let p = ends[key] { battle.ax = p.0; battle.ay = p.1; battle.bx = p.2; battle.by = p.3 }
             if let s, let f = fighters[key] {
+                var left = FrontStrength(), right = FrontStrength()
+                var twoSides = s.0 != s.1
                 for (i, n) in f {
                     let a = state.armies[i]
+                    // Match a continuing combatant only. No estimates for
+                    // reinforcements, changed indices, retreats or old saves.
+                    var prior: Int?
+                    if feedbackEnabled, controller.play.showBattleFloats,
+                       let previous, previous.day <= state.day, previous.armies.indices.contains(i),
+                       !a.id.isEmpty, a.status == "fighting", a.embarked != true {
+                        let old = previous.armies[i]
+                        if old.id == a.id, old.nation == n, old.province == a.province,
+                           old.status == "fighting", old.reorganizing != true, a.reorganizing != true {
+                            prior = old.troops
+                        }
+                    }
+                    if n == s.0 {
+                        left.add(troops: a.troops, morale: a.morale, previous: prior)
+                    } else if n == s.1 {
+                        right.add(troops: a.troops, morale: a.morale, previous: prior)
+                    } else {
+                        twoSides = false
+                    }
                     let effP = a.effectivePower ?? Double(a.troops)
                     if n == s.0 {
                         battle.leftTroops += a.troops
@@ -1190,6 +1211,12 @@ extension GameModel {
                         battle.rightTroops += a.troops
                         battle.rightPower += effP
                     }
+                }
+                if twoSides, !controller.replayLocked, controller.play.showBattleFloats,
+                   let first = battle.left, let second = battle.right {
+                    battle.closeTitle = FrontStrength.caption(
+                        left: left, right: right, leftName: first.name, rightName: second.name,
+                        showDecrease: feedbackEnabled)
                 }
                 if state.nations.indices.contains(s.0), state.nations.indices.contains(s.1) {
                     let nL = state.nations[s.0], nR = state.nations[s.1]

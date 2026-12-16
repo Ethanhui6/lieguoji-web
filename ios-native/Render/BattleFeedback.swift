@@ -40,6 +40,10 @@ enum BattleFeedback {
         var breakthrough = false
         enum Role { case outcome, siege, retreat, contact }
         var role = Role.outcome
+        // Already formatted by the simulation snapshot. A pan/zoom only
+        // decides which caption fits, and never walks the armies again.
+        var closeTitle: String?
+        static let contactDetailScale = 6.0
 
         // One animation on the label, no timer or display link. Re-entering
         // during the fade samples the same point on the original timeline.
@@ -56,6 +60,7 @@ enum BattleFeedback {
         }
 
         func caption(camera: MapCamera) -> String {
+            if role == .contact, camera.scale >= Self.contactDetailScale, let closeTitle { return closeTitle }
             guard let heading else { return title }
             let d = camera.screenDelta(Double(heading.x), Double(heading.y))
             guard d.x.isFinite, d.y.isFinite, d.x != 0 || d.y != 0 else { return title }

@@ -179,7 +179,7 @@ extension MapRenderer {
             !UIAccessibility.isReduceMotionEnabled && !Energy.hot
         weatherClock.tick(frameTime, moving: animatedSky)
         if !showSky { u.fxParams.z = 0 }
-        u.weatherState = SIMD4(showSky && weatherTexture != nil ? 1 : 0,
+        u.weatherState = SIMD4(showSky && weatherTexture != nil && weatherVisibility.draw ? 1 : 0,
                                proceduralReliefTex != nil ? 1 : 0,
                                Float(weatherClock.phase.truncatingRemainder(dividingBy: 3600)),
                                waterDetail && showSky && display.showRainSnowHeat != false ? 1 : 0)
@@ -743,7 +743,7 @@ extension MapRenderer {
             }
 
             // 5.3. v38.5.5 / v38.9.8 纯 Metal GPU Instanced 立体空军（受 airRouteMode 开关控制）
-            if (display.airRouteMode ?? "contrail") != "off", stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
+            if stage >= 0.96, let airBuf = gpuAirBuffer, airVisibility.draw {
                 var airUniforms = u
                 airUniforms.time = flights.time
                 encoder.setRenderPipelineState(gpuAirPipeline)

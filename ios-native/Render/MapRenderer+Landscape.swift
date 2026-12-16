@@ -387,7 +387,7 @@ extension MapRenderer {
         snowTexture = nil
         weatherPending = []
         weatherTexture = nil
-        stormBounds = .null
+        weatherViewport = SkyViewport()
         weatherClock = WeatherClock()
     }
 
@@ -397,7 +397,7 @@ extension MapRenderer {
         if zones.isEmpty {
             // Stop the sky immediately. Only ground pixels retain a trace.
             weatherTexture = nil
-            stormBounds = .null
+            weatherViewport = SkyViewport()
             var snow = groundSnow
             snow.replace(with:nil,day:snowTimeline.day)
             installSnow(snow)
@@ -426,7 +426,7 @@ extension MapRenderer {
                 guard self.weatherRevision == revision else { self.prepareWeatherField(); return }
                 self.installSnow(completedSnow)
                 self.weatherTexture = nil
-                self.stormBounds = .null
+                self.weatherViewport = SkyViewport()
                 if let field {
                     let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                         width: field.columns, height: field.rows, mipmapped: false)
@@ -439,7 +439,7 @@ extension MapRenderer {
                                             mipmapLevel: 0, withBytes: start, bytesPerRow: 4 * field.columns)
                         }
                         self.weatherTexture = texture
-                        self.stormBounds = field.storms
+                        self.weatherViewport = SkyViewport(storms: field.stormDisks, ground: field.groundDisks)
                     }
                 }
                 self.onOutlines?()

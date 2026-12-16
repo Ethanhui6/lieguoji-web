@@ -172,7 +172,7 @@ extension MapRenderer {
 
     /// v38.5.5：将实体空军机场航程范围圈、旋转预警雷达扫频、活跃出击战机编队曲线掠飞与目标高炮爆闪提交至纯 GPU Instanced 缓冲。
     func setAirOverlay(bases: [AirbaseRenderItem], sorties: [AirSortieRenderItem], selectedProvince: Int?, emphasizeAir: Bool, mode: String = "contrail") {
-        hasAirbaseRings = false
+        airViewport.reset()
         guard mode != "off" else {
             flights = AirContinuity()
             gpuAirBuffer = nil
@@ -191,6 +191,7 @@ extension MapRenderer {
             if !isSel && emittedBases >= 12 { continue }
             guard b.pos.x.isFinite, b.pos.y.isFinite, b.rangeWorld.isFinite, b.rangeWorld > 4 else { continue }
             let intensity: Float = isSel ? 0.85 : 0.52
+            airViewport.includeRing(center: b.pos, radius: b.rangeWorld, animated: isSel || b.radar > 0)
             items.append(GPUAirInstance(
                 p0: b.pos,
                 p1: SIMD2(b.rangeWorld, 0),
@@ -208,11 +209,11 @@ extension MapRenderer {
             return 1 // 默认二战螺旋桨战机 / 轰炸机
         }()
         let showStaticRoute: Float = (mode == "full" || emphasizeAir) ? 1.0 : 0.0
-        hasAirbaseRings = !items.isEmpty
         flights.update(sorties)
         var seenFlak = Set<SIMD2<Float>>()
         for track in flights.tracks {
             let s = track.item
+            airViewport.includeFlight(from: s.from, to: s.to, expires: track.expires)
             items.append(GPUAirInstance(
                 p0: s.from,
                 p1: s.to,

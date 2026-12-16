@@ -10,6 +10,8 @@ struct WeatherField: Sendable {
     let rows: Int
     let rgba: [UInt8]
     let storms: CGRect
+    let stormDisks: [SIMD3<Float>]
+    let groundDisks: [SIMD3<Float>]
 
     /// Only run after a new disaster list, never on a new frame, zoom or turn.
     /// One texture sample replaces the separate per-fragment loops over the
@@ -25,6 +27,8 @@ struct WeatherField: Sendable {
         for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 128 }
         var covered = false
         var bounds = CGRect.null
+        var airborne = [SIMD3<Float>](), ground = [SIMD3<Float>]()
+        let filterMargin = (dx * dx + dy * dy).squareRoot()
         for z in zones {
             guard z.x >= 0, z.x <= width, z.y >= 0, z.y <= height,
                   z.radius.isFinite, z.radius > 0, z.kind >= 1, z.kind <= 5,
@@ -36,9 +40,15 @@ struct WeatherField: Sendable {
             let bottom = min(ny - 1, Int(min(height, z.y + r) / dy))
             guard left <= right, top <= bottom else { continue }
             let kind = Int(z.kind)
+            // The texture uses linear filtering. Include the diagonal support
+            // of one texel so that the last visible fringe is never dropped.
+            let disk = SIMD3(z.x, z.y, r + filterMargin)
             if kind < 4 {
+                airborne.append(disk)
                 bounds = bounds.union(CGRect(x: Double(z.x - r - dx), y: Double(z.y - r - dy),
                                               width: 2 * Double(r + dx), height: 2 * Double(r + dy)))
+            } else {
+                ground.append(disk)
             }
             for y in top...bottom {
                 let ry = ((Float(y) + 0.5) * dy - z.y) / r
@@ -71,6 +81,8 @@ struct WeatherField: Sendable {
         rows = ny
         rgba = pixels
         storms = bounds
+        stormDisks = airborne
+        groundDisks = ground
     }
 }
 

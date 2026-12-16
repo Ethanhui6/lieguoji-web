@@ -501,6 +501,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         private var last: Double?
         var active: Bool { tracks.contains { ($0.expires ?? .infinity) > time } }
 
+        mutating func suspend() { last = nil }
+
         mutating func tick(_ now: Double, playing: Bool) {
             guard now.isFinite else { return }
             defer { last = now }
@@ -567,7 +569,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var gpuAirBuffer: MTLBuffer?
     var gpuAirCount: Int = 0
     var flights = AirContinuity()
-    var hasAirbaseRings = false
+    var airViewport = SkyViewport()
+    var airVisibility: (draw: Bool, animate: Bool) {
+        guard gpuAirCount > 0, gpuAirBuffer != nil, display.airRouteMode != "off" else { return (false, false) }
+        return airViewport.visibility(camera: camera, size: lastViewportSize, time: flights.time)
+    }
     var gpuWeatherMode: Float = 0
     var gpuWeatherIntensity: Float = 0
     var gpuWeatherActive: Bool = false
@@ -576,29 +582,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var snowTimeline = SnowTimeline()
     var groundSnow = GroundSnow()
     var snowTexture: MTLTexture?
-    var stormBounds = CGRect.null
+    var weatherViewport = SkyViewport()
     var weatherRevision: UInt64 = 0
     var weatherPending: [WeatherField.Zone] = []
     var weatherPreparing = false
-    private var weatherOnscreen: Bool {
-        guard !stormBounds.isNull, lastViewportSize.width > 0, lastViewportSize.height > 0,
-              camera.isValid else { return false }
-        let half = camera.halfExtents(width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
-        return stormBounds.intersects(CGRect(x: camera.centerX - half.x, y: camera.centerY - half.y,
-                                             width: 2 * half.x, height: 2 * half.y))
+    var weatherVisibility: (draw: Bool, animate: Bool) {
+        weatherViewport.visibility(camera: camera, size: lastViewportSize)
     }
     var drawsWeather: Bool {
         guard gpuWeatherActive, gpuWeatherMode > 0.5, gpuWeatherIntensity > 0.01,
               display.showRainSnowHeat != false, display.ambientMapFX != false, display.reducedMapFX != true else { return false }
         // No floating snow in a dry winter. Skip the full-screen pass if
         // there are no precipitation events or heat zones inside this lens.
-        return gpuWeatherMode != 5 || weatherOnscreen
+        return gpuWeatherMode != 5 || weatherVisibility.animate
     }
     /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
     var activeEra: String = ""
     var hasActiveGPUAir: Bool {
-        (gpuAirCount > 0 && (hasAirbaseRings || flights.active)) ||
-            ((gpuArrows?.count ?? 0) > 0 && battleVisibility.arrows)
+        airVisibility.animate || ((gpuArrows?.count ?? 0) > 0 && battleVisibility.arrows)
     }
     var hasActiveCombatFX: Bool {
         if hasActiveGPUAir { return true }
@@ -1370,7 +1371,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuAirBuffer = nil
         gpuAirCount = 0
         flights = AirContinuity()
-        hasAirbaseRings = false
+        airViewport = SkyViewport()
         gpuAirPool.reset()
         gpuWeatherActive = false
         clearWeatherField()
@@ -1576,7 +1577,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuAirBuffer = nil
         gpuAirCount = 0
         flights = AirContinuity()
-        hasAirbaseRings = false
+        airViewport = SkyViewport()
         gpuWeatherActive = false
         gpuWeatherMode = 0
         gpuWeatherIntensity = 0
@@ -2365,6 +2366,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let instant = CACurrentMediaTime()
             weatherClock.suspend()
             combatClock.suspend()
+            flights.suspend()
             for key in Array(cityMarches.keys) { cityMarches[key]?.resetClock(instant) }
             for key in Array(arriving.keys) { arriving[key]?.lastFrame = instant }
             for key in Array(pathMotions.keys) { pathMotions[key]?.resetClock(instant) }

@@ -11,7 +11,7 @@ struct OrderedDetailTiles: Sendable {
     }
 
     private static let cols = 32, rows = 24, cellCount = 32 * 24
-    private static let vertexStride = 6, maxCellsPerPrimitive = 32
+    private static let maxCellsPerPrimitive = 32
     private static let maxPrimitiveCount = 2_000_000, maxCellEntries = 4_000_000
     private static let maxLargePrimitives = 4_096, maxQueryCells = cellCount / 2
     private static let minPrimitivesForCutoff = 1_024
@@ -24,10 +24,27 @@ struct OrderedDetailTiles: Sendable {
     private let largePrimitives: [LargePrimitive]
 
     init?(vertices: [Float], range: Range<Int>, primitive: Int, width: Float, height: Float) {
+        guard let built = vertices.withUnsafeBufferPointer({ buffer in
+            Self(buffer: buffer, vertexStride: 6, range: range, primitive: primitive, width: width, height: height)
+        }) else { return nil }
+        self = built
+    }
+
+    /// Read the packed shoreline vertices directly on the worker, without a second float array.
+    init?(shore: [SIMD4<Float>], width: Float, height: Float) {
+        guard let built = shore.withUnsafeBytes({ raw in
+            Self(buffer: raw.bindMemory(to: Float.self), vertexStride: 4, range: 0..<shore.count,
+                 primitive: 3, width: width, height: height)
+        }) else { return nil }
+        self = built
+    }
+
+    private init?(buffer buf: UnsafeBufferPointer<Float>, vertexStride: Int, range: Range<Int>,
+                  primitive: Int, width: Float, height: Float) {
         guard primitive == 3 || primitive == 6,
               width.isFinite, height.isFinite, width > 0, height > 0,
               range.lowerBound >= 0, !range.isEmpty, range.count % primitive == 0,
-              range.upperBound <= vertices.count / Self.vertexStride else { return nil }
+              range.upperBound <= buf.count / vertexStride else { return nil }
 
         let count = range.count / primitive
         let w = Double(width), h = Double(height)
@@ -41,9 +58,9 @@ struct OrderedDetailTiles: Sendable {
         let startVertex = range.lowerBound
 
         // 第一遍：校验坐标有限性、统计全局包围盒与各格图元数，大跨度图元单列存放以控内存。
-        let firstPassOK = vertices.withUnsafeBufferPointer { buf -> Bool in
+        let firstPassOK: Bool = {
             for p in 0..<count {
-                guard let box = Self.primitiveBox(buf, startVertex: startVertex + p * primitive, primitive: primitive) else {
+                guard let box = Self.primitiveBox(buf, vertexStride: vertexStride, startVertex: startVertex + p * primitive, primitive: primitive) else {
                     return false
                 }
                 if box.minX < gBounds.minX { gBounds.minX = box.minX }
@@ -69,7 +86,7 @@ struct OrderedDetailTiles: Sendable {
                 }
             }
             return true
-        }
+        }()
         guard firstPassOK, count < Self.minPrimitivesForCutoff || large.count * 2 < count else { return nil }
 
         // 压缩连续存储各格图元序号，不保留原 vertices，避免分散二维数组及冗余扩容。
@@ -78,9 +95,9 @@ struct OrderedDetailTiles: Sendable {
         var flat = [UInt32](repeating: 0, count: totalEntries)
         if totalEntries > 0 {
             var cursors = offsets
-            vertices.withUnsafeBufferPointer { buf in
+            do {
                 for p in 0..<count {
-                    guard let box = Self.primitiveBox(buf, startVertex: startVertex + p * primitive, primitive: primitive) else {
+                    guard let box = Self.primitiveBox(buf, vertexStride: vertexStride, startVertex: startVertex + p * primitive, primitive: primitive) else {
                         continue
                     }
                     let c = Self.cellRect(box, w: w, h: h, sx: sx, sy: sy)
@@ -178,7 +195,7 @@ struct OrderedDetailTiles: Sendable {
     }
 
     @inline(__always)
-    private static func primitiveBox(_ buf: UnsafeBufferPointer<Float>, startVertex: Int, primitive: Int) -> Box? {
+    private static func primitiveBox(_ buf: UnsafeBufferPointer<Float>, vertexStride: Int, startVertex: Int, primitive: Int) -> Box? {
         let base = startVertex * vertexStride
         var minX = buf[base], minY = buf[base + 1]
         guard minX.isFinite, minY.isFinite else { return nil }

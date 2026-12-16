@@ -21,6 +21,12 @@ final class OrderedDetailPass {
         }
     }
 
+    init?(shore: [SIMD4<Float>], width: Float, height: Float) {
+        guard shore.count >= 384, let index = OrderedDetailTiles(shore: shore, width: width, height: height) else { return nil }
+        count = shore.count
+        tiles = index
+    }
+
     /// 已绑定以本段首顶点为起点的顶点缓冲。true 也包含此视口确实没有图元。
     func draw(visible: CGRect, count expected: Int, device: MTLDevice, encoder: MTLRenderCommandEncoder,
               command: MTLCommandBuffer) -> Bool {

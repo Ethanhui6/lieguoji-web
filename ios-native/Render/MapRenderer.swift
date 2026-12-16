@@ -654,7 +654,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var relief: ChunkedVertexLayer?
     /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
     var coastOutlines: ChunkedVertexLayer?
-    var lakeShelf: (buffer: MTLBuffer, count: Int, inkMask: Float)?
+    var lakeShelf: (buffer: MTLBuffer, count: Int, inkMask: Float, detail: OrderedDetailPass?)?
     var shelfRevision: UInt = 0
     var shelfAttempt: UInt?
     var shelfBusy = false

@@ -614,13 +614,22 @@ extension MapRenderer {
         func drawStudyCulled(_ study: StudyAssets.Buffers, placements: [PalaceAssets.Placement]) {
             let total = placements.count
             guard total > 0 else { return }
+            // The complete array was bound by the outer city/precinct batch.
+            // A non-mirrored batch or a fully mirrored one needs only a winding
+            // change. Mixed batches restore the complete binding for trims.
+            useStudy()
+            if placements[total - 1].basis.z >= 0 || placements[0].basis.z < 0 {
+                encoder.setFrontFacing(placements[0].basis.z >= 0 ? .clockwise : .counterClockwise)
+                encoder.setCullMode(.back)
+                study.draw(encoder, instances: total)
+                return
+            }
             let stride = MemoryLayout<PalaceAssets.Placement>.stride
             var posCount = 0
             while posCount < total && placements[posCount].basis.z >= 0 { posCount += 1 }
             let negCount = total - posCount
             placements.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress else { return }
-                useStudy()
                 if posCount > 0 {
                     encoder.setFrontFacing(.clockwise)
                     encoder.setCullMode(.back)

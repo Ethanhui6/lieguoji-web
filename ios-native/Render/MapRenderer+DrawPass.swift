@@ -535,7 +535,11 @@ extension MapRenderer {
                     encoder.setVertexBuffer(shelf.buffer,offset:0,index:0)
                     encoder.setVertexBytes(&u,length:uniformLength,index:2)
                     encoder.setFragmentBytes(&u,length:uniformLength,index:2)
-                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:shelf.count)
+                    // Keep original triangle order and vertex_id % 3 for headland turns.
+                    if shelf.detail?.draw(visible: detailWorldRect, count: shelf.count, device: device,
+                                          encoder: encoder, command: buffer) != true {
+                        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:shelf.count)
+                    }
                     drewShelf = shelf.inkMask
                 }
             }

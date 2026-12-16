@@ -298,10 +298,11 @@ extension MapRenderer {
                 return gpu.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
             }
             let count = mesh.vertices.count, inkMask = mesh.inkMask
+            let detail = OrderedDetailPass(shore: mesh.vertices, width: source.width, height: source.height)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released else { return }
                 self.shelfBusy = false
-                if self.shelfRevision == generation, let buffer { self.lakeShelf = (buffer,count,inkMask) }
+                if self.shelfRevision == generation, let buffer { self.lakeShelf = (buffer,count,inkMask,detail) }
                 self.onOutlines?()
             }
         }

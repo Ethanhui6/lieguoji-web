@@ -137,7 +137,7 @@ struct MapView: UIViewRepresentable {
         private var sheetThrottled = false
         private var mapFrozenForSheet = false
         private var pendingFlushAfterSheet = false
-        private var lastHalfSheetDrawTime: CFTimeInterval = 0
+        private var sheetMapRefresh = SheetMapRefresh()
         private var sheetSettleWork: DispatchWorkItem?
         private var isDrawingInline = false
         /// VSync 手势合帧缓冲：120Hz 触控事件先累积到 pendingCamera，统一在 CADisplayLink 每帧提交 1 次原子同事务渲染。
@@ -162,7 +162,11 @@ struct MapView: UIViewRepresentable {
         }
         private func syncWaves() {
             let ambientOn = !(controller.display.reducedMapFX ?? false) && (controller.display.ambientMapFX ?? true)
-            let want = ambientOn && !controller.drifting && !controller.sheetOpen && !controller.modalOpen && !controller.highSpeed && controller.reveal >= 1 && controller.play.seaWaves && mtk?.window != nil
+            let want = Energy.animateWaves(
+                playing: controller.simDaysPerSecond > 0.001 && !controller.highSpeed,
+                enabled: ambientOn && controller.play.seaWaves && EffectsView.particles && !effects.seaSpots.isEmpty,
+                visible: canPresent && !controller.drifting && !controller.sheetOpen && !controller.modalOpen && controller.reveal >= 1,
+                reducedMotion: UIAccessibility.isReduceMotionEnabled)
             if want { effects.startWaves() } else { effects.stopWaves() }
         }
         private let metrics = UILabel()
@@ -191,6 +195,9 @@ struct MapView: UIViewRepresentable {
             }
             thermalObservers.append(NotificationCenter.default.addObserver(
                 forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main, using: handleThermal
+            ))
+            thermalObservers.append(NotificationCenter.default.addObserver(
+                forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main, using: handleThermal
             ))
             thermalObservers.append(NotificationCenter.default.addObserver(
                 forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: handleThermal
@@ -677,6 +684,7 @@ struct MapView: UIViewRepresentable {
                 sheetThrottled = true
 
                 if controller.sheetCoversMap {
+                    sheetMapRefresh.cancel()
                     renderer?.invalidateSurface()
                     // A static camera can still be waiting for its final drawable.
                     // Thawing into a half sheet must repaint even without a live link.
@@ -759,6 +767,7 @@ struct MapView: UIViewRepresentable {
 
         /// 世界切换前静默本旧视图：立即停掉显示链路、漂移与浪花并释放重型瞬态墨场/拓扑内存，避免与新世界叠加触发真机 Jetsam。
         private func quiesceForWorldSwitch() {
+            sheetMapRefresh.cancel()
             controller.isInteracting = false
             sheetSettleWork?.cancel(); sheetSettleWork = nil
             stopFrameLink()
@@ -787,6 +796,7 @@ struct MapView: UIViewRepresentable {
             }
             presentationSuspended = suspended
             if suspended {
+                sheetMapRefresh.cancel()
                 renderer?.invalidateSurface(release: true)
                 mapFrozenForSheet = true
                 pendingFlushAfterSheet = true
@@ -927,10 +937,21 @@ struct MapView: UIViewRepresentable {
                 if mapFrozenForSheet { pendingFlushAfterSheet = true }
                 return
             }
-            if controller.sheetOpen && !force {
-                let now = CACurrentMediaTime()
-                guard now - lastHalfSheetDrawTime >= 0.085 else { return }
-                lastHalfSheetDrawTime = now
+            if controller.sheetOpen {
+                switch sheetMapRefresh.request(now: CACurrentMediaTime(),
+                                               force: force || cameraInteractive, hot: Energy.hot) {
+                case .draw: break
+                case .scheduled: return
+                case let .schedule(ticket, delay):
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self, self.sheetMapRefresh.consume(ticket), self.canPresent,
+                              self.controller.isSyncOwner(self, worldID: self.worldID) else { return }
+                        self.requestAsyncMetalRedraw(force: true)
+                    }
+                    return
+                }
+            } else {
+                sheetMapRefresh.cancel()
             }
             if !mtk.enableSetNeedsDisplay && !isDrawingInline { mtk.enableSetNeedsDisplay = true }
             mtk.setNeedsDisplay()
@@ -1852,7 +1873,9 @@ struct MapView: UIViewRepresentable {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
                 return Self.halfSheetRange
             }
-            return Self.range(min(60, Energy.effectFPS(preferred: controller.play.effectFPS)), interactive: false)
+            let fps = Energy.mapEffectFPS(preferred: controller.play.effectFPS,
+                                          combat: renderer?.hasActiveCombatFX == true)
+            return Self.range(fps, interactive: false)
         }
         private enum LinkPace: Equatable { case full, glide, effect, sheetHalf }
         private var linkPace: LinkPace = .full
@@ -1964,7 +1987,7 @@ struct MapView: UIViewRepresentable {
             // Metal labels and effects sample the live state when encoding starts.
             // A new gesture, reveal or an idle tail must still reach the renderer.
             let demand = contentDemand(revealing: revealing)
-            if waiting && !revealing && (demand == .motion || demand == .effect) { return }
+            if waiting && demand.canWaitForDrawable(revealing: revealing) { return }
             switch demand {
             case .heldMotion:
                 needsMotionTail = true
@@ -2640,6 +2663,7 @@ struct MapView: UIViewRepresentable {
         }
 
         func stop() {
+            sheetMapRefresh.cancel()
             for obs in thermalObservers { NotificationCenter.default.removeObserver(obs) }
             thermalObservers.removeAll()
             for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {

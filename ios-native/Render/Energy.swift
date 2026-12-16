@@ -235,6 +235,19 @@ enum Energy {
         default: return min(base, 30)
         }
     }
+    /// A still camera with only sky particles need not repaint every city and
+    /// border at the combat cadence. Touch, army movement and combat bypass this.
+    static func mapEffectFPS(preferred: Int, combat: Bool, thermalLevel: Int? = nil) -> Int {
+        let heat = max(0, min(3, thermalLevel ?? level))
+        let cap = combat ? (heat >= 3 ? 24 : (heat == 2 ? 40 : 60)) : (heat == 0 ? 30 : 24)
+        return min(cap, max(15, preferred))
+    }
+
+    static func animateWaves(playing: Bool, enabled: Bool, visible: Bool, reducedMotion: Bool,
+                             thermalLevel: Int? = nil) -> Bool {
+        playing && enabled && visible && !reducedMotion && (thermalLevel ?? level) < 2
+    }
+
     /// Decorative CoreAnimation effect cadence by thermal state.
     static func effectFPS(preferred: Int) -> Int {
         let base = max(15, min(120, preferred))

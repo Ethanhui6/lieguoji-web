@@ -599,12 +599,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         (gpuAirCount > 0 && (hasAirbaseRings || flights.active)) ||
             ((gpuArrows?.count ?? 0) > 0 && battleVisibility.arrows)
     }
-    var hasActiveGPUFx: Bool {
+    var hasActiveCombatFX: Bool {
         if hasActiveGPUAir { return true }
-        if display.reducedMapFX ?? false { return false }
-        let battleOn = display.battleAnimations ?? true
-        return (battleOn && gpuFxCount > 0 && battleVisibility.effects) || drawsWeather
+        return display.reducedMapFX != true && display.battleAnimations != false &&
+            gpuFxCount > 0 && gpuFxBuffer != nil && battleVisibility.effects
     }
+    var hasActiveGPUFx: Bool { hasActiveCombatFX || drawsWeather }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
     struct DenseBadge {
@@ -2566,7 +2566,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || (showArmies && (chasing || (!armySprites.isEmpty && armyFramePending) || hasActivePathMotions)) || fading || (marchInk.animating(at: combatClock.phase) && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool {
+        if CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating ||
+            ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) { return true }
+        if showArmies && (chasing || (!armySprites.isEmpty && armyFramePending) || hasActivePathMotions) { return true }
+        if fading || metalLabels?.isAnimating == true { return true }
+        // Match drawWashes. A thematic fill hides these layers, so its render
+        // pass never ticks a sweep. Don't let that sweep keep the link alive.
+        guard fills == nil, display.battleGround != false, reveal >= 1 else { return false }
+        return washesAnimating || (simDaysPerSecond > 0.001 && marchInk.animating(at: combatClock.phase))
+    }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []

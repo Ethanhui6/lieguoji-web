@@ -618,6 +618,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var troopBadgeRatios: [String: Float] = [:] { didSet { badgeCacheDirty = true } }
     var troopBadgeColors: [String: RGB] = [:] { didSet { badgeCacheDirty = true } }
     private var badgeCacheDirty = true
+    // Every evaluated position or fresh roster can change a projected pill.
+    // A single army snapshot can produce many distinct interpolated positions.
+    private(set) var troopBadgeRevision: UInt64 = 0
     var spriteBadgeCache: [DenseBadge?] = []
     var scratchTroopBadges: [MetalLabelRenderer.TroopBadgeInput] = []
     var showTroopBadges = true
@@ -1421,6 +1424,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func rebuildBadgeCacheIfNeeded() {
         guard badgeCacheDirty else { return }
         badgeCacheDirty = false
+        troopBadgeRevision &+= 1
         spriteBadgeCache.removeAll(keepingCapacity: true)
         spriteBadgeCache.reserveCapacity(armySprites.count)
         for s in armySprites {
@@ -3186,6 +3190,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
+        troopBadgeRevision &+= 1
         armyFramePending = false
         marchInk.beginContacts()
         defer { if marchInk.active { projectCombatInk() } }

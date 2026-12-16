@@ -15,6 +15,12 @@ def source(root):
     labels = read("Render/MetalLabelRenderer.swift")
     start = draw.index("                if stage >= 0.99 && showArmies && showTroopBadges")
     end = draw.index("                ml.drawRegionalLabels", start)
+    if "troopBadgeRevision &+= 1" not in symbol(render, "func rebuildArmies("):
+        raise ValueError("Interpolated movement must invalidate troop positions.")
+    if symbol(labels, "func drawCities(").count("resetCityTextGrid()") != 2:
+        raise ValueError("Check the hidden and re-layout paths for city obstacles.")
+    roster = render[render.index("    var garrisons: [String: GarrisonRoster.Strength]"):
+                    render.index("    private var badgeCacheDirty")]
     geo = "Core/Sources/LieguojiCore/02_GeographyGIS/"
     return "\n".join([
         read(geo + "MapCamera.swift"), read(geo + "MapLODLayout.swift"),
@@ -22,8 +28,14 @@ def source(root):
         read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
         read("Render/TroopGlyphCache.swift"), STUBS,
         symbol(labels, "struct TroopBadgeInput {"),
+        symbol(labels, "struct TroopFrame:"),
+        symbol(labels, "private func resetCityTextGrid(").replace("private func", "func"),
+        symbol(labels, "func clearTroopBadges("), symbol(labels, "func beginTroopPass("),
+        symbol(labels, "private struct RegionalRun").replace("private struct", "struct"),
+        symbol(labels, "private func visibleRanges(").replace("private func", "func"),
+        symbol(labels, "private func drawBuffer("),
         symbol(labels, "func troopGroup(at point:"), symbol(labels, "func drawTroopBadges("),
-        "}", FIXTURE, symbol(render, "struct DenseBadge {"),
+        "}", FIXTURE, roster, symbol(render, "struct DenseBadge {"),
         symbol(render, "func rebuildBadgeCacheIfNeeded()"),
         symbol(render, "func renderedTroopGroup(at point:"),
         START_FRAME, draw[start:end], "}}", TESTS
@@ -32,29 +44,70 @@ def source(root):
 
 STUBS = r"""
 typealias MTLCommandBuffer = Int
-typealias MTLRenderCommandEncoder = Int
+typealias MTLBuffer = [Float]
+final class MTLRenderCommandEncoder {
+    enum Kind { case triangle }
+    var bound = MTLBuffer(), drawn = MTLBuffer()
+    func drawPrimitives(type: Kind, vertexStart: Int, vertexCount: Int) {
+        precondition(drawn.isEmpty && vertexStart == 0 && vertexCount == bound.count)
+        drawn = bound
+    }
+}
+final class MapBufferPool {
+    var buffer: MTLBuffer?
+    var reads = [Int]()
+    func recordRead(in command: Int) { reads.append(command) }
+}
 struct GlyphEntry { let advanceEm: Float = 0.6 }
 struct PassParams { let revealAlpha: Float; let nameScale: Float }
 final class MetalLabelRenderer {
     var hasTroopBadges = false, isInteracting = false, accepted = true
-    var badgeCamera: MapCamera?
-    var badgeViewport = CGSize.zero
-    var scratchVerts: [Int] = []
+    var troopFrame: TroopFrame?
+    var troopVertexCount = 0
+    var scratchVerts = MTLBuffer()
     var troopGlyphCache = TroopGlyphCache<(entries: [GlyphEntry], widthEm: Float)>()
     var glyphs: [Character: GlyphEntry] = [:]
-    let troopPool = 0
+    let troopPool = MapBufferPool()
+    var uploads = 0, rollover = false
+    var missing: Character?
     var cityTextGrid = MapLODLayout.SpatialGrid()
     var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
     var troopLayout = TroopSummaryLayout()
-    let revealAlpha: Float = 1
+    var revealAlpha: Float = 1
     var log = [Float]()
-    func ensureGlyph(_ ch: Character) -> GlyphEntry? { GlyphEntry() }
+    func ensureGlyph(_ ch: Character) -> GlyphEntry? {
+        if rollover { troopGlyphCache.removeAll(keepingCapacity: true); rollover = false }
+        guard ch != missing else { return nil }
+        return GlyphEntry()
+    }
     func emitPill(worldX: Float, worldY: Float, cxPx: Float, cyPx: Float, wPx: Float, hPx: Float,
-                  r: Float, g: Float, b: Float, a: Float) { scratchVerts.append(1) }
+                  r: Float, g: Float, b: Float, a: Float) {
+        scratchVerts += [worldX, worldY, cxPx, cyPx, wPx, hPx, r, g, b, a]
+    }
     func emitGlyphEntries(_ entries: [GlyphEntry], totalAdv: Float, worldX: Float, worldY: Float,
             pxOffsetX: Float, pxOffsetY: Float, fontSizePx: Float, letterSpacingEm: Float,
             fillR: Float, fillG: Float, fillB: Float, alpha: Float, haloStrength: Float) { log.append(worldX) }
-    func submit(pool: Int, encoder: Int, commandBuffer: Int, uniforms: inout Int, params: inout PassParams) -> Bool { accepted }
+    func bindBuffer(_ buffer: MTLBuffer, encoder: MTLRenderCommandEncoder, uniforms: inout Int,
+                    params: inout PassParams) {
+        precondition(params.revealAlpha == revealAlpha && params.nameScale == 1)
+        encoder.bound = buffer
+    }
+    func submit(pool: MapBufferPool, encoder: MTLRenderCommandEncoder, commandBuffer: Int,
+                uniforms: inout Int, params: inout PassParams) -> Bool {
+        guard accepted else { return false }
+        uploads += 1
+        pool.buffer = scratchVerts
+        drawBuffer(scratchVerts, count: scratchVerts.count, pool: pool, encoder: encoder,
+                   commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        return true
+    }
+    func allowsRegionalName(at p: CGPoint) -> Bool {
+        let x = Float(p.x), y = Float(p.y)
+        var drawn = false
+        let box = MapLODLayout.ScreenRect(minX: x-1, maxX: x+1, minY: y-1, maxY: y+1)
+        visibleRanges([.init(vertices: 0..<6, box: box)]) { _ in drawn = true }
+        return drawn
+    }
 """
 
 FIXTURE = r"""
@@ -71,31 +124,31 @@ final class MapRenderer {
     var showArmies = true, showTroopBadges = true, compactArmies = false
     var camera = MapCamera(centerX: 0, centerY: 0, scale: 1.4)
     var lastViewportSize = CGSize(width: 400, height: 500)
-    let mapIconPoints: Double = 20, stage = 1.0, reveal = 1.0
+    var mapIconPoints: Double = 20, stage = 1.0, reveal = 1.0
+    var projections = 0, frameID = 0
+    var troopBadgeRevision: UInt64 = 0
+    let encoder = MTLRenderCommandEncoder()
     var badgeCacheDirty = true
     var spriteBadgeCache: [DenseBadge?] = []
     var scratchTroopBadges: [MetalLabelRenderer.TroopBadgeInput] = []
     var armySprites: [ArmySprite] = []
     var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
-    var troopBadgeTexts = [String:String](), troopBadgeColors = [String:RGB](), troopBadgeRatios = [String:Float]()
-    var garrisons = [String:GarrisonRoster.Strength]()
-    func currentVisibleWorldRect(paddingMultiplier: Double) -> CGRect { .null }
+    func currentVisibleWorldRect(paddingMultiplier: Double) -> CGRect { projections += 1; return .null }
     func add(_ a: ArmySprite, x: Float, y: Float = 0) {
         lastEvaluatedSprites.append((armySprites.count, a, SIMD2(x,y), .zero))
         armySprites.append(a)
         troopBadgeTexts[a.key] = "900"
         troopBadgeRatios[a.key] = 0.9
         garrisons[a.key] = .init(count: 900, capacity: 1000)
-        badgeCacheDirty = true
     }
 """
 START_FRAME = r"""
     func frame() {
-        let ml = metalLabels!, size = lastViewportSize, encoder = 0, buffer = 0
+        frameID += 1
+        let ml = metalLabels!, size = lastViewportSize, buffer = frameID
+        encoder.drawn = []
         var u = 0
-        ml.troopOccupiedGrid.clear()
         ml.hasTroopBadges = false
-        ml.troopLayout.clear()
         ml.log.removeAll()
 """
 TESTS = r"""
@@ -109,16 +162,28 @@ let tap = CGPoint(x: 200, y: 270)
 precondition(ml.log == [-65,65,0])
 precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
 precondition(r.renderedTroopGroup(at: CGPoint(x: 200, y: 250)) == nil)
+let first = r.encoder.drawn
+precondition(!first.isEmpty)
+for _ in 1..<240 {
+    r.frame()
+    precondition(r.encoder.drawn == first && ml.log.isEmpty)
+    precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
+    precondition(!ml.allowsRegionalName(at: tap))
+}
+precondition(ml.uploads == 1 && r.projections == 1 && ml.troopPool.reads == Array(1...240))
 r.armySprites.swapAt(0,1)
 precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
 r.armySprites.swapAt(0,1)
 r.camera.centerX += 0.1
 precondition(r.renderedTroopGroup(at: tap) == nil)
 r.camera.centerX = 0
+ml.troopPool.buffer = nil
 ml.accepted = false
 r.frame()
-precondition(r.renderedTroopGroup(at: tap) == nil)
+precondition(r.renderedTroopGroup(at: tap) == nil && ml.allowsRegionalName(at: tap))
 ml.accepted = true
+r.frame()
+precondition(r.encoder.drawn == first && ml.uploads == 2)
 r.camera.scale = 2.5
 r.frame()
 precondition(ml.log == [-65,65,0,15] && r.renderedTroopGroup(at: tap) == nil)
@@ -127,7 +192,112 @@ r.frame()
 precondition(ml.log == [0] && r.renderedTroopGroup(at: tap)?.count == 2)
 r.showTroopBadges = false
 r.frame()
-precondition(ml.log.isEmpty && r.renderedTroopGroup(at: tap) == nil)
+precondition(ml.log.isEmpty && r.renderedTroopGroup(at: tap) == nil && ml.allowsRegionalName(at: tap))
+r.showTroopBadges = true
+r.camera.scale = 1.4
+r.frame()
+precondition(r.encoder.drawn == first)
+// Every invalidation below must immediately paint a new layout, then produce
+// identical geometry without another projection or upload on the next request.
+func changed(_ mutate: () -> Void) {
+    let previous = ml.uploads, projected = r.projections
+    mutate()
+    r.frame()
+    let changed = r.encoder.drawn
+    precondition(!changed.isEmpty && !ml.log.isEmpty)
+    r.frame()
+    precondition(r.encoder.drawn == changed && ml.log.isEmpty)
+    precondition(ml.uploads == previous + 1 && r.projections == projected + 1)
+}
+let upper = CGPoint(x: 200, y: 230)
+changed {
+    ml.resetCityTextGrid()
+    ml.cityTextGrid.insert(.init(minX: 192, maxX: 208, minY: 264, maxY: 276))
+}
+precondition(r.renderedTroopGroup(at: tap) == nil && r.renderedTroopGroup(at: upper)?.count == 2)
+precondition(ml.allowsRegionalName(at: tap) && !ml.allowsRegionalName(at: upper))
+changed { ml.resetCityTextGrid() }
+precondition(!ml.allowsRegionalName(at: tap) && ml.allowsRegionalName(at: upper))
+changed { r.troopBadgeColors["a"] = RGB(0.91, 0.53, 0.08) }
+precondition(r.encoder.drawn != first)
+changed { r.troopBadgeRatios["c"] = 0.2 }
+changed { r.troopBadgeTexts["d"] = "4187" }
+changed { r.garrisons["a"] = .init(count: 410, capacity: 1000) }
+changed { r.garrisons.removeAll() }
+precondition(r.renderedTroopGroup(at: tap) == nil)
+changed {
+    r.garrisons["a"] = .init(count: 900, capacity: 1000)
+    r.garrisons["b"] = .init(count: 900, capacity: 1000)
+}
+precondition(r.renderedTroopGroup(at: tap)?.count == 2)
+changed { r.lastEvaluatedSprites[1].pos.x = 35; r.troopBadgeRevision &+= 1 }
+precondition(r.renderedTroopGroup(at: tap) == nil)
+changed { r.lastEvaluatedSprites[1].pos.x = 15; r.troopBadgeRevision &+= 1 }
+changed { r.mapIconPoints = 22 }
+changed { r.lastViewportSize.width = 412 }
+changed { r.camera.centerY = 1 }
+changed { r.camera = r.camera.oriented(heading: 0.19, pitch: 0.22) }
+changed { ml.revealAlpha = 0.98 }
+changed { ml.isInteracting = true }
+changed { ml.isInteracting = false }
+changed { ml.troopGlyphCache.removeAll(keepingCapacity: true) }
+changed { ml.troopPool.buffer = nil }
+// The incomplete pass still draws existing labels, but it must recover the
+// missing one when the font becomes available without any further world edit.
+ml.missing = "X"
+r.troopBadgeTexts["c"] = "X"
+r.frame()
+precondition(!ml.log.isEmpty && !ml.log.contains(-65))
+changed { ml.missing = nil }
+ml.rollover = true
+r.troopBadgeTexts["d"] = "Y"
+r.frame()
+precondition(!ml.rollover && r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml.troopLayout.members.isEmpty)
+changed {}
+for hidden in 0..<4 {
+    switch hidden {
+    case 0: r.compactArmies = true
+    case 1: r.showArmies = false
+    case 2: r.showTroopBadges = false
+    default: r.stage = 0.6
+    }
+    r.frame()
+    precondition(r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml.troopLayout.members.isEmpty)
+    changed { r.compactArmies = false; r.showArmies = true; r.showTroopBadges = true; r.stage = 1 }
+}
+let nextWorld = MapRenderer()
+nextWorld.add(.init(army: 0, key: "newA"), x: 0)
+nextWorld.add(.init(army: 1, key: "newB"), x: 15)
+nextWorld.frame()
+precondition(nextWorld.renderedTroopGroup(at: tap)?.map(\.key) == ["newA", "newB"])
+precondition(nextWorld.metalLabels!.uploads == 1)
+print("PASS 240 static draws and reads / 1 projection pass / 1 upload, city collisions, motion, roster, colors, glyph recovery, hidden and new world")
+// Rebuild the same 190-unit scene independently on every reference frame.
+// Compare every pill parameter, one aggregate hit and one place-name per frame.
+let retained = MapRenderer(), rebuilt = MapRenderer()
+for renderer in [retained, rebuilt] {
+    renderer.lastViewportSize = CGSize(width: 390, height: 844)
+    for i in 0..<190 {
+        let pair = i / 2
+        let x = Float(pair % 5 - 2) * 54 + Float(i % 2) * 8
+        let y = Float(pair / 5 - 9) * 30
+        renderer.add(.init(army: i, key: "a\(i)", cityProvince: pair), x: x, y: y)
+    }
+}
+let center = CGPoint(x: 195, y: 442)
+for _ in 0..<240 {
+    rebuilt.metalLabels!.clearTroopBadges()
+    rebuilt.frame()
+    retained.frame()
+    precondition(!rebuilt.encoder.drawn.isEmpty && retained.encoder.drawn == rebuilt.encoder.drawn)
+    let reference = rebuilt.renderedTroopGroup(at: center)?.map(\.key)
+    precondition(reference?.count == 2 && retained.renderedTroopGroup(at: center)?.map(\.key) == reference)
+    precondition(!retained.metalLabels!.allowsRegionalName(at: center))
+}
+precondition(retained.projections == 1 && rebuilt.projections == 240)
+precondition(retained.metalLabels!.troopPool.reads == rebuilt.metalLabels!.troopPool.reads)
+precondition(retained.metalLabels!.uploads == 1 && rebuilt.metalLabels!.uploads == 240)
+print("PASS 190 units, 240/240 identical pill submissions, projection passes and simulated uploads 240 -> 1")
 let edge = MapRenderer()
 edge.add(.init(army: 1, key: "e"), x: -131)
 edge.add(.init(army: 2, key: "f"), x: -116)

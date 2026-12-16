@@ -106,7 +106,7 @@ extension MapRenderer {
     }
     struct RidgeAtlas {
         let vertices, indices: MTLBuffer
-        let tiles: [MountainRelief.Tile]
+        let visibility: ViewportBackingCachePlanner
         let focus: SIMD2<Float>
         init?(map: WorldMap, device: MTLDevice) {
             let mesh = MountainRelief(map)
@@ -120,7 +120,7 @@ extension MapRenderer {
             guard let v = upload(mesh.vertices), let i = upload(mesh.indices) else { return nil }
             vertices = v
             indices = i
-            tiles = mesh.tiles
+            visibility = ViewportBackingCachePlanner(tiles: mesh.tiles.map { ($0.bounds, $0.range) })
             focus = point
         }
     }
@@ -262,9 +262,11 @@ extension MapRenderer {
         encoder.setVertexBytes(&piece,length:MemoryLayout<PalaceAssets.Placement>.stride,index:3)
         encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
         encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
-        for tile in atlas.tiles where tile.bounds.intersects(bounds) {
-            encoder.drawIndexedPrimitives(type:.triangle,indexCount:tile.range.count,indexType:.uint32,
-                indexBuffer:atlas.indices,indexBufferOffset:tile.range.lowerBound*MemoryLayout<UInt32>.stride)
+        // The immutable atlas owns its selection. Only contiguous runs of the
+        // same index buffer are combined. Preserve depth, scale and tile order.
+        for range in atlas.visibility.visibleRanges(in: bounds) {
+            encoder.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,
+                indexBuffer:atlas.indices,indexBufferOffset:range.lowerBound*MemoryLayout<UInt32>.stride)
             drewSummit = true
         }
         encoder.setDepthStencilState(restore)

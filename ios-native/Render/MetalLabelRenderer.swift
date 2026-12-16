@@ -1566,10 +1566,8 @@ final class MetalLabelRenderer {
         armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
         _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
-        // 军牌在本帧后续可选绘制。即使城名命中缓存或关掉军牌，也不能沿用上一帧的占位。
-        troopOccupiedGrid.clear()
+        // Only a successful submission during this frame can obscure regional names.
         hasTroopBadges = false
-        troopLayout.clear()
         cityNeedsFrame = false
         let hasCities = (showCities || showIcons) && !cityItems.isEmpty
         let hasRegional = (!macroInk.isEmpty && bakedGeoBuffer != nil) || (showCities && preparedRegionalFeatures?.detail.isEmpty == false)
@@ -1577,7 +1575,7 @@ final class MetalLabelRenderer {
             drawnEmblems.clear()
             macroRuns.removeAll(keepingCapacity: true)
             detailRuns.removeAll(keepingCapacity: true)
-            cityTextGrid.clear()
+            resetCityTextGrid()
             if cityFrame != nil || !cityStickyIds.isEmpty {
                 cityFrame = nil
                 cityStickyIds.removeAll(keepingCapacity: true)
@@ -1624,7 +1622,7 @@ final class MetalLabelRenderer {
         }
         cityFrame = nil
         drawnEmblems.begin(camera,width:vpW,height:vpH)
-        cityTextGrid.clear()
+        resetCityTextGrid()
         geoTextGrid.clear()
         macroRuns.removeAll(keepingCapacity: true)
         detailRuns.removeAll(keepingCapacity: true)
@@ -2171,25 +2169,67 @@ final class MetalLabelRenderer {
     private var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
     private var hasTroopBadges = false
     var troopLayout = TroopSummaryLayout()
-    private var badgeCamera: MapCamera?
-    private var badgeViewport = CGSize.zero
+    struct TroopFrame: Equatable {
+        let camera: MapCamera
+        let viewport: CGSize
+        let iconPixels, reveal: Float
+        let individuals, totals, interacting: Bool
+        let revision, glyphGeneration: UInt64
+    }
+    private var troopFrame: TroopFrame?
+    private var troopVertexCount = 0
+
+    // Even with an unchanged camera, new city placements can displace the pills.
+    private func resetCityTextGrid() {
+        troopFrame = nil
+        cityTextGrid.clear()
+    }
+
+    func clearTroopBadges() {
+        troopFrame = nil
+        troopVertexCount = 0
+        hasTroopBadges = false
+        troopOccupiedGrid.clear()
+        troopLayout.clear()
+    }
+
+    // A returned frame needs projection and layout. A cache hit still binds and
+    // draws the same vertices, keeping taps and regional occlusion in lockstep.
+    func beginTroopPass(individuals: Bool, totals: Bool, revision: UInt64,
+                        encoder: MTLRenderCommandEncoder, commandBuffer: MTLCommandBuffer,
+                        uniforms: inout MapRenderer.Uniforms, camera: MapCamera,
+                        viewport: CGSize, iconPixels: Float) -> TroopFrame? {
+        guard revealAlpha > 0.95, individuals || totals else { clearTroopBadges(); return nil }
+        let frame = TroopFrame(camera: camera, viewport: viewport, iconPixels: iconPixels, reveal: revealAlpha,
+                               individuals: individuals, totals: totals, interacting: isInteracting,
+                               revision: revision, glyphGeneration: troopGlyphCache.generation)
+        if frame == troopFrame, troopVertexCount > 0, let buffer = troopPool.buffer {
+            var params = PassParams(revealAlpha: revealAlpha, nameScale: 1)
+            drawBuffer(buffer, count: troopVertexCount, pool: troopPool, encoder: encoder,
+                       commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+            hasTroopBadges = true
+            return nil
+        }
+        clearTroopBadges()
+        return frame
+    }
 
     func troopGroup(at point: CGPoint, camera: MapCamera, viewport: CGSize) -> [String]? {
-        guard hasTroopBadges, camera == badgeCamera, viewport == badgeViewport else { return nil }
+        guard hasTroopBadges, let frame = troopFrame, camera == frame.camera, viewport == frame.viewport,
+              frame.glyphGeneration == troopGlyphCache.generation else { return nil }
         return troopLayout.hit(at: point)
     }
 
     func drawTroopBadges(
         _ items: [TroopBadgeInput],
-        individuals: Bool,
+        frame: TroopFrame,
         encoder: MTLRenderCommandEncoder,
         commandBuffer: MTLCommandBuffer,
-        uniforms: inout MapRenderer.Uniforms,
-        camera: MapCamera,
-        viewport: CGSize,
-        iconPixels: Float
+        uniforms: inout MapRenderer.Uniforms
     ) {
         guard revealAlpha > 0.95, !items.isEmpty else { return }
+        let individuals = frame.individuals, iconPixels = frame.iconPixels, viewport = frame.viewport
+        var complete = true
         let groups = troopLayout.collect()
         guard individuals || !groups.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
@@ -2236,14 +2276,13 @@ final class MetalLabelRenderer {
                     }
                     guard generation == troopGlyphCache.generation else {
                         scratchVerts.removeAll(keepingCapacity: true)
-                        troopOccupiedGrid.clear()
-                        hasTroopBadges = false
+                        clearTroopBadges()
                         return
                     }
                     if allReady && !entries.isEmpty {
                         troopGlyphCache.store(it.text, (entries, max(0.5, wEm)))
                     }
-                    guard allReady, !entries.isEmpty else { continue }
+                    guard allReady, !entries.isEmpty else { complete = false; continue }
                     cached = (entries, max(0.5, wEm))
                 }
                 let textW = cached.widthEm * fontPx
@@ -2291,10 +2330,12 @@ final class MetalLabelRenderer {
             }
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
-        badgeCamera = camera
-        badgeViewport = viewport
         hasTroopBadges = !scratchVerts.isEmpty && submit(pool: troopPool, encoder: encoder,
             commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
+        guard hasTroopBadges else { clearTroopBadges(); return }
+        troopFrame = frame
+        // Partial layouts remain clickable where drawn. Retry missing glyphs next frame.
+        troopVertexCount = complete ? scratchVerts.count : 0
     }
 
     /// 地名按完整名字让开当帧军牌。相邻可见区段合并提交，移动军团无需重排或重传城名和地名。

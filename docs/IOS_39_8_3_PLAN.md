@@ -12,8 +12,8 @@
 |---|---|---|---|
 | **42.6.4 / 663** | 打开国力榜先看真实总分，可搜可点。后来补充明细，读取失败能重试。 | 反重力负责 StatisticsInstantProjection。Codex 管 PaperUI、GameModel、列表点击和读取日期。 | 已本地提交 020cf1a4。38 剧本 538 方与正式总分和名次逐行一致。真实开局加可控读取验证失败、重试、空榜、切换和同日改动。实机首帧待测。[结果和边界](PERF_RANKING_663.md)。 |
 | **42.6.5 / 664** | 大局第一次打开国情、州郡和军队先看主要数据。读详情时不挤走手指下的内容。 | 反重力负责 DrawerInstantSnapshotCoordinator。Codex 管 NationSheet、ProvinceSheet、ArmySheets 和读取调度。 | 已本地提交 8056f180。25 项都城检查、转场回调重放、财政空值与重试、军牌和地图回归通过。原生触控、首帧和手机温耗待测。[范围与边界](PERF_DRAWERS_664.md)。 |
-| **42.6.6 / 665** | 画面仍在绘制时按钮和手势能响应，松手停在正确位置，导出不带旧图。 | 反重力负责 InteractiveRenderPacer。Codex 管 MapRenderer、DrawPass、MapView、导出及 ShotTour。 | 本地实现。八万次输入、单与双采样、旋转、异步转同步、末帧补画、导出过期与取消回归通过。Xcode、手机呈现与温耗待测。[结果和边界](PERF_DRAWABLE_665.md)。 |
-| **42.6.7 / 666** | 平移时复用相同的静态地形，缩放、变季和改地貌后仍清晰，停下不重复画军牌。 | 反重力负责 ViewportBackingCachePlanner。Codex 管地形合成、动态分层与军队刷新。 | 待做。对照 4.8 倍、13 倍和 34 倍清晰度与显存，连续十五分钟测热态。 |
+| **42.6.6 / 665** | 画面仍在绘制时按钮和手势能响应，松手停在正确位置，导出不带旧图。 | 反重力负责 InteractiveRenderPacer。Codex 管 MapRenderer、DrawPass、MapView、导出及 ShotTour。 | 已本地提交 141e9463。八万次输入、单与双采样、旋转、异步转同步、末帧补画、导出过期与取消回归通过。Xcode、手机呈现与温耗待测。[结果和边界](PERF_DRAWABLE_665.md)。 |
+| **42.6.7 / 666** | 平移时复用相同的静态地形，缩放、变季和改地貌后仍清晰，停下不重复画军牌。 | 反重力负责 ViewportBackingCachePlanner。Codex 管地形合成、动态分层与军队刷新。 | 本地实现。三张 120,120 格地图共 2,700 帧，三层提交量减少 44.1%。190 支静止军队 240 帧牌面一致。显存、呈现与热态待测。[测量边界](PERF_VIEWPORT_666.md)。 |
 | **42.6.8 / 667** | 缩远也能辨认围城、突破和撤退。近景保留方向、进度和战斗起落。 | 反重力负责 ScaleAdaptiveCombatBudget。Codex 管 MapEffects、BattleFeedback 与地图战况合成。 | 待做。密集与稀疏战场对照，不能吞掉关键变化，停战后核对空闲绘制。 |
 | **42.6.9 / 668** | 跨区定位时平移与缩放协调，触碰能接手，末尾地名不突然跳动。 | 反重力负责 SpringCameraKinematics。Codex 管 MapView、MetalLabelRenderer 和减少动态效果。 | 待做。核对 30、60、120 Hz，打断、反向、边缘和最终坐标。 |
 | **42.7.0 / 669** | 减少部队途中无故改派。被围又无路的部队能看出受困原因和断粮情况。 | 反重力负责 ArmyOrderExplanationModel。Codex 管 ArmyOrders、OperationalAI、后勤与年度实局核验。 | 待做。重放华沙第 188–225 日，分别计改令、折返、断粮与失联军日，禁止瞬移补给。 |

@@ -313,7 +313,7 @@ extension MapRenderer {
         }
         let zoomCull = camera.scale > 2.2
         let visibleWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08) : .null
-        // 海饰、地貌和驿道按完整图元包围盒裁剪，不带军标的额外屏幕偏移。
+        // 陆地、战墨、河流与地貌按完整图元裁剪。保留 8% 余量，外扩的边界线仍用较宽的范围。
         let detailWorldRect = zoomCull ? currentVisibleWorldRect(paddingMultiplier: 1.08, includeMarkerMargin: false) : .null
 
         func colored(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1, detail: OrderedDetailPass? = nil) {
@@ -333,7 +333,7 @@ extension MapRenderer {
             encoder.setRenderPipelineState(coloredPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-            layer.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
+            layer.draw(encoder: encoder, visibleRect: detailWorldRect, cull: zoomCull)
             u.alpha = 1
         }
         func cartographicStrokes(_ layer: (buffer: MTLBuffer, count: Int)?, start: Int = 0,
@@ -418,7 +418,7 @@ extension MapRenderer {
                 colorBufferPool.recordRead(in: buffer)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
                 if let landChunks {
-                    landChunks.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
+                    landChunks.draw(encoder: encoder, visibleRect: detailWorldRect, cull: zoomCull)
                 } else {
                     encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
                 }
@@ -544,7 +544,7 @@ extension MapRenderer {
             if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
             if stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()
-                drawWashes(encoder, &u, command: buffer, visibleRect: visibleWorldRect, cull: zoomCull)
+                drawWashes(encoder, &u, command: buffer, visibleRect: detailWorldRect, cull: zoomCull)
                 if marchInk.active {
                     if inkProjectionCamera != camera || inkProjectionSize != size { projectCombatInk() }
                     let traits = view.traitCollection
@@ -602,7 +602,7 @@ extension MapRenderer {
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
                 encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.setFragmentBytes(&rp, length: MemoryLayout<RiverParams>.stride, index: 3)
-                rivers.draw(encoder: encoder, visibleRect: visibleWorldRect, cull: zoomCull)
+                rivers.draw(encoder: encoder, visibleRect: detailWorldRect, cull: zoomCull)
                 u.alpha = 1
             }
             if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
@@ -768,8 +768,10 @@ extension MapRenderer {
                     let iconPx = Float(mapIconPoints)
                     let individuals = iconPx >= 15.8 && camera.scale >= 1.15
                     let totals = ml.troopLayout.begin(scale: camera.scale) && !garrisons.isEmpty
-                    if individuals || totals {
-                        rebuildBadgeCacheIfNeeded()
+                    if individuals || totals { rebuildBadgeCacheIfNeeded() }
+                    if let frame = ml.beginTroopPass(individuals: individuals, totals: totals, revision: troopBadgeRevision,
+                                                     encoder: encoder, commandBuffer: buffer, uniforms: &u,
+                                                     camera: camera, viewport: size, iconPixels: iconPx) {
                         scratchTroopBadges.removeAll(keepingCapacity: true)
                         scratchTroopBadges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
                         let badgeVis = currentVisibleWorldRect(paddingMultiplier: 1.12)
@@ -799,10 +801,12 @@ extension MapRenderer {
                                 priority: item.sprite.selected ? 2 : (item.sprite.fighting ? 1 : 0)))
                         }
                         if !scratchTroopBadges.isEmpty {
-                            ml.drawTroopBadges(scratchTroopBadges, individuals: individuals, encoder: encoder, commandBuffer: buffer,
-                                               uniforms: &u, camera: camera, viewport: size, iconPixels: iconPx)
+                            ml.drawTroopBadges(scratchTroopBadges, frame: frame, encoder: encoder,
+                                               commandBuffer: buffer, uniforms: &u)
                         }
                     }
+                } else {
+                    ml.clearTroopBadges()
                 }
                 ml.drawRegionalLabels(encoder: encoder, commandBuffer: buffer, uniforms: &u)
             }

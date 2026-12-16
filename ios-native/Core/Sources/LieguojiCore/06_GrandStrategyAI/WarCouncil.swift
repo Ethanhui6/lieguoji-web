@@ -18,10 +18,13 @@ public enum WarCouncil {
         /// Its target is a post it is gathering for, not yet marching on; and for how many days.
         public let pledged: Bool
         public let waited: Double
+        /// An accepted fallback post on the same front can also assemble a column.
+        public let rallyPost: Int?
         public init(id: String, troops: Double, x: Double, y: Double, feature: Int, target: Int?, movable: Bool,
-                    province: Int? = nil, still: Bool = true, pledged: Bool = false, waited: Double = 0) {
+                    province: Int? = nil, still: Bool = true, pledged: Bool = false, waited: Double = 0, rallyPost: Int? = nil) {
             self.id = id; self.troops = troops; self.x = x; self.y = y; self.feature = feature; self.target = target; self.movable = movable
             self.province = province; self.still = still; self.pledged = pledged; self.waited = waited
+            self.rallyPost = rallyPost
         }
     }
     public struct Post: Equatable {
@@ -71,9 +74,12 @@ public enum WarCouncil {
             for f in column {
                 total += f.troops
                 let marching = !f.movable || (f.target == post.province && !f.pledged)
-                let gathered = f.province == at && f.still
+                let sameGoal = f.pledged && f.target == post.province
+                let alternate = sameGoal && f.rallyPost != nil && f.province == f.rallyPost
+                let gathered = f.still && (f.province == at || alternate)
                 if marching || gathered { ready += f.troops }
-                if f.pledged { waited = max(waited, f.waited) }
+                // Travelling for days or waiting on another front cannot expire this muster.
+                if gathered && sameGoal { waited = max(waited, f.waited) }
             }
             // v15.0.0：强军面对空虚防线或压倒性兵力优势（≥1.40× 需求）直接纵深突进，不再在国境原地苦等半月！
             if bypassDominant && total >= post.need * 1.40 { continue }
@@ -87,6 +93,25 @@ public enum WarCouncil {
             }
         }
         return out
+    }
+
+    /// A retained post must already have a live route or an arrived unit.
+    /// The caller supplies only other friendly approaches to this exact goal.
+    static func rallyPost(planned: Int, accepted: Int?, safe: (Int) -> Bool,
+                          alternatives: () -> [Int], distance: (Int) -> Double,
+                          canReach: (Int) -> Bool) -> Int? {
+        if let accepted, safe(accepted) { return accepted }
+        if safe(planned), canReach(planned) { return planned }
+        // Route preflights are expensive. Only inspect other approaches on failure.
+        let nearby = ArmyOrders.nearestHomes(alternatives().filter { $0 != planned && safe($0) }, distance: distance)
+        return nearby.first(where: canReach)
+    }
+
+    static func restReason(morale: Double, supplies: Double) -> String? {
+        if supplies < 26 {
+            return morale < 26 ? "军粮不足，士气低落，先在本州补给整顿。" : "军粮不足，先在本州补给再出发。"
+        }
+        return morale < 26 ? "士气低落，先在本州休整再出发。" : nil
     }
 
     /// Orders are intent. Only a matching live route or the unit's actual post can fill a slot.
@@ -388,9 +413,16 @@ extension ArmyOrders {
                 let travel = bridge.travel(v.travel)
                 let at = g.location(travel).point
                 let row = autoArmies[id]
-                let pledge = row.pledge.optionalString.flatMap { provinceAt[$0] }
                 let proposed = row.targetId.optionalString.flatMap { provinceAt[$0] }
                 let ordered = WarCouncil.activePost(proposed, travel: travel, province: pIdx, targetCell: { g.targetCell(province: $0) })
+                // A denied move, lost post, new front or manual order invalidates a saved pledge.
+                var pledge: Int?
+                if let goalID = row.pledge.optionalString, row.fieldString("decision") == "staging",
+                   let goal = provinceAt[goalID], let post = ordered, provControllers.indices.contains(goal),
+                   provControllers.indices.contains(post), provControllers[post] == nid,
+                   soa.isAtWar(nid, provControllers[goal]) {
+                    pledge = goal
+                }
                 let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
                 let rawMorale = a.morale.optionalNumber ?? 80.0
                 let rawSup = a.supplies.optionalNumber ?? 100.0
@@ -410,7 +442,7 @@ extension ArmyOrders {
                     retreating: retreating,
                     reorganizing: hasReorg && !reorgActive[id].isNull,
                     fighting: (hasHeld && held.contains(Daily.key("army", id))) || statusStr == "fighting",
-                    still: v.travel.fieldString("status") != "moving",
+                    still: travel.status == .arrived || travel.status == .halted,
                     pledge: pledge,
                     ordered: ordered,
                     waited: rawWaited.isFinite ? max(0, rawWaited) : 0,
@@ -611,9 +643,10 @@ extension ArmyOrders {
                 }
             }
             let feat = c.geo.cellFeature.indices.contains(v.cell) ? c.geo.cellFeature[v.cell] : -1
-            forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.fighting ? v.provinceIndex : (v.pledge ?? v.ordered),
+            let liveRally = v.pledge != nil && !v.fighting ? v.ordered.flatMap { foes($0) == 0 ? $0 : nil } : nil
+            forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.fighting ? v.provinceIndex : (liveRally != nil ? v.pledge : v.ordered),
                                            movable: (!inEnemyLand || homeCrisis) && !v.fighting && !siegeCommitted,
-                                           province: v.provinceIndex, still: v.still, pledged: v.pledge != nil, waited: v.waited))
+                                           province: v.provinceIndex, still: v.still, pledged: liveRally != nil, waited: v.waited, rallyPost: liveRally))
         }
         guard !forces.isEmpty else { return [:] }
         let mine = forces.reduce(0.0) { $0 + $1.troops }, average = mine / Double(forces.count)
@@ -1018,7 +1051,13 @@ extension ArmyOrders {
                 let snapById = Dictionary(uniqueKeysWithValues: mySnaps.map { ($0.id, $0) })
                 for (aid, duty) in duties {
                     guard case .attack = duty, let snap = snapById[aid], !snap.fighting else { continue }
-                    if snap.supplies < 26.0 || snap.morale < 26.0 {
+                    if WarCouncil.restReason(morale: snap.morale, supplies: snap.supplies) != nil {
+                        // The entire friendly province is a supply source. A nearer
+                        // province centre across a waterway is no reason to leave it.
+                        if let local = snap.provinceIndex, snap.provinceController == nation, foes(local) == 0 {
+                            duties[aid] = .hold(local)
+                            continue
+                        }
                         if let fallback = safeFriendly.min(by: { a, b in
                             let ca = center(a), cb = center(b)
                             return jsHypot(ca.x - snap.x, ca.y - snap.y) < jsHypot(cb.x - snap.x, cb.y - snap.y)

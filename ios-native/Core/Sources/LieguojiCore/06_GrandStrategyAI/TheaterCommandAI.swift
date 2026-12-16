@@ -348,74 +348,45 @@ public enum TheaterCommandAI {
 
     // MARK: - 2. Pocket Threat Detection & Orderly Withdrawal
 
-    /// 识别处于突出部、仅剩 `≤ 1` 条友方退路且周边敌军压境（`>= 1.25×`）的濒危军团，返回最佳后撤补给州。
+    /// 仅剩一处本国出口且缺粮或兵力悬殊时，确认出口有补给且没有敌军。
     public static func detectPocketRetreatTarget(
         army: ArmySnapshot,
         nationId: String,
         enemyNations: Set<String>,
         byIndex: [Int: ProvinceSnapshot]
     ) -> Int? {
-        guard let cur = byIndex[army.provinceIndex] else { return nil }
-        if cur.isCapital { return nil }
-        var friendlyExits = [ProvinceSnapshot]()
-        var surroundingEnemyTroops = 0.0
-        var enemyNeighbors = 0
-        for nbIdx in cur.neighbors {
-            guard let nb = byIndex[nbIdx] else { continue }
-            if nb.ownerNationId == nationId {
-                friendlyExits.append(nb)
-            } else if enemyNations.contains(nb.ownerNationId) {
-                enemyNeighbors += 1
-                surroundingEnemyTroops += nb.enemyTroops
-            }
-        }
-        guard enemyNeighbors >= 2, friendlyExits.count == 1 else { return nil }
-        let lowSupply = !cur.supplied || army.supplies < 32.0
-        let outnumbered = surroundingEnemyTroops >= max(army.troops, cur.friendlyTroops) * 1.25
-        guard lowSupply || outnumbered else { return nil }
-        let exit = friendlyExits[0]
-        // 仅撤向本身未被敌重兵塞满、且连通度更高的安全后方州
-        let exitFriendlyLinks = exit.neighbors.reduce(0) { $0 + (byIndex[$1]?.ownerNationId == nationId ? 1 : 0) }
-        guard exit.supplied || exitFriendlyLinks >= 2 else { return nil }
-        return exit.index
+        pocketExit(army: army, nationId: nationId, enemyNations: enemyNations) { byIndex[$0] }?.target
     }
 
-    private static func detectPocketRetreatTargetDense(
+    private static func pocketExit(
         army: ArmySnapshot,
         nationId: String,
         enemyNations: Set<String>,
-        provinces: [ProvinceSnapshot]
-    ) -> Int? {
-        let idx = army.provinceIndex
-        guard idx >= 0 && idx < provinces.count else { return nil }
-        let cur = provinces[idx]
-        if cur.isCapital { return nil }
-        var friendlyExitIdx = -1
-        var friendlyExitCount = 0
+        province: (Int) -> ProvinceSnapshot?
+    ) -> (target: Int, reason: String)? {
+        guard let cur = province(army.provinceIndex), !cur.isCapital else { return nil }
+        var exit: ProvinceSnapshot?
         var surroundingEnemyTroops = 0.0
         var enemyNeighbors = 0
         for nbIdx in cur.neighbors {
-            guard nbIdx >= 0 && nbIdx < provinces.count else { continue }
-            let nb = provinces[nbIdx]
+            guard let nb = province(nbIdx) else { continue }
             if nb.ownerNationId == nationId {
-                friendlyExitIdx = nbIdx
-                friendlyExitCount += 1
+                // An isolated or contested friendly neighbour is not a second exit.
+                guard nb.supplied, nb.enemyTroops == 0 else { continue }
+                if let exit, exit.index != nb.index { return nil }
+                exit = nb
             } else if enemyNations.contains(nb.ownerNationId) {
                 enemyNeighbors += 1
                 surroundingEnemyTroops += nb.enemyTroops
             }
         }
-        guard enemyNeighbors >= 2, friendlyExitCount == 1, friendlyExitIdx >= 0 else { return nil }
-        let lowSupply = !cur.supplied || army.supplies < 32.0
-        let outnumbered = surroundingEnemyTroops >= max(army.troops, cur.friendlyTroops) * 1.25
-        guard lowSupply || outnumbered else { return nil }
-        let exit = provinces[friendlyExitIdx]
-        var exitFriendlyLinks = 0
-        for nb2 in exit.neighbors where nb2 >= 0 && nb2 < provinces.count {
-            if provinces[nb2].ownerNationId == nationId { exitFriendlyLinks += 1 }
-        }
-        guard exit.supplied || exitFriendlyLinks >= 2 else { return nil }
-        return exit.index
+        // More local roads do not establish a live supply line. The world
+        // snapshot already includes land relays and unblocked sea access.
+        guard enemyNeighbors >= 2, let exit else { return nil }
+        if !cur.supplied { return (exit.index, "当地补给中断，趁唯一退路尚通撤回补给地。") }
+        if army.supplies < 32 { return (exit.index, "随军余粮不足，沿仅剩的退路撤回补给地。") }
+        guard surroundingEnemyTroops >= max(army.troops, cur.friendlyTroops) * 1.25 else { return nil }
+        return (exit.index, "邻近敌军兵力占优，趁唯一退路尚通撤回补给地。")
     }
 
     // MARK: - 3. Full 3-Tier Theater Plan (Pin Super-Forts + Schwerpunkt Flank + Pincer)
@@ -521,15 +492,12 @@ public enum TheaterCommandAI {
 
         // 第一优先级（战术保命）：突出部濒危军团立即有序撤往后方补给州
         for a in armies.sorted(by: { $0.id < $1.id }) {
-            let retreatTo: Int? = dense
-                ? detectPocketRetreatTargetDense(army: a, nationId: nationId, enemyNations: enemyNations, provinces: provinces)
-                : detectPocketRetreatTarget(army: a, nationId: nationId, enemyNations: enemyNations, byIndex: sparseByIndex!)
-            if let retreatTo {
+            if let retreat = pocketExit(army: a, nationId: nationId, enemyNations: enemyNations, province: provAt) {
                 orders.append(TheaterOrder(
                     armyId: a.id,
                     kind: .retreatToSupply,
-                    targetProvince: retreatTo,
-                    reason: "突出部濒临合围断供，有序收缩至后方补给线"
+                    targetProvince: retreat.target,
+                    reason: retreat.reason
                 ))
             } else {
                 remaining.append(a)

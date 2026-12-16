@@ -7,10 +7,11 @@ import Foundation
 public enum ArmyOrders {
     private static let invalidEmbarkReason = "陆军无法从无港海岸直接踏海，需经己方海港登船。"
     /// 仅供最多试探四州的调用。前两种返程按州编号破同距，遣返沿用领地原顺序。
-    static func nearestHomes(_ owned: [Int], preserveOrder: Bool = false, distance: (Int) -> Double) -> [Int] {
+    static func nearestHomes(_ owned: [Int], preserveOrder: Bool = false,
+                             eligible: (Int) -> Bool = { _ in true }, distance: (Int) -> Double) -> [Int] {
         var best = [(province: Int, distance: Double)]()
         best.reserveCapacity(min(4, owned.count))
-        for p in owned {
+        for p in owned where eligible(p) {
             let d = distance(p)
             var position = best.count
             while position > 0 {
@@ -1067,6 +1068,20 @@ public enum ArmyOrders {
         }
         row.targetId = JS(post)
         row.campaignId = .null
+    }
+
+    /// Start the wait only when the unit actually gathers. In transit the
+    /// pledge reserves a place in the column but contributes no waiting time.
+    static func acceptRally(_ row: JS, post: String, goal: String, tick: Int, arrived: Bool, changed: Bool) {
+        let same = !changed && row.fieldString("decision") == "staging" &&
+            row.pledge.optionalString == goal && row.targetId.optionalString == post
+        if !arrived {
+            row.pledgeTick = .null
+        } else if !same || !(0...max(0, tick)).contains(row.pledgeTick.safeOptionalInt ?? -1) {
+            row.pledgeTick = JS(tick)
+        }
+        row.pledge = JS(goal)
+        holdAssignment(row, post: post, duty: "staging", tick: tick, changed: !same)
     }
 
     /// Allow the first change of post and a local halt. Only interrupt a chain
@@ -2245,7 +2260,9 @@ public enum ArmyOrders {
                     let exhausted = a.fieldNumber("morale") < retreatMorale || (a.optFieldNumber("supplies") ?? 100) <= supplyFloor || troopRatio <= profRetreatFloor
                     if outmatched || exhausted {
                         let at = g.location(bridge.travel(here.travel)).point
-                        let homes = nearestHomes(ownedOf(nation)) { q in
+                        let homes = nearestHomes(ownedOf(nation), eligible: {
+                            !besieged.contains($0) && enemyAtIdx($0) == nil
+                        }) { q in
                             jsHypot(soaCenterX[q] - at.x, soaCenterY[q] - at.y)
                         }
                         var fled = false
@@ -2254,7 +2271,12 @@ public enum ArmyOrders {
                             guard issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                             row.targetId = provinceList[q].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
                             row.pledge = .null; row.pledgeTick = .null
-                            note("returning", outmatched ? "敌众我寡，退回本国整顿后再战。" : "兵疲粮尽，退回本国休整补给。")
+                            let why: String
+                            if outmatched { why = "敌众我寡，退回本国整顿后再战。" }
+                            else if (a.optFieldNumber("supplies") ?? 100) <= supplyFloor { why = "随军余粮不足，退回本国补给。" }
+                            else if a.fieldNumber("morale") < retreatMorale { why = "士气低落，退回本国休整。" }
+                            else { why = "部队减员过多，退回本国整补。" }
+                            note("returning", why)
                             fled = true
                             break
                         }
@@ -2278,7 +2300,7 @@ public enum ArmyOrders {
                    !batchSoA.hasAccess(nationIdx, Int(soaProvCtrl[end])),
                    (row.withdrawReview.safeOptionalInt ?? 0) <= tick {
                     let point = g.location(bridge.travel(here.travel)).point
-                    let posts = nearestHomes(ownedOf(nation).filter { enemyAtIdx($0) == nil }, preserveOrder: true) {
+                    let posts = nearestHomes(ownedOf(nation), preserveOrder: true, eligible: { enemyAtIdx($0) == nil }) {
                         jsHypot(soaCenterX[$0] - point.x, soaCenterY[$0] - point.y)
                     }
                     for q in posts {
@@ -2338,7 +2360,8 @@ public enum ArmyOrders {
             // A short loop retains only a real, still contested route. Movement continues.
             // Disengagement, lost access, the capital and an actual encounter take precedence.
             if originalTargets, ongoing, !urgentRelief, aStatus != "retreating", let until = row.loopUntil.safeOptionalInt,
-               until > r.world.day.asInt, let destination = targetIdx, let city = g.targetCell(province: destination),
+               until > r.world.day.asInt, row.fieldString("decision") != "staging",
+               let destination = targetIdx, let city = g.targetCell(province: destination),
                bridge.travel(here.travel).nodes.last == city,
                let owner = controller(soaProvIds[destination]),
                enemySet.contains(owner) || (batchSoA.hasAccess(nation, owner) && enemyAtIdx(destination) != nil),
@@ -2510,7 +2533,29 @@ public enum ArmyOrders {
                     continue
                 }
             }
-            let recalled = duty.map { $0.replaces(target: targetIdx, decision: row.fieldString("decision")) } ?? false
+            // The council plan lives for up to three days. Recheck the real
+            // destination even when today's plan appears to repeat the order.
+            let reviewRally: Bool
+            if case .stage = duty, row.fieldString("decision") == "staging" { reviewRally = true }
+            else { reviewRally = false }
+            let rest: String? = {
+                guard originalTargets, UnitKinds.enabled, aStatus == "idle", !en.isEmpty,
+                      hereProvIdx >= 0, hereProvIdx < pCount, nationIdx >= 0,
+                      Int(soaProvCtrl[hereProvIdx]) == nationIdx, !besieged.contains(hereProvIdx),
+                      enemyAtIdx(hereProvIdx) == nil, !ongoing || !targetOwned,
+                      r.regimes.campaignOrders[id].isNull, r.regimes.manualOrders[id].isNull,
+                      r.regimes.manualArmies[id].isNull, r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false
+                else { return nil }
+                switch duty {
+                case .attack, .stage: break
+                case .hold(let post) where post == hereProvIdx: break
+                default: return nil
+                }
+                return WarCouncil.restReason(morale: a.optFieldNumber("morale") ?? 80,
+                                             supplies: a.optFieldNumber("supplies") ?? 100)
+            }()
+            let recalled = reviewRally || rest != nil ||
+                (duty.map { $0.replaces(target: targetIdx, decision: row.fieldString("decision")) } ?? false)
             // App worlds: 行军途中若前方目标突然集结重兵（>1.85× 我方合围兵力），及时中止孤军送死，改交军机重算路线或集结
             var trapAbort = false
             if originalTargets, ongoing, !recalled, row.fieldString("decision") == "attacking",
@@ -2595,6 +2640,15 @@ public enum ArmyOrders {
                     }
                 }
             }
+            // Actual capital relief took precedence above. A hostile neighbour
+            // alone should not push other exhausted columns out of safe posts.
+            if let rest {
+                if ongoing && !halt() { continue }
+                row.pledge = .null; row.pledgeTick = .null
+                note("waiting", rest, clear: true)
+                row.nextTick = JS(tick + max(120, nationRetry))
+                continue
+            }
             // Check after capital relief and local contacts. Keep only domestic
             // marches to a post which is still on a border or guards a key city.
             if originalTargets, ongoing, let duty, case .hold(let next) = duty,
@@ -2635,27 +2689,57 @@ public enum ArmyOrders {
                 return denial
             }
             if let duty {
-                var p = duty.province
+                let p = duty.province
                 if case .stage(let at, let goal) = duty {
                     guard at >= 0 && at < pCount && goal >= 0 && goal < pCount else { continue }
-                    // 集结: to our own land beside the target, and wait there for the rest of the column.
-                    let rallyId = soaProvIds[at]
-                    let goalChanged = row.pledge.optionalString != soaProvIds[goal]
-                    row.pledge = provinces[goal].id.clone()
-                    if goalChanged || row.pledgeTick.isNull { row.pledgeTick = JS(tick) }
-                    if hereProvIdx == at {
-                        if ongoing && !halt() { continue }
-                        holdAssignment(row, post: rallyId, duty: "staging", tick: tick, changed: ongoing || goalChanged)
-                        note("staging", "军机调度：在边境集结，兵力齐备后一同出击。"); continue
+                    let goalID = soaProvIds[goal]
+                    let hostile = controller(goalID).map { enemySet.contains($0) } ?? false
+                    let trip = bridge.travel(here.travel)
+                    let sameGoal = row.pledge.optionalString == goalID
+                    let accepted = reviewRally && (sameGoal || targetIdx == at)
+                        ? WarCouncil.activePost(targetIdx, travel: trip, province: hereProvIdx, targetCell: { g.targetCell(province: $0) })
+                        : nil
+                    let origin = g.location(trip).point
+                    let rally = hostile ? WarCouncil.rallyPost(planned: at, accepted: accepted, safe: { q in
+                        q >= 0 && q < pCount && nationIdx >= 0 && Int(soaProvCtrl[q]) == nationIdx &&
+                            !besieged.contains(q) && enemyAtIdx(q) == nil
+                    }, alternatives: {
+                        let edges = Int(soaAdjOffsets[goal])..<Int(soaAdjOffsets[goal + 1])
+                        return edges.map { Int(soaAdjList[$0]) }
+                    }, distance: { q in
+                        jsHypot(soaCenterX[q] - origin.x, soaCenterY[q] - origin.y)
+                    }, canReach: { q in
+                        q == hereProvIdx || checkPost(q) == nil
+                    }) : nil
+                    guard let rally else {
+                        // Never let a failed rally turn into a lone attack in
+                        // the generic fallback below. Respect unrelated orders.
+                        if ongoing && (!reviewRally || !halt()) { row.nextTick = JS(tick + nationRetry); continue }
+                        row.pledge = .null; row.pledgeTick = .null
+                        note(hostile ? "no-route" : "waiting", hostile ?
+                            "暂时没有安全可达的集结地点，留在原地等候改派。" : "原目标已脱离敌方控制，停止集结，等待改派。", clear: true)
+                        row.nextTick = JS(tick + max(120, nationRetry))
+                        continue
                     }
-                    if ongoing && row.optFieldString("targetId") == rallyId { row.nextTick = JS(tick + retry); continue }
-                    if checkPost(at) == nil {
-                        guard issue(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
-                        row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
-                        note("staging", "军机调度：前往边境集结。"); continue
+                    let rallyID = soaProvIds[rally]
+                    if ongoing && accepted == rally {
+                        // A different objective beyond the same post changes
+                        // the pledge only. Do not restart the active journey.
+                        if !sameGoal { row.pledge = JS(goalID) }
+                        if !row.pledgeTick.isNull { row.pledgeTick = .null }
+                        row.nextTick = JS(tick + antiJitterCooldown)
+                        continue
                     }
-                    // No road to the gathering place: straight on to the target.
-                    p = goal
+                    if hereProvIdx == rally {
+                        if (ongoing || trip.status == .blocked) && !halt() { continue }
+                        acceptRally(row, post: rallyID, goal: goalID, tick: tick, arrived: true, changed: ongoing || trip.status == .blocked)
+                        note("staging", "已抵达集结地，等候同路部队。")
+                    } else {
+                        guard issue(r, id, .move(province: rally, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
+                        acceptRally(row, post: rallyID, goal: goalID, tick: tick, arrived: false, changed: true)
+                        note("staging", rally == at ? "前往集结地与同路部队会合。" : "原集结地不宜前往，改到同一战线的另一处驻地会合。")
+                    }
+                    continue
                 }
                 row.pledge = .null; row.pledgeTick = .null
                 guard p >= 0 && p < pCount && p < provinces.count else { continue }

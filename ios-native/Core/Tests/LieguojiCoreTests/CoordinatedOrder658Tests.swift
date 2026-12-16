@@ -105,6 +105,56 @@ final class CoordinatedOrder658Tests: XCTestCase {
         XCTAssertNil(NativeEngine.liveOrderReason(f.row, destination: pid, retreat: false, tick: now + 120))
     }
 
+    func testCachedRallyChecksOwnershipAndStoresBeforeLeavingHome() throws {
+        let f = try fixture(distance: 0), r = f.r
+        let nation = f.army.nationId.asString
+        let enemy = try XCTUnwrap(ArmyOrders.enemies(r, nation).first).nation
+        let provinces = r.world.provinces.asArray
+        for (index, province) in provinces.enumerated() {
+            province.controller = JS(index == f.home ? nation : enemy)
+            province.legalOwner = province.controller.clone()
+        }
+        f.army.morale = JS(90)
+        r.occupation.sieges = .array()
+        ArmyOrders.clearWarPlanCache()
+        WorldSoA.clearSharedCache()
+        let soa = WorldSoA.shared(for: r)
+        let goal = try XCTUnwrap(provinces.indices.first { i in
+            let edges = Int(soa.adjOffsets[i])..<Int(soa.adjOffsets[i + 1])
+            return i != f.home && !edges.contains { Int(soa.adjList[$0]) == f.home }
+        })
+        // First persist an authentic plan signature. Then simulate restoring
+        // a cached staging post that has fallen since the plan was made.
+        f.row.nextTick = JS(r.clock.tick.asInt + 1)
+        ArmyOrders.selection(r, [f.id])
+        let saved = r.regimes.warPlanSnap.nations[nation].plan
+        XCTAssertFalse(saved.isNull)
+        let before = r.armyPositions.records[f.id].jsonData()
+        func review(post: Int) {
+            saved[f.id] = JS("s:\(post):\(goal)")
+            ArmyOrders.clearWarPlanCache()
+            f.row.nextTick = JS(0)
+            ArmyOrders.selection(r, [f.id])
+        }
+        review(post: goal)
+        XCTAssertEqual(f.row.decision.optionalString, "no-route")
+        XCTAssertTrue(f.row.pledge.isNull)
+        XCTAssertTrue(f.row.targetId.isNull)
+        XCTAssertTrue(try f.display().routeNote?.contains("集结") == true)
+        f.army.supplies = JS(12)
+        review(post: f.home)
+        XCTAssertEqual(f.row.decision.optionalString, "waiting")
+        XCTAssertTrue(try f.display().routeNote?.contains("军粮") == true)
+        f.army.supplies = JS(90)
+        review(post: f.home)
+        XCTAssertEqual(f.row.decision.optionalString, "staging")
+        XCTAssertEqual(f.row.pledge.optionalString, provinces[goal].id.asString)
+        XCTAssertEqual(f.row.pledgeTick.safeOptionalInt, r.clock.tick.asInt)
+        XCTAssertEqual(try f.display().duty, "staging")
+        XCTAssertTrue(f.row.orderReceipts.isNull)
+        XCTAssertEqual(r.armyPositions.records[f.id].jsonData(), before)
+    }
+
     func testRejectedOrderCannotExplainTheNextAcceptedWithdrawal() throws {
         let f = try fixture()
         f.army.status = JS("fighting")

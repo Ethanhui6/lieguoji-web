@@ -648,6 +648,7 @@ struct StatisticsSheet: View {
         let top: Double
     }
     @State private var result: Result?
+    @State private var preparedOverview: StatisticsRead?
     @State private var failedRead: StatisticsRead?
     @State private var retry: UInt64 = 0
 
@@ -657,8 +658,15 @@ struct StatisticsSheet: View {
                                     category: category), publishedDay: model.panelReadDay, retry: retry)
     }
 
+    private func displayedBoard(for pending: StatisticsRead) -> Result? {
+        if let result, result.scope == pending.scope { return result }
+        guard let recent = model.recentPowerBoard, recent.request == pending,
+              recent.revision == model.stateRevision else { return nil }
+        return recent.board
+    }
+
     private func select(_ row: StatisticsRow, in source: Result?) {
-        guard let source, source.scope == request.scope, source.id == result?.id,
+        guard let source, source.scope == request.scope, source.id == displayedBoard(for: request)?.id,
               let nations = model.state?.nations,
               StatisticsInstantProjection.canOpen(row, from: source.origin, now: nations) else { return }
         GameFeel.shared.tap()
@@ -670,8 +678,9 @@ struct StatisticsSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let pending = request
-        let load = StatisticsRead.Load(pending, settled: drawerSettled, searching: !search.isEmpty)
-        let current = result.flatMap { $0.scope == pending.scope ? $0 : nil }
+        let load = StatisticsRead.Load(pending, settled: drawerSettled || reduceMotion, searching: !search.isEmpty)
+        let current = displayedBoard(for: pending)
+        let detail = load.detailRequest(prepared: preparedOverview, visible: current?.scope)
         let failed = failedRead == pending
         let rows = current?.rows ?? []
         let top = current?.top ?? 1
@@ -716,9 +725,17 @@ struct StatisticsSheet: View {
                         .accessibilityLabel("正在读取排行")
                 }
                 if podiumCount > 0 {
-                    GiltBarChart(items: current?.chart ?? [], chartHeight: 84) { picked in
+                    let pick: (GiltBarChartItem) -> Void = { picked in
                         guard let rank = Int(picked.id.prefix { $0 != "-" }), rows.indices.contains(rank) else { return }
                         select(rows[rank], in: current)
+                    }
+                    Group {
+                        // Keep the same chart and hit areas when details arrive.
+                        if category == "power" {
+                            StatisticsOpeningChart(items: current?.chart ?? [], onSelect: pick)
+                        } else {
+                            GiltBarChart(items: current?.chart ?? [], chartHeight: 84, onSelect: pick)
+                        }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                     .padding(.bottom, 14)
@@ -746,37 +763,41 @@ struct StatisticsSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: model.worldID) { _, _ in search = "" }
         .onChange(of: model.worldEpoch) { _, _ in search = "" }
-        .task(id: load) {
-            await readBoard(load)
+        .task(id: pending) {
+            await prepareOverview(pending)
+        }
+        .task(id: detail) {
+            if let detail { await readBoard(detail) }
         }
     }
 
     @MainActor
-    private func readBoard(_ load: StatisticsRead.Load) async {
-        let pending = load.request
+    private func prepareOverview(_ pending: StatisticsRead) async {
+        guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+        guard pending.scope.category == "power", pending.retry == 0 else {
+            preparedOverview = nil
+            return
+        }
+        if let board = displayedBoard(for: pending) {
+            if result?.id != board.id { result = board }
+        } else if let state = model.state {
+            let first = await Self.initialPower(pending.scope, state: state)
+            guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+            if let first { result = first }
+        }
+        // A missing or invalid preview lets the engine through immediately.
+        preparedOverview = pending
+    }
+
+    @MainActor
+    private func readBoard(_ pending: StatisticsRead) async {
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         let scope = pending.scope
         let state = model.state
         let revision = model.stateRevision
         let localWars = scope.category == "wars"
         let map = localWars ? model.map : nil
-
-        // Restore the finished board before starting an asynchronous read.
-        // Revalidate with the engine even when the simulation is paused.
         let previous = model.recentPowerBoard
-        if let previous, previous.request == pending, previous.revision == revision,
-           result?.id != previous.board.id {
-            result = previous.board
-        }
-
-        // Only the first usable board needs a provisional ranking. During
-        // playback keep the dated detail on screen instead of flashing twice.
-        if scope.category == "power", result?.scope != scope, let state,
-           let first = await Self.initialPower(scope, state: state) {
-            guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
-            result = first
-        }
-        guard load.needsDetail(visible: result?.scope) else { return }
         let reply: [StatisticsRow]? = localWars ? [] : await model.statistics(scope.category)
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         guard let rows = reply,
@@ -786,6 +807,7 @@ struct StatisticsSheet: View {
         }
         if let previous, previous.request == pending, previous.revision == revision,
            revision == model.stateRevision, previous.board.rows == rows {
+            if result?.id != previous.board.id { result = previous.board }
             failedRead = nil
             return
         }
@@ -981,8 +1003,9 @@ struct StatisticsSheet: View {
                                 .foregroundStyle(m.rank == 0 ? Theme.goldDeep : Theme.ink)
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                                 .contentTransition(.numericText())
-                            if let pDetail {
-                                Text(pDetail)
+                            if pDetail != nil || source?.scope.category == "power" {
+                                Text(pDetail ?? " ")
+                                    .accessibilityHidden(pDetail == nil)
                                     .font(Theme.sans(9.5))
                                     .foregroundStyle(Theme.ink2)
                                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)

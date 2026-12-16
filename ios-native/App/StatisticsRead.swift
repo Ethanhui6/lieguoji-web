@@ -28,6 +28,14 @@ struct StatisticsRead: Equatable, Sendable {
         func needsDetail(visible: Scope?) -> Bool {
             !overviewOnly || visible != request.scope
         }
+
+        /// The preview task is keyed only by the request. Finishing a slide
+        /// or starting a search cannot cancel and restart the same sort.
+        func detailRequest(prepared: StatisticsRead?, visible: Scope?) -> StatisticsRead? {
+            if request.scope.category != "power" || request.retry != 0 { return request }
+            guard prepared == request, needsDetail(visible: visible) else { return nil }
+            return request
+        }
     }
 
     func accepts(_ other: StatisticsRead, cancelled: Bool) -> Bool {

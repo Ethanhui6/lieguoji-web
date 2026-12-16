@@ -17,6 +17,17 @@ import Foundation
         precondition(StatisticsRead.Load(retry, settled: false, searching: false).needsDetail(visible: power))
         let wars = StatisticsRead(scope: other, publishedDay: 51, retry: 0)
         precondition(StatisticsRead.Load(wars, settled: false, searching: false).needsDetail(visible: other))
+        precondition(enter.detailRequest(prepared: nil, visible: nil) == nil)
+        precondition(enter.detailRequest(prepared: request, visible: nil) == request)
+        precondition(enter.detailRequest(prepared: request, visible: power) == nil)
+        precondition(arrived.detailRequest(prepared: request, visible: power) == request)
+        precondition(arrived.detailRequest(prepared: wars, visible: power) == nil)
+        let next = StatisticsRead(scope: power, publishedDay: 52, retry: 0)
+        precondition(arrived.detailRequest(prepared: next, visible: power) == nil)
+        for direct in [retry, wars] {
+            let reading = StatisticsRead.Load(direct, settled: false, searching: false)
+            precondition(reading.detailRequest(prepared: nil, visible: nil) == direct)
+        }
         precondition(!request.accepts(retry, cancelled: false) && !request.accepts(request, cancelled: true))
         print("PASS preview, missing data, edits, search, retry, category, cancellation and settlement")
     }

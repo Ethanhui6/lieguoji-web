@@ -50,6 +50,14 @@ struct MapEffects: Equatable {
         var culture = ""
         /// 山河回放专用图志晕环样式（以水墨鎏金扩散晕环与舆图星徽取代插旗，清爽高级不遮挡疆域）。
         var atlasStyle: Bool = false
+        // 仅用于本次地图反馈。合批、暂停和拖图都不能重置时限，重播同一帧则是新反馈。
+        var receivedAt = CACurrentMediaTime()
+        var duration: Double { atlasStyle ? 1.15 : 2.2 }
+        var playbackID: String { "flash-\(id)-\(receivedAt.bitPattern)" }
+        func remaining(at time: Double) -> Double {
+            guard time.isFinite, receivedAt.isFinite, time >= receivedAt else { return 0 }
+            return max(0, receivedAt + duration - time)
+        }
     }
     struct Declaration: Equatable { let id: String; let fromX: Double; let fromY: Double; let toX: Double; let toY: Double }
     struct Claim: Equatable { let id: String; let x: Double; let y: Double; let r: Double; let g: Double; let b: Double; let delay: Double }
@@ -77,6 +85,7 @@ struct MapEffects: Equatable {
         let r: Double; let g: Double; let b: Double
     }
     var outcomes: [BattleFeedback.Marker] = []
+    var retreats: [BattleFeedback.Marker] = []
     var battles: [Battle] = []
     var sieges: [Siege] = []
     var flashes: [Flash] = []
@@ -121,6 +130,7 @@ final class EffectsView: UIView {
     var showCombatStatus = true
     private var latestEffects = MapEffects()
     private var combatMarkers = [BattleFeedback.Marker]()
+    private var combatLayout = CombatMarkerLayout()
     private var combatLabels = [String: CATextLayer]()
     private var expiryDeadline: Double?
     var showWarSmoke = true
@@ -218,10 +228,18 @@ final class EffectsView: UIView {
 
     private var effectEpoch: UInt64 = 0
 
+    /// 切换世界或进入、退出回放时只卸下易主反馈，保留其它一次性动画及其清理回调。
+    func clearCaptureLayers() {
+        for item in flashLayers.values { item.layer.removeFromSuperlayer() }
+        flashLayers.removeAll()
+    }
+
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
             effectEpoch &+= 1
+            // once 的过期回调将失效，及时卸下仍在摇动的旗帜和回放涟漪。
+            clearCaptureLayers()
             stopWaves()
         }
     }
@@ -1206,17 +1224,19 @@ final class EffectsView: UIView {
         var marks = [BattleFeedback.Marker]()
         if policy.visible {
             if policy.showOutcomes {
-                marks = incoming.outcomes.filter { $0.expires > now }
+                marks = incoming.outcomes.filter { $0.breakthrough && $0.expires > now }
+                for row in incoming.outcomes where !row.breakthrough && row.expires > now { marks.append(row) }
             }
+            for s in incoming.sieges where !s.key.hasPrefix("port-") {
+                marks.append(.init(key: "siege-" + s.key, x: s.x, y: s.y,
+                                   title: CombatMarkerLayout.siegeTitle(remaining: s.progress),
+                                   minimumScale: policy.staticSieges ? 0 : 1.75))
+            }
+            marks.append(contentsOf: incoming.retreats)
             if policy.staticContacts {
                 for b in incoming.battles {
                     marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
                                        title: b.key.hasPrefix("s") ? "海战" : "交锋"))
-                }
-            }
-            if policy.staticSieges {
-                for s in incoming.sieges where !s.key.hasPrefix("port-") {
-                    marks.append(.init(key: "siege-" + s.key, x: s.x, y: s.y, title: "围城"))
                 }
             }
         }
@@ -1238,44 +1258,46 @@ final class EffectsView: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
-        let area = CGRect(origin: .zero, size: viewport).insetBy(dx: 6, dy: 6)
-        let cap = highLoadCombat ? 8 : 14
+        combatLayout.begin(viewport: viewport, highLoad: highLoadCombat)
         var keep = Set<String>()
-        var used = [(rect: CGRect, title: String)]()
         let now = CACurrentMediaTime()
-        for mark in combatMarkers where showCombatStatus && mark.expires > now {
-            if keep.count >= cap { break }
+        for mark in combatMarkers where showCombatStatus && mark.expires > now && camera.scale >= mark.minimumScale {
+            if combatLayout.isFull { break }
             let screen = camera.toScreen(x: mark.x, y: mark.y, viewport: vp)
             guard screen.x.isFinite && screen.y.isFinite else { continue }
             let anchor = CGPoint(x: screen.x, y: screen.y)
-            guard area.contains(anchor) else { continue }
-            let width = CGFloat(mark.title.count) * 13 + 12
-            var rect = CGRect(x: min(area.maxX - width, max(area.minX, anchor.x - width / 2)),
-                              y: anchor.y - 44, width: width, height: 20)
-            if rect.minY < area.minY { rect.origin.y = anchor.y + 22 }
-            if used.contains(where: { $0.rect.intersects(rect) && $0.title == mark.title }) { continue }
-            if used.contains(where: { $0.rect.intersects(rect) }) { rect.origin.y -= 24 }
-            guard area.contains(rect), !used.contains(where: { $0.rect.intersects(rect) }) else { continue }
-            used.append((rect.insetBy(dx: -2, dy: -1), mark.title))
+            let title = mark.caption(camera: camera)
+            guard let rect = combatLayout.place(anchor: anchor, title: title) else { continue }
             keep.insert(mark.key)
             let tag: CATextLayer
-            if let current = combatLabels[mark.key], current.name == mark.title {
+            if let current = combatLabels[mark.key] {
                 tag = current
             } else {
-                combatLabels[mark.key]?.removeFromSuperlayer()
                 tag = CATextLayer()
-                tag.name = mark.title
                 tag.alignmentMode = .center
                 tag.contentsScale = DisplayScreenMetrics.scale
                 tag.cornerRadius = GiltTokens.Radius.chip
                 tag.cornerCurve = .continuous
                 tag.backgroundColor = UIColor(Theme.commandSurface).cgColor
-                let font = UIFont(name: "TW-Kai-98_1", size: 13) ?? UIFont.boldSystemFont(ofSize: 13)
-                tag.string = NSAttributedString(string: mark.title, attributes: [
-                    .font: font, .foregroundColor: UIColor(Theme.onAccent), .baselineOffset: -2
-                ])
                 layer.addSublayer(tag)
                 combatLabels[mark.key] = tag
+                if !highLoadCombat, !Energy.hot, combatPresentation.animate,
+                   let age = mark.arrivalOffset(at: now) {
+                    let stamp = CAKeyframeAnimation(keyPath: "transform.scale")
+                    stamp.values = [0.92, 1.035, 1]
+                    stamp.keyTimes = [0, 0.55, 1]
+                    stamp.duration = 0.28
+                    stamp.timeOffset = age
+                    stamp.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    tag.add(stamp, forKey: "breakthrough")
+                }
+            }
+            if tag.name != title {
+                tag.name = title
+                let font = UIFont(name: "TW-Kai-98_1", size: 13) ?? UIFont.boldSystemFont(ofSize: 13)
+                tag.string = NSAttributedString(string: title, attributes: [
+                    .font: font, .foregroundColor: UIColor(Theme.onAccent), .baselineOffset: -2
+                ])
             }
             tag.frame = rect
         }
@@ -1303,6 +1325,10 @@ final class EffectsView: UIView {
         var effects = incoming
         if !policy.animate {
             for burst in incoming.bursts where !seen.contains(burst.id) { markSeenImmediately(burst.id) }
+            for flash in incoming.flashes where flash.remaining(at: tCA) > 0 {
+                markSeenImmediately(flash.playbackID)
+            }
+            clearCaptureLayers()
             // 玩家关闭战场动画或开启精简模式时立即平滑退场全部战火、围城、占旗与回放涟漪层。
             effects.battles = []
             effects.sieges = []
@@ -1322,7 +1348,14 @@ final class EffectsView: UIView {
             let flashCap = highLoadCombat ? 5 : 10
             effects.battles = showWarSmoke ? Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(battleCap)) : []
             effects.sieges = showSiegeBurn ? Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(siegeCap)) : []
-            effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(flashCap))
+            // 被抽屉或手势延后的旧记录不得重新插旗；已播过的记录也不占本批名额。
+            effects.flashes = []
+            for flash in incoming.flashes {
+                guard flash.remaining(at: tCA) > 0, inView(flash.x, flash.y),
+                      !seen.contains(flash.playbackID) else { continue }
+                effects.flashes.append(flash)
+                if effects.flashes.count == flashCap { break }
+            }
             effects.blockades = showPortBlockadeFX ? Array(incoming.blockades.filter { inView($0.x, $0.y) }.prefix(6)) : []
             effects.landings = Array(incoming.landings.filter { inView($0.x, $0.y) }.prefix(4))
             if Self.useMetalCoreFX {
@@ -1394,17 +1427,18 @@ final class EffectsView: UIView {
             siegeLayers[s.key] = (entry.layer, entry.ring, s.x, s.y)
             // 进度合拢的弧：每步平滑走到新值。
             CATransaction.setDisableActions(false); CATransaction.setAnimationDuration(0.45)
-            entry.ring.strokeEnd = CGFloat(max(0.04, min(1, s.progress)))
+            let remaining = s.progress.isFinite ? max(0, min(1, s.progress)) : 0
+            entry.ring.strokeEnd = CGFloat(remaining)
             CATransaction.setDisableActions(true)
         }
-        for f in effects.flashes where !seen.contains(f.id) {
-            guard flashLayers.count < 10 else { continue }
+        for f in effects.flashes {
+            let id = f.playbackID
+            guard flashLayers.count < 10, flashLayers[id] == nil, !seen.contains(id) else { continue }
             let col = UIColor(red: f.r, green: f.g, blue: f.b, alpha: 1)
             let l = f.atlasStyle ? atlasRippleLayer(color: col) : flashLayer(color: col, culture: f.culture)
             layer.addSublayer(l)
-            flashLayers[f.id] = (l, f.x, f.y)
-            let id = f.id
-            let ttl = f.atlasStyle ? 1.15 : 2.2
+            flashLayers[id] = (l, f.x, f.y)
+            let ttl = f.remaining(at: tCA)
             once(id, after: ttl) { [weak self] in self?.flashLayers[id]?.layer.removeFromSuperlayer(); self?.flashLayers[id] = nil }
         }
         let liveArrows = Set(effects.arrows.map(\.key))

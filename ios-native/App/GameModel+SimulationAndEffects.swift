@@ -834,7 +834,8 @@ extension GameModel {
             || previous?.fleets?.count != next.fleets?.count
         if BattleFeedback.needsRefresh(playing: playing, speed: speed, elapsed: now - lastEffectsRefreshAt,
                                        newEvent: !newEvents.isEmpty, newEvidence: !reports.isEmpty,
-                                       contactsChanged: contactChanged) {
+                                       contactsChanged: contactChanged)
+            || (!controller.effects.retreats.isEmpty && BattleFeedback.changedRetreat(from: previous, to: next)) {
             lastEffectsRefreshAt = now
             refreshEffects(previous: previous, newEvents: newEvents, reports: reports)
         }
@@ -871,7 +872,7 @@ extension GameModel {
             targets.append((c.x, c.y))
         }
         // 3. 危急围城攻坚
-        for s in next.sieges.sorted(by: { $0.progress > $1.progress }).prefix(2) where map.meta.provinces.indices.contains(s.province) {
+        for s in BattleFeedback.urgentSieges(next.sieges, provinceCount: map.meta.provinces.count) {
             let p = map.meta.provinces[s.province]
             targets.append((Double(p.x), Double(p.y)))
         }
@@ -1116,10 +1117,12 @@ extension GameModel {
             let summaries = BattleFeedback.summaries(reports)
             for row in summaries where map.meta.provinces.indices.contains(row.province) {
                 let p = map.meta.provinces[row.province]
-                e.outcomes.append(.init(key: "outcome-\(row.province)", x: Double(p.x), y: Double(p.y),
-                                        title: row.title, expires: now + 2.0))
+                // 普通接触不能在下一帧把刚发生的突破挤掉。
+                let prefix = row.breakthrough ? "breakthrough-" : "outcome-"
+                e.outcomes.append(.init(key: prefix + String(row.province), x: Double(p.x), y: Double(p.y),
+                                        title: row.title, expires: now + 2.0, breakthrough: row.breakthrough))
             }
-            // Retain only unexpired messages. A later report at the same position supersedes the former.
+            // 在同地同类的提示中仅保留最新一条。
             let newKeys = Set(e.outcomes.map(\.key))
             for old in controller.effects.outcomes where old.expires > now && !newKeys.contains(old.key) {
                 if e.outcomes.count >= 48 { break }
@@ -1425,6 +1428,18 @@ extension GameModel {
             }
             e.declarations = Array(e.declarations.suffix(8)); e.claims = Array(e.claims.suffix(60)); e.peaces = Array(e.peaces.suffix(24))
         }
+        if !controller.replayLocked, controller.play.showArmies,
+           state.armies.contains(where: { $0.status == "retreating" && $0.travel == "moving" }) {
+            let picker = controller.renderer?()?.settlementPicker
+            let manifest = PassageManifest(state)
+            for a in state.armies where a.status == "retreating" && a.travel == "moving"
+                && a.troops > 0 && !a.id.isEmpty && a.x.isFinite && a.y.isFinite
+                && a.embarked != true && manifest.carrier(for: a.id) == nil && manifest.trip(for: a.id) == nil {
+                let v = picker.flatMap { RetreatDirection.heading(for: a, map: map, picker: $0, manifest: manifest) }
+                e.retreats.append(.init(key: "withdraw-\(a.id)", x: Double(a.x), y: Double(a.y),
+                                        title: "退却", minimumScale: 1.75, heading: v))
+            }
+        }
         for s in state.sieges where s.province >= 0 && s.province < map.meta.provinces.count {
             let p = map.meta.provinces[s.province], c = rgb(s.nation)
             e.sieges.append(.init(key: "s\(s.province)", x: Double(p.x), y: Double(p.y), progress: s.progress, r: c.0, g: c.1, b: c.2))
@@ -1461,11 +1476,19 @@ extension GameModel {
         if playing && (!(state.seaBattles ?? []).isEmpty || e.landings.contains(where: \.hasFire)) {
             GameFeel.shared.cannon()
         }
-        var flashes = controller.effects.flashes.suffix(6).map { $0 }
+        // 快速推演合批时保留尚在显示期内的易主反馈，不续期，也不带回回放涟漪。
+        let flashTime = CACurrentMediaTime()
+        let pendingFlashes = previous == nil ? [] : controller.effects.flashes.suffix(6).filter {
+            !$0.atlasStyle && $0.remaining(at: flashTime) > 0
+        }
+        var flashes = pendingFlashes
         if let previous {
             for (p, owner) in state.owners.enumerated() where p < previous.owners.count && previous.owners[p] != owner && p < map.meta.provinces.count {
+                let flashID = "\(state.day)-\(p)"
+                guard !pendingFlashes.contains(where: { $0.id == flashID }) else { continue }
                 let c = rgb(owner), pr = map.meta.provinces[p]
-                flashes.append(.init(id: "\(state.day)-\(p)", x: Double(pr.x), y: Double(pr.y), r: c.0, g: c.1, b: c.2, culture: cultureOf(owner)))
+                flashes.append(.init(id: flashID, x: Double(pr.x), y: Double(pr.y), r: c.0, g: c.1, b: c.2,
+                                     culture: cultureOf(owner), receivedAt: flashTime))
             }
         }
         e.flashes = flashes

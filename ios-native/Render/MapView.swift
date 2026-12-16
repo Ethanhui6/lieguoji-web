@@ -1990,6 +1990,9 @@ struct MapView: UIViewRepresentable {
             }
             // WashFrame carries the committed simulation day and load epoch,
             // including a manual day step while the animation clock is paused.
+            if shownWashEpoch != controller.washEpoch || weatherInReplay != controller.replayLocked {
+                effects.clearCaptureLayers()
+            }
             let resetWeather = renderer?.syncSnowTimeline(day:controller.washes.day,
                 epoch:controller.washEpoch,replay:controller.replayLocked) ?? false
             if let renderer, resetWeather || shownWeatherRevision != controller.weatherRevision || weatherInReplay != controller.replayLocked {

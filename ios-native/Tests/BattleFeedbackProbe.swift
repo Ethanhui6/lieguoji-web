@@ -5,13 +5,13 @@ import Foundation
 @main private enum BattleFeedbackProbe {
     static func main() {
         func state(_ day: Int, records: [BattleNotice]? = nil, status: String? = nil,
-                   siege: Bool = false, removed: String? = nil) -> GameState {
+                   siege: Bool = false, removed: String? = nil, travel: String = "halted") -> GameState {
             var frame = GameState(day: day, date: .init(year: 755, month: 12, day: 16),
                                   owners: [1, 1, 1, 1], labels: nil, nations: [], armies: [], wars: [],
                                   sieges: siege ? [.init(province: 2, nation: 1, progress: 0.6, attacker: 0)] : [], events: [])
             if let status {
                 frame.armies = [.init(id: "u", name: "守军", nation: 1, troops: 30, unit: "Infantry",
-                                     status: status, travel: "halted", province: 2, supplies: 60, morale: 70,
+                                     status: status, travel: travel, province: 2, supplies: 60, morale: 70,
                                      x: 13, y: 34, manual: false, destination: nil, mission: nil)]
             }
             if let removed {
@@ -29,10 +29,30 @@ import Foundation
                        .init(.eliminated, day: 3, province: 1, army: "z")]
         let summaries = BattleFeedback.summaries(records)
         precondition(summaries.map(\.title) == ["退却", "围城·突破", "全灭"])
+        precondition(summaries.map(\.breakthrough) == [false, true, false])
+        let outcome = BattleFeedback.Marker(key: "b", x: 0, y: 0, title: "突破", expires: 12, breakthrough: true)
+        precondition(outcome.arrivalOffset(at: 9) == nil && outcome.arrivalOffset(at: 10.1) != nil)
+        precondition(outcome.arrivalOffset(at: 10.3) == nil && outcome.arrivalOffset(at: 11.99) == nil)
+        let lens = MapCamera(centerX: 0, centerY: 0, scale: 2)
+        let arrow = BattleFeedback.Marker(key: "r", x: 1, y: 2, title: "退却", heading: SIMD2(1, 0))
+        precondition(arrow.caption(camera: lens) == "退却 →")
+        precondition(arrow.caption(camera: lens.oriented(heading: .pi/2, pitch: 0.4)) == "退却 ↓")
+        precondition(arrow.caption(camera: lens.oriented(heading: -.pi/4, pitch: 0.1)) == "退却 ↗")
+        precondition(outcome.caption(camera: lens) == "突破")
+        let urgent = BattleFeedback.urgentSieges([
+            .init(province: 0, nation: 1, progress: 1), .init(province: 9, nation: 1, progress: 0),
+            .init(province: 3, nation: 1, progress: 0.22), .init(province: 1, nation: 1, progress: 0.22),
+            .init(province: 2, nation: 1, progress: .nan), .init(province: 4, nation: 1, progress: 0.023)
+        ], provinceCount: 5)
+        precondition(urgent.map(\.province) == [4,1])
         let before = state(1, records: []), after = state(3, records: records)
         precondition(BattleFeedback.newRecords(from: before, to: after) == records)
         precondition(BattleFeedback.newRecords(from: after, to: after).isEmpty)
         precondition(BattleFeedback.newRecords(from: after, to: before).isEmpty)
+        let moving = state(1, status: "retreating", travel: "moving")
+        precondition(!BattleFeedback.changedRetreat(from: moving, to: moving))
+        precondition(BattleFeedback.changedRetreat(from: moving, to: state(2, status: "retreating")))
+        precondition(BattleFeedback.changedRetreat(from: moving, to: state(2)))
         let contact = state(1, status: "fighting")
         let retreat = state(2, status: "retreating", siege: true)
         precondition(BattleFeedback.newRecords(from: contact, to: retreat).map(\.kind) == [.siege, .retreat])

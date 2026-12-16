@@ -4,12 +4,12 @@ import LieguojiCore
 
 extension MapRenderer {
 
-    /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波、被合围断补给警示圈与宣战闪光全部打包进 GPU Instance Buffer，
+    /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波与被合围断补给警示圈打包进 GPU Instance Buffer，
     /// 同时将进攻箭线直接编织进三缓冲 `gpuArrowsPool`（彻底消灭大战期 CoreAnimation `CAShapeLayer` 卡顿）。
     func setGPUEffects(_ effects: MapEffects, encircledPoints: [SIMD2<Float>] = [], showArrows: Bool = true) {
         battleViewport.reset()
         var instances: [GPUFxInstance] = []
-        let cap = min(240, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + effects.flashes.count + encircledPoints.count)
+        let cap = min(240, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + encircledPoints.count)
         instances.reserveCapacity(cap)
 
         func stablePhase(_ key: String) -> Float {
@@ -63,15 +63,7 @@ extension MapRenderer {
                 params: SIMD4(3, 25.0, stablePhase(ld.key), 0.95)
             ))
         }
-        for fl in effects.flashes.prefix(24) {
-            guard fl.x.isFinite, fl.y.isFinite else { continue }
-            instances.append(GPUFxInstance(
-                worldPos: SIMD2(Float(fl.x), Float(fl.y)),
-                extra: SIMD2(fl.atlasStyle ? 1.0 : 0.0, 0),
-                color: SIMD4(Float(fl.r), Float(fl.g), Float(fl.b), 1.0),
-                params: SIMD4(4, 30.0, stablePhase(fl.id), 0.85)
-            ))
-        }
+        // 易主旗帜与回放涟漪由 EffectsView 限时显示，不能注册为持续请求下一帧的战况。
         // v38.5.8：被合围断供军团专属精致脉冲虚线合围口袋框（kind == 5，取代旧版刺眼粗红实圈）
         for (idx, pt) in encircledPoints.prefix(32).enumerated() {
             guard pt.x.isFinite, pt.y.isFinite else { continue }

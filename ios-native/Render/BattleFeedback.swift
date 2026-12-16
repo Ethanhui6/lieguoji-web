@@ -35,6 +35,57 @@ enum BattleFeedback {
         let y: Double
         let title: String
         var expires = Double.infinity
+        var minimumScale = 0.0
+        var heading: SIMD2<Float>? = nil
+        var breakthrough = false
+
+        func arrivalOffset(at now: Double) -> Double? {
+            guard breakthrough else { return nil }
+            let age = now - (expires - 2)
+            return age >= 0 && age < 0.28 ? age : nil
+        }
+
+        func caption(camera: MapCamera) -> String {
+            guard let heading else { return title }
+            let d = camera.screenDelta(Double(heading.x), Double(heading.y))
+            guard d.x.isFinite, d.y.isFinite, d.x != 0 || d.y != 0 else { return title }
+            // 八方标识跟随镜头的旋转和俯仰。只表达眼前这一小段行军。
+            let slope = 0.414213562373095
+            if abs(d.y) <= abs(d.x) * slope { return d.x > 0 ? "退却 →" : "退却 ←" }
+            if abs(d.x) <= abs(d.y) * slope { return d.y > 0 ? "退却 ↓" : "退却 ↑" }
+            if d.x > 0 { return d.y > 0 ? "退却 ↘" : "退却 ↗" }
+            return d.y > 0 ? "退却 ↙" : "退却 ↖"
+        }
+    }
+
+    /// 陆上进度是尚存城防。按剩余城防由低到高取前两城，同等时按州编号稳定选择。
+    static func urgentSieges(_ sieges: [GameState.Siege], provinceCount: Int) -> [GameState.Siege] {
+        var candidates = [GameState.Siege]()
+        for siege in sieges where siege.province >= 0 && siege.province < provinceCount
+            && siege.progress.isFinite && (0...1).contains(siege.progress) {
+            let index = candidates.firstIndex {
+                siege.progress < $0.progress || (siege.progress == $0.progress && siege.province < $0.province)
+            } ?? candidates.count
+            guard index < 2 else { continue }
+            candidates.insert(siege, at: index)
+            if candidates.count > 2 { candidates.removeLast() }
+        }
+        return candidates
+    }
+
+    /// 只需比对刚才仍在撤离的单位。重排时保守刷新，不拿相邻军团的方向接续。
+    static func changedRetreat(from before: GameState?, to after: GameState) -> Bool {
+        guard let before else { return true }
+        for i in before.armies.indices {
+            let old = before.armies[i]
+            guard old.status == "retreating", old.travel == "moving" else { continue }
+            guard after.armies.indices.contains(i) else { return true }
+            let current = after.armies[i]
+            if current.id != old.id || current.status != old.status || current.travel != old.travel ||
+               current.troops <= 0 || current.embarked != old.embarked || current.destination != old.destination ||
+               current.pathHash != old.pathHash { return true }
+        }
+        return false
     }
 
     static func newRecords(from before: GameState, to after: GameState) -> [BattleNotice] {
@@ -78,7 +129,7 @@ enum BattleFeedback {
 
     /// Multiple days can arrive in one update. Keep every distinct outcome at a place in time order,
     /// coalescing salvos and units rather than displaying the same "退却" label once per army.
-    static func summaries(_ records: [BattleNotice]) -> [(province: Int, title: String)] {
+    static func summaries(_ records: [BattleNotice]) -> [(province: Int, title: String, breakthrough: Bool)] {
         var order = [Int]()
         var groups = [Int: [BattleNotice.Kind]]()
         for item in records where item.province >= 0 {
@@ -101,7 +152,7 @@ enum BattleFeedback {
                 case .encircled: return "合围全歼"
                 }
             }
-            return (p, titles.joined(separator: "·"))
+            return (p, titles.joined(separator: "·"), kinds.contains(.breakthrough))
         }
     }
 }

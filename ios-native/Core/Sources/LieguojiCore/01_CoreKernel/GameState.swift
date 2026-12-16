@@ -446,6 +446,8 @@ public struct GameState: Codable, Equatable, Sendable {
         }
     }
     public var removedArmies: [ArmyRemoval]? = nil
+    /// Optional UI evidence. Missing on older and compact network frames. Never a source of orders or losses.
+    public var battleNotices: [BattleNotice]? = nil
     /// Persistent, bounded transfer events. Units keep their original identity
     /// and count. A terminal event is included only for a former recipient.
     public var mergeHistory: [ArmyRemoval]? = nil

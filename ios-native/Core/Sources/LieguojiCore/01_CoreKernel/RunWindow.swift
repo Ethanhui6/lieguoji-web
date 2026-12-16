@@ -217,6 +217,7 @@ public enum RunWindow {
                 let s = JS.object(); s.provinceId = JS.str(pid); s.controller = p.controller.clone(); s.attacker = JS.str(attacker); s.maximum = JS.num(m); s.resistance = JS.num(m); s.started = JS.num(tick); s.pulse = JS.num(tick)
                 r.occupation.sieges.push(s); siege = s
                 if !immediate {
+                    if appActiveHere { BattleNoticeJournal.record(r, .siege, province: pid) }
                     let battleReason = appActiveHere
                         ? "对军交锋与城防守备抵抗分别结算；援军抵达时可里应外合解围，城破后须击溃占领守备军方可光复。"
                         : "对军交锋和地区抵抗分别结算；每军独立计时，守军同时回补抵抗。"
@@ -290,6 +291,9 @@ public enum RunWindow {
                 }
                 let next = resolution.beneficiary
                 PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS.str(next)
+                if appActiveHere && !immediate && old != next {
+                    BattleNoticeJournal.record(r, .breakthrough, province: pid)
+                }
                 var detachInfo: (detachedTroops: Int, consolidationDays: Int) = (0, 0)
                 if appActiveHere {
                     // The army that broke the wall can differ from both the
@@ -669,12 +673,17 @@ public enum RunWindow {
                 border[pair.b, default: [:]][pair.a] = pair.area
             }
         }
+        var reportedContact = Set<String>()
         for c in casualties {
             guard let nat = nationOf[c.key] else { continue }
             if regimesActive, !c.fleet, let victim = armyKeys[c.key], let sources = contributors[c.key] {
                 let shares = ArmyLedger.shares(c.strength, by: sources)
                 let province = forceIndex[c.key].flatMap { provinceIndex(bridge, forces[$0].travel) }.flatMap {
                     provsArr.indices.contains($0) ? provsArr[$0].id.optionalString : nil
+                }
+                if let province, c.strength > 0, shares.contains(where: { armyKeys[$0.key] != nil }),
+                   reportedContact.insert(province).inserted {
+                    BattleNoticeJournal.record(r, .contact, province: province)
                 }
                 for share in shares {
                     let enemies = nationOf[share.key].map { [$0] } ?? []

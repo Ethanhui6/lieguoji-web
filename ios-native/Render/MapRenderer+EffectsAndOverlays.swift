@@ -7,6 +7,7 @@ extension MapRenderer {
     /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波、被合围断补给警示圈与宣战闪光全部打包进 GPU Instance Buffer，
     /// 同时将进攻箭线直接编织进三缓冲 `gpuArrowsPool`（彻底消灭大战期 CoreAnimation `CAShapeLayer` 卡顿）。
     func setGPUEffects(_ effects: MapEffects, encircledPoints: [SIMD2<Float>] = [], showArrows: Bool = true) {
+        battleViewport.reset()
         var instances: [GPUFxInstance] = []
         let cap = min(240, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + effects.flashes.count + encircledPoints.count)
         instances.reserveCapacity(cap)
@@ -95,6 +96,7 @@ extension MapRenderer {
                 let ex = Float(ar.ex), ey = Float(ar.ey)
                 let rawLen = hypot(ex - sx, ey - sy)
                 guard rawLen > 1e-3 else { continue }
+                battleViewport.includeArrow(SIMD2(sx, sy), SIMD2(cx, cy), SIMD2(ex, ey))
                 let shallowCol = SIMD3<Float>(Float(ar.shallow.0), Float(ar.shallow.1), Float(ar.shallow.2))
                 let deepCol = SIMD3<Float>(Float(ar.deep.0), Float(ar.deep.1), Float(ar.deep.2))
 
@@ -162,6 +164,7 @@ extension MapRenderer {
             gpuArrows = nil
         }
 
+        for instance in instances { battleViewport.include(instance.worldPos) }
         gpuFxCount = instances.count
         guard !instances.isEmpty else {
             gpuFxBuffer = nil

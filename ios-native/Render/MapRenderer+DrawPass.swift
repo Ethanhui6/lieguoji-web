@@ -579,7 +579,7 @@ extension MapRenderer {
                 borderSdf(sFlow, alpha: flowAlpha)
                 strategicFlowPool.recordRead(in: buffer)
             }
-            if let arrows = gpuArrows, arrows.count > 0, stage >= 0.95 {
+            if let arrows = gpuArrows, arrows.count > 0, stage >= 0.95, battleVisibility.arrows {
                 u.alpha = 0.94
                 encoder.setRenderPipelineState(gpuArrowPipeline)
                 encoder.setVertexBuffer(arrows.buffer, offset: 0, index: 0)
@@ -684,7 +684,7 @@ extension MapRenderer {
             }
 
             // 5.2. v16.3.0 / v38.9.6 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（受战场动画与精简动效开关控制）
-            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
+            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0, battleVisibility.effects {
                 encoder.setRenderPipelineState(gpuFxPipeline)
                 encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)

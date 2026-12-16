@@ -417,7 +417,7 @@ extension GameModel {
             let crewDrop = old.crew - f.crew
             guard hullDrop >= 2 || crewDrop >= 15 else { continue }
             if hits.count >= 10 { break }
-            let text = hullDrop >= 3 ? "−\(hullDrop)%舰体" : "−\(crewDrop)水兵"
+            let text = hullDrop >= 3 || crewDrop < 15 ? "−\(hullDrop)%舰体" : "−\(crewDrop)水兵"
             hits.append((x: f.x, y: f.y, text: text, naval: true))
         }
         if !hits.isEmpty { controller.onHits?(hits) }
@@ -819,10 +819,18 @@ extension GameModel {
         refreshWashes(previous: previous, next: next)
         refreshArmies()
         // v10.0.0：高速推演（≥8×）时将战争特效图层重建限频至 6Hz（0.16s），避免每帧重建几十个 CoreAnimation 箭头引发闪动与主线程尖峰！
-        let effectsGate: Double = (playing && speed >= 8) ? 0.16 : 0.0
-        if effectsGate <= 0 || !newEvents.isEmpty || (now - lastEffectsRefreshAt >= effectsGate) {
+        // Read the transient outcome journal before skipping a high-speed effects frame.
+        // Only changes in contact membership, not moving positions, bypass the regular throttle.
+        let reports = playing ? previous.map { BattleFeedback.newRecords(from: $0, to: next) } ?? [] : []
+        let contactChanged = previous?.contacts != next.contacts
+            || previous?.sieges.count != next.sieges.count
+            || previous?.armies.count != next.armies.count
+            || previous?.fleets?.count != next.fleets?.count
+        if BattleFeedback.needsRefresh(playing: playing, speed: speed, elapsed: now - lastEffectsRefreshAt,
+                                       newEvent: !newEvents.isEmpty, newEvidence: !reports.isEmpty,
+                                       contactsChanged: contactChanged) {
             lastEffectsRefreshAt = now
-            refreshEffects(previous: previous, newEvents: newEvents)
+            refreshEffects(previous: previous, newEvents: newEvents, reports: reports)
         }
         // 单步全部地图数据（疆域/墨晕/军团/特效/海港/天时）一次性原子合批提交至渲染层，彻底消除多轮重复 sync。
         controller.flushSync()
@@ -1081,7 +1089,7 @@ extension GameModel {
         controller.onHits?([(x: at.x, y: at.y, text: "+\(count) 军", naval: false)])
     }
 
-    private func refreshEffects(previous: GameState?, newEvents: [GameState.Event]) {
+    private func refreshEffects(previous: GameState?, newEvents: [GameState.Event], reports: [BattleNotice]) {
         guard let state, let map else { return }
         func rgb(_ n: Int) -> (Double, Double, Double) {
             let live = state.nations.indices.contains(n) ? state.nations[n].color : nil
@@ -1095,6 +1103,23 @@ extension GameModel {
             return map.meta.nations[n].culture
         }
         var e = MapEffects()
+        let feedbackEnabled = playing && !controller.sheetOpen && !controller.replayLocked
+            && controller.reveal >= 1 && controller.play.showArmies
+        if feedbackEnabled && controller.play.showBattleFloats {
+            let now = CACurrentMediaTime()
+            let summaries = BattleFeedback.summaries(reports)
+            for row in summaries where map.meta.provinces.indices.contains(row.province) {
+                let p = map.meta.provinces[row.province]
+                e.outcomes.append(.init(key: "outcome-\(row.province)", x: Double(p.x), y: Double(p.y),
+                                        title: row.title, expires: now + 2.0))
+            }
+            // Retain only unexpired messages. A later report at the same position supersedes the former.
+            let newKeys = Set(e.outcomes.map(\.key))
+            for old in controller.effects.outcomes where old.expires > now && !newKeys.contains(old.key) {
+                if e.outcomes.count >= 48 { break }
+                e.outcomes.append(old)
+            }
+        }
         // The original BattleSword plays between every pair of armies in contact; pairs at one
         // spot share a single animation.
         var spots = [String: (x: Double, y: Double, n: Double)]()
@@ -1186,7 +1211,12 @@ extension GameModel {
             e.battles.append(battle)
         }
         // A new clash on the map is felt (once per step).
-        if !Set(e.battles.map(\.key)).subtracting(controller.effects.battles.map(\.key)).isEmpty { GameFeel.shared.clash() }
+        if feedbackEnabled, let previous,
+           ((previous.contacts ?? []).isEmpty && !(state.contacts ?? []).isEmpty)
+            || ((previous.seaBattles ?? []).isEmpty && !(state.seaBattles ?? []).isEmpty)
+            || reports.contains(where: { $0.kind == .contact }) {
+            GameFeel.shared.clash()
+        }
         // One-shot bursts: an army destroyed, a state founded, a war declared (shockwave at the defender).
         e.bursts = controller.effects.bursts
         if let previous {
@@ -1218,14 +1248,20 @@ extension GameModel {
                 if !dup { noticeFloats.append((x: x, y: y, text: text, naval: naval)) }
             }
             for a in previous.armies where !alive.contains(a.id) {
-                let at = placed[a.id] ?? SIMD2(a.x, a.y)
-                let rec = departure(a.id, nation: a.nation, fleet: false)
-                let reason = rec?.reason ?? "combat"
+                guard let rec = departure(a.id, nation: a.nation, fleet: false) else { continue }
+                let reason = rec.reason
+                if reason == "combat" && !BattleFeedback.confirmedElimination(rec, records: reports) { continue }
+                var at = placed[a.id] ?? SIMD2(a.x, a.y)
+                if (reason == "combat" || reason == "encircled"), rec.province != a.province,
+                   map.meta.provinces.indices.contains(rec.province) {
+                    let p = map.meta.provinces[rec.province]
+                    at = SIMD2(Float(p.x), Float(p.y))
+                }
                 switch reason {
                 case "merged":
                     let c = rgb(a.nation)
                     e.bursts.append(.init(id: "m\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
-                    let shortTarget = (rec?.targetName ?? "").prefix(6)
+                    let shortTarget = (rec.targetName ?? "").prefix(6)
                     let label = shortTarget.isEmpty ? "合编主力" : "并入\(shortTarget)"
                     appendNotice(x: at.x, y: at.y, text: label, naval: false, cap: 4)
                 case "disbanded":
@@ -1237,20 +1273,21 @@ extension GameModel {
                 case "encircled":
                     let c = rgb(a.nation)
                     e.bursts.append(.init(id: "enc\(a.id)", x: Double(at.x), y: Double(at.y), kind: .encircled, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
-                    appendNotice(x: at.x, y: at.y, text: "合围全歼", naval: false, cap: 5)
                 case "starved":
                     fallen.append((a, "d\(a.id)", at, reason))
                     appendNotice(x: at.x, y: at.y, text: "断粮溃散", naval: false, cap: 5)
                 case "sunk":
                     fallen.append((a, "d\(a.id)", at, reason))
                     appendNotice(x: at.x, y: at.y, text: "渡海沉没", naval: true, cap: 5)
-                default:
+                case "combat", "rebel", "nuke":
                     fallen.append((a, "d\(a.id)", at, reason))
+                default: break
                 }
             }
             for a in state.armies {
                 guard let old = prior[a.id], a.reorganizing == true, old.reorganizing != true else { continue }
-                fallen.append((old, "d\(a.id)-\(state.day)", placed[a.id] ?? SIMD2(old.x, old.y), "combat"))
+                let at = placed[a.id] ?? SIMD2(old.x, old.y)
+                appendNotice(x: at.x, y: at.y, text: "重整", naval: false, cap: 4)
             }
             fallen.sort { $0.army.troops != $1.army.troops ? $0.army.troops < $1.army.troops : $0.id < $1.id }
             var groups = [(key: SIMD2<Int32>, members: [Int])]()
@@ -1277,7 +1314,8 @@ extension GameModel {
             let aliveFleets = Set((state.fleets ?? []).filter { $0.status != "lost" }.map(\.id))
             for f in (previous.fleets ?? []) where f.status != "lost" && !aliveFleets.contains(f.id) {
                 let c = rgb(f.nation)
-                if let transfer = departure(f.id, nation: f.nation, fleet: true), transfer.reason == "merged" {
+                let record = departure(f.id, nation: f.nation, fleet: true)
+                if let transfer = record, transfer.reason == "merged" {
                     let position = placed[f.id] ?? SIMD2(f.x, f.y)
                     e.bursts.append(.init(id: "fm\(f.id)-\(transfer.day)", x: Double(position.x), y: Double(position.y),
                                           kind: .merged, r: c.0, g: c.1, b: c.2, unit: "Fleet", culture: cultureOf(f.nation)))
@@ -1285,11 +1323,14 @@ extension GameModel {
                     appendNotice(x: position.x, y: position.y, text: "并入\(target)", naval: true, cap: 4)
                     continue
                 }
+                guard record?.reason == "sunk" || state.fleets?.contains(where: {
+                    $0.id == f.id && $0.nation == f.nation && $0.status == "lost"
+                }) == true else { continue }
                 var burst = MapEffects.Burst(id: "df-\(f.id)-\(state.day)", x: Double(f.x), y: Double(f.y), kind: .destroyed, r: c.0, g: c.1, b: c.2, unit: "Fleet", culture: cultureOf(f.nation))
                 burst.count = max(1, f.ships / 2)
                 e.bursts.append(burst)
             }
-            if !noticeFloats.isEmpty && controller.play.showBattleFloats && !controller.highSpeed {
+            if feedbackEnabled && !noticeFloats.isEmpty && controller.play.showBattleFloats && !controller.highSpeed {
                 controller.onHits?(noticeFloats)
             }
             for n in previous.nations.count..<max(previous.nations.count, state.nations.count) where n < map.meta.nations.count {

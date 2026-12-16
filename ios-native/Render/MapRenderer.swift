@@ -554,6 +554,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     let gpuFxPool = MapBufferPool()
     var gpuFxBuffer: MTLBuffer?
     var gpuFxCount: Int = 0
+    var battleViewport = BattleViewport()
+    var battleVisibility: (effects: Bool, arrows: Bool) {
+        battleViewport.visible(camera, size: lastViewportSize)
+    }
     let gpuAirPool = MapBufferPool()
     var gpuAirBuffer: MTLBuffer?
     var gpuAirCount: Int = 0
@@ -588,13 +592,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
     var activeEra: String = ""
     var hasActiveGPUAir: Bool {
-        (gpuAirCount > 0 && (hasAirbaseRings || flights.active)) || (gpuArrows?.count ?? 0) > 0
+        (gpuAirCount > 0 && (hasAirbaseRings || flights.active)) ||
+            ((gpuArrows?.count ?? 0) > 0 && battleVisibility.arrows)
     }
     var hasActiveGPUFx: Bool {
         if hasActiveGPUAir { return true }
         if display.reducedMapFX ?? false { return false }
         let battleOn = display.battleAnimations ?? true
-        return (battleOn && gpuFxCount > 0) || drawsWeather
+        return (battleOn && gpuFxCount > 0 && battleVisibility.effects) || drawsWeather
     }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?

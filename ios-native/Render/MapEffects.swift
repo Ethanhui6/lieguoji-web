@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import LieguojiCore
 
 /// Live war presentation drawn over the map with Core Animation (no per-frame work while the
@@ -75,6 +76,7 @@ struct MapEffects: Equatable {
         let key: String; let x: Double; let y: Double; let fx: Double; let fy: Double; let hasFire: Bool
         let r: Double; let g: Double; let b: Double
     }
+    var outcomes: [BattleFeedback.Marker] = []
     var battles: [Battle] = []
     var sieges: [Siege] = []
     var flashes: [Flash] = []
@@ -116,6 +118,11 @@ final class EffectsView: UIView {
     /// v38.9.7 战场代差提示样式：`chevron`（仅微标）/ `zoom`（近景无底小字）/ `off`（关闭）。
     var gapBadgeStyle: String = "zoom"
     /// v38.9.8 细分战场特效开关（均实时联动画面设置）。
+    var showCombatStatus = true
+    private var latestEffects = MapEffects()
+    private var combatMarkers = [BattleFeedback.Marker]()
+    private var combatLabels = [String: CATextLayer]()
+    private var expiryDeadline: Double?
     var showWarSmoke = true
     var showSiegeBurn = true
     var showPortBlockadeFX = true
@@ -199,7 +206,8 @@ final class EffectsView: UIView {
     }
 
     private var hasActiveLayers: Bool {
-        !activeFloats.isEmpty || !waves.isEmpty || !battleLayers.isEmpty || !clashLayers.isEmpty
+        !combatMarkers.isEmpty || !combatLabels.isEmpty || !activeFloats.isEmpty || !waves.isEmpty
+            || !battleLayers.isEmpty || !clashLayers.isEmpty
             || !siegeLayers.isEmpty || !flashLayers.isEmpty || !claimLayers.isEmpty || !burstLayers.isEmpty
             || !peaceLayers.isEmpty || !battleArrows.isEmpty || !geoArcLayers.isEmpty || !arrowLayers.isEmpty
             || !blockadeLayers.isEmpty || !landingLayers.isEmpty
@@ -250,7 +258,7 @@ final class EffectsView: UIView {
     func float(_ text: String, worldX: Double, worldY: Double, naval: Bool) {
         // 缩远全景（< 0.48×）与超高倍近观（≥ 2.2×）隐藏飘字，避免全卷缩略视图出现巨型白字叠压；交战高载上限收紧至 4 条。
         let maxFloats = highLoadCombat ? 3 : 6
-        guard !Energy.hot, let camera, camera.scale >= 0.48, camera.scale < 2.2, activeFloats.count < maxFloats, window != nil,
+        guard !isPaused, !Energy.hot, let camera, camera.scale >= 0.48, camera.scale < 2.2, activeFloats.count < maxFloats, window != nil,
               viewport.width > 0, viewport.height > 0 else { return }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
         let s = camera.toScreen(x: worldX, y: worldY, viewport: vp)
@@ -285,8 +293,12 @@ final class EffectsView: UIView {
         let fade = CAKeyframeAnimation(keyPath: "opacity"); fade.values = [0, 0.96, 0.96, 0]; fade.keyTimes = [0, 0.14, 0.68, 1]
         let pop = CAKeyframeAnimation(keyPath: "transform.scale"); pop.values = [0.82, 1.06, 1, 0.98]; pop.keyTimes = [0, 0.18, 0.36, 1]
         let g = CAAnimationGroup(); g.animations = [up, fade, pop]; g.duration = 1.45; g.fillMode = .forwards; g.isRemovedOnCompletion = false
-        l.opacity = 0
-        l.add(Self.calm(g), forKey: "float")
+        if UIAccessibility.isReduceMotionEnabled || !Self.battleAnimations {
+            l.opacity = 1
+        } else {
+            l.opacity = 0
+            l.add(Self.calm(g), forKey: "float")
+        }
         let id = UUID()
         activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.48) { [weak self, weak host] in
@@ -1181,6 +1193,98 @@ final class EffectsView: UIView {
         }
     }
 
+    /// Status text is independent of smoke, particles and timed animation layers. Keep the world
+    /// coordinates, then pick visible labels after each pan. An old off-screen result never replays.
+    private var combatPresentation: BattleFeedback.Presentation {
+        .init(visible: showCombatStatus, animations: Self.battleAnimations,
+              reduceMotion: UIAccessibility.isReduceMotionEnabled, smoke: showWarSmoke,
+              fire: showSiegeBurn, paused: isPaused)
+    }
+
+    private func prepareCombatMarkers(_ incoming: MapEffects, policy: BattleFeedback.Presentation) {
+        let now = CACurrentMediaTime()
+        var marks = [BattleFeedback.Marker]()
+        if policy.visible {
+            if policy.showOutcomes {
+                marks = incoming.outcomes.filter { $0.expires > now }
+            }
+            if policy.staticContacts {
+                for b in incoming.battles {
+                    marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
+                                       title: b.key.hasPrefix("s") ? "海战" : "交锋"))
+                }
+            }
+            if policy.staticSieges {
+                for s in incoming.sieges where !s.key.hasPrefix("port-") {
+                    marks.append(.init(key: "siege-" + s.key, x: s.x, y: s.y, title: "围城"))
+                }
+            }
+        }
+        combatMarkers = marks
+        if let next = marks.lazy.map(\.expires).filter(\.isFinite).min(), expiryDeadline != next {
+            expiryDeadline = next
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, next - now)) { [weak self] in
+                guard let self, self.expiryDeadline == next else { return }
+                self.expiryDeadline = nil
+                self.prepareCombatMarkers(self.latestEffects, policy: self.combatPresentation)
+                if let camera = self.camera { self.positionCombatMarkers(camera, viewport: self.viewport) }
+            }
+        }
+    }
+
+    private func positionCombatMarkers(_ camera: MapCamera, viewport: CGSize) {
+        guard !combatMarkers.isEmpty || !combatLabels.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let vp = (width: Double(viewport.width), height: Double(viewport.height))
+        let area = CGRect(origin: .zero, size: viewport).insetBy(dx: 6, dy: 6)
+        let cap = highLoadCombat ? 8 : 14
+        var keep = Set<String>()
+        var used = [(rect: CGRect, title: String)]()
+        let now = CACurrentMediaTime()
+        for mark in combatMarkers where showCombatStatus && mark.expires > now {
+            if keep.count >= cap { break }
+            let screen = camera.toScreen(x: mark.x, y: mark.y, viewport: vp)
+            guard screen.x.isFinite && screen.y.isFinite else { continue }
+            let anchor = CGPoint(x: screen.x, y: screen.y)
+            guard area.contains(anchor) else { continue }
+            let width = CGFloat(mark.title.count) * 13 + 12
+            var rect = CGRect(x: min(area.maxX - width, max(area.minX, anchor.x - width / 2)),
+                              y: anchor.y - 44, width: width, height: 20)
+            if rect.minY < area.minY { rect.origin.y = anchor.y + 22 }
+            if used.contains(where: { $0.rect.intersects(rect) && $0.title == mark.title }) { continue }
+            if used.contains(where: { $0.rect.intersects(rect) }) { rect.origin.y -= 24 }
+            guard area.contains(rect), !used.contains(where: { $0.rect.intersects(rect) }) else { continue }
+            used.append((rect.insetBy(dx: -2, dy: -1), mark.title))
+            keep.insert(mark.key)
+            let tag: CATextLayer
+            if let current = combatLabels[mark.key], current.name == mark.title {
+                tag = current
+            } else {
+                combatLabels[mark.key]?.removeFromSuperlayer()
+                tag = CATextLayer()
+                tag.name = mark.title
+                tag.alignmentMode = .center
+                tag.contentsScale = DisplayScreenMetrics.scale
+                tag.cornerRadius = GiltTokens.Radius.chip
+                tag.cornerCurve = .continuous
+                tag.backgroundColor = UIColor(Theme.commandSurface).cgColor
+                let font = UIFont(name: "TW-Kai-98_1", size: 13) ?? UIFont.boldSystemFont(ofSize: 13)
+                tag.string = NSAttributedString(string: mark.title, attributes: [
+                    .font: font, .foregroundColor: UIColor(Theme.onAccent), .baselineOffset: -2
+                ])
+                layer.addSublayer(tag)
+                combatLabels[mark.key] = tag
+            }
+            tag.frame = rect
+        }
+        for (key, item) in combatLabels where !keep.contains(key) {
+            item.removeFromSuperlayer()
+            combatLabels[key] = nil
+        }
+    }
+
     func set(_ incoming: MapEffects) {
         // v9.0.0：先按当前视锥预裁剪再严格限流上限，屏外战火零 CALayer 创建开销，大规模混战仍稳锁 60fps！
         let cullCam = camera
@@ -1193,8 +1297,12 @@ final class EffectsView: UIView {
         }
         let tCA = CACurrentMediaTime()
         defer { PerfLog.stages.record(.caCommit, ms: (CACurrentMediaTime() - tCA) * 1000) }
+        latestEffects = incoming
+        let policy = combatPresentation
+        prepareCombatMarkers(incoming, policy: policy)
         var effects = incoming
-        if !Self.battleAnimations {
+        if !policy.animate {
+            for burst in incoming.bursts where !seen.contains(burst.id) { markSeenImmediately(burst.id) }
             // 玩家关闭战场动画或开启精简模式时立即平滑退场全部战火、围城、占旗与回放涟漪层。
             effects.battles = []
             effects.sieges = []
@@ -1440,6 +1548,11 @@ final class EffectsView: UIView {
         let prevReduceMotion = self.reduceMotion
         guard effectsChanged || camera != prevCamera || viewport != prevViewport || reduceMotion != prevReduceMotion else { return }
         self.camera = camera; self.viewport = viewport; self.reduceMotion = reduceMotion
+        if reduceMotion != prevReduceMotion && !effectsChanged {
+            set(latestEffects)
+            return
+        }
+        positionCombatMarkers(camera, viewport: viewport)
         if !hasActiveLayers {
             pathLayoutCamera = nil
             return

@@ -1109,6 +1109,7 @@ public enum ArmyOrders {
         let retreat: Bool
         if case .move(_, let requested) = action { retreat = requested }
         else { retreat = a.fieldString("status") == "retreating" }
+        let startsRetreat = retreat && a.fieldString("status") != "retreating"
         let status = value.travel.status.asString
         if retreat && ["arrived", "halted"].contains(status) {
             // 仅在撤退并立即停驻/到达时才需安全核验，免除 99% 常规进军无谓重扫全图 548 支军队！
@@ -1118,6 +1119,9 @@ public enum ArmyOrders {
             a.status = JS(safe ? "idle" : "retreating")
         } else {
             a.status = JS(retreat ? "retreating" : "idle")
+        }
+        if startsRetreat && a.fieldString("status") == "retreating" && UnitKinds.enabled && r.regimes.enabled.isTruthy {
+            BattleNoticeJournal.record(r, .retreat, province: Daily.battleProvince(r, id: id, legacy: ""), army: id)
         }
         // Coordinated orders bypass the ordinary council's note(). Update the
         // receipt only after this exact move has passed arbitration and routing.

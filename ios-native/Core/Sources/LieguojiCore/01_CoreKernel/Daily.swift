@@ -528,7 +528,7 @@ public enum Daily {
     }
     /// A unit's registered province can outlive a crossing. Freeze only the
     /// current cell for the report, before retire() removes the travel row.
-    private static func battleProvince(_ r: JS, id: String, legacy: String) -> String {
+    static func battleProvince(_ r: JS, id: String, legacy: String) -> String {
         if !r.regimes.passages.isNull, r.regimes.passages[id].loaded.isTruthy { return "" }
         guard !r.armyPositions.isNull, !r.armyPositions.records.isNull else { return legacy }
         let record = r.armyPositions.records[id]
@@ -571,7 +571,14 @@ public enum Daily {
         entry.unit = JS(fleet ? "Fleet" : (r.units[id].optionalString ?? "Infantry"))
         let registered = army.provinceId.optionalString ?? ""
         let battle = !fleet && (reason == "combat" || reason == "encircled")
-        entry.provinceId = JS(battle ? battleProvince(r, id: id, legacy: registered) : registered)
+        let departureProvince = battle ? battleProvince(r, id: id, legacy: registered) : registered
+        entry.provinceId = JS(departureProvince)
+        // The retirement sweep can assign a fallback reason to an already destroyed unit.
+        // Only the actual combat resolution or a recorded encirclement may announce a wipeout.
+        if battle && (reason == "encircled" || (army.troops.asInt == 0 && army.fieldString("status") != "destroyed")) {
+            BattleNoticeJournal.record(r, reason == "encircled" ? .encircled : .eliminated,
+                                       province: departureProvince, army: id)
+        }
         entry.day = JS(day)
         entry.reason = JS(reason)
         if let targetName, !targetName.isEmpty { entry.targetName = JS(targetName) }

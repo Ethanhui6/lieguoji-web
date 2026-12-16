@@ -2176,12 +2176,13 @@ struct MapView: UIViewRepresentable {
                 }
             }
             let reducedFX = controller.display.reducedMapFX ?? false
+            let wantCombatStatus = controller.play.showArmies && (!controller.replayLocked || controller.replayShowFX)
             let wantBattleFX = !reducedFX && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
             let wantAmbientFX = !reducedFX && (controller.display.ambientMapFX ?? true)
             let wantWarArrows = (!reducedFX && controller.play.warArrows && !controller.replayLocked) || (controller.replayLocked && controller.replayShowFX)
             EffectsView.battleAnimations = wantBattleFX
             EffectsView.ambientFX = wantAmbientFX
-            if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows || wantBattleFX != shownBattleFX) {
+            if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows || wantBattleFX != shownBattleFX || effects.showCombatStatus != wantCombatStatus) {
                 if overlayTransformActive {
                     // v10.0.0：滑屏 GPU 变换期间严禁向已变换的 overlayCanvas 写入新屏幕坐标的特效箭头，松手后一次性原子提交！
                     deferredEffectsUpdate = true
@@ -2190,6 +2191,7 @@ struct MapView: UIViewRepresentable {
                     shownEncircledRevision = controller.encircledRevision
                     shownWarArrows = wantWarArrows
                     shownBattleFX = wantBattleFX
+                    effects.showCombatStatus = wantCombatStatus
                     effects.showArrows = wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
                     renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
@@ -2282,6 +2284,7 @@ struct MapView: UIViewRepresentable {
                 EffectsView.battleAnimations = !red && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
                 EffectsView.ambientFX = !red && (controller.display.ambientMapFX ?? true)
                 if !mapFrozenForSheet {
+                    effects.showCombatStatus = wantCombatStatus
                     effects.showWarSmoke = controller.display.showWarSmoke ?? true
                     effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
                     effects.showPortBlockadeFX = controller.display.showPortBlockadeFX ?? true

@@ -1832,6 +1832,7 @@ extension NativeEngine {
         var out = GameState(day: w.day.asInt, date: date, owners: owners, labels: labelBoxes, nations: nationRows, armies: armyRows, wars: wars, sieges: sieges, events: events)
         out.fleets = fleetRows; out.yards = yards; out.ports = ports; out.forts = forts; out.holy = holy
         if appTechActive {
+            out.battleNotices = BattleNoticeJournal.snapshot(r, provinces: pi)
             let records = regimesObj.closedPassages
             if !journeys.isEmpty || !previousJourneys.isEmpty || records.optionalArray?.isEmpty == false {
                 out.passages = PassageProjection.ledger(active: journeys, previous: previousJourneys,

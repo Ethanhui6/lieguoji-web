@@ -4,11 +4,8 @@ import ImageIO
 import UIKit
 import LieguojiCore
 
-/// 8K–16K 真实地球卫星地貌与水深 GPU 瓦片金字塔流式渲染器（v7.0）：
-/// - 读取 HotPack `ReliefTiles/{region}.lgtr` 索引二进制瓦片包（魔数 `"LGTR"`），
-///   零全量读入内存：仅按当前相机视口与缩放级别 `z = 0..4` 从磁盘随机偏移读取可见的 6–16 块 JPEG 瓦片；
-/// - 独立后台串行解码队列 + 48 块有界 LRU `MTLTexture` 显存池（峰值显存恒定 < 48 MB，主线程 120Hz 零卡顿）；
-/// - 缩放至 100× 近景时自动切至 z=3/z=4 级瓦片，山脉阴影、河流盆地与深海海沟纤毫毕现。
+/// Satellite relief for matching LGTR projections. Retain the archive index in memory
+/// and decode only the latest visible tiles on a single background worker.
 final class MapTileStreamer: @unchecked Sendable {
     static let shared = MapTileStreamer()
 
@@ -35,6 +32,7 @@ final class MapTileStreamer: @unchecked Sendable {
         let y: Float
         let w: Float
         let h: Float
+        let uvRect: SIMD4<Float>
     }
 
     private let lock = NSLock()
@@ -44,11 +42,13 @@ final class MapTileStreamer: @unchecked Sendable {
     private var textures: [UInt64: MTLTexture] = [:]
     private var lruStamps: [UInt64: UInt64] = [:]
     private var lruClock: UInt64 = 0
-    private var inflight: Set<UInt64> = []
-    private var cachedLoaderDeviceID: ObjectIdentifier?
-    private var cachedLoader: MTKTextureLoader?
-    /// v16.9.0：按真机物理内存动态收敛 GPU 瓦片纹理 LRU 上限（≤4GB 机 20 块、≤6GB 机 32 块、≥8GB 机 48 块），
-    /// 并自动响应 `didReceiveMemoryWarningNotification` 立即清空显存，峰值显存腰斩 ≥50%！
+    private var demand = ReliefTileDemand()
+    private var requiredKeys = Set<UInt64>()
+    private var activeRegion: String?
+    private var textureDevice: MTLDevice?
+    private var readyHandler: (@Sendable () -> Void)?
+    private var redrawScheduled: UInt64?
+    private static let tileMask: UInt64 = (1 << 40) - 1
     private let maxCachedTextures: Int = {
         let memGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
         if memGB <= 4 { return 20 }
@@ -57,8 +57,15 @@ final class MapTileStreamer: @unchecked Sendable {
     }()
     private var totalArchiveBytes: Int64 = 0
     private var totalTileCount: Int = 0
-    /// 后台解码并上传完新 GPU 瓦片后通知主线程重绘一次，确保静止镜头缩放停下后高清瓦片也能瞬间显现。
-    var onTileReady: (@Sendable () -> Void)?
+    var onTileReady: (@Sendable () -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return readyHandler }
+        set {
+            lock.lock()
+            cancelLocked()
+            readyHandler = newValue
+            lock.unlock()
+        }
+    }
 
     private init() {
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
@@ -71,6 +78,7 @@ final class MapTileStreamer: @unchecked Sendable {
 
     func evictHalfCache() {
         lock.lock()
+        cancelLocked()
         let dropCount = textures.count / 2
         if dropCount > 0 {
             let victims = lruStamps.sorted { $0.value < $1.value }.prefix(dropCount).map(\.key)
@@ -87,9 +95,26 @@ final class MapTileStreamer: @unchecked Sendable {
         (UInt64(z & 0xFF) << 32) | (UInt64(x & 0xFFFF) << 16) | UInt64(y & 0xFFFF)
     }
 
-    @inline(__always)
-    private static func cacheKey(regionId: UInt64, z: Int, x: Int, y: Int) -> UInt64 {
-        (regionId << 40) | tileKey(z: z, x: x, y: y)
+    private func cancelLocked() {
+        guard activeRegion != nil else { return }
+        activeRegion = nil
+        demand.invalidate()
+        requiredKeys.removeAll(keepingCapacity: true)
+        redrawScheduled = nil
+    }
+
+    func cancelVisibleRequests() {
+        lock.lock()
+        cancelLocked()
+        lock.unlock()
+    }
+
+    private func clearLocked() {
+        cancelLocked()
+        textures.removeAll()
+        lruStamps.removeAll()
+        lruClock = 0
+        textureDevice = nil
     }
 
     /// 扫描并挂载 `HotPackManager.rootURL/ReliefTiles/` 下全部 `.lgtr` 真实卫星地貌瓦片包（只读头部索引，耗时 < 2ms）。
@@ -144,10 +169,7 @@ final class MapTileStreamer: @unchecked Sendable {
         regionIds = nextIds
         totalArchiveBytes = bytesSum
         totalTileCount = tilesSum
-        textures.removeAll()
-        lruStamps.removeAll()
-        lruClock = 0
-        inflight.removeAll()
+        clearLocked()
         lock.unlock()
     }
 
@@ -169,27 +191,18 @@ final class MapTileStreamer: @unchecked Sendable {
         regionIds.removeAll()
         totalArchiveBytes = 0
         totalTileCount = 0
-        textures.removeAll()
-        lruStamps.removeAll()
-        lruClock = 0
-        inflight.removeAll()
-        cachedLoader = nil
-        cachedLoaderDeviceID = nil
+        clearLocked()
         lock.unlock()
     }
 
     func clearGPUCache() {
         lock.lock()
-        textures.removeAll()
-        lruStamps.removeAll()
-        lruClock = 0
-        inflight.removeAll()
-        cachedLoader = nil
-        cachedLoaderDeviceID = nil
+        clearLocked()
         lock.unlock()
     }
 
-    /// 根据当前相机视口返回立即可绘的 GPU 瓦片，并异步预热缺失的高倍率瓦片（未就绪时自动回落至已缓存的父级 z-1 瓦片，零闪烁）。
+    /// A partially covered viewport keeps the built-in relief until the root or all
+    /// requested cells are ready. Once there is coverage, swap each child independently.
     func visibleTiles(
         region: String,
         device: MTLDevice,
@@ -198,169 +211,179 @@ final class MapTileStreamer: @unchecked Sendable {
         mapWidth: Float,
         mapHeight: Float
     ) -> [VisibleTile] {
-        guard !region.isEmpty, viewport.width > 1, viewport.height > 1, mapWidth > 1, mapHeight > 1 else { return [] }
+        guard !region.isEmpty, viewport.width.isFinite, viewport.height.isFinite,
+              viewport.width > 1, viewport.height > 1, camera.scale.isFinite, camera.scale > 1e-4 else {
+            cancelVisibleRequests()
+            return []
+        }
+        let ext = camera.halfExtents(width: Double(viewport.width), height: Double(viewport.height))
         lock.lock()
-        guard let archive = archives[region], let regId = regionIds[region] else {
+        guard let archive = archives[region], let regId = regionIds[region],
+              let window = ReliefTileWindow(mapWidth: Double(mapWidth), mapHeight: Double(mapHeight),
+                                            centerX: camera.centerX, centerY: camera.centerY,
+                                            halfWidth: ext.x, halfHeight: ext.y, scale: camera.scale,
+                                            tileSize: archive.tileSize, maxZoom: archive.maxZoom) else {
+            cancelLocked()
             lock.unlock()
             return []
         }
-        lock.unlock()
+        if let old = textureDevice, ObjectIdentifier(old) != ObjectIdentifier(device) { clearLocked() }
+        if activeRegion != region { cancelLocked() }
+        activeRegion = region
+        textureDevice = device
 
-        let mw = Double(mapWidth), mh = Double(mapHeight)
-        let vw = Double(viewport.width), vh = Double(viewport.height)
-        guard camera.scale.isFinite, camera.scale > 1e-4, mw.isFinite, mh.isFinite, vw.isFinite, vh.isFinite else { return [] }
-        let ext = camera.halfExtents(width: vw, height: vh)
-        let tl = (x: camera.centerX - ext.x, y: camera.centerY - ext.y)
-        let br = (x: camera.centerX + ext.x, y: camera.centerY + ext.y)
-        guard tl.x.isFinite, tl.y.isFinite, br.x.isFinite, br.y.isFinite else { return [] }
-        let minX = max(0, min(mw, tl.x))
-        let maxX = max(0, min(mw, br.x))
-        let minY = max(0, min(mh, tl.y))
-        let maxY = max(0, min(mh, br.y))
-        guard maxX > minX, maxY > minY else { return [] }
-
-        // 按屏幕像素覆盖率选择最优金字塔层级 z = 0...min(10, archive.maxZoom)
-        let mapPxWidth = mw * camera.scale
-        let desiredGrid = max(1.0, min(1024.0, mapPxWidth / Double(max(128, archive.tileSize))))
-        let safeMaxZoom = max(0, min(10, archive.maxZoom))
-        let z = max(0, min(safeMaxZoom, Int(ceil(log2(desiredGrid)))))
-        let grid = 1 << z
-        let tileW = mw / Double(grid)
-        let tileH = mh / Double(grid)
-        guard tileW > 1e-6, tileH > 1e-6 else { return [] }
-
-        let tx0 = max(0, min(grid - 1, Int(floor(minX / tileW))))
-        let tx1 = max(0, min(grid - 1, Int(floor(max(0, maxX - 1e-4) / tileW))))
-        let ty0 = max(0, min(grid - 1, Int(floor(minY / tileH))))
-        let ty1 = max(0, min(grid - 1, Int(floor(max(0, maxY - 1e-4) / tileH))))
-        guard tx0 <= tx1, ty0 <= ty1 else { return [] }
-
+        let prefix = regId << 40
+        let hasRoot = archive.records[0] != nil
+        // Reserve a slot for the overview on very wide screens. Avoid decoding tiles
+        // that would evict another visible tile in a permanent redraw loop.
+        let overflow = window.cells.count > maxCachedTextures
+        let budget = overflow && hasRoot ? maxCachedTextures - 1 : maxCachedTextures
         var out = [VisibleTile]()
-        out.reserveCapacity((tx1 - tx0 + 1) * (ty1 - ty0 + 1))
-        var toRequest = [(cacheKey: UInt64, record: TileRecord)]()
-        var fallbackParents = Set<UInt64>()
+        out.reserveCapacity(window.cells.count)
+        var missing = [UInt64]()
+        var covered = true
+        var needsRoot = overflow && hasRoot
+        requiredKeys.removeAll(keepingCapacity: true)
 
-        lock.lock()
-        for ty in ty0...ty1 {
-            for tx in tx0...tx1 {
-                let cKey = Self.cacheKey(regionId: regId, z: z, x: tx, y: ty)
-                if let tex = textures[cKey] {
-                    lruClock &+= 1
-                    lruStamps[cKey] = lruClock
-                    out.append(VisibleTile(
-                        texture: tex,
-                        x: Float(Double(tx) * tileW),
-                        y: Float(Double(ty) * tileH),
-                        w: Float(tileW),
-                        h: Float(tileH)
-                    ))
-                } else {
-                    if let rec = archive.records[Self.tileKey(z: z, x: tx, y: ty)], !inflight.contains(cKey) {
-                        inflight.insert(cKey)
-                        toRequest.append((cKey, rec))
-                    }
-                    // 优雅回落：用最近的已缓存祖先瓦片垫底，彻底避免缩放黑块闪烁
-                    var pz = z - 1, px = tx >> 1, py = ty >> 1
-                    while pz >= 0 {
-                        let pKey = Self.cacheKey(regionId: regId, z: pz, x: px, y: py)
-                        if let pTex = textures[pKey] {
-                            if fallbackParents.insert(pKey).inserted {
-                                let pGrid = Double(1 << pz)
-                                let pw = mw / pGrid, ph = mh / pGrid
-                                out.append(VisibleTile(texture: pTex, x: Float(Double(px) * pw), y: Float(Double(py) * ph), w: Float(pw), h: Float(ph)))
-                            }
-                            break
-                        }
-                        if pz == 0, let rootRec = archive.records[Self.tileKey(z: 0, x: 0, y: 0)], !inflight.contains(pKey) {
-                            inflight.insert(pKey)
-                            toRequest.append((pKey, rootRec))
-                        }
-                        pz -= 1; px >>= 1; py >>= 1
-                    }
+        for cell in window.cells {
+            var target = cell
+            while archive.records[target.key] == nil, let parent = target.parent { target = parent }
+            var key = prefix | target.key
+            if requiredKeys.count < budget || requiredKeys.contains(key) {
+                if archive.records[target.key] != nil, requiredKeys.insert(key).inserted, textures[key] == nil {
+                    missing.append(key)
                 }
+            } else if hasRoot {
+                target = .root
+                key = prefix
             }
+            var source = target
+            while textures[key] == nil, let parent = source.parent {
+                source = parent
+                key = prefix | source.key
+            }
+            guard let texture = textures[key] else {
+                covered = false
+                needsRoot = hasRoot
+                continue
+            }
+            lruClock &+= 1
+            lruStamps[key] = lruClock
+            out.append(VisibleTile(texture: texture,
+                                   x: Float(Double(cell.x) * window.width), y: Float(Double(cell.y) * window.height),
+                                   w: Float(window.width), h: Float(window.height), uvRect: cell.uvRect(in: source)))
         }
+        if overflow && hasRoot { requiredKeys.insert(prefix) }
+        if needsRoot, textures[prefix] == nil, !missing.contains(prefix) {
+            missing.insert(prefix, at: 0)
+        }
+        let start = demand.replace(with: missing)
         lock.unlock()
-
-        if !toRequest.isEmpty {
-            decodeQueue.async { [weak self] in
-                guard let self else { return }
-                let devId = ObjectIdentifier(device)
-                let loader: MTKTextureLoader
-                if self.cachedLoaderDeviceID == devId, let existing = self.cachedLoader {
-                    loader = existing
-                } else {
-                    let created = MTKTextureLoader(device: device)
-                    self.cachedLoaderDeviceID = devId
-                    self.cachedLoader = created
-                    loader = created
-                }
-                var handles = [URL: FileHandle]()
-                defer { for fh in handles.values { try? fh.close() } }
-                var uploadedAny = false
-                for item in toRequest {
-                    let fh: FileHandle
-                    if let cached = handles[item.record.url] {
-                        fh = cached
-                    } else if let opened = try? FileHandle(forReadingFrom: item.record.url) {
-                        handles[item.record.url] = opened
-                        fh = opened
-                    } else {
-                        self.clearInflight([item.cacheKey])
-                        continue
-                    }
-                    do {
-                        guard item.record.length > 0 && item.record.length <= 16 * 1024 * 1024 else {
-                            self.clearInflight([item.cacheKey])
-                            continue
-                        }
-                        try fh.seek(toOffset: item.record.offset)
-                        guard let data = try fh.read(upToCount: Int(item.record.length)), !data.isEmpty else {
-                            self.clearInflight([item.cacheKey])
-                            continue
-                        }
-                        let tex = try loader.newTexture(data: data, options: [.SRGB: false, .generateMipmaps: false])
-                        self.storeTexture(tex, forKey: item.cacheKey)
-                        uploadedAny = true
-                    } catch {
-                        self.clearInflight([item.cacheKey])
-                    }
-                }
-                // v11.0.0 合并通知：一整批可见瓦片解码完毕后只触发 1 次主线程重绘（消除单次缩放 16 连重绘风暴）
-                if uploadedAny {
-                    self.lock.lock()
-                    let cb = self.onTileReady
-                    self.lock.unlock()
-                    if let cb {
-                        DispatchQueue.main.async { cb() }
-                    }
-                }
-            }
-        }
-        return out
+        if start { decodeQueue.async { [weak self] in self?.drain() } }
+        return covered ? out : []
     }
 
-    private func storeTexture(_ tex: MTLTexture, forKey key: UInt64) {
+    private struct Job {
+        let ticket: ReliefTileDemand.Ticket
+        let record: TileRecord
+        let device: MTLDevice
+    }
+
+    private func nextJob() -> Job? {
         lock.lock()
-        textures[key] = tex
-        inflight.remove(key)
+        defer { lock.unlock() }
+        while let ticket = demand.next() {
+            if let region = activeRegion, let device = textureDevice,
+               let record = archives[region]?.records[ticket.key & Self.tileMask] {
+                return Job(ticket: ticket, record: record, device: device)
+            }
+            _ = demand.finish(ticket)
+        }
+        return nil
+    }
+
+    // Keep handles and the Metal loader confined to the decoder. A pack can be replaced
+    // at the same URL, so even the open handle is scoped to the mount generation.
+    private func drain() {
+        var generation: UInt64?
+        var loader: MTKTextureLoader?
+        var file: (url: URL, handle: FileHandle)?
+        var changed: UInt64?
+        defer { try? file?.handle.close() }
+        while let job = nextJob() {
+            let ticket = job.ticket, record = job.record
+            if generation != ticket.generation {
+                try? file?.handle.close()
+                file = nil
+                generation = ticket.generation
+                loader = MTKTextureLoader(device: job.device)
+            }
+            let texture: MTLTexture? = autoreleasepool {
+                guard record.length > 0, record.length <= 16 * 1024 * 1024, let loader else { return nil }
+                if file?.url != record.url {
+                    try? file?.handle.close()
+                    file = nil
+                    guard let opened = try? FileHandle(forReadingFrom: record.url) else { return nil }
+                    file = (record.url, opened)
+                }
+                guard let handle = file?.handle else { return nil }
+                do {
+                    try handle.seek(toOffset: record.offset)
+                    guard let data = try handle.read(upToCount: Int(record.length)),
+                          data.count == Int(record.length) else { return nil }
+                    lock.lock()
+                    let needed = demand.needs(ticket)
+                    lock.unlock()
+                    guard needed else { return nil }
+                    return try loader.newTexture(data: data, options: [.SRGB: false, .generateMipmaps: false])
+                } catch {
+                    return nil
+                }
+            }
+            guard finish(ticket, texture: texture) else { continue }
+            if record.z == 0 { redraw(generation: ticket.generation) }
+            else { changed = ticket.generation }
+        }
+        if let changed { redraw(generation: changed) }
+    }
+
+    private func finish(_ ticket: ReliefTileDemand.Ticket, texture: MTLTexture?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard demand.finish(ticket), let texture else { return false }
+        textures[ticket.key] = texture
         lruClock &+= 1
-        lruStamps[key] = lruClock
-        while textures.count > maxCachedTextures {
-            if let victim = lruStamps.min(by: { $0.value < $1.value })?.key {
+        lruStamps[ticket.key] = lruClock
+        if textures.count > maxCachedTextures {
+            var victim: UInt64?
+            for (key, stamp) in lruStamps where !requiredKeys.contains(key) {
+                if let previous = victim, let prior = lruStamps[previous], prior <= stamp { continue }
+                victim = key
+            }
+            if let victim {
                 lruStamps.removeValue(forKey: victim)
                 textures.removeValue(forKey: victim)
-            } else {
-                break
             }
         }
-        lock.unlock()
+        return true
     }
 
-    private func clearInflight(_ keys: [UInt64]) {
+    /// Notify once for newly available base coverage and once for the final fine tiles.
+    /// Merge both if the main thread hasn't consumed the first notification yet.
+    private func redraw(generation: UInt64) {
         lock.lock()
-        for k in keys { inflight.remove(k) }
+        guard demand.generation == generation, redrawScheduled == nil else { lock.unlock(); return }
+        redrawScheduled = generation
         lock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.redrawScheduled == generation else { self.lock.unlock(); return }
+            self.redrawScheduled = nil
+            let handler = self.readyHandler
+            self.lock.unlock()
+            handler?()
+        }
     }
 
     @inline(__always)

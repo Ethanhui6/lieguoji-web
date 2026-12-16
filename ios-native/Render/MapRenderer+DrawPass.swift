@@ -492,12 +492,16 @@ extension MapRenderer {
                     for tile in tiles {
                         var q = QuadUniforms(origin: SIMD2(tile.x, tile.y), size: SIMD2(tile.w, tile.h))
                         encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+                        var crop = tile.uvRect
+                        encoder.setFragmentBytes(&crop, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
                         encoder.setFragmentTexture(tile.texture, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
                     }
                     if let noDepthState { encoder.setDepthStencilState(noDepthState) }
                     u.alpha = 1
                 }
+            } else {
+                MapTileStreamer.shared.cancelVisibleRequests()
             }
 
             // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）

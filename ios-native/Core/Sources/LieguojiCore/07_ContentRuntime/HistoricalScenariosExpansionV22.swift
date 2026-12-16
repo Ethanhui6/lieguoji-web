@@ -1071,8 +1071,8 @@ extension HistoricalScenarios {
             triggerYear: 1870, triggerMonth: 9, minDay: 45,
             title: "色当合围 · 皇帝蒙尘",
             headline: "德军钳形合围法军主力于默兹河谷，法兰西第二帝国风雨飘摇",
-            dateLabel: "1870年9月",
-            body: "随着德军攻入梅斯、斯特拉斯堡或深入法境，法军主力在色当陷入重炮合围。拿破仑三世的命运与巴黎第三共和国的诞生一触即发。",
+            dateLabel: "1870年9月2日",
+            body: "法国军队在色当陷入包围。九月二日，法军投降，拿破仑三世被俘。此后巴黎政局发生变化，首都是否会被围仍取决于战线。",
             effectSummary: "北德士气大振直扑巴黎；法兰西面临士气冲击与改制抉择",
             illustration: "scroll_verdun_1916",
             actorSpecId: "prussia_1870", targetSpecId: "france_1870",
@@ -1081,7 +1081,8 @@ extension HistoricalScenarios {
                 HistoricalEvents.Choice(title: "迫令割让阿尔萨斯议和", subtitle: "克制 · 尽早见好就收", isHistorical: false, effectCode: "cede:france_1870:prussia_1870:12|peace:prussia_1870:france_1870"),
             ],
             requiresEvent: "fp1870_moltke_rail_mobilization",
-            conditions: [.atWar("prussia_1870", "france_1870"), .anyOf([.occupiedRatio(attackerSpec: "prussia_1870", victimSpec: "france_1870", minRatio: 0.16), .controlsCity(specId: "prussia_1870", keywords: ["梅斯", "斯特拉斯堡"], minMatches: 1)])]
+            conditions: [.atWar("prussia_1870", "france_1870"), .anyOf([.occupiedRatio(attackerSpec: "prussia_1870", victimSpec: "france_1870", minRatio: 0.16), .controlsCity(specId: "prussia_1870", keywords: ["梅斯", "斯特拉斯堡"], minMatches: 1)])],
+            triggerDay: 2, requiresHistoricalChoice: true
         ),
         HistoricalEvents.EventSpec(
             id: "fp1870_rome_unification",
@@ -1116,7 +1117,8 @@ extension HistoricalScenarios {
                 HistoricalEvents.Choice(title: "维持南北联邦自治同盟", subtitle: "架空 · 保留巴伐利亚自治", isHistorical: false, effectCode: "rename:prussia_1870:德意志联邦帝国|gold:prussia_1870:1000"),
             ],
             requiresEvent: "fp1870_battle_of_sedan",
-            conditions: [.anyOf([.controlsCity(specId: "prussia_1870", keywords: ["巴黎"], minMatches: 1), .occupiedRatio(attackerSpec: "prussia_1870", victimSpec: "france_1870", minRatio: 0.32)])]
+            conditions: [.anyOf([.controlsCity(specId: "prussia_1870", keywords: ["巴黎"], minMatches: 1), .occupiedRatio(attackerSpec: "prussia_1870", victimSpec: "france_1870", minRatio: 0.32)])],
+            triggerDay: 18, requiresHistoricalChoice: true
         ),
         HistoricalEvents.EventSpec(
             id: "fp1870_black_sea_clauses",

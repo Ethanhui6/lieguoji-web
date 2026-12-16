@@ -17,7 +17,25 @@ enum HistoricalTransitions {
         return p
     }
 
+    private static let accessions: [String: (nation: String, from: String, heir: String)] = [
+        "v39_vc_01_queen_victoria": ("britain", "威廉四世", "维多利亚"),
+        "v642_vc_alexander": ("russia", "尼古拉一世", "亚历山大")
+    ]
+
     static func mismatch(_ r: JS, event: String) -> Bool {
+        if let seat = accessions[event], r.regimes.historicalScenarioId.optionalString == "victorian_1836",
+           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 {
+            guard let nid = HistoricalEvents.nationId(r, specId: seat.nation),
+                  leader(r, nid)?.identity.name.optionalString == seat.from else { return true }
+            let entry = r.regimes.historicalSuccessors[nid][0]
+            guard entry.name.optionalString == seat.heir, HistoricalRoster.eligible(r, entry) else { return true }
+            if let pid = entry.personId.safeOptionalInt, pid > 0 {
+                guard let person = People.person(r, pid), person.isAlive.isTruthy,
+                      person.stateId.safeOptionalInt == r.people.nations[nid].id.safeOptionalInt,
+                      person.identity.name.optionalString == seat.heir else { return true }
+            }
+            return false
+        }
         if r.regimes.historicalScenarioId.optionalString == "tang_755",
            (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 {
             return HistoricalTang.mismatch(r, event: event)
@@ -30,6 +48,13 @@ enum HistoricalTransitions {
     }
 
     static func onDecision(_ r: JS, event: String, historical: Bool) {
+        if historical, let seat = accessions[event], r.regimes.historicalScenarioId.optionalString == "victorian_1836",
+           !mismatch(r, event: event), let nation = HistoricalEvents.nationId(r, specId: seat.nation),
+           let incumbent = leader(r, nation) {
+            // A documented death, not a voluntary abdication. Reuse the actual heir.
+            People.die(r, incumbent, cause: "age")
+            return
+        }
         // A defection only releases the old tie after acceptance. Old saves may
         // still carry a forced vassal contract from the initial Chu–Han setup.
         if historical, r.regimes.historicalScenarioId.optionalString == "chu_han_206bce",

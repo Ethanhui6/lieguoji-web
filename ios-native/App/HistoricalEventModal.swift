@@ -592,9 +592,13 @@ struct HistoricalEventModalOverlay: View {
             || (modal.actorProvinces ?? 0) > 0 || (modal.targetProvinces ?? 0) > 0
     }
 
+    private var illustrationFits: Bool {
+        HistoricalEvents.illustrationFits(eventId: modal.id, key: modal.illustration)
+    }
+
     private var displayImage: UIImage? {
         // v18.1.0 零主线程磁盘/图像解码：仅做 O(1) NSCache 内存查表，未命中由 .task 后台解码
-        decodedImage ?? EventScrollImageCache.cached(modal.illustration)
+        illustrationFits ? (decodedImage ?? EventScrollImageCache.cached(modal.illustration)) : nil
     }
 
     private func armInputGuard() {
@@ -686,7 +690,7 @@ struct HistoricalEventModalOverlay: View {
         .onAppear {
             choosing = false
             armInputGuard()
-            if decodedImage == nil {
+            if illustrationFits && decodedImage == nil {
                 decodedImage = EventScrollImageCache.cached(modal.illustration)
             }
             withAnimation(.easeOut(duration: eventReduceMotion ? 0.10 : 0.21)) {
@@ -697,13 +701,18 @@ struct HistoricalEventModalOverlay: View {
         .onChange(of: modal.id) { _, _ in
             choosing = false
             armInputGuard()
-            decodedImage = EventScrollImageCache.cached(modal.illustration)
+            decodedImage = illustrationFits ? EventScrollImageCache.cached(modal.illustration) : nil
         }
         .onDisappear {
             guardTask?.cancel()
             guardTask = nil
         }
         .task(id: "\(modal.id)|\(modal.illustration)") {
+            guard illustrationFits else {
+                decodedImage = nil
+                loadingImage = false
+                return
+            }
             if let hit = EventScrollImageCache.cached(modal.illustration) {
                 decodedImage = hit
                 loadingImage = false

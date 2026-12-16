@@ -1508,7 +1508,7 @@ import LieguojiCore
         if let sc = options.historicalScenario {
             // v12.0.0：后台静默预拉取该剧本即将触发的前 8 张战史画卷（18KB/张），事件弹出 0ms 亮图！
             let upcomingIllustrations = HistoricalEvents.allEvents
-                .filter { $0.scenarioIds.contains(sc.id) }
+                .filter { $0.scenarioIds.contains(sc.id) && HistoricalEvents.illustrationFits(eventId: $0.id, key: $0.illustration) }
                 .prefix(8)
                 .map(\.illustration)
             EventScrollImageCache.prewarm(keys: upcomingIllustrations)

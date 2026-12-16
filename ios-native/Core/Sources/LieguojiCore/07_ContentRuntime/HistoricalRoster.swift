@@ -15,6 +15,7 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var birthDay: Int?
     /// 队列按在位前的姓名匹配本人，仅在实际继位时改用王号。
     public var accessionName: String?
+    public var accessionTitle: String?
     /// 只限制从未出场的人物。推演中已在场的人物沿用本局生死。
     public var deathYear: Int?
     /// 史实继任队列最早可用年，防止早亡连锁提前生成下一代。
@@ -298,7 +299,10 @@ public enum HistoricalRoster {
     }
 
     private static func applyAccession(_ r: JS, person: JS, entry: JS) {
-        if let title = entry.title.optionalString, !title.isEmpty { person.historicalTitle = JS(title) }
+        if let title = entry["accessionTitle"].optionalString ?? entry.title.optionalString, !title.isEmpty {
+            person.historicalTitle = JS(title)
+            person.identity.titleAtAccession = JS(title)
+        }
         guard let name = entry["accessionName"].optionalString, !name.isEmpty else { return }
         person.identity.name = JS(name)
         person.identity.regnalName = JS(name)
@@ -659,6 +663,7 @@ public enum HistoricalRoster {
         o.title = JS(spec.title)
         o.age = JS(spec.age)
         if let name = spec.accessionName { o["accessionName"] = JS(name) }
+        if let title = spec.accessionTitle { o["accessionTitle"] = JS(title) }
         if let year = spec.birthYear { o.birthYear = JS(year) }
         if let month = spec.birthMonth { o.birthMonth = JS(month) }
         if let day = spec.birthDay { o.birthDay = JS(day) }
@@ -746,13 +751,16 @@ public enum HistoricalRoster {
 
     /// 储位、宗室、侄嗣和收养不能单独证明亲生关系。只认明确的子女记载。
     static func establishesParent(_ note: String, name: String, title: String) -> Bool {
-        guard !["养子", "养女", "继子", "义子", "过继", "侄", "孙", "外甥"].contains(where: note.contains) else { return false }
-        let relation = String(note.prefix { !"，·（、".contains($0) })
+        // A surname such as 孙 or a middle dot in a full name is not a kinship term.
+        let relation = String(note.prefix { !"，（、".contains($0) })
         let child = ["嫡长子", "嫡子", "长子", "次子", "三子", "四子", "四男", "少子", "长女", "次女"]
-        if child.contains(relation) { return true }
-        let prefixes = [name, title].filter { !$0.isEmpty && $0.count > 1 }
-        guard prefixes.contains(where: { relation.hasPrefix($0) }) else { return false }
-        return (child + ["之子", "之女"]).contains { relation.hasSuffix($0) }
+        let words = child + ["之子", "之女"]
+        if child.contains(String(relation.prefix { $0 != "·" })) { return true }
+        return [name, title].contains { parent in
+            guard parent.count > 1, relation.hasPrefix(parent) else { return false }
+            let tail = relation.dropFirst(parent.count).prefix { $0 != "·" }
+            return words.contains(String(tail))
+        }
     }
 
     static func materializePerson(

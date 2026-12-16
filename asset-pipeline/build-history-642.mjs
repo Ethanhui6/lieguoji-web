@@ -8,8 +8,8 @@ import {reviseRegencies} from './history-regencies-642.mjs'
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ios-native')
 const dirs=['Resources/ContentPacks','Core/Sources/LieguojiCore/Resources/ContentPacks'].map(d=>path.join(root,d))
 const read=name=>fs.readFileSync(path.join(dirs[0],name))
-const build=Number(process.argv[2] || 638)
-if (!Number.isInteger(build) || build<634 || build>638) throw new Error('Expected a build from 634 to 638')
+const build=Number(process.argv[2] || 640)
+if (!Number.isInteger(build) || build<634 || build>640) throw new Error('Expected a build from 634 to 640')
 const manifest=JSON.parse(read('manifest.json'))
 const pack=JSON.parse(read('historical_scenarios_v39.json'))
 if(!read('historical_scenarios_v39.json').equals(fs.readFileSync(path.join(dirs[1],'historical_scenarios_v39.json')))) throw new Error('Scenario mirrors differ')
@@ -39,6 +39,11 @@ async function revise() {
   }
   if (build>=638) {
     const added=(await import('./history-alliances-642.mjs')).reviseAlliances(all,pack)
+    events.v23Events.push(...added)
+    all.push(...added)
+  }
+  if (build>=640) {
+    const added=(await import('./history-dates-642.mjs')).reviseDates(roster.scenarios,all,pack)
     events.v23Events.push(...added)
     all.push(...added)
   }

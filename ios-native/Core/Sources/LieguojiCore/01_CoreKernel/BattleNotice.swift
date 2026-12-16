@@ -62,7 +62,15 @@ enum BattleNoticeJournal {
     // Engines have independent run objects and can sample on different threads. The table never
     // retains a world. All mutable window state is protected by this lock.
     private final class Store: @unchecked Sendable {
-        let lock = NSLock()
+        private let lock = NSLock()
+
+        // The Linux Swift 5.10 Foundation used by CI lacks NSLock.withLock.
+        func synchronized<T>(_ body: () -> T) -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return body()
+        }
+
         var writes: UInt64 = 0
         var windows = [ObjectIdentifier: Window]()
     }
@@ -75,7 +83,7 @@ enum BattleNoticeJournal {
         let today = run.world.day.asInt
         let key = ObjectIdentifier(run)
         let entry = Entry(kind: kind, day: today, province: province, army: army)
-        store.lock.withLock {
+        store.synchronized {
             let w: Window
             if let cached = store.windows[key], cached.run === run, cached.day <= today {
                 w = cached
@@ -112,7 +120,7 @@ enum BattleNoticeJournal {
     static func snapshot(_ run: JS, provinces: [String: Int]) -> [BattleNotice]? {
         let key = ObjectIdentifier(run)
         let today = run.world.day.asInt
-        let entries: [Entry] = store.lock.withLock {
+        let entries: [Entry] = store.synchronized {
             guard let w = store.windows[key], w.run === run else { return [] }
             guard w.day <= today else {
                 store.windows.removeValue(forKey: key)

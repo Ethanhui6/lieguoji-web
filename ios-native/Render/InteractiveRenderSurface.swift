@@ -35,6 +35,7 @@ extension MapRenderer {
 final class InteractiveRenderSurface {
     private let worker = DispatchQueue(label: "lieguoji.map.acquire", qos: .userInteractive)
     private var pacer = InteractiveRenderPacer()
+    @MainActor var isAcquiring: Bool { pacer.isAcquiring }
     private var depth: MTLTexture?
     private var multisample: MTLTexture?
     private var enabled = false

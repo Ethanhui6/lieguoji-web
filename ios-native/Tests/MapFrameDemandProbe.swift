@@ -16,6 +16,8 @@ enum CATransaction {
 func CACurrentMediaTime() -> Double { 1 }
 final class FrameFixture {
     final class Surface {
+        var surface: Surface { self }
+        var isAcquiring = false
         var window: Int? = 1, metalLabels: Int? = 1, pinnedFrameTime: Double?
         var enableSetNeedsDisplay = true, presentsWithTransaction = false
         var isMotionAnimating = false, hasActiveGPUFx = false

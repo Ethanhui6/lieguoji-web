@@ -113,6 +113,37 @@ def source(ref):
         return "\n".join(parts + ["precondition(f.draws == 240 && f.link != nil)"])
     parts += [
         """precondition(initialGPU == 0 && controller.effects.flashes.isEmpty && f.draws == 0 && f.link == nil)
+        let paused = FrameFixture()
+        paused.startLink()
+        let startCamera = paused.camera
+        let finishCamera = MapCamera(centerX:1200, centerY:450, scale:12)
+        paused.animation = MapCameraFlight(from:startCamera, to:finishCamera, start:now,
+            duration:0.52, zoomAnchor:nil, tabletop:false, viewport:paused.viewport, bounds:paused.bounds)
+        paused.renderer?.isAcquiring = true
+        for _ in 0..<10 { now += 0.016; paused.run(1) }
+        precondition(paused.draws == 0 && paused.camera == startCamera)
+        let expected = paused.animation!.sample((1.0/24.0)/paused.animation!.duration,
+            viewport:paused.viewport, bounds:paused.bounds)
+        paused.renderer?.isAcquiring = false
+        now += 0.016
+        paused.run(1)
+        precondition(paused.draws == 1 && paused.camera == expected)
+        for _ in 0..<100 { now += 1.0/60.0; paused.run(1) }
+        precondition(paused.animation == nil && paused.camera == finishCamera && paused.settled == 1)
+        let held = FrameFixture()
+        held.startLink()
+        held.renderer?.isAcquiring = true
+        held.renderer?.isMotionAnimating = true
+        held.run(10)
+        precondition(held.draws == 0)
+        let manual = startCamera.panned(dx: 12, dy: 0)
+        held.pendingCamera = manual
+        held.run(1)
+        precondition(held.camera == manual && held.draws == 1)
+        held.renderer?.isAcquiring = false
+        held.run(1)
+        precondition(held.draws == 2)
+        print("PASS 160 ms wait, one bounded step, exact landing, direct touch priority and live motion")
         var live = first
         live.battles.append(.init(key:"contact", x:800, y:450))
         r.setGPUEffects(live)

@@ -1936,11 +1936,14 @@ struct MapView: UIViewRepresentable {
                 consumeGesture(pending)
                 return
             }
-            if let a = animation {
+            // Keep direct input above this branch. Automatic motion can wait for
+            // an outstanding drawable instead of laying out unseen intermediate poses.
+            let waiting = renderer?.surface.isAcquiring == true
+            if var a = animation {
                 pace(l, to: .full)
-                let x = max(0, min(1, (CACurrentMediaTime() - a.start) / max(0.001, a.duration)))
+                guard let x = a.progress(at: CACurrentMediaTime(), waiting: waiting) else { return }
                 let done = x >= 1
-                if done { animation = nil }
+                animation = done ? nil : a
                 let targetCam = a.sample(x, viewport: viewport, bounds: bounds)
                 if done {
                     settleLabels(cameraOverride: targetCam)
@@ -1950,13 +1953,18 @@ struct MapView: UIViewRepresentable {
                 return
             } else if isFlinging {
                 pace(l, to: .full)
+                guard !waiting else { return }
                 guard let next = panMotion.advance(camera, at: CACurrentMediaTime(), map: mapSize,
                                                    viewport: viewport, margin: scrollEdgeMargin) else { return }
                 if isFlinging { set(next, fastPan: true) }
                 else { settleLabels(cameraOverride: next) }
                 return
             }
-            switch contentDemand(revealing: revealing) {
+            // Metal labels and effects sample the live state when encoding starts.
+            // A new gesture, reveal or an idle tail must still reach the renderer.
+            let demand = contentDemand(revealing: revealing)
+            if waiting && !revealing && (demand == .motion || demand == .effect) { return }
+            switch demand {
             case .heldMotion:
                 needsMotionTail = true
                 pace(l, to: .full)

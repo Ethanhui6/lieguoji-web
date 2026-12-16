@@ -67,12 +67,29 @@ struct MapCameraFlight {
     let tabletop: Bool
 
     private let motion: SpringCameraKinematics?
+    private var lastSample: Double
+    private var elapsed = 0.0
+
+    /// Advance only on a frame the renderer can consume. A late drawable must
+    /// not turn 160 ms of missed callbacks into a single long camera jump.
+    /// The simulation clock and direct finger positions never use this clock.
+    mutating func progress(at now: Double, waiting: Bool) -> Double? {
+        guard now.isFinite, now > lastSample else { return nil }
+        let gap = now - lastSample
+        // A long suspension must not strand the camera halfway to its target.
+        if gap > 0.75 { return 1 }
+        guard !waiting else { return nil }
+        lastSample = now
+        elapsed += min(gap, 1.0 / 24.0)
+        return min(1, elapsed / max(0.001, duration))
+    }
 
     init(from: MapCamera, to: MapCamera, start: Double, duration: Double, zoomAnchor: CGPoint?,
          tabletop: Bool, viewport: (width: Double, height: Double), bounds: ClosedRange<Double>) {
         self.from = from
         self.to = to
         self.start = start
+        self.lastSample = start
         self.zoomAnchor = zoomAnchor
         self.tabletop = tabletop
         let plan = zoomAnchor == nil ? SpringCameraKinematics(

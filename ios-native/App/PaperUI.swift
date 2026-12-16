@@ -635,9 +635,9 @@ struct StatisticsSheet: View {
     @State private var filtered = PanelReading<RankSearch, [Int]?>()
     private struct Result: Sendable {
         let id = UUID()
-        let category: String
-        let world: UUID
-        let epoch: Int
+        let scope: StatisticsRead.Scope
+        let origin: [GameState.Nation]
+        let preview: Bool
         let date: String?
         let alive: Int
         let wars: Int
@@ -648,10 +648,29 @@ struct StatisticsSheet: View {
         let top: Double
     }
     @State private var result: Result?
+    @State private var failedRead: StatisticsRead?
+    @State private var retry: UInt64 = 0
+
+    private var request: StatisticsRead {
+        StatisticsRead(scope: .init(world: model.worldID, epoch: model.worldEpoch,
+                                    edit: model.statisticsEdit,
+                                    category: category), publishedDay: model.panelReadDay, retry: retry)
+    }
+
+    private func select(_ row: StatisticsRow, in source: Result?) {
+        guard let source, source.scope == request.scope, source.id == result?.id,
+              let nations = model.state?.nations,
+              StatisticsInstantProjection.canOpen(row, from: source.origin, now: nations) else { return }
+        GameFeel.shared.tap()
+        openNation(row.nation)
+    }
+
     @Namespace private var catPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let current = result.flatMap { $0.world == model.worldID && $0.epoch == model.worldEpoch && $0.category == category ? $0 : nil }
+        let pending = request
+        let current = result.flatMap { $0.scope == pending.scope ? $0 : nil }
+        let failed = failedRead == pending
         let rows = current?.rows ?? []
         let top = current?.top ?? 1
         let matches = search.isEmpty ? nil : filtered.read(RankSearch(query: search, resultID: current?.id)) {
@@ -663,7 +682,7 @@ struct StatisticsSheet: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "",
-                               subtitle: current?.date ?? model.state?.dateText, seal: "奏折")
+                               subtitle: current?.date ?? model.state?.dateText, seal: current?.preview == true ? "总分" : "奏折")
                     .padding(.bottom, 14)
                 categoryPicker
                     .padding(.bottom, 14)
@@ -681,26 +700,34 @@ struct StatisticsSheet: View {
                 }
                 LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count)
                     .padding(.bottom, 14)
-                if current == nil {
+                if failed {
+                    Button { retry &+= 1 } label: {
+                        Text(current == nil ? "排行读取失败，点此重试" : "明细读取失败，保留上次结果。点此重试")
+                            .font(Theme.caption).foregroundStyle(Theme.tealInk)
+                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow).padding(.horizontal, Theme.Layout.pageInset)
+                } else if current == nil {
                     ProgressView().controlSize(.small)
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .accessibilityLabel("正在读取排行")
-                } else if podiumCount > 0 {
+                }
+                if podiumCount > 0 {
                     GiltBarChart(items: current?.chart ?? [], chartHeight: 84) { picked in
                         guard let rank = Int(picked.id.prefix { $0 != "-" }), rows.indices.contains(rank) else { return }
-                        let nation = rows[rank].nation
-                        if nation >= 0 { openNation(nation) }
+                        select(rows[rank], in: current)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                     .padding(.bottom, 14)
-                    podiumStrip(rows: rows, top: top)
+                    podiumStrip(rows: rows, top: top, source: current)
                         .padding(.horizontal, Theme.Layout.pageInset)
                         .padding(.bottom, 14)
                         .transition(.opacity)
                 }
                 // 让滚动容器直接管理每一行，避免把整榜当成一个需要一次测量、裁切和入场的卡片。
                 ForEach(shownRows, id: \.self) { i in
-                    rankEntry(rows[i], rank: i, top: top, first: i == shownRows.first, last: i == shownRows.last)
+                    rankEntry(rows[i], source: current, rank: i, top: top, first: i == shownRows.first, last: i == shownRows.last)
                 }
                 if current != nil && positions.isEmpty {
                     Group2 {
@@ -716,23 +743,52 @@ struct StatisticsSheet: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: model.worldID) { _, _ in search = "" }
-        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\(model.panelReadDay)") {
-            let requested = category
-            let world = model.worldID
-            let epoch = model.worldEpoch
-            let state = model.state
-            let map = requested == "wars" ? model.map : nil
-            let rows: [StatisticsRow] = requested == "wars" ? [] : await model.statistics(requested)
-            guard !Task.isCancelled else { return }
-            let next = await Self.prepare(requested, world: world, epoch: epoch, state: state, map: map, rows: rows)
-            guard !Task.isCancelled, category == requested, model.worldID == world, model.worldEpoch == epoch else { return }
-            result = next
+        .onChange(of: model.worldEpoch) { _, _ in search = "" }
+        .task(id: pending) {
+            await readBoard(pending)
         }
     }
 
-    /// 各项来自同一份读取。战争排序、图表文字和汇总离开主线程，只向抽屉发布一次。
-    nonisolated private static func prepare(_ requested: String, world: UUID, epoch: Int, state: GameState?,
-                                             map: WorldMap?, rows: [StatisticsRow]) async -> Result {
+    @MainActor
+    private func readBoard(_ pending: StatisticsRead) async {
+        guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+        let scope = pending.scope
+        let state = model.state
+        let localWars = scope.category == "wars"
+        let map = localWars ? model.map : nil
+
+        // Only the first usable board needs a provisional ranking. During
+        // playback keep the dated detail on screen instead of flashing twice.
+        if scope.category == "power", result?.scope != scope, let state,
+           let first = await Self.initialPower(scope, state: state) {
+            guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+            result = first
+        }
+        let reply: [StatisticsRow]? = localWars ? [] : await model.statistics(scope.category)
+        guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+        guard let rows = reply,
+              scope.category != "power" || !rows.isEmpty || state?.nations.contains(where: { $0.alive }) != true else {
+            failedRead = pending
+            return
+        }
+        let end = localWars ? state?.dateText : model.state?.dateText
+        let updated = await Self.prepare(scope, state: state, map: map, rows: rows,
+                                         date: StatisticsRead.period(start: state?.dateText, end: end))
+        guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
+        failedRead = nil
+        result = updated
+    }
+
+    nonisolated private static func initialPower(_ scope: StatisticsRead.Scope, state: GameState) async -> Result? {
+        guard let rows = StatisticsInstantProjection.power(state.nations), !Task.isCancelled else { return nil }
+        return await prepare(scope, state: state, map: nil, rows: rows, date: state.dateText, preview: true)
+    }
+
+    /// 汇总、排名和图表一次发布，搜索只访问当前这份榜。
+    nonisolated private static func prepare(_ scope: StatisticsRead.Scope, state: GameState?,
+                                             map: WorldMap?, rows: [StatisticsRow], date: String?,
+                                             preview: Bool = false) async -> Result {
+        let requested = scope.category
         let next = requested == "wars" ? currentWars(state, map) : rows
         let displayed = StatisticsRow.podiumCount(category: requested, count: next.count, searching: false)
         let chart = next.prefix(displayed == 0 ? 0 : 7).enumerated().map { idx, row in
@@ -741,7 +797,7 @@ struct StatisticsSheet: View {
             return GiltBarChartItem(id: "\(idx)-\(row.nation)", label: String(row.name.prefix(3)),
                                     value: abs(row.value), displayValue: String(compact.prefix(6)), highlighted: idx == 0)
         }
-        return Result(category: requested, world: world, epoch: epoch, date: state?.dateText,
+        return Result(scope: scope, origin: state?.nations ?? [], preview: preview, date: date,
                       alive: state?.nations.lazy.filter(\.alive).count ?? 0,
                       wars: state?.wars.count ?? 0, armies: state?.armies.count ?? 0,
                       positions: Array(next.indices), chart: chart, rows: next,
@@ -794,17 +850,14 @@ struct StatisticsSheet: View {
         }
     }
 
-    private func rankEntry(_ row: StatisticsRow, rank i: Int, top: Double, first: Bool, last: Bool) -> some View {
+    private func rankEntry(_ row: StatisticsRow, source: Result?, rank i: Int, top: Double, first: Bool, last: Bool) -> some View {
         let frac = abs(row.value) / top
         let radius = GiltTokens.Radius.card
         let shape = UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
                                            bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0,
                                            style: .continuous)
         return Button {
-            if row.nation >= 0 {
-                GameFeel.shared.tap()
-                openNation(row.nation)
-            }
+            select(row, in: source)
         } label: {
             HStack(spacing: 12) {
                 Text(ChineseNumeral.of(i + 1))
@@ -860,7 +913,7 @@ struct StatisticsSheet: View {
     }
 
     @ViewBuilder
-    private func podiumStrip(rows: [StatisticsRow], top: Double) -> some View {
+    private func podiumStrip(rows: [StatisticsRow], top: Double, source: Result?) -> some View {
         let medals: [(rank: Int, label: String, color: Color, lift: CGFloat)] = [
             (1, "榜眼", Theme.tealInk, 0),
             (0, "魁首", Theme.goldDeep, 10),
@@ -872,10 +925,7 @@ struct StatisticsSheet: View {
                 let tint = row.color.map { Names.color($0) } ?? m.color
                 let share = min(1, max(0.08, abs(row.value) / max(1, top)))
                 Button {
-                    if row.nation >= 0 {
-                        GameFeel.shared.tap()
-                        openNation(row.nation)
-                    }
+                    select(row, in: source)
                 } label: {
                     Group2 {
                         VStack(spacing: 6) {

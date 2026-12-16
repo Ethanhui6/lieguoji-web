@@ -553,9 +553,10 @@ extension GameModel {
         guard epoch == worldEpoch else { return "已切换对局。" }
         return await finish(result)
     }
-    func statistics(_ category: String) async -> [StatisticsRow] {
-        guard !Task.isCancelled, let data = await native.statistics(category), !Task.isCancelled else { return [] }
-        return (await Self.decode([StatisticsRow].self, from: data)) ?? []
+    /// Preserve a failed or cancelled read separately from a genuine empty category.
+    func statistics(_ category: String) async -> [StatisticsRow]? {
+        guard !Task.isCancelled, let data = await native.statistics(category), !Task.isCancelled else { return nil }
+        return await Self.decode([StatisticsRow].self, from: data)
     }
 
     func cachedFinanceInfo(_ index: Int, maxAgeDays: Int = 15) -> FinanceOverview? {

@@ -52,7 +52,11 @@ final class InteractiveRenderSurface {
     }
     private var canPresent: (() -> Bool)?
 
-    @MainActor func configure(_ view: MTKView, allowed: @escaping () -> Bool) {
+    private var beforeEncoding: (@MainActor () -> Void)?
+
+    @MainActor func configure(_ view: MTKView, beforeEncoding: @escaping @MainActor () -> Void,
+                              allowed: @escaping () -> Bool) {
+        self.beforeEncoding = beforeEncoding
         guard view.layer is CAMetalLayer, view.depthStencilPixelFormat == .depth16Unorm,
               view.colorPixelFormat == .bgra8Unorm, [1, 2].contains(view.sampleCount) else { return }
         canPresent = allowed
@@ -166,6 +170,9 @@ final class InteractiveRenderSurface {
                         view.setNeedsDisplay()
                         return
                     }
+                    // Only the live owner of a matching, usable drawable takes
+                    // the latest touch. Resize/discard/retry leave it pending.
+                    self.beforeEncoding?()
                     let resourceWait = acquired - began
                     renderer.encodeFrame(in: view, pass: pass, drawable: drawable, buffer: buffer,
                                          probe: probe, started: resumed, wait: resourceWait,

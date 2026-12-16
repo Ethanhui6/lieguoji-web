@@ -145,6 +145,7 @@ struct MapView: UIViewRepresentable {
         private var isDrawingInline = false
         /// VSync 手势合帧缓冲：120Hz 触控事件先累积到 pendingCamera，统一在 CADisplayLink 每帧提交 1 次原子同事务渲染。
         private var pendingCamera: MapCamera?
+        private var preparingDrawable = false
         private var pendingPurePan = false
         private var gestureCamera: MapCamera { pendingCamera ?? camera }
         private var fingerDragging: Bool { pinching || panning || rotating }
@@ -484,7 +485,9 @@ struct MapView: UIViewRepresentable {
             mtkView.delegate = renderer
             renderer?.captureView = mtkView
             if let renderer, renderer.metalLabels != nil {
-                renderer.surface.configure(mtkView) { [weak self] in
+                renderer.surface.configure(mtkView, beforeEncoding: { [weak self] in
+                    self?.consumeGestureForDrawable()
+                }) { [weak self] in
                     guard let self else { return false }
                     return self.canPresent && !self.presentationSuspended &&
                         self.controller.isSyncOwner(self, worldID: self.worldID)
@@ -1119,7 +1122,7 @@ struct MapView: UIViewRepresentable {
             }
             CATransaction.commit()
 
-            if !mapFrozenForSheet && !wantsAtomicDraw {
+            if !mapFrozenForSheet && !wantsAtomicDraw && !preparingDrawable {
                 requestAsyncMetalRedraw(force: pureMetalLabels || cameraMoving || forceSync || forceAsyncRedraw)
             }
             if !cameraMoving && mtk.presentsWithTransaction {
@@ -1804,6 +1807,14 @@ struct MapView: UIViewRepresentable {
             commitGestureSample()
             set(pending, fastPan: pan)
         }
+        private func consumeGestureForDrawable() {
+            guard canPresent, let pending = pendingCamera else { return }
+            // This frame is about to encode. Update overlays and the camera
+            // together without waking another draw for the exact same pose.
+            preparingDrawable = true
+            defer { preparingDrawable = false }
+            consumeGesture(pending)
+        }
         private func wakeForGesture() {
             guard canPresent, let pending = pendingCamera else { return }
             if animation != nil { stopMotion() }
@@ -1817,7 +1828,9 @@ struct MapView: UIViewRepresentable {
             let waking = link == nil || linkPace != .full
             startLink()
             if let link { pace(link, to: .full) }
-            if waking && !isDrawingInline { consumeGesture(pending) }
+            if waking && !isDrawingInline && renderer?.surface.isAcquiring != true {
+                consumeGesture(pending)
+            }
         }
         private func startLink() {
             guard link == nil, canPresent else { return }
@@ -1960,14 +1973,14 @@ struct MapView: UIViewRepresentable {
                 return
             }
             let revealing = advanceReveal()
+            let waiting = renderer?.surface.isAcquiring == true
             if let pending = pendingCamera {
                 pace(l, to: .full)
-                consumeGesture(pending)
+                // Gesture recognizers accumulate against pendingCamera.
+                // Sample it at the next usable drawable, even between ticks.
+                if !waiting { consumeGesture(pending) }
                 return
             }
-            // Keep direct input above this branch. Automatic motion can wait for
-            // an outstanding drawable instead of laying out unseen intermediate poses.
-            let waiting = renderer?.surface.isAcquiring == true
             if var a = animation {
                 pace(l, to: .full)
                 guard let x = a.progress(at: CACurrentMediaTime(), waiting: waiting) else { return }

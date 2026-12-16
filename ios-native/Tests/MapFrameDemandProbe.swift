@@ -36,6 +36,7 @@ final class FrameFixture {
     var animation: MapCameraFlight?
     var panMotion = MapPanMotion()
     var pendingCamera: MapCamera?, pendingPurePan = false, firstGestureSample: Double?
+    var preparingDrawable = false, layouts = 0
     var link: CADisplayLink?, drift: CADisplayLink?, appliedFrameRange: Int?
     var linkPace = Pace.full, driftFrame = 0, velocity = CGPoint.zero
     var mapFrozenForSheet = false, isFlinging = false, fingerDragging = false, isDrawingInline = false
@@ -59,7 +60,8 @@ final class FrameFixture {
     }
     func set(_ value: MapCamera, sync: Bool = false, skipLabels: Bool = false, fastPan: Bool = false) {
         camera = value.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-        draws += 1
+        layouts += 1
+        if !preparingDrawable { draws += 1 }
     }
     func run(_ ticks: Int, legacy: Bool, drifting: Bool = false) {
         for _ in 0..<ticks {
@@ -121,6 +123,33 @@ final class FrameFixture {
         precondition(moving.draws == 240 && moving.camera.centerX > 800)
         print("edgeDrift ticks=240->1 redraws=240->0 liveDrift=240")
 
+        let blocked = FrameFixture()
+        blocked.fingerDragging = true
+        let initial = blocked.camera
+        blocked.renderer?.isAcquiring = true
+        for step in 1...30 {
+            blocked.pendingCamera = initial.panned(dx: Double(step), dy: 3)
+            blocked.wakeForGesture()
+            blocked.run(1, legacy: false)
+        }
+        precondition(blocked.layouts == 0 && blocked.draws == 0 && blocked.camera == initial)
+        blocked.mapFrozenForSheet = true
+        blocked.consumeGestureForDrawable()
+        precondition(blocked.pendingCamera != nil && blocked.layouts == 0)
+        blocked.mapFrozenForSheet = false
+        blocked.renderer?.isAcquiring = false
+        blocked.pendingCamera = initial.panned(dx: 31, dy: 4)
+        blocked.consumeGestureForDrawable()
+        blocked.consumeGestureForDrawable()
+        precondition(blocked.layouts == 1 && blocked.draws == 0 && !blocked.preparingDrawable)
+        precondition(blocked.camera == initial.panned(dx: 31, dy: 4) && blocked.pendingCamera == nil)
+        blocked.renderer?.isAcquiring = true
+        blocked.pendingCamera = initial.panned(dx: 32, dy: 5)
+        blocked.run(1, legacy: false)
+        blocked.renderer?.isAcquiring = false
+        blocked.run(1, legacy: false)
+        precondition(blocked.draws == 1 && blocked.layouts == 2 && blocked.pendingCamera == nil)
+        print("PASS 31 gesture updates, 1 layout, no redundant draw, hidden surface and retry")
         let f = FrameFixture()
         f.fingerDragging = true
         let start = f.camera

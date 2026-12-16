@@ -6,7 +6,7 @@ final class HistoryRosterContent632Tests: XCTestCase {
     func testOfficialRowsByCountryAndHistoricalDate() throws {
         let all = HistoricalRoster.scenarios
         XCTAssertEqual(all.count, 38)
-        XCTAssertEqual(all.values.reduce(0) { $0 + $1.count }, 537)
+        XCTAssertEqual(all.values.reduce(0) { $0 + $1.count }, 538)
         for (id, nations) in all {
             XCTAssertEqual(Set(nations.map { $0.nationIndex }), Set(nations.indices), id)
             var seen = [String: Int]()

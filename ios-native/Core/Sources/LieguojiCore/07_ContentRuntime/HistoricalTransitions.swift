@@ -18,6 +18,10 @@ enum HistoricalTransitions {
     }
 
     static func mismatch(_ r: JS, event: String) -> Bool {
+        if r.regimes.historicalScenarioId.optionalString == "tang_755",
+           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 {
+            return HistoricalTang.mismatch(r, event: event)
+        }
         guard let change = changes[event], r.regimes.historicalScenarioId.optionalString == "sengoku_1560",
               (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return false }
         guard let nid = HistoricalEvents.nationId(r, specId: change.spec),
@@ -26,6 +30,10 @@ enum HistoricalTransitions {
     }
 
     static func onDecision(_ r: JS, event: String, historical: Bool) {
+        if historical, r.regimes.historicalScenarioId.optionalString == "tang_755" {
+            HistoricalTang.onDecision(r, event: event)
+            return
+        }
         guard historical, let change = changes[event],
               r.regimes.historicalScenarioId.optionalString == "sengoku_1560",
               !mismatch(r, event: event), let nid = HistoricalEvents.nationId(r, specId: change.spec),
@@ -102,6 +110,10 @@ enum HistoricalTransitions {
         HistoricalRoster.admitDueNotables(r)
         guard HistoricalEvents.isHistoricalRoute(r) else { return }
         let scene = r.regimes.historicalScenarioId.optionalString
+        if scene == "tang_755" {
+            HistoricalTang.advance(r, year: year, month: month, day: day)
+            return
+        }
         if scene == "ww2_eve_1936", year == 1936 {
             if (month, day) == (1, 24) {
                 cabinet(r, from: "皮埃尔·赖伐尔", to: "阿尔贝·萨罗")

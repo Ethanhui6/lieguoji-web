@@ -518,7 +518,9 @@ public enum HistoricalEvents {
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 
     public static func isProjection(eventId: String) -> Bool {
-        eventById[eventId]?.scenarioIds.contains("modern_2025") == true
+        guard let event = eventById[eventId] else { return false }
+        return event.scenarioIds.contains("modern_2025") ||
+            (event.scenarioIds.contains("tang_755") && event.dateLabel.contains("局势推演"))
     }
 
     static func followsCalendar(_ r: JS, _ ev: EventSpec, year: Int, month: Int, day: Int) -> Bool {

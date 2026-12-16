@@ -54,10 +54,10 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         let loaded = ContentPackRuntime.loadOfficialEventsPack()
         XCTAssertEqual(loaded.core.count, 454, "核心与扩充历史事件包必须完整载入 454 条事件")
-        XCTAssertEqual(loaded.v23.count, 420, "扩展事件必须完整载入 420 条")
+        XCTAssertEqual(loaded.v23.count, 423, "扩展事件必须完整载入 423 条")
 
         let report = HistoricalEvents.validateCatalog()
-        XCTAssertEqual(report.totalEvents, 898)
+        XCTAssertEqual(report.totalEvents, 901)
         XCTAssertTrue(report.isValid, "DAG 静态校验存在错误：\(report.errors)")
         XCTAssertEqual(report.errors.count, 0)
         XCTAssertEqual(report.warnings.count, 0, "DAG 静态校验存在警告：\(report.warnings)")
@@ -72,7 +72,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
         let all = HistoricalRoster.scenarios
         XCTAssertEqual(all.count, 38, "必须包含全部 38 部官方与扩展历史剧本名录")
         let totalNations = all.values.reduce(0) { $0 + $1.count }
-        XCTAssertEqual(totalNations, 537)
+        XCTAssertEqual(totalNations, 538)
 
         XCTAssertEqual(all["zhanguo_260bce"]?.count, 10)
         XCTAssertEqual(all["sengoku_1560"]?.count, 24)
@@ -143,7 +143,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
         let rpcReply = svc.handle("installContentPack", [:], payload: evLGCP)
         XCTAssertTrue(rpcReply.ok, "installContentPack RPC 应成功载入合法 LGCP 模组包: \(rpcReply.reason)")
         XCTAssertNotNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 899)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 902)
 
         let statsReply = svc.handle("contentPackStats", [:], payload: nil)
         XCTAssertTrue(statsReply.ok)
@@ -153,7 +153,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         ContentPackRuntime.resetModPacks()
         XCTAssertNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 898)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 901)
     }
 
     // MARK: - 38.3.0 Protocol Alignment

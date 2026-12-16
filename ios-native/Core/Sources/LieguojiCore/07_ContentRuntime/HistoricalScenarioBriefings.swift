@@ -138,11 +138,12 @@ extension HistoricalScenarios {
             ),
             ScenarioBriefing(
                 scenarioId: "tang_755",
-                preface: "渔阳鼙鼓惊破霓裳羽衣，安史烽烟席卷两京，盛唐在大漠吐蕃与河朔强藩夹击下力挽狂澜。",
+                preface: "安禄山起兵范阳，黄河以南尚在唐廷掌握。能否保住两京，将决定灵武即位、朔方勤王和回纥来援的走向。",
                 keyFocus: "安史平叛 · 睢阳死守 · 吐蕃河西危机 · 藩镇与中兴",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "tang", name: "大唐帝国", tag: "挽澜中兴", difficulty: 4, tip: "速定两京稳住东南财赋，借回纥与郭子仪重整河山"),
+                    RecommendedFaction(id: "tang", name: "大唐帝国", tag: "挽澜中兴", difficulty: 4, tip: "守住两京和江淮，调朔方军应变"),
+                    RecommendedFaction(id: "anlushan", name: "范阳军", tag: "河北诸镇", difficulty: 4, tip: "留意河北响应、内部争权与两京战局"),
                     RecommendedFaction(id: "tibet", name: "吐蕃帝国", tag: "高原铁骑", difficulty: 3, tip: "趁中原震荡攻略河西陇右，问鼎丝路咽喉"),
                     RecommendedFaction(id: "abbasid", name: "阿拔斯王朝", tag: "西域经略", difficulty: 2, tip: "稳居中亚葱岭之西，角逐丝绸之路霸权"),
                 ]

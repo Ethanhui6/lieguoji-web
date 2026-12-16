@@ -2350,8 +2350,8 @@ public enum HistoricalScenarios {
                 HistoricalEvents.stageNavalTaskForce(r, nationId: wu, cityHint: "建业", ships: 10, fleetName: "江东艨艟水师")
             }
         case "tang_755":
-            deploy("tang", cityHint: "长安/洛阳", troops: 26000, name: "朔方节度使郭子仪军")
-            deploy("anlushan", cityHint: "范阳/北京/洛阳", troops: 34000, name: "范阳曳落河铁骑")
+            deploy("tang", cityHint: "灵武/灵州/长安", troops: 26000, name: "朔方军")
+            deploy("anlushan", cityHint: "范阳/幽州/渔阳", troops: 34000, name: "范阳军")
         case "zhanguo_260bce":
             deploy("qin", cityHint: "咸阳/长安/上党", troops: 34000, name: "白起秦国锐士主力")
             deploy("zhao", cityHint: "邯郸/上党/太原", troops: 30000, name: "廉颇赵国边骑军")
@@ -3250,17 +3250,17 @@ public enum HistoricalScenarios {
         eraOverride: "antiquity"
     )
 
-    // 剧本 3：盛唐天宝（公元 755 年 · 天宝十四载 · 中国全图 · 7 国）
+    // 剧本 3：盛唐天宝（公元 755 年 · 天宝十四载 · 中国全图 · 8 方）
     private static let tang755 = HistoricalScenario(
         id: "tang_755",
         title: "盛唐天宝",
-        subtitle: "万国来朝 · 边疆风云",
+        subtitle: "天宝十四载 · 范阳起兵",
         region: .china,
         year: 755,
         startMonth: 12,
         startDay: 16,
         eraName: "天宝十四载",
-        description: "公元755年，开元天宝盛世已臻极盛，大唐西域安西四镇远播葱岭，然吐蕃强盛于青藏、南诏崛起于滇中、黑衣大食虎视西域、回纥雄踞漠北、渤海与新罗拱卫海东。",
+        description: "天宝十四载十一月初九，安禄山在范阳起兵。唐廷仍据长安、洛阳，回纥尚未出兵。范阳军代表安史军各部，开局以范阳、平卢等据点示意，不等于整个河东已归安氏。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 260,
@@ -3272,11 +3272,13 @@ public enum HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 112.4, lat: 34.6, provinceName: "洛阳", weight: 1.2),
                     HistoricalAnchor(lon: 112.5, lat: 37.9, provinceName: "太原", weight: 1.2),
-                    HistoricalAnchor(lon: 116.4, lat: 39.9, provinceName: "幽州", weight: 1.3),
+                    HistoricalAnchor(lon: 116.43, lat: 37.16, provinceName: "平原", weight: 1.2),
+                    HistoricalAnchor(lon: 115.65, lat: 34.41, provinceName: "睢阳", weight: 1.2),
+                    HistoricalAnchor(lon: 106.20, lat: 38.00, provinceName: "灵武", weight: 1.2),
                     HistoricalAnchor(lon: 104.1, lat: 30.7, provinceName: "成都", weight: 1.3),
                     HistoricalAnchor(lon: 119.4, lat: 32.4, provinceName: "扬州", weight: 1.35),
                     HistoricalAnchor(lon: 113.3, lat: 23.1, provinceName: "广州", weight: 1.4),
-                    HistoricalAnchor(lon: 114.3, lat: 34.8, provinceName: "汴京", weight: 1.2),
+                    HistoricalAnchor(lon: 114.3, lat: 34.8, provinceName: "汴州", weight: 1.2),
                     HistoricalAnchor(lon: 112.2, lat: 30.3, provinceName: "江陵", weight: 1.25),
                     HistoricalAnchor(lon: 102.6, lat: 37.9, provinceName: "凉州", weight: 1.25),
                     HistoricalAnchor(lon: 94.7, lat: 40.1, provinceName: "敦煌", weight: 1.3),
@@ -3374,14 +3376,25 @@ public enum HistoricalScenarios {
                 rulerMilitary: 88, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 84,
                 rulerTraits: ["Tactician", "Hawkish", "IronFist"]
             ),
+            // Keep the indices of the seven older factions stable. The uprising
+            // predates the accession at Luoyang and the later Shi succession.
+            HistoricalNationSpec(
+                id: "anlushan", name: "范阳军", shortName: "范阳", color: "#A73F37",
+                culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
+                capitalLon: 116.36, capitalLat: 39.89, capitalName: "范阳",
+                anchors: [
+                    HistoricalAnchor(lon: 120.45, lat: 41.57, provinceName: "柳城", weight: 1.1),
+                    HistoricalAnchor(lon: 117.40, lat: 40.04, provinceName: "渔阳", weight: 1.1),
+                ],
+                rulerName: "安禄山", rulerTitle: "范阳节度使",
+                rulerMilitary: 88, rulerAdmin: 73, rulerDiplo: 83, rulerCharisma: 85,
+                rulerTraits: ["Ambitious", "Veteran"]
+            ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "tibet", defenderId: "tang", casusBelli: "河陇青海争衡"),
+            HistoricalWarSpec(attackerId: "anlushan", defenderId: "tang", casusBelli: "范阳起兵"),
         ],
-        openingAlliances: [
-            HistoricalAllianceSpec(name: "唐回和亲盟约", memberIds: ["tang", "uyghur"]),
-        ],
-        tags: ["大唐", "丝绸之路", "盛世", "中国"],
+        tags: ["大唐", "安史之乱", "丝绸之路", "中国"],
         rebelMode: "historical",
         eraOverride: "medieval"
     )

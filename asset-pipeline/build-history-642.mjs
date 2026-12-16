@@ -8,8 +8,8 @@ import {reviseRegencies} from './history-regencies-642.mjs'
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ios-native')
 const dirs=['Resources/ContentPacks','Core/Sources/LieguojiCore/Resources/ContentPacks'].map(d=>path.join(root,d))
 const read=name=>fs.readFileSync(path.join(dirs[0],name))
-const build=Number(process.argv[2] || 636)
-if (!Number.isInteger(build) || build<634 || build>636) throw new Error('Expected a build from 634 to 636')
+const build=Number(process.argv[2] || 637)
+if (!Number.isInteger(build) || build<634 || build>637) throw new Error('Expected a build from 634 to 637')
 const manifest=JSON.parse(read('manifest.json'))
 const pack=JSON.parse(read('historical_scenarios_v39.json'))
 if(!read('historical_scenarios_v39.json').equals(fs.readFileSync(path.join(dirs[1],'historical_scenarios_v39.json')))) throw new Error('Scenario mirrors differ')
@@ -32,6 +32,11 @@ async function revise() {
     events.v23Events.push(...added)
     all.push(...added)
   }
+  if (build>=637) {
+    const added=(await import('./history-tang-642.mjs')).reviseTang(roster.scenarios,all,pack)
+    events.v23Events.push(...added)
+    all.push(...added)
+  }
 }
 await revise()
 const after=JSON.stringify({pack,roster,events})
@@ -48,7 +53,10 @@ for(const p of manifest.packs){
   Object.assign(p,{sha256,bytes:buffer.length})
   if(p.kind==='events') Object.assign(p,{coreEventCount:events.coreEvents.length,v23EventCount:events.v23Events.length})
 }
-if(changes.size){
+const rosterIndex=manifest.packs.find(p=>p.kind==='roster')
+const beforeIndex=JSON.stringify(rosterIndex)
+Object.assign(rosterIndex,{scenarioCount:Object.keys(roster.scenarios).length,nationCount:Object.values(roster.scenarios).flat().length})
+if(changes.size || beforeIndex!==JSON.stringify(rosterIndex)){
   manifest.generatedAt=new Date().toISOString()
   changes.set('manifest.json',JSON.stringify(manifest,null,2)+'\n')
   for(const dir of dirs) for(const [name,bytes] of changes) fs.writeFileSync(path.join(dir,name),bytes)

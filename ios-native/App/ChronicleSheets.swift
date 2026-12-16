@@ -710,8 +710,11 @@ struct ChronicleSheet: View {
             }
             return trackerItems.filter { ($0.triggerKind ?? "chronicle") == trackerKindFilter }
         }()
-        let activeItems = filteredAll.filter { $0.status == "ready" || $0.status == "pending" }
-        let settledItems = filteredAll.filter { $0.status == "fired" || $0.status == "obsolete" }
+        let activeItems = filteredAll.filter { $0.decision?.awaiting == true }
+            + filteredAll.filter { $0.status == "ready" || $0.status == "pending" }
+        let settledItems = filteredAll.filter {
+            ($0.status == "fired" || $0.status == "obsolete") && $0.decision?.awaiting != true
+        }.sorted { ($0.decision?.day ?? $0.decision?.delayedDay ?? 0) > ($1.decision?.day ?? $1.decision?.delayedDay ?? 0) }
 
         VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
             VStack(alignment: .leading, spacing: 12) {
@@ -805,7 +808,7 @@ struct ChronicleSheet: View {
                     .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 } else if activeItems.isEmpty {
-                    Text("本剧本核心历史风云均已尘埃落定或随战局变迁而改写。")
+                    Text("当前分类没有待发生的事件。")
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink2)
                         .padding(Theme.Layout.cardPadding)
@@ -813,8 +816,10 @@ struct ChronicleSheet: View {
                         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 } else {
-                    ForEach(activeItems.prefix(24)) { item in
-                        trackerEventCard(item)
+                    LazyVStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
+                        ForEach(activeItems) { item in
+                            trackerEventCard(item)
+                        }
                     }
                 }
             }
@@ -826,8 +831,8 @@ struct ChronicleSheet: View {
                     expanded: false,
                     summary: "已触发 \(settledItems.filter { $0.status == "fired" }.count) · 改写作废 \(settledItems.filter { $0.status == "obsolete" }.count)"
                 ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(settledItems.prefix(36)) { item in
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(settledItems) { item in
                             trackerEventCard(item)
                         }
                     }
@@ -982,8 +987,8 @@ struct ChronicleSheet: View {
             badgeText = "蓄势待发"
             badgeColor = Theme.seal
         case "fired":
-            badgeText = "已入史册"
-            badgeColor = Theme.jade
+            badgeText = item.decision?.awaiting == true ? "待你抉择" : "已入史册"
+            badgeColor = item.decision?.awaiting == true ? Theme.seal : Theme.jade
         case "obsolete":
             badgeText = "形势已改"
             badgeColor = Theme.ink2
@@ -1032,6 +1037,20 @@ struct ChronicleSheet: View {
                 if !item.conditions.isEmpty {
                     let metCount = item.conditions.filter(\.met).count
                     EditorialValueText("条件 \(metCount)/\(item.conditions.count)", size: 12, color: metCount == item.conditions.count ? Theme.jade : Theme.ink2)
+                }
+            }
+
+            if let decision = item.decision {
+                let lines = HistoryDecisionText.lines(
+                    title: decision.title, historical: decision.historical, manual: decision.manual,
+                    day: decision.day, awaiting: decision.awaiting, changes: decision.changes,
+                    reason: decision.reason, delayedDay: decision.delayedDay
+                )
+                ForEach(lines, id: \.self) { line in
+                    Text(line)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 

@@ -97,6 +97,7 @@ public enum HistoricalEvents {
         public let overallProgress: Double?
         /// v21.0.0 上游前置因果事件中文标题列表
         public let prerequisiteTitles: [String]?
+        public let decision: DecisionSnapshot?
 
         public init(
             id: String,
@@ -107,7 +108,8 @@ public enum HistoricalEvents {
             conditions: [EventConditionProgress],
             triggerKind: String? = nil,
             overallProgress: Double? = nil,
-            prerequisiteTitles: [String]? = nil
+            prerequisiteTitles: [String]? = nil,
+            decision: DecisionSnapshot? = nil
         ) {
             self.id = id
             self.title = title
@@ -118,6 +120,7 @@ public enum HistoricalEvents {
             self.triggerKind = triggerKind
             self.overallProgress = overallProgress
             self.prerequisiteTitles = prerequisiteTitles
+            self.decision = decision
         }
     }
 
@@ -547,17 +550,6 @@ public enum HistoricalEvents {
 
     // The newspaper may be on screen before the player has made a decision.
     // Persist the outcome separately, including acknowledgements and index zero.
-    private static func recordDecision(_ r: JS, id: String, index: Int, historical: Bool) {
-        guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return }
-        if r.regimes["historyChoices"].isNull { r.regimes["historyChoices"] = JS.object() }
-        let outcome = JS.object()
-        outcome["index"] = JS(index)
-        outcome["historical"] = JS(historical)
-        outcome.day = r.world.day.clone()
-        r.regimes["historyChoices"][id] = outcome
-        HistoricalTransitions.onDecision(r, event: id, historical: historical)
-    }
-
     // In the earlier opening, a ceasefire is possible through the 1934 pact
     // or the Xi’an settlement. Mobilizing in July cannot overturn a refusal.
     private static func chinaTalksAgreed(_ r: JS) -> Bool {
@@ -835,7 +827,7 @@ public enum HistoricalEvents {
                 pickedIndex = chosen
             }
             let choice = ev.choices[pickedIndex]
-            recordDecision(r, id: ev.id, index: pickedIndex, historical: choice.isHistorical)
+            recordDecision(r, id: ev.id, index: pickedIndex, historical: choice.isHistorical, title: choice.title, manual: false)
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
             enqueueOrShowPendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
             evalCtx.livingNations = nil
@@ -1325,7 +1317,8 @@ public enum HistoricalEvents {
                 conditions: progs,
                 triggerKind: ev.inferredTriggerKind.rawValue,
                 overallProgress: overallProg,
-                prerequisiteTitles: prereqTitles.isEmpty ? nil : prereqTitles
+                prerequisiteTitles: prereqTitles.isEmpty ? nil : prereqTitles,
+                decision: decisionSnapshot(r, ev)
             ))
         }
         return out
@@ -1687,7 +1680,7 @@ public enum HistoricalEvents {
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
         if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
-            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy)
+            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: true)
         }
         if !alreadyResolved && code != "ack" {
             if let ev = eventById[curId] {

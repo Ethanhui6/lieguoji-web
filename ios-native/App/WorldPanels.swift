@@ -19,7 +19,10 @@ struct ArmyServiceView: View {
     @State private var record: ArmyService?
     static func status(_ a: GameState.Army, _ state: GameState?, _ map: WorldMap) -> String {
         if a.status == "fighting" { return "交战中" }
-        if a.status == "retreating" { return a.travel == "blocked" ? "撤退受阻" : "撤退中" }
+        if a.status == "retreating" {
+            if a.travel == "blocked" || UnitOrderReading.withdrawalIssue(a) != nil { return "撤退受阻" }
+            return a.travel == "moving" ? "撤退中" : "回撤停驻"
+        }
         if a.travel == "blocked" { return "行程受阻" }
         if a.manual { return a.travel == "moving" ? "奉令行军" : "玩家指挥中" }
         if a.duty == "converging" { return a.travel == "moving" ? "向友军靠拢" : "等待与友军汇合" }

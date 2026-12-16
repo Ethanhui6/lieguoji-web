@@ -985,8 +985,16 @@ extension NativeEngine {
             let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
             let isManual = hasManualArmies && manualArmies.contains(id)
             let canExplain = !isManual && statusStr != "fighting" && statusStr != "retreating"
+            // The previous leg can be 'arrived' even after the town has fallen.
+            // Only a current, targetless return decision can explain this halt.
+            let withdrawalStopped = appTechActive && !isManual && statusStr == "retreating"
+                && (travelStatus == "arrived" || travelStatus == "halted")
+                && orderDec == "no-route" && autoRow.targetId.isNull && provIdx >= 0
             let autoReason: String
-            if canExplain && !moving && !autoRow.isNull &&
+            if withdrawalStopped {
+                let why = autoRow.optFieldString("reason") ?? ""
+                autoReason = "回撤受阻 · " + (why.isEmpty ? "暂时没有可走的返程路线。" : why)
+            } else if canExplain && !moving && !autoRow.isNull &&
                 (travelStatus == "blocked" || orderDec == "no-route" || orderDec == "waiting" ||
                  orderDec == "guarding" || orderDec == "staging") {
                 autoReason = autoRow.optFieldString("reason") ?? ""
@@ -994,7 +1002,7 @@ extension NativeEngine {
                 autoReason = ""
             }
             let reviewDays: Int
-            if !moving, canExplain, !autoReason.isEmpty, let due = autoRow.nextTick.safeOptionalInt,
+            if !moving, canExplain || withdrawalStopped, !autoReason.isEmpty, let due = autoRow.nextTick.safeOptionalInt,
                due > r.clock.tick.asInt {
                 let delta = due - max(0, r.clock.tick.asInt)
                 reviewDays = delta / 120 + (delta % 120 > 0 ? 1 : 0)
@@ -1249,6 +1257,8 @@ extension NativeEngine {
                 routeNote = autoReason.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(autoReason)"
             } else if blocked && statusStr != "fighting" {
                 routeNote = "前方受阻，部队暂时停在原地"
+            } else if withdrawalStopped {
+                routeNote = autoReason
             } else if canExplain {
                 if orderDec == "staging" { routeNote = "边境集结待发，兵力齐备后出击" }
                 else if orderDec == "no-route" { routeNote = autoReason.isEmpty ? "暂缺符合通行权的路线，原地待命" : autoReason }

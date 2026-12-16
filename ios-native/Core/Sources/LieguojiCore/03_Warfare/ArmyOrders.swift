@@ -1069,6 +1069,35 @@ public enum ArmyOrders {
         row.campaignId = .null
     }
 
+    /// Allow the first change of post and a local halt. Only interrupt a chain
+    /// of recurring autonomous moves, with the last one still owning the trip.
+    static func keepBorderMarch(army: JS, row: JS, regimes: JS, duty: WarCouncil.Duty,
+                                here: Int, post: Int, city: Int, travel: ArmyTravel, capitalThreatened: Bool,
+                                quietPost: (Int) -> Bool, friendlyCell: (Int) -> Bool) -> Bool {
+        guard case .hold(let next) = duty, next != post, next != here, !capitalThreatened,
+              regimes.enabled.isTruthy, army.fieldString("status") == "idle",
+              // The council also uses .hold for a badly depleted force returning to safety.
+              (army.optFieldNumber("morale") ?? 80) >= 26, (army.optFieldNumber("supplies") ?? 100) >= 26,
+              row.fieldString("decision") == "guarding", (row.campaignId.safeOptionalInt ?? -1) < 0,
+              let id = army.optFieldString("id"), !id.isEmpty,
+              regimes.manualOrders[id].isNull, regimes.manualArmies[id].isNull,
+              regimes.armyWaypoints[id].optionalArray?.isEmpty != false, regimes.campaignOrders[id].isNull,
+              travel.status == .moving, travel.nodes.last == city, travel.nodes.indices.contains(travel.leg)
+        else { return false }
+        let history = row.orderReceipts.asArray
+        guard let receipt = history.last, receipt.source.optionalString == "auto",
+              receipt.action.optionalString == "move", let issued = row.issuedTick.safeOptionalInt,
+              receipt.tick.safeOptionalInt == issued, let target = row.targetId.optionalString,
+              !target.isEmpty, receipt.targetId.optionalString == target,
+              let prior = history.dropLast().last, prior.source.optionalString == "auto",
+              prior.action.optionalString == "move", let earlier = prior.tick.safeOptionalInt,
+              earlier >= 0, earlier < issued, let old = prior.targetId.optionalString,
+              !old.isEmpty, old != target, let from = receipt.from.optionalString,
+              !from.isEmpty, from == prior.to.optionalString,
+              quietPost(post), quietPost(next) else { return false }
+        return travel.nodes[travel.leg...].allSatisfy(friendlyCell)
+    }
+
     static func annotateOrder(_ row: JS, tick: Int, reason: String) {
         guard row.issuedTick.safeOptionalInt == tick, let target = row.targetId.optionalString,
               let event = row.orderReceipts.asArray.last, event.tick.safeOptionalInt == tick,
@@ -1742,12 +1771,13 @@ public enum ArmyOrders {
         }
         // App worlds: troops each state already has marching on each province (pre-indexed once per batch).
         var headingOf = batchHeadingOf
-        var urgentSieges = Set<Int>()
+        var urgentSieges = Set<Int>(), besieged = Set<Int>()
         if appRegimesEnabled && hasAnyWarGlobal && !r.occupation.sieges.isNull {
             for siege in r.occupation.sieges.asArray {
+                guard let province = provinceAt[siege.fieldString("provinceId")] else { continue }
+                besieged.insert(province)
                 let maximum = max(1, siege.maximum.optionalNumber ?? 100)
-                if (siege.resistance.optionalNumber ?? maximum) <= maximum * 0.65,
-                   let province = provinceAt[siege.fieldString("provinceId")] { urgentSieges.insert(province) }
+                if (siege.resistance.optionalNumber ?? maximum) <= maximum * 0.65 { urgentSieges.insert(province) }
             }
         }
         // Same headcount does not imply the same war. Invalidate only the affected nation's
@@ -2529,6 +2559,7 @@ public enum ArmyOrders {
             // 留守都城 (app worlds): at war, a threatened capital (an enemy in it, next to it, or holding a
             // neighbour) keeps one army: the one standing there stays, and when none stands there or is
             // marching there, an army in our own land goes back to it instead of joining the offensive.
+            var capitalThreatened = false
             if originalTargets, !en.isEmpty, aStatus != "retreating", owned.count >= 3,
                let ci = nationCapProvIdx[nation], ci >= 0 && ci < pCount, Int(soaProvCtrl[ci]) == nationIdx {
                 let cap = soaProvIds[ci]
@@ -2543,6 +2574,7 @@ public enum ArmyOrders {
                         }
                     }
                 }
+                capitalThreatened = threatened || besieged.contains(ci)
                 if threatened {
                     let mineHere = presentAtIdx[ci].contains { $0.fieldString("nationId") == nation && $0.fieldString("status") != "retreating" && $0.fieldString("id") != id }
                     let capKey = nation + "|" + cap
@@ -2561,6 +2593,34 @@ public enum ArmyOrders {
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，回师留守都城。"); continue
                     }
+                }
+            }
+            // Check after capital relief and local contacts. Keep only domestic
+            // marches to a post which is still on a border or guards a key city.
+            if originalTargets, ongoing, let duty, case .hold(let next) = duty,
+               let post = targetIdx, targetOwned, post != next, owned.count >= 3,
+               let capital = nationCapProvIdx[nation], capital >= 0, capital < pCount,
+               Int(soaProvCtrl[capital]) == nationIdx, capital != next, !capitalThreatened,
+               let city = g.targetCell(province: post), hereProvIdx >= 0, hereProvIdx < pCount,
+               Int(soaProvCtrl[hereProvIdx]) == nationIdx, enemyAtIdx(hereProvIdx) == nil,
+               !besieged.contains(hereProvIdx) {
+                let border = Int(soaAdjOffsets[post])..<Int(soaAdjOffsets[post + 1])
+                let stillNeeded = post == capital || batchSoA.strategicMustHold.contains(post) || border.contains {
+                    let owner = Int(soaProvCtrl[Int(soaAdjList[$0])])
+                    return owner >= 0 && owner != nationIdx && !batchSoA.hasAccess(nationIdx, owner)
+                }
+                if stillNeeded, keepBorderMarch(army: a, row: row, regimes: r.regimes, duty: duty,
+                    here: hereProvIdx, post: post, city: city, travel: bridge.travel(here.travel), capitalThreatened: capitalThreatened,
+                    quietPost: { p in
+                        p >= 0 && p < pCount && Int(soaProvCtrl[p]) == nationIdx &&
+                            !besieged.contains(p) && enemyAtIdx(p) == nil
+                    }, friendlyCell: { cell in
+                        guard gProvs.indices.contains(cell), !g.isSea(cell) else { return false }
+                        let p = Int(gProvs[cell])
+                        return p >= 0 && p < pCount && Int(soaProvCtrl[p]) == nationIdx
+                    }) {
+                    row.nextTick = JS(tick + nationRetry)
+                    continue
                 }
             }
             // 本轮同军、同地、同目的地仅复用已明确拒绝的非许可登船点。

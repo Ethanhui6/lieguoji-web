@@ -161,6 +161,10 @@ import Foundation
         row["score"] = lock.s.optionalNumber ?? 0
         row["watched"] = a.watched == true
         row["cut"] = a.seaSupplyCut == true
+        row["enc"] = a.encircled == true
+        row["encDays"] = run.regimes.encircledDays[a.id].safeOptionalInt ?? 0
+        row["routeNote"] = a.routeNote ?? ""
+        row["dispatchNote"] = a.dispatchNote ?? ""
         row["rejected"] = r.lastRejection.tick.safeOptionalInt ?? -1
         let co = run.regimes.campaignOrders[a.id]
         row["co"] = provinces[co.targetId.optionalString ?? ""] ?? -1

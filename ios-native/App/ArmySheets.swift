@@ -926,9 +926,14 @@ struct ArmySheet: View {
         let sending = isSending(for: scope)
         // 状态、行军路线、补给粮道与当令节气综合战备卡
         let curSeason = WorldSeason.of(month: state.date.month)
-        let supplyState: (text: String, color: Color) = a.supplies <= 15 ? ("断粮危殆（非战斗减员）", Theme.seal)
-            : a.supplies <= 45 ? ("粮草吃紧（宜回师补给）", Theme.gold)
-            : ("粮道充盈", Theme.jade)
+        let supplyState: (text: String, color: Color) = {
+            let text = ArmyOrderExplanationModel.supplyLabel(a.supplies, encircled: a.encircled == true)
+            switch ArmyOrderExplanationModel.supply(a.supplies) {
+            case .empty, .critical: return (text, Theme.seal)
+            case .limited: return (text, Theme.gold)
+            case .healthy: return (text, a.encircled == true ? Theme.seal : Theme.jade)
+            }
+        }()
         let readiness: (text: String, color: Color) = {
             if a.morale >= 85 && a.supplies >= 70 && a.troops >= 4000 { return ("锐气鼎盛", Theme.jade) }
             if a.morale < 35 || a.supplies < 25 { return ("疲惫低迷", Theme.seal) }
@@ -938,7 +943,7 @@ struct ArmySheet: View {
         let aboard = a.embarked == true || a.status == "embarked"
         let liveCarrier = (aboard || a.province < 0) ? verifiedCarrier(for: a, in: state) : nil
         let atSea = aboard || liveCarrier != nil
-        let blocked = !fighting && !atSea && a.travel == "blocked"
+        let blocked = !fighting && !atSea && (a.travel == "blocked" || UnitOrderReading.withdrawalIssue(a) != nil)
         let blockedReason: String? = blocked ? reading.note.flatMap {
             let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -967,7 +972,7 @@ struct ArmySheet: View {
                             if a.embarked == true || a.status == "embarked" { return "渡海中" }
                             return a.travel == "moving" ? "海上航行" : "海上待命"
                         }
-                        if a.status == "retreating", a.travel == "moving" { return "撤退中" }
+                        if a.status == "retreating" { return a.travel == "moving" ? "撤退中" : "回撤停驻" }
                         return a.travel == "moving" ? "行军中" : Names.status(a.status)
                     }()
                     let statusColor: Color = {

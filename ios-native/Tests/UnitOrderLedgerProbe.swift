@@ -1,6 +1,6 @@
 import Foundation
 
-/// 编译本文件和 UnitOrderLedger.swift，导入同版 LieguojiCore 或在离线探针中使用原始 Army/Fleet 声明。
+/// 编译本文件、ArmyOrderExplanationModel.swift 和 UnitOrderLedger.swift，导入同版 LieguojiCore。
 #if canImport(LieguojiCore)
 import LieguojiCore
 #endif
@@ -49,6 +49,30 @@ import LieguojiCore
                 return [1: "江陵", 2: "建业", 3: "广州"][$0]
             }
         }
+        let issue = "回撤受阻 · 暂时没有可走的返程路线。"
+        for travel in ["arrived", "halted"] {
+            let stopped = army(-1, travel: travel, status: "retreating", note: issue)
+            check(stopped.note == issue && stopped.headline == issue, "失城后无路回撤保留真实原因")
+            check(army(nil, travel: travel, status: "retreating", note: issue, manual: true).note == nil, "手动接管")
+            check(army(3, travel: travel, status: "retreating", note: issue).note == nil, "已有目标")
+            check(army(nil, travel: travel, status: "retreating", note: "领守旧地").note == nil, "旧指令")
+            check(army(nil, travel: travel, status: "idle", note: issue).note == nil, "已结束的撤退")
+        }
+        check(ArmyOrderExplanationModel.stalledWithdrawal(status: "retreating", travel: "arrived", manual: false,
+              destination: nil, embarked: true, note: issue) == nil, "渡海由承运记录说明")
+        check(army(nil, travel: "arrived", status: "retreating", note: "回撤受阻 ·   ").note == nil, "无原因")
+        check(army(3, travel: "moving", status: "retreating", note: issue).note == nil, "恢复行军")
+        for (remaining, text) in [(0,"断粮"),(1,"粮草告急"),(15,"粮草告急"),(16,"粮草偏紧"),(45,"粮草偏紧"),(46,"粮草充足")] {
+            check(ArmyOrderExplanationModel.supplyLabel(remaining, encircled:false) == text, "粮草独立判断")
+            check(ArmyOrderExplanationModel.supplyLabel(remaining, encircled:true) == text + " · 被围", "确有合围")
+        }
+        let due = army(-1, travel: "arrived", status: "retreating", note: issue + " · 3 日内复查")
+        for suffix in [" · 2 日内复查", " · 一日内复查", ""] {
+            let later = army(-1, travel: "arrived", status: "retreating", note: issue + suffix)
+            check(later.changes(from: due) { _ in nil }.isEmpty, "复查倒计时不算改令")
+        }
+        let updated = army(-1, travel: "arrived", status: "retreating", note: "回撤受阻 · 另一条原因")
+        check(!updated.changes(from: due) { _ in nil }.isEmpty, "实际受阻原因变化")
         let a = army(1, note: "山路，预计十二日抵达")
         let f = fleet(1, reason: "港口补给不足")
         check(receive(a).isEmpty && receive(f).isEmpty, "首帧不能捏造历史")

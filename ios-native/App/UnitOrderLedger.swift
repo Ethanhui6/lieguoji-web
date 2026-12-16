@@ -40,6 +40,7 @@ struct UnitOrderReading: Equatable {
         note.hasPrefix("前方湖面阻隔")
             || note.hasPrefix("受阻停步")
             || note.hasPrefix("前方受阻")
+            || note.hasPrefix("回撤受阻 · ")
     }
 
     // Shorten only known engine phrases. A rejected coast doesn't tell us
@@ -55,6 +56,13 @@ struct UnitOrderReading: Equatable {
             let prefix = "军机调度："
             return note.hasPrefix(prefix) ? bounded(String(note.dropFirst(prefix.count))) : note
         }
+    }
+
+    static func withdrawalIssue(_ a: GameState.Army) -> String? {
+        guard a.status == "retreating", a.province >= 0 else { return nil }
+        return ArmyOrderExplanationModel.stalledWithdrawal(
+            status: a.status, travel: a.travel, manual: a.manual, destination: a.destination,
+            embarked: a.embarked == true, note: bounded(a.routeNote))
     }
 
     init(army a: GameState.Army) {
@@ -76,6 +84,8 @@ struct UnitOrderReading: Equatable {
         let rawNote: String?
         if blocked && state != "fighting" {
             rawNote = a.routeNote
+        } else if let issue = Self.withdrawalIssue(a) {
+            rawNote = issue
         } else if !manual, state == "retreating", travel == "moving", target != nil,
                   let dispatch = a.dispatchNote, dispatch.hasPrefix("回撤 · ") {
             // Only the engine's verified withdrawal receipt may explain a retreat.
@@ -135,7 +145,11 @@ struct UnitOrderReading: Equatable {
         if let note { return note }
         let fact: String
         if state == "fighting" || activity == "busy" { fact = "正在交战" }
-        else if state == "retreating" { fact = travel == "blocked" ? "撤退受阻" : "正在撤退" }
+        else if state == "retreating" {
+            if travel == "blocked" { fact = "撤退受阻" }
+            else if key.kind == .army && (travel == "arrived" || travel == "halted") { fact = "回撤停驻" }
+            else { fact = "正在撤退" }
+        }
         else if manual { fact = travel == "blocked" ? "玩家指挥中，行程受阻" : "玩家指挥中" }
         else if activity == "converging" {
             if travel == "moving" { return "正在向友军靠拢，抵达后再检查能否合编。" }
@@ -154,6 +168,15 @@ struct UnitOrderReading: Equatable {
     func targetName(_ lookup: (Int) -> String?) -> String {
         guard let target else { return "未标明" }
         return Self.bounded(lookup(target), bytes: 120) ?? "地点不可用"
+    }
+
+    // A countdown to the next check is useful on the live card, but its
+    // passage alone must not create a fresh entry in the command history.
+    private static func orderReason(_ note: String) -> String {
+        guard note.hasPrefix("回撤受阻 · "), let split = note.range(of: " · ", options: .backwards) else { return note }
+        let tail = note[split.upperBound...]
+        guard tail == "一日内复查" || (tail.hasSuffix(" 日内复查") && Int(tail.dropLast(5)) != nil) else { return note }
+        return String(note[..<split.lowerBound])
     }
 
     /// 不把精简帧中缺失的 mission、decision、duty、reason 当成取消或改令。
@@ -178,7 +201,8 @@ struct UnitOrderReading: Equatable {
         if old.escorting != escorting { result.append(escorting ? "开始护航" : "结束护航") }
         if old.blockading != blockading { result.append(blockading ? "开始封锁" : "结束封锁") }
         if old.repairing != repairing { result.append(repairing ? "开始修整" : "结束修整") }
-        if result.isEmpty, let note, let previous = old.note, previous != note { result.append("调度说明有变") }
+        if result.isEmpty, let note, let previous = old.note, previous != note,
+           Self.orderReason(note) != Self.orderReason(previous) { result.append("调度说明有变") }
         return result
     }
 }

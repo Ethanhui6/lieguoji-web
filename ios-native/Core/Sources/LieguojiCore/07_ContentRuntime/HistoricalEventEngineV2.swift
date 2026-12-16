@@ -175,21 +175,18 @@ extension HistoricalEvents {
                 }
             }
 
-            // 校验 actorSpecId / targetSpecId 是否属于该事件对应剧本的合法国家集合（或运行期动态政权）
-            var unionNations = runtimeDynamicSpecs
-            var matchedOfficial = false
-            for sid in ev.scenarioIds {
-                if let set = officialScenarioMap[sid] {
-                    matchedOfficial = true
-                    unionNations.formUnion(set)
+            // A shared event must resolve its participants in each theater separately.
+            for sid in ev.scenarioIds.sorted() {
+                guard let states = officialScenarioMap[sid] else { continue }
+                let valid = states.union(runtimeDynamicSpecs)
+                if !ev.actorSpecId.isEmpty && !valid.contains(ev.actorSpecId) {
+                    issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "unknown_actor", message: "\(sid) 缺少主导势力 \(ev.actorSpecId)"))
                 }
-            }
-            if matchedOfficial {
-                if !ev.actorSpecId.isEmpty && !unionNations.contains(ev.actorSpecId) {
-                    issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "unknown_actor", message: "主导势力 \(ev.actorSpecId) 未出现在所属剧本中"))
+                if let tid = ev.targetSpecId, !tid.isEmpty && !valid.contains(tid) {
+                    issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "unknown_target", message: "\(sid) 缺少目标势力 \(tid)"))
                 }
-                if let tid = ev.targetSpecId, !tid.isEmpty && !unionNations.contains(tid) {
-                    issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "unknown_target", message: "目标势力 \(tid) 未出现在所属剧本中"))
+                for spec in Set(specRefs).sorted() where !spec.isEmpty && spec != "*" && !valid.contains(spec) {
+                    issues.append(ValidationIssue(severity: .warning, eventId: ev.id, code: "unknown_condition_nation", message: "\(sid) 的条件引用了未入场的势力 \(spec)"))
                 }
             }
         }

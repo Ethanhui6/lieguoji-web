@@ -380,7 +380,16 @@ private struct EventEffectChip: Identifiable {
                 let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 let title = (!a.isEmpty && !b.isEmpty) ? "\(a) 与 \(b) 停战议和" : "签署停战和约"
                 out.append(EventEffectChip(id: "\(i)-peace", label: title, color: blueColor))
-            case "buff", "blitz", "surge":
+            case "buff", "united_front", "mobilize_front":
+                let clause = String(rawPart).trimmingCharacters(in: .whitespacesAndNewlines)
+                let who = kind != "united_front" && parts.count > 1 ? tagLabel(parts[1]) : ""
+                let badges = HistoricalEvents.effectModifierBadges(effectCode: clause)
+                for (j, badge) in badges.enumerated() {
+                    let title = who.isEmpty ? badge.text : "\(who) \(badge.text)"
+                    let tint = badge.tone == "bad" ? negativeColor : (kind == "buff" ? warnColor : positiveColor)
+                    out.append(EventEffectChip(id: "\(i)-\(kind)-\(j)", label: title, color: tint))
+                }
+            case "blitz", "surge":
                 // 格式：buff:specId:label:atk:def:spd:nav:days
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let label = parts.count >= 3 ? parts[2] : ""

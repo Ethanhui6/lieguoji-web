@@ -688,6 +688,11 @@ public enum HistoricalEvents {
                 guard let tNid = targetNid, evalCtx.isAlive(tNid) else { noteDivergence(r, event: ev, day: curDay, reason: "目标势力已不在场。"); continue }
             }
 
+            if let reason = HistoricalParticipants.reason(r, for: ev) {
+                r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                noteDivergence(r, event: ev, day: curDay, reason: reason)
+                continue
+            }
             if HistoricalTransitions.mismatch(r, event: ev.id) {
                 r.regimes.obsoleteEvents[ev.id] = JS(curDay)
                 noteDivergence(r, event: ev, day: curDay, reason: "当事人已经不在位。")
@@ -1245,6 +1250,9 @@ public enum HistoricalEvents {
                 prereqTitles.append(byId[pid]?.title ?? pid)
             }
 
+            if !fired, let reason = HistoricalParticipants.reason(r, for: ev) {
+                progs.append(EventConditionProgress(label: "当事人", met: false, detail: reason))
+            }
             if let reason = branchBlock(r, ev) {
                 progs.append(EventConditionProgress(label: "前次抉择", met: false, detail: reason))
             }

@@ -511,7 +511,12 @@ extension HistoricalEvents {
         incoming.reserveCapacity(pack.events.count)
         for rule in pack.events {
             let spec = rule.toEventSpec()
-            guard spec.conditions.count == (rule.conditions?.count ?? 0),
+            // A one-sided power comparison or an unrepresentable percentage
+            // cannot be evaluated and must never turn into an open gate.
+            let ratios = [rule.minPowerRatio, rule.maxTargetControlRatio].compactMap { $0 }
+            guard ratios.allSatisfy({ $0.isFinite && $0 >= 0 && $0 * 100 < Double(Int.max) }),
+                  ratios.isEmpty || rule.targetSpecId?.isEmpty == false,
+                  spec.conditions.count == (rule.conditions?.count ?? 0),
                   spec.obsoleteIf.count == (rule.obsoleteIf?.count ?? 0),
                   rule.requireAtWar == nil || spec.requireAtWar != nil,
                   rule.requireAtPeace == nil || spec.requireAtPeace != nil else {

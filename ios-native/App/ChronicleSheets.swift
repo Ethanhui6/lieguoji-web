@@ -1041,7 +1041,6 @@ struct ChronicleSheet: View {
             }
 
             if let decision = item.decision {
-                EventTriggerNote(reason: decision.triggerReason)
                 let lines = HistoryDecisionText.lines(
                     title: decision.title, historical: decision.historical, manual: decision.manual,
                     day: decision.day, awaiting: decision.awaiting, changes: decision.changes,
@@ -1053,6 +1052,8 @@ struct ChronicleSheet: View {
                         .foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                EventTriggerNote(reason: decision.triggerReason, firstDelay: decision.reason,
+                                 latestBlock: decision.lastBlockReason, recovery: decision.recoveryReason)
             }
 
             if let prog = item.overallProgress, item.status == "pending" || item.status == "ready" {

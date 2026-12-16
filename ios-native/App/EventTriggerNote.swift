@@ -3,24 +3,17 @@ import SwiftUI
 
 /// 历史事件触发依据的简洁说明视图，供事件批阅与编年史嵌入使用。
 struct EventTriggerNote: View {
-    private static let titleText = "触发依据"
+    private let facts: [EventEvidenceFormatter.Line]
 
-    let reason: String?
-
-    init(reason: String?) {
-        self.reason = reason
-    }
-
-    private var normalizedReason: String? {
-        guard let raw = reason else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    init(reason: String?, firstDelay: String? = nil, latestBlock: String? = nil, recovery: String? = nil) {
+        facts = EventEvidenceFormatter.lines(trigger: reason, firstDelay: firstDelay,
+                                             latestBlock: latestBlock, recovery: recovery)
     }
 
     var body: some View {
-        if let normalizedReason {
+        ForEach(facts, id: \.title) { fact in
             VStack(alignment: .leading, spacing: 4) {
-                Text(Self.titleText)
+                Text(fact.title)
                     .font(Theme.label)
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(nil)
@@ -28,7 +21,7 @@ struct EventTriggerNote: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilitySortPriority(2)
 
-                Text(normalizedReason)
+                Text(fact.detail)
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink)
                     .lineLimit(nil)

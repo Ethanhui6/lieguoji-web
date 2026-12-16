@@ -273,6 +273,7 @@ public enum HistoricalEvents {
         public var targetProvinces: Int? = nil
         public var chosenTitle: String? = nil
         public var triggerReason: String? = nil
+        public var recoveryReason: String? = nil
     }
 
     // MARK: - 路线判定与初始化
@@ -319,7 +320,8 @@ public enum HistoricalEvents {
             let pid = r.regimes.pendingEvent.id.optionalString ?? ""
             let choices = r.regimes.pendingEvent.choices.isArray ? r.regimes.pendingEvent.choices.asArray : []
             let histIdx = choices.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
-            _ = resolveChoice(r, eventId: pid, choiceIndex: histIdx)
+            let switched = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
+            _ = resolveChoice(r, eventId: pid, choiceIndex: histIdx, manual: !switched)
         }
         switch clean {
         case "decide": return (true, "已切换为「亲手抉择」：重大历史事件将由你亲自拍板走向")
@@ -446,7 +448,7 @@ public enum HistoricalEvents {
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
-            r.regimes["historyRevision"] = JS(701)
+            r.regimes["historyRevision"] = JS(712)
             r.regimes["historyTriggers"] = JS.object()
             if scenario.id == "cuban_1962" { r.regimes["borderCeasefire661"] = JS(true) }
             r.regimes["historyChoices"] = JS.object()
@@ -602,22 +604,60 @@ public enum HistoricalEvents {
         return result["historical"].isTruthy ? nil : "此前已选择另一条走向"
     }
 
-    private static func noteDivergence(_ r: JS, event: EventSpec, day: Int, reason: String) {
-        guard (r.regimes["chronologyVersion"].safeOptionalInt == 1 || (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624),
-              isHistoricalRoute(r),
-              r.regimes["historyDivergence"][event.id].isNull else { return }
+    /// Keep the first missed date, even if the reason changes before a later
+    /// offer. Only a new offer may mark recovery. Reading the tracker is pure.
+    private static func noteDivergence(_ r: JS, id: String, day: Int, reason: String, announce title: String? = nil) {
+        let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+        guard revision >= 712 || ((r.regimes["chronologyVersion"].safeOptionalInt == 1 || revision >= 624) && isHistoricalRoute(r)) else { return }
         if r.regimes["historyDivergence"].isNull { r.regimes["historyDivergence"] = JS.object() }
-        let record = JS.object()
-        record.day = JS(day)
-        record.reason = JS(reason)
-        r.regimes["historyDivergence"][event.id] = record
-        _ = People.announce(r, kind: "event", text: "史实偏离 · \(event.title)未按期发生。\(reason)",
+        let first = r.regimes["historyDivergence"][id].isNull
+        if first {
+            let record = JS.object()
+            record.day = JS(day)
+            record.reason = JS(reason)
+            r.regimes["historyDivergence"][id] = record
+        }
+        if revision >= 712 {
+            let record = r.regimes["historyDivergence"][id]
+            if record["lastBlockReason"].optionalString != reason { record["lastBlockReason"] = JS(reason) }
+            if !record["recoveryReason"].isNull { record.delete("recoveryReason") }
+        }
+        guard first, let title, isHistoricalRoute(r) else { return }
+        _ = People.announce(r, kind: "event", text: "史实偏离 · \(title)未按期发生。\(reason)",
                             reason: "历史走向", nations: [], province: nil)
+    }
+
+    private static func noteDivergence(_ r: JS, event: EventSpec, day: Int, reason: String) {
+        noteDivergence(r, id: event.id, day: day, reason: reason, announce: event.title)
+    }
+
+    private static func noteRecovery(_ r: JS, event: EventSpec, day: Int) {
+        let record = r.regimes["historyDivergence"][event.id]
+        guard let start = record.day.safeOptionalInt else { return }
+        let elapsed = max(0, day - start)
+        let when = day == 0 ? "开局" : "第\(day)日"
+        let wait = elapsed > 0 ? "，距首次暂缓\(elapsed)日" : ""
+        record["recoveryReason"] = JS("\(when)重新满足条件\(wait)")
+        record.delete("heldEffect")
     }
 
     private enum Eligibility {
         case ready(String, String?)
         case blocked(String, final: Bool)
+    }
+
+    private static func powerProgress(_ ev: EventSpec, ctx: inout ConditionEvalContext) -> EventConditionProgress? {
+        guard let threshold = ev.minPowerRatio else { return nil }
+        let r = ctx.r
+        guard let a = nationId(r, specId: ev.actorSpecId), let spec = ev.targetSpecId,
+              let b = nationId(r, specId: spec), a != b, ctx.isAlive(a), ctx.isAlive(b) else {
+            return EventConditionProgress(label: "国力对比", met: false, detail: "双方未齐全", progressRatio: 0)
+        }
+        let value = ctx.power(a) / ctx.power(b)
+        let names = "\(Vassals.name(r, a))国力相当于\(Vassals.name(r, b))的"
+        let detail = "\(Int((100 * value).rounded()))%，需至少\(Int((100 * threshold).rounded()))%"
+        return EventConditionProgress(label: "国力对比", met: value >= threshold,
+                                      detail: names + detail, progressRatio: min(1, value / max(0.01, threshold)))
     }
 
     /// Read-only, shared by the automatic and manual paths. A newspaper can
@@ -633,7 +673,7 @@ public enum HistoricalEvents {
         }
         if let reason = HistoricalParticipants.reason(r, for: ev) { return .blocked(reason, final: true) }
         if HistoricalTransitions.mismatch(r, event: ev.id) { return .blocked("当事人已经不在位。", final: true) }
-        if let req = ev.requiresEvent, r.regimes.firedEvents[req].isNull, r.regimes["historyBackground"][req].isNull {
+        if let req = ev.requiresEvent, !ctx.hasOccurred(req) {
             return .blocked("前置事件「\(eventById[req]?.title ?? req)」尚未发生。", final: false)
         }
         if let reason = branchBlock(r, ev) {
@@ -641,36 +681,56 @@ public enum HistoricalEvents {
             let settled = previous.map { !r.regimes["historyChoices"][$0].isNull } ?? false
             return .blocked(reason, final: settled)
         }
-        if let other = ev.forbidsEvent, !r.regimes.firedEvents[other].isNull || r.regimes["historyBackground"][other].isTruthy {
+        if let other = ev.forbidsEvent, ctx.hasOccurred(other) {
             return .blocked("已经走向另一条历史分支。", final: ctx.liveRules)
         }
         if let (a, b) = ev.requireAtWar {
-            guard evaluateCondition(.atWar(a, b), ctx: &ctx).met else {
-                return .blocked("所需的交战关系不成立。", final: false)
+            let check = evaluateCondition(.atWar(a, b), ctx: &ctx)
+            if !check.met {
+                return .blocked(ctx.rechecksDelays ? "\(check.label) · \(check.detail)" : "所需的交战关系不成立。", final: false)
             }
         }
         if let (a, b) = ev.requireAtPeace {
-            guard nationId(r, specId: a) != nil, nationId(r, specId: b) != nil,
-                  evaluateCondition(.atPeace(a, b), ctx: &ctx).met else {
-                return .blocked("尚未满足和平条件。", final: false)
+            let check = evaluateCondition(.atPeace(a, b), ctx: &ctx)
+            guard nationId(r, specId: a) != nil, nationId(r, specId: b) != nil, check.met else {
+                return .blocked(ctx.rechecksDelays ? "\(check.label) · \(check.detail)" : "尚未满足和平条件。", final: false)
             }
         }
-        if let ratio = ev.minPowerRatio, let target, ctx.isAlive(target) {
+        if ctx.rechecksDelays {
+            if let gate = powerProgress(ev, ctx: &ctx), !gate.met { return .blocked(gate.detail, final: false) }
+        } else if let ratio = ev.minPowerRatio, let target, ctx.isAlive(target) {
             let a = max(1.0, War26.compositePower(r, actor).total)
             let b = max(1.0, War26.compositePower(r, target).total)
             guard a / b >= ratio else { return .blocked("双方国力对比尚未达到条件。", final: false) }
         }
-        if let ratio = ev.maxTargetControlRatio, let target, ctx.controlRatio(target) > ratio {
-            return .blocked("实控疆域仍高于事件门槛。", final: false)
+        if let ratio = ev.maxTargetControlRatio {
+            if let target {
+                let actual = ctx.controlRatio(target)
+                if actual > ratio {
+                    let detail = ctx.rechecksDelays
+                        ? "\(Vassals.name(r, target))实控州数为开局的\(Int((actual * 100).rounded()))%，需降至\(Int((ratio * 100).rounded()))%或以下。"
+                        : "实控疆域仍高于事件门槛。"
+                    return .blocked(detail, final: false)
+                }
+            } else if ctx.rechecksDelays {
+                return .blocked("目标势力尚未登场，无法核对疆域。", final: false)
+            }
         }
         for condition in ev.conditions {
             let check = evaluateCondition(condition, ctx: &ctx)
             if !check.met { return .blocked("\(check.label) · \(check.detail)", final: false) }
         }
+        // A declined war order must not reopen the same question every day
+        // while the treaty is still in force. A different reply was available
+        // on the original card and a newly offered card never executes itself.
+        if ctx.rechecksDelays, let code = r.regimes["historyDivergence"][ev.id]["heldEffect"].optionalString,
+           ev.choices.contains(where: { $0.effectCode == code }), let reason = truceBlock(r, effect: code) {
+            return .blocked(reason, final: false)
+        }
         if ctx.liveRules, let primary = ev.choices.first(where: \.isHistorical) ?? ev.choices.first,
            let reason = truceBlock(r, effect: primary.effectCode),
            historicalOnly || ev.choices.allSatisfy({ truceBlock(r, effect: $0.effectCode) != nil }) {
-            return .blocked(reason, final: true)
+            return .blocked(reason, final: !ctx.rechecksDelays)
         }
         return .ready(actor, target)
     }
@@ -707,7 +767,8 @@ public enum HistoricalEvents {
         for condition in ev.conditions where facts.count < 2 {
             if let detail = matchedFact(condition, ctx: &ctx), !facts.contains(detail) { facts.append(detail) }
         }
-        if let target, ev.maxTargetControlRatio != nil, facts.count < 2 {
+        if ctx.rechecksDelays, let progress = powerProgress(ev, ctx: &ctx), progress.met { facts.append(progress.detail) }
+        if let target, ev.maxTargetControlRatio != nil, facts.count < 2 || ctx.rechecksDelays {
             facts.append("目标实控州数为开局的\(Int((100 * ctx.controlRatio(target)).rounded()))%")
         }
         if let req = ev.requiresEvent, let previous = eventById[req], facts.count < 2 {
@@ -733,16 +794,43 @@ public enum HistoricalEvents {
     /// Use the actual truce in this world, not a historical date or a guessed
     /// alliance. A pact may be deliberately broken by an authored event.
     private static func truceBlock(_ r: JS, effect: String) -> String? {
-        guard effect.contains("war:") else { return nil }
-        for instruction in effect.split(separator: "|") where instruction.hasPrefix("war:") {
-            let parts = instruction.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count >= 3, let a = nationId(r, specId: String(parts[1])),
-                  let b = nationId(r, specId: String(parts[2])), let relation = Wars.relation(r, a, b),
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
+        // These operations can declare a war even when the script does not
+        // contain a separate war clause. Reject the entire option before any
+        // of its earlier clauses grant money, troops or a decision.
+        guard effect.contains("war:") || (revised && (effect.contains("assault_city:") ||
+            effect.contains("amphibious_assault:") || effect.contains("annex:"))) else { return nil }
+        for instruction in effect.split(separator: "|") {
+            let parts = revised ? effectParts(String(instruction))
+                : instruction.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 3, parts[0] == "war" ||
+                  (revised && (parts[0] == "assault_city" || parts[0] == "amphibious_assault" || parts[0] == "annex")),
+                  let a = nationId(r, specId: parts[1]),
+                  let b = nationId(r, specId: parts[2]), let relation = Wars.relation(r, a, b),
                   relation.status.optionalString != "war", let until = relation.truceUntilDay.safeOptionalInt,
                   until > r.world.day.asInt else { continue }
+            if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712 {
+                return "\(Vassals.name(r, a))与\(Vassals.name(r, b))已停战，休战期还剩\(until - r.world.day.asInt)日。"
+            }
             return "双方已停战，休战期还剩\(until - r.world.day.asInt)日。"
         }
         return nil
+    }
+
+    /// A content update may reuse an event ID. Never validate today's
+    /// conditions and then execute a removed option from yesterday's save.
+    private static func sameOffer(_ r: JS, card: JS, event: EventSpec) -> Bool {
+        if let actor = card["offeredActor"].optionalString {
+            let target = event.targetSpecId.flatMap { nationId(r, specId: $0) }
+            guard nationId(r, specId: event.actorSpecId) == actor, card["offeredTarget"].optionalString == target else { return false }
+        }
+        let options = card.choices.asArray
+        guard options.count == event.choices.count else { return false }
+        for (stored, current) in zip(options, event.choices) {
+            if stored.effectCode.optionalString != current.effectCode || stored.title.optionalString != current.title
+                || stored.isHistorical.isTruthy != current.isHistorical { return false }
+        }
+        return true
     }
 
     /// Return a reason only if this card must be withdrawn. Resolved notices
@@ -753,29 +841,42 @@ public enum HistoricalEvents {
         let event = eventById[id]
         let scenario = r.regimes.historicalScenarioId.optionalString ?? ""
         let reason: String
+        var permanent = true
+        var heldEffect: String?
         if revision >= 701 && !card["triggerReason"].isNull {
             if !r.regimes["historyChoices"][id].isNull { return "这件事已作出决定。" }
             // A duplicate waiting in the queue must preserve why and when
             // the original offer was withdrawn.
-            if !r.regimes.obsoleteEvents[id].isNull,
-               let prior = r.regimes["historyDivergence"][id].reason.optionalString,
+            let priorRecord = r.regimes["historyDivergence"][id]
+            if !r.regimes.obsoleteEvents[id].isNull || (revision >= 712 && r.regimes.firedEvents[id].isNull),
+               let prior = priorRecord["lastBlockReason"].optionalString ?? priorRecord.reason.optionalString,
                !prior.isEmpty { return prior }
             if let event, event.scenarioIds.contains(scenario) {
                 let year = HistoricalEra.displayYear(r), day = r.world.day.asInt
                 var ctx = ConditionEvalContext(r: r, curYear: year, curMonth: currentMonth(r))
                 if !r.regimes.obsoleteEvents[id].isNull || (event.maxYear.map { year > $0 } ?? false) {
                     reason = "已经超过事件适用期限。"
+                } else if ctx.rechecksDelays && !followsCalendar(r, event, year: year, month: ctx.curMonth, day: day) {
+                    reason = "尚未到达事件日期。"
+                    permanent = false
+                } else if ctx.rechecksDelays && !sameOffer(r, card: card, event: event) {
+                    reason = "当事方或选项已经更新，请按当前局势重新决定。"
+                    permanent = false
                 } else if let failed = event.obsoleteIf.lazy.map({ evaluateCondition($0, ctx: &ctx) }).first(where: { $0.met }) {
                     reason = "\(failed.label) · \(failed.detail)"
                 } else {
                     switch liveEligibility(event, ctx: &ctx) {
-                    case let .blocked(detail, _): reason = detail
+                    case let .blocked(detail, final):
+                        reason = detail
+                        permanent = final
                     case let .ready(actor, target):
                         if let code = chosenEffect, let conflict = truceBlock(r, effect: code) {
                             reason = conflict
-                        } else if checkButterflyEffectAndSanity(r, ev: event, actorNid: actor,
-                                      targetNid: target, evalCtx: &ctx, curDay: day, apply: false) {
-                            reason = "战局已经逆转，原先的处分不再适用。"
+                            heldEffect = code
+                            permanent = false
+                        } else if let reversed = reversalReason(r, ev: event, actorNid: actor,
+                                      targetNid: target, evalCtx: &ctx, curDay: day) {
+                            reason = reversed
                         } else { return nil }
                     }
                 }
@@ -785,11 +886,17 @@ public enum HistoricalEvents {
             // The flag was set when the question was offered. A withdrawn
             // question is not a decision and cannot unlock a follow-up.
             r.regimes.firedEvents.delete(id)
-            if r.regimes["historyDivergence"].isNull { r.regimes["historyDivergence"] = JS.object() }
-            let entry = JS.object()
-            entry.day = r.world.day.clone()
-            entry.reason = JS(reason)
-            r.regimes["historyDivergence"][id] = entry
+            if revision >= 712 {
+                noteDivergence(r, id: id, day: r.world.day.asInt, reason: reason)
+                if let heldEffect { r.regimes["historyDivergence"][id]["heldEffect"] = JS(heldEffect) }
+                if !permanent { return reason }
+            } else {
+                if r.regimes["historyDivergence"].isNull { r.regimes["historyDivergence"] = JS.object() }
+                let entry = JS.object()
+                entry.day = r.world.day.clone()
+                entry.reason = JS(reason)
+                r.regimes["historyDivergence"][id] = entry
+            }
         } else {
             guard revision >= 643,
                   ["chunqiu_632bce", "zhanguo_260bce", "hanwu_133bce", "wudai_936", "sengoku_1560", "jiawu_1894"].contains(scenario),
@@ -931,6 +1038,7 @@ public enum HistoricalEvents {
                 if r.regimes["historyTriggers"].isNull { r.regimes["historyTriggers"] = JS.object() }
                 r.regimes["historyTriggers"][ev.id] = JS(triggerEvidence(ev, actor: actorNid, target: targetNid, ctx: &evalCtx))
             }
+            if evalCtx.rechecksDelays { noteRecovery(r, event: ev, day: curDay) }
             // 标记触发并更新月度节流计数
             r.regimes.firedEvents[ev.id] = JS(curDay)
             firedThisTick += 1
@@ -957,7 +1065,7 @@ public enum HistoricalEvents {
                 let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
                 var powerRatio = 1.0
                 if let tNid = targetNid, evalCtx.isAlive(tNid) {
-                    powerRatio = max(1.0, War26.compositePower(r, actorNid).total) / max(1.0, War26.compositePower(r, tNid).total)
+                    powerRatio = evalCtx.power(actorNid) / evalCtx.power(tNid)
                 }
                 var weights = [Double]()
                 weights.reserveCapacity(ev.choices.count)
@@ -1011,6 +1119,75 @@ public enum HistoricalEvents {
 
     // MARK: - v38.6.0 玩家偏史蝴蝶效应容错守卫 + 近现代敌后游击抵抗系统
 
+    /// One read-only ruling for the tracker, the automatic path and a
+    /// previously offered card. Only the automatic commit grants a reward.
+    private static func reversalReason(
+        _ r: JS, ev: EventSpec, actorNid: String, targetNid: String?,
+        evalCtx: inout ConditionEvalContext, curDay: Int
+    ) -> String? {
+        guard let tNid = targetNid, evalCtx.isAlive(tNid) else { return nil }
+        let histEffect = (ev.choices.first(where: \.isHistorical) ?? ev.choices.first)?.effectCode ?? ""
+        let lowerEff = histEffect.lowercased()
+        let isDefeatOrCedeScript = lowerEff.contains("cede") || lowerEff.contains("annex")
+            || lowerEff.contains("puppet") || lowerEff.contains("vassal")
+            || ev.title.contains("投降") || ev.title.contains("维希") || ev.title.contains("迁都")
+            || ev.title.contains("瓜分") || ev.title.contains("流亡") || ev.title.contains("沦陷")
+        guard isDefeatOrCedeScript else { return nil }
+        // 开局起爆点事件（如九一八第 1–30 天）不拦截
+        guard curDay > 30 else { return nil }
+
+        let targetRatio = evalCtx.controlRatio(tNid)
+        let targetProvs = evalCtx.controlCount(tNid)
+        let actorProvs = evalCtx.controlCount(actorNid)
+        let capPid = Rebellion.capitalProvince(r, tNid)
+        var capSafe = false
+        if let capPid, let capProv = evalCtx.ensureProvs()[capPid], capProv.controller.optionalString == tNid {
+            let capNbs = capProv.neighbors.asArray.map(\.asString)
+            let provMap = evalCtx.ensureProvs()
+            let enemyAtGate = capNbs.contains { nb in provMap[nb]?.controller.optionalString == actorNid }
+            capSafe = !enemyAtGate
+            if evalCtx.rechecksDelays && capSafe {
+                let vicinity = Set(capNbs + [capPid])
+                // Provinces may still be held while a hostile army is already
+                // outside the capital. Count other active belligerents too.
+                func hostile(_ id: String) -> Bool {
+                    id != tNid && Wars.relation(r, id, tNid)?.status.optionalString == "war"
+                }
+                var underPressure = capNbs.contains { neighbor in
+                    guard let controller = provMap[neighbor]?.controller.optionalString else { return false }
+                    return hostile(controller)
+                }
+                if !underPressure {
+                    for relation in r.world.statecraft.relations.asArray where relation.status.optionalString == "war" {
+                        let a = relation.a.optionalString, b = relation.b.optionalString
+                        guard let enemy = (a == tNid ? b : (b == tNid ? a : nil)) else { continue }
+                        if !evalCtx.armyProvinces(nationId: enemy).isDisjoint(with: vicinity) {
+                            underPressure = true
+                            break
+                        }
+                    }
+                }
+                capSafe = !underPressure
+            }
+        }
+
+        let isSurrenderOrRelocation = ev.title.contains("投降") || ev.title.contains("维希")
+            || ev.title.contains("迁都") || ev.title.contains("流亡")
+        let playerNation = r.regimes.playerNationId.optionalString ?? ""
+        let targetIsPlayer = (!playerNation.isEmpty && playerNation == tNid)
+
+        let actorRatio = evalCtx.controlRatio(actorNid)
+        let holdsCapital = isSurrenderOrRelocation && capSafe && targetRatio >= 0.68
+        let counterattack = targetIsPlayer && targetRatio >= 0.85 && capSafe && (targetProvs > actorProvs || actorRatio < 0.72)
+        guard holdsCapital || counterattack || (targetRatio >= 0.92 && actorRatio < 0.55) else { return nil }
+        guard evalCtx.rechecksDelays else { return "战局已经逆转，原先的处分不再适用。" }
+        let target = "\(Vassals.name(r, tNid))实控\(targetProvs)州，为开局的\(Int((100 * targetRatio).rounded()))%"
+        if holdsCapital { return "战局逆转，\(target)，首都仍在己方手中，附近无敌军压境。" }
+        let actor = "\(Vassals.name(r, actorNid))实控\(actorProvs)州，为开局的\(Int((100 * actorRatio).rounded()))%"
+        let capital = counterattack ? "，首都仍由己方控制" : ""
+        return "战局逆转，\(target)\(capital)。\(actor)。"
+    }
+
     /// 校验含强制割地/迁都/投降/瓜分效果的历史事件是否与当前实时地图战局严重背离。
     /// 若目标国实控完整、首都无虞或已主动打破史实反推对手，则淘汰该僵化脚本并触发「逆转史实 · 蝴蝶效应」嘉奖分支，返回 `true` 跳过原脚本。
     @discardableResult
@@ -1023,50 +1200,20 @@ public enum HistoricalEvents {
         curDay: Int,
         apply: Bool = true
     ) -> Bool {
-        guard let tNid = targetNid, evalCtx.isAlive(tNid) else { return false }
-        let histEffect = (ev.choices.first(where: \.isHistorical) ?? ev.choices.first)?.effectCode ?? ""
-        let lowerEff = histEffect.lowercased()
-        let isDefeatOrCedeScript = lowerEff.contains("cede") || lowerEff.contains("annex")
-            || lowerEff.contains("puppet") || lowerEff.contains("vassal")
-            || ev.title.contains("投降") || ev.title.contains("维希") || ev.title.contains("迁都")
-            || ev.title.contains("瓜分") || ev.title.contains("流亡") || ev.title.contains("沦陷")
-        guard isDefeatOrCedeScript else { return false }
-        // 开局起爆点事件（如九一八第 1–30 天）不拦截
-        guard curDay > 30 else { return false }
-
-        let targetRatio = evalCtx.controlRatio(tNid)
-        let targetProvs = evalCtx.controlCount(tNid)
-        let actorProvs = evalCtx.controlCount(actorNid)
+        guard let tNid = targetNid, let reason = reversalReason(r, ev: ev, actorNid: actorNid,
+            targetNid: tNid, evalCtx: &evalCtx, curDay: curDay) else { return false }
+        if !apply || (evalCtx.rechecksDelays && !r.regimes.butterflyEvents[ev.id].isNull) { return true }
         let capPid = Rebellion.capitalProvince(r, tNid)
-        var capSafe = false
-        if let capPid, let capProv = evalCtx.ensureProvs()[capPid], capProv.controller.optionalString == tNid {
-            let capNbs = capProv.neighbors.asArray.map(\.asString)
-            let provMap = evalCtx.ensureProvs()
-            let enemyAtGate = capNbs.contains { nb in provMap[nb]?.controller.optionalString == actorNid }
-            capSafe = !enemyAtGate
-        }
-
-        let isSurrenderOrRelocation = ev.title.contains("投降") || ev.title.contains("维希")
-            || ev.title.contains("迁都") || ev.title.contains("流亡")
-        let playerNation = r.regimes.playerNationId.optionalString ?? ""
-        let targetIsPlayer = (!playerNation.isEmpty && playerNation == tNid)
-
-        // 判定条件：
-        // 1) 投降/维希/迁都/流亡事件，但目标国首都安全无敌压境且实控率 >= 68%（历史危机并未发生）；
-        // 2) 目标国（尤其是玩家）已彻底反推：自身实控 >= 88% 且领土规模大于发难方、或发难方本身领土跌破 55%。
-        let actorRatio = evalCtx.controlRatio(actorNid)
-        let overturned = (isSurrenderOrRelocation && capSafe && targetRatio >= 0.68)
-            || (targetIsPlayer && targetRatio >= 0.85 && capSafe && (targetProvs > actorProvs || actorRatio < 0.72))
-            || (targetRatio >= 0.92 && actorRatio < 0.55)
-        guard overturned else { return false }
-        if !apply { return true }
-
         r.regimes.obsoleteEvents[ev.id] = JS(curDay)
         if r.regimes.butterflyEvents.isNull { r.regimes.butterflyEvents = .object() }
         let rec = JS.object()
         rec.day = JS(curDay)
         rec.title = JS("逆转史实：\(ev.title)未曾发生")
         rec.target = JS(tNid)
+        if evalCtx.rechecksDelays {
+            rec.reason = JS(reason)
+            noteDivergence(r, id: ev.id, day: curDay, reason: reason)
+        }
         r.regimes.butterflyEvents[ev.id] = rec
 
         // 给予破局方国运、军费与三军士气嘉奖，并写入编年史
@@ -1085,7 +1232,7 @@ public enum HistoricalEvents {
             r,
             kind: "event",
             text: "蝴蝶效应：\(targetName)稳守疆土打破宿命，「\(ev.title)」未能上演，全军士气大振！",
-            reason: "历史分支改写",
+            reason: evalCtx.rechecksDelays ? reason : "历史分支改写",
             nations: [tNid, actorNid],
             province: capPid
         )
@@ -1135,10 +1282,27 @@ public enum HistoricalEvents {
         let curMonth: Int
         var livingNations: Set<String>?
         let liveRules: Bool
+        let rechecksDelays: Bool
 
         mutating func isAlive(_ id: String) -> Bool {
             if livingNations == nil { livingNations = Vassals.livingNations(r) }
             return livingNations?.contains(id) == true
+        }
+
+        private var powerByNation: [String: Double] = [:]
+        mutating func power(_ nation: String) -> Double {
+            if let value = powerByNation[nation] { return value }
+            let value = max(1.0, War26.compositePower(r, nation).total)
+            powerByNation[nation] = value
+            return value
+        }
+
+        func hasOccurred(_ id: String) -> Bool {
+            if r.regimes["historyBackground"][id].isTruthy { return true }
+            guard !r.regimes.firedEvents[id].isNull else { return false }
+            guard rechecksDelays, r.regimes["historyChoices"][id].isNull else { return true }
+            func awaiting(_ card: JS) -> Bool { card.id.optionalString == id && !card.resolved.isTruthy }
+            return !awaiting(r.regimes.pendingEvent) && !r.regimes.eventQueue.asArray.contains(where: awaiting)
         }
 
         private var provCounts: [String: Int]? = nil
@@ -1162,7 +1326,9 @@ public enum HistoricalEvents {
 
         init(r: JS, curYear: Int, curMonth: Int) {
             self.r = r; self.curYear = curYear; self.curMonth = curMonth
-            liveRules = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 701
+            let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+            liveRules = revision >= 701
+            rechecksDelays = revision >= 712
         }
 
         mutating func ensureProvs() -> [String: JS] {
@@ -1218,9 +1384,20 @@ public enum HistoricalEvents {
         mutating func armyProvinces(nationId nid: String) -> Set<String> {
             if armyProvsByNation == nil {
                 var map = [String: Set<String>]()
-                for a in r.world.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 100 {
-                    if let an = a.nationId.optionalString, let pid = a.provinceId.optionalString {
-                        map[an, default: []].insert(pid)
+                if rechecksDelays && Armies.bridge != nil {
+                    // A unit in transit can retain its previous province ID.
+                    // Do not count a ship at sea or a withdrawing force as a siege.
+                    for spot in Armies.space(r) where spot.army.troops.asNumber > 100 &&
+                        spot.army.status.optionalString != "retreating" && !spot.travel.isNull {
+                        if let an = spot.army.nationId.optionalString, let pid = spot.province?.id.optionalString {
+                            map[an, default: []].insert(pid)
+                        }
+                    }
+                } else {
+                    for a in r.world.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 100 {
+                        if let an = a.nationId.optionalString, let pid = a.provinceId.optionalString {
+                            map[an, default: []].insert(pid)
+                        }
                     }
                 }
                 armyProvsByNation = map
@@ -1284,6 +1461,7 @@ public enum HistoricalEvents {
             var frontier = Set(targets.map(\.id.asString))
             var visited = frontier
             for _ in 0..<max(0, maxHops) {
+                if frontier.isEmpty || !armyProvs.isDisjoint(with: frontier) { break }
                 var next = Set<String>()
                 for pid in frontier {
                     if let p = provMap[pid] {
@@ -1314,7 +1492,9 @@ public enum HistoricalEvents {
 
         case let .provinceCountAtMost(specId, maxCount):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "领土萎缩", met: true, detail: "0州", progressRatio: 1.0)
+                return EventConditionProgress(label: "领土萎缩", met: !ctx.rechecksDelays,
+                                              detail: ctx.rechecksDelays ? "该势力尚未登场" : "0州",
+                                              progressRatio: ctx.rechecksDelays ? 0 : 1)
             }
             let cur = ctx.controlCount(nid)
             let prog = cur <= maxCount ? 1.0 : min(0.95, Double(max(1, maxCount)) / Double(max(1, cur)))
@@ -1342,12 +1522,12 @@ public enum HistoricalEvents {
             return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))和平", met: peace, detail: peace ? "和平" : "交战", progressRatio: peace ? 1.0 : 0.0)
 
         case let .eventFired(eid):
-            let fired = !r.regimes.firedEvents[eid].isNull || r.regimes["historyBackground"][eid].isTruthy
+            let fired = ctx.hasOccurred(eid)
             let title = eventById[eid]?.title ?? eid
             return EventConditionProgress(label: "前置：\(title)", met: fired, detail: fired ? "已发生" : "待发生", progressRatio: fired ? 1.0 : 0.0)
 
         case let .eventNotFired(eid):
-            let notFired = r.regimes.firedEvents[eid].isNull && !r.regimes["historyBackground"][eid].isTruthy
+            let notFired = !ctx.hasOccurred(eid)
             let title = eventById[eid]?.title ?? eid
             return EventConditionProgress(label: "未发生：\(title)", met: notFired, detail: notFired ? "符合" : "已偏离", progressRatio: notFired ? 1.0 : 0.0)
 
@@ -1370,6 +1550,9 @@ public enum HistoricalEvents {
             return EventConditionProgress(label: "政权存续", met: alive, detail: alive ? "存活" : "已亡", progressRatio: alive ? 1.0 : 0.0)
 
         case let .nationDead(specId):
+            if ctx.rechecksDelays, nationId(r, specId: specId) == nil {
+                return EventConditionProgress(label: "政权倾覆", met: false, detail: "该势力尚未登场", progressRatio: 0)
+            }
             let dead = nationId(r, specId: specId).map { !ctx.isAlive($0) } ?? true
             return EventConditionProgress(label: "政权倾覆", met: dead, detail: dead ? "已亡" : "仍存", progressRatio: dead ? 1.0 : 0.0)
 
@@ -1424,6 +1607,10 @@ public enum HistoricalEvents {
         let curYear = HistoricalEra.displayYear(r)
         let curMonth = currentMonth(r)
         let byId = eventById
+        let mode = eventControlMode(r)
+        let historical = isHistoricalRoute(r)
+        let interactive = mode == "decide" || (r.regimes.playerInteractiveEvents.isTruthy && !historical)
+        let followsPrimary = mode == "historical" || (historical && mode != "random")
         var ctx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
         var out = [EventStatusSnapshot]()
         out.reserveCapacity(list.count)
@@ -1432,34 +1619,47 @@ public enum HistoricalEvents {
             let fired = !r.regimes.firedEvents.isNull && !r.regimes.firedEvents[ev.id].isNull
             let obs = !r.regimes.obsoleteEvents.isNull && !r.regimes.obsoleteEvents[ev.id].isNull
             var progs = [EventConditionProgress]()
-            if let req = ev.requiresEvent, !r.regimes["historyBackground"][req].isTruthy {
-                progs.append(evaluateCondition(.eventFired(req), ctx: &ctx))
-            }
-            if let forb = ev.forbidsEvent {
-                progs.append(evaluateCondition(.eventNotFired(forb), ctx: &ctx))
-            }
-            for c in ev.conditions {
-                progs.append(evaluateCondition(c, ctx: &ctx))
-            }
-            if let (wa, wb) = ev.requireAtWar {
-                progs.append(evaluateCondition(.atWar(wa, wb), ctx: &ctx))
-            }
-            if let (pa, pb) = ev.requireAtPeace {
-                progs.append(evaluateCondition(.atPeace(pa, pb), ctx: &ctx))
-            }
-            if let maxRatio = ev.maxTargetControlRatio, let tid = ev.targetSpecId, let tn = nationId(r, specId: tid) {
-                let initT = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[tn].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(tn)))
-                let curT = Double(ctx.controlCount(tn))
-                let ratio = max(0.0, min(1.0, curT / initT))
-                let neededLoss = max(0.01, 1.0 - maxRatio)
-                let curLoss = max(0.0, 1.0 - ratio)
-                let prog = min(1.0, curLoss / neededLoss)
-                progs.append(EventConditionProgress(
-                    label: "\(Vassals.name(r, tn))实控率 ≤\(Int((maxRatio * 100).rounded()))%",
-                    met: ratio <= maxRatio,
-                    detail: "当前 \(Int((ratio * 100).rounded()))%",
-                    progressRatio: prog
-                ))
+            // Decisions and reversals describe a specific day. Do not attach
+            // today's ruler, front line or power balance to that old record.
+            let decision = decisionSnapshot(r, ev)
+            let settled = ctx.rechecksDelays && (obs || (fired && decision?.awaiting != true))
+            if settled {
+                if obs, let reason = decision?.lastBlockReason ?? decision?.reason {
+                    progs.append(EventConditionProgress(label: "当时局势", met: false, detail: reason))
+                } else if let reason = decision?.triggerReason {
+                    progs.append(EventConditionProgress(label: "触发时局势", met: true, detail: reason))
+                }
+            } else {
+                if let req = ev.requiresEvent, !r.regimes["historyBackground"][req].isTruthy {
+                    progs.append(evaluateCondition(.eventFired(req), ctx: &ctx))
+                }
+                if let forb = ev.forbidsEvent {
+                    progs.append(evaluateCondition(.eventNotFired(forb), ctx: &ctx))
+                }
+                for c in ev.conditions {
+                    progs.append(evaluateCondition(c, ctx: &ctx))
+                }
+                if let (wa, wb) = ev.requireAtWar {
+                    progs.append(evaluateCondition(.atWar(wa, wb), ctx: &ctx))
+                }
+                if let (pa, pb) = ev.requireAtPeace {
+                    progs.append(evaluateCondition(.atPeace(pa, pb), ctx: &ctx))
+                }
+                if ctx.rechecksDelays, let power = powerProgress(ev, ctx: &ctx) { progs.append(power) }
+                if let maxRatio = ev.maxTargetControlRatio, let tid = ev.targetSpecId, let tn = nationId(r, specId: tid) {
+                    let initT = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[tn].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(tn)))
+                    let curT = Double(ctx.controlCount(tn))
+                    let ratio = ctx.rechecksDelays ? curT / initT : max(0.0, min(1.0, curT / initT))
+                    let neededLoss = max(0.01, 1.0 - maxRatio)
+                    let curLoss = max(0.0, 1.0 - ratio)
+                    let prog = min(1.0, curLoss / neededLoss)
+                    progs.append(EventConditionProgress(
+                        label: "\(Vassals.name(r, tn))实控率 ≤\(Int((maxRatio * 100).rounded()))%",
+                        met: ratio <= maxRatio,
+                        detail: "当前 \(Int((ratio * 100).rounded()))%",
+                        progressRatio: prog
+                    ))
+                }
             }
             var prereqIds = [String]()
             var dummyRefs = [String](), dummySpecs = [String]()
@@ -1476,7 +1676,7 @@ public enum HistoricalEvents {
             if !ctx.liveRules, !fired, let reason = HistoricalParticipants.reason(r, for: ev) {
                 progs.append(EventConditionProgress(label: "当事人", met: false, detail: reason))
             }
-            if let reason = branchBlock(r, ev) {
+            if !settled, let reason = branchBlock(r, ev) {
                 progs.append(EventConditionProgress(label: "前次抉择", met: false, detail: reason))
             }
             let optIn = r.regimes["chronologyVersion"].safeOptionalInt == 1
@@ -1494,11 +1694,14 @@ public enum HistoricalEvents {
                     } else if let obsolete = ev.obsoleteIf.lazy.map({ evaluateCondition($0, ctx: &ctx) }).first(where: { $0.met }) {
                         progs.append(EventConditionProgress(label: "局势已变", met: false, detail: obsolete.label))
                     } else if progs.allSatisfy(\.met) {
-                        switch liveEligibility(ev, ctx: &ctx) {
+                        switch liveEligibility(ev, ctx: &ctx, historicalOnly: ctx.rechecksDelays && !interactive && followsPrimary) {
                         case let .blocked(reason, _):
                             progs.append(EventConditionProgress(label: "当前局势", met: false, detail: reason))
-                        case .ready:
-                            if progs.isEmpty {
+                        case let .ready(actor, target):
+                            if ctx.rechecksDelays, let reason = reversalReason(r, ev: ev, actorNid: actor,
+                                    targetNid: target, evalCtx: &ctx, curDay: curDay) {
+                                progs.append(EventConditionProgress(label: "局势逆转", met: false, detail: reason))
+                            } else if progs.isEmpty {
                                 progs.append(EventConditionProgress(label: "当前局势", met: true, detail: "已到事件窗口"))
                             }
                         }
@@ -1537,7 +1740,7 @@ public enum HistoricalEvents {
                 triggerKind: ev.inferredTriggerKind.rawValue,
                 overallProgress: overallProg,
                 prerequisiteTitles: prereqTitles.isEmpty ? nil : prereqTitles,
-                decision: decisionSnapshot(r, ev)
+                decision: decision
             ))
         }
         return out
@@ -1794,12 +1997,19 @@ public enum HistoricalEvents {
         obj.firedDay = JS(r.world.day.safeOptionalInt ?? 0)
         if let evidence = r.regimes["historyTriggers"][ev.id].optionalString {
             obj["triggerReason"] = JS(evidence)
+            if let restored = r.regimes["historyDivergence"][ev.id]["recoveryReason"].optionalString {
+                obj["recoveryReason"] = JS(restored)
+            }
         }
         // v12.0.0/v14.0.0：写入涉事国家双边信息、国色、实时军力/IC/疆域对比与事发州索引
         let nationsArr = r.world.nations.asArray
         let provsArr = r.world.provinces.asArray
         let actorNid = nationId(r, specId: ev.actorSpecId)
         let targetNid = ev.targetSpecId.flatMap { nationId(r, specId: $0) }
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712, resolvedChoiceIndex == nil {
+            if let actorNid { obj["offeredActor"] = JS(actorNid) }
+            if let targetNid { obj["offeredTarget"] = JS(targetNid) }
+        }
         if let actorNid, let an = nationsArr.first(where: { $0.id.optionalString == actorNid }) {
             obj.actorName = JS(an.name.optionalString ?? Vassals.name(r, actorNid))
             obj.actorColor = JS(an.color.optionalString ?? "#B84A39")
@@ -1884,11 +2094,16 @@ public enum HistoricalEvents {
         m.targetProvinces = e.targetProvinces.safeOptionalInt
         m.chosenTitle = e.chosenTitle.optionalString
         m.triggerReason = e["triggerReason"].optionalString
+        m.recoveryReason = e["recoveryReason"].optionalString
         return m
     }
 
     @discardableResult
     public static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int) -> (ok: Bool, reason: String) {
+        resolveChoice(r, eventId: eventId, choiceIndex: choiceIndex, manual: true)
+    }
+
+    private static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int, manual: Bool) -> (ok: Bool, reason: String) {
         guard !r.regimes.isNull, !r.regimes.pendingEvent.isNull else { return (true, "已批阅") }
         let cur = r.regimes.pendingEvent
         // v17.1.0：绝不因跨帧/重连重复点击而向玩家报错「事件已过期」；仅当 eventId 与当前挂起事件一致（或空串）时批阅，否则幂等同步
@@ -1907,7 +2122,7 @@ public enum HistoricalEvents {
             return (true, reason)
         }
         if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
-            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: true)
+            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: manual)
         }
         if !alreadyResolved && code != "ack" {
             if let ev = eventById[curId] {
@@ -2340,7 +2555,13 @@ public enum HistoricalEvents {
                 if parts.count >= 3, let nid = nationId(r, specId: parts[1]), Vassals.alive(r, nid) {
                     let destHint = parts[2]
                     let cnt = parts.count >= 4 ? max(1, min(6, Int(parts[3]) ?? 2)) : 2
-                    transferFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt)
+                    if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712 {
+                        let report = dispatchFrontOrders(r, nationId: nid, destCityHint: destHint, count: cnt,
+                                                         lockDays: 75, friendlyOnly: true)
+                        appendOrderReport(r, id: ev.id, report: report)
+                    } else {
+                        transferFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt)
+                    }
                 }
             case "mobilize_front":
                 // v38.5.4 真实跨省实兵调动驰援（非瞬移！在地图上真实行军奔赴战区并锁定目标）：mobilize_front:specId:destCityHint:count[:lockDays]
@@ -2348,7 +2569,10 @@ public enum HistoricalEvents {
                     let destHint = parts[2]
                     let cnt = parts.count >= 4 ? max(1, min(8, Int(parts[3]) ?? 3)) : 3
                     let lockDays = parts.count >= 5 ? max(20, min(180, Int(parts[4]) ?? 75)) : 75
-                    mobilizeFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt, lockDays: lockDays)
+                    if let report = dispatchFrontOrders(r, nationId: nid, destCityHint: destHint, count: cnt,
+                                                        lockDays: lockDays, friendlyOnly: false) {
+                        appendOrderReport(r, id: ev.id, report: report)
+                    }
                 }
             case "spirit":
                 // v18.1.0 挂载十二维国家精神：spirit:specId:spiritId[:days]（days=0 或省略代表永久）
@@ -2552,6 +2776,9 @@ public enum HistoricalEvents {
     }
 
     static func forceHistoricalWar(_ r: JS, attacker: String, defender: String, callAllies: Bool, reason: String) {
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712,
+           let relation = Wars.relation(r, attacker, defender), relation.status.optionalString != "war",
+           let until = relation.truceUntilDay.safeOptionalInt, until > r.world.day.asInt { return }
         // v17.4.0 被宣战或主动开战时自动解除永久中立锁，避免挨打不还手（#099）
         if isPermanentNeutral(r, nationId: attacker) { setPermanentNeutral(r, nationId: attacker, neutral: false) }
         if isPermanentNeutral(r, nationId: defender) { setPermanentNeutral(r, nationId: defender, neutral: false) }
@@ -2597,7 +2824,8 @@ public enum HistoricalEvents {
     // MARK: - v17.4.0 因果建国（彻底根治静默失败与伪满不停战）、定点部署、战略迁徙与焦土算子
 
     /// 按关键词查找目标州（优先己方实控，其次最近己方海港/边境州，确保兵力落位真实可战）。
-    public static func locateProvinceByHint(_ r: JS, nationId nid: String, cityHint: String, allowAnyController: Bool = false) -> JS? {
+    public static func locateProvinceByHint(_ r: JS, nationId nid: String, cityHint: String, allowAnyController: Bool = false,
+                                            requireKnownSite: Bool = false) -> JS? {
         let hints = cityHint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
         let allProvs = r.world.provinces.asArray
         var cityNamesByProv = [String: [String]]()
@@ -2627,6 +2855,7 @@ public enum HistoricalEvents {
                 break
             }
         }
+        if requireKnownSite && geoTarget == nil { return nil }
         if allowAnyController, let geoTarget { return geoTarget }
         let owned = allProvs.filter { $0.controller.optionalString == nid }
         if let geoTarget, !owned.isEmpty {
@@ -2688,8 +2917,9 @@ public enum HistoricalEvents {
         unitKey: String = "Infantry",
         customName: String = ""
     ) -> String? {
-        let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint, allowAnyController: true)
-            ?? locateProvinceByHint(r, nationId: atk, cityHint: cityHint, allowAnyController: true)
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
+        let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint, allowAnyController: true, requireKnownSite: revised)
+            ?? locateProvinceByHint(r, nationId: atk, cityHint: cityHint, allowAnyController: true, requireKnownSite: revised)
         guard let targetProv else { return nil }
         let targetPid = targetProv.id.asString
         let allProvs = r.world.provinces.asArray
@@ -2751,14 +2981,22 @@ public enum HistoricalEvents {
             r.armyPositions.records[aid] = t
             Vassals.bump(r.armyPositions)
         }
-        if !r.armyAutonomy.isNull {
+        if !revised && !r.armyAutonomy.isNull {
             if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
             r.armyAutonomy.armies[aid].targetId = JS(targetPid)
             r.armyAutonomy.armies[aid].decision = JS("attacking")
         }
         if deployPid != targetPid, let targetIdx = provIdxById[targetPid] {
-            registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 70, amphibious: false, role: "assault")
-            _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+            let reason = "接到前线调令，从\(deployProv.name.asString)向\(targetProv.name.asString)进发。"
+            if revised {
+                if ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false),
+                                    coordinatedReason: reason, assignment: "attacking") {
+                    registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 70, amphibious: false, role: "assault")
+                }
+            } else {
+                registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 70, amphibious: false, role: "assault")
+                _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+            }
         }
         MilitaryDoctrines.assignHistoricalCommanders(r)
         return aid
@@ -2867,7 +3105,9 @@ public enum HistoricalEvents {
         customName: String = ""
     ) -> String? {
         guard let sea = Naval.sea, !sea.ports.isEmpty else { return nil }
-        guard let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint, allowAnyController: true) else { return nil }
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
+        guard let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint,
+                                                    allowAnyController: true, requireKnownSite: revised) else { return nil }
         let targetPid = targetProv.id.asString
         let allProvs = r.world.provinces.asArray
         let provById = Dictionary(uniqueKeysWithValues: allProvs.map { ($0.id.asString, $0) })
@@ -2875,8 +3115,14 @@ public enum HistoricalEvents {
         guard let targetIdx = provIdxById[targetPid] else { return nil }
 
         // 1. 核验进攻方具备真实海军实力与出发军港（无舰无港绝不允许凭空空降！）
+        var reserved = Set<String>()
+        if revised {
+            reserved.formUnion(r.voyages.manualFleets.asArray.map(\.asString))
+            reserved.formUnion(r.transports.cargo.asArray.compactMap { $0.fleetId.optionalString })
+        }
         let atkFleets = Naval.fleets(r).filter {
             $0.nationId.optionalString == atk && $0.status.asString != "lost" && $0.ships.asInt > 0
+                && !reserved.contains($0.id.asString)
         }
         let friendlyPorts = sea.ports.filter { p in
             guard let land = provById[p.provinceId] else { return false }
@@ -2899,8 +3145,10 @@ public enum HistoricalEvents {
         // 优先选择与目标海港同一连通海域、未遭封锁的己方海外军港（如佐世保/福冈/台北/大阪，避免同陆块港口被判陆路漫步），再按航距排序！
         let targetComp = targetPort.map { sea.component($0.node) } ?? -1
         let sameSeaPorts = targetComp >= 0 ? friendlyPorts.filter { sea.component($0.node) == targetComp } : friendlyPorts
+        if revised && (targetComp < 0 || sameSeaPorts.isEmpty) { return nil }
         let poolPorts = sameSeaPorts.isEmpty ? friendlyPorts : sameSeaPorts
         let unblockedPorts = poolPorts.filter { !MaritimeWarfare.isPortBlockaded(r, provinceId: $0.provinceId, landOwner: provById[$0.provinceId]?.controller.optionalString ?? atk) }
+        if revised && unblockedPorts.isEmpty { return nil }
         let basePorts = unblockedPorts.isEmpty ? poolPorts : unblockedPorts
         let targetFeat: Int? = {
             guard let bridge = Armies.bridge, let tCell = Armies.homeCells[targetPid] else { return nil }
@@ -2956,37 +3204,57 @@ public enum HistoricalEvents {
             }
         }
         placeArmyAtPort(embarkProv)
-        if !r.armyAutonomy.isNull {
+        if !revised && !r.armyAutonomy.isNull {
             if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
             r.armyAutonomy.armies[aid].targetId = JS(targetPid)
             r.armyAutonomy.armies[aid].decision = JS("attacking")
         }
-        // v38.5.4：提前登记 95 日两栖战役锁定，确保 ArmyOrders 走海路且专享战役运力、次日不被常规 AI 拉走！
+        // The planner reads this tentative campaign to choose a sea route.
+        // Drop it if no legal crossing exists. Do not dispatch escorts first.
         registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 95, amphibious: true, role: "assault")
-
-        // 3. 调遣护航主力舰队前出掩护目标滩头，并令登陆兵团经真实海路启航抢滩登陆（自动回退备选军港绝不静默丢单）
-        if let tp = targetPort {
-            let escortFleets = atkFleets.sorted { $0.ships.asInt > $1.ships.asInt }
-            for fl in escortFleets.prefix(2) {
+        func escort() {
+            guard let tp = targetPort else { return }
+            let escortFleets = atkFleets.sorted { a, b in
+                if revised, a.ships.asInt == b.ships.asInt { return a.id.asString < b.id.asString }
+                return a.ships.asInt > b.ships.asInt
+            }
+            var accepted = 0
+            for fl in escortFleets {
+                if accepted >= 2 { break }
                 let fid = fl.id.asString
+                if revised && !Naval.issue(r, fid, .sail(port: tp.id)) { continue }
                 if !r.regimes.fleetMeta.isNull && !r.regimes.fleetMeta[fid].isNull {
                     r.regimes.fleetMeta[fid].mission = JS("escort")
                 }
-                _ = Naval.issue(r, fid, .sail(port: tp.id))
+                if !revised { _ = Naval.issue(r, fid, .sail(port: tp.id)) }
+                accepted += 1
             }
         }
-        var issued = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+        if !revised { escort() }
+        func launch() -> Bool {
+            let reason = "接到渡海调令，从出发港前往\(targetProv.name.asString)。"
+            return ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false),
+                                    coordinatedReason: revised ? reason : nil, assignment: revised ? "attacking" : nil,
+                                    landingSea: revised ? targetComp : nil)
+        }
+        var issued = launch()
+        // Only the assembly port of this newly created unit is being chosen.
+        // Existing units must always depart from their real current position.
         if !issued {
             for altPort in orderedEmbarkPorts.dropFirst().prefix(3) {
                 guard let altProv = provById[altPort.provinceId] else { continue }
                 placeArmyAtPort(altProv)
-                if ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false)) {
-                    issued = true
-                    break
-                }
+                if launch() { issued = true; break }
             }
         }
-        _ = issued
+        if revised {
+            if issued {
+                escort()
+            } else {
+                r.regimes.campaignOrders.delete(aid)
+                if a.provinceId.optionalString != embarkPid { placeArmyAtPort(embarkProv) }
+            }
+        }
         MilitaryDoctrines.assignHistoricalCommanders(r)
         return aid
     }
@@ -3013,28 +3281,61 @@ public enum HistoricalEvents {
 
     /// v38.5.4 真实跨省实兵调动驰援（非瞬移！挑选己方非交战主力军团，实际下达行军令向目标战区开进并加战役锁定）。
     public static func mobilizeFrontArmies(_ r: JS, nationId nid: String, destCityHint: String, count: Int, lockDays: Int = 75) {
-        let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint, allowAnyController: true)
-        guard let destProv else { return }
-        let destPid = destProv.id.asString
-        let provIdxById = RunWindow.provinceIndexById(r)
-        guard let destIdx = provIdxById[destPid] else { return }
+        _ = dispatchFrontOrders(r, nationId: nid, destCityHint: destCityHint, count: count, lockDays: lockDays, friendlyOnly: false)
+    }
 
+    private static func appendOrderReport(_ r: JS, id: String, report: String?) {
+        guard let report, !r.regimes["historyChoices"][id].isNull else { return }
+        let outcome = r.regimes["historyChoices"][id]
+        if !outcome["changes"].isArray { outcome["changes"] = .array() }
+        outcome["changes"].push(JS(report))
+    }
+
+    /// Redeployment and mobilization share arbitration, routes and command
+    /// receipts. A retreat to friendly ground cannot target an enemy city.
+    private static func dispatchFrontOrders(_ r: JS, nationId nid: String, destCityHint: String,
+                                            count: Int, lockDays: Int, friendlyOnly: Bool) -> String? {
+        let revised = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
+        guard let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint,
+                                                   allowAnyController: !friendlyOnly, requireKnownSite: revised),
+              let destPid = destProv.id.optionalString, let destIdx = RunWindow.provinceIndexById(r)[destPid] else {
+            return revised ? "未能在本图确认\(destCityHint)，部队保留原令。" : nil
+        }
+        let day = r.world.day.asInt
+        let manual = revised ? Set(r.voyages.manualArmies.asArray.map(\.asString)) : Set<String>()
+        // All candidates are considered at the same instant, before movement.
+        // Share their spatial index even when the first few routes are refused.
+        let space = revised ? Armies.space(r) : nil
+        var current = [String: Armies.Located]()
+        if let space {
+            for here in space where here.army.nationId.optionalString == nid {
+                current[here.army.id.asString] = here
+            }
+        }
         let candidates = r.world.armies.asArray.filter { a in
             let st = a.status.asString
-            return a.nationId.optionalString == nid
-                && st != "destroyed" && st != "fighting" && st != "retreating"
-                && a.troops.asNumber >= 1500
-                && a.provinceId.optionalString != destPid
-        }.sorted { $0.troops.asNumber > $1.troops.asNumber }
+            guard a.nationId.optionalString == nid, st != "destroyed", st != "fighting", st != "retreating",
+                  a.troops.asNumber >= (friendlyOnly ? 1 : 1500) else { return false }
+            if !revised { return a.provinceId.optionalString != destPid }
+            guard let id = a.id.optionalString, !id.isEmpty, let here = current[id], !here.travel.isNull,
+                  let origin = here.province?.id.optionalString, origin != destPid,
+                  ArmyOrders.availableForOperation(r, id: id, day: day, manual: manual) else { return false }
+            return !UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: id, day: day)
+        }.sorted { a, b in
+            if revised, a.troops.asNumber == b.troops.asNumber { return a.id.asString < b.id.asString }
+            return a.troops.asNumber > b.troops.asNumber
+        }
 
         var dispatched = 0
-        let untilDay = r.world.day.asInt + lockDays
+        let name = destProv.name.optionalString ?? destCityHint
+        let reason = friendlyOnly ? "接到转进令，沿可通行路线前往己方的\(name)。" : "接到驰援令，向\(name)行军。"
         for a in candidates {
             if dispatched >= count { break }
             let aid = a.id.asString
-            if ArmyOrders.issue(r, aid, .move(province: destIdx, retreat: false)) {
-                registerCampaignOrder(r, armyId: aid, targetProvinceId: destPid, untilDay: untilDay, amphibious: false, role: "reinforce")
-                if !r.armyAutonomy.isNull {
+            if ArmyOrders.issue(r, aid, .move(province: destIdx, retreat: false), space: space, here: current[aid],
+                                coordinatedReason: revised ? reason : nil, assignment: revised ? "guarding" : nil) {
+                registerCampaignOrder(r, armyId: aid, targetProvinceId: destPid, untilDay: day + lockDays, amphibious: false, role: "reinforce")
+                if !revised && !r.armyAutonomy.isNull {
                     if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
                     r.armyAutonomy.armies[aid].targetId = JS(destPid)
                     r.armyAutonomy.armies[aid].decision = JS("guarding")
@@ -3042,9 +3343,13 @@ public enum HistoricalEvents {
                 dispatched += 1
             }
         }
+        guard revised else { return nil }
+        if candidates.isEmpty { return "\(name)调令暂未执行，当前没有可调部队。" }
+        if dispatched == 0 { return "前往\(name)的调令未获准，部队保留原令。" }
+        return "已下令\(dispatched)支部队向\(name)行军。"
     }
 
-    /// v17.4.0 战区主力真实战略迁徙（#087）：将指定势力的非交战主力有序转进至目标要地（如长征至延安、敦刻尔克撤回英伦）。
+    /// 仅为 712 之前的存档保留原有事件结算和回放结果。
     private static func transferFrontArmies(_ r: JS, nationId nid: String, destCityHint: String, count: Int) {
         guard let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint) else { return }
         let destPid = destProv.id.asString

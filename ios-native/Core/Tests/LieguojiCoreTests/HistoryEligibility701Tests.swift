@@ -202,4 +202,218 @@ final class HistoryEligibility701Tests: XCTestCase {
         XCTAssertEqual(result.errors.first?.code, "invalid_condition")
         XCTAssertNil(HistoricalEvents.eventById[id])
     }
+
+    // MARK: - 43.1.3 / 712
+
+    private func truce(_ r: JS, forDays days: Int) throws -> JS {
+        let a = try nation(r, us), b = try nation(r, ussr)
+        let relation = Wars.relation(r, a, b) ?? JS.object()
+        if relation.a.isNull {
+            relation.a = JS(a)
+            relation.b = JS(b)
+            r.world.statecraft.relations.push(relation)
+        }
+        relation.status = JS("peace")
+        relation.truceUntilDay = JS(r.world.day.asInt + days)
+        return relation
+    }
+
+    func test712AutomaticTruceWaitsUntilDeadlineAndRemembersWhyAfterLoad() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_recover"
+        try focus(r, [rule(id, effect: "war:\(us):\(ussr):0")], automatic: true)
+        let day = r.world.day.asInt
+        let relation = try truce(r, forDays: 3)
+        let preview = try status(r, id)
+        XCTAssertEqual(preview.status, "pending")
+        XCTAssertTrue(preview.conditions.contains { !$0.met && $0.detail.contains("停战") })
+        XCTAssertNil(preview.decision)
+        HistoricalEvents.tickDay(r)
+        let first = try XCTUnwrap(status(r, id).decision?.reason)
+        XCTAssertTrue(first.contains("还剩3日"), first)
+        r.world.day = JS(day + 2)
+        HistoricalEvents.tickDay(r)
+        let delayed = try XCTUnwrap(status(r, id).decision)
+        XCTAssertEqual(delayed.reason, first)
+        XCTAssertEqual(delayed.delayedDay, day)
+        XCTAssertTrue(delayed.lastBlockReason?.contains("还剩1日") == true)
+        XCTAssertNil(delayed.recoveryReason)
+        XCTAssertTrue(r.regimes.obsoleteEvents[id].isNull)
+        XCTAssertEqual(relation.status.optionalString, "peace")
+        let copy = try NativeEngine(world: game.save())
+        copy.enableAppRules()
+        let restored = copy.run
+        restored.world.day = JS(day + 3)
+        XCTAssertEqual(try status(restored, id).status, "ready")
+        XCTAssertNil(try status(restored, id).decision?.recoveryReason)
+        HistoricalEvents.tickDay(restored)
+        let choice = try XCTUnwrap(status(restored, id).decision)
+        XCTAssertEqual(choice.reason, first)
+        XCTAssertEqual(choice.manual, false)
+        XCTAssertEqual(choice.day, day + 3)
+        XCTAssertTrue(choice.recoveryReason?.contains("距首次暂缓3日") == true)
+        XCTAssertEqual(HistoricalEvents.pendingModal(restored)?.recoveryReason, choice.recoveryReason)
+        restored.world.day = JS(day + 4)
+        HistoricalEvents.tickDay(restored)
+        XCTAssertEqual(try status(restored, id).decision, choice)
+    }
+
+    func test712OldSaveKeepsItsOriginalTruceRuling() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_old"
+        r.regimes["historyRevision"] = JS(701)
+        try focus(r, [rule(id, effect: "war:\(us):\(ussr):0")], automatic: true)
+        _ = try truce(r, forDays: 2)
+        HistoricalEvents.tickDay(r)
+        r.world.day = JS(r.world.day.asInt + 3)
+        HistoricalEvents.tickDay(r)
+        let row = try status(r, id)
+        XCTAssertEqual(row.status, "obsolete")
+        XCTAssertNil(row.decision?.recoveryReason)
+        XCTAssertTrue(r.regimes["historyChoices"][id].isNull)
+    }
+
+    func test712UnapprovedCardCannotUnlockSuccessorAndWithdrawnChoiceNeverAutoApplies() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_a", successor = "live712_b"
+        var next = rule(successor)
+        next["requiresEvent"] = id
+        try focus(r, [rule(id, effect: "war:\(us):\(ussr):0"), next])
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+        XCTAssertEqual(try status(r, successor).status, "pending")
+        r.regimes.eventQueue = .array([r.regimes.pendingEvent.clone()])
+        let relation = try truce(r, forDays: 2)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: 0).reason.contains("停战"))
+        XCTAssertNil(HistoricalEvents.pendingModal(r))
+        HistoricalEvents.tickDay(r)
+        XCTAssertNil(HistoricalEvents.pendingModal(r))
+        XCTAssertTrue(r.regimes.obsoleteEvents[id].isNull)
+        XCTAssertTrue(r.regimes["historyChoices"][id].isNull)
+        r.world.day = JS(r.world.day.asInt + 2)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+        XCTAssertNotNil(HistoricalEvents.pendingModal(r)?.recoveryReason)
+        XCTAssertEqual(relation.status.optionalString, "peace")
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: 1).ok)
+        XCTAssertEqual(r.regimes["historyChoices"][id]["index"].safeOptionalInt, 1)
+        XCTAssertEqual(try status(r, successor).status, "ready")
+    }
+
+    func test712ReplacedOfferRequiresANewDecision() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_edit"
+        try focus(r, [rule(id, effect: "gold:\(us):999")])
+        HistoricalEvents.tickDay(r)
+        let actor = try nation(r, us)
+        let before = r.finance.nations[actor].gold.optionalNumber
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+        XCTAssertTrue(try install([rule(id)]).ok)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: 0).reason.contains("选项已经更新"))
+        XCTAssertEqual(r.finance.nations[actor].gold.optionalNumber, before)
+        XCTAssertTrue(r.regimes["historyChoices"][id].isNull)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.choices.first?.effectCode, "ack")
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: 0).ok)
+        XCTAssertNotNil(try status(r, id).decision?.recoveryReason)
+    }
+
+    func test712ReversalPreviewIsPureAndAwardIsNotRepeated() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_reverse"
+        let actor = try nation(r, us), target = try nation(r, ussr)
+        try focus(r, [rule(id, effect: "cede:\(ussr):\(us):10")], automatic: true)
+        let provinces = r.world.provinces.asArray
+        r.regimes.initialProvCounts[actor] = JS(4 * provinces.filter { $0.controller.optionalString == actor }.count)
+        r.regimes.initialProvCounts[target] = JS(provinces.filter { $0.controller.optionalString == target }.count)
+        r.world.day = JS(31)
+        let gold = r.finance.nations[target].gold.asNumber
+        let preview = try status(r, id)
+        XCTAssertEqual(preview.status, "pending")
+        XCTAssertTrue(preview.conditions.contains { !$0.met && $0.detail.contains("25%") })
+        XCTAssertTrue(r.regimes.butterflyEvents[id].isNull)
+        XCTAssertEqual(r.finance.nations[target].gold.asNumber, gold)
+        HistoricalEvents.tickDay(r)
+        let row = try status(r, id)
+        XCTAssertEqual(row.status, "obsolete")
+        let record = try XCTUnwrap(row.decision?.lastBlockReason)
+        XCTAssertTrue(record.contains("100%") && record.contains("25%"), record)
+        XCTAssertEqual(r.finance.nations[target].gold.asNumber, gold + 220, accuracy: 0.01)
+        r.regimes.initialProvCounts[actor] = JS(1)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(try status(r, id).conditions.first?.detail, record)
+        XCTAssertEqual(r.finance.nations[target].gold.asNumber, gold + 220, accuracy: 0.01)
+        XCTAssertTrue(r.regimes["historyChoices"][id].isNull)
+    }
+
+    func test712UnmappedParticipantIsNotAConqueredState() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, id = "live712_vacant"
+        let gates: [Row] = [["type":"nationDead", "specId":ussr], ["type":"provinceCountAtMost", "specId":ussr, "count":0]]
+        try focus(r, [rule(id, conditions: gates, allowDead: true)])
+        r.regimes.historicalSpecToNation.delete(ussr)
+        let row = try status(r, id)
+        XCTAssertEqual(row.conditions.filter { !$0.met }.count, 2)
+        HistoricalEvents.tickDay(r)
+        XCTAssertTrue(r.regimes.firedEvents[id].isNull)
+    }
+
+    func test712ImplicitHostilitiesCannotSlipPastTruceOrGrantEarlierReward() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, actor = try nation(r, us)
+        let rows = ["assault_city", "amphibious_assault", "annex"].map { operation in
+            rule("live712_\(operation)", effect: "gold:\(us):200|\(operation):\(us):\(ussr):目标:3000")
+        }
+        try focus(r, rows, automatic: true)
+        let before = r.finance.nations[actor].gold.optionalNumber
+        let relation = try truce(r, forDays: 8)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(relation.status.optionalString, "peace")
+        XCTAssertEqual(r.finance.nations[actor].gold.optionalNumber, before)
+        for rule in rows {
+            let id = try XCTUnwrap(rule["id"] as? String)
+            XCTAssertTrue(try status(r, id).decision?.reason?.contains("停战") == true)
+            XCTAssertTrue(r.regimes.firedEvents[id].isNull)
+        }
+    }
+
+    func test712TransferUsesTravelAndLeavesManualOrdersAlone() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, actor = try nation(r, us)
+        let site = "调令目的地712"
+        let effect = "transfer_front_army:\(us):\(site):1"
+        let first = "live712_locked", second = "live712_move"
+        try focus(r, [rule(first, effect: effect), rule(second, effect: effect)])
+        var route: (army: JS, province: JS)?
+        find: for army in r.world.armies.asArray where army.nationId.optionalString == actor && army.status.optionalString == "idle" {
+            let id = army.id.asString
+            guard ArmyOrders.availableForOperation(r, id: id, day: r.world.day.asInt, manual: []) else { continue }
+            for (index, p) in r.world.provinces.asArray.enumerated() where p.controller.optionalString == actor && p.id.asString != army.provinceId.asString {
+                if case let .success(order) = ArmyOrders.resolve(r, id, .move(province: index, retreat: false)),
+                   order.travel.status.optionalString == "moving" {
+                    route = (army, p)
+                    break find
+                }
+            }
+        }
+        let pair = try XCTUnwrap(route)
+        let id = pair.army.id.asString, origin = pair.army.provinceId.optionalString
+        pair.province.name = JS(site)
+        r.voyages.manualArmies = .array(r.world.armies.asArray.map { $0.id.clone() })
+        let initial = r.armyPositions.records[id].json
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, first)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: first, choiceIndex: 0).ok)
+        XCTAssertEqual(r.armyPositions.records[id].json, initial)
+        XCTAssertEqual(pair.army.provinceId.optionalString, origin)
+        XCTAssertTrue(try status(r, first).decision?.changes.contains { $0.contains("没有可调") } == true)
+        r.voyages.manualArmies = .array(r.voyages.manualArmies.asArray.filter { $0.optionalString != id })
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, second)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: second, choiceIndex: 0).ok)
+        XCTAssertEqual(pair.army.provinceId.optionalString, origin)
+        XCTAssertEqual(r.armyPositions.records[id].status.optionalString, "moving")
+        XCTAssertEqual(r.regimes.campaignOrders[id].targetId.optionalString, pair.province.id.optionalString)
+        XCTAssertTrue(try status(r, second).decision?.changes.contains { $0.contains("1支部队") } == true)
+    }
 }

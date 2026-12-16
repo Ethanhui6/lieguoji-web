@@ -838,6 +838,11 @@ extension MapRenderer {
     }
 
     // 地形明暗取自高程烘焙，政区只提供底色。经纬线由单独的地图开关控制。
+    inline float3 reliefMultiplier(float3 shade, float strength) {
+        float3 rel = clamp(shade * (255.0 / 238.0), 0.48, 1.15);
+        return mix(float3(1.0), rel, clamp(strength, 0.0, 1.0));
+    }
+
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
                                  texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]]) {
         half3 rgb = half3(in.color.rgb * u.landTint.rgb);
@@ -964,7 +969,12 @@ extension MapRenderer {
         }
         float wShad = weatherShadow(in.world, weather, u);
         if (wShad > 0.0005) rgb *= half(1.0 - wShad);
-        return float4(float3(clamp(inMoonlightHalf(rgb, half(u.landTint.w), 0.0h), 0.0h, 1.0h)), in.color.a);
+        float3 base = float3(clamp(inMoonlightHalf(rgb, half(u.landTint.w), 0.0h), 0.0h, 1.0h));
+        if (u.halfWidth > 0.0) {
+            // Match the UNorm land write before the old destination-color blend.
+            base = rint(base * 255.0) * (1.0 / 255.0) * reliefMultiplier(groundRelief.rgb, u.halfWidth);
+        }
+        return float4(base, in.color.a);
     }
 
     vertex LandOut fadeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
@@ -1267,10 +1277,7 @@ extension MapRenderer {
 
     // v39.3.7 GPU Compute 3D MDOW 地形晕渲与等高线正片叠底着色器（配合 landOnlyDepthState 零海域溢出）
     fragment float4 proceduralReliefFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
-        float3 shade = t.sample(s, in.uv).rgb;
-        float3 rel = clamp(shade * (255.0 / 238.0), 0.48, 1.15);
-        float strength = clamp(u.alpha, 0.0, 1.0);
-        return float4(mix(float3(1.0), rel, strength), 1.0);
+        return float4(reliefMultiplier(t.sample(s, in.uv).rgb, u.alpha), 1.0);
     }
 
     // 高倍缩放无缝古宣纸肌理正片叠底：远景单纹理保留古卷明暗，近景渐进混入双尺度无缝宣纸纤维（零糊块、零色偏）

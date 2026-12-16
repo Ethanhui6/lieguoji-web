@@ -193,6 +193,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var lastPresent: CFTimeInterval = 0
         var saturated = 0, interactionDeferrals = 0, unordered = 0, missingDrawable = 0
         var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
+        var reliefInLand = 0, reliefOverlay = 0
         var screenHz = 0
     }
     static var frameProbe: FrameProbe?

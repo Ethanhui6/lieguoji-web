@@ -396,6 +396,25 @@ extension MapRenderer {
             // 常规模式（stage >= 1）先绘不透明陆地写深度 z=0，再绘海面做 depth < 1.0 硬件早剔，跳过 60–80% 陆下无效海面片元！
             // 开卷动画阶段（stage < 1）维持海面先绘、陆地渐现。
 
+            // Keep the original overlay when tiles might be drawn between land
+            // and relief, or when the land shader would skip its height sample.
+            let wantsRelief = stage >= 1 && canDrawLand && (display.lighting ?? true) &&
+                (display.mapDetail ?? true) && u.fxParams.x > 0.05 && landOnlyDepthState != nil
+            let mayDrawSatellite = !activeHistoricalRegion.isEmpty && map.meta.regionalMapRegion == nil
+            var landInk = u
+            if wantsRelief, !mayDrawSatellite, waterDetail, u.lighting > 0.01,
+               landDepthState != nil, seaDepthState != nil, let atlas = proceduralReliefTex,
+               ReliefComposition.canReuse(scale: camera.scale, pitchCosine: camera.basis.z,
+                                          pixelsPerPoint: min(pxScaleX, pxScaleY),
+                                          mapWidth: map.width, mapHeight: map.height,
+                                          texelsX: atlas.width, texelsY: atlas.height) {
+                // The width lane is unused by land fragments. Never modify the
+                // vertex or line uniforms shared with labels, strokes and sea.
+                landInk.halfWidth = ReliefComposition.strength(depth: u.fxParams.x, terrain: isTerrainMode,
+                                                              thematic: fills != nil, satellite: false)
+                probe?.reliefInLand += 1
+            }
+
             func drawLandPass() {
                 guard canDrawLand else { return }
                 if stage < 1, let rb = revealBuffers(), rb.terrain.length >= minColorBytes, rb.fields.length >= minFieldBytes {
@@ -410,11 +429,11 @@ extension MapRenderer {
                     encoder.setVertexBuffer(previous, offset: 0, index: 3)
                     prevColorBufferPool.recordRead(in: buffer)
                     encoder.setVertexBytes(&t, length: MemoryLayout<SIMD2<Float>>.stride, index: 4)
-                    encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                    encoder.setFragmentBytes(&landInk, length: uniformLength, index: 2)
                 } else {
                     if previousColors != nil { previousColors = nil }
                     encoder.setRenderPipelineState(cellPipeline)
-                    encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                    encoder.setFragmentBytes(&landInk, length: uniformLength, index: 2)
                 }
                 // 未启用底图时绑定已存在的缓冲作为合法占位，着色器不会读取。
                 encoder.setVertexBuffer(landscape ?? colors, offset: 0, index: 5)
@@ -504,12 +523,11 @@ extension MapRenderer {
             }
 
             // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）
-            let reliefDepth = Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0)))
-            if stage >= 1 && canDrawLand && (display.lighting ?? true) && (display.mapDetail ?? true) && reliefDepth > 0.05 && (!drewSatelliteRelief || isTerrainMode),
-               let pTex = proceduralReliefTex,
-               let landOnlyDepthState {
-                let baseMix: Float = isTerrainMode ? (drewSatelliteRelief ? 0.34 : 0.68) : (fills == nil ? 0.42 : 0.22)
-                u.alpha = min(0.92, baseMix * reliefDepth)
+            if wantsRelief, landInk.halfWidth == 0, !drewSatelliteRelief || isTerrainMode,
+               let pTex = proceduralReliefTex, let landOnlyDepthState {
+                probe?.reliefOverlay += 1
+                u.alpha = ReliefComposition.strength(depth: u.fxParams.x, terrain: isTerrainMode,
+                                                     thematic: fills != nil, satellite: drewSatelliteRelief)
                 var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
                 encoder.setDepthStencilState(landOnlyDepthState)
                 encoder.setRenderPipelineState(proceduralReliefPipeline)
@@ -548,7 +566,7 @@ extension MapRenderer {
             if display.vegetation { coloredChunked(relief, alpha:ramp(0.44)*0.94) }
             // Relief precedes roads, rivers, borders and flags so even at a steep
             // pass their domain coordinates and the corresponding taps stay legible.
-            if showRidges && stage >= 1 && camera.pitch > 0.02 && reliefDepth > 0.05 && fills == nil {
+            if showRidges && stage >= 1 && camera.pitch > 0.02 && u.fxParams.x > 0.05 && fills == nil {
                 drawRidges(encoder, uniforms:&u)
                 drawLandscapePlots(encoder, uniforms:&u)
             }

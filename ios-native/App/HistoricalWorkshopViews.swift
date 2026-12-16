@@ -1134,38 +1134,10 @@ private struct HistoricalScenarioCard: View {
                             .font(Theme.label)
                             .foregroundStyle(Theme.ink)
 
-                        ForEach(scenario.nations) { n in
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(Names.color(n.color))
-                                    .frame(width: 10, height: 10)
-                                    .overlay(Circle().stroke(Theme.ink.opacity(0.24), lineWidth: 0.6))
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(n.name)
-                                            .font(Theme.serif(14.5))
-                                            .foregroundStyle(Theme.ink)
-                                            .lineLimit(1)
-                                        Text(historicalStyleLabel(style: n.style, polity: n.polity))
-                                            .font(Theme.sans(11))
-                                            .foregroundStyle(Theme.seal)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1.5)
-                                            .background(Theme.seal.opacity(0.08), in: Capsule())
-                                    }
-                                    Text("\(n.rulerTitle) \(n.rulerName) · 都城：\(n.capitalName)")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink2)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 4)
-                                Text("武\(n.rulerMilitary) 政\(n.rulerAdmin)")
-                                    .font(Theme.sans(11))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.ink2)
-                            }
-                            .padding(.vertical, 4)
+                        ForEach(Array(scenario.nations.enumerated()), id: \.element.id) { index, n in
+                            ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: n,
+                                                polity: historicalStyleLabel(style: n.style, polity: n.polity))
+                                .id("\(scenario.id)/\(n.id)/\(identityRevision)")
                             if n.id != scenario.nations.last?.id {
                                 Divider2()
                             }

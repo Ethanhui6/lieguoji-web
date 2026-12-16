@@ -22,6 +22,8 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var deathYear: Int?
     /// 史实继任队列最早可用年，防止早亡连锁提前生成下一代。
     public var earliestYear: Int?
+    public var earliestMonth: Int?
+    public var earliestDay: Int?
     public var gender: Int // 0 = 男, 1 = 女
     public var military: Int
     public var administrative: Int
@@ -348,7 +350,16 @@ public enum HistoricalRoster {
     static func eligible(_ r: JS, _ spec: JS) -> Bool {
         if HistoricalWudai.blocksSuccession(r, spec: spec) { return false }
         let year = HistoricalEra.displayYear(r)
-        if let first = spec.earliestYear.safeOptionalInt, first > year { return false }
+        if let first = spec.earliestYear.safeOptionalInt {
+            guard first <= year else { return false }
+            if first == year, let month = spec["earliestMonth"].safeOptionalInt,
+               (1...12).contains(month) {
+                let day = spec["earliestDay"].safeOptionalInt ?? 1
+                let startDay = (1...DiplomacyCalendar.monthLength(first, month)).contains(day) ? day : 1
+                let now = r.life.currentDate
+                guard (now.month.safeOptionalInt ?? 1, now.day.safeOptionalInt ?? 1) >= (month, startDay) else { return false }
+            }
+        }
         guard let birth = spec.birthYear.safeOptionalInt else { return true }
         if birth != year { return birth < year }
         let now = r.life.currentDate
@@ -589,7 +600,8 @@ public enum HistoricalRoster {
                 polity: polity,
                 book: book,
                 notables: entry.notables,
-                provinces: provinces
+                provinces: provinces,
+                preserveDiplomats: preservesForeignOffice(scenarioId, entry.nationIndex)
             )
 
             // 9. 写入海军舰队开局编制（供海军系统生成舰队，并立即为已有舰队挂载历史提督）
@@ -663,7 +675,11 @@ public enum HistoricalRoster {
         if let month = spec.birthMonth { o.birthMonth = JS(month) }
         if let day = spec.birthDay { o.birthDay = JS(day) }
         if let year = spec.deathYear { o.deathYear = JS(year) }
-        if let year = spec.earliestYear { o.earliestYear = JS(year) }
+        if let year = spec.earliestYear {
+            o.earliestYear = JS(year)
+            if let month = spec.earliestMonth { o["earliestMonth"] = JS(month) }
+            if let day = spec.earliestDay { o["earliestDay"] = JS(day) }
+        }
         o.gender = JS(spec.gender)
         o.military = JS(spec.military)
         o.administrative = JS(spec.administrative)
@@ -1341,6 +1357,15 @@ public enum HistoricalRoster {
         book.historicalPartiesLocked = JS(true)
     }
 
+    // The event-to-state map is initialized later in creation. Resolve the
+    // canonical roster index here without depending on generated nation IDs.
+    private static func preservesForeignOffice(_ scenarioID: String, _ index: Int) -> Bool {
+        guard scenarioID == "cuban_1962", let scenario = HistoricalScenarios.scenario(id: scenarioID),
+              scenario.nations.indices.contains(index) else { return false }
+        let id = scenario.nations[index].id
+        return id == "poland_1962" || id == "turkey_1962"
+    }
+
     private static func applyNotablesAndOffices(
         _ r: JS,
         nationId: String,
@@ -1351,7 +1376,8 @@ public enum HistoricalRoster {
         polity: String,
         book: JS,
         notables: [HistoricalPersonSpec],
-        provinces: [JS]
+        provinces: [JS],
+        preserveDiplomats: Bool
     ) -> (byName: [String: Int], admirals: [JS]) {
         var byName = [String: Int]()
         var admirals = [JS]()
@@ -1486,7 +1512,7 @@ public enum HistoricalRoster {
             case "Diplomat":
                 if book.posts["rites"].isNull { book.posts["rites"] = JS(pid) }
                 if book.posts["envoy"].isNull { book.posts["envoy"] = JS(pid) }
-                if preserveSpecialists { continue }
+                if preserveSpecialists || preserveDiplomats { continue }
                 if !chancellorFilled && assignCentral("Chancellor", pid) {
                     chancellorFilled = true
                     book.posts["personnel"] = JS(pid)
@@ -1502,9 +1528,9 @@ public enum HistoricalRoster {
         }
 
         // 第二轮：若中央三公仍有空位，从未任中央官的名臣中按适配度补齐
-        if preserveSpecialists {
+        if preserveSpecialists || preserveDiplomats {
             createdList.removeAll {
-                $0.spec.role == "Admiral" || $0.spec.role == "Diplomat" || (keepMilitaryRoles && $0.spec.role == "WarCommander")
+                (preserveSpecialists && $0.spec.role == "Admiral") || $0.spec.role == "Diplomat" || (keepMilitaryRoles && $0.spec.role == "WarCommander")
             }
         }
         if !chancellorFilled, let cand = createdList.first(where: { !centralHolders.contains($0.person.id.asInt) && !governorHolders.contains($0.person.id.asInt) }) {

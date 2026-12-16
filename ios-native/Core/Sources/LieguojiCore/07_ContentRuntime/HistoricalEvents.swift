@@ -556,7 +556,33 @@ public enum HistoricalEvents {
         HistoricalTransitions.onDecision(r, event: id, historical: historical)
     }
 
+    // In the earlier opening, a ceasefire is possible through the 1934 pact
+    // or the Xi’an settlement. Mobilizing in July cannot overturn a refusal.
+    private static func chinaTalksAgreed(_ r: JS) -> Bool {
+        let choices = r.regimes["historyChoices"]
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) < 624 { return true }
+        let early = choices["early_united_front_1934"]
+        return choices["xian_incident_1936"]["historical"].isTruthy ||
+            (!early.isNull && early["index"].safeOptionalInt == 1)
+    }
+
+    private static func mobilizationForReform(_ r: JS, _ ev: EventSpec) -> String? {
+        guard ev.id == "china_red_army_reorganization_1937",
+              (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return nil }
+        switch r.regimes.historicalScenarioId.optionalString {
+        case "china_1931": return "marco_polo_1937"
+        case "china_1937": return "v3904_c37_lugouqiao"
+        default: return nil
+        }
+    }
+
     static func branchBlock(_ r: JS, _ ev: EventSpec) -> String? {
+        if let july = mobilizationForReform(r, ev) {
+            let reply = r.regimes["historyChoices"][july]
+            if reply.isNull { return "七七事变尚未作出动员决定。" }
+            if !reply["historical"].isTruthy { return "七月已选择另一个动员方案，未按原定进程改编。" }
+            if july == "marco_polo_1937" && !chinaTalksAgreed(r) { return "此前未就国共合作达成协议。" }
+        }
         guard ev.requiresHistoricalChoice, let req = ev.requiresEvent,
               (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return nil }
         if r.regimes["historyBackground"][req].isTruthy { return nil }
@@ -701,7 +727,8 @@ public enum HistoricalEvents {
             // v14.0.0 传统局势/国力/因果链前置校验
             if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull, r.regimes["historyBackground"][reqEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "前置事件「\(eventById[reqEv]?.title ?? reqEv)」尚未发生。"); continue }
             if let reason = branchBlock(r, ev) {
-                if let req = ev.requiresEvent, !r.regimes["historyChoices"][req].isNull {
+                if let req = ev.requiresEvent ?? mobilizationForReform(r, ev),
+                   !r.regimes["historyChoices"][req].isNull {
                     r.regimes.obsoleteEvents[ev.id] = JS(curDay)
                 }
                 noteDivergence(r, event: ev, day: curDay, reason: reason)
@@ -1700,6 +1727,17 @@ public enum HistoricalEvents {
     private static func applyEffectCode(_ r: JS, code: String, ev: EventSpec, chosenTitle: String) {
         let code = HistoricalDiplomacy.compatibleEffect(r, event: ev.id, code: code)
         let clauses = code.split(separator: "|").map(String.init)
+        // A continuous war after refusing Tanggu has no second opening army.
+        // Sample the relation before the event can change it.
+        let ongoingNorthChinaWar: Bool = {
+            guard ev.id == "marco_polo_1937", r.regimes.historicalScenarioId.optionalString == "china_1931",
+                  (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
+                  ["tanggu_truce_1933", "v181_tanggu_truce_1933"].contains(where: {
+                      r.regimes["historyChoices"][$0]["index"].safeOptionalInt == 1
+                  }),
+                  let japan = nationId(r, specId: "japan"), let roc = nationId(r, specId: "roc") else { return false }
+            return Wars.relation(r, japan, roc)?.status.asString == "war"
+        }()
         var involvedNations = [String]()
         if let a = nationId(r, specId: ev.actorSpecId) { involvedNations.append(a) }
         if let t = ev.targetSpecId.flatMap({ nationId(r, specId: $0) }), !involvedNations.contains(t) {
@@ -1709,6 +1747,7 @@ public enum HistoricalEvents {
         for clause in clauses {
             let parts = effectParts(clause)
             guard let op = parts.first else { continue }
+            if ongoingNorthChinaWar && (op == "deploy_army" || op == "assault_city") { continue }
             switch op {
             case "annex":
                 if parts.count >= 3,
@@ -1797,7 +1836,15 @@ public enum HistoricalEvents {
                    let leader = nationId(r, specId: parts[3]),
                    let agg = nationId(r, specId: parts[4]) {
                     let members = parts[5].split(separator: ",").compactMap { nationId(r, specId: String($0)) }
-                    _ = UnitedFront.form(r, id: parts[1], name: parts[2], leaderId: leader, aggressorId: agg, memberIds: members)
+                    // Only new 1931 mobilization orders request coordination. A pending
+                    // six-field legacy order keeps its original settlement semantics.
+                    let coordinate = parts.count > 6 && parts[6] == "coordinate" && parts[1] == "uf_china_1931"
+                    if coordinate {
+                        guard chinaTalksAgreed(r), let cpc = nationId(r, specId: "cpc"),
+                              Wars.relation(r, leader, cpc)?.status.asString != "war" else { continue }
+                    }
+                    _ = UnitedFront.form(r, id: parts[1], name: parts[2], leaderId: leader, aggressorId: agg,
+                                         memberIds: members, silent: coordinate, coordinateOnly: coordinate)
                 }
             case "buff":
                 // buff:specId:label:atk:def:spd:nav:days

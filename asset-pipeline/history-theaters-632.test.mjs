@@ -121,8 +121,16 @@ test('西安、七七、八月改编、九月合作分开处理，保留开局�
     const event = get(id)
     assert.deepEqual(date(id), [1937, 7, 7])
     assert.doesNotMatch(JSON.stringify(event), /正式结成|第八路军|红军改编出师|庐山抗战宣言|spirit_united_front/)
-    for (const member of (id === july[0] ? ['roc','cpc'] : ['roc'])) {
-      assert.ok(event.choices[0].effectCode.includes(`lock_war:japan:${member}:1945`))
+    const orders = event.choices[0].effectCode.split('|')
+    assert.ok(orders.includes('lock_war:japan:roc:1945'))
+    if (id === july[0]) {
+      if (orders.includes('united_front:uf_china_1931:本局抗日协作:roc:japan:roc,cpc:coordinate')) {
+        assert.ok(orders.includes('war:japan:roc:0'))
+        assert.ok(!orders.some(x => /^(war|lock_war):japan:cpc:/.test(x)))
+        assert.ok(!orders.some(x => /^(ally|peace):roc:cpc$/.test(x)))
+      } else {
+        assert.ok(orders.includes('lock_war:japan:cpc:1945'))
+      }
     }
   }
   assert.match(get(july[0]).choices[0].effectCode, /united_front:uf_china_1931:本局抗日协作:/)

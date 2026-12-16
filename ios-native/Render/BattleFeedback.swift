@@ -38,6 +38,16 @@ enum BattleFeedback {
         var minimumScale = 0.0
         var heading: SIMD2<Float>? = nil
         var breakthrough = false
+        enum Role { case outcome, siege, retreat, contact }
+        var role = Role.outcome
+
+        // One animation on the label, no timer or display link. Re-entering
+        // during the fade samples the same point on the original timeline.
+        func departure(at now: Double) -> (delay: Double, offset: Double)? {
+            guard role == .outcome, now.isFinite, expires.isFinite, expires > now else { return nil }
+            let start = expires - 0.24
+            return (max(0, start - now), max(0, now - start))
+        }
 
         func arrivalOffset(at now: Double) -> Double? {
             guard breakthrough else { return nil }

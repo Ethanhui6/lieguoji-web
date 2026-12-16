@@ -130,8 +130,9 @@ final class EffectsView: UIView {
     var showCombatStatus = true
     private var latestEffects = MapEffects()
     private var combatMarkers = [BattleFeedback.Marker]()
-    private var combatLayout = CombatMarkerLayout()
+    private var overview = CombatOverview()
     private var combatLabels = [String: CATextLayer]()
+    private var fadingUntil = [String: Double]()
     private var expiryDeadline: Double?
     var showWarSmoke = true
     var showSiegeBurn = true
@@ -1230,13 +1231,13 @@ final class EffectsView: UIView {
             for s in incoming.sieges where !s.key.hasPrefix("port-") {
                 marks.append(.init(key: "siege-" + s.key, x: s.x, y: s.y,
                                    title: CombatMarkerLayout.siegeTitle(remaining: s.progress),
-                                   minimumScale: policy.staticSieges ? 0 : 1.75))
+                                   role: .siege))
             }
             marks.append(contentsOf: incoming.retreats)
             if policy.staticContacts {
                 for b in incoming.battles {
                     marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
-                                       title: b.key.hasPrefix("s") ? "海战" : "交锋"))
+                                       title: b.key.hasPrefix("s") ? "海战" : "交锋", role: .contact))
                 }
             }
         }
@@ -1257,17 +1258,14 @@ final class EffectsView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let vp = (width: Double(viewport.width), height: Double(viewport.height))
-        combatLayout.begin(viewport: viewport, highLoad: highLoadCombat)
         var keep = Set<String>()
         let now = CACurrentMediaTime()
-        for mark in combatMarkers where showCombatStatus && mark.expires > now && camera.scale >= mark.minimumScale {
-            if combatLayout.isFull { break }
-            let screen = camera.toScreen(x: mark.x, y: mark.y, viewport: vp)
-            guard screen.x.isFinite && screen.y.isFinite else { continue }
-            let anchor = CGPoint(x: screen.x, y: screen.y)
-            let title = mark.caption(camera: camera)
-            guard let rect = combatLayout.place(anchor: anchor, title: title) else { continue }
+        let animate = !highLoadCombat && !Energy.hot && !isPaused && combatPresentation.animate
+        overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
+                         highLoad: highLoadCombat, now: now)
+        for label in overview.labels {
+            let mark = combatMarkers[label.index]
+            let title = label.title, rect = label.rect
             keep.insert(mark.key)
             let tag: CATextLayer
             if let current = combatLabels[mark.key] {
@@ -1281,8 +1279,7 @@ final class EffectsView: UIView {
                 tag.backgroundColor = UIColor(Theme.commandSurface).cgColor
                 layer.addSublayer(tag)
                 combatLabels[mark.key] = tag
-                if !highLoadCombat, !Energy.hot, combatPresentation.animate,
-                   let age = mark.arrivalOffset(at: now) {
+                if animate, let age = mark.arrivalOffset(at: now) {
                     let stamp = CAKeyframeAnimation(keyPath: "transform.scale")
                     stamp.values = [0.92, 1.035, 1]
                     stamp.keyTimes = [0, 0.55, 1]
@@ -1291,6 +1288,24 @@ final class EffectsView: UIView {
                     stamp.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     tag.add(stamp, forKey: "breakthrough")
                 }
+            }
+            if animate, let timing = mark.departure(at: now) {
+                if fadingUntil[mark.key] != mark.expires {
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = 1.0
+                    fade.toValue = 0.0
+                    fade.beginTime = tag.convertTime(now + timing.delay, from: nil)
+                    fade.duration = 0.24
+                    fade.timeOffset = timing.offset
+                    fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    fade.fillMode = .forwards
+                    fade.isRemovedOnCompletion = false
+                    tag.add(fade, forKey: "battleExit")
+                    fadingUntil[mark.key] = mark.expires
+                }
+            } else if fadingUntil.removeValue(forKey: mark.key) != nil {
+                tag.removeAnimation(forKey: "battleExit")
+                tag.removeAnimation(forKey: "breakthrough")
             }
             if tag.name != title {
                 tag.name = title
@@ -1304,6 +1319,7 @@ final class EffectsView: UIView {
         for (key, item) in combatLabels where !keep.contains(key) {
             item.removeFromSuperlayer()
             combatLabels[key] = nil
+            fadingUntil[key] = nil
         }
     }
 

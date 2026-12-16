@@ -1437,7 +1437,7 @@ extension GameModel {
                 && a.embarked != true && manifest.carrier(for: a.id) == nil && manifest.trip(for: a.id) == nil {
                 let v = picker.flatMap { RetreatDirection.heading(for: a, map: map, picker: $0, manifest: manifest) }
                 e.retreats.append(.init(key: "withdraw-\(a.id)", x: Double(a.x), y: Double(a.y),
-                                        title: "退却", minimumScale: 1.75, heading: v))
+                                        title: "退却", heading: v, role: .retreat))
             }
         }
         for s in state.sieges where s.province >= 0 && s.province < map.meta.provinces.count {

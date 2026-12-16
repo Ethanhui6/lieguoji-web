@@ -1,0 +1,76 @@
+import Foundation
+import LieguojiCore
+
+/// Keep the existing close-up pass. Only at overview scale do simultaneous
+/// incidents compete for the first few places across the whole viewport.
+struct CombatOverview {
+    typealias Marker = BattleFeedback.Marker
+    typealias Budget = ScaleAdaptiveCombatBudget
+
+    struct Label: Equatable {
+        let index: Int
+        let title: String
+        let rect: CGRect
+    }
+
+    private var layout = CombatMarkerLayout()
+    private var projected = [Budget.Candidate]()
+    private var sources = [Int]()
+    private(set) var labels = [Label]()
+
+    mutating func arrange(_ marks: [Marker], camera: MapCamera, viewport: CGSize,
+                          enabled: Bool, highLoad: Bool, now: Double) {
+        labels.removeAll(keepingCapacity: true)
+        projected.removeAll(keepingCapacity: true)
+        sources.removeAll(keepingCapacity: true)
+        guard enabled, now.isFinite, camera.isValid else { return }
+        layout.begin(viewport: viewport, highLoad: highLoad)
+        guard !layout.isFull else { return }
+        let distant = camera.scale < 1.75
+        let size = (width: Double(viewport.width), height: Double(viewport.height))
+        for (i, mark) in marks.enumerated() where mark.expires > now {
+            if !distant && layout.isFull { break }
+            // MapCamera falls back to the centre on invalid input. Such a
+            // fallback would announce an incident at the wrong location.
+            guard mark.x.isFinite, mark.y.isFinite, camera.scale >= mark.minimumScale else { continue }
+            let p = camera.toScreen(x: mark.x, y: mark.y, viewport: size)
+            guard p.x.isFinite, p.y.isFinite, p.x >= 0, p.x <= size.width,
+                  p.y >= 0, p.y <= size.height else { continue }
+            let point = CGPoint(x: p.x, y: p.y)
+            if !distant {
+                let title = mark.caption(camera: camera)
+                if let rect = layout.place(anchor: point, title: title) {
+                    labels.append(Label(index: i, title: title, rect: rect))
+                }
+                continue
+            }
+            let kind: Budget.Kind
+            switch mark.role {
+            case .siege: kind = .siege
+            case .retreat: kind = .retreat
+            case .contact: kind = .contact
+            case .outcome: kind = mark.breakthrough ? .breakthrough : .outcome
+            }
+            projected.append(.init(index: projected.count, kind: kind, point: point))
+            sources.append(i)
+        }
+        guard !projected.isEmpty else { return }
+        let order = Budget.order(projected, viewport: viewport, scale: camera.scale, highLoad: highLoad)
+        // The selection order is by importance. It doesn't change map anchors.
+        for slot in order {
+            let i = sources[slot]
+            if layout.isFull { break }
+            let mark = marks[i]
+            let title: String
+            switch mark.role {
+            case .siege: title = "围城"
+            case .retreat: title = "退却"
+            case .outcome: title = mark.breakthrough ? "突破" : mark.title
+            case .contact: title = mark.title
+            }
+            if let rect = layout.place(anchor: projected[slot].point, title: title) {
+                labels.append(Label(index: i, title: title, rect: rect))
+            }
+        }
+    }
+}

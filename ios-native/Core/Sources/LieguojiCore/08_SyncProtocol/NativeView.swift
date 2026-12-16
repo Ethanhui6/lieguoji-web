@@ -1196,7 +1196,7 @@ extension NativeEngine {
                 ry = rawRy
             }
             armyPoint.append((rx, ry))
-            // Destination province of a march (last travel node), for the army panel, plus O(1) fast terrain route & ETA.
+            // Destination province of a march (last travel node), for the army panel, plus the remaining route at current speeds.
             var routeNote: String?
             var cachedUnitSp: Double?
             var cachedBaseSp: Double?
@@ -1212,53 +1212,14 @@ extension NativeEngine {
                 cachedUnitSp = unitSp
                 cachedBaseSp = baseSp
                 if !slim {
-                    let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
-                    let isRet = (statusStr == "retreating")
                     let noteKey = RouteNoteKey(travel: tr, baseSpeed: baseSp, unitSpeed: unitSp,
-                                               secondsPerTick: secPerTick, retreating: isRet)
-                    if let rnHit = routeNoteCache[id], rnHit.key == noteKey {
-                        routeNote = rnHit.note
-                    } else {
-                        let remLegs = max(1, tr.nodes.count - 1 - curLeg)
-                        let curCell = tr.nodes.indices.contains(curLeg) ? tr.nodes[curLeg] : 0
-                        let endCell = tr.nodes.last ?? curCell
-                        let midCell = tr.nodes.indices.contains(curLeg + remLegs / 2) ? tr.nodes[curLeg + remLegs / 2] : curCell
-                        var seaHits = 0, mtnHits = 0, roughHits = 0
-                        var avgSpd = 0.0
-                        @inline(__always) func sampleCell(_ c: Int) {
-                            guard c >= 0 && c < g.provinces.count else { return }
-                            let q = Int(g.provinces[c])
-                            if q < 0 { seaHits += 1 }
-                            else if q < g.mountain.count && g.mountain[q] { mtnHits += 1 }
-                            else if q < g.plateau.count && g.plateau[q] { roughHits += 1 }
-                            else if c < g.faces.count {
-                                let fi = Int(g.faces[c])
-                                let bi = (fi >= 0 && fi < g.faceBiomes.count) ? Int(g.faceBiomes[fi]) : 4
-                                if bi == 1 || bi == 2 || bi >= 10 { roughHits += 1 }
-                            }
-                            avgSpd += ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: c, graph: g, secondsPerTick: secPerTick)
-                        }
-                        sampleCell(curCell); sampleCell(midCell); sampleCell(endCell)
-                        avgSpd /= 3.0
-                        let curPt = landPoint ?? g.location(tr).point
-                        let dstPt = tr.destination ?? (endCell >= 0 && endCell < g.centers.count ? g.centers[endCell] : curPt)
-                        let directDist = jsHypot(dstPt.x - curPt.x, dstPt.y - curPt.y)
-                        let estDist = max(directDist * 1.15, Double(remLegs) * 4.2 * sc)
-                        let ticks = avgSpd > 1e-6 ? estDist / avgSpd : 120.0
-                        let rawDays = (ticks / 120.0).rounded(.up)
-                        let etaDays = rawDays.isFinite ? Int(max(1, min(9999, rawDays))) : 1
-                        let builtNote: String
-                        if isRet {
-                            let prefix = seaHits > 0 ? "渡海撤回" : "撤退休整"
-                            builtNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "返港" : "抵达")"
-                        } else {
-                            let prefix = seaHits > 0 ? "渡海航行" : mtnHits > 0 ? "翻越关山险隘" : roughHits > 0 ? "跋涉荒漠险途" : "沿平畴谷道行军"
-                            builtNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "登陆" : "抵达")"
-                        }
-                        routeNote = builtNote
-                        if routeNoteCache.count > 2048 { routeNoteCache.removeAll(keepingCapacity: true) }
-                        routeNoteCache[id] = (noteKey, builtNote)
+                                               secondsPerTick: secPerTick, retreating: statusStr == "retreating")
+                    let estimate = MarchEstimate.read(noteKey, graph: g, previous: routeNoteCache[id])
+                    routeNote = estimate?.note
+                    if routeNoteCache.count >= 2048 && routeNoteCache[id] == nil {
+                        routeNoteCache.removeAll(keepingCapacity: true)
                     }
+                    routeNoteCache[id] = estimate
                 }
             } else if blocked, let bridge, let travel,
                       let reason = Self.blockedPortNote(r, army: a, travel: travel, bridge: bridge) {

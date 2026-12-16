@@ -215,7 +215,7 @@ public struct TravelGraph: Sendable {
             if mountain.indices.contains(q), mountain[q] {
                 result[i] = 2
             } else if plateau.indices.contains(q), plateau[q] {
-                result[i] = 1.0 / 0.72
+                result[i] = 1.0 / ForceMotion.plateauPace
             } else if biomes.indices.contains(face) {
                 let bi = Int(biomes[face])
                 if appTbl.indices.contains(bi), appTbl[bi] > 0, appTbl[bi] < 1 {
@@ -1214,6 +1214,13 @@ public struct TravelGraph: Sendable {
             let c = scratch.cost[a]
             let aProv = provinces[a]
             scratch.settledStamp[a] = gen
+            // 两道相邻关口落在格心同侧时，经格心可能折回原路。用实际入格口
+            // 判断来向，单格仍只保留一条最优前驱，不扩大大型地图的工作区。
+            var approach: TravelPoint?
+            if fastAppTerrain, aProv >= 0, a != start {
+                let prev = scratch.prev[a]
+                if provinces[prev] >= 0, let incoming = link(from: prev, to: a) { approach = gates[incoming] }
+            }
             for k in linkStart[a]..<linkStart[a + 1] {
                 let b = linkTo[k]
                 if scratch.settledStamp[b] == gen || !enter(b) || !mayBoard(k) { continue }
@@ -1235,6 +1242,16 @@ public struct TravelGraph: Sendable {
                 if fastAppTerrain {
                     if bProv >= 0 {
                         step *= appCellTerrainMult[b]
+                        // 大于 135° 的急转多计一段路费。只有这条路时仍可通行，
+                        // 不移动关口、不改变已存路线的几何长度和剩余行程。
+                        if let approach {
+                            let px = centers[a].x - approach.x, py = centers[a].y - approach.y
+                            let vx = gates[k].x - centers[a].x, vy = gates[k].y - centers[a].y
+                            let dot = px * vx + py * vy
+                            if dot < 0, dot * dot > 0.5 * (px * px + py * py) * (vx * vx + vy * vy) {
+                                step *= 2
+                            }
+                        }
                         if let tbl = allowTable {
                             let qb = Int(bProv)
                             if qb != Int(provinces[end]) && qb < tbl.count && tbl[qb] >= 4 {
@@ -1513,12 +1530,28 @@ public enum ForceMotion {
         }
     }
     public static let mapUnitsPerNativeUnit = 1000.0 / 240.0
-    /// v18.0.0 精调行军节奏（仅 UnitKinds.enabled 生效，零影响网页对照黄金测试）：
-    /// 解决二战德国等机械化军队多重叠乘跑到肉眼看不见的问题，保留兵种/学说快慢层次同时确保行军清晰可读。
+    /// 陆军只在兵种系数里校正一次节奏。运输航段不使用兵种系数，沿用独立航速。
     public static let appMarch = 1.68
     public static let appPaceMultiplier = 1.32
+    static let plateauPace = 0.70
     /// App 模式综合行军倍率硬上限（封顶 3.60×，杜绝闪电战×战役×铁路×科技叠乘到 20× 瞬移）。
     public static let appUnitSpeedCap = 3.60
+
+    /// 与天下规则的 25–300% 范围一致，旧档越界值也在读取时收敛。
+    private static func marchRule(_ r: JS) -> Double {
+        let v = Regimes.rule(r, "march")
+        return v.isFinite ? min(3.0, max(0.25, v)) : 1
+    }
+
+    /// 常速区保持线性。高速区从上限的 2/3 起平滑收敛，让不同兵种和
+    /// 更高的玩家倍率仍有差别，同时不让叠加加成突破原有的速度上限。
+    static func boundedUnitSpeed(_ speed: Double) -> Double {
+        guard speed.isFinite else { return 1 }
+        let room = appUnitSpeedCap / 3
+        let knee = appUnitSpeedCap - room
+        guard speed > knee else { return max(0.18, speed) }
+        return appUnitSpeedCap - room / (1 + (speed - knee) / room)
+    }
 
     private struct SpeedContextCacheKey: Equatable {
         let day: Int
@@ -1580,7 +1613,7 @@ public enum ForceMotion {
             guard let soa else { return NationSpeedContext(r, soa: nil) }
             let uk = UnitKinds.enabled
             let hm = !r.regimes.isNull && r.regimes.enabled.isTruthy
-            let ruleM = uk ? max(0.25, min(2.0, Regimes.rule(r, "march"))) : 1.0
+            let ruleM = uk ? ForceMotion.marchRule(r) : 1.0
             let hasBoost = !r.regimes.isNull && !r.regimes.armyBoost.isNull
             var wHash: UInt64 = 1469598103934665603
             for w in soa.warBits { wHash = (wHash ^ w) &* 1099511628211 }
@@ -1639,7 +1672,7 @@ public enum ForceMotion {
             let eraNow = (uk && hm) ? HistoricalEra.current(r) : .medieval
             self.era = eraNow
             self.eraMechPace = (uk && hm && eraNow.isModernAirEra) ? 1.10 : 1.0
-            self.ruleMarch = uk ? max(0.25, min(2.0, Regimes.rule(r, "march"))) : 1.0
+            self.ruleMarch = uk ? ForceMotion.marchRule(r) : 1.0
             self.isRailEra = (eraNow == .ww1 || eraNow == .ww2 || eraNow == .modern)
             self.isAirInterdictEra = self.isRailEra
             self.hasArmyBoost = !r.regimes.isNull && !r.regimes.armyBoost.isNull
@@ -1767,8 +1800,7 @@ public enum ForceMotion {
             }
             let nFac = ctx.nationFactor[nationId] ?? (ctx.ruleMarch * appMarch * ctx.eraMechPace)
             let combined = baseMul * nFac * eraLogisticsMul
-            guard combined.isFinite else { return 1.0 }
-            return max(0.18, min(appUnitSpeedCap, combined))
+            return boundedUnitSpeed(combined)
         }
         let baseMul = CombatReader.unitSpeed(unitKey)
             * Regimes.unitSpeed(r, nationId, unitKey)
@@ -1799,12 +1831,11 @@ public enum ForceMotion {
         }
         let bonusSpd = Regimes.bonus(r, nationId, "speed").flatMap { $0.isFinite ? $0 : nil } ?? 0
         let clampedBonus = max(-35.0, min(40.0, bonusSpd))
-        let ruleMarch = max(0.25, min(2.0, Regimes.rule(r, "march")))
+        let ruleMarch = marchRule(r)
         let doctrineMul = MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nationId)
         let spiritSpeedMul = NationalSpirits.aggregate(r, nationId: nationId).speedMult
         let combined = baseMul * (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * eraLogisticsMul * doctrineMul * spiritSpeedMul
-        guard combined.isFinite else { return 1.0 }
-        return max(0.18, min(appUnitSpeedCap, combined))
+        return boundedUnitSpeed(combined)
     }
 
     private static func seasonalWeatherMarchMultiplier(_ r: JS, provinceId: String, provinceIndex: Int, soa: WorldSoA?) -> Double {
@@ -1847,17 +1878,15 @@ public enum ForceMotion {
         let q = Int(g.provinces[cell])
         if q < 0 { value = fr(b * fr(1.5)) }
         else if g.mountain[q] { value = fr(fr(b * fr(0.5)) * unit) }
-        else if g.plateau[q] { value = fr(fr(b * fr(0.7)) * unit) }
+        else if g.plateau[q] { value = fr(fr(b * fr(plateauPace)) * unit) }
         else {
             let bi = Int(g.faceBiomes[Int(g.faces[cell])])
             let sp = UnitKinds.enabled && appTerrainSpeed.indices.contains(bi) ? fr(appTerrainSpeed[bi]) : biomeSpeed[min(biomeSpeed.count - 1, max(0, bi))]
             value = fr(fr(b * sp) * unit)
         }
-        let appBoost = UnitKinds.enabled ? appPaceMultiplier : 1.0
-        if q >= 0, UnitKinds.enabled {
-            return value * mapUnitsPerNativeUnit * secondsPerTick * appBoost * g.landformPace(cell: cell)
-        }
-        return value * mapUnitsPerNativeUnit * secondsPerTick * appBoost
+        let speed = value * mapUnitsPerNativeUnit * secondsPerTick
+        guard UnitKinds.enabled else { return speed }
+        return speed * (q >= 0 ? g.landformPace(cell: cell) : appPaceMultiplier)
     }
 }
 

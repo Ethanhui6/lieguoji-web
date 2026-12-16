@@ -37,6 +37,43 @@ final class LandformMarchTests: XCTestCase {
         return try TravelGraph(data: d)
     }
 
+    func testEstimateWalksGatesAndReusesOnlyUnchangedTail() throws {
+        let g = try diamond()
+        let base = 0.15, tick = 0.05
+        func read(_ t: ArmyTravel, previous: MarchEstimate? = nil, speed: Double = 1) -> MarchEstimate? {
+            let key = NativeEngine.RouteNoteKey(travel: t, baseSpeed: base, unitSpeed: speed,
+                                                secondsPerTick: tick, retreating: false)
+            return MarchEstimate.read(key, graph: g, previous: previous)
+        }
+        var t = ArmyTravel(origin: g.centers[0], nodes: [0, 1, 2])
+        let full = try XCTUnwrap(read(t))
+        let perTick = ForceMotion.armySpeed(base: base, unitSpeed: 1, cell: 0, graph: g, secondsPerTick: tick)
+        func expected(_ d: Double) -> String { "约 \(Int(ceil(d / perTick / Double(SimState.ticksPerDay)))) 日" }
+        XCTAssertTrue(full.note.contains(expected(20)), full.note)
+        t.crossed = true
+        t.offset = 7
+        let part = try XCTUnwrap(read(t, previous: full))
+        XCTAssertTrue(part.note.contains(expected(13)), part.note)
+        XCTAssertEqual(part.note, read(t)?.note)
+        XCTAssertEqual(read(t, previous: part, speed: 2)?.note, read(t, speed: 2)?.note)
+        t.nodes = [0, 4, 2]
+        let sea = try XCTUnwrap(read(t, previous: part))
+        XCTAssertTrue(sea.note.contains("渡海"))
+        XCTAssertEqual(sea.note, read(t)?.note)
+        t.leg = 1
+        t.offset = 8
+        let ashore = try XCTUnwrap(read(t, previous: sea))
+        XCTAssertFalse(ashore.note.contains("渡海"))
+        t.nodes = [0, 4, 500]
+        XCTAssertNil(read(t, previous: ashore))
+        t = ArmyTravel(origin: g.centers[0], nodes: [0])
+        t.status = .moving
+        t.destination = TravelPoint(x: 2, y: 0)
+        XCTAssertTrue(try XCTUnwrap(read(t)).note.contains(expected(2)))
+        t.offset = .nan
+        XCTAssertNil(read(t))
+    }
+
     func testEveryIslandDepartureNeedsItsOwnUsablePort() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let enabled = UnitKinds.enabled, temper = DeclarationEngine.temper, pact = DeclarationEngine.pact

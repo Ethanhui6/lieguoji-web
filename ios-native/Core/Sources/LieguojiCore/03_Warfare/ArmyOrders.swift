@@ -1442,6 +1442,20 @@ public enum ArmyOrders {
     static func index(_ r: JS, _ id: String) -> Int? { RunWindow.provinceIndexById(r)[id] }
 
     // MARK: The batch (army-batch47 consumeArmyBatch47, issueArmySelection47)
+    private static func landAssault(_ order: JS) -> Bool {
+        !order.isNull && !order.amphibious.isTruthy && !order.capturedHarbour.isTruthy
+            && order.passage.isNull && (order.role.optionalString ?? "assault") == "assault"
+    }
+
+    /// Only protect the part already inside the destination cell, including
+    /// a short, same-cell approach. A different point or a blocked trip may be replanned.
+    static func enteringPost(_ trip: ArmyTravel, at cell: Int, post: Int, city: TravelPoint) -> Bool {
+        guard trip.status == .moving, cell == post, trip.nodes.last == post else { return false }
+        if trip.nodes.count == 1 { return trip.destination == city }
+        return trip.leg == trip.nodes.count - 2 && trip.crossed
+            && (trip.destination == nil || trip.destination == city)
+    }
+
     /// issueArmyBatchOrders47: whether any army was selected this frame.
     @discardableResult
     public static func issueBatch(_ r: JS) -> Bool {
@@ -1525,7 +1539,14 @@ public enum ArmyOrders {
                     if cursor >= live.count { cursor = 0 }
                     let aid = live[cursor]
                     cursor += 1
-                    if UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: aid, day: todayDay) { continue }
+                    if UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: aid, day: todayDay) {
+                        // Revisit only the matching campaign. A stale campaign must
+                        // not supersede a newer destination or emergency order.
+                        let lock = r.regimes.cmdLock[aid], order = r.regimes.campaignOrders[aid]
+                        guard lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue,
+                              landAssault(order), let target = order.targetId.optionalString,
+                              let index = fastSoA.provIndex[target], lock.t.safeOptionalInt == index else { continue }
+                    }
                     if picked.insert(aid).inserted { selected.append(aid) }
                 }
             } else {
@@ -2022,7 +2043,7 @@ public enum ArmyOrders {
                 let camp = r.regimes.campaignOrders[id]
                 if !camp.isNull {
                     let curDayNow = r.world.day.asInt
-                    let untilDay = camp.untilDay.optionalNumber.map(Int.init) ?? 0
+                    let untilDay = camp.untilDay.safeOptionalInt ?? 0
                     let cTargetPid = camp.targetId.optionalString ?? ""
                     let cRole = camp.role.optionalString ?? "assault"
                     let cTargetIdx = provinceAt[cTargetPid]
@@ -2030,7 +2051,38 @@ public enum ArmyOrders {
                     let isHeldNow = !held.isEmpty && held.contains(Daily.key("army", id))
                     let portLost = camp.capturedHarbour.isTruthy &&
                         !OperationalAI.heldHarbour(r, cTargetPid, by: nation, soa: batchSoA)
-                    if portLost || curDayNow > untilDay || cTargetIdx == nil || (cRole == "assault" && en.isEmpty) {
+                    // A separate war does not keep this front open. Only a land
+                    // column free to manoeuvre can abandon the order here.
+                    let review = landAssault(camp) && aStatNow == "idle" && !isHeldNow
+                        && hereProvIdx >= 0 && hereProvIdx < pCount
+                        && r.reorganization.active[id].isNull && r.regimes.manualOrders[id].isNull
+                        && r.regimes.manualArmies[id].isNull && r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false
+                    let neutral = review && cTargetIdx.map {
+                        let owner = Int(soaProvCtrl[$0])
+                        return !batchSoA.hasAccess(nationIdx, owner) && !batchSoA.isAtWar(nationIdx, owner)
+                    } == true
+                    let outOfSupply = review && (a.optFieldNumber("supplies") ?? 100) <= 0
+                        && batchSoA.isAtWar(nationIdx, Int(soaProvCtrl[hereProvIdx]))
+                    if (neutral || outOfSupply), let cIdx = cTargetIdx {
+                        r.regimes.campaignOrders.delete(id)
+                        let lock = r.regimes.cmdLock[id]
+                        if lock.t.safeOptionalInt == cIdx,
+                           (lock.a.safeOptionalInt ?? 0) <= UnifiedMilitaryDirector.OrderAuthority.operational.rawValue {
+                            UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
+                        }
+                        if row.targetId.optionalString == cTargetPid {
+                            MarchProgress.forgetOrders(row)
+                            row.nextTick = JS(tick)
+                            row.stateLockUntilTick = JS(tick)
+                        }
+                        if neutral && !outOfSupply, here.travel.fieldString("status") == "moving",
+                           let city = g.targetCell(province: cIdx), bridge.travel(here.travel).nodes.last == city,
+                           halt() {
+                            note("waiting", "原目标已不再交战，原地停军，重新核对通行权。", clear: true)
+                            continue
+                        }
+                        // A depleted column reaches the regular retreat check below.
+                    } else if portLost || curDayNow > untilDay || cTargetIdx == nil || (cRole == "assault" && en.isEmpty) {
                         r.regimes.campaignOrders.delete(id)
                     } else if let cIdx = cTargetIdx {
                         let ctrlStr = controller(cTargetPid) ?? ""
@@ -2145,9 +2197,9 @@ public enum ArmyOrders {
                     let retreatMorale = max(iq?.retreatMorale ?? 24, profRetreatFloor * 95.0)
                     let fullTroopsEst = max(1.0, r.tactics.forces[id].fullStrength.optionalNumber ?? a.fieldNumber("troops"))
                     let troopRatio = a.fieldNumber("troops") / fullTroopsEst
-                    let supplyFloor: Double = (iq?.tier ?? 0) >= 1 ? 14 : ((iq?.tier ?? 0) <= -1 ? -1 : 0)
+                    let supplyFloor: Double = (iq?.tier ?? 0) >= 1 ? 14 : 0
                     let outmatched = foesNear > retreatRatio * max(friendsNear, a.fieldNumber("troops"))
-                    let exhausted = a.fieldNumber("morale") < retreatMorale || a.fieldNumber("supplies") <= supplyFloor || troopRatio <= profRetreatFloor
+                    let exhausted = a.fieldNumber("morale") < retreatMorale || (a.optFieldNumber("supplies") ?? 100) <= supplyFloor || troopRatio <= profRetreatFloor
                     if outmatched || exhausted {
                         let at = g.location(bridge.travel(here.travel)).point
                         let homes = nearestHomes(ownedOf(nation)) { q in
@@ -2295,7 +2347,7 @@ public enum ArmyOrders {
             // an ordinary sortie can be issued and recalled by the same distant sighting.
             var leavingCapital = false
             if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
-               hereProvIdx == targetIdx, nationCapProvIdx[nation] == hereProvIdx,
+               hereProvIdx == targetIdx,
                Int(soaProvCtrl[hereProvIdx]) == nationIdx, enemyAtIdx(hereProvIdx) != nil {
                 switch duty {
                 case .attack, .hold, .stage:
@@ -2306,7 +2358,8 @@ public enum ArmyOrders {
                         row.nextTick = JS(tick + nationRetry)
                         continue
                     }
-                    leavingCapital = !ongoing && RunWindow.atCity(r, here, bridge: bridge)
+                    leavingCapital = nationCapProvIdx[nation] == hereProvIdx && !ongoing
+                        && RunWindow.atCity(r, here, bridge: bridge)
                 default: break
                 }
             }
@@ -2403,11 +2456,16 @@ public enum ArmyOrders {
                let dest = targetIdx, let post = g.targetCell(province: dest),
                hereProvIdx >= 0, hereProvIdx < pCount, Int(soaProvCtrl[hereProvIdx]) == nationIdx,
                enemyAtIdx(hereProvIdx) == nil, enemyAtIdx(dest) == nil,
-               nationCapProvIdx[nation].map({ enemyAtIdx($0) == nil }) ?? true,
-               MarchProgress.finishingLanding(bridge.travel(here.travel), at: here.cell, post: post, isSea: g.isSea) {
-                row.reason = JS("已上岸，先走完到守地的最后一段，再复核进军令。")
-                row.nextTick = JS(tick + nationRetry)
-                continue
+               nationCapProvIdx[nation].map({ enemyAtIdx($0) == nil }) ?? true {
+                let trip = bridge.travel(here.travel)
+                let landing = MarchProgress.finishingLanding(trip, at: here.cell, post: post, isSea: g.isSea)
+                let arriving = hereProvIdx == dest && g.targets.indices.contains(dest)
+                    && enteringPost(trip, at: here.cell, post: post, city: g.targets[dest])
+                if landing || arriving {
+                    row.reason = JS(landing ? "已上岸，先走完到守地的最后一段，再复核进军令。" : "已到守地城外，先完成入城，再复核进军令。")
+                    row.nextTick = JS(tick + nationRetry)
+                    continue
+                }
             }
             let recalled = duty.map { $0.replaces(target: targetIdx, decision: row.fieldString("decision")) } ?? false
             // App worlds: 行军途中若前方目标突然集结重兵（>1.85× 我方合围兵力），及时中止孤军送死，改交军机重算路线或集结

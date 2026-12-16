@@ -3868,7 +3868,7 @@ public enum HistoricalScenarios {
         startMonth: 6,
         startDay: 24,
         eraName: "法兰西第一帝国",
-        description: "1812年夏，拿破仑率六十万大军强渡涅曼河远征莫斯科。法兰西第一帝国及其莱茵邦联、华沙大公国与意大利诸邦雄踞欧陆，大英帝国以制海权与西班牙半岛战线牵制法军，俄、奥、普、奥斯曼与北欧诸王各自博弈。",
+        description: "1812年夏，拿破仑率六十万大军强渡涅曼河远征莫斯科。法兰西第一帝国及其莱茵邦联、华沙大公国与意大利诸邦雄踞欧陆，大英帝国以制海权与西班牙半岛战线牵制法军，俄、奥、普、奥斯曼与北欧诸王各自博弈。英国乔治三世在位，威尔士亲王乔治摄政，利物浦伯爵组阁。葡萄牙女王玛丽亚一世与摄政王若昂的宫廷在里约热内卢。瑞典国王卡尔十三世在位，王储卡尔·约翰（贝尔纳多特）主持政务。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 260,
@@ -3916,8 +3916,8 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Diplomatic", "Patient", "Beloved"]
             ),
             HistoricalNationSpec(
-                id: "britain", name: "大英帝国", shortName: "英", color: "#C63637",
-                culture: "english", religion: "protestant", polity: "Federation", style: "union",
+                id: "britain", name: "大不列颠及爱尔兰联合王国", shortName: "英", color: "#C63637",
+                culture: "english", religion: "protestant", polity: "Kingdom", style: "constitutional",
                 capitalLon: -0.1, capitalLat: 51.5, capitalName: "伦敦",
                 anchors: [
                     HistoricalAnchor(lon: -3.2, lat: 55.9, provinceName: "爱丁堡", weight: 1.25),
@@ -3926,9 +3926,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 13.4, lat: 38.1, provinceName: "巴勒莫", weight: 1.15),
                     HistoricalAnchor(lon: 9.1, lat: 39.2, provinceName: "卡利亚里", weight: 1.1),
                 ],
-                rulerName: "利物浦勋爵", rulerTitle: "首相",
-                rulerMilitary: 78, rulerAdmin: 88, rulerDiplo: 90, rulerCharisma: 80,
-                rulerTraits: ["NavalMastery", "Financier", "SeaVision"]
+                rulerName: "乔治三世", rulerTitle: "英国国王",
+                rulerMilitary: 58, rulerAdmin: 60, rulerDiplo: 64, rulerCharisma: 74,
+                rulerTraits: ["Patient"],
+                headOfGovernment: "罗伯特·詹金逊", headOfGovernmentTitle: "首相·利物浦伯爵"
             ),
             HistoricalNationSpec(
                 id: "austria", name: "奥地利帝国", shortName: "奥", color: "#D9A726",
@@ -3982,9 +3983,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: -8.6, lat: 41.1, provinceName: "波尔图", weight: 0.9),
                     HistoricalAnchor(lon: -8.0, lat: 37.0, provinceName: "法鲁", weight: 0.85),
                 ],
-                rulerName: "若昂六世", rulerTitle: "摄政王",
-                rulerMilitary: 62, rulerAdmin: 72, rulerDiplo: 78, rulerCharisma: 70,
-                rulerTraits: ["SeaVision", "Diplomatic"]
+                rulerName: "玛丽亚一世", rulerTitle: "葡萄牙女王",
+                rulerMilitary: 52, rulerAdmin: 60, rulerDiplo: 65, rulerCharisma: 72,
+                rulerTraits: ["Patient"],
+                headOfGovernment: "若昂", headOfGovernmentTitle: "摄政王"
             ),
             HistoricalNationSpec(
                 id: "ottoman", name: "奥斯曼帝国", shortName: "奥斯曼", color: "#196F3D",
@@ -4013,9 +4015,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 12.0, lat: 57.7, provinceName: "哥德堡", weight: 1.15),
                     HistoricalAnchor(lon: 20.3, lat: 63.8, provinceName: "于默奥", weight: 1.35),
                 ],
-                rulerName: "贝尔纳多特", rulerTitle: "王储摄政",
-                rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 84, rulerCharisma: 82,
-                rulerTraits: ["Strategist", "Diplomatic"]
+                rulerName: "卡尔十三世", rulerTitle: "瑞典国王",
+                rulerMilitary: 72, rulerAdmin: 64, rulerDiplo: 72, rulerCharisma: 70,
+                rulerTraits: ["NavalMastery"],
+                headOfGovernment: "卡尔·约翰", headOfGovernmentTitle: "主持政务的王储"
             ),
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦-挪威", shortName: "丹", color: "#A93226",

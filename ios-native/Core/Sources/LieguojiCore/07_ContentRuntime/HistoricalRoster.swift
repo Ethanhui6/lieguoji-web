@@ -13,6 +13,8 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var birthYear: Int?
     public var birthMonth: Int?
     public var birthDay: Int?
+    /// 队列按在位前的姓名匹配本人，仅在实际继位时改用王号。
+    public var accessionName: String?
     /// 只限制从未出场的人物。推演中已在场的人物沿用本局生死。
     public var deathYear: Int?
     /// 史实继任队列最早可用年，防止早亡连锁提前生成下一代。
@@ -23,7 +25,7 @@ public struct HistoricalPersonSpec: Codable, Sendable {
     public var diplomatic: Int
     public var charisma: Int
     public var traits: [String]
-    public var role: String // "Ruler", "Successor", "WarCommander", "Admiral", "Chancellor", "Treasurer", "Diplomat"
+    public var role: String // "Ruler", "Successor", "WarCommander", "Admiral", "Chancellor", "Treasurer", "Diplomat", "Regent", "Heir"
     public var relationNote: String
 
     public init(
@@ -295,6 +297,16 @@ public enum HistoricalRoster {
         resolveQueueSuccessor(r, nationId: nationId, excludingPersonId: excludingPersonId, consume: true)
     }
 
+    private static func applyAccession(_ r: JS, person: JS, entry: JS) {
+        if let title = entry.title.optionalString, !title.isEmpty { person.historicalTitle = JS(title) }
+        guard let name = entry["accessionName"].optionalString, !name.isEmpty else { return }
+        person.identity.name = JS(name)
+        person.identity.regnalName = JS(name)
+        person.identity.titleAtAccession = person.historicalTitle.clone()
+        let record = r.people.persons[String(person.id.asInt)]
+        if !record.isNull { record.name = JS(name) }
+    }
+
     /// 若新就职人物正好对应队列首位历史继任者，则将其移出队列避免重复继任。
     public static func consumeIfQueueHead(_ r: JS, nationId: String, person: JS) {
         guard !r.regimes.isNull, !r.regimes.historicalSuccessors.isNull else { return }
@@ -307,7 +319,7 @@ public enum HistoricalRoster {
         let hPid = head.personId.safeOptionalInt ?? 0
         let hName = head.name.optionalString ?? ""
         if (hPid > 0 && hPid == pid) || (!hName.isEmpty && hName == pname) {
-            if let title = head.title.optionalString, !title.isEmpty { person.historicalTitle = JS(title) }
+            applyAccession(r, person: person, entry: head)
             var arr = queue.asArray
             arr.removeFirst()
             r.regimes.historicalSuccessors[nationId] = .array(arr)
@@ -368,10 +380,8 @@ public enum HistoricalRoster {
             // 1. 若已预置为宗室储君或朝中名将（例如司马懿、羽柴秀吉、德川家康、艾森豪威尔、戴高乐、邓尼茨、周恩来），直接复用本人！
             if linkedId > 0, let existing = People.person(r, linkedId) {
                 if existing.isAlive.asBool && existing.id.asInt != excludingPersonId {
-                    if consume, let t = entry.title.optionalString, !t.isEmpty {
-                        existing.historicalTitle = JS(t)
-                    }
                     if consume {
+                        applyAccession(r, person: existing, entry: entry)
                         arr.removeFirst()
                         r.regimes.historicalSuccessors[nationId] = .array(arr)
                     } else {
@@ -394,10 +404,8 @@ public enum HistoricalRoster {
                 }) {
                     if match.isAlive.asBool {
                         entry.personId = match.id.clone()
-                        if consume, let t = entry.title.optionalString, !t.isEmpty {
-                            match.historicalTitle = JS(t)
-                        }
                         if consume {
+                            applyAccession(r, person: match, entry: entry)
                             arr.removeFirst()
                         }
                         r.regimes.historicalSuccessors[nationId] = .array(arr)
@@ -425,6 +433,7 @@ public enum HistoricalRoster {
             )
             entry.personId = created.id.clone()
             if consume {
+                applyAccession(r, person: created, entry: entry)
                 arr.removeFirst()
             }
             r.regimes.historicalSuccessors[nationId] = .array(arr)
@@ -649,6 +658,7 @@ public enum HistoricalRoster {
         o.given = JS(spec.given)
         o.title = JS(spec.title)
         o.age = JS(spec.age)
+        if let name = spec.accessionName { o["accessionName"] = JS(name) }
         if let year = spec.birthYear { o.birthYear = JS(year) }
         if let month = spec.birthMonth { o.birthMonth = JS(month) }
         if let day = spec.birthDay { o.birthDay = JS(day) }
@@ -1345,7 +1355,8 @@ public enum HistoricalRoster {
             )
             let pid = p.id.asInt
             byName[spec.name] = pid
-            createdList.append((spec, p))
+            // 摄政储君通过继任队列与政府记录关联，不能再补任地方总督或内阁大臣。
+            if spec.role != "Regent" && spec.role != "Heir" { createdList.append((spec, p)) }
         }
 
         // 写入朝堂 posts 与合法的 r.offices47 官职（仅使用 Offices.defs 的 5 个合法键）
@@ -1358,6 +1369,8 @@ public enum HistoricalRoster {
         let activeWars = Offices.wars(r, nationId)
         let ownedProvIndices = provinces.enumerated().compactMap { $0.element.controller.optionalString == nationId ? $0.offset + 1 : nil }
 
+        // 1812 名册明确列有外交与海军专职，不能再让他们挤占财政、首相或地方总督。
+        let preserveSpecialists = r.regimes.historicalScenarioId.optionalString == "napoleon_1812"
         var chancellorFilled = false
         var stewardFilled = false
         var marshalFilled = false
@@ -1433,6 +1446,7 @@ public enum HistoricalRoster {
                 adm.title = JS(spec.title)
                 admirals.append(adm)
                 if book.posts["admiral"].isNull { book.posts["admiral"] = JS(pid) }
+                if preserveSpecialists { continue }
                 if !marshalFilled && assignCentral("Marshal", pid) {
                     marshalFilled = true
                     book.posts["war"] = JS(pid)
@@ -1442,6 +1456,7 @@ public enum HistoricalRoster {
             case "Diplomat":
                 if book.posts["rites"].isNull { book.posts["rites"] = JS(pid) }
                 if book.posts["envoy"].isNull { book.posts["envoy"] = JS(pid) }
+                if preserveSpecialists { continue }
                 if !chancellorFilled && assignCentral("Chancellor", pid) {
                     chancellorFilled = true
                     book.posts["personnel"] = JS(pid)
@@ -1457,6 +1472,7 @@ public enum HistoricalRoster {
         }
 
         // 第二轮：若中央三公仍有空位，从未任中央官的名臣中按适配度补齐
+        if preserveSpecialists { createdList.removeAll { $0.spec.role == "Admiral" || $0.spec.role == "Diplomat" } }
         if !chancellorFilled, let cand = createdList.first(where: { !centralHolders.contains($0.person.id.asInt) && !governorHolders.contains($0.person.id.asInt) }) {
             if assignCentral("Chancellor", cand.person.id.asInt) {
                 chancellorFilled = true

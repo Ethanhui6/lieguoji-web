@@ -405,6 +405,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     var settlementCapitals: [Int: Bool]?
     var drawnSettlements: [SettlementLayout.Instance] = []
+    var pendingCityDetails = Set<PalaceAssets.Job>()
     var settlementBatches = Array(repeating: [PalaceAssets.Placement](), count: PalaceAssets.slots)
     // Placements are in world coordinates. A pan, zoom or dawn/dusk change needs only
     // new uniforms. Keep the previous arrays until visible cities, era or gates change.
@@ -1337,6 +1338,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         settlementGrowth = SettlementBatchGrowth()
         placedCities.removeAll()
         cancelSettlementRoutesBuild()
+        palaceAssets?.cancelDetails(for: self)
         settlementTrim.invalidate()
         studies.invalidate()
         groveAttempt = nil

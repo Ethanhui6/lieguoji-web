@@ -6,34 +6,18 @@ extension MapRenderer {
 
     /// Static buffers are shared by the title, game and restored worlds on this device.
     /// Built lazily per visible slot so cold launch allocates zero unused settlement buffers.
-    final class PrecinctAssets {
+    enum PrecinctAssets {
         struct SlotCut {
             let mesh: MTLBuffer
             let indices: MTLBuffer
             let count: Int
             let studySpans: [StudyReplacement]?
         }
-        struct PlotAtlas {
-            let buffer: MTLBuffer
-            let pieces: [Range<Int>]
-        }
-
-        private let device: MTLDevice
-        private var slotCuts = [Int: SlotCut]()
-        private var failedSlots = Set<Int>()
-        private var plotAtlas: PlotAtlas?
-
-        init(device: MTLDevice) {
-            self.device = device
-        }
-
-        func cut(for slot: Int, mesh: MTLBuffer, replacements: [StudyReplacement]?) -> SlotCut? {
-            if let cached = slotCuts[slot] { return cached }
-            if failedSlots.contains(slot) { return nil }
+        static func cut(for slot: Int, mesh: MTLBuffer, replacements: [StudyReplacement]?,
+                        device: MTLDevice) -> SlotCut? {
             let id = slot / 2
             let isCapitalModel = SettlementArchitecture.Model(rawValue: id - SettlementArt.count)?.capital == true
             guard id < 16 || (SettlementArt.centres..<SettlementArt.count).contains(id) || isCapitalModel else {
-                failedSlots.insert(slot)
                 return nil
             }
             let count = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
@@ -42,10 +26,7 @@ extension MapRenderer {
                 count: count
             )
             let kept = SettlementPrecinct.kept(source, palace: id == 3 || isCapitalModel)
-            guard !kept.isEmpty else {
-                failedSlots.insert(slot)
-                return nil
-            }
+            guard !kept.isEmpty else { return nil }
             let mapped = replacements.map { StudyGeometry.retainedSpans($0, in: kept) }
             let spans = (mapped?.isEmpty == false) ? mapped : nil
             let indexBuf = kept.withUnsafeBytes { raw -> MTLBuffer? in
@@ -53,32 +34,18 @@ extension MapRenderer {
                 return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
             }
             guard let indexBuf else { return nil }
-            let entry = SlotCut(mesh: mesh, indices: indexBuf, count: kept.count, studySpans: spans)
-            slotCuts[slot] = entry
-            return entry
+            return SlotCut(mesh: mesh, indices: indexBuf, count: kept.count, studySpans: spans)
         }
 
-        func plots() -> PlotAtlas? {
-            if let plotAtlas { return plotAtlas }
-            var vertices: [PalaceMesh.Vertex] = []
-            var geometry: [Range<Int>] = []
-            for piece in SettlementPrecinct.Piece.allCases {
-                for palace in [false, true] {
-                    for detail in [false, true] {
-                        let start = vertices.count
-                        vertices.append(contentsOf: SettlementPrecinct.mesh(piece, palace: palace, detail: detail))
-                        geometry.append(start..<vertices.count)
-                    }
-                }
-            }
-            let buffer = vertices.withUnsafeBytes { raw -> MTLBuffer? in
+        // Generate the requested building only. The old atlas generated all
+        // ten plots × both palace variants × both detail levels on first use.
+        static func plot(_ index: Int, device: MTLDevice) -> MTLBuffer? {
+            guard let piece = SettlementPrecinct.Piece(rawValue: index / 4) else { return nil }
+            let vertices = SettlementPrecinct.mesh(piece, palace: index & 2 != 0, detail: index & 1 != 0)
+            return vertices.withUnsafeBytes { raw -> MTLBuffer? in
                 guard let start = raw.baseAddress else { return nil }
                 return device.makeBuffer(bytes: start, length: raw.count, options: .storageModeShared)
             }
-            guard let buffer else { return nil }
-            let atlas = PlotAtlas(buffer: buffer, pieces: geometry)
-            self.plotAtlas = atlas
-            return atlas
         }
     }
 
@@ -89,16 +56,25 @@ extension MapRenderer {
         static let slots = firstGate + SettlementRoutes.gateCount
         typealias Placement = SettlementBatchGrowth.Placement
         private let device: MTLDevice
-        private let lock = NSLock()
+        typealias Requests = SettlementMeshQueue<MapRenderer>
+        typealias Job = Requests.Job
+        struct Mesh {
+            let buffer: MTLBuffer
+            var replacements: [StudyReplacement]? = nil
+        }
+        // The draw pass and publication both run on main. The serial worker
+        // gets immutable inputs only and never owns a lock needed by a frame.
+        private let requests = Requests()
+        private let worker = DispatchQueue(label: "lgj.settlement.mesh", qos: .userInitiated)
         let pipeline: MTLRenderPipelineState
         let studyPipeline: MTLRenderPipelineState
         let depth: MTLDepthStencilState
         let baseSeaDepth: MTLDepthStencilState
-        private var cachedMeshes: [MTLBuffer?]
-        private var cachedReplacements = [Int: [StudyReplacement]]()
+        private var cachedMeshes: [Mesh?]
+        private var cuts = [Int: PrecinctAssets.SlotCut]()
+        private var plots = [Int: MTLBuffer]()
         private var laneStrips = [Bool: MTLBuffer]()
         private var marketGateMesh: MTLBuffer?
-        private let precincts: PrecinctAssets
 
         init?(device: MTLDevice, pipeline: MTLRenderPipelineState, studyPipeline: MTLRenderPipelineState) {
             let ds = MTLDepthStencilDescriptor()
@@ -113,7 +89,6 @@ extension MapRenderer {
             self.pipeline = pipeline
             self.studyPipeline = studyPipeline
             self.cachedMeshes = Array(repeating: nil, count: Self.slots)
-            self.precincts = PrecinctAssets(device: device)
         }
 
         private func makeLaneStrip(modern: Bool) -> MTLBuffer? {
@@ -148,60 +123,132 @@ extension MapRenderer {
             return gate
         }
 
-        private func meshUnlocked(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
-            guard (0..<Self.slots).contains(slot) else { return nil }
-            if let cached = cachedMeshes[slot] {
-                return (cached, cachedReplacements[slot])
+        private static func makeCity(_ slot: Int, device: MTLDevice) -> Mesh? {
+            var parts = [StudyReplacement]()
+            let vertices = SettlementArchitecture.meshParts(slot / 2, detail: slot & 1 != 0) { parts.append($0) }
+            let buffer = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
+                guard let start = bytes.baseAddress else { return nil }
+                return device.makeBuffer(bytes: start, length: bytes.count, options: .storageModeShared)
             }
+            guard let buffer else { return nil }
+            if parts.isEmpty { return Mesh(buffer: buffer) }
+            parts.sort { $0.span.lowerBound < $1.span.lowerBound }
+            return Mesh(buffer: buffer, replacements: parts)
+        }
+
+        func hasMesh(_ slot: Int) -> Bool {
+            cachedMeshes.indices.contains(slot) && cachedMeshes[slot] != nil
+        }
+
+        // The first frame always has the same city's normal zoom model, even
+        // when jumping straight to 34×. Lanes and gates are not LOD pairs.
+        func mesh(for slot: Int, missing: inout Set<Job>) -> Mesh? {
+            guard cachedMeshes.indices.contains(slot) else { return nil }
+            if let cached = cachedMeshes[slot] { return cached }
             if slot < Self.firstLane {
-                let shape = slot / 2
-                let detail = slot % 2 == 1
-                var slotParts = [StudyReplacement]()
-                let vertices = SettlementArchitecture.meshParts(shape, detail: detail) { part in
-                    slotParts.append(part)
-                }
-                if !slotParts.isEmpty {
-                    slotParts.sort { $0.span.lowerBound < $1.span.lowerBound }
-                    cachedReplacements[slot] = slotParts
-                }
-                let result = vertices.withUnsafeBytes { bytes -> MTLBuffer? in
-                    guard let p = bytes.baseAddress else { return nil }
-                    return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
-                }
-                guard let result else { return nil }
-                cachedMeshes[slot] = result
-                return (result, cachedReplacements[slot])
+                let base = Requests.base(slot)
+                if base != slot { missing.insert(.city(slot)) }
+                if let cached = cachedMeshes[base] { return cached }
+                let entry = Self.makeCity(base, device: device)
+                cachedMeshes[base] = entry
+                return entry
             }
-            if slot < Self.firstGate {
-                let modern = slot >= Self.firstLane + Self.laneParts
-                guard let strip = makeLaneStrip(modern: modern) else { return nil }
-                cachedMeshes[slot] = strip
-                return (strip, nil)
+            let buffer = slot < Self.firstGate
+                ? makeLaneStrip(modern: slot >= Self.firstLane + Self.laneParts)
+                : makeMarketGate()
+            guard let buffer else { return nil }
+            let entry = Mesh(buffer: buffer)
+            cachedMeshes[slot] = entry
+            return entry
+        }
+
+        func precinctCut(for slot: Int, missing: inout Set<Job>) -> PrecinctAssets.SlotCut? {
+            if let cut = cuts[slot] { return cut }
+            let base = Requests.base(slot)
+            if base != slot { missing.insert(.precinct(slot)) }
+            if let cut = cuts[base] { return cut }
+            guard let entry = mesh(for: base, missing: &missing) else { return nil }
+            let cut = PrecinctAssets.cut(for: base, mesh: entry.buffer,
+                                         replacements: entry.replacements, device: device)
+            cuts[base] = cut
+            return cut
+        }
+
+        func plot(_ index: Int, missing: inout Set<Job>) -> MTLBuffer? {
+            if let plot = plots[index] { return plot }
+            let base = Requests.base(index)
+            if base != index { missing.insert(.plot(index)) }
+            if let plot = plots[base] { return plot }
+            let plot = PrecinctAssets.plot(base, device: device)
+            plots[base] = plot
+            return plot
+        }
+
+        func cancelDetails(for renderer: MapRenderer) {
+            requests.replace(renderer, missing: [])
+        }
+
+        func requestDetails(_ missing: Set<Job>, for renderer: MapRenderer) {
+            requests.replace(renderer, missing: missing)
+            if !missing.isEmpty { startNextBatch() }
+        }
+
+        private struct Prepared {
+            let job: Job
+            var mesh: Mesh?
+            var cut: PrecinctAssets.SlotCut?
+            var plot: MTLBuffer?
+
+            mutating func build(device: MTLDevice) {
+                if let slot = job.citySlot, mesh == nil { mesh = PalaceAssets.makeCity(slot, device: device) }
+                switch job {
+                case .city: break
+                case .precinct(let slot):
+                    guard let mesh else { return }
+                    cut = PrecinctAssets.cut(for: slot, mesh: mesh.buffer,
+                                             replacements: mesh.replacements, device: device)
+                case .plot(let index):
+                    plot = PrecinctAssets.plot(index, device: device)
+                }
             }
-            guard let gate = makeMarketGate() else { return nil }
-            cachedMeshes[slot] = gate
-            return (gate, nil)
         }
 
-        func mesh(for slot: Int) -> (buffer: MTLBuffer, replacements: [StudyReplacement]?)? {
-            lock.lock()
-            defer { lock.unlock() }
-            return meshUnlocked(for: slot)
+        private func startNextBatch() {
+            let jobs = requests.begin()
+            guard !jobs.isEmpty else { return }
+            let batch = jobs.map { job in Prepared(job: job, mesh: job.citySlot.flatMap { cachedMeshes[$0] }) }
+            let device = self.device
+            worker.async { [weak self] in
+                let ready = batch.map { item -> Prepared in
+                    var result = item
+                    result.build(device: device)
+                    return result
+                }
+                DispatchQueue.main.async { [weak self] in self?.publish(ready) }
+            }
         }
 
-        func precinctCut(for slot: Int) -> PrecinctAssets.SlotCut? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard let entry = meshUnlocked(for: slot) else { return nil }
-            return precincts.cut(for: slot, mesh: entry.buffer, replacements: entry.replacements)
-        }
-
-        func precinctPlots() -> PrecinctAssets.PlotAtlas? {
-            lock.lock()
-            defer { lock.unlock() }
-            return precincts.plots()
+        private func publish(_ batch: [Prepared]) {
+            var ready = Set<Job>()
+            for item in batch {
+                if let slot = item.job.citySlot, let mesh = item.mesh {
+                    cachedMeshes[slot] = mesh
+                    ready.insert(.city(slot))
+                    if let cut = item.cut {
+                        cuts[slot] = cut
+                        ready.insert(.precinct(slot))
+                    }
+                } else if case .plot(let index) = item.job, let plot = item.plot {
+                    plots[index] = plot
+                    ready.insert(.plot(index))
+                }
+            }
+            let redraw = requests.finish(ready: ready)
+            startNextBatch()
+            for renderer in redraw where !renderer.released { renderer.onOutlines?() }
         }
     }
+
     // Camera-independent targets in the current world. These queries are for
     // the paused simulator tour only. Never inject units or fabricate a port.
     func studyTarget(_ kind: StudyKind) -> SIMD2<Float>? {
@@ -312,6 +359,9 @@ extension MapRenderer {
         default: return false
         }
         let slot = model.id*2 + (item.detailed ? 1 : 0)
+        // A finished worker can publish between a submitted frame and a tour
+        // query. Wait for the draw pass that actually replaces the coarse mesh.
+        guard !pendingCityDetails.contains(.city(slot)), palaceAssets?.hasMesh(slot) == true else { return false }
         return activeCityBatches.contains(slot) && settlementBatches[slot].contains {
             $0.scene.x == item.center.x && $0.scene.y == item.center.y
         }
@@ -376,6 +426,7 @@ extension MapRenderer {
     }
 
     func stopObservingSettlementResources() {
+        palaceAssets?.cancelDetails(for: self)
         for name in Self.settlementResourceChanges {
             NotificationCenter.default.removeObserver(self, name: name, object: nil)
         }
@@ -390,6 +441,8 @@ extension MapRenderer {
     }
 
     func invalidateSettlements() {
+        palaceAssets?.cancelDetails(for: self)
+        pendingCityDetails.removeAll()
         cancelSettlementRoutesBuild()
         settlementGrowth = SettlementBatchGrowth()
         layoutGeneration &+= 1
@@ -495,7 +548,12 @@ extension MapRenderer {
         drawnSettlements = items
         metalLabels?.palaceCenter = nearestPalace(items,camera: camera)
         metalLabels?.setSettlementModels(items, precincts: shownPrecincts)
-        guard !items.isEmpty, let assets = palaceAssets else { return }
+        guard let assets = palaceAssets else { return }
+        guard !items.isEmpty else {
+            pendingCityDetails.removeAll()
+            assets.cancelDetails(for: self)
+            return
+        }
         let gates = (display.mapDetail ?? true) && camera.scale > 13 && approachVertexCount > 0
         updateCityBatches(items, gates: gates)
         encodeCityBatches(assets,encoder:encoder,uniforms:&uniforms)
@@ -647,8 +705,9 @@ extension MapRenderer {
                 }
             }
         }
+        var missing = Set<PalaceAssets.Job>()
         for slot in activeCityBatches {
-            guard let entry = assets.mesh(for: slot) else { continue }
+            guard let entry = assets.mesh(for: slot, missing: &missing) else { continue }
             let mesh = entry.buffer
             let batchPlacements = settlementBatches[slot]
             batchPlacements.withUnsafeBytes { bytes in
@@ -682,7 +741,7 @@ extension MapRenderer {
                 } else {
                     draw(0..<total)
                 }
-                if let trim = settlementTrim.detail(slot, device:device) {
+                if let trim = settlementTrim.detail(slot, device:device), assets.hasMesh(slot) {
                     usePalace()
                     encoder.setVertexBuffer(trim, offset:0, index:0)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,
@@ -692,7 +751,6 @@ extension MapRenderer {
             }
         }
         if !activePrecinctBatches.isEmpty {
-            let plotAtlas = assets.precinctPlots()
             for slot in activePrecinctBatches {
                 let batchPlacements = precinctBatches[slot]
                 batchPlacements.withUnsafeBytes { bytes in
@@ -700,7 +758,7 @@ extension MapRenderer {
                     let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
                     encoder.setVertexBytes(start, length: bytes.count, index: 3)
                     if slot < PalaceAssets.firstLane {
-                        guard let cut = assets.precinctCut(for: slot) else { return }
+                        guard let cut = assets.precinctCut(for: slot, missing: &missing) else { return }
                         let mesh = cut.mesh
                         var meshBound = false
                         func retained(_ slice: Range<Int>) {
@@ -728,16 +786,27 @@ extension MapRenderer {
                         } else {
                             retained(0..<cut.count)
                         }
-                    } else if let plotAtlas {
+                    } else if let plot = assets.plot(slot - PalaceAssets.firstLane, missing: &missing) {
                         usePalace()
-                        let range = plotAtlas.pieces[slot - PalaceAssets.firstLane]
-                        encoder.setVertexBuffer(plotAtlas.buffer, offset: 0, index: 0)
-                        encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound,
-                                               vertexCount: range.count, instanceCount: instances)
+                        encoder.setVertexBuffer(plot, offset: 0, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0,
+                                               vertexCount: plot.length / MemoryLayout<PalaceMesh.Vertex>.stride,
+                                               instanceCount: instances)
                     }
                 }
             }
         }
+        // Start bundled detail reads alongside the procedural mesh. They
+        // only replace triangles (and count as drawn) on a later exact frame.
+        if !missing.isEmpty {
+            for job in missing.sorted(by: PalaceAssets.Job.ordered) {
+                guard let slot = job.citySlot else { continue }
+                if case .city = job, missing.contains(.precinct(slot)) { continue }
+                for kind in StudyKind.buildings(slot: slot) { _ = studies.detail(kind, device: device) }
+            }
+        }
+        pendingCityDetails = missing
+        assets.requestDetails(missing, for: self)
         usePalace()
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
     }

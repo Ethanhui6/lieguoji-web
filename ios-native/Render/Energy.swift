@@ -93,7 +93,7 @@ struct MapFramePacing {
         return ceiling
     }
 
-    mutating func record(at now: Double, drawSeconds: Double, interactive: Bool, cruising: Bool) {
+    mutating func record(at now: Double, drawSeconds: Double, gpuSeconds: Double = 0, interactive: Bool, cruising: Bool) {
         guard interactive != cruising, self.interactive == interactive, fps > 0,
               now.isFinite, drawSeconds.isFinite, drawSeconds > 0, drawSeconds < 0.20,
               !stale(at: now) else {
@@ -101,11 +101,15 @@ struct MapFramePacing {
             return
         }
         lastSample = now
-        let expensive = drawSeconds * Double(fps) >= 0.90
+        // The GPU and CPU overlap. Never add the two intervals or transfer
+        // pressure from a previous cruise to an active gesture.
+        let gpu = cruising && gpuSeconds.isFinite && gpuSeconds > 0 && gpuSeconds < 1 ? gpuSeconds : 0
+        let frameCost = max(drawSeconds, gpu)
+        let expensive = frameCost * Double(fps) >= 0.90
         expensiveFrames = expensive ? min(8, expensiveFrames + 1) : max(0, expensiveFrames - 2)
         if expensiveFrames == 8, lower < fps, now - changedAt >= 0.25 {
             fps = lower
-        } else if fps < ceiling, drawSeconds * Double(higher) <= 0.70 {
+        } else if fps < ceiling, frameCost * Double(higher) <= 0.70 {
             // Compare with the *next* budget. A 9 ms draw fits 80 Hz but
             // cannot sustain 120 Hz, however long the current cadence lasts.
             if lightSince == nil { lightSince = now }

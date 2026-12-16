@@ -10,6 +10,18 @@ final class FrameSubmissionGate: @unchecked Sendable {
     // and one in preparation. Keep the third slot for stationary scenes.
     private var slotsNeeded = 0
     private var queued = false
+    private var gpuSample: (cost: Double, completed: Double)?
+
+    /// Consume an actual GPU dwell measurement at most once. No new
+    /// dispatch to the main queue and no sample retained after a long idle.
+    func takeGPUCost(at now: Double) -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { gpuSample = nil }
+        guard let sample = gpuSample, now >= sample.completed,
+              now - sample.completed < 0.15 else { return 0 }
+        return sample.cost
+    }
 
     var awaitingCapacity: Bool {
         lock.lock()
@@ -34,11 +46,14 @@ final class FrameSubmissionGate: @unchecked Sendable {
 
     /// Only the completion that first frees space schedules a wake.
     @discardableResult
-    func finish() -> Bool {
+    func finish(gpuCost: Double = 0, completedAt: Double = 0) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         precondition(available < 3)
         available += 1
+        if completedAt.isFinite, gpuCost.isFinite, gpuCost > 0, gpuCost < 1 {
+            gpuSample = (gpuCost, completedAt)
+        }
         guard slotsNeeded > 0, available >= slotsNeeded, !queued else { return false }
         slotsNeeded = 0
         queued = true

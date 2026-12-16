@@ -6,6 +6,12 @@ import Dispatch
 struct FrameSubmissionProbe {
     static func main() {
         let gate = FrameSubmissionGate()
+        precondition(gate.begin() && !gate.finish(gpuCost: 0.019, completedAt: 1))
+        precondition(gate.takeGPUCost(at: 1.01) == 0.019 && gate.takeGPUCost(at: 1.02) == 0)
+        precondition(gate.begin() && !gate.finish(gpuCost: 0.033, completedAt: 2))
+        precondition(gate.takeGPUCost(at: 2.5) == 0)
+        precondition(gate.begin() && !gate.finish(gpuCost: .nan, completedAt: 3))
+        precondition(gate.takeGPUCost(at: 3.01) == 0)
         for _ in 0..<1000 {
             precondition(gate.begin() && gate.begin() && gate.begin())
             for _ in 0..<48 { precondition(!gate.begin()) }

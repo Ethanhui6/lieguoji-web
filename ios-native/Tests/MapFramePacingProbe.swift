@@ -37,6 +37,19 @@ import Foundation
                 precondition(normal == min(preferred, [120, 80, 60, 30][level]))
             }
         }
+        var sustained = MapFramePacing()
+        for tick in 0..<50 {
+            let time = Double(tick) * 0.02
+            _ = sustained.target(requested: 120, maximum: 120, interactive: false, at: time)
+            sustained.record(at: time, drawSeconds: 0.002, gpuSeconds: 0.014, interactive: false, cruising: true)
+        }
+        precondition(sustained.target(requested: 120, maximum: 120, interactive: false, at: 1) == 60)
+        for tick in 0..<50 {
+            let time = 1 + Double(tick) * 0.01
+            precondition(sustained.target(requested: 120, maximum: 120, interactive: true, at: time) == 120)
+            sustained.record(at: time, drawSeconds: 0.002, gpuSeconds: 0.025, interactive: true, cruising: false)
+        }
+        print("PASS GPU-bound steady cruise and immediate interactive budget")
         var stream = Stream()
         stream.run(60, milliseconds: 2, interval: 1.0 / 15) // Intentional throttling.
         stream.run(1, milliseconds: 65)

@@ -9,6 +9,13 @@ enum MapFrameDemand: Equatable {
         !revealing && (self == .motion || self == .effect || self == .heldMotion)
     }
 
+    // A playing map with its own animation tick already has a draw scheduled.
+    // The coordinator retains the final paint even if motion stops on that tick.
+    static func coalesceUpdate(hasTick: Bool, playing: Bool, covered: Bool,
+                               cameraActive: Bool, metalLabels: Bool) -> Bool {
+        hasTick && playing && !covered && !cameraActive && metalLabels
+    }
+
     static func next(motion: Bool, effects: @autoclosure () -> Bool, playing: Bool,
                      holding: Bool, revealing: Bool) -> Self {
         if motion { return holding ? .heldMotion : .motion }

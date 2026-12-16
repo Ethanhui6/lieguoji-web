@@ -97,8 +97,9 @@ extension MapRenderer {
             probe.drawableWait.append(waitMs)
             probe.screenHz = view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         }
-        buffer.addCompletedHandler { [weak self, weak view, gate = submissions] _ in
-            guard gate.finish() else { return }
+        buffer.addCompletedHandler { [weak self, weak view, gate = submissions] command in
+            let cost = command.status == .completed ? command.gpuEndTime - command.gpuStartTime : 0
+            guard gate.finish(gpuCost: cost, completedAt: CACurrentMediaTime()) else { return }
             DispatchQueue.main.async { [weak self, weak view] in
                 guard gate.consumeWake(), let self, !self.released, let view,
                       view.window != nil, view.delegate === self else { return }

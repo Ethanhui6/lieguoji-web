@@ -2636,7 +2636,20 @@ struct MapView: UIViewRepresentable {
             if link == nil, (renderer?.reveal ?? 0) >= 0.99, contentDemand() != .idle {
                 startLink()
             }
-            if dirty { requestAsyncMetalRedraw() }
+            if dirty {
+                let ticking = link != nil && (linkPace == .glide || linkPace == .effect)
+                if MapFrameDemand.coalesceUpdate(hasTick: ticking, playing: !nowPaused,
+                                                 covered: controller.sheetOpen || mapFrozenForSheet,
+                                                 cameraActive: cameraMoving || fingerDragging || controller.revealClock != nil,
+                                                 metalLabels: renderer?.metalLabels != nil) {
+                    // Layout, ownership and troop changes are already installed.
+                    // A single draw on the link sees all of them, including the
+                    // last one if the link becomes idle before the next tick.
+                    needsMotionTail = true
+                } else {
+                    requestAsyncMetalRedraw()
+                }
+            }
         }
 
         /// 展开和复位独立于推演刷新，命令可在地图静止时直接启动镜头。
@@ -2662,7 +2675,8 @@ struct MapView: UIViewRepresentable {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
             refreshOutlineControls()
-            controller.recordMapFrame(at: t, drawSeconds: drawSeconds,
+            let gpu = renderer?.submissions.takeGPUCost(at: t) ?? 0
+            controller.recordMapFrame(at: t, drawSeconds: drawSeconds, gpuSeconds: gpu,
                                       interactive: link != nil && linkPace == .full && cameraInteractive && !mapFrozenForSheet,
                                       cruising: link != nil && linkPace == .glide && !cameraInteractive && !mapFrozenForSheet)
             if controller.submittedWorldID != worldID {

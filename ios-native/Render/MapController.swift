@@ -138,12 +138,12 @@ import LieguojiCore
     func pacedMapFPS(_ requested: Int, interactive: Bool, maximum: Int = 60) -> Int {
         framePacing.target(requested: requested, maximum: maximum, interactive: interactive, at: CACurrentMediaTime())
     }
-    func recordMapFrame(at time: CFTimeInterval, drawSeconds: CFTimeInterval, interactive: Bool, cruising: Bool) {
+    func recordMapFrame(at time: CFTimeInterval, drawSeconds: CFTimeInterval, gpuSeconds: CFTimeInterval = 0, interactive: Bool, cruising: Bool) {
         guard !sheetOpen, !modalOpen, !drifting, revealClock == nil, reveal >= 0.99 else {
             framePacing = MapFramePacing()
             return
         }
-        framePacing.record(at: time, drawSeconds: drawSeconds, interactive: interactive,
+        framePacing.record(at: time, drawSeconds: drawSeconds, gpuSeconds: gpuSeconds, interactive: interactive,
                            cruising: cruising && simDaysPerSecond > 0.001)
     }
     func deferLocalPrefetch(speed: Int, remote: Bool) -> Bool {

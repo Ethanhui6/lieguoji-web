@@ -3,6 +3,18 @@ import Foundation
 /// Same-day edits and rewinds invalidate the board. Normal play keeps the
 /// dated board visible until its successor is ready, even on a slow device.
 struct StatisticsRead: Equatable, Sendable {
+    struct Publication: Equatable, Sendable {
+        let world: UUID
+        let epoch: Int
+        let edit: UInt64
+        let day: Int
+
+        func request(category: String, retry: UInt64) -> StatisticsRead {
+            StatisticsRead(scope: Scope(world: world, epoch: epoch, edit: edit, category: category),
+                           publishedDay: day, retry: retry)
+        }
+    }
+
     struct Scope: Equatable, Sendable {
         let world: UUID
         let epoch: Int

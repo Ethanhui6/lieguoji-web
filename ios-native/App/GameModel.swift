@@ -58,6 +58,10 @@ import LieguojiCore
         panelSnapshots = PanelSnapshots()
         recentPowerBoard = nil
     }
+    let statisticsSheetVM = StatisticsSheetVM()
+    var statisticsPublication: StatisticsRead.Publication {
+        .init(world: worldID, epoch: worldEpoch, edit: panelEditRevision, day: panelReadDay)
+    }
     private var publishedPanelDay: Int?
     /// A refresh key only. Never use this value to date a newly read report.
     var panelReadDay: Int { publishedPanelDay ?? state?.day ?? 0 }
@@ -110,6 +114,7 @@ import LieguojiCore
         case .quiet: return
         case .publish:
             publishedPanelDay = state?.day
+            statisticsSheetVM.publish(statisticsPublication)
             objectWillChange.send()
         case let .schedule(ticket, delay):
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -135,6 +140,7 @@ import LieguojiCore
         releasePanelSnapshots()
         panelGate.reset()
         publishedPanelDay = nil
+        statisticsSheetVM.publish(statisticsPublication)
     }
 
     var playing: Bool {

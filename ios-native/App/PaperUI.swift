@@ -598,7 +598,9 @@ struct StatisticsRow: Decodable, Identifiable, Equatable, Sendable {
 /// The statistics panel as a memorial: five folds (国力、人口、经济、战争、宗教), ranks in Chinese
 /// numerals, ink bars that brush in one after another.
 struct StatisticsSheet: View {
-    @ObservedObject var model: GameModel
+    // Only the four fields in a published ranking key invalidate this screen.
+    // Button actions and async replies still check the live world and nation.
+    let model: GameModel
     let openNation: (Int) -> Void
     static let categoryIcon = ["power": "chart.bar.fill", "population": "person.3", "economy": "banknote", "wars": "flag.2.crossed", "campaigns": "scope", "war": "chart.xyaxis.line", "religion": "book.closed"]
     static let categories: [(id: String, title: String)] = [("power", "国力排行"), ("population", "人口排名"), ("economy", "经济排行"), ("wars", "当前战争"), ("campaigns", "战役"), ("war", "战争统计"), ("religion", "宗教信息")]
@@ -653,9 +655,7 @@ struct StatisticsSheet: View {
     @State private var retry: UInt64 = 0
 
     private var request: StatisticsRead {
-        StatisticsRead(scope: .init(world: model.worldID, epoch: model.worldEpoch,
-                                    edit: model.panelEditRevision,
-                                    category: category), publishedDay: model.panelReadDay, retry: retry)
+        model.statisticsPublication.request(category: category, retry: retry)
     }
 
     private func displayedBoard(for pending: StatisticsRead) -> Result? {
@@ -677,7 +677,8 @@ struct StatisticsSheet: View {
     @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let pending = request
+        let publication = model.statisticsSheetVM.published ?? model.statisticsPublication
+        let pending = publication.request(category: category, retry: retry)
         let load = StatisticsRead.Load(pending, settled: drawerSettled || reduceMotion, searching: !search.isEmpty)
         let current = displayedBoard(for: pending)
         let detail = load.detailRequest(prepared: preparedOverview, visible: current?.scope)
@@ -761,8 +762,8 @@ struct StatisticsSheet: View {
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: model.worldID) { _, _ in search = "" }
-        .onChange(of: model.worldEpoch) { _, _ in search = "" }
+        .onChange(of: publication.world) { _, _ in search = "" }
+        .onChange(of: publication.epoch) { _, _ in search = "" }
         .task(id: pending) {
             await prepareOverview(pending)
         }
@@ -893,15 +894,14 @@ struct StatisticsSheet: View {
         }
     }
 
-    private func rankEntry(_ row: StatisticsRow, source: Result?, rank i: Int, top: Double, first: Bool, last: Bool) -> some View {
-        let frac = abs(row.value) / top
-        let radius = GiltTokens.Radius.card
-        let shape = UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
-                                           bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0,
-                                           style: .continuous)
-        return Button {
-            select(row, in: source)
-        } label: {
+    // Cache only the visual value. The outer buttons keep the latest
+    // source identity even when the rendered text and score are identical.
+    private struct RankLine: View, Equatable {
+        let row: StatisticsRow
+        let i: Int
+        let frac: Double
+
+        var body: some View {
             HStack(spacing: 12) {
                 Text(ChineseNumeral.of(i + 1))
                     .font(Theme.kai(i < 3 ? 20 : 16))
@@ -939,6 +939,82 @@ struct StatisticsSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
         }
+    }
+
+    private struct PodiumLabel: View, Equatable {
+        let row: StatisticsRow
+        let rank: Int
+        let label: String
+        let color: Color
+        let lift: CGFloat
+        let share: Double
+        let reserveDetail: Bool
+        let reduceMotion: Bool
+
+        var body: some View {
+            let tint = row.color.map { Names.color($0) } ?? color
+            Group2 {
+                VStack(spacing: 6) {
+                    Text(label)
+                        .font(GiltTokens.Typography.numeral(10.5))
+                        .tracking(1.0)
+                        .foregroundStyle(rank == 0 ? GiltTokens.Palette.amberInk : color)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background {
+                            if rank == 0 {
+                                Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                            } else {
+                                Capsule().fill(color.opacity(0.14))
+                            }
+                        }
+                        .overlay(
+                            Capsule().strokeBorder(rank == 0 ? Color.clear : color.opacity(0.38), lineWidth: 0.75)
+                        )
+                    let metrics = row.metrics
+                    let pPrimary = metrics.primary
+                    let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
+                    HStack(spacing: 4) {
+                        Circle().fill(tint).frame(width: 6, height: 6)
+                        Text(row.name)
+                            .font(rank == 0 ? Theme.section : Theme.body)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1).minimumScaleFactor(0.76)
+                    }
+                    Text(pPrimary)
+                        .font(Theme.caption)
+                        .foregroundStyle(rank == 0 ? Theme.goldDeep : Theme.ink)
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                        .contentTransition(.numericText())
+                    if pDetail != nil || reserveDetail {
+                        Text(pDetail ?? " ")
+                            .accessibilityHidden(pDetail == nil)
+                            .font(Theme.sans(9.5))
+                            .foregroundStyle(Theme.ink2)
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                    }
+                    InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
+                        .padding(.top, 2)
+                        .animation(reduceMotion ? nil : Motion.panel, value: share)
+                }
+                .padding(.horizontal, 10).padding(.vertical, rank == 0 ? 13 : 11)
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.bottom, lift)
+        }
+    }
+
+    private func rankEntry(_ row: StatisticsRow, source: Result?, rank i: Int, top: Double, first: Bool, last: Bool) -> some View {
+        let frac = abs(row.value) / top
+        let radius = GiltTokens.Radius.card
+        let shape = UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
+                                           bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0,
+                                           style: .continuous)
+        return Button {
+            select(row, in: source)
+        } label: {
+            RankLine(row: row, i: i, frac: frac).equatable()
+        }
         .buttonStyle(PressStyle())
         .padding(.bottom, last ? 0 : 0.75)
         .overlay(alignment: .bottom) {
@@ -965,59 +1041,14 @@ struct StatisticsSheet: View {
         HStack(alignment: .bottom, spacing: 9) {
             ForEach(medals, id: \.rank) { m in
                 let row = rows[m.rank]
-                let tint = row.color.map { Names.color($0) } ?? m.color
                 let share = min(1, max(0.08, abs(row.value) / max(1, top)))
                 Button {
                     select(row, in: source)
                 } label: {
-                    Group2 {
-                        VStack(spacing: 6) {
-                            Text(m.label)
-                                .font(GiltTokens.Typography.numeral(10.5))
-                                .tracking(1.0)
-                                .foregroundStyle(m.rank == 0 ? GiltTokens.Palette.amberInk : m.color)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background {
-                                    if m.rank == 0 {
-                                        Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
-                                    } else {
-                                        Capsule().fill(m.color.opacity(0.14))
-                                    }
-                                }
-                                .overlay(
-                                    Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
-                                )
-                            let metrics = row.metrics
-                            let pPrimary = metrics.primary
-                            let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
-                            HStack(spacing: 4) {
-                                Circle().fill(tint).frame(width: 6, height: 6)
-                                Text(row.name)
-                                    .font(m.rank == 0 ? Theme.section : Theme.body)
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1).minimumScaleFactor(0.76)
-                            }
-                            Text(pPrimary)
-                                .font(Theme.caption)
-                                .foregroundStyle(m.rank == 0 ? Theme.goldDeep : Theme.ink)
-                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
-                                .contentTransition(.numericText())
-                            if pDetail != nil || source?.scope.category == "power" {
-                                Text(pDetail ?? " ")
-                                    .accessibilityHidden(pDetail == nil)
-                                    .font(Theme.sans(9.5))
-                                    .foregroundStyle(Theme.ink2)
-                                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
-                            }
-                            InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
-                                .padding(.top, 2)
-                                .animation(reduceMotion ? nil : Motion.panel, value: share)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 13 : 11)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .padding(.bottom, m.lift)
+                    PodiumLabel(row: row, rank: m.rank, label: m.label, color: m.color,
+                                lift: m.lift, share: share, reserveDetail: source?.scope.category == "power",
+                                reduceMotion: reduceMotion)
+                        .equatable()
                 }
                 .buttonStyle(PressStyle())
             }

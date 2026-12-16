@@ -422,6 +422,12 @@ public final class NativeEngine {
     }
     /// Whole days.
     public func advance(days: Int) {
+        advance(days: days, yieldAfterDay: { false })
+    }
+
+    /// The engine owner polls only between complete days. A blocking event
+    /// takes precedence, and a one-day or finished batch needs no poll.
+    func advance(days: Int, yieldAfterDay: () -> Bool) {
         let count = max(1, days)
         // v13.0.0/v24.0.0：App 规则中大地图（≥100 州对齐 120 ticks/帧，120 的严格整除因子），
         // 本机与云端共享同一确定性步长，单日窗口/行军/寻路批次开销立降 50%+；非 App 金标准测试完全不受影响。
@@ -432,11 +438,12 @@ public final class NativeEngine {
                 run.frameLoop.ticks = JS(targetTicks)
             }
         }
-        for _ in 0..<count {
+        for day in 0..<count {
             if HistoricalEvents.hasBlockingPendingEvent(run) { break }
             Session.advance(run, ticks: 120)
             Regimes.day(run)
             if HistoricalEvents.hasBlockingPendingEvent(run) { break }
+            if day + 1 < count && yieldAfterDay() { break }
         }
     }
     public func save() -> Data {

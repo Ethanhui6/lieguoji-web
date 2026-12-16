@@ -51,15 +51,21 @@ import LieguojiCore
     private var activeCancelFlag: CancellationFlag?
     private var nextLaunchToken: UInt64 = 0
     private(set) var lastAttemptedNewWorld: NewWorld?
-    private var publishGeneration: UInt64 = 0
+    private var panelGate = PanelPublishGate()
+    private var publishedPanelDay: Int?
+    /// A refresh key only. Never use this value to date a newly read report.
+    var panelReadDay: Int { publishedPanelDay ?? state?.day ?? 0 }
+    /// Identifies the exact value handed to an army sheet, including same-day edits.
+    private(set) var stateRevision: UInt64 = 0
 
     var state: GameState? {
         didSet {
+            stateRevision &+= 1
             hudClock.sync(from: state)
             publishState()
         }
     }
-    /// A page is open over the map: its numbers refresh twice a second instead of with every step.
+    /// While a page is open, coalesce model changes and publish player actions immediately.
     /// 打开任意页面/抽屉时立即停止并清空后台传报队列，杜绝背景事件继续弹报与视频解码拖卡！
     var pageOpen = false {
         didSet {
@@ -68,7 +74,6 @@ import LieguojiCore
             }
         }
     }
-    private var lastPublish = 0.0, publishPending = false, publishDeferredByGesture = false
     var cloudConnectInFlight = false
     var lastEffectsRefreshAt: CFTimeInterval = 0
     var lastTelemetryPublishAt: CFTimeInterval = 0
@@ -77,46 +82,47 @@ import LieguojiCore
     var streamConfigGen: UInt64 = 0
     private var merchantClock: Float = 0
     private var lastMerchantWallTime: CFTimeInterval = 0
+    /// The deadline stays anchored to the last publication. UIKit can
+    /// coalesce timers, so check the ticket again on the main actor.
     private func publishState() {
-        // v10.0.0：手势拖屏/双指缩放/惯性滑行期间暂缓 SwiftUI 视图树全量 diff，松手刹那立即补齐一次刷新，彻底杜绝滑屏闪动与卡顿！
-        if controller.isInteracting && state != nil {
-            publishDeferredByGesture = true
-            return
-        }
-        // v38.1.2：高频 HUD 已全面接入细粒度 @Observable（hudClock/cloudLink/selectionRTS/bannerToast），
-        // 播放期把旧版全树 objectWillChange 兜底间隔从 0.34s 放宽至 1.15s，削减 70%+ 无效 SwiftUI 全树 Diff！
-        let now = Date().timeIntervalSinceReferenceDate
         let playGap = ShotTour.on ? 0.34 : 1.15
         let gap = pageOpen ? 1.85 : (playing ? playGap : 0.08)
-        if now - lastPublish >= gap || state == nil { lastPublish = now; objectWillChange.send(); return }
-        guard !publishPending else { return }
-        publishPending = true
-        let gen = publishGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + gap) { [weak self] in
-            guard let self, self.publishGeneration == gen else { return }
-            self.publishPending = false
-            if self.controller.isInteracting && self.state != nil {
-                self.publishDeferredByGesture = true
-                return
+        let decision = panelGate.update(now: CACurrentMediaTime(), gap: gap,
+                                        interacting: controller.isInteracting, hasState: state != nil)
+        handlePublication(decision)
+    }
+
+    private func handlePublication(_ decision: PanelPublishGate.Decision) {
+        switch decision {
+        case .quiet: return
+        case .publish:
+            publishedPanelDay = state?.day
+            objectWillChange.send()
+        case let .schedule(ticket, delay):
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                let next = self.panelGate.fire(ticket: ticket, now: CACurrentMediaTime(),
+                                               interacting: self.controller.isInteracting)
+                self.handlePublication(next)
             }
-            self.lastPublish = Date().timeIntervalSinceReferenceDate
-            self.objectWillChange.send()
         }
     }
-    /// 手势与惯性滑行完全静稳后立即把期间暂缓的 HUD 数值补齐上屏。
+
     private func flushDeferredGesturePublish() {
-        guard publishDeferredByGesture else { return }
-        publishDeferredByGesture = false
-        publishPending = false
-        lastPublish = Date().timeIntervalSinceReferenceDate
-        objectWillChange.send()
+        let decision = panelGate.settled(now: CACurrentMediaTime())
+        handlePublication(decision)
     }
-    /// 二级弹窗内玩家明确触发操作时立即刷新视图，兼顾平时 1.85s 低开销节流与交互 0ms 反馈。
+
     func forcePublishForAction() {
-        publishPending = false
-        lastPublish = Date().timeIntervalSinceReferenceDate
-        objectWillChange.send()
+        let decision = panelGate.force(now: CACurrentMediaTime())
+        handlePublication(decision)
     }
+
+    private func resetPanelPublication() {
+        panelGate.reset()
+        publishedPanelDay = nil
+    }
+
     var playing: Bool {
         get { hudClock.playing }
         set { if hudClock.playing != newValue { hudClock.playing = newValue } }
@@ -365,6 +371,7 @@ import LieguojiCore
     /// Bumped whenever a different world is opened, so the map view rebuilds.
     @Published private(set) var worldID = UUID() {
         didSet {
+            resetPanelPublication()
             discardReplaySession()
             battleFronts = BattleFronts()
             unitOrderLedger.reset()
@@ -879,6 +886,7 @@ import LieguojiCore
     /// Bumped when another world is begun: whatever the last one still had under way is dropped.
     var worldEpoch = 0 {
         didSet {
+            resetPanelPublication()
             editorPreparation?.cancel()
             editorPreparation = nil
             discardReplaySession()
@@ -1049,8 +1057,6 @@ import LieguojiCore
         nextLaunchToken &+= 1
         launchStore.activeToken = nextLaunchToken
         worldEpoch &+= 1
-        publishGeneration &+= 1
-        publishPending = false
         activeCancelFlag?.cancel()
         activeCancelFlag = nil
         launchTask?.cancel()
@@ -2837,5 +2843,4 @@ import LieguojiCore
     var nationInfoCache: [String: (day: Int, info: NationInfo)] = [:]
     var nationalSpiritsCache: [String: (day: Int, snap: NationalSpirits.NationSpiritsSnapshot)] = [:]
     var financeInfoCache: [String: (day: Int, overview: FinanceOverview)] = [:]
-    var prefetchingNations: Set<String> = []
 }

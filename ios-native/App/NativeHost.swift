@@ -1643,16 +1643,24 @@ actor NativeHost {
 
     private func runLocalStepState(days: Int) -> GameState? {
         let box = LocalStepBox(service: service, days: days)
+        let reads = panelReads
         simRunner.runSync {
-            box.result = box.service.stepState(days: box.days)
+            if box.days > 1 {
+                // A foreground read may have arrived after the worker started.
+                // Only sample the queue here. The actor reads the completed
+                // world after this frame and its cache invalidation.
+                box.result = box.service.stepState(days: box.days, yieldAfterDay: { reads.hasWaitingVisible })
+            } else {
+                box.result = box.service.stepState(days: box.days)
+            }
         }
         return box.result
     }
 
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard !replayGate.locked, advances.admit(revision: revision, producer: producer) else { return nil }
-        // Bound the work before the next batch. Never interrupt an accepted
-        // step, split a day or let speculative requests delay this boundary.
+        // Service visible reads between complete frames. Never split a day
+        // or allow speculative reads to interrupt a batch.
         if isLocalAuthoritative { servePanelReads(limit: 2, visibleOnly: true) }
         // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
         // 新世界后台同步云服期间（!worldSyncedToRemote）也无缝走本机推进并标明 syncingToRemote=true，不再误杀 remoteAddress！

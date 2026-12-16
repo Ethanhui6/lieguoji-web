@@ -603,7 +603,7 @@ struct ArmySheet: View {
         let world: UUID
         let index: Int
         let culture: String
-        let armies: [GameState.Army]
+        let stateRevision: UInt64
     }
 
     @State private var designation = PanelReading<RosterKey, String>()
@@ -727,7 +727,7 @@ struct ArmySheet: View {
                 let tint = LiveNationLookup.color(a.nation, state: state, map: map)
                 let fighting = a.status == "fighting"
                 // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
-                let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", armies: armies)
+                let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
                 let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) }
                 let canMerge = tab == .orders && !fighting && a.province >= 0
                     && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }

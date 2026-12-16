@@ -630,10 +630,11 @@ struct StatisticsSheet: View {
     @State private var search = ""
     private struct RankSearch: Equatable {
         let query: String
-        let rows: [StatisticsRow]
+        let resultID: UUID?
     }
     @State private var filtered = PanelReading<RankSearch, [Int]?>()
     private struct Result: Sendable {
+        let id = UUID()
         let category: String
         let world: UUID
         let epoch: Int
@@ -653,7 +654,7 @@ struct StatisticsSheet: View {
         let current = result.flatMap { $0.world == model.worldID && $0.epoch == model.worldEpoch && $0.category == category ? $0 : nil }
         let rows = current?.rows ?? []
         let top = current?.top ?? 1
-        let matches = search.isEmpty ? nil : filtered.read(RankSearch(query: search, rows: rows)) {
+        let matches = search.isEmpty ? nil : filtered.read(RankSearch(query: search, resultID: current?.id)) {
             StatisticsRow.matches(rows, query: search)
         }
         let positions = matches ?? current?.positions ?? []
@@ -715,7 +716,7 @@ struct StatisticsSheet: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: model.worldID) { _, _ in search = "" }
-        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\(model.state?.day ?? 0)") {
+        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\(model.panelReadDay)") {
             let requested = category
             let world = model.worldID
             let epoch = model.worldEpoch

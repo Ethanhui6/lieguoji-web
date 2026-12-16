@@ -44,6 +44,14 @@ public final class PanelReadScheduler<Request: Sendable>: @unchecked Sendable {
         return generation
     }
 
+    /// A day boundary may yield to an unclaimed foreground read. Recheck the
+    /// live waiters so a cancelled promotion does not interrupt playback.
+    public var hasWaitingVisible: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.values.contains { !$0.running && $0.visible }
+    }
+
     public func read(key: String, request: Request, session: UInt64,
                      prefetch: Bool = PanelReadIntent.isPrefetch,
                      wake: @Sendable () -> Void) async -> Data? {

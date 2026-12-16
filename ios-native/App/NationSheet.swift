@@ -31,41 +31,77 @@ struct NationSheet: View {
     @State private var pickingLivelihood = false
     @State private var tree: TreePick?
     struct TreePick: Identifiable { let id: String; let name: String }
-    @State private var regime: (history: [String], trait: String) = ([], "")
     @State private var goldText = ""
     @State private var destinyValue = 0.0
     @State private var levyProvince = -1
     /// 任命: the office whose candidates are listed.
     @State private var appointing: AppointTarget?
     struct AppointTarget: Identifiable { let office: String; var post: GameModel.PostInfo? = nil; var id: String { office } }
-    @State private var postList: [GameModel.PostInfo] = []
     @State private var cultureChoice = ""
     @State private var pactYears = 10
     @State private var giftText = "500"
     @State private var cedeProvince = -1
     @State private var religionChoice = ""
-    private struct ReadingOwner: Equatable {
-        let world: UUID
-        let epoch: Int
-        let nation: Int
-    }
-    // 只替换不可变快照；各行捕获抽屉时不一并复制整份国家卷宗。
+    private typealias DateMark = NationPageRead.DateMark
+    // 各行捕获抽屉时只持有不可变快照的引用。
     private final class Reading {
-        let owner: ReadingOwner
+        let key: NationPageRead
         let info: NationInfo
-        let spirits: NationalSpirits.NationSpiritsSnapshot?
+        let start: DateMark
+        let end: DateMark
 
-        init(owner: ReadingOwner, info: NationInfo, spirits: NationalSpirits.NationSpiritsSnapshot?) {
-            self.owner = owner
+        init(key: NationPageRead, info: NationInfo, start: DateMark, end: DateMark) {
+            self.key = key
             self.info = info
-            self.spirits = spirits
+            self.start = start
+            self.end = end
         }
     }
+    // 空数组是已读结果。来回切页时，同一轮的空国史、空官职表也无需再读。
+    private struct Supplement {
+        let key: NationPageRead
+        let start: DateMark
+        var end: DateMark
+        var spirits: NationalSpirits.NationSpiritsSnapshot?
+        var posts: [GameModel.PostInfo]?
+        var history: [GameState.Event]?
+        var regime: (history: [String], trait: String)?
+    }
     @State private var reading: Reading?
-    private var readingOwner: ReadingOwner { .init(world: model.worldID, epoch: model.worldEpoch, nation: nation) }
-    private var info: NationInfo? { reading?.owner == readingOwner ? reading?.info : nil }
+    @State private var supplement: Supplement?
+    @State private var failedRead: NationPageRead?
     @State private var showSpiritBreakdown = false
-    @State private var failed = false
+
+    private var readKey: NationPageRead {
+        .init(owner: .init(world: model.worldID, epoch: model.worldEpoch,
+                           revision: model.controller.worldRevision, nation: nation),
+              publishedDay: model.panelReadDay, edit: refreshNonce)
+    }
+    private var shownReading: Reading? {
+        guard let reading, reading.key.owner == readKey.owner, let day = model.state?.day,
+              day >= reading.end.day, reading.key.edit == readKey.edit || failedRead != readKey else { return nil }
+        return reading
+    }
+    private var info: NationInfo? { shownReading?.info }
+    private var failed: Bool { failedRead == readKey }
+    private var shownSupplement: Supplement? {
+        // Keep the previous section on screen while this same page refreshes.
+        // Never use a previous report as a cache hit for the new request.
+        guard let supplement, let current = shownReading, let day = model.state?.day,
+              supplement.key.mayDisplay(whileReading: current.key, currentEdit: refreshNonce),
+              day >= supplement.end.day else { return nil }
+        return supplement
+    }
+    private var postList: [GameModel.PostInfo] { shownSupplement?.posts ?? [] }
+    private var history: [GameState.Event] { shownSupplement?.history ?? [] }
+    private var regime: (history: [String], trait: String) { shownSupplement?.regime ?? ([], "") }
+    private var extraRead: NationPageRead.Extra? {
+        let current = shownReading
+        return readKey.extra(ready: current?.key, focused: focus != nil, alive: current?.info.alive == true,
+                             overviewHome: tab == .overview && overviewSub == nil, court: tab == .court,
+                             history: tab == .govern && governSub == "history",
+                             profile: tab == .overview && overviewSub == .profile)
+    }
     /// 分类：精简为五页（概览 / 朝政 / 军事 / 外交 / 治理），免横滑翻找；重型子模块收进极简二级菜单秒开不卡顿。
     enum Tab: String, CaseIterable { case overview = "概览", court = "朝政", military = "军事", diplomacy = "外交", govern = "治理" }
     enum OverviewSub: String, Identifiable {
@@ -118,7 +154,6 @@ struct NationSheet: View {
     @State private var creatingHouse = false
     @State private var newHouseProvince = -1
     @State private var newHouseSurname = ""
-    @State private var history: [GameState.Event] = []
     @State private var picking: Pick?
     @State private var target = -1
     @State private var transitionConfirm: NationInfo.PolityDetail.Transition?
@@ -126,9 +161,7 @@ struct NationSheet: View {
     @State private var covertKind = "fundRebels"
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
-    @State private var nationReadSerial: UInt64 = 0
     @State private var showAllCourtLogs = false
-    @State private var historyLoadedNation: Int = -1
     @State private var appearWorkTask: Task<Void, Never>? = nil
     /// v26.0.0：跨实例共享的延迟退场清除句柄——退场动画结束后再卸载地图外交染色，若在退场期间无缝切入另一国则立即取消清除，彻底消灭关闭国家抽屉时的全图重绘卡顿！
     private static var pendingRelationClearTask: Task<Void, Never>? = nil
@@ -163,7 +196,9 @@ struct NationSheet: View {
         if let map = model.map, let state = model.state, state.nations.indices.contains(nation) {
             let meta = nation < map.meta.nations.count ? map.meta.nations[nation] : nil
             let s = state.nations[nation]
-            let shownInfo = info ?? model.cachedNationInfo(nation, maxAgeDays: 0)
+            let key = readKey
+            let extra = extraRead
+            let shownInfo = info ?? (key.edit == 0 ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil)
             ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -173,6 +208,7 @@ struct NationSheet: View {
                     } else {
                     let lex = LocalizationEngine.lexicon(culture: shownInfo?.culture ?? s.culture ?? meta?.culture, polity: shownInfo?.polity ?? s.polity ?? meta?.polity, style: shownInfo?.style)
                     SheetHeader(title: s.name ?? shownInfo?.name ?? meta?.name ?? "", subtitle: s.alive ? "\(s.provinces) \(lex.adminUnit) · \(s.cities) 城" : "已亡", color: MilitaryOverview.resolvedNationColor(nation, state: state, map: map), seal: "龙")
+                    readingDate(state)
                     // 首屏沿用已同步的四项数值，月度收支与国库编辑等详情到达后再开放。
                     StatStrip(tiles: [
                         StatTile(label: "疆域", value: "\(s.provinces)\(lex.adminUnit)", edit: s.alive ? { paint(nation) } : nil),
@@ -202,33 +238,14 @@ struct NationSheet: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
-            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(nation)-\(state.day)-\(refreshNonce)") {
-                let exactCachedInfo = (refreshNonce == 0) ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil
-                let exactCachedSpirits = (refreshNonce == 0) ? model.cachedNationalSpirits(nation, maxAgeDays: 0) : nil
-                if let exactCachedInfo, let exactCachedSpirits {
-                    nationReadSerial &+= 1
-                    reading = Reading(owner: readingOwner, info: exactCachedInfo, spirits: exactCachedSpirits)
-                    failed = false
-                    if overviewSub == .profile || (tab == .govern && governSub == "history") {
-                        await ensureHistoryAndRegimeLoaded(force: false)
-                    }
-                    if tab == .court, postList.isEmpty { postList = await model.posts(nation) }
-                } else {
-                    await reload(cachedInfo: exactCachedInfo, cachedSpirits: exactCachedSpirits)
-                }
-                guard !Task.isCancelled else { return }
+            .task(id: key.primary(ready: shownReading?.key, failed: failedRead)) {
+                let request = readKey
+                if shownReading?.key != request && failedRead != request { await loadReading(request) }
+                guard !Task.isCancelled, request == readKey else { return }
                 if Self.tourFamily, tree == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { tree = TreePick(id: id, name: h.name) }
             }
-            .task(id: tab) {
-                if tab != .overview { overviewSub = nil }
-                if tab == .court, postList.isEmpty { postList = await model.posts(nation) }
-                if tab == .govern && governSub == "history" { await ensureHistoryAndRegimeLoaded() }
-            }
-            .task(id: "\(overviewSub?.rawValue ?? "")-\(governSub)") {
-                syncSubPageBar(overviewSub)
-                if overviewSub == .profile || (tab == .govern && governSub == "history") {
-                    await ensureHistoryAndRegimeLoaded()
-                }
+            .task(id: extra) {
+                if let extra { await loadSupplement(extra) }
             }
             .onChange(of: overviewSub) { _, next in
                 syncSubPageBar(next)
@@ -236,7 +253,8 @@ struct NationSheet: View {
                     withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
                 }
             }
-            .onChange(of: tab) { _, _ in
+            .onChange(of: tab) { _, next in
+                if next != .overview { overviewSub = nil }
                 withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
             }
             .onAppear {
@@ -411,6 +429,7 @@ struct NationSheet: View {
     @ViewBuilder private func focusPage(_ page: Focus, info: NationInfo?, map: WorldMap, state: GameState, meta: WorldMeta.Nation?) -> some View {
         let title = page == .people ? "人物" : page == .wars ? "战争" : "外交"
         SheetHeader(title: title, subtitle: meta?.name ?? info?.name, color: meta.map { Names.color($0.color) }, seal: page == .people ? "人" : page == .wars ? "战" : "交")
+        readingDate(state)
         if let info {
             switch page {
             case .people: peoplePage(info.people ?? [])
@@ -652,7 +671,7 @@ struct NationSheet: View {
             ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
         } else {
             ViewBoundary { overviewLead(info, map, state) }
-            if info.alive, reading?.owner == readingOwner, let snap = reading?.spirits, !snap.spirits.isEmpty {
+            if info.alive, let snap = shownSupplement?.spirits, !snap.spirits.isEmpty {
                 ViewBoundary { nationalSpiritsOverviewCard(snap) }
                     .padding(.horizontal, Theme.Layout.pageInset)
             }
@@ -1342,7 +1361,7 @@ struct NationSheet: View {
                     }
                     .buttonStyle(.giltRow)
                     if !history.isEmpty { Divider2() }
-                    if history.isEmpty { Row(label: "国史", value: "尚无记载") }
+                    if history.isEmpty { Row(label: "国史", value: shownSupplement?.history == nil ? "正在读取" : "尚无记载") }
                     ForEach(Array(history.prefix(20).enumerated()), id: \.offset) { i, e in
                         HStack(alignment: .top, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -2746,41 +2765,75 @@ struct NationSheet: View {
         }
     }
 
-    private func ensureHistoryAndRegimeLoaded(force: Bool = false) async {
-        guard force || historyLoadedNation != nation else { return }
-        async let historyTask = model.nationHistory(nation)
-        async let regimeTask = model.regime(nation)
-        let (loadedHistory, loadedRegime) = await (historyTask, regimeTask)
-        history = loadedHistory
-        regime = loadedRegime
-        historyLoadedNation = nation
+    @ViewBuilder private func readingDate(_ state: GameState) -> some View {
+        if let value = shownReading,
+           let note = value.start.notice(through: value.end, including: shownSupplement?.start,
+                                         until: shownSupplement?.end, currentDay: state.day) {
+            Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                .padding(.horizontal, Theme.Layout.pageInset).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    // 由 .task 统一响应日期或编辑序号变化。预取只命中一项时不重复解码该项。
-    private func reload(cachedInfo: NationInfo? = nil,
-                        cachedSpirits: NationalSpirits.NationSpiritsSnapshot? = nil) async {
-        nationReadSerial &+= 1
-        let request = nationReadSerial
-        let owner = readingOwner
-        async let loadedInfoTask: NationInfo? = cachedInfo == nil ? model.nationInfo(nation) : cachedInfo
-        async let loadedSpiritsTask: NationalSpirits.NationSpiritsSnapshot? = cachedSpirits == nil ? model.nationalSpirits(nation) : cachedSpirits
-        let (loadedInfo, loadedSpirits) = await (loadedInfoTask, loadedSpiritsTask)
-        guard !Task.isCancelled, request == nationReadSerial, owner == readingOwner else { return }
-        // 正文和国家精神在同一轮发布，避免每到一份数据就重新布局整张抽屉。
-        if let fresh = loadedInfo ?? info {
-            reading = Reading(owner: owner, info: fresh, spirits: loadedSpirits)
+    private var readDate: DateMark? {
+        guard let state = model.state, state.nations.indices.contains(nation) else { return nil }
+        return DateMark(day: state.day, text: state.pureDateText)
+    }
+
+    // 编辑与重试走同一个任务入口，旧任务即使晚到也不能覆盖编辑后的内容。
+    private func reload() async { refreshNonce &+= 1 }
+
+    private func loadReading(_ key: NationPageRead) async {
+        guard !Task.isCancelled, key == readKey, let start = readDate else { return }
+        let fresh: NationInfo?
+        if key.edit == 0, let cached = model.cachedNationInfo(nation, maxAgeDays: 0) {
+            fresh = cached
+        } else {
+            fresh = await model.nationInfo(nation)
         }
-        failed = info == nil
+        guard let end = readDate,
+              key.accepts(current: readKey, started: start.day, finished: end.day,
+                          cancelled: Task.isCancelled, firstRead: shownReading == nil) else { return }
+        guard let fresh else {
+            failedRead = key
+            return
+        }
+        if failedRead != nil { failedRead = nil }
+        reading = Reading(key: key, info: fresh, start: start, end: end)
         if model.controller.relationsNation == nation {
             let nextRel = relationColors()
             if model.controller.relations != nextRel { model.controller.relations = nextRel }
         }
-        if overviewSub == .profile || (tab == .govern && governSub == "history") {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            await ensureHistoryAndRegimeLoaded(force: true)
+    }
+
+    private func loadSupplement(_ request: NationPageRead.Extra) async {
+        guard !Task.isCancelled, request == extraRead, let start = readDate else { return }
+        let key = request.key
+        let visible = shownSupplement
+        var next = visible.flatMap { $0.key == key ? $0 : nil } ?? Supplement(key: key, start: start, end: start)
+        switch request.section {
+        case .spirits:
+            guard next.spirits == nil else { return }
+            if key.edit == 0, let cached = model.cachedNationalSpirits(nation, maxAgeDays: 0) {
+                next.spirits = cached
+            } else {
+                next.spirits = await model.nationalSpirits(nation)
+            }
+        case .posts:
+            guard next.posts == nil else { return }
+            next.posts = await model.posts(nation)
+        case .history, .profile:
+            let needsRegime = request.section == .profile && next.regime == nil
+            guard needsRegime || next.history == nil else { return }
+            if next.history == nil { next.history = await model.nationHistory(nation) }
+            if needsRegime {
+                guard !Task.isCancelled, request == extraRead, let now = model.state?.day, now >= start.day else { return }
+                next.regime = await model.regime(nation)
+            }
         }
-        if tab == .court { postList = await model.posts(nation) }
+        guard let end = readDate, request == extraRead,
+              key.accepts(current: readKey, started: start.day, finished: end.day, cancelled: Task.isCancelled) else { return }
+        next.end = end
+        supplement = next
     }
     /// StateRelationsHighlighter colours（克制古典矿物色：朱砂 / 靛蓝 / 黛绿 / 紫檀，拒绝刺眼纯霓虹色）。
     private func relationColors() -> [Int: UInt32] {

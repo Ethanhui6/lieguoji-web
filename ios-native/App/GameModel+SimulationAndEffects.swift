@@ -191,7 +191,7 @@ extension GameModel {
                 let affordable = isRemoteNow ? wanted : max(1, Int((max(0.060, stepTime) * effectiveDuty / max(0.0008, self.dayCost)).rounded(.down)))
                 let pace = min(wanted, affordable)
                 let days = far ? min(48, pace * 2) : pace
-                self.lastDays = days
+                var deliveredDays = days
                 let dayBeforeStep = self.state?.day ?? -1
                 do {
                     let activeAhead = ahead ?? self.requestStep(days: days, ticket: ticket, revision: revision)
@@ -224,6 +224,12 @@ extension GameModel {
                        !self.controller.deferLocalPrefetch(speed: self.speed, remote: isRemoteNow) {
                         ahead = self.requestStep(days: days, ticket: ticket, revision: revision)
                     }
+                    // A prefetched local batch can finish early for an event or
+                    // for a foreground read. Report only days actually advanced.
+                    if !data.isRemote, dayBeforeStep >= 0, case .success(let frame) = data.result {
+                        deliveredDays = max(0, frame.day - dayBeforeStep)
+                    }
+                    self.lastDays = deliveredDays
                     try await self.apply(step: data, ticket: ticket)
                 }
                 catch { if self.owns(ticket) { self.failure = error.localizedDescription; self.pause() }; return }
@@ -251,7 +257,7 @@ extension GameModel {
                     stagnantSteps = 0
                 }
                 let spent = Date().timeIntervalSince(started)
-                if !far { self.dayCost = self.dayCost * 0.7 + min(spent / Double(max(1, days)), self.dayCost * 2.5) * 0.3 }
+                if !far, deliveredDays > 0 { self.dayCost = self.dayCost * 0.7 + min(spent / Double(deliveredDays), self.dayCost * 2.5) * 0.3 }
                 let thermalPenalty = (far || isRemoteNow) ? 0.0 : min(0.055, spent * max(0.0, 1.0 / max(0.25, Energy.duty) - 1.0))
                 let rest = max(stepTime - spent, thermalPenalty)
                 if rest > 0.003 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) } else { await Task.yield() }
@@ -359,7 +365,7 @@ extension GameModel {
         lastApplied = playing ? now : nil
         controller.highSpeed = playing && speed >= 4
         controller.tween = playing ? min(0.45, max(0.055, stepInterval * 1.12)) : 0.22
-        let dayRate = playing ? Double(max(1, lastDays)) / max(0.025, stepInterval) : 0.0
+        let dayRate = playing ? Double(max(0, lastDays)) / max(0.025, stepInterval) : 0.0
         controller.simDaysPerSecond = dayRate.isFinite ? min(180.0, max(0.0, dayRate)) : 0.0
         let applying = CACurrentMediaTime()
         apply(next, fromSlimStream: isRemote && (remotePushActive || lz4Slim))

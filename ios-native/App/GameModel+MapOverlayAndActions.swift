@@ -554,7 +554,7 @@ extension GameModel {
         return await finish(result)
     }
     func statistics(_ category: String) async -> [StatisticsRow] {
-        guard let data = await native.statistics(category) else { return [] }
+        guard !Task.isCancelled, let data = await native.statistics(category), !Task.isCancelled else { return [] }
         return (await Self.decode([StatisticsRow].self, from: data)) ?? []
     }
 
@@ -631,23 +631,6 @@ extension GameModel {
         guard let hit = nationalSpiritsCache[key] else { return nil }
         let curDay = state?.day ?? hit.day
         return abs(curDay - hit.day) <= maxAgeDays ? hit.snap : nil
-    }
-
-    func prefetchNationInfo(_ index: Int) async {
-        guard index >= 0, !Task.isCancelled else { return }
-        let infoMissing = cachedNationInfo(index) == nil
-        let spiritsMissing = cachedNationalSpirits(index) == nil
-        let financeMissing = cachedFinanceInfo(index) == nil
-        guard infoMissing || spiritsMissing || financeMissing else { return }
-        let key = "\(worldID)-\(worldEpoch)-\(controller.worldRevision)-\(index)"
-        guard prefetchingNations.insert(key).inserted else { return }
-        defer { prefetchingNations.remove(key) }
-        await PanelReadIntent.$isPrefetch.withValue(true) {
-            async let info: NationInfo? = infoMissing ? self.nationInfo(index) : nil
-            async let spirits: NationalSpirits.NationSpiritsSnapshot? = spiritsMissing ? self.nationalSpirits(index) : nil
-            async let finance: FinanceOverview? = financeMissing ? self.financeInfo(index) : nil
-            _ = await (info, spirits, finance)
-        }
     }
 
     func nationInfo(_ index: Int) async -> NationInfo? {

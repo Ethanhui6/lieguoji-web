@@ -28,10 +28,11 @@ struct ProvinceSheet: View {
     @State private var grantTarget = -1
     @State private var transferringOcc = false
     @State private var transferOccTarget = -1
-    @State private var info: ProvinceInfo?
+    @State private var provinceReport: ProvinceAnnexRead<ProvinceInfo>?
+    @State private var headerFinished: ProvinceAnnexReadKey?
     @State private var pickingGood = false
     @State private var pickingCulture = false
-    @State private var region: RegionInfo?
+    @State private var regionReport: ProvinceAnnexRead<RegionInfo>?
     @State private var regionActions = false
     private enum RenameTarget: String, Identifiable {
         case province = "州郡"
@@ -72,7 +73,8 @@ struct ProvinceSheet: View {
     @State private var editDefenseLevel = 1
     @State private var pickingRename = false
     @State private var pickingCapitalRole = false
-    @State private var nukeAttackers: [(nation: Int, nukes: Int)] = []
+    private typealias AnnexRows = [(nation: Int, nukes: Int)]
+    @State private var annexReport: ProvinceAnnexRead<AnnexRows>?
     @State private var confirmingNuke = false
     @State private var bodyReady = false
     @State private var battleReading = PanelReading<ProvinceReadingKey, ProvinceBattleSnapshot>()
@@ -80,6 +82,29 @@ struct ProvinceSheet: View {
 
     private var isInfraBusy: Bool { infraBusyEpoch == model.worldEpoch }
     private var isPolicyBusy: Bool { policyBusyEpoch == model.worldEpoch }
+
+    private var reportKey: ProvinceAnnexReadKey? {
+        guard let map = model.map, map.meta.provinces.indices.contains(province) else { return nil }
+        let owner = (model.state?.owners).flatMap { $0.indices.contains(province) ? $0[province] : nil }
+            ?? map.meta.provinces[province].nation
+        return ProvinceAnnexReadKey(world: model.worldID, epoch: model.worldEpoch,
+                                    revision: model.controller.worldRevision, province: province,
+                                    owner: owner, publishedDay: model.panelReadDay, refresh: refreshNonce)
+    }
+
+    private var info: ProvinceInfo? { provinceReport?.header(for: reportKey) }
+    private var region: RegionInfo? { regionReport?.header(for: reportKey) }
+    private var reportNotice: String? {
+        ProvinceAnnexReadKey.notice(reportDay: info?.reportDay, currentDay: model.state?.day)
+    }
+
+    private var annexKey: ProvinceAnnexReadKey? {
+        guard let year = model.state?.displayYear else { return nil }
+        return reportKey?.annex(ready: headerFinished, visible: bodyReady && tab != .military,
+                                era: model.controller.activeHistoricalEra, year: year)
+    }
+
+    private var nukeAttackers: AnnexRows { annexReport?.result(for: annexKey) ?? [] }
 
     private func report(_ e: String?, _ ok: String) {
         flash = e ?? ok
@@ -296,9 +321,7 @@ struct ProvinceSheet: View {
     }
 
     private func reloadNow() async {
-        // A single .task owns the reads. Previous versions also issued them here,
-        // allowing a slower old response to restore a superseded controller.
-        region = nil
+        // Each section owns its reads. An edit invalidates both, including an in-flight reply.
         refreshNonce &+= 1
     }
 
@@ -347,17 +370,9 @@ struct ProvinceSheet: View {
     }
 
     /// 核时代查询可向当前州郡实施核打击的敌国/有核大国（v16.0.0：古典/中世纪/火药/一战时代零 RPC 直接返回！）。
-    private func refreshNuclearAttackers() async {
-        guard let state = model.state, let map = model.map else {
-            nukeAttackers = []
-            return
-        }
-        let era = model.controller.activeHistoricalEra
-        let yr = state.displayYear ?? state.date.year
-        guard era == "ww2" || era == "modern" || yr >= 1938 else {
-            if !nukeAttackers.isEmpty { nukeAttackers = [] }
-            return
-        }
+    private func refreshNuclearAttackers(for key: ProvinceAnnexReadKey) async {
+        guard key.accepts(annexKey), annexReport?.key != key,
+              let state = model.state, let map = model.map else { return }
         let owner = state.owners.indices.contains(province) ? state.owners[province] : -1
         let enemySet: Set<Int> = (owner >= 0 && state.nations.indices.contains(owner)) ? Set(state.nations[owner].enemies) : []
         let candidates = state.nations.indices
@@ -376,7 +391,9 @@ struct ProvinceSheet: View {
 
         var found: [(nation: Int, nukes: Int)] = []
         for cand in candidates {
+            guard key.accepts(annexKey) else { return }
             let raw = await model.nuclearInfo(nation: cand)
+            guard key.accepts(annexKey) else { return }
             guard let decoded = NuclearStrategicInfo.decode(from: raw) else { continue }
             if !decoded.nuclearUnlocked { break }
             if decoded.nukes > 0 {
@@ -384,13 +401,32 @@ struct ProvinceSheet: View {
                 if found.count >= 4 { break }
             }
         }
-        nukeAttackers = found
+        guard key.accepts(annexKey) else { return }
+        annexReport = ProvinceAnnexRead(key: key, value: found)
+    }
+
+    private func loadHeader(_ key: ProvinceAnnexReadKey) async {
+        guard key.accepts(reportKey) else { return }
+        let next = await model.provinceInfo(province)
+        guard key.accepts(reportKey) else { return }
+        if let next, next.controller == key.owner {
+            provinceReport = ProvinceAnnexRead(key: key, value: next)
+        }
+        // Region names appear in the title. Leave the destination country's three
+        // independent reads to NationSheet if the player actually opens it.
+        if region == nil {
+            let nextRegion = await model.regionInfo(province)
+            guard key.accepts(reportKey) else { return }
+            if let nextRegion { regionReport = ProvinceAnnexRead(key: key, value: nextRegion) }
+        }
+        // Even a missing report must let the lower section load once both reads finish.
+        if headerFinished != key { headerFinished = key }
     }
 
     var body: some View {
-        if let map = model.map, map.meta.provinces.indices.contains(province) {
+        if let map = model.map, let request = reportKey {
             let p = map.meta.provinces[province]
-            let owner = model.state.flatMap { $0.owners.indices.contains(province) ? $0.owners[province] : nil } ?? p.nation
+            let owner = request.owner
             let sovereign = resolveSovereign(owner, map: map)
             let world = model.worldID
             let reading: ProvinceBattleSnapshot? = bodyReady ? model.state.map { state in
@@ -413,7 +449,7 @@ struct ProvinceSheet: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     SheetHeader(
                         title: p.name,
-                        subtitle: [Self.terrainLine(info, p.terrain, port: port != nil), region?.name].compactMap { $0 }.joined(separator: " · "),
+                        subtitle: [Self.terrainLine(info, p.terrain, port: port != nil), region?.name, reportNotice].compactMap { $0 }.joined(separator: " · "),
                         color: sovereign?.color ?? (owner >= 0 ? liveNationColor(owner, map: map) : nil),
                         seal: lex.adminUnit
                     )
@@ -425,6 +461,17 @@ struct ProvinceSheet: View {
                     // 2. 三页签清晰分层：概览与快捷 / 地利战况 / 政区编辑
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
                         .padding(.horizontal, Theme.Layout.pageInset)
+
+                    if headerFinished == request, provinceReport?.key != request {
+                        Button { refreshNonce &+= 1 } label: {
+                            Text("州报未更新，点按重试")
+                                .font(Theme.body).foregroundStyle(Theme.tealInk)
+                                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    }
 
                     // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
                     if bodyReady {
@@ -501,13 +548,22 @@ struct ProvinceSheet: View {
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
 
-                        switch tab {
-                        case .overview:
-                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, sovereign: sovereign, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf, isCapital: isCapital) }
-                        case .military:
+                        if tab == .military {
                             ViewBoundary { militarySection(map: map, owner: owner) }
-                        case .admin:
-                            ViewBoundary { adminSection(map: map, p: p, owner: owner, sovereign: sovereign, port: port, isCapital: isCapital, holyOf: holyOf) }
+                        } else {
+                            // One lazy task shared by both consumers. Switching between
+                            // them keeps an in-flight read; leaving the section cancels it.
+                            let annex = annexKey
+                            ViewBoundary {
+                                if tab == .overview {
+                                    overviewSection(map: map, p: p, owner: owner, sovereign: sovereign, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf, isCapital: isCapital)
+                                } else {
+                                    adminSection(map: map, p: p, owner: owner, sovereign: sovereign, port: port, isCapital: isCapital, holyOf: holyOf)
+                                }
+                            }
+                            .task(id: annex) {
+                                if let annex { await refreshNuclearAttackers(for: annex) }
+                            }
                         }
                     }
                 }
@@ -551,22 +607,11 @@ struct ProvinceSheet: View {
                     }
                 }
             }
-            .task(id: "\(world)-\(model.worldEpoch)-\(province)-\(owner)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
-                let epoch = model.worldEpoch
-                if info?.controller != owner { info = nil }
-                let next = await model.provinceInfo(province)
-                guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
-                if let next, next.controller == owner { info = next }
-                // One structured child. Closing or switching the province cancels its speculative reads.
-                async let details: Void = model.prefetchNationInfo(owner)
-                if region == nil {
-                    let nextRegion = await model.regionInfo(province)
-                    guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
-                    region = nextRegion
-                }
-                await refreshNuclearAttackers()
-                await details
+            .task(id: model.state == nil ? nil : request) {
+                guard model.state != nil else { return }
+                await loadHeader(request)
             }
+            .onChange(of: annexKey) { _, _ in confirmingNuke = false }
             .gameChoiceDialog(
                 isPresented: $pickingGood,
                 title: "更改本\(lex.adminUnit)特产",
@@ -635,10 +680,12 @@ struct ProvinceSheet: View {
                 message: "将消耗发起国 1 枚战略核弹打击「\(p.name)」，重创守军与城防、遗留核辐射并推升世界紧张度。",
                 seal: "核",
                 actions: {
-                    nukeAttackers.map { item in
+                    let dialogKey = annexKey
+                    return nukeAttackers.map { item in
                         let attackerName = map.meta.nations.indices.contains(item.nation) ? map.meta.nations[item.nation].name : "有核国家"
                         return .destructive("由\(attackerName)向\(p.name)核打击（余 \(item.nukes) 枚）") {
                             Task {
+                                guard let dialogKey, dialogKey.accepts(annexKey) else { return }
                                 let err = await model.nuclearStrike(attacker: item.nation, province: province)
                                 report(err, "战略核打击已命中「\(p.name)」！")
                                 await reloadNow()
@@ -665,8 +712,6 @@ struct ProvinceSheet: View {
                 pickingRename = false
                 regionActions = false
                 flash = nil
-                region = nil
-                info = nil
             }
             .sheet(isPresented: $editingDefense) {
                 VStack(alignment: .leading, spacing: 14) {

@@ -626,8 +626,14 @@ public final class EngineService {
     }
     /// 本机推演一步并直接返回精简界面状态结构体（v39.2.9：静态设施按 8 步周期刷新，客户端无缝复用上帧，零 JSON 且再降单帧扫描开销）。
     public func stepState(days: Int) -> GameState? {
+        stepState(days: days, yieldAfterDay: { false })
+    }
+
+    /// Local playback may return the first complete frame needed by a panel.
+    /// Keep a single snapshot and cache update for the actual returned frame.
+    public func stepState(days: Int, yieldAfterDay: () -> Bool) -> GameState? {
         guard let e = engine else { return nil }
-        e.advance(days: max(1, days))
+        e.advance(days: days, yieldAfterDay: yieldAfterDay)
         let revision = e.run.portControl.isNull ? 0 : e.run.portControl.revision.asNumber
         let reuse = localStaticStepCount % 8 != 0 && localFacilities?.revision == revision
         localStaticStepCount &+= 1

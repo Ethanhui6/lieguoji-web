@@ -1637,6 +1637,9 @@ enum ShotTour {
             "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
             "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),
             "presentation": FramePacingReport.stats(intervals: probe.presented, refreshHz: probe.screenHz),
+            // Retain only actual Metal presentations for paired device runs.
+            // A simulator or an occluded map may legitimately have none.
+            "presentationIntervalsMs": probe.presented.filter { $0.isFinite && $0 > 0 },
             "saturated": probe.saturated, "missingDrawable": probe.missingDrawable,
             "unorderedPresentations": probe.unordered, "thermalEnd": ProcessInfo.processInfo.thermalState.rawValue,
             "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled

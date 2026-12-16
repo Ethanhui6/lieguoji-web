@@ -195,18 +195,6 @@ private struct AtlasDrawing: @unchecked Sendable {
     }
 }
 
-/// 地理细图与势力缩略图共用的投影空间视角快照（坐标位于 `RegionalProjection` 归一化平面：`x ∈ [0, aspect]`、`y ∈ [0, 1]`）。
-struct RegionalAtlasCameraFocus: Equatable, Sendable {
-    /// 当前视口正中央对应的投影坐标 `(qx, qy)`。
-    var point: CGPoint
-    /// 投影纵轴 `1.0` 单位当前占用的屏幕点数（`scale`）。
-    var pixelsPerUnit: CGFloat
-    /// 区域投影长宽比（`width / height`）。
-    var aspect: CGFloat
-    /// 外部视图主动回写焦点时递增的令牌，避免被动上报形成循环更新。
-    var syncToken: UInt64 = 0
-}
-
 struct RegionalAtlasView: View {
     private enum SelectedSite: Equatable {
         case capital(Int)
@@ -215,7 +203,10 @@ struct RegionalAtlasView: View {
 
     let scenario: HistoricalScenario
     let onUnavailable: @MainActor () -> Void
-    private var externalFocus: Binding<RegionalAtlasCameraFocus?>?
+    private let focusRelay: RegionalAtlasFocusRelay?
+    private let focusRequest: RegionalAtlasCameraFocus?
+    @GestureState private var navigating = false
+    @State private var dragBaseline = AtlasDragBaseline()
     @State private var drawing: AtlasDrawing?
     @State private var relief: AtlasRelief?
     @State private var reliefReadyFor: String?
@@ -228,11 +219,13 @@ struct RegionalAtlasView: View {
 
     init(
         scenario: HistoricalScenario,
-        focus: Binding<RegionalAtlasCameraFocus?>? = nil,
+        focus: RegionalAtlasCameraFocus? = nil,
+        relay: RegionalAtlasFocusRelay? = nil,
         onUnavailable: @escaping @MainActor () -> Void
     ) {
         self.scenario = scenario
-        self.externalFocus = focus
+        self.focusRequest = focus
+        self.focusRelay = relay
         self.onUnavailable = onUnavailable
     }
 
@@ -322,7 +315,7 @@ struct RegionalAtlasView: View {
                 ProgressView("展开舆图").font(Theme.caption).tint(Theme.tealInk)
             }
         }
-        .onChange(of: externalFocus?.wrappedValue?.syncToken) { _, _ in
+        .onChange(of: focusRequest?.syncToken) { _, _ in
             applyPendingExternalFocusIfNeeded()
         }
         .task(id: scenario.id) {
@@ -332,6 +325,7 @@ struct RegionalAtlasView: View {
             camera = Camera()
             start = nil
             pinching = false
+            dragBaseline = AtlasDragBaseline()
             selected = nil
             lastAppliedSyncToken = 0
             let input = scenario
@@ -359,7 +353,7 @@ struct RegionalAtlasView: View {
     private func handleViewportReady(_ size: CGSize, art: AtlasDrawing) {
         guard size.width > 1, size.height > 1 else { return }
         viewportSize = size
-        if let ext = externalFocus?.wrappedValue,
+        if let ext = focusRequest,
            ext.syncToken > 0,
            ext.syncToken != lastAppliedSyncToken {
             applyExternalFocus(ext, art: art, size: size)
@@ -373,7 +367,7 @@ struct RegionalAtlasView: View {
         guard size.width > 1, size.height > 1 else { return }
         viewportSize = size
         camera = camera.confined(size, art.aspect)
-        if let ext = externalFocus?.wrappedValue,
+        if let ext = focusRequest,
            ext.syncToken > 0,
            ext.syncToken != lastAppliedSyncToken {
             applyExternalFocus(ext, art: art, size: size)
@@ -383,7 +377,7 @@ struct RegionalAtlasView: View {
     }
 
     private func applyPendingExternalFocusIfNeeded() {
-        guard let ext = externalFocus?.wrappedValue,
+        guard let ext = focusRequest,
               ext.syncToken > 0,
               ext.syncToken != lastAppliedSyncToken,
               let art = drawing,
@@ -441,17 +435,15 @@ struct RegionalAtlasView: View {
     }
 
     private func publishFocus(art: AtlasDrawing, size: CGSize, token: UInt64? = nil) {
-        guard let externalFocus, size.width > 1, size.height > 1 else { return }
-        let preservedToken = token ?? externalFocus.wrappedValue?.syncToken ?? lastAppliedSyncToken
+        guard let focusRelay, size.width > 1, size.height > 1 else { return }
+        let preservedToken = token ?? lastAppliedSyncToken
         let next = RegionalAtlasCameraFocus(
             point: camera.centerPoint(size, art.aspect),
             pixelsPerUnit: camera.scale(size, art.aspect),
             aspect: art.aspect,
             syncToken: preservedToken
         )
-        if externalFocus.wrappedValue != next {
-            externalFocus.wrappedValue = next
-        }
+        focusRelay.record(next)
     }
 
     private func map(_ art: AtlasDrawing, size: CGSize) -> some View {
@@ -459,7 +451,11 @@ struct RegionalAtlasView: View {
         let compact = size.width < 390
         let zoom = MagnifyGesture()
             .onChanged { value in
-                if !pinching { start = camera; pinching = true }
+                if !pinching {
+                    start = camera
+                    pinching = true
+                    dragBaseline.beginPinch()
+                }
                 let a = value.startAnchor
                 let pt = CGPoint(x: a.x * size.width, y: a.y * size.height)
                 camera = (start ?? camera).zoomed(value.magnification, at: pt, size: size, aspect: art.aspect)
@@ -473,15 +469,17 @@ struct RegionalAtlasView: View {
         let drag = DragGesture(minimumDistance: 5)
             .onChanged { value in
                 guard !pinching else { return }
+                let delta = dragBaseline.adjusted(value.translation)
                 if start == nil { start = camera }
                 var next = start ?? camera
-                next.offset.width += value.translation.width
-                next.offset.height += value.translation.height
+                next.offset.width += delta.width
+                next.offset.height += delta.height
                 camera = next.confined(size, art.aspect)
                 publishFocus(art: art, size: size)
             }
             .onEnded { _ in
                 if !pinching { start = nil }
+                dragBaseline = AtlasDragBaseline()
                 publishFocus(art: art, size: size)
             }
         let atlasID = scenario.id
@@ -492,7 +490,16 @@ struct RegionalAtlasView: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(zoom.simultaneously(with: drag))
+        .gesture(zoom.simultaneously(with: drag).updating($navigating) { _, active, _ in
+            active = true
+        })
+        .onChange(of: navigating) { _, active in
+            guard !active else { return }
+            // The system can cancel without calling either onEnded.
+            start = nil
+            pinching = false
+            dragBaseline = AtlasDragBaseline()
+        }
         .onTapGesture(count: 2, coordinateSpace: .local) { pt in
             camera = camera.zoom > 1.1 ? Camera() : camera.zoomed(3, at: pt, size: size, aspect: art.aspect)
             publishFocus(art: art, size: size)

@@ -2730,6 +2730,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     @State private var politicalDirty: Bool = false
     @State private var pendingPoliticalSync: Bool = false
     @State private var atlasFocus: RegionalAtlasCameraFocus? = nil
+    @State private var atlasRelay = RegionalAtlasFocusRelay()
     @State private var atlasSyncToken: UInt64 = 0
     @State private var mapViewportSize: CGSize = .zero
     @State private var hdImage: UIImage? = nil
@@ -2797,7 +2798,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     }
 
     private var regionProjectionAspect: CGFloat? {
-        if let aspect = atlasFocus?.aspect, aspect > 0 {
+        if let aspect = atlasRelay.latest?.aspect ?? atlasFocus?.aspect, aspect > 0 {
             return aspect
         }
         guard canShowGeography,
@@ -2853,7 +2854,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
     }
 
     private func syncPoliticalFromAtlas(in size: CGSize) {
-        guard let focus = atlasFocus,
+        guard let focus = atlasRelay.latest ?? atlasFocus,
               focus.aspect > 0,
               focus.pixelsPerUnit > 0 else {
             pendingPoliticalSync = false
@@ -2897,6 +2898,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
             aspect: regionAspect,
             syncToken: atlasSyncToken
         )
+        if let atlasFocus { atlasRelay.record(atlasFocus) }
         politicalDirty = false
     }
 
@@ -3236,7 +3238,8 @@ struct HistoricalScenarioFullPreviewSheet: View {
                     if canShowGeography && !atlasUnavailable {
                         RegionalAtlasView(
                             scenario: scenario,
-                            focus: $atlasFocus,
+                            focus: atlasFocus,
+                            relay: atlasRelay,
                             onUnavailable: { handleAtlasUnavailable() }
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3318,6 +3321,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                 politicalDirty = false
                 pendingPoliticalSync = false
                 atlasFocus = nil
+                atlasRelay = RegionalAtlasFocusRelay()
                 atlasSyncToken = 0
                 hdImage = nil
                 hdCompletedKey = nil

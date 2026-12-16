@@ -110,6 +110,8 @@ struct GameView: View {
     @ObservedObject var model: GameModel
     @ObservedObject private var controller: MapController
     @State private var panel: Panel?
+    @State private var customSideWidth: CGFloat?
+    @State private var mapViewportWidth: CGFloat = 0
     /// 同盟图例点开的成员表。
     @State private var legendMenu: PressMenu?
     /// Pages the open sheet came from: one sheet stays up and its pages slide in place (返回 goes back).
@@ -179,7 +181,7 @@ struct GameView: View {
 
     static func sidePanelWidth(for totalWidth: CGFloat, landscape: Bool, hasPanel: Bool) -> CGFloat {
         guard landscape, hasPanel else { return 0 }
-        return min(430, max(320, totalWidth * 0.44))
+        return PanelGestureIntent.sidebarWidth(viewport: totalWidth, custom: nil)
     }
 
     private var panelActions: GamePanelActions {
@@ -292,8 +294,27 @@ struct GameView: View {
                 onTourShow: { p in
                     if case .people = p { sheetDetent = Self.highDetent }
                     if let p { show(p) } else { panel = nil }
-                }
+                },
+                customSideWidth: $customSideWidth
             )
+            .onChange(of: geo.size.width, initial: true) { _, newWidth in
+                mapViewportWidth = newWidth
+                if sideKey != nil { syncSheetFocusInsets(for: panel) }
+            }
+            .onChange(of: customSideWidth) { old, new in
+                guard sideKey != nil else { return }
+                syncSheetFocusInsets(for: panel)
+                let oldWidth = PanelGestureIntent.sidebarWidth(viewport: geo.size.width, custom: old)
+                let newWidth = PanelGestureIntent.sidebarWidth(viewport: geo.size.width, custom: new)
+                guard newWidth > oldWidth, let panel else { return }
+                // Ask MapView once, after release. Its camera test keeps a
+                // visible selection stationary and ignores active map drags.
+                switch panel {
+                case .province(let p, _), .quick(let p, _):
+                    controller.panAboveSheetIfNeeded(province: p)
+                default: break
+                }
+            }
         }
         .sheet(item: $shot) { ShareSheet(items: [$0.url]) }
         .sheet(isPresented: pageShown, onDismiss: handlePortraitSheetDismiss) {
@@ -343,12 +364,12 @@ struct GameView: View {
         }
         .task(id: "\(hudAutoHide)-\(idleSerial)-\(panel != nil)-\(viewsOpen)-\(cleanMap)-\(wallpaper)") {
             guard hudAutoHide, !ShotTour.on, panel == nil, !viewsOpen, !cleanMap, !wallpaper else {
-                if idleHidden { withAnimation(Self.hudSpring) { idleHidden = false } }
+                if idleHidden { withAnimation(reduceBattleMotion ? GiltMotion.fade : Self.hudSpring) { idleHidden = false } }
                 return
             }
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard !Task.isCancelled, hudAutoHide, panel == nil, !viewsOpen, !cleanMap, !wallpaper else { return }
-            withAnimation(Self.hudSpring) { idleHidden = true }
+            withAnimation(reduceBattleMotion ? GiltMotion.fade : Self.hudSpring) { idleHidden = true }
         }
         .modifier(GameSelectionModifier(
             model: model,
@@ -393,7 +414,7 @@ struct GameView: View {
     private func exitCleanMap() {
         idleSerial &+= 1
         if cleanMap || idleHidden {
-            withAnimation(Self.hudSpring) { cleanMap = false; idleHidden = false }
+            withAnimation(reduceBattleMotion ? GiltMotion.fade : Self.hudSpring) { cleanMap = false; idleHidden = false }
         }
     }
 
@@ -415,7 +436,8 @@ struct GameView: View {
             return
         }
         if landscape && !p.usesDrawer {
-            controller.setSheetPresentation(open: true, bottomFraction: 0, trailingFraction: 0.44)
+            let fraction = PanelGestureIntent.trailingFraction(viewport: mapViewportWidth, custom: customSideWidth)
+            controller.setSheetPresentation(open: true, bottomFraction: 0, trailingFraction: fraction)
         } else {
             let bottom: Double
             if sheetDetent == Self.highDetent {
@@ -641,14 +663,11 @@ private struct GameRootStage: View {
     let onEntered: () -> Void
     let onTourShow: (Panel?) -> Void
 
-    @State private var customSideWidth: CGFloat? = nil
+    @Binding var customSideWidth: CGFloat?
 
     private var panelW: CGFloat {
         guard landscape, panel?.usesDrawer == false else { return 0 }
-        let base = GameView.sidePanelWidth(for: size.width, landscape: true, hasPanel: true)
-        guard let custom = customSideWidth else { return base }
-        let maxW = max(320, min(460, size.width * 0.54))
-        return min(maxW, max(308, custom))
+        return PanelGestureIntent.sidebarWidth(viewport: size.width, custom: customSideWidth)
     }
     private var trailSafe: CGFloat { panelW > 0 ? (panelW + 20) : 12 }
     private var leadSafe: CGFloat { landscape ? 62 : 12 }
@@ -696,8 +715,8 @@ private struct GameRootStage: View {
                 backward: backward,
                 actions: actions
             )
+            .animation(reduceMotion ? GiltMotion.fade : Motion.panel, value: sideKey != nil)
         }
-        .animation(reduceMotion ? nil : Motion.panel, value: sideKey != nil)
         .overlay {
             if let ripple {
                 PressRipple().position(ripple).ignoresSafeArea()
@@ -728,13 +747,14 @@ private struct GameRootStage: View {
                 panelWidth: panelW,
                 onDismiss: { toast = nil }
             )
+            .animation(reduceMotion ? GiltMotion.fade : GiltMotion.toastExpand, value: toastSerial)
+            .animation(reduceMotion ? GiltMotion.fade : GiltMotion.toastCollapse, value: toast == nil)
         }
-        .animation(GiltMotion.toastExpand, value: toastSerial)
-        .animation(GiltMotion.toastCollapse, value: toast)
     }
 }
 
 private struct GameHudCanvas: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let size: CGSize
@@ -902,11 +922,12 @@ private struct GameHudCanvas: View {
                 )
             }
             .opacity(controller.reveal >= 1 ? 1 : 0)
-            .animation(Motion.panel, value: controller.reveal >= 1)
+            .animation(reduceMotion ? GiltMotion.fade : Motion.panel, value: controller.reveal >= 1)
     }
 }
 
 private struct GameInkVignette: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let landscape: Bool
     let hidden: Bool
     var body: some View {
@@ -926,7 +947,7 @@ private struct GameInkVignette: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .opacity(hidden ? 0 : 1)
-        .animation(GameView.hudSpring, value: hidden)
+        .animation(reduceMotion ? GiltMotion.fade : GameView.hudSpring, value: hidden)
     }
 }
 
@@ -949,6 +970,7 @@ private struct GameWallpaperOverlay: View {
 }
 
 private struct GameLegendOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
     let landscape: Bool
     let leadSafe: CGFloat
@@ -968,18 +990,19 @@ private struct GameLegendOverlay: View {
                 )
                 .padding(.leading, leadSafe)
                 .padding(.bottom, landscape ? 40 : 68)
-                .offset(x: hudVisible ? 0 : -140)
+                .offset(x: hudVisible || reduceMotion ? 0 : -140)
                 .opacity(hudVisible ? 1 : 0)
                 .allowsHitTesting(hudVisible)
-                .animation(GameView.hudSpring, value: hudVisible)
-                .transition(.asymmetric(insertion: .scale(scale: 0.72, anchor: .bottomLeading).combined(with: .opacity), removal: .opacity))
+                .animation(reduceMotion ? GiltMotion.fade : GameView.hudSpring, value: hudVisible)
+                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .scale(scale: 0.72, anchor: .bottomLeading).combined(with: .opacity), removal: .opacity))
             }
         }
-        .animation(Motion.panel, value: model.viewLegend)
+        .animation(reduceMotion ? GiltMotion.fade : Motion.panel, value: model.mapView)
     }
 }
 
 private struct GameViewSwitcherOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     @Binding var viewsOpen: Bool
@@ -993,7 +1016,7 @@ private struct GameViewSwitcherOverlay: View {
             if viewsOpen && !hideSwitcher {
                 Theme.ink.opacity(0.001)
                     .ignoresSafeArea()
-                    .onTapGesture { withAnimation(Motion.popupClose) { viewsOpen = false } }
+                    .onTapGesture { withAnimation(reduceMotion ? GiltMotion.fade : Motion.popupClose) { viewsOpen = false } }
             }
             MapViewSwitcher(mode: $model.mapView, open: $viewsOpen, controller: controller, model: model)
                 .opacity(hideSwitcher ? 0 : 1)
@@ -1006,6 +1029,7 @@ private struct GameViewSwitcherOverlay: View {
 }
 
 private struct GameToastOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let toast: String?
     let toastSerial: Int
     let landscape: Bool
@@ -1022,7 +1046,7 @@ private struct GameToastOverlay: View {
                 .padding(.trailing, landscape && hasPanel ? (panelWidth + 18) : 20)
                 .padding(.bottom, landscape ? (hasMicroDock ? 116 : 48) : (hasMicroDock ? 174 : 76))
                 .id(toastSerial)
-                .transition(GiltTransitions.toastBanner())
+                .transition(GiltTransitions.toastBanner(reduceMotion: reduceMotion))
                 .zIndex(120)
         }
     }
@@ -1031,6 +1055,8 @@ private struct GameToastOverlay: View {
 // MARK: - Modular Panel Hosting & Routing
 
 private struct GamePanelBackRow: View {
+    @ScaledMetric(relativeTo: .subheadline) private var backPointSize: CGFloat = 13.5
+    @Environment(\.dynamicTypeSize) private var typeSize
     let last: Panel?
     let current: Panel
     let isSidePanel: Bool
@@ -1061,29 +1087,33 @@ private struct GamePanelBackRow: View {
                     } label: {
                         HStack(spacing: 4) {
                             PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
-                            Text(backLabel).font(Theme.sans(13.5)).lineLimit(1)
+                            Text(backLabel).font(Theme.sans(backPointSize))
+                                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .foregroundStyle(GiltTokens.Palette.amber)
-                        .padding(.horizontal, 12).frame(height: 32)
+                        .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 32)
                         .background(GiltTokens.Palette.wash, in: Capsule())
                         .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0))
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.giltStandard)
+                    .accessibilityLabel(backLabel)
+                    .layoutPriority(1)
                 } else if isSidePanel {
-                    Text(displayTitle).font(Theme.kai(13.5)).foregroundStyle(Theme.ink2)
+                    Text(displayTitle).font(Theme.kai(backPointSize)).foregroundStyle(Theme.ink2).lineLimit(2)
                 }
                 Spacer(minLength: 6)
                 if !isSidePanel, backLabel != nil {
                     Text(displayTitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
                 if isSidePanel {
-                    CardCloseButton { onClose() }
+                    CardCloseButton { onClose() }.layoutPriority(2)
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             Rectangle()
                 .fill(Theme.hairline)
                 .frame(height: 0.75)
@@ -1108,8 +1138,17 @@ private struct GameSidePanelOverlay: View {
     let actions: GamePanelActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragDelta: CGFloat = 0
-    @State private var dragging = false
+    @GestureState private var handleDrag: HandleDrag?
+    private struct HandleDrag {
+        let page: String
+        let initialWidth: CGFloat
+        let accepted: Bool
+        var dx: CGFloat = 0
+    }
+    private var dragging: Bool {
+        handleDrag?.accepted == true && handleDrag?.page == panel?.id && handleDrag?.initialWidth == panelWidth
+    }
+    private var dragDelta: CGFloat { dragging ? (handleDrag?.dx ?? 0) : 0 }
     @State private var subPageStore = PanelSubPageStore()
 
     private var minW: CGFloat { 308 }
@@ -1178,28 +1217,44 @@ private struct GameSidePanelOverlay: View {
                         .contentShape(Rectangle())
                         .offset(x: -5)
                         .gesture(
-                            DragGesture(minimumDistance: 3)
-                                .onChanged { value in
-                                    if !dragging { dragging = true }
-                                    dragDelta = value.translation.width
+                            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                                .updating($handleDrag) { value, drag, transaction in
+                                    transaction.animation = nil
+                                    let dx = value.translation.width
+                                    if drag == nil {
+                                        drag = HandleDrag(page: panel.id, initialWidth: panelWidth,
+                                            accepted: PanelGestureIntent.canResize(dx: dx, dy: value.translation.height))
+                                    }
+                                    if drag?.accepted == true { drag?.dx = dx }
                                 }
                                 .onEnded { value in
-                                    let predictedRight = value.predictedEndTranslation.width
-                                    let nextW = panelWidth - value.translation.width
+                                    guard dragging else { return }
+                                    let result = PanelGestureIntent.sidebarResult(dx: value.translation.width,
+                                        dy: value.translation.height, predictedX: value.predictedEndTranslation.width,
+                                        width: panelWidth)
                                     withAnimation(reduceMotion ? nil : Motion.categoryOpen) {
-                                        dragging = false
-                                        dragDelta = 0
-                                        if value.translation.width > 110 || predictedRight > 210 {
+                                        switch result {
+                                        case .cancel: break
+                                        case .close:
                                             GameFeel.shared.tap()
                                             actions.closePage()
-                                        } else {
-                                            customWidth = min(maxW, max(minW, nextW))
+                                        case .resize(let width):
+                                            customWidth = min(maxW, max(minW, width))
                                         }
                                     }
                                 }
                         )
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: customWidth = min(maxW, panelWidth + 24)
+                            case .decrement: customWidth = max(minW, panelWidth - 24)
+                            @unknown default: break
+                            }
+                        }
+                        .accessibilityValue("\(Int(panelWidth.rounded())) 点")
                         .accessibilityLabel("拖动调整侧栏宽度或向右滑关闭")
                 }
+                .animation(dragging || reduceMotion ? nil : GiltMotion.rowSpring, value: dragging)
                 .padding(.top, barHeight + 10)
                 .padding(.bottom, 8)
                 .padding(.trailing, 8)
@@ -1243,6 +1298,66 @@ private struct ElasticHandleCurve: Shape {
     }
 }
 
+/// Transform the existing page without laying out another copy of its list.
+/// Keeping the gesture outside the offset also fixes the gesture's local origin.
+private struct PanelBackDrag: ViewModifier {
+    let page: String
+    let subpage: String
+    let enabled: Bool
+    let back: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var width: CGFloat = 0
+    @GestureState private var tracking: Tracking?
+
+    private struct Tracking {
+        let page: String
+        let subpage: String
+        let width: CGFloat
+        var dx: CGFloat = 0
+        var cancelled = false
+    }
+
+    private var valid: Bool {
+        guard enabled, let t = tracking else { return false }
+        return !t.cancelled && t.page == page && t.subpage == subpage && t.width == width
+    }
+
+    func body(content: Content) -> some View {
+        let x = valid && !reduceMotion ? (tracking?.dx ?? 0) : 0
+        content
+            .offset(x: x)
+            .animation(tracking == nil && !reduceMotion ? GiltMotion.rowSpring : nil, value: x)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .updating($tracking) { v, state, transaction in
+                        guard enabled else { return }
+                        if state == nil {
+                            // A vertical list drag must never take over halfway through.
+                            guard v.startLocation.x <= 44 else { return }
+                            state = Tracking(page: page, subpage: subpage, width: width)
+                            state?.cancelled = PanelGestureIntent.backOffset(startX: v.startLocation.x,
+                                dx: v.translation.width, dy: v.translation.height, width: width) == 0
+                        }
+                        guard state?.cancelled == false else { return }
+                        transaction.animation = nil
+                        state?.dx = PanelGestureIntent.backOffset(startX: v.startLocation.x,
+                            dx: v.translation.width, dy: v.translation.height, width: width)
+                    }
+                    .onEnded { v in
+                        guard valid, PanelGestureIntent.shouldGoBack(startX: v.startLocation.x,
+                            dx: v.translation.width, dy: v.translation.height,
+                            predictedX: v.predictedEndTranslation.width, width: width) else { return }
+                        GameFeel.shared.scrollOpen()
+                        back()
+                    }
+            )
+    }
+}
+
 private struct GamePortraitSheetHost: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
@@ -1274,15 +1389,9 @@ private struct GamePortraitSheetHost: View {
         }
         .onChange(of: active.id) { _, _ in subPageStore.clear() }
         .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 28)
-                .onEnded { v in
-                    if hasBack && v.startLocation.x < 44 && v.translation.width > 72 && abs(v.translation.height) < 70 {
-                        GameFeel.shared.scrollOpen()
-                        actions.back()
-                    }
-                }
-        )
+        .modifier(PanelBackDrag(page: active.id, subpage: subPageStore.title, enabled: hasBack) {
+            if let pop = subPageStore.onBack { pop() } else { actions.back() }
+        })
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .presentationDetents([GameView.lowDetent, GameView.midDetent, GameView.highDetent], selection: $sheetDetent)
         .presentationCompactAdaptation(.none)
@@ -1504,6 +1613,7 @@ private struct GameWorldPanelRouter: View {
 // MARK: - Split Lifecycle & Selection Modifiers (keeps GameView.Body shallow)
 
 private struct GameLifecycleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let landscape: Bool
@@ -1583,8 +1693,8 @@ private struct GameLifecycleModifier: ViewModifier {
         controller.drifting = false
         controller.onMapBrowsing = nil
         controller.onMapTap = { isSea in
-            if weatherDrawerOpen { withAnimation(Motion.tap) { weatherDrawerOpen = false } }
-            if viewsOpen { withAnimation(Motion.popupClose) { viewsOpen = false } }
+            if weatherDrawerOpen { withAnimation(reduceMotion ? GiltMotion.fade : Motion.tap) { weatherDrawerOpen = false } }
+            if viewsOpen { withAnimation(reduceMotion ? GiltMotion.fade : Motion.popupClose) { viewsOpen = false } }
             if isSea && panel == nil {
                 var cleared = false
                 if controller.boxSelecting || !controller.groupArmies.isEmpty {

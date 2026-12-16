@@ -594,61 +594,92 @@ public final class InkCells: @unchecked Sendable {
     private func refresh() {
         defer { dirty.removeAll(keepingCapacity: true); stamp &+= 1; if stamp == 0 { stamp = 1; for i in dirtyMark.indices { dirtyMark[i] = 0; refreshMark[i] = 0 } } }
         guard !dirty.isEmpty else { return }
-        let t = topology
-        var cells = [Int32](); cells.reserveCapacity(dirty.count * 6)
-        func add(_ c: Int32) { if refreshMark[Int(c)] != stamp { refreshMark[Int(c)] = stamp; cells.append(c) } }
-        for c in dirty { add(c); for o in t.touching[Int(c)] { add(o) } }
-        for c32 in cells {
-            let c = Int(c32)
-            guard t.land[c] else { continue }
-            var n = nation[c]
-            if n < 0 {
-                // 周围最多的落墨国（相同时取国号小的）；周围格子不多，直接数。
-                var best = 0
-                for o in t.touching[c] where nation[Int(o)] >= 0 && t.land[Int(o)] {
-                    let k = nation[Int(o)]
-                    var count = 0
-                    for q in t.touching[c] where nation[Int(q)] == k && t.land[Int(q)] { count += 1 }
-                    if count > best || (count == best && k < n) { best = count; n = k }
+        let t = topology, land = t.land, touching = t.touching
+        let nations = nation, arrivals = arrive, departures = leave
+        let offsets = t.offsets, groups = t.vertexGroup, members = t.groupCells
+        let current = stamp
+        var cells = [Int]()
+        cells.reserveCapacity(min(t.cellCount, dirty.count * 6))
+        refreshMark.withUnsafeMutableBufferPointer { marks in
+            for raw in dirty {
+                let c = Int(raw)
+                if marks[c] != current && land[c] { marks[c] = current; cells.append(c) }
+                for neighbor in touching[c] {
+                    let i = Int(neighbor)
+                    if marks[i] != current && land[i] { marks[i] = current; cells.append(i) }
                 }
             }
-            // 预统计本格一环邻格的落墨覆盖率，用于消弭三格顶点（0.33 / 0.67）的阶梯断裂感，使墨缘柔顺连贯
-            var ringLand = 0, ringHit = 0
-            if n >= 0 {
-                if t.land[c] {
-                    ringLand += 2
-                    if nation[c] == n { ringHit += 2 }
-                }
-                for nb in t.touching[c] where t.land[Int(nb)] {
-                    ringLand += 1
-                    if nation[Int(nb)] == n { ringHit += 1 }
-                }
-            }
-            let ringFrac: Float = ringLand > 0 ? Float(ringHit) / Float(ringLand) : 0
-            for v in t.vertexRange(c) {
-                let o = v * 4
-                guard n >= 0 else { vertexData[o] = -1; vertexData[o + 1] = 0; vertexData[o + 2] = Self.never; vertexData[o + 3] = 0; continue }
-                var land = 0, hit = 0, first = Float.infinity, last: Float = 0, fading = true
-                for m in t.groupCells[Int(t.vertexGroup[v])] where t.land[Int(m)] {
-                    land += 1
-                    let mi = Int(m)
-                    guard nation[mi] == n else { continue }
-                    hit += 1; first = min(first, arrive[mi])
-                    if leave[mi] >= Self.never { fading = false } else { last = max(last, leave[mi]) }
-                }
-                let directFrac: Float = land > 0 ? Float(hit) / Float(land) : 0
-                let smoothWeight: Float
-                if hit == 0 {
-                    smoothWeight = 0
-                } else if hit == land && ringFrac > 0.85 {
-                    smoothWeight = 1
+        }
+        vertexData.withUnsafeMutableBufferPointer { output in
+            for c in cells {
+                var n = nations[c]
+                // 一环的陆地格数包含本格双倍权重。空格由邻格投票，同票取国号较小者。
+                let neighbors = touching[c]
+                var ringLand = 2, ringHit = n >= 0 ? 2 : 0
+                if n >= 0 {
+                    for raw in neighbors {
+                        let i = Int(raw)
+                        if !land[i] { continue }
+                        ringLand += 1
+                        if nations[i] == n { ringHit += 1 }
+                    }
                 } else {
-                    smoothWeight = directFrac * 0.48 + ringFrac * 0.52
+                    var contested = false
+                    for raw in neighbors {
+                        let i = Int(raw)
+                        if !land[i] { continue }
+                        ringLand += 1
+                        let k = nations[i]
+                        if k < 0 { continue }
+                        if n < 0 { n = k }
+                        if k == n { ringHit += 1 } else { contested = true }
+                    }
+                    // 单色边缘只遍历一次。多方争夺时才对其余颜色计票，平票仍取较小的国号。
+                    if contested {
+                        let firstNation = n
+                        for raw in neighbors {
+                            let i = Int(raw), k = nations[i]
+                            guard k >= 0 && k != firstNation && k != n && land[i] else { continue }
+                            var count = 0
+                            for other in neighbors where nations[Int(other)] == k && land[Int(other)] { count += 1 }
+                            if count > ringHit || (count == ringHit && k < n) { ringHit = count; n = k }
+                        }
+                    }
                 }
-                vertexData[o] = Float(n)
-                vertexData[o + 1] = hit > 0 ? first : 0
-                vertexData[o + 2] = hit > 0 && fading ? last : Self.never
-                vertexData[o + 3] = smoothWeight
+                let ringFrac = Float(ringHit) / Float(ringLand)
+                let end = Int(offsets[c + 1])
+                var v = Int(offsets[c])
+                while v < end {
+                    let o = v * 4
+                    output[o] = Float(n)
+                    var count = 0, hit = 0, first = Float.infinity, last: Float = 0, fading = true
+                    if n >= 0 {
+                        let adjacent = members[Int(groups[v])]
+                        var j = 0
+                        while j < adjacent.count {
+                            let i = Int(adjacent[j])
+                            j += 1
+                            if !land[i] { continue }
+                            count += 1
+                            if nations[i] != n { continue }
+                            hit += 1
+                            first = min(first, arrivals[i])
+                            let leaveAt = departures[i]
+                            if leaveAt >= Self.never { fading = false } else { last = max(last, leaveAt) }
+                        }
+                    }
+                    if hit == 0 {
+                        output[o + 1] = 0
+                        output[o + 2] = Self.never
+                        output[o + 3] = 0
+                    } else {
+                        output[o + 1] = first
+                        output[o + 2] = fading ? last : Self.never
+                        let directFrac = Float(hit) / Float(count)
+                        output[o + 3] = hit == count && ringFrac > 0.85 ? 1 : directFrac * 0.48 + ringFrac * 0.52
+                    }
+                    v += 1
+                }
             }
         }
         revision &+= 1

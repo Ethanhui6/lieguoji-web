@@ -99,4 +99,84 @@ final class HistoryRoster632Tests: XCTestCase {
         XCTAssertEqual(next.identity.name.optionalString, "嬴政")
         XCTAssertEqual(next.age.asInt, 12)
     }
+
+    func testSuccessorWithoutAHouseDoesNotAdoptTheOutgoingRulersSurname() throws {
+        let engine = try start("coldwar_1950")
+        let r = engine.run
+        let nation = r.world.nations[1].id.asString
+        let pid = r.people.nations[nation].leaderId.asInt
+        let next = try XCTUnwrap(HistoricalRoster.peekNextSuccessor(r, nationId: nation, excludingPersonId: pid))
+        XCTAssertEqual(next.identity.name.optionalString, "尼基塔·赫鲁晓夫")
+        XCTAssertEqual(next.familyId.asInt, 0)
+        XCTAssertEqual(next.originalFamilyId.asInt, 0)
+        let restored = try NativeEngine(world: engine.save())
+        let again = try XCTUnwrap(HistoricalRoster.peekNextSuccessor(restored.run, nationId: nation, excludingPersonId: pid))
+        XCTAssertEqual(again.id.asInt, next.id.asInt)
+        XCTAssertEqual(again.familyId.asInt, 0)
+        XCTAssertFalse(HistoricalRoster.establishesParent("储位人选", name: "溥仪", title: "皇帝"))
+        XCTAssertFalse(HistoricalRoster.establishesParent("养子·米泽藩祖", name: "景虎", title: "当主"))
+        XCTAssertFalse(HistoricalRoster.establishesParent("载沣之长子，光绪帝之侄", name: "载湉", title: "光绪帝"))
+        XCTAssertTrue(HistoricalRoster.establishesParent("次子", name: "玛丽亚一世", title: "女王"))
+    }
+
+    func testMinisterDoesNotBecomeAnUnrelatedHouseHeadOnEntryOrReload() throws {
+        let engine = try start("coldwar_1950")
+        let saved = engine.save()
+        let reloaded = try NativeEngine(world: saved)
+        for r in [engine.run, reloaded.run] {
+            let nid = r.world.nations[8].id.asString
+            let sid = r.people.nations[nid].id.asInt
+            let matches = r.kin.persons.objectValues.filter { $0.identity.name.optionalString == "池田勇人" }
+            XCTAssertEqual(matches.count, 1)
+            let p = try XCTUnwrap(matches.first)
+            let pid = p.id.asInt
+            XCTAssertEqual(p.lastName.optionalString, "池田")
+            XCTAssertEqual(p.stateId.asInt, sid)
+            XCTAssertEqual(r.people.persons[String(pid)].nationId.optionalString, nid)
+            XCTAssertEqual(p.historicalTitle.optionalString, "大藏大臣")
+            XCTAssertTrue(Offices.book(r, nid).assignments.asArray.contains {
+                $0.officeId.optionalString == "Steward" && $0.holderId.asInt == pid
+            })
+            XCTAssertEqual(p.familyId.asInt, 0)
+            XCTAssertEqual(p.originalFamilyId.asInt, 0)
+            XCTAssertTrue(r.kin.families.objectValues.contains {
+                $0.stateId.asInt == sid && $0.surname.optionalString == "丰田"
+            })
+            for family in r.kin.families.objectValues {
+                XCTAssertFalse(family.memberIds.asArray.contains { $0.asInt == pid })
+                XCTAssertNotEqual(family.headId.asInt, pid)
+                XCTAssertNotEqual(family.heirId.asInt, pid)
+            }
+        }
+    }
+
+    func testExistingMinisterCanAssumeOfficeWithoutBorrowingTheRulingFamily() throws {
+        let engine = try start("china_1937")
+        let r = engine.run
+        let nid = r.world.nations[0].id.asString
+        let leader = try XCTUnwrap(People.person(r, r.people.nations[nid].leaderId.asInt))
+        let minister = try XCTUnwrap(r.kin.persons.objectValues.first { $0.identity.name.optionalString == "蒋中正" })
+        let pid = minister.id.asInt
+        XCTAssertEqual(leader.identity.name.optionalString, "林森")
+        XCTAssertEqual(minister.familyId.asInt, 0)
+        // 确认名册中明列的同姓世家未被一并移除。
+        let chen = try XCTUnwrap(r.kin.persons.objectValues.first { $0.identity.name.optionalString == "陈诚" })
+        let house = r.kin.families[String(chen.familyId.asInt)]
+        XCTAssertEqual(house.surname.optionalString, "陈")
+        XCTAssertTrue(house.memberIds.asArray.contains { $0.asInt == chen.id.asInt })
+        r.life.currentDate.year = JS(7)
+        XCTAssertEqual(HistoricalEra.displayYear(r), 1943)
+        XCTAssertTrue(People.resolveKnownSuccession(r, nid, leader, cause: "succession"))
+        let reloaded = try NativeEngine(world: engine.save())
+        for run in [r, reloaded.run] {
+            XCTAssertEqual(run.kin.persons.objectValues.filter { $0.identity.name.optionalString == "蒋中正" }.count, 1)
+            XCTAssertEqual(run.people.nations[nid].leaderId.asInt, pid)
+            let reign = try XCTUnwrap(run.chronicle.leaders[nid].asArray.last?.id.optionalString)
+            XCTAssertEqual(run.sovereignty.reigns[reign].asInt, pid)
+            let p = try XCTUnwrap(People.person(run, pid))
+            XCTAssertEqual(p.stateId.asInt, run.people.nations[nid].id.asInt)
+            XCTAssertEqual(p.familyId.asInt, 0)
+            XCTAssertEqual(p.originalFamilyId.asInt, 0)
+        }
+    }
 }

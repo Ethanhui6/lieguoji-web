@@ -411,7 +411,8 @@ public enum HistoricalRoster {
 
             // 3. 尚未入档：即时实例化完整合规的 r.kin.persons / r.life.persons / r.people.persons 记录
             let surname = entry.surname.optionalString ?? ""
-            let familyId = resolveFamilyId(r, nationId: nationId, stateId: stateId, surname: surname)
+            let familyId = notableFamily(r, nationId: nationId, stateId: stateId, surname: surname,
+                                         candidate: entry.rosterFamilyId.safeOptionalInt)
             let created = materializePerson(
                 r,
                 specJS: entry,
@@ -541,7 +542,7 @@ public enum HistoricalRoster {
             }
 
             // 5. 替换/重命名本国世家大族与宗室（彻底清除多余随机异族世家，100% 本土文化化并注入真实派系对立关系）
-            let (rulingFamId, familyIdBySurname, allFamilyIds) = applyFamilies(
+            let (rulingFamId, familyIdBySurname) = applyFamilies(
                 r,
                 nationId: nid,
                 stateId: stateId,
@@ -575,9 +576,7 @@ public enum HistoricalRoster {
                 r,
                 nationId: nid,
                 stateId: stateId,
-                rulingFamilyId: rulingFamId,
                 familyIdBySurname: familyIdBySurname,
-                allFamilyIds: allFamilyIds,
                 culture: culture,
                 religion: religion,
                 polity: polity,
@@ -599,31 +598,31 @@ public enum HistoricalRoster {
             var serializedSuccessors = [JS]()
             for (sIdx, succ) in entry.successors.enumerated() {
                 let sObj = serializePerson(succ)
+                let candidate = notableFamily(r, nationId: nid, stateId: stateId, surname: succ.surname,
+                                              candidate: familyIdBySurname[succ.surname] ?? 0)
+                sObj.rosterFamilyId = JS(candidate)
+                let firstHeir = sIdx == 0 && eligible(r, sObj) && (polity == "Kingdom" || polity == "Empire")
                 if let existingPid = notableByName[succ.name] {
                     sObj.personId = JS(existingPid)
-                } else if sIdx == 0 && eligible(r, sObj) && (polity == "Kingdom" || polity == "Empire") && rulingFamId > 0 {
-                    let rulingKin = r.kin.families[String(rulingFamId)]
-                    let rulingSurname = rulingKin.surname.optionalString ?? ""
-                    let sameHouse = !rulingSurname.isEmpty && (succ.surname == rulingSurname || succ.name.hasPrefix(rulingSurname))
-                    if sameHouse && !rulingKin.isNull {
-                        let heirPerson = materializePerson(
-                            r,
-                            specJS: sObj,
-                            nationId: nid,
-                            stateId: stateId,
-                            familyId: rulingFamId,
-                            culture: culture,
-                            religion: religion,
-                            polity: polity
-                        )
-                        sObj.personId = heirPerson.id.clone()
-                        rulingKin.heirId = heirPerson.id.clone()
-                        if founderId > 0, let founder = People.person(r, founderId),
-                           succ.relationNote.contains("子") || succ.relationNote.contains("太子") || succ.relationNote.contains("储") || succ.relationNote.contains("世子") {
-                            heirPerson.fatherId = founder.id.clone()
+                } else if firstHeir && candidate > 0 && candidate == rulingFamId {
+                    let heir = materializePerson(r, specJS: sObj, nationId: nid, stateId: stateId,
+                                                 familyId: candidate, culture: culture, religion: religion, polity: polity)
+                    sObj.personId = heir.id.clone()
+                }
+                if firstHeir, let pid = sObj.personId.safeOptionalInt, pid > 0, pid != founderId,
+                   let heir = People.person(r, pid), let founder = People.person(r, founderId) {
+                    if candidate > 0 && candidate == rulingFamId && heir.familyId.asInt == candidate {
+                        r.kin.families[String(candidate)].heirId = JS(pid)
+                    }
+                    if establishesParent(succ.relationNote, name: entry.founder.name, title: entry.founder.title) {
+                        let mother = founder.gender.asInt == 1
+                        let parent = mother ? heir.motherId.asInt : heir.fatherId.asInt
+                        if parent == 0 || parent == founderId {
+                            if mother { heir.motherId = JS(founderId) }
+                            else { heir.fatherId = JS(founderId) }
                             if founder.childrenIds.isNull { founder.childrenIds = .array() }
-                            if !founder.childrenIds.asArray.contains(where: { $0.asInt == heirPerson.id.asInt }) {
-                                founder.childrenIds.push(heirPerson.id.clone())
+                            if !founder.childrenIds.asArray.contains(where: { $0.asInt == pid }) {
+                                founder.childrenIds.push(JS(pid))
                             }
                         }
                     }
@@ -735,18 +734,15 @@ public enum HistoricalRoster {
         return next
     }
 
-    private static func resolveFamilyId(_ r: JS, nationId: String, stateId: Int, surname: String) -> Int {
-        if !surname.isEmpty, !r.nobility.isNull, !r.nobility.families.isNull {
-            for (k, fam) in r.nobility.families.objectEntries where fam.nationId.optionalString == nationId {
-                let kf = r.kin.families[k]
-                if !kf.isNull && kf.surname.optionalString == surname {
-                    return Int(k) ?? kf.id.asInt
-                }
-            }
-        }
-        let ruling = People.rulingFamilyId(r, nationId)
-        if ruling > 0 { return ruling }
-        return stateId
+    /// 储位、宗室、侄嗣和收养不能单独证明亲生关系。只认明确的子女记载。
+    static func establishesParent(_ note: String, name: String, title: String) -> Bool {
+        guard !["养子", "养女", "继子", "义子", "过继", "侄", "孙", "外甥"].contains(where: note.contains) else { return false }
+        let relation = String(note.prefix { !"，·（、".contains($0) })
+        let child = ["嫡长子", "嫡子", "长子", "次子", "三子", "四子", "四男", "少子", "长女", "次女"]
+        if child.contains(relation) { return true }
+        let prefixes = [name, title].filter { !$0.isEmpty && $0.count > 1 }
+        guard prefixes.contains(where: { relation.hasPrefix($0) }) else { return false }
+        return (child + ["之子", "之女"]).contains { relation.hasSuffix($0) }
     }
 
     static func materializePerson(
@@ -1077,9 +1073,9 @@ public enum HistoricalRoster {
         specs: [HistoricalFamilySpec],
         relations: [HistoricalFamilyRelationSpec] = [],
         provinces: [JS]
-    ) -> (rulingId: Int, bySurname: [String: Int], allIds: [Int]) {
+    ) -> (rulingId: Int, bySurname: [String: Int]) {
         guard !r.nobility.isNull, !r.nobility.families.isNull, !r.kin.isNull, !r.kin.families.isNull else {
-            return (stateId, [:], [stateId])
+            return (stateId, [:])
         }
         let rulingId = People.rulingFamilyId(r, nationId)
         let rulingKey = String(rulingId)
@@ -1095,7 +1091,6 @@ public enum HistoricalRoster {
         var bySurname = [String: Int]()
         var byLabel = [String: String]()
         var keyBySurname = [String: String]()
-        var allIds = [Int]()
         var assignedRelations = [(String, Int)]()
 
         let rulingSpec = specs.first(where: { $0.isRuling }) ?? specs.first
@@ -1119,7 +1114,6 @@ public enum HistoricalRoster {
                 keyBySurname[rs.surname] = rulingKey
             }
             if !rs.label.isEmpty { byLabel[rs.label] = rulingKey }
-            allIds.append(rulingId)
             // 识别外娶/外嫁配偶（无本族父母、非家主、配偶在族内），确保日本皇室的皇后与亲王妃保留真实公卿/华族外姓！
             let headId = kf.headId.asInt
             let directIds = People.ids(kf.memberIds)
@@ -1222,11 +1216,11 @@ public enum HistoricalRoster {
             }
             if famId > 0 {
                 if !fs.surname.isEmpty {
-                    bySurname[fs.surname] = famId
+                    // 名录存在两个同姓世家时，不能按排列顺序选一个。
+                    bySurname[fs.surname] = bySurname[fs.surname] == nil ? famId : 0
                     keyBySurname[fs.surname] = famKey
                 }
                 if !fs.label.isEmpty { byLabel[fs.label] = famKey }
-                allIds.append(famId)
                 assignedRelations.append((famKey, fs.relationToRuler))
             }
         }
@@ -1291,7 +1285,7 @@ public enum HistoricalRoster {
         r.nobility.lastFamilyRebellion[nationId] = curMonth
         r.nobility.lastCivilWar[nationId] = curMonth
 
-        return (rulingId, bySurname, allIds)
+        return (rulingId, bySurname)
     }
 
     private static func applyParties(_ r: JS, nationId: String, book: JS, specs: [HistoricalPartySpec]) {
@@ -1315,9 +1309,7 @@ public enum HistoricalRoster {
         _ r: JS,
         nationId: String,
         stateId: Int,
-        rulingFamilyId: Int,
         familyIdBySurname: [String: Int],
-        allFamilyIds: [Int],
         culture: String,
         religion: String,
         polity: String,
@@ -1329,22 +1321,18 @@ public enum HistoricalRoster {
         var admirals = [JS]()
         var createdList = [(spec: HistoricalPersonSpec, person: JS)]()
 
-        for (idx, spec) in notables.enumerated() {
+        for spec in notables {
             let entry = serializePerson(spec)
             if let end = spec.deathYear, HistoricalEra.displayYear(r) > end { continue }
+            // 官职和效忠对象独立于亲属关系。无对应家族也照常入职。
+            let famId = notableFamily(r, nationId: nationId, stateId: stateId, surname: spec.surname,
+                                      candidate: familyIdBySurname[spec.surname] ?? 0)
             guard eligible(r, entry) else {
+                // 0 也是有效的开局结果，不让后来建立的同姓家族吸收旧名册。
+                entry.rosterFamilyId = JS(famId)
                 queueNotable(r, entry, nationId: nationId, stateId: stateId)
                 continue
             }
-            let famId: Int = {
-                if let direct = familyIdBySurname[spec.surname] { return direct }
-                if !allFamilyIds.isEmpty {
-                    let nonRuling = allFamilyIds.filter { $0 != rulingFamilyId }
-                    if !nonRuling.isEmpty { return nonRuling[idx % nonRuling.count] }
-                    return allFamilyIds[0]
-                }
-                return rulingFamilyId > 0 ? rulingFamilyId : stateId
-            }()
             let p = materializePerson(
                 r,
                 specJS: entry,
@@ -1358,14 +1346,6 @@ public enum HistoricalRoster {
             let pid = p.id.asInt
             byName[spec.name] = pid
             createdList.append((spec, p))
-
-            // 若所在非宗室世家尚无家主，让该家族首位名臣出任家主
-            if famId > 0 && famId != rulingFamilyId, !r.kin.isNull {
-                let kf = r.kin.families[String(famId)]
-                if !kf.isNull && kf.headId.asInt <= 0 {
-                    kf.headId = JS(pid)
-                }
-            }
         }
 
         // 写入朝堂 posts 与合法的 r.offices47 官职（仅使用 Offices.defs 的 5 个合法键）

@@ -894,8 +894,10 @@ extension MapRenderer {
 
                 if (in.scale > 2.2 && u.fxParams2.z > 0.5) {
                     // Continuous world-locked ground substrate & biome material from mid-zoom onward.
+                    float rockFace = drawRelief ? highland * smoothstep(5.0, 13.0, in.scale) : 0.0;
                     float reliefZoom = smoothstep(2.2, 14.0, in.scale) * k *
-                                       (1.0 - 0.36 * highland * smoothstep(5.0, 13.0, in.scale));
+                                       (1.0 - 0.36 * highland * smoothstep(5.0, 13.0, in.scale))
+                                       * (1.0 - 0.58 * rockFace);
                     float2 ground = in.world;
                     float earth = fbm2(ground * 0.63 + fineTooth * 6.0);
                     float fleck = fbm2(ground * float2(2.7, 3.45) + earth * 1.6);
@@ -912,7 +914,7 @@ extension MapRenderer {
                     }
                     if (in.scale > 10.0) {
                         // High-zoom tactile ground grain & subtle lowland field contours so capital surroundings stay sharp.
-                        float nearZoom = smoothstep(10.0, 26.0, in.scale) * k;
+                        float nearZoom = smoothstep(10.0, 26.0, in.scale) * k * (1.0 - 0.65 * rockFace);
                         float pebble = vnoise(ground * float2(13.5, 16.2) + fleck * 2.4) - 0.5;
                         float furrow = sin(dot(ground, float2(7.8, -5.4)) + earth * 5.2) * 0.5;
                         float micro = (pebble * 0.095 + furrow * 0.022 * (1.0 - highland)) * nearZoom;

@@ -2,10 +2,12 @@
 /// Land heights and weights are summed independently, so an inlet never
 /// lowers a summit. Source altitude stays exact for coast, snow and biomes.
 enum ReliefSlopeField {
+    static func radius(width: Int) -> Int { min(3, max(1, width / 436)) }
+
     static func bake(_ heightMap: ContiguousArray<UInt8>, width: Int, height: Int, seaLevel: UInt8) -> [UInt32]? {
         guard width > 0, height > 0, width <= heightMap.count / height,
               width * height == heightMap.count else { return nil }
-        let radius = min(3, max(1, width / 436))
+        let radius = Self.radius(width: width)
         // Upper 12 bits count samples, lower 20 sum their heights. Four
         // 7-wide passes weigh at most 2401 samples (612255 at UInt8.max).
         let unit: UInt32 = 1 << 20

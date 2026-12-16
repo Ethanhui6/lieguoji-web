@@ -17,7 +17,7 @@ final class TerrainComputePipeline {
         var toneParams: SIMD4<Float>   // x = ambient, y = contourInterval, z = contourStrength, w = 0
         var seaLevel: UInt32
         var showContours: UInt32
-        var pad0: UInt32 = 0
+        var ridgeRadius: UInt32 = 0
         var pad1: UInt32 = 0
     }
 
@@ -37,13 +37,20 @@ final class TerrainComputePipeline {
         float4 toneParams;
         uint seaLevel;
         uint showContours;
-        uint pad0;
+        uint ridgeRadius;
         uint pad1;
     };
 
     static float slopeHeight(uint packedHeight, float center) {
         float surface = float(packedHeight & 65535u) * (1.0f / 256.0f);
         return surface > 0.0f ? surface : center;
+    }
+
+    // Stop at a water sample instead of borrowing the opposite bank's
+    // altitude. This is only evaluated while baking the terrain texture.
+    static float shoulderHeight(uint halfway, uint outer, float center) {
+        if ((halfway & 65535u) == 0u) return center;
+        return slopeHeight(outer, slopeHeight(halfway, center));
     }
 
     kernel void bakePixelHillshade(
@@ -92,6 +99,27 @@ final class TerrainComputePipeline {
         float contourStrength = u.toneParams.z;
         float dzdx = ((eTR + 2.0f * eMR + eBR) - (eTL + 2.0f * eML + eBL)) * 0.125f * exaggeration * 0.095f;
         float dzdy = ((eBL + 2.0f * eBC + eBR) - (eTL + 2.0f * eTC + eTR)) * 0.125f * exaggeration * 0.095f;
+        float aboveSea = max(0.0f, e - float(u.seaLevel)) / max(1.0f, 100.0f - float(u.seaLevel));
+        float high = smoothstep(0.16f, 0.60f, aboveSea);
+        float shoulder = 0.0f;
+        if (high > 0.0f && u.ridgeRadius > 1u) {
+            // Two baselines retain the local face and the continuous range.
+            // Each difference is normalized to one pixel before blending.
+            uint r = u.ridgeRadius;
+            uint l = x > r ? x - r : 0u;
+            uint h = min(x + r, u.width - 1u);
+            uint t = y > r ? y - r : 0u;
+            uint b = min(y + r, u.height - 1u);
+            float west = shoulderHeight(elevations[y*u.width+(x+l)/2u], elevations[y*u.width+l], mid);
+            float east = shoulderHeight(elevations[y*u.width+(x+h)/2u], elevations[y*u.width+h], mid);
+            float north = shoulderHeight(elevations[(y+t)/2u*u.width+x], elevations[t*u.width+x], mid);
+            float south = shoulderHeight(elevations[(y+b)/2u*u.width+x], elevations[b*u.width+x], mid);
+            float broad = exaggeration * 0.095f / (2.0f * float(r));
+            dzdx = mix(dzdx, (east - west) * broad * 1.55f, high * 0.44f);
+            dzdy = mix(dzdy, (south - north) * broad * 1.55f, high * 0.44f);
+            float delta = mid - (west + east + north + south) * 0.25f;
+            shoulder = clamp(delta / (0.52f * float(r)), -1.0f, 1.0f) * high;
+        }
         float3 n = normalize(float3(-dzdx, -dzdy, 1.0f));
         float3 lMain = normalize(u.lightAndExag.xyz);
         float3 lWest = normalize(float3(-0.88f, -0.18f, 0.44f));
@@ -104,7 +132,8 @@ final class TerrainComputePipeline {
         // Crisp ridge highlights & concave valley ambient occlusion for legible mountain chains at all zooms.
         float eAvg = (eTL + eTC + eTR + eML + eMR + eBL + eBC + eBR) * 0.125f;
         float cavity = clamp((mid - eAvg) * 1.8f + (e - mid) * 0.046f, -1.0f, 1.0f);
-        float shade = clamp(dotM * 1.22f + cavity * 0.19f, 0.0f, 1.28f);
+        float shade = clamp(dotM * 1.22f + cavity * (0.19f - 0.08f * high)
+                            + shoulder * 0.28f, 0.0f, 1.28f);
         float lum = ambient + (1.0f - ambient) * shade;
 
         // Smooth anti-aliased elevation contours with subtle emphasis on every 5th index band.
@@ -125,7 +154,6 @@ final class TerrainComputePipeline {
         float3 paper = clamp(reliefTint * lum, 0.34f, 1.12f) * (238.0f / 255.0f);
         // RGB still feeds the multiply pass. The unused alpha holds the real
         // altitude above sea level, independent of political tint or lighting.
-        float aboveSea = max(0.0f, e - float(u.seaLevel)) / max(1.0f, 100.0f - float(u.seaLevel));
         outTex.write(float4(clamp(paper, 0.0f, 1.0f), clamp(aboveSea, 0.0f, 1.0f)), uint2(x, y));
     }
     """
@@ -183,11 +211,21 @@ final class TerrainComputePipeline {
         let tgH = max(1, min(16, maxThreads / max(1, tgW)))
         let tg = MTLSize(width: tgW, height: tgH, depth: 1)
         let regions: [(x: Int, y: Int, w: Int, h: Int)]
+        let radius = RidgeContrastModel.radius(width: atlas.width, height: atlas.height)
         if let tiles {
-            guard !tiles.isEmpty else { enc.endEncoding(); return }
-            regions = tiles.compactMap { t in
-                let ox = t.tx * atlas.tileSize
-                let oy = t.ty * atlas.tileSize
+            let dirty = tiles.compactMap { tile -> Int? in
+                guard (0..<atlas.tilesX).contains(tile.tx), (0..<atlas.tilesY).contains(tile.ty) else { return nil }
+                return tile.ty * atlas.tilesX + tile.tx
+            }
+            // The two smoothing passes and the widest normal both read
+            // beyond the edited pixel. Include those neighbours exactly once.
+            let reach = 2 * ReliefSlopeField.radius(width: atlas.width) + max(1, radius)
+            let affected = RidgeContrastModel.affectedTiles(indices: dirty, columns: atlas.tilesX,
+                                                           rows: atlas.tilesY, tileSize: atlas.tileSize, reach: reach)
+            guard !affected.isEmpty else { enc.endEncoding(); return }
+            regions = affected.compactMap { index in
+                let ox = (index % atlas.tilesX) * atlas.tileSize
+                let oy = (index / atlas.tilesX) * atlas.tileSize
                 let rw = min(atlas.tileSize, atlas.width - ox)
                 let rh = min(atlas.tileSize, atlas.height - oy)
                 return (rw > 0 && rh > 0) ? (ox, oy, rw, rh) : nil
@@ -205,7 +243,8 @@ final class TerrainComputePipeline {
                 lightAndExag: SIMD4<Float>(style.lightX, style.lightY, style.lightZ, style.exaggeration),
                 toneParams: SIMD4<Float>(style.ambient, style.contourInterval, style.contourStrength, 0),
                 seaLevel: UInt32(PixelMapAtlas.seaLevel),
-                showContours: style.showContours ? 1 : 0
+                showContours: style.showContours ? 1 : 0,
+                ridgeRadius: UInt32(radius)
             )
             enc.setBytes(&u, length: MemoryLayout<ReliefUniforms>.stride, index: 1)
             let groups = MTLSize(

@@ -128,6 +128,7 @@ struct GameView: View {
     @State private var trail: [TrailPage] = []
     /// The last page shown, kept while the sheet slides away so it does not go blank.
     @State private var lastPanel: Panel?
+    @State private var departingSheet: PanelDeparture?
     /// Going back slides the page in from the leading edge.
     @State private var backward = false
     @State private var pageTransition = PanelTransition()
@@ -182,7 +183,11 @@ struct GameView: View {
     private var usesBottomSheet: Bool { !landscape || panel?.usesDrawer == true }
     private var sideKey: String? { usesBottomSheet ? nil : panel?.id }
     private var pageShown: Binding<Bool> {
-        Binding(get: { panel != nil && usesBottomSheet }, set: { if !$0 && usesBottomSheet { panel = nil } })
+        Binding(get: { panel != nil && usesBottomSheet }, set: { shown in
+            guard !shown, usesBottomSheet, panel != nil else { return }
+            departingSheet = currentDeparture
+            panel = nil
+        })
     }
 
     static func sidePanelWidth(for totalWidth: CGFloat, landscape: Bool, hasPanel: Bool) -> CGFloat {
@@ -405,6 +410,8 @@ struct GameView: View {
 
     private func handlePortraitSheetDismiss() {
         // A rotation or drill-down may already have opened the next page.
+        let departure = departingSheet
+        departingSheet = nil
         guard panel == nil else {
             if let id = pendingReplayID {
                 pendingReplayID = nil
@@ -412,20 +419,11 @@ struct GameView: View {
             }
             return
         }
-        trail = []
-        sheetDetent = Self.midDetent
-        if panel == nil {
-            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
-            controller.selectedProvince = nil
-            if controller.marchingFleet == nil {
-                controller.selectedFleet = nil
-                controller.selectedFleetId = nil
-            }
-            if controller.marchingArmy == nil {
-                controller.selectedArmy = nil
-                controller.selectedArmyId = nil
-            }
-        }
+        if !trail.isEmpty { trail = [] }
+        lastPanel = nil
+        if sheetDetent != Self.midDetent { sheetDetent = Self.midDetent }
+        retireSelection(departure ?? currentDeparture)
+        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         if let id = pendingReplayID {
             pendingReplayID = nil
             Task { await model.presentPreparedReplay(id) }
@@ -668,19 +666,40 @@ struct GameView: View {
         }
     }
 
+    private var currentDeparture: PanelDeparture {
+        PanelDeparture(world: model.worldID, epoch: model.worldEpoch,
+                       province: controller.selectedProvince,
+                       army: .init(index: controller.selectedArmy, id: controller.selectedArmyId),
+                       fleet: .init(index: controller.selectedFleet, id: controller.selectedFleetId))
+    }
+
+    private func retireSelection(_ departure: PanelDeparture) {
+        let clear = departure.cleanup(current: currentDeparture,
+                                      marching: controller.marchingArmy != nil,
+                                      sailing: controller.marchingFleet != nil)
+        if clear.province { controller.selectedProvince = nil }
+        if clear.fleet {
+            if controller.selectedFleet != nil { controller.selectedFleet = nil }
+            if controller.selectedFleetId != nil { controller.selectedFleetId = nil }
+        }
+        if clear.army {
+            if controller.selectedArmy != nil { controller.selectedArmy = nil }
+            if controller.selectedArmyId != nil { controller.selectedArmyId = nil }
+        }
+    }
+
     private func closePage() {
         GameFeel.shared.cancelScrollSound()
+        guard panel != nil || departingSheet == nil else { return }
+        let waitsForDismissal = panel != nil && usesBottomSheet
+        let departure = currentDeparture
+        if waitsForDismissal { departingSheet = departure }
         withAnimation(reduceBattleMotion ? nil : Motion.panel) { panel = nil }
-        trail = []
-        controller.selectedProvince = nil
-        if controller.marchingFleet == nil {
-            controller.selectedFleet = nil
-            controller.selectedFleetId = nil
-        }
-        if controller.marchingArmy == nil {
-            controller.selectedArmy = nil
-            controller.selectedArmyId = nil
-        }
+        // A native sheet keeps lastPanel alive during the slide. Clearing
+        // its unit ID or back trail here would reconstruct the outgoing page.
+        guard !waitsForDismissal else { return }
+        if !trail.isEmpty { trail = [] }
+        retireSelection(departure)
     }
 }
 
@@ -1770,7 +1789,7 @@ private struct GameLifecycleModifier: ViewModifier {
         if p != nil { exitCleanMap() }
         if let p { lastPanel = p } else { GameFeel.shared.cancelScrollSound() }
         // 打开任意页面立即同步标记 pageOpen（即时止停后台传报与视频解码），不再等下一轮视图刷新。
-        model.pageOpen = (p != nil)
+        if model.pageOpen != (p != nil) { model.pageOpen = (p != nil) }
         syncSheetFocusInsets(p)
         if controller.play.pauseOnSheet {
             if p != nil, model.playing { pausedByPanel = true; model.pause(saving: false) }

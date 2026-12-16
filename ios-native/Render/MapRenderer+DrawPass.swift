@@ -51,25 +51,33 @@ extension MapRenderer {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         lastViewportSize = size
         let tWait = CACurrentMediaTime()
-        // 三帧均未完成时只保留最新的镜头与部队状态。不要阻塞主线程 32 ms 后继续提交第四帧。
-        guard inFlightSemaphore.wait(timeout: .now()) == .success else {
+        let probe = Self.frameProbe
+        guard submissions.begin() else {
             PerfLog.stages.recordGPUBackpressure()
-            if !redrawPending {
-                redrawPending = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak view] in
-                    guard let self, self.redrawPending else { return }
-                    self.redrawPending = false
-                    if !self.released, view?.window != nil { view?.setNeedsDisplay() }
-                }
-            }
+            probe?.saturated += 1
             return
         }
-        redrawPending = false
         var submitted = false
-        defer { if !submitted { inFlightSemaphore.signal() } }
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else { return }
-        PerfLog.stages.record(.gpuWait, ms: (CACurrentMediaTime() - tWait) * 1000)
-        buffer.addCompletedHandler { [semaphore = inFlightSemaphore] _ in semaphore.signal() }
+        defer { if !submitted { submissions.finish() } }
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let buffer = queue.makeCommandBuffer() else {
+            probe?.missingDrawable += 1
+            return
+        }
+        let waitMs = (CACurrentMediaTime() - tWait) * 1000
+        PerfLog.stages.record(.gpuWait, ms: waitMs)
+        if let probe {
+            probe.drawableWait.append(waitMs)
+            probe.screenHz = view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
+        }
+        buffer.addCompletedHandler { [weak self, weak view, gate = submissions] _ in
+            guard gate.finish() else { return }
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard gate.consumeWake(), let self, !self.released, let view,
+                      view.window != nil, view.delegate === self else { return }
+                view.setNeedsDisplay()
+            }
+        }
         let now = CACurrentMediaTime()
         if let pinned = pinnedFrameTime, pinned.isFinite, abs(now - pinned) < 0.05 {
             frameTime = pinned
@@ -79,7 +87,6 @@ extension MapRenderer {
         pinnedFrameTime = nil
         combatClock.tick(frameTime, moving: simDaysPerSecond > 0.001)
         if gpuAirCount > 0 { flights.tick(frameTime, playing: simDaysPerSecond > 0.001) }
-        let probe = Self.frameProbe
         var spriteProgress: Float = advanceChase(at: frameTime)
         if !camera.isValid {
             camera = MapCamera.cover(map: (Double(map.width), Double(map.height)), viewport: (Double(size.width), Double(size.height)))
@@ -200,7 +207,7 @@ extension MapRenderer {
         if pierPinsDirty || pierMagnified != closeToPier || (closeToPier && cities != drawnSettlements) {
             pierMagnified = closeToPier
             alignPierPins(closeToPier ? cities : [])
-            if drawFigures { armyFramePending = true }
+            if drawFigures && !armySprites.isEmpty { armyFramePending = true }
         }
         if precinctDirty || cities != drawnSettlements ||
             (!precinctIndex.isEmpty && !cities.isEmpty && abs(camera.scale - lastPrecinctScale) >= 0.25) {
@@ -796,7 +803,9 @@ extension MapRenderer {
 
         encoder.endEncoding()
         if let probe {
-            let encodeMs = (CACurrentMediaTime() - frameTime) * 1000
+            let encodedAt = CACurrentMediaTime()
+            probe.cpuDraw.append((encodedAt - tDrawStart) * 1000)
+            let encodeMs = (encodedAt - now) * 1000
             if encodeMs.isFinite && encodeMs >= 0 { probe.encode.append(encodeMs) }
             buffer.addCompletedHandler { [weak probe] b in
                 let g = (b.gpuEndTime - b.gpuStartTime) * 1000
@@ -811,10 +820,9 @@ extension MapRenderer {
                 guard t.isFinite && t > 0 else { return }
                 DispatchQueue.main.async { [weak probe] in
                     guard let probe else { return }
-                    if probe.lastPresent > 0 {
-                        let gap = (t - probe.lastPresent) * 1000
-                        if gap.isFinite && gap >= 0 { probe.presented.append(gap) }
-                    }
+                    guard t > probe.lastPresent else { probe.unordered += 1; return }
+                    if t >= encodedAt { probe.encodeEndToPresent.append((t - encodedAt) * 1000) }
+                    if probe.lastPresent > 0 { probe.presented.append((t - probe.lastPresent) * 1000) }
                     probe.lastPresent = t
                 }
             }

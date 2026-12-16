@@ -141,13 +141,11 @@ struct MapView: UIViewRepresentable {
         private var pendingCamera: MapCamera?
         private var pendingPurePan = false
         private var gestureCamera: MapCamera { pendingCamera ?? camera }
-        private var fingerDragging: Bool { pinching || panning }
+        private var fingerDragging: Bool { pinching || panning || rotating }
         private var isFlinging: Bool { velocity.x.isFinite && velocity.y.isFinite && hypot(velocity.x, velocity.y) > 24 }
         private var interactiveGestureActive: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging }
         private var cameraInteractive: Bool { interactiveGestureActive || animation != nil }
         private var cameraMoving: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging || animation != nil || controller.drifting }
-        /// 仅在主动动效/行军/墨晕/拖拽/飞行时驱动显示链路；地图静止时彻底休眠 0% GPU 占用，彻底解决真机持续发烫与卡顿。
-        private var ambientActive: Bool { false }
         /// 地图画心 [0, map.width] × [0, map.height] 在屏幕坐标系里的精确裁剪框，确保国名、箭头与特效严守卷轴画框内缘。
         private func mapScreenRect(camera: MapCamera, viewport: CGSize) -> CGRect {
             guard viewport.width.isFinite, viewport.height.isFinite, viewport.width > 0, viewport.height > 0 else { return .zero }
@@ -178,7 +176,7 @@ struct MapView: UIViewRepresentable {
             guard thermalObservers.isEmpty else { return }
             let handleThermal: @Sendable (Notification) -> Void = { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.presentationSuspended else { return }
                     self.appliedFrameRange = nil
                     self.syncWaves()
                     self.syncWeather()
@@ -217,7 +215,9 @@ struct MapView: UIViewRepresentable {
                            viewport: mtk.bounds.size, active: true, purePan: purePan)
         }
         private var stats = FrameStatistics()
-        private var lastFrame: CFTimeInterval = 0
+        private var submissionClock = MapSubmissionClock()
+        private var presentationSuspended = false
+        private var needsMotionTail = false
         private var lastReport: CFTimeInterval = 0
         private var link: CADisplayLink?
         private var velocity = CGPoint.zero
@@ -481,8 +481,8 @@ struct MapView: UIViewRepresentable {
                 if let renderer = self.renderer, renderer.camera.scale > 8 {
                     self.updateLens(for: renderer, viewport: self.viewport)
                 }
-                self.startLink()
-                self.requestAsyncMetalRedraw()
+                // The submitted frame can discover a new fade. Static outlines need no second tick.
+                self.requestAsyncMetalRedraw(force: true)
             }
             let labelsView = MapLabelsView(map: map)
             // v14.0.0：若 MetalLabelRenderer 就绪，国名与城名全部交由纯 GPU 世界空间管线绘制（0.00px 漂移），UIKit 仅保留自定义贴图/贴纸
@@ -533,6 +533,9 @@ struct MapView: UIViewRepresentable {
             containerView.onWindowChange = { [weak self] attached in self?.windowAttachmentChanged(attached) }
             installGestures()
             installThermalObservers()
+            for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(sceneChanged(_:)), name: name, object: nil)
+            }
             return containerView
         }
 
@@ -556,6 +559,7 @@ struct MapView: UIViewRepresentable {
                 self.labels?.alpha = 1
                 self.effects.alpha = 1
                 self.syncTroopVisibility(reveal: 1)
+                if self.controller.drifting { self.startDrift() }
                 if self.viewport.width > 0 && self.viewport.height > 0 {
                     self.set(target, sync: false)
                 }
@@ -630,6 +634,7 @@ struct MapView: UIViewRepresentable {
         /// - 半屏抽屉（`sheetOpen && !sheetCoversMap`）：立即停天气粒子与浪花，把后台 Metal 与显示链路限至 12–15fps，为列表保留满帧；
         /// - 抽屉收起（`!sheetOpen`）：立即解冻并一次性刷新期间积压的覆盖层与画布。
         private func applySheetState() {
+            guard !presentationSuspended else { pendingFlushAfterSheet = true; return }
             sheetSettleWork?.cancel()
             sheetSettleWork = nil
             appliedFrameRange = nil
@@ -639,13 +644,13 @@ struct MapView: UIViewRepresentable {
                 weather.setPaused(true)
                 renderer?.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: false)
                 effects.stopWaves()
-                drift?.invalidate(); drift = nil
+                stopDrift()
                 sheetThrottled = true
 
                 if controller.sheetCoversMap {
                     mapFrozenForSheet = true
                     effects.setPaused(true)
-                    link?.invalidate(); link = nil
+                    stopFrameLink()
                     mtk?.isPaused = true
                     mtk?.enableSetNeedsDisplay = false
                     mtk?.presentsWithTransaction = false
@@ -666,7 +671,7 @@ struct MapView: UIViewRepresentable {
                             sync()
                             flushFrozenCameraFrame(forceRedraw: true)
                         }
-                        if renderer?.isAnimating == true || animation != nil || (controller.revealClock != nil && !controller.revealDone) {
+                        if contentDemand() != .idle || animation != nil || (controller.revealClock != nil && !controller.revealDone) {
                             startLink()
                             if let l = link { pace(l, to: cameraInteractive ? .full : .sheetHalf) }
                         }
@@ -694,7 +699,7 @@ struct MapView: UIViewRepresentable {
                         mtk.setNeedsDisplay()
                     }
                 }
-                if renderer?.isAnimating == true || animation != nil || ambientActive || (controller.revealClock != nil && !controller.revealDone) {
+                if contentDemand() != .idle || animation != nil || (controller.revealClock != nil && !controller.revealDone) {
                     startLink()
                 }
                 if let l = link {
@@ -719,22 +724,52 @@ struct MapView: UIViewRepresentable {
         private func quiesceForWorldSwitch() {
             controller.isInteracting = false
             sheetSettleWork?.cancel(); sheetSettleWork = nil
-            link?.invalidate(); link = nil; appliedFrameRange = nil
-            drift?.invalidate(); drift = nil
+            stopFrameLink()
+            stopDrift()
             mtk?.presentsWithTransaction = false
             weather.setPaused(true)
             effects.setPaused(true)
             renderer?.releaseHeavyTransientResources()
         }
 
+        @objc private func sceneChanged(_ notification: Notification) {
+            guard let scene = notification.object as? UIScene, scene === mtk?.window?.windowScene else { return }
+            setPresentationSuspended(notification.name == UIScene.willDeactivateNotification)
+        }
+
         private func windowAttachmentChanged(_ attached: Bool) {
-            if !attached {
-                link?.invalidate(); link = nil; appliedFrameRange = nil
-                drift?.invalidate(); drift = nil
+            let state = mtk?.window?.windowScene?.activationState
+            setPresentationSuspended(!attached || (state != nil && state != .foregroundActive))
+        }
+
+        private func setPresentationSuspended(_ suspended: Bool) {
+            guard worldID == controller.activeWorldID, controller.isSyncOwner(self, worldID: worldID) else {
+                stopFrameLink()
+                stopDrift()
+                return
+            }
+            presentationSuspended = suspended
+            if suspended {
+                mapFrozenForSheet = true
+                pendingFlushAfterSheet = true
+                stopFrameLink()
+                stopDrift()
                 mtk?.presentsWithTransaction = false
+                mtk?.enableSetNeedsDisplay = false
                 weather.setPaused(true)
+                effects.setPaused(true)
                 effects.stopWaves()
-            } else if worldID == controller.activeWorldID {
+                if fingerDragging || pendingCamera != nil || isFlinging {
+                    let final = pendingCamera
+                    panning = false; pinching = false; rotating = false
+                    velocity = .zero
+                    pendingCamera = nil
+                    pendingPurePan = false
+                    firstGestureSample = nil
+                    controller.onMapBrowsing?(false)
+                    settleLabels(cameraOverride: final)
+                }
+            } else {
                 applySheetState()
             }
         }
@@ -849,6 +884,7 @@ struct MapView: UIViewRepresentable {
                 guard now - lastHalfSheetDrawTime >= 0.085 else { return }
                 lastHalfSheetDrawTime = now
             }
+            if !mtk.enableSetNeedsDisplay && !isDrawingInline { mtk.enableSetNeedsDisplay = true }
             mtk.setNeedsDisplay()
         }
         private func scheduleClearPresentsWithTransactionIfIdle() {
@@ -989,6 +1025,8 @@ struct MapView: UIViewRepresentable {
         }
 
         private func settleLabels(cameraOverride: MapCamera? = nil) {
+            // A stopped finger can already have put the link to sleep. Commit the sharp frame here.
+            let endedGesture = controller.isInteracting
             controller.isInteracting = false
             renderer?.metalLabels?.isInteracting = false
             labels?.setInteracting(false)
@@ -1019,7 +1057,7 @@ struct MapView: UIViewRepresentable {
             if let renderer, !mapFrozenForSheet {
                 updateLens(for: renderer, viewport: viewport)
             }
-            if !mapFrozenForSheet && (overlayCanvas.transform != .identity || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
+            if !mapFrozenForSheet && (endedGesture || overlayCanvas.transform != .identity || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
                 syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: true)
             } else if overlayCanvas.transform != .identity {
                 CATransaction.begin()
@@ -1032,6 +1070,7 @@ struct MapView: UIViewRepresentable {
             }
             scheduleClearPresentsWithTransactionIfIdle()
             controller.onInteractionEnded?()
+            if controller.drifting { startDrift() }
         }
         private func set(_ camera: MapCamera, sync: Bool = false, skipLabels: Bool = false, fastPan: Bool = false, fromLayout: Bool = false) {
             guard let renderer, let mtk else { return }
@@ -1215,7 +1254,7 @@ struct MapView: UIViewRepresentable {
             switch g.state {
             case .began:
                 panning = true
-                velocity = .zero
+                stopMotion()
                 controller.isInteracting = true
                 controller.onMapBrowsing?(true)
                 let t = g.translation(in: mtk)
@@ -1225,8 +1264,7 @@ struct MapView: UIViewRepresentable {
                     pendingPurePan = true
                 }
                 g.setTranslation(.zero, in: mtk)
-                startLink()
-                if let l = link { pace(l, to: .full) }
+                wakeForGesture()
             case .changed:
                 panning = true
                 if !controller.isInteracting { controller.isInteracting = true }
@@ -1237,8 +1275,7 @@ struct MapView: UIViewRepresentable {
                     pendingPurePan = true
                 }
                 g.setTranslation(.zero, in: mtk)
-                startLink()
-                if let l = link { pace(l, to: .full) }
+                wakeForGesture()
             case .ended:
                 panning = false
                 controller.onMapBrowsing?(false)
@@ -1291,6 +1328,8 @@ struct MapView: UIViewRepresentable {
                     controller.onMapBrowsing?(false)
                     let final = pendingCamera
                     pendingCamera = nil
+                    pendingPurePan = false
+                    commitGestureSample()
                     settleLabels(cameraOverride: final)
                 }
                 return
@@ -1309,12 +1348,12 @@ struct MapView: UIViewRepresentable {
             turned = true
             g.rotation = 0
             let p = g.location(in: mtk)
+            sampleGesture()
             pendingCamera = gestureCamera.zoomed(by: 1, anchorX: Double(p.x), anchorY: Double(p.y),
                 viewport: viewport, bounds: bounds, tabletop: true, turn: delta)
                 .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
             pendingPurePan = false
-            startLink()
-            if let l = link { pace(l, to: .full) }
+            wakeForGesture()
         }
         @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
             guard controller.interactive, let mtk else {
@@ -1337,7 +1376,6 @@ struct MapView: UIViewRepresentable {
                 controller.isInteracting = true
                 controller.onMapBrowsing?(true)
                 atUnrollFloor = gestureCamera.scale <= bounds.lowerBound * 1.015
-                startLink()
                 if let l = link { pace(l, to: .full) }
             case .changed:
                 // A finger lifted or added moves the touch centre: re-anchor instead of jumping.
@@ -1356,8 +1394,7 @@ struct MapView: UIViewRepresentable {
                 pendingCamera = nextCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                 pendingPurePan = false
                 g.scale = 1; lastPinch = p
-                startLink()
-                if let l = link { pace(l, to: .full) }
+                wakeForGesture()
             default:
                 pinching = false; pinchTouches = 2
                 if !specialDragMode {
@@ -1620,8 +1657,41 @@ struct MapView: UIViewRepresentable {
             startLink()
         }
         private func stopMotion() { velocity = .zero; animation = nil }
+        private var canPresent: Bool {
+            !mapFrozenForSheet && mtk?.window != nil && worldID == controller.activeWorldID
+        }
+        private func stopFrameLink() {
+            link?.invalidate(); link = nil; appliedFrameRange = nil
+            needsMotionTail = false
+            if drift == nil { submissionClock.reset() }
+        }
+        private func stopDrift() {
+            drift?.invalidate(); drift = nil
+            if link == nil { submissionClock.reset() }
+        }
+        private func consumeGesture(_ pending: MapCamera) {
+            let pan = pendingPurePan
+            pendingCamera = nil
+            pendingPurePan = false
+            commitGestureSample()
+            set(pending, fastPan: pan)
+        }
+        private func wakeForGesture() {
+            guard canPresent, let pending = pendingCamera else { return }
+            if pending == camera {
+                pendingCamera = nil
+                pendingPurePan = false
+                firstGestureSample = nil
+                return
+            }
+            // Submit the first change now. The active link coalesces further samples for VSync.
+            let waking = link == nil || linkPace != .full
+            startLink()
+            if let link { pace(link, to: .full) }
+            if waking && !isDrawingInline { consumeGesture(pending) }
+        }
         private func startLink() {
-            guard link == nil, !mapFrozenForSheet else { return }
+            guard link == nil, canPresent else { return }
             let proxy = WeakDisplayLinkProxy(owner: self) { [weak self] l in
                 self?.step(l)
             }
@@ -1681,8 +1751,7 @@ struct MapView: UIViewRepresentable {
             }
             return Self.range(min(60, Energy.effectFPS(preferred: controller.play.effectFPS)), interactive: false)
         }
-        private var ambientRange: CAFrameRateRange { Self.range(30, interactive: false) }
-        private enum LinkPace: Equatable { case full, glide, effect, ambient, sheetHalf }
+        private enum LinkPace: Equatable { case full, glide, effect, sheetHalf }
         private var linkPace: LinkPace = .full
         private var appliedFrameRange: CAFrameRateRange?
         private var shownWashes = WashFrame.empty
@@ -1696,7 +1765,6 @@ struct MapView: UIViewRepresentable {
             case .full: target = frameRange
             case .glide: target = glideRange
             case .effect: target = effectRange
-            case .ambient: target = ambientRange
             case .sheetHalf: target = Self.halfSheetRange
             }
             if !Self.rangesEqual(appliedFrameRange, target) {
@@ -1745,25 +1813,27 @@ struct MapView: UIViewRepresentable {
                 labels?.alpha = 1
                 effects.alpha = 1
                 syncTroopVisibility(reveal: finalT)
+                if controller.drifting { startDrift() }
                 return false
             }
             return true
         }
+        private func contentDemand(revealing: Bool = false) -> MapFrameDemand {
+            MapFrameDemand.next(motion: renderer?.isMotionAnimating == true, effects: renderer?.hasActiveGPUFx == true,
+                                playing: controller.simDaysPerSecond > 0.001, holding: fingerDragging, revealing: revealing)
+        }
         private func step(_ l: CADisplayLink) {
-            if mapFrozenForSheet {
-                link?.invalidate(); link = nil; appliedFrameRange = nil
+            guard l === link else { l.invalidate(); return }
+            guard canPresent else {
+                stopFrameLink()
                 return
             }
             let rawDt = l.targetTimestamp - l.timestamp
             let dt = rawDt.isFinite ? min(0.05, max(0.001, rawDt)) : (1.0 / 60.0)
             let revealing = advanceReveal()
             if let pending = pendingCamera {
-                let purePan = pendingPurePan
-                pendingCamera = nil
-                pendingPurePan = false
                 pace(l, to: .full)
-                commitGestureSample()
-                set(pending, fastPan: purePan)
+                consumeGesture(pending)
                 return
             }
             if let a = animation {
@@ -1778,6 +1848,7 @@ struct MapView: UIViewRepresentable {
                 } else {
                     set(targetCam, sync: false, fastPan: true)
                 }
+                return
             } else if isFlinging {
                 pace(l, to: .full)
                 let prevCam = camera
@@ -1799,9 +1870,13 @@ struct MapView: UIViewRepresentable {
                     velocity = nextVel
                     set(nextCam, fastPan: true)
                 }
-            } else if fingerDragging {
+                return
+            }
+            switch contentDemand(revealing: revealing) {
+            case .heldMotion:
+                needsMotionTail = true
                 pace(l, to: .full)
-                if !mapFrozenForSheet && renderer?.isAnimating == true, let mtk, mtk.window != nil, !isDrawingInline {
+                if let mtk, !isDrawingInline {
                     renderer?.pinnedFrameTime = CACurrentMediaTime()
                     if renderer?.metalLabels != nil {
                         if !mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = true }
@@ -1823,7 +1898,8 @@ struct MapView: UIViewRepresentable {
                         CATransaction.commit()
                     }
                 }
-            } else if renderer?.isMotionAnimating == true {
+            case .motion:
+                needsMotionTail = true
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .glide)
                 velocity = .zero
                 if let mtk {
@@ -1835,8 +1911,8 @@ struct MapView: UIViewRepresentable {
                     updateTroops(fastPan: false)
                 }
                 requestAsyncMetalRedraw()
-            } else if renderer?.hasActiveGPUFx == true && controller.simDaysPerSecond > 0.001 {
-                // v16.10.0 低发热节拍：仅余纯大气/战场特效时降频至 15–30Hz（而非 120Hz 空转）；暂停后彻底休眠 0% GPU！
+            case .effect:
+                needsMotionTail = true
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .effect)
                 velocity = .zero
                 if let mtk {
@@ -1844,23 +1920,18 @@ struct MapView: UIViewRepresentable {
                     if mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
                 }
                 requestAsyncMetalRedraw()
-            } else if revealing {
+            case .reveal:
                 pace(l, to: .full)
-            } else if ambientActive {
-                pace(l, to: .ambient)
+            case .idle:
+                let tail = needsMotionTail
+                stopFrameLink()
                 velocity = .zero
-                requestAsyncMetalRedraw()
-            } else {
-                velocity = .zero
-                if needsFullLabelUpdate {
+                if !fingerDragging && needsFullLabelUpdate {
                     settleLabels()
                 } else {
                     if let mtk, mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
-                    if !controller.sheetOpen && !mapFrozenForSheet {
-                        requestAsyncMetalRedraw()
-                    }
+                    if tail { requestAsyncMetalRedraw(force: true) }
                 }
-                link?.invalidate(); link = nil; appliedFrameRange = nil
             }
         }
 
@@ -1883,6 +1954,7 @@ struct MapView: UIViewRepresentable {
         func sync() {
             // 严格代次隔离：已过期旧世界视图绝不消费新世界的任何状态、军队、墨晕或地图更新。
             guard worldID == controller.activeWorldID, renderer != nil else { return }
+            guard !presentationSuspended else { pendingFlushAfterSheet = true; return }
             if mapFrozenForSheet != controller.sheetCoversMap || (controller.sheetOpen || controller.modalOpen) != sheetThrottled {
                 applySheetState()
             }
@@ -2074,7 +2146,6 @@ struct MapView: UIViewRepresentable {
                         } else if !controller.sheetOpen {
                             updateTroops()
                         }
-                        if renderer?.isAnimating == true { startLink() }
                     } else {
                         syncTroopVisibility(reveal: renderer?.reveal ?? 0)
                     }
@@ -2083,7 +2154,6 @@ struct MapView: UIViewRepresentable {
             if controller.washes != shownWashes || controller.washEpoch != shownWashEpoch {
                 shownWashes = controller.washes; shownWashEpoch = controller.washEpoch
                 renderer?.setWashes(shownWashes, epoch: shownWashEpoch)
-                if !controller.sheetOpen && !mapFrozenForSheet && renderer?.isAnimating == true { startLink() }
                 dirty = true
             }
             if controller.viewLabels != shownViewLabels {
@@ -2125,7 +2195,6 @@ struct MapView: UIViewRepresentable {
                     renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
                     effects.set(shownEffects)
                     effects.alpha = controller.reveal >= 1 ? 1 : 0
-                    if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUFx == true { startLink() }
                     dirty = true
                 }
             }
@@ -2293,7 +2362,6 @@ struct MapView: UIViewRepresentable {
                 return
             }
 
-            if ambientActive && link == nil { startLink() }
             let effTrailing = controller.sheetTrailingFraction
             let effBottom = effTrailing > 0.05 ? 0.0 : (controller.sheetBottomFraction > 0.05 ? controller.sheetBottomFraction : (controller.sheetOpen ? 0.50 : 0.0))
             if let f = controller.focus, f.id != focusID {
@@ -2408,7 +2476,7 @@ struct MapView: UIViewRepresentable {
                 lastSimPaused = nowPaused
                 syncWeather()
             }
-            if (renderer?.reveal ?? 0) >= 0.99, (renderer?.isMotionAnimating == true || (renderer?.hasActiveGPUFx == true && controller.simDaysPerSecond > 0.001)), link == nil {
+            if link == nil, (renderer?.reveal ?? 0) >= 0.99, contentDemand() != .idle {
                 startLink()
             }
             if dirty { requestAsyncMetalRedraw() }
@@ -2443,8 +2511,11 @@ struct MapView: UIViewRepresentable {
                 controller.submittedWorldID = worldID
                 controller.firstSubmitAt = t
             }
-            if lastFrame > 0, t - lastFrame < 0.25 { stats.record(seconds: t - lastFrame) }
-            lastFrame = t
+            // A single async draw can start a label fade or material transition.
+            if link == nil, canPresent, contentDemand() != .idle { startLink() }
+            if let interval = submissionClock.interval(at: t, continuous: (link != nil || drift != nil) && canPresent) {
+                stats.record(seconds: interval)
+            }
             if !metrics.isHidden, t - lastReport > 0.5 {
                 lastReport = t
                 let report = stats.summary()
@@ -2458,9 +2529,12 @@ struct MapView: UIViewRepresentable {
         func stop() {
             for obs in thermalObservers { NotificationCenter.default.removeObserver(obs) }
             thermalObservers.removeAll()
+            for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
+                NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            }
             sheetSettleWork?.cancel(); sheetSettleWork = nil
-            link?.invalidate(); link = nil; appliedFrameRange = nil
-            drift?.invalidate(); drift = nil
+            stopFrameLink()
+            stopDrift()
             mtk?.presentsWithTransaction = false
             weather.setPaused(true)
             effects.setPaused(true)
@@ -2475,7 +2549,8 @@ struct MapView: UIViewRepresentable {
         private var drift: CADisplayLink?
         private var driftFrame = 0
         private func startDrift() {
-            guard drift == nil, !controller.sheetOpen, !mapFrozenForSheet else { return }
+            guard drift == nil, canPresent, controller.drifting, !controller.sheetOpen,
+                  controller.revealClock == nil || controller.revealDone, driftTarget(1 / 30) != camera else { return }
             let proxy = WeakDisplayLinkProxy(owner: self) { [weak self] l in
                 self?.driftStep(l)
             }
@@ -2483,19 +2558,26 @@ struct MapView: UIViewRepresentable {
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 36, preferred: 30)
             l.add(to: .main, forMode: .common); drift = l
         }
+        private func driftTarget(_ dt: Double) -> MapCamera {
+            camera.panned(dx: -3 * dt, dy: 0).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+        }
         private func driftStep(_ l: CADisplayLink) {
-            guard controller.drifting else {
-                drift?.invalidate(); drift = nil
+            guard l === drift else { l.invalidate(); return }
+            guard controller.drifting, canPresent, !controller.sheetOpen,
+                  controller.revealClock == nil || controller.revealDone else {
+                stopDrift()
                 scheduleClearPresentsWithTransactionIfIdle()
                 return
             }
-            // 弹窗覆盖主页（新建世界/设置/卷宗等）或开卷主时钟正在绘制时，暂缓背景漂移，释放主线程与 GPU。
-            if controller.sheetOpen || mapFrozenForSheet || (controller.revealClock != nil && !controller.revealDone) { return }
-            driftFrame &+= 1
             let rawDt = l.targetTimestamp - l.timestamp
-            let dt = rawDt.isFinite ? min(0.05, max(0.0, rawDt)) : (1.0 / 30.0)
-            let prev = camera
-            let next = prev.panned(dx: -3.0 * dt, dy: 0)
+            let dt = rawDt.isFinite && rawDt > 0 ? min(0.05, rawDt) : (1.0 / 30.0)
+            let next = driftTarget(dt)
+            guard next != camera else {
+                stopDrift()
+                if needsFullLabelUpdate { settleLabels() }
+                return
+            }
+            driftFrame &+= 1
             // 绝大多数漂移帧走 O(visible) 纯平移快路径并与 Metal 同事务原子上屏；每 16 帧重排一次新入镜国名。
             set(next, skipLabels: false, fastPan: driftFrame % 16 != 0)
         }

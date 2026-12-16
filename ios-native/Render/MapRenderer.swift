@@ -184,7 +184,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 某顶点此刻显示的陆地颜色（CI 逐帧记录用）。
     func displayedLand(_ v: Int, at t: Float) -> SIMD3<Float> { landFade.shown(v, at: t) }
     /// CI 测量：整帧编码、战争晕染编码、GPU 执行、实际上屏间隔、易主重着色（毫秒）。
-    final class FrameProbe { var encode = [Double](), wash = [Double](), gpu = [Double](), presented = [Double](), recolor = [Double](); var lastPresent: CFTimeInterval = 0 }
+    final class FrameProbe {
+        var encode = [Double](), wash = [Double](), gpu = [Double](), presented = [Double](), recolor = [Double]()
+        var drawableWait = [Double](), cpuDraw = [Double](), encodeEndToPresent = [Double]()
+        var lastPresent: CFTimeInterval = 0
+        var saturated = 0, unordered = 0, missingDrawable = 0
+        var screenHz = 0
+    }
     static var frameProbe: FrameProbe?
     /// 战争晕染：GPU 墨场（Render/Ink.swift）与易主扫色（Render/Wash.swift）。
     let sweepPipeline: MTLRenderPipelineState
@@ -642,8 +648,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v38.0.2 增量局部国界缓存（只重算易主州相邻边界段，交战换旗不再全图重扫边界）。
     var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
     /// v38.0.7 / v38.1.4 真实海上领土、战略商路/补给线与 GPU 战箭三缓冲持久化显存池（帧内 0 次 device.makeBuffer）。
-    let inFlightSemaphore = DispatchSemaphore(value: 3)
-    var redrawPending = false
+    let submissions = FrameSubmissionGate()
     var sampledGesture: CFTimeInterval?
     func recordGesture(_ time: CFTimeInterval) {
         if sampledGesture == nil { sampledGesture = time }
@@ -2456,7 +2461,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || (showArmies && armyFramePending) || hasActivePathMotions || fading || (marchInk.animating(at: combatClock.phase) && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || (showArmies && (chasing || (!armySprites.isEmpty && armyFramePending) || hasActivePathMotions)) || fading || (marchInk.animating(at: combatClock.phase) && simDaysPerSecond > 0.001) || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []

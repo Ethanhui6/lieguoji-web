@@ -1,0 +1,165 @@
+import Foundation
+
+/// CPU-only display-link and draw-request counters. UIKit callbacks, presentation and GPU
+/// work are not measured. The companion script extracts old and new MapView.step verbatim.
+final class CADisplayLink {
+    let timestamp = 0.0
+    var targetTimestamp = 1.0 / 120
+    var valid = true
+    func invalidate() { valid = false }
+}
+enum CATransaction {
+    static func begin() {}
+    static func setDisableActions(_ inactive: Bool) {}
+    static func commit() {}
+}
+func CACurrentMediaTime() -> Double { 1 }
+final class FrameFixture {
+    final class Surface {
+        var window: Int? = 1, metalLabels: Int? = 1, pinnedFrameTime: Double?
+        var enableSetNeedsDisplay = true, presentsWithTransaction = false
+        var isMotionAnimating = false, hasActiveGPUFx = false
+        var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
+        var reveal = 1.0
+        func draw() { preconditionFailure("Only the asynchronous Metal label path is exercised here.") }
+    }
+    struct Controller {
+        var sheetOpen = false, simDaysPerSecond = 0.0, drifting = true
+        var revealClock: Int?, revealDone = false
+    }
+    enum Pace { case full, sheetHalf, glide, effect, ambient }
+    var mtk: Surface? = Surface(), renderer: Surface? = Surface()
+    var controller = Controller(), camera = MapCamera(centerX: 800, centerY: 450, scale: 12)
+    let bounds = 0.1...40.0, mapSize = (1600.0, 900.0), viewport = (390.0, 844.0), scrollEdgeMargin = 26.0
+    var animation: (from: MapCamera, to: MapCamera, start: Double, duration: Double)?
+    var pendingCamera: MapCamera?, pendingPurePan = false, firstGestureSample: Double?
+    var link: CADisplayLink?, drift: CADisplayLink?, appliedFrameRange: Int?
+    var linkPace = Pace.full, driftFrame = 0, velocity = CGPoint.zero
+    var mapFrozenForSheet = false, isFlinging = false, fingerDragging = false, isDrawingInline = false
+    var overlayTransformActive = false, deferredTroopsUpdate = false, ambientActive = false
+    var canPresent: Bool { !mapFrozenForSheet && mtk?.window != nil }
+    var needsMotionTail = false, needsFullLabelUpdate = false
+    var submissionClock = MapSubmissionClock()
+    var callbacks = 0, draws = 0, settled = 0, revealing = false
+
+    func requestAsyncMetalRedraw(force: Bool = false) { draws += 1 }
+    func pace(_ l: CADisplayLink, to next: Pace) { linkPace = next }
+    func updateTroops(fastPan: Bool) {}
+    func commitGestureSample() { firstGestureSample = nil }
+    func scheduleClearPresentsWithTransactionIfIdle() {}
+    func startLink() { if link == nil && canPresent { link = CADisplayLink() } }
+    func advanceReveal() -> Bool { if revealing { draws += 1 }; return revealing }
+    func settleLabels(cameraOverride: MapCamera? = nil) {
+        settled += 1
+        needsFullLabelUpdate = false
+        if let cameraOverride { camera = cameraOverride }
+    }
+    func set(_ value: MapCamera, sync: Bool = false, skipLabels: Bool = false, fastPan: Bool = false) {
+        camera = value.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+        draws += 1
+    }
+    func run(_ ticks: Int, legacy: Bool, drifting: Bool = false) {
+        for _ in 0..<ticks {
+            guard let l = drifting ? drift : link, l.valid else { break }
+            callbacks += 1
+            if drifting { legacy ? oldDriftStep(l) : driftStep(l) }
+            else { legacy ? oldStep(l) : step(l) }
+        }
+    }
+}
+
+@main enum MapFrameDemandProbe {
+    static func check(_ name: String, holding: Bool, playing: Bool, motion: Bool, effects: Bool,
+                      before: (Int,Int), after: (Int,Int)) {
+        for legacy in [true,false] {
+            let f = FrameFixture()
+            f.fingerDragging = holding
+            f.controller.simDaysPerSecond = playing ? 1 : 0
+            f.renderer?.isMotionAnimating = motion
+            f.renderer?.hasActiveGPUFx = effects
+            f.startLink()
+            f.run(240, legacy: legacy)
+            let expected = legacy ? before : after
+            precondition((f.callbacks, f.draws) == expected, "\(name) legacy=\(legacy) \(f.callbacks) \(f.draws)")
+            if !legacy && motion {
+                f.renderer?.isMotionAnimating = false
+                f.run(240, legacy: false)
+                precondition(f.callbacks == 241 && f.draws == 241 && f.link == nil)
+            }
+        }
+        print("\(name) ticks=\(before.0)->\(after.0) redraws=\(before.1)->\(after.1)")
+    }
+    static func main() {
+        check("stationary", holding: true, playing: false, motion: false, effects: false,
+              before: (240,0), after: (1,0))
+        check("pausedFX", holding: true, playing: false, motion: false, effects: true,
+              before: (240,240), after: (1,0))
+        check("staticWake", holding: false, playing: false, motion: false, effects: false,
+              before: (1,1), after: (1,0))
+        check("manualMotion", holding: true, playing: false, motion: true, effects: false,
+              before: (240,240), after: (240,240))
+        check("march", holding: false, playing: true, motion: true, effects: false,
+              before: (240,240), after: (240,240))
+        check("battle", holding: false, playing: true, motion: false, effects: true,
+              before: (240,240), after: (240,240))
+
+        for legacy in [true,false] {
+            let d = FrameFixture()
+            d.drift = CADisplayLink()
+            d.drift?.targetTimestamp = 1.0 / 30
+            d.camera.centerX = 2000
+            d.camera = d.camera.clamped(map: d.mapSize, viewport: d.viewport, margin: d.scrollEdgeMargin)
+            d.run(240, legacy: legacy, drifting: true)
+            precondition((d.callbacks, d.draws) == (legacy ? (240,240) : (1,0)))
+        }
+        let moving = FrameFixture()
+        moving.drift = CADisplayLink()
+        moving.run(240, legacy: false, drifting: true)
+        precondition(moving.draws == 240 && moving.camera.centerX > 800)
+        print("edgeDrift ticks=240->1 redraws=240->0 liveDrift=240")
+
+        let f = FrameFixture()
+        f.fingerDragging = true
+        let start = f.camera
+        for step in 1...12 {
+            f.pendingCamera = start.panned(dx: Double(step), dy: 0)
+            f.wakeForGesture()
+            precondition(f.draws == 1 && f.camera == start.panned(dx: 1, dy: 0))
+        }
+        f.run(1, legacy: false)
+        precondition(f.draws == 2 && f.pendingCamera == nil && f.camera == start.panned(dx: 12, dy: 0))
+        f.needsFullLabelUpdate = true
+        f.run(240, legacy: false)
+        precondition(f.link == nil && f.settled == 0 && f.needsFullLabelUpdate)
+        f.pendingCamera = start.panned(dx: 13, dy: 1)
+        f.wakeForGesture()
+        precondition(f.draws == 3 && f.camera == start.panned(dx: 13, dy: 1))
+        f.fingerDragging = false
+        f.run(240, legacy: false)
+        precondition(f.link == nil && f.settled == 1)
+        f.startLink()
+        f.mapFrozenForSheet = true
+        f.run(240, legacy: false)
+        precondition(f.link == nil)
+        f.mapFrozenForSheet = false
+        f.revealing = true
+        f.startLink()
+        f.run(240, legacy: false)
+        precondition(f.draws == 243)
+        print("firstSample=immediate coalesced=11 wakeAfterHold=true settle=1 frozenTicks=1 revealDraws=240")
+
+        var clock = MapSubmissionClock(), stats = FrameStatistics()
+        for (time, running) in [(0.0,true),(0.01,true),(0.36,true),(300.0,false),(900.0,true),(900.02,true)] {
+            if let delta = clock.interval(at: time, continuous: running) { stats.record(seconds: delta) }
+        }
+        clock.reset()
+        precondition(clock.interval(at: 1000, continuous: true) == nil)
+        let report = stats.summary()
+        precondition(stats.samples.count == 3 && abs(report.peakMS - 350) < 0.0001 && report.over50 == 1)
+        for (level, value) in [120,120,60,48].enumerated() {
+            precondition(Energy.adaptiveGlideFPS(preferred: 120, highSpeed: false, interactive: true, thermalLevel: level) == value)
+            precondition(Energy.adaptiveGlideFPS(preferred: 30, highSpeed: false, interactive: true, thermalLevel: level) == 30)
+        }
+        print("samples=\(stats.samples.count) peakMs=\(report.peakMS) over50=\(report.over50) idleGapExcluded=true thermalChecks=8")
+    }
+}

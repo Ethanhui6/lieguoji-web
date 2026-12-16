@@ -167,15 +167,25 @@ enum ShotTour {
         }
         @MainActor func frame(_ name: String, _ scale: Double) async {
             let meter = HitchMeter()
+            let probe = MapRenderer.FrameProbe()
+            let prior = MapRenderer.frameProbe
+            let startScale = c.cameraScale?()?.scale
+            let thermal = ProcessInfo.processInfo.thermalState.rawValue
+            MapRenderer.frameProbe = probe
             meter.start()
             if let current = c.cameraScale?(), current.scale > 0 {
                 c.zoom(scale / current.scale)
             }
             await wait(1.15)
             let timing = meter.measure()
+            MapRenderer.frameProbe = prior
             if let camera = c.renderer?()?.camera {
-                positions.append(["name": name, "x": camera.centerX, "y": camera.centerY,
-                                  "scale": camera.scale, "link": timing])
+                var row: [String: Any] = ["name": name, "x": camera.centerX, "y": camera.centerY,
+                                          "scale": camera.scale, "link": timing,
+                                          "thermalStart": thermal, "requestedHz": c.play.mapFPS,
+                                          "renderer": Self.renderReport(probe)]
+                if let startScale { row["fromScale"] = startScale }
+                positions.append(row)
             }
             await shoot(name)
         }
@@ -1435,6 +1445,11 @@ enum ShotTour {
             row["perCycle"] = zip(starts, ends).map { meter.summary(from: $0.0, to: $0.1) }
             row["open"] = zip(starts, closes).map { meter.summary(from: $0.0, to: $0.1) }
             row["close"] = zip(closes, ends).map { meter.summary(from: $0.0, to: $0.1) }
+            // The display-link measures main-thread callbacks. An occluded map
+            // intentionally stops drawing and cannot measure the sheet's presentation.
+            row["callbackOpen"] = zip(starts, closes).map { meter.pacing(from: $0.0, to: $0.1) }
+            row["callbackClose"] = zip(closes, ends).map { meter.pacing(from: $0.0, to: $0.1) }
+            row["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
             row["scene"] = name
             row["cycles"] = 3
             rows.append(row)
@@ -1610,6 +1625,24 @@ enum ShotTour {
     }
     /// Main-thread frame gaps on the display link: average, 95th percentile, worst, and how many over
     /// 50 ms (a visible hitch).
+    @MainActor static func renderReport(_ probe: MapRenderer.FrameProbe) -> [String: Any] {
+        func distribution(_ values: [Double]) -> [String: Any] {
+            FramePacingReport.stats(intervals: values, refreshHz: 0)
+        }
+        // Stages overlap. Do not sum their percentiles. Preserve missing device
+        // samples as null, including simulators without a presented timestamp.
+        return [
+            "drawableWaitMs": distribution(probe.drawableWait),
+            "cpuDrawToEncodeEndMs": distribution(probe.cpuDraw),
+            "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
+            "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),
+            "presentation": FramePacingReport.stats(intervals: probe.presented, refreshHz: probe.screenHz),
+            "saturated": probe.saturated, "missingDrawable": probe.missingDrawable,
+            "unorderedPresentations": probe.unordered, "thermalEnd": ProcessInfo.processInfo.thermalState.rawValue,
+            "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled
+        ]
+    }
+
     @MainActor final class HitchMeter: NSObject {
         private var link: CADisplayLink?, last: CFTimeInterval = 0, gaps: [Double] = []
         func start() {
@@ -1617,6 +1650,11 @@ enum ShotTour {
             let l = CADisplayLink(target: self, selector: #selector(tick(_:))); l.add(to: .main, forMode: .common); link = l
         }
         @objc private func tick(_ l: CADisplayLink) { if last > 0 { gaps.append((l.timestamp - last) * 1000) }; last = l.timestamp }
+        func pacing(from start: Int, to end: Int) -> [String: Any] {
+            // The callback cadence may be selected by iOS. Do not assign
+            // presentation deadlines or a tenfold score to these samples.
+            FramePacingReport.stats(intervals: Array(gaps[start..<end]), refreshHz: 0)
+        }
         var count: Int { gaps.count }
         func finish() { link?.invalidate(); link = nil }
         func measure() -> [String: Double] {

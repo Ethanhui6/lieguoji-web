@@ -82,6 +82,7 @@ extension ShotTour {
                                               "over50ms": Double(s.filter { $0 > 50 }.count), "over33ms": Double(s.filter { $0 > 33.4 }.count)]
             var out = [String: Any]()
             out["callbackGapMs"] = callback
+            if let probe { out["renderer"] = ShotTour.renderReport(probe) }
             out["encodeMs"] = stats(probe?.encode ?? []); out["washEncodeMs"] = stats(probe?.wash ?? []); out["gpuMs"] = stats(probe?.gpu ?? [])
             out["presentGapMs"] = stats(probe?.presented ?? []); out["recolorMs"] = stats(probe?.recolor ?? [])
             out["colourReversals"] = colours.values.map(Self.reversals).reduce(0, +)

@@ -19,7 +19,8 @@ struct CombatOverview {
     private(set) var labels = [Label]()
 
     mutating func arrange(_ marks: [Marker], camera: MapCamera, viewport: CGSize,
-                          enabled: Bool, highLoad: Bool, now: Double) {
+                          enabled: Bool, highLoad: Bool, now: Double,
+                          blocked: (CGRect) -> Bool = { _ in false }) {
         labels.removeAll(keepingCapacity: true)
         projected.removeAll(keepingCapacity: true)
         sources.removeAll(keepingCapacity: true)
@@ -39,10 +40,10 @@ struct CombatOverview {
             let point = CGPoint(x: p.x, y: p.y)
             if !distant {
                 let title = mark.caption(camera: camera)
-                if let rect = layout.place(anchor: point, title: title) {
+                if let rect = layout.place(anchor: point, title: title, blocked: blocked) {
                     labels.append(Label(index: i, title: title, rect: rect))
                 } else if mark.role == .contact, title != mark.title,
-                          let rect = layout.place(anchor: point, title: mark.title) {
+                          let rect = layout.place(anchor: point, title: mark.title, blocked: blocked) {
                     // At a crowded screen edge keep the short contact cue.
                     labels.append(Label(index: i, title: mark.title, rect: rect))
                 }
@@ -72,7 +73,7 @@ struct CombatOverview {
             case .outcome: title = mark.breakthrough ? "突破" : mark.title
             case .contact: title = mark.title
             }
-            if let rect = layout.place(anchor: projected[slot].point, title: title) {
+            if let rect = layout.place(anchor: projected[slot].point, title: title, blocked: blocked) {
                 labels.append(Label(index: i, title: title, rect: rect))
             }
         }

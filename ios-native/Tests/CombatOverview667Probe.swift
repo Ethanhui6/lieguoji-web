@@ -19,6 +19,24 @@ import Foundation
         let siege = Marker(key: "s", x: 800, y: 450, title: "城防余 37%", role: .siege)
         let retreat = Marker(key: "r", x: 865, y: 555, title: "退却", heading: SIMD2(1,0), role: .retreat)
         let push = Marker(key: "b", x: 735, y: 345, title: "突破·退却", expires: 12, breakthrough: true)
+        var pressure = ContactPressure()
+        require(pressure.title == nil)
+        pressure.add(encircled: true, cutSupply: false)
+        pressure.add(encircled: true, cutSupply: true)
+        require(pressure.title == "受围 · 断粮" && pressure.summary == "受围 2 支 · 断粮 1 支")
+        require(ContactPressure.summary(encircled: -1, cutSupply: 0) == nil)
+        let busy = Marker(key: "pressure", x: 800, y: 450, title: pressure.title!, role: .contact)
+        for lens in [near, far] {
+            overview.arrange([busy], camera: lens, viewport: size, enabled: true, highLoad: false, now: 9)
+            let occupied = overview.labels[0].rect
+            overview.arrange([busy], camera: lens, viewport: size, enabled: true, highLoad: false, now: 9,
+                             blocked: { occupied.intersects($0) })
+            require(overview.labels.count == 1 && !occupied.intersects(overview.labels[0].rect))
+            overview.arrange([busy], camera: lens, viewport: size, enabled: true, highLoad: false, now: 9,
+                             blocked: { _ in true })
+            require(overview.labels.isEmpty)
+        }
+        print("PASS separate supply and encirclement, badge avoidance at near/far and fully blocked view")
         let sparse = [push, siege, retreat]
         require(push.departure(at: 10)!.delay > 1.75)
         require(abs(push.departure(at: 11.9)!.offset - 0.14) < 0.0001)

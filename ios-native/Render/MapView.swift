@@ -485,6 +485,7 @@ struct MapView: UIViewRepresentable {
             renderer?.setReveal(initialReveal)
             mtkView.delegate = renderer
             renderer?.captureView = mtkView
+            effects.badgeSource = renderer?.metalLabels
             if let renderer, renderer.metalLabels != nil {
                 renderer.surface.configure(mtkView, beforeEncoding: { [weak self] in
                     self?.consumeGestureForDrawable()
@@ -2675,6 +2676,7 @@ struct MapView: UIViewRepresentable {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
             refreshOutlineControls()
+            effects.reconcileCombatLabels()
             let gpu = renderer?.submissions.takeGPUCost(at: t) ?? 0
             controller.recordMapFrame(at: t, drawSeconds: drawSeconds, gpuSeconds: gpu,
                                       interactive: link != nil && linkPace == .full && cameraInteractive && !mapFrozenForSheet,

@@ -21,6 +21,7 @@ struct MapEffects: Equatable {
         /// Troops on each side, for the strength bar over the fight.
         var leftTroops = 0, rightTroops = 0
         var closeTitle: String?
+        var pressure: String?
         /// v12.0.0 有效综合战力（兵力×科技×工业×空优×兵种）：交锋条按真实战力比而非纯人头比分割！
         var leftPower: Double = 0, rightPower: Double = 0
         /// 显著装备/科技/空优代差（v38.9.7：去除刺眼红底方块，改为战力条微标 + 近景无底宣纸描边小字）。
@@ -132,6 +133,9 @@ final class EffectsView: UIView {
     private var latestEffects = MapEffects()
     private var combatMarkers = [BattleFeedback.Marker]()
     private var overview = CombatOverview()
+    weak var badgeSource: MetalLabelRenderer?
+    private var positionedAgainst: MetalLabelRenderer.TroopFrame?
+    private var displacedByBadge = false
     private var combatLabels = [String: CATextLayer]()
     private var fadingUntil = [String: Double]()
     private var expiryDeadline: Double?
@@ -1237,11 +1241,13 @@ final class EffectsView: UIView {
             marks.append(contentsOf: incoming.retreats)
             // Reuse the collision-aware status layer, including when combat
             // animation is off. A live reading survives a pause without a timer.
-            for b in incoming.battles where policy.staticContacts || b.closeTitle != nil {
-                marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y,
-                                   title: b.key.hasPrefix("s") ? "海战" : "交锋",
-                                   minimumScale: policy.staticContacts ? 0 : BattleFeedback.Marker.contactDetailScale,
-                                   role: .contact, closeTitle: b.closeTitle))
+            for b in incoming.battles where policy.staticContacts || b.closeTitle != nil || b.pressure != nil {
+                let title = b.pressure ?? (b.key.hasPrefix("s") ? "海战" : "交锋")
+                var detail = b.closeTitle
+                if let alert = b.pressure, let reading = detail { detail = alert + " · " + reading }
+                let minimum = policy.staticContacts || b.pressure != nil ? 0 : BattleFeedback.Marker.contactDetailScale
+                marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y, title: title,
+                                   minimumScale: minimum, role: .contact, closeTitle: detail))
             }
         }
         combatMarkers = marks
@@ -1256,6 +1262,20 @@ final class EffectsView: UIView {
         }
     }
 
+    // UIKit can lay out the battle callouts before the map finishes
+    // submitting its badges. Only reconsider labels affected by the new grid.
+    func reconcileCombatLabels() {
+        guard showCombatStatus, !combatMarkers.isEmpty, let camera else { return }
+        let frame = badgeSource?.combatObstacles
+        guard frame != positionedAgainst else { return }
+        if let frame, frame.camera != camera || frame.viewport != viewport { return }
+        if displacedByBadge || (frame != nil && overview.labels.contains(where: { badgeSource?.overlapsTroops($0.rect) == true })) {
+            positionCombatMarkers(camera, viewport: viewport)
+        } else {
+            positionedAgainst = frame
+        }
+    }
+
     private func positionCombatMarkers(_ camera: MapCamera, viewport: CGSize) {
         guard !combatMarkers.isEmpty || !combatLabels.isEmpty else { return }
         CATransaction.begin()
@@ -1264,8 +1284,17 @@ final class EffectsView: UIView {
         var keep = Set<String>()
         let now = CACurrentMediaTime()
         let animate = !highLoadCombat && !Energy.hot && !isPaused && combatPresentation.animate
+        let frame = badgeSource?.combatObstacles
+        let grid = frame?.camera == camera && frame?.viewport == viewport ? badgeSource : nil
+        positionedAgainst = grid == nil ? nil : frame
+        var displaced = false
         overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
-                         highLoad: highLoadCombat, now: now)
+                         highLoad: highLoadCombat, now: now) { rect in
+            guard grid?.overlapsTroops(rect) == true else { return false }
+            displaced = true
+            return true
+        }
+        displacedByBadge = displaced
         for label in overview.labels {
             let mark = combatMarkers[label.index]
             let title = label.title, rect = label.rect

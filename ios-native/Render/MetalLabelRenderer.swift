@@ -2303,6 +2303,14 @@ final class MetalLabelRenderer {
         troopOccupiedGrid.insert(.init(minX: left, maxX: right, minY: top, maxY: bottom))
     }
 
+    var combatObstacles: TroopFrame? { hasTroopBadges ? troopFrame : nil }
+
+    func overlapsTroops(_ rect: CGRect) -> Bool {
+        let area = rect.insetBy(dx: -2, dy: -2)
+        return troopOccupiedGrid.overlaps(.init(minX: Float(area.minX), maxX: Float(area.maxX),
+                                                 minY: Float(area.minY), maxY: Float(area.maxY)))
+    }
+
     func troopGroup(at point: CGPoint, camera: MapCamera, viewport: CGSize) -> [String]? {
         guard hasTroopBadges, let frame = troopFrame, camera == frame.camera, viewport == frame.viewport,
               frame.glyphGeneration == troopGlyphCache.generation,

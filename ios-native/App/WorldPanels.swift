@@ -555,6 +555,12 @@ private struct ProvinceFrontDetail: View {
                     Text(movements(side)).font(Theme.label).foregroundStyle(Theme.ink2)
                         .multilineTextAlignment(stack ? .leading : .trailing)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let pressure = ContactPressure.summary(encircled: side.encircledCount,
+                                                              cutSupply: side.cutSupplyCount) {
+                        Text(pressure).font(Theme.label).foregroundStyle(Theme.danger)
+                            .multilineTextAlignment(stack ? .leading : .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }

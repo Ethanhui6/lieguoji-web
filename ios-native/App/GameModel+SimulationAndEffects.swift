@@ -1181,9 +1181,15 @@ extension GameModel {
             if let p = ends[key] { battle.ax = p.0; battle.ay = p.1; battle.bx = p.2; battle.by = p.3 }
             if let s, let f = fighters[key] {
                 var left = FrontStrength(), right = FrontStrength()
+                var pressure = ContactPressure()
                 var twoSides = s.0 != s.1
                 for (i, n) in f {
                     let a = state.armies[i]
+                    // The dictionary contains each army only once, even if
+                    // it has several opponents on this front.
+                    if a.troops > 0, a.status == "fighting", a.embarked != true, a.reorganizing != true {
+                        pressure.add(encircled: a.encircled == true, cutSupply: a.supplyState == "cut")
+                    }
                     // Match a continuing combatant only. No estimates for
                     // reinforcements, changed indices, retreats or old saves.
                     var prior: Int?
@@ -1212,6 +1218,7 @@ extension GameModel {
                         battle.rightPower += effP
                     }
                 }
+                if !controller.replayLocked, controller.play.showBattleFloats { battle.pressure = pressure.title }
                 if twoSides, !controller.replayLocked, controller.play.showBattleFloats,
                    let first = battle.left, let second = battle.right {
                     battle.closeTitle = FrontStrength.caption(

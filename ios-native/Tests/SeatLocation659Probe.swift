@@ -150,7 +150,7 @@ import Foundation
                         pitch: MapCamera.tabletopPitch(at: scale)).clamped(map: size, viewport: vp, margin: 26)
                     let from = MapCamera(centerX: opening.centerX, centerY: opening.centerY, scale: current)
                     let flight = MapCameraFlight(from: from, to: target, start: 0, duration: spotlight ? 0.72 : 0.48,
-                                                 zoomAnchor: nil, tabletop: true)
+                                                 zoomAnchor: nil, tabletop: true, viewport: vp, bounds: bounds)
                     for step in 0...20 {
                         precondition(flight.sample(Double(step) / 20, viewport: vp, bounds: bounds).isValid)
                     }

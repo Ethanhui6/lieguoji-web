@@ -93,6 +93,7 @@ struct MapView: UIViewRepresentable {
         private let floats = UIView()
         private let troops = TroopLabelsView()
         private var shownEffects = MapEffects()
+        private var battleViewport: (camera: MapCamera, size: CGSize)?
         private var shownRevision = -1
         private var shownTerritoryDeltaRevision: UInt64 = 0
         private var shownMaritimeOverlayKey: String = ""
@@ -596,6 +597,7 @@ struct MapView: UIViewRepresentable {
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
                 self.applySheetState()
             }
+            controller.cameraInFlight = { [weak self] in self?.animation != nil }
             controller.cameraScale = { [weak self] in
                 guard let self, let renderer = self.renderer else { return (0, 0) }
                 return (renderer.camera.scale, self.bounds.lowerBound)
@@ -832,15 +834,21 @@ struct MapView: UIViewRepresentable {
             }
             return cameraGesture(g) && cameraGesture(other)
         }
+        private func yieldDirectorToTouch() {
+            controller.lastUserTouchTime = CACurrentMediaTime()
+            // A covered or suspended view may not consume its queue for more
+            // than 12 seconds. Retire exactly the outstanding automatic request.
+            if let id = controller.directorFocusID, controller.focusPoint?.id == id { focusPointID = id }
+        }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
                 pressStart = capturePress(at:touch.location(in:mtk))
             }
             // Any new touch stops a fling or a camera animation, as in Maps, and defers director cruise.
-            controller.lastUserTouchTime = CACurrentMediaTime()
+            yieldDirectorToTouch()
             let wasMovingOverlay = isFlinging || animation != nil || overlayCanvas.transform != .identity
             stopMotion()
-            if wasMovingOverlay && !panning && !pinching {
+            if wasMovingOverlay && !fingerDragging {
                 settleLabels()
             }
             return true
@@ -954,6 +962,45 @@ struct MapView: UIViewRepresentable {
             }
             lastClipMaskRect = clipRect
         }
+        /// The canvas only contains labels near its last layout. A valid affine
+        /// transform alone cannot reveal a distant label that was never laid out.
+        private func canReuseOverlay(_ t: MapOverlayProjection.Transform, viewport: CGSize) -> Bool {
+            let limit = min(120, Double(min(viewport.width, viewport.height)) * 0.25)
+            // Zooming out also exposes content outside the previous canvas.
+            let gapX = max(0, 1 - t.a) * Double(viewport.width) * 0.5
+            let gapY = max(0, 1 - t.d) * Double(viewport.height) * 0.5
+            return abs(t.tx) + gapX <= limit && abs(t.ty) + gapY <= limit
+        }
+        private func needsBattleSelection(camera: MapCamera, viewport: CGSize) -> Bool {
+            guard let old = battleViewport else { return true }
+            if camera == old.camera && viewport == old.size { return false }
+            let now = (width: Double(viewport.width), height: Double(viewport.height))
+            let then = (width: Double(old.size.width), height: Double(old.size.height))
+            // EffectsView.set keeps a 120-point margin. Project the four new
+            // corners back into that selection, including heading and pitch.
+            for corner in 0..<4 {
+                let world = camera.toWorld(x: corner & 1 == 0 ? 0 : now.width,
+                                           y: corner & 2 == 0 ? 0 : now.height, viewport: now)
+                let p = old.camera.toScreen(x: world.x, y: world.y, viewport: then)
+                if p.x <= -120 || p.x >= then.width + 120 || p.y <= -120 || p.y >= then.height + 120 {
+                    return true
+                }
+            }
+            return false
+        }
+        private func layoutBattleEffects(camera: MapCamera, viewport: CGSize, changed: Bool = false) {
+            // Reposition before selection so a deferred update uses the camera
+            // at the destination. Only persistent layers need a new selection
+            // after a long flight. Events retain their original IDs and expiry.
+            effects.update(camera: camera, viewport: viewport)
+            let localized = !shownEffects.battles.isEmpty || !shownEffects.sieges.isEmpty ||
+                !shownEffects.blockades.isEmpty || !shownEffects.landings.isEmpty ||
+                (shownWarArrows && !EffectsView.useMetalCoreFX && !shownEffects.arrows.isEmpty)
+            if changed || (localized && needsBattleSelection(camera: camera, viewport: viewport)) {
+                effects.set(shownEffects)
+                battleViewport = (camera, viewport)
+            }
+        }
         private func applyOverlays(skipLabels: Bool, purePan: Bool, fastGesture: Bool, camera clamped: MapCamera, viewport vpSize: CGSize, clipRect: CGRect, fullBounds: CGRect) {
             guard let renderer else { return }
             let resized = lastOverlayFullBounds != fullBounds
@@ -973,7 +1020,8 @@ struct MapView: UIViewRepresentable {
             // 旋转、尺寸变化及松手精排仍走下面的完整布局。
             if fastGesture && !skipLabels, !resized,
                let anchor = overlayAnchorCamera ?? lastOverlayCamera,
-               let t = MapOverlayProjection.transform(from: anchor, to: clamped) {
+               let t = MapOverlayProjection.transform(from: anchor, to: clamped),
+               canReuseOverlay(t, viewport: vpSize) {
                 overlayAnchorCamera = anchor
                 overlayCanvas.transform = CGAffineTransform(a: CGFloat(t.a), b: CGFloat(t.b),
                                                             c: CGFloat(t.c), d: CGFloat(t.d),
@@ -988,17 +1036,17 @@ struct MapView: UIViewRepresentable {
             overlayAnchorCamera = fastGesture ? clamped : nil
             lastOverlayCamera = clamped
 
+            if !skipLabels { needsFullLabelUpdate = fastGesture }
             if !skipLabels, let labels, labels.alpha > 0.01 {
-                if purePan {
+                if purePan && !fastGesture && !resized {
                     labels.repositionVisible(camera: clamped, viewport: vpSize, mapRect: clipRect)
                     needsFullLabelUpdate = true
                 } else {
                     labels.update(camera: clamped, viewport: vpSize, mapRect: clipRect)
-                    needsFullLabelUpdate = false
                 }
             }
             if !skipLabels && effects.alpha > 0.01 {
-                effects.update(camera: clamped, viewport: vpSize)
+                layoutBattleEffects(camera: clamped, viewport: vpSize)
             }
             if !skipLabels && renderer.reveal >= 0.99 {
                 updateTroops(fastPan: purePan)
@@ -1062,6 +1110,14 @@ struct MapView: UIViewRepresentable {
         private func settleLabels(cameraOverride: MapCamera? = nil) {
             // A stopped finger can already have put the link to sleep. Commit the sharp frame here.
             let endedGesture = controller.isInteracting
+            if endedGesture { yieldDirectorToTouch() }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            // sync() checks the actual canvas transform. Reset it before consuming
+            // the deferred state, even when a paused world will never tick again.
+            let wasTransformed = overlayCanvas.transform != .identity
+            if wasTransformed { overlayCanvas.transform = .identity }
             controller.isInteracting = false
             renderer?.metalLabels?.isInteracting = false
             labels?.setInteracting(false)
@@ -1092,13 +1148,8 @@ struct MapView: UIViewRepresentable {
             if let renderer, !mapFrozenForSheet {
                 updateLens(for: renderer, viewport: viewport)
             }
-            if !mapFrozenForSheet && (endedGesture || overlayCanvas.transform != .identity || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
+            if !mapFrozenForSheet && (endedGesture || wasTransformed || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
                 syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: true)
-            } else if overlayCanvas.transform != .identity {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                overlayCanvas.transform = .identity
-                CATransaction.commit()
             }
             if !mapFrozenForSheet && !controller.highSpeed {
                 syncWeather()
@@ -1315,7 +1366,7 @@ struct MapView: UIViewRepresentable {
                 pendingCamera = nil
                 pendingPurePan = false
                 commitGestureSample()
-                if t != .zero && animation?.zoomAnchor != nil { stopMotion() }
+                if t != .zero && animation != nil { stopMotion() }
                 if canPresent { panMotion.release(rawVelocity, at: now, allowAfter: allowFlingAfter) }
                 else { panMotion.stop() }
                 if isFlinging {
@@ -1689,9 +1740,16 @@ struct MapView: UIViewRepresentable {
             t.scale = min(bounds.upperBound, max(bounds.lowerBound, t.scale))
             let source = zoomAnchor == nil ? camera : gestureCamera
             let start = source.isValid ? source : MapCamera.cover(map: mapSize, viewport: viewport)
-            animation = MapCameraFlight(from: start, to: t.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin),
-                                        start: CACurrentMediaTime(), duration: max(0.05, duration),
-                                        zoomAnchor: zoomAnchor, tabletop: usesTabletop)
+            let end = t.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+            if UIAccessibility.isReduceMotionEnabled {
+                stopMotion()
+                pendingCamera = nil
+                set(end, sync: true)
+                return
+            }
+            animation = MapCameraFlight(from: start, to: end, start: CACurrentMediaTime(),
+                                        duration: max(0.05, duration), zoomAnchor: zoomAnchor,
+                                        tabletop: usesTabletop, viewport: viewport, bounds: bounds)
             panMotion.stop()
             startLink()
         }
@@ -1717,7 +1775,7 @@ struct MapView: UIViewRepresentable {
         }
         private func wakeForGesture() {
             guard canPresent, let pending = pendingCamera else { return }
-            if animation?.zoomAnchor != nil { stopMotion() }
+            if animation != nil { stopMotion() }
             if pending == camera {
                 pendingCamera = nil
                 pendingPurePan = false
@@ -1877,10 +1935,9 @@ struct MapView: UIViewRepresentable {
             if let a = animation {
                 pace(l, to: .full)
                 let x = max(0, min(1, (CACurrentMediaTime() - a.start) / max(0.001, a.duration)))
-                let eased = x < 0.5 ? 4 * x * x * x : 1 - pow(-2 * x + 2, 3) / 2
                 let done = x >= 1
                 if done { animation = nil }
-                let targetCam = a.sample(eased, viewport: viewport, bounds: bounds)
+                let targetCam = a.sample(x, viewport: viewport, bounds: bounds)
                 if done {
                     settleLabels(cameraOverride: targetCam)
                 } else {
@@ -2223,7 +2280,7 @@ struct MapView: UIViewRepresentable {
                     effects.showArrows = wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
                     renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
-                    effects.set(shownEffects)
+                    layoutBattleEffects(camera: camera, viewport: mtk?.bounds.size ?? .zero, changed: true)
                     effects.alpha = controller.reveal >= 1 ? 1 : 0
                     dirty = true
                 }
@@ -2326,7 +2383,7 @@ struct MapView: UIViewRepresentable {
                     let airMode = controller.display.airRouteMode ?? "contrail"
                     let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air") || airMode == "full"
                     renderer.setAirOverlay(bases: controller.airbases, sorties: controller.airSorties, selectedProvince: controller.selectedProvince, emphasizeAir: emphasizeAir, mode: airMode)
-                    effects.set(shownEffects)
+                    layoutBattleEffects(camera: camera, viewport: mtk?.bounds.size ?? .zero, changed: true)
                     syncWaves()
                     syncWeather()
                 }
@@ -2466,7 +2523,8 @@ struct MapView: UIViewRepresentable {
             }
             if let f = controller.focusPoint, f.id != focusPointID {
                 focusPointID = f.id
-                if f.x.isFinite && f.y.isFinite && viewport.width > 0 && viewport.height > 0 {
+                let allowed = f.id != controller.directorFocusID || controller.allowsDirectorCruise(at: CACurrentMediaTime())
+                if allowed, f.x.isFinite && f.y.isFinite && viewport.width > 0 && viewport.height > 0 {
                     let scale = max(0.05, max(camera.scale, bounds.lowerBound * 7))
                     animate(to: MapCamera.focused(worldX: f.x, worldY: f.y, scale: scale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing, heading: usesTabletop && scale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: scale) : 0), duration: 0.52)
                 }

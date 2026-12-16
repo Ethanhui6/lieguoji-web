@@ -853,7 +853,7 @@ extension GameModel {
     private func maybeDirectorCruise(_ next: GameState) {
         guard playing, controller.play.directorCruise, !pageOpen, !replayActive, let map else { return }
         let now = CACurrentMediaTime()
-        guard now - controller.lastUserTouchTime > 12.0, now - lastDirectorCruiseTime > 7.0 else { return }
+        guard controller.allowsDirectorCruise(at: now), now - lastDirectorCruiseTime > 7.0 else { return }
         var targets = [(x: Double, y: Double)]()
         // 1. 最高戏剧性焦点：深陷合围断供的敌我军团（饺子圈绞杀）
         for a in next.armies where a.encircled == true && a.troops > 0 && a.x.isFinite && a.y.isFinite {
@@ -893,7 +893,7 @@ extension GameModel {
         let pick = targets[directorCruiseStep % targets.count]
         directorCruiseStep &+= 1
         if pick.x.isFinite && pick.y.isFinite {
-            controller.fly(x: pick.x, y: pick.y)
+            controller.flyForDirector(x: pick.x, y: pick.y)
         }
     }
 

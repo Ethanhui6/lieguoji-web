@@ -83,6 +83,14 @@ enum ShotTour {
         if acknowledged && name != "done" { lastAcknowledgedShot = name }
         return acknowledged
     }
+    @MainActor private static func settleFlight(_ controller: MapController, after delay: Double) async {
+        await wait(delay)
+        let deadline = CACurrentMediaTime() + 1.2
+        while !Task.isCancelled, controller.cameraInFlight?() == true, CACurrentMediaTime() < deadline {
+            await wait(0.016)
+        }
+    }
+
     static func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
     private static var crashTraceInstalled = false
@@ -163,7 +171,7 @@ enum ShotTour {
         report["peak"] = [summit.x, summit.y, Float(map.elevation[peak])]
         @MainActor func move(_ p: SIMD2<Float>) async {
             c.fly(x: Double(p.x), y: Double(p.y))
-            await wait(1.15)
+            await settleFlight(c, after: 1.15)
         }
         @MainActor func frame(_ name: String, _ scale: Double) async {
             let meter = HitchMeter()
@@ -322,7 +330,7 @@ enum ShotTour {
         }
         model.mapView = oldMode
         c.resetRequest = UUID()
-        await wait(0.9)
+        await settleFlight(c, after: 0.9)
     }
 
 
@@ -599,7 +607,7 @@ enum ShotTour {
             try? data.write(to: dir.appendingPathComponent("map-unrolled.json"), options: .atomic)
         }
         await shoot("04d-map-unrolled")
-        model.controller.resetRequest = UUID(); await wait(0.8)
+        model.controller.resetRequest = UUID(); await settleFlight(model.controller, after: 0.8)
         // 战争晕染（墨场）：行军、围城、守军、攻占的演示，逐帧记录与压力测量（App/WashTour.swift）。
         await washTour(model)
         show(nil); await wait(0.4)
@@ -754,7 +762,7 @@ enum ShotTour {
             let point = SIMD2<Float>(city.x, city.y)
             c.display.palaceNight = false
             c.fly(x: Double(city.x), y: Double(city.y))
-            await wait(1.1)
+            await settleFlight(c, after: 1.1)
             if let current = c.cameraScale?(), current.scale > 0 { c.zoom(34 / current.scale) }
             c.face(-0.43)
             let settle = Date().addingTimeInterval(2.5)
@@ -1544,7 +1552,7 @@ enum ShotTour {
         if let d = densest {
             model.controller.fly(x: d.x, y: d.y)
             await wait(2.2); await shoot("03b-colors-dense")
-            model.controller.resetRequest = UUID(); await wait(0.9)
+            model.controller.resetRequest = UUID(); await settleFlight(model.controller, after: 0.9)
         }
     }
 

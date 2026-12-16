@@ -29,6 +29,7 @@ import LieguojiCore
             seatSpotID = nil
             seats = nil
             focusPoint = nil
+            directorFocusID = nil
             focusNation = nil
             panAboveSheet = nil
             spotlight = nil
@@ -61,6 +62,7 @@ import LieguojiCore
             onSheet = nil
             onFramingRequest = nil
             cameraScale = nil
+            cameraInFlight = nil
             presentWheelProbe = nil
             nameFrame = nil
             renderer = nil
@@ -143,6 +145,7 @@ import LieguojiCore
     var unrollRequest = UUID() { didSet { onFramingRequest?() } }
     var onFramingRequest: (() -> Void)?
     /// The camera's scale now and the scale at which the whole map fits (CI checks the map can be unrolled).
+    var cameraInFlight: (() -> Bool)?
     var cameraScale: (() -> (scale: Double, fit: Double))?
     var replayCameraReturn: (world: UUID, camera: MapCamera)? {
         didSet { if replayCameraReturn != nil { scheduleSync() } }
@@ -452,6 +455,17 @@ import LieguojiCore
     /// Flies to a map point and zooms in (an army or fleet), the point above the sheet.
     var focusPoint: (x: Double, y: Double, id: UUID)? { didSet { scheduleSync() } }
     func fly(x: Double, y: Double) { focusPoint = (x, y, UUID()) }
+    // Sync is queued. A touch may arrive after the director asks for a flight
+    // but before the map sees it. Keep explicit player requests independent.
+    private(set) var directorFocusID: UUID?
+    func allowsDirectorCruise(at now: CFTimeInterval) -> Bool {
+        !isInteracting && now - lastUserTouchTime > 12
+    }
+    func flyForDirector(x: Double, y: Double) {
+        let id = UUID()
+        directorFocusID = id
+        focusPoint = (x, y, id)
+    }
     func zoom(_ factor: Double) { zoomRequest = (factor, UUID()) }
     /// 查看都城: the camera glides to the place, zooms in and a vermilion seal ring closes on it.
     var spotlight: (x: Double, y: Double, id: UUID)? { didSet { scheduleSync() } }

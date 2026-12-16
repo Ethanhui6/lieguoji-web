@@ -46,6 +46,7 @@ def source(ref):
         read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera"),
         read("Render/BattleViewport").replace("import LieguojiCore", ""),
         read("Render/MapFrameDemand"),
+        read("Render/SpringCameraKinematics") if not ref else "",
         read("Render/MapGestureMotion").replace("import LieguojiCore", "") if "MapPanMotion" in view else "",
         "var now = 10.0",
         section(fixture, "final class CADisplayLink", "    func run(").replace(

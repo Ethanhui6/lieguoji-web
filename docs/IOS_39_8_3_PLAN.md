@@ -14,8 +14,8 @@
 | **42.6.5 / 664** | 大局第一次打开国情、州郡和军队先看主要数据。读详情时不挤走手指下的内容。 | 反重力负责 DrawerInstantSnapshotCoordinator。Codex 管 NationSheet、ProvinceSheet、ArmySheets 和读取调度。 | 已本地提交 8056f180。25 项都城检查、转场回调重放、财政空值与重试、军牌和地图回归通过。原生触控、首帧和手机温耗待测。[范围与边界](PERF_DRAWERS_664.md)。 |
 | **42.6.6 / 665** | 画面仍在绘制时按钮和手势能响应，松手停在正确位置，导出不带旧图。 | 反重力负责 InteractiveRenderPacer。Codex 管 MapRenderer、DrawPass、MapView、导出及 ShotTour。 | 已本地提交 141e9463。八万次输入、单与双采样、旋转、异步转同步、末帧补画、导出过期与取消回归通过。Xcode、手机呈现与温耗待测。[结果和边界](PERF_DRAWABLE_665.md)。 |
 | **42.6.7 / 666** | 平移时复用相同的静态地形，缩放、变季和改地貌后仍清晰，停下不重复画军牌。 | 反重力负责 ViewportBackingCachePlanner。Codex 管地形合成、动态分层与军队刷新。 | 已本地提交 2aebe584。三张 120,120 格地图共 2,700 帧，三层提交量减少 44.1%。190 支静止军队 240 帧牌面一致。显存、呈现与热态待测。[测量边界](PERF_VIEWPORT_666.md)。 |
-| **42.6.8 / 667** | 缩远也能辨认围城、突破和撤退。近景保留方向、进度和战斗起落。 | 反重力负责 ScaleAdaptiveCombatBudget。Codex 管 MapEffects、BattleFeedback 与地图战况合成。 | 本地实现。近景城防和方向、远景三类优先提示、过期、屏外、异常坐标、密集镜头 480 帧避让、448 项战况组合及静止回归通过。动画观感与手机帧耗待验。 |
-| **42.6.9 / 668** | 跨区定位时平移与缩放协调，触碰能接手，末尾地名不突然跳动。 | 反重力负责 SpringCameraKinematics。Codex 管 MapView、MetalLabelRenderer 和减少动态效果。 | 待做。核对 30、60、120 Hz，打断、反向、边缘和最终坐标。 |
+| **42.6.8 / 667** | 缩远也能辨认围城、突破和撤退。近景保留方向、进度和战斗起落。 | 反重力负责 ScaleAdaptiveCombatBudget。Codex 管 MapEffects、BattleFeedback 与地图战况合成。 | 已本地提交 3ebf747。近景城防和方向、远景三类优先提示、过期、屏外、异常坐标、密集镜头 480 帧避让、448 项战况组合及静止回归通过。动画观感与手机帧耗待验。 |
+| **42.6.9 / 668** | 跨区定位时平移与缩放协调，触碰能接手，末尾地名不突然跳动。 | 反重力负责 SpringCameraKinematics。Codex 管 MapView、MetalLabelRenderer 和减少动态效果。 | 本地实现。216 条轨迹、三档倍率和三档采样、锚定、暂停落定、排队与长拖回归通过。手机触感待验。[镜头测量](PERF_FLIGHT_668.md)。 |
 | **42.7.0 / 669** | 减少部队途中无故改派。被围又无路的部队能看出受困原因和断粮情况。 | 反重力负责 ArmyOrderExplanationModel。Codex 管 ArmyOrders、OperationalAI、后勤与年度实局核验。 | 待做。重放华沙第 188–225 日，分别计改令、折返、断粮与失联军日，禁止瞬移补给。 |
 | **42.7.1 / 670** | 山脊、河谷和渡口在近景能看清落点，过河提示能对应实际地点。 | 反重力负责 NearfieldTerrainSemanticCatalog。Codex 管地物坐标、底图与通行规则核对。 | 待做。逐条核实位置、适用年代和水陆关系，缺坐标不补假点。 |
 | **42.7.2 / 671** | 日本、欧洲与世界地图按时代展示当地地标，点开可读来历。 | 反重力负责 CulturalLandmarkCatalogView。Codex 管资料来源、投影、年代筛选与触控。 | 待做。日本战国、欧洲与世界分别复测区域图。区分现代岸线与历史资料。 |

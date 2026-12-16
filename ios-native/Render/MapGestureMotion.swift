@@ -56,8 +56,8 @@ struct MapPanMotion {
     }
 }
 
-/// Only zoom gestures pin a world point. Long-distance focus and replay
-/// requests retain the existing arc and orientation interpolation.
+/// Pin a world point for explicit zoom gestures. Other flights coordinate
+/// translation with the available field of view on the same clock.
 struct MapCameraFlight {
     let from: MapCamera
     let to: MapCamera
@@ -66,12 +66,44 @@ struct MapCameraFlight {
     let zoomAnchor: CGPoint?
     let tabletop: Bool
 
+    private let motion: SpringCameraKinematics?
+
+    init(from: MapCamera, to: MapCamera, start: Double, duration: Double, zoomAnchor: CGPoint?,
+         tabletop: Bool, viewport: (width: Double, height: Double), bounds: ClosedRange<Double>) {
+        self.from = from
+        self.to = to
+        self.start = start
+        self.zoomAnchor = zoomAnchor
+        self.tabletop = tabletop
+        let plan = zoomAnchor == nil ? SpringCameraKinematics(
+            distance: hypot(to.centerX - from.centerX, to.centerY - from.centerY),
+            viewport: CGSize(width: viewport.width, height: viewport.height),
+            fromScale: from.scale, toScale: to.scale, bounds: bounds, requested: duration) : nil
+        self.motion = plan
+        self.duration = plan?.duration ?? duration
+    }
+
     func sample(_ t: Double, viewport: (width: Double, height: Double),
                 bounds: ClosedRange<Double>) -> MapCamera {
-        guard let anchor = zoomAnchor else { return MapCamera.arcInterpolate(from, to, t, bounds: bounds) }
         if t <= 0 { return from }
-        if t >= 1 { return to }
-        let factor = exp(log(to.scale / from.scale) * t)
+        if !t.isFinite || t >= 1 { return to }
+        if let motion {
+            let pose = motion.sample(t)
+            var value = MapCamera.interpolate(from, to, pose.progress)
+            value.scale = min(bounds.upperBound, max(bounds.lowerBound, pose.scale))
+            if tabletop {
+                // Flatten the board as we pull away. Preserve manually tilted
+                // endpoints, so interruption never changes the first pose.
+                let k = pose.progress
+                let offset = (from.pitch - MapCamera.tabletopPitch(at: from.scale)) * (1 - k)
+                    + (to.pitch - MapCamera.tabletopPitch(at: to.scale)) * k
+                value = value.oriented(heading: value.heading, pitch: MapCamera.tabletopPitch(at: value.scale) + offset)
+            }
+            return value
+        }
+        guard let anchor = zoomAnchor else { return to }
+        let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+        let factor = exp(log(to.scale / from.scale) * eased)
         return from.zoomed(by: factor, anchorX: Double(anchor.x), anchorY: Double(anchor.y),
                            viewport: viewport, bounds: bounds, tabletop: tabletop)
     }

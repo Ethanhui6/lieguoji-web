@@ -89,7 +89,7 @@ import LieguojiCore
             let world = initial.toWorld(x: Double(p.x), y: Double(p.y), viewport: vp)
             for factor in [2.0, 0.5] {
                 let end = initial.zoomed(by: factor, anchorX: Double(p.x), anchorY: Double(p.y), viewport: vp, bounds: bounds, tabletop: tabletop)
-                let flight = MapCameraFlight(from: initial, to: end, start: 0, duration: 0.38, zoomAnchor: p, tabletop: tabletop)
+                let flight = MapCameraFlight(from: initial, to: end, start: 0, duration: 0.38, zoomAnchor: p, tabletop: tabletop, viewport: vp, bounds: bounds)
                 var worst = 0.0
                 for i in 0...120 {
                     let value = flight.sample(Double(i) / 120, viewport: vp, bounds: bounds)
@@ -103,12 +103,18 @@ import LieguojiCore
         let pending = start.panned(dx: 40, dy: 0)
         let target = pending.zoomed(by: 2, anchorX: vp.width / 2, anchorY: vp.height / 2, viewport: vp, bounds: bounds)
         let next = MapCameraFlight(from: pending, to: target, start: 1, duration: 0.3,
-                                   zoomAnchor: CGPoint(x: vp.width / 2, y: vp.height / 2), tabletop: false)
+                                   zoomAnchor: CGPoint(x: vp.width / 2, y: vp.height / 2), tabletop: false, viewport: vp, bounds: bounds)
         precondition(next.sample(0.1, viewport: vp, bounds: bounds).centerX == pending.centerX)
         let far = MapCamera(centerX: 200, centerY: 275, scale: 20)
-        let flight = MapCameraFlight(from: start, to: far, start: 0, duration: 0.6, zoomAnchor: nil, tabletop: true)
-        for t in [0.0, 0.2, 0.5, 0.7, 1] {
-            precondition(flight.sample(t, viewport: vp, bounds: bounds) == MapCamera.arcInterpolate(start, far, t, bounds: bounds))
+        let flight = MapCameraFlight(from: start, to: far, start: 0, duration: 0.6, zoomAnchor: nil, tabletop: true, viewport: vp, bounds: bounds)
+        precondition(flight.sample(0, viewport: vp, bounds: bounds) == start)
+        precondition(flight.sample(1, viewport: vp, bounds: bounds) == far)
+        var previous = start
+        for i in 1...120 {
+            let current = flight.sample(Double(i) / 120, viewport: vp, bounds: bounds)
+            precondition(current.isValid && bounds.contains(current.scale))
+            precondition(abs(current.centerX - far.centerX) <= abs(previous.centerX - far.centerX) + 1e-9)
+            previous = current
         }
         print("Pending drag and long-distance arc OK")
     }

@@ -18,6 +18,7 @@ function body(source, start, end) {
 const stepEnd = '        // MARK: SwiftUI → map';
 const driftEnd = '\n    }\n}';
 const code = [
+    readFileSync('ios-native/Render/SpringCameraKinematics.swift', 'utf8'),
     readFileSync('ios-native/Render/MapGestureMotion.swift', 'utf8').replace('import LieguojiCore', ''),
     'import Foundation\nextension FrameFixture {',
     body(now, 'stopMotion(', '        private func wakeForGesture(').split('\n')[0],

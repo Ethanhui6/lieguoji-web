@@ -129,7 +129,7 @@ enum PerfLog {
     static let stages = FrameStageProfiler()
     private static var lines = [String]()
     private static let start = Date()
-    static func record(frameMs: Double, lowFPS: Double, sim: String) {
+    static func record(frameMs: Double, lowFPS: Double, sim: String, gestureColumns: String?) {
         let thermal: String
         switch ProcessInfo.processInfo.thermalState {
         case .nominal: thermal = "正常"
@@ -140,13 +140,14 @@ enum PerfLog {
         }
         let t = Date().timeIntervalSince(start)
         let stageInfo = stages.summaryLine()
-        lines.append(String(format: "%.1f\t%.2f\t%.0f\t%@\t%@\t%d\t%@", t, frameMs, lowFPS, thermal, sim.trimmingCharacters(in: .whitespaces), Energy.level, stageInfo))
+        lines.append(String(format: "%.1f\t%.2f\t%.0f\t%@\t%@\t%d\t%@", t, frameMs, lowFPS, thermal, sim.trimmingCharacters(in: .whitespaces), Energy.level, stageInfo)
+                     + "\t" + (gestureColumns ?? "\t\t\t\t"))
         if lines.count > 2000 { lines.removeFirst(lines.count - 2000) }
     }
     static var isEmpty: Bool { lines.isEmpty }
     /// 写成临时文本文件，供分享导出。
     static func export() -> URL? {
-        let head = "秒\t绘制间隔ms\t1%低帧fps\t发热\t推演\t节能等级\t分段P50/P95\n"
+        let head = "秒\t绘制间隔ms\t1%低帧fps\t发热\t推演\t节能等级\t分段P50/P95\t屏幕上限Hz\t手势上屏间隔数\t超预算ms每秒\t手势输入帧数\t首个手势回调到上屏P95ms\n"
         let tail = "\n\n" + stages.reportTable() + "\n"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪性能日志-\(Int(Date().timeIntervalSince1970)).tsv")
         do { try (head + lines.joined(separator: "\n") + tail).write(to: url, atomically: true, encoding: .utf8); return url } catch { return nil }

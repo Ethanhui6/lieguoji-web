@@ -699,6 +699,7 @@ struct MapView: UIViewRepresentable {
                 sheetThrottled = true
 
                 if controller.sheetCoversMap {
+                    interruptGestureTiming()
                     sheetMapRefresh.cancel()
                     renderer?.invalidateSurface()
                     // A static camera can still be waiting for its final drawable.
@@ -815,6 +816,7 @@ struct MapView: UIViewRepresentable {
             }
             presentationSuspended = suspended
             if suspended {
+                interruptGestureTiming()
                 sheetMapRefresh.cancel()
                 renderer?.invalidateSurface(release: true)
                 mapFrozenForSheet = true
@@ -1326,6 +1328,11 @@ struct MapView: UIViewRepresentable {
         private var specialDragMode: Bool {
             controller.terrainBrush || controller.paintNation != nil || controller.boxSelecting
         }
+        private func interruptGestureTiming() {
+            firstGestureSample = nil
+            renderer?.sampledGesture = nil
+            renderer?.gestureReadout?.interrupt()
+        }
         private func sampleGesture() {
             if firstGestureSample == nil { firstGestureSample = CACurrentMediaTime() }
         }
@@ -1378,6 +1385,7 @@ struct MapView: UIViewRepresentable {
             }
             // UIKit 的中心在增减手指时会突变。两指平移先交给 pan，pinch 识别后只由 pinch 处理。
             if g.state == .began {
+                interruptGestureTiming()
                 rebasePan = false
                 panMotion.resetTranslation()
                 allowFlingAfter = 0
@@ -1462,6 +1470,7 @@ struct MapView: UIViewRepresentable {
             }
             guard controller.interactive, usesTabletop, !pressing, gestureCamera.scale >= 6, g.numberOfTouches == 2 else { return }
             if !rotating {
+                renderer?.gestureReadout?.interrupt()
                 rotating = true
                 turned = false
                 stopMotion()
@@ -1491,6 +1500,7 @@ struct MapView: UIViewRepresentable {
             if (g.state == .began || g.state == .changed) && (!p.x.isFinite || !p.y.isFinite) { return }
             switch g.state {
             case .began:
+                interruptGestureTiming()
                 stopMotion()
                 if !specialDragMode {
                     rebasePan = true
@@ -1798,6 +1808,7 @@ struct MapView: UIViewRepresentable {
             if UIAccessibility.isReduceMotionEnabled {
                 stopMotion()
                 pendingCamera = nil
+                interruptGestureTiming()
                 set(end, sync: true)
                 return
             }
@@ -1812,6 +1823,7 @@ struct MapView: UIViewRepresentable {
             !mapFrozenForSheet && mtk?.window != nil && worldID == controller.activeWorldID
         }
         private func stopFrameLink() {
+            renderer?.gestureReadout?.interrupt()
             link?.invalidate(); link = nil; appliedFrameRange = nil
             needsMotionTail = false
             if drift == nil { submissionClock.reset() }
@@ -2122,7 +2134,7 @@ struct MapView: UIViewRepresentable {
                 pinching = false
                 pendingCamera = nil
                 pendingPurePan = false
-                firstGestureSample = nil
+                interruptGestureTiming()
                 rebasePan = false
                 controller.isInteracting = false
             }
@@ -2526,6 +2538,23 @@ struct MapView: UIViewRepresentable {
                 dirty = true
             }
             metrics.isHidden = !controller.showMetrics
+            #if !targetEnvironment(simulator)
+            if controller.showMetrics {
+                let hz = mtk?.window?.windowScene?.screen.maximumFramesPerSecond ?? DisplayScreenMetrics.maximumFramesPerSecond
+                if renderer?.gestureReadout?.hz != hz {
+                    renderer?.gestureReadout = MapRenderer.GestureReadout(hz: hz, active: { [weak self] in
+                        self?.interactiveGestureActive == true
+                    }, refresh: { [weak self] readout in
+                        guard let self, self.renderer?.gestureReadout === readout, self.canPresent,
+                              !self.presentationSuspended, self.controller.isSyncOwner(self, worldID: self.worldID),
+                              self.controller.showMetrics else { return }
+                        self.updateMetrics(at: CACurrentMediaTime())
+                    })
+                }
+            } else {
+                renderer?.gestureReadout = nil
+            }
+            #endif
 
             let effTrailing = controller.sheetTrailingFraction
             let effBottom = effTrailing > 0.05 ? 0.0 : (controller.sheetBottomFraction > 0.05 ? controller.sheetBottomFraction : (controller.sheetOpen ? 0.50 : 0.0))
@@ -2637,6 +2666,7 @@ struct MapView: UIViewRepresentable {
                worldID == controller.activeWorldID, renderer != nil, viewport.width > 0, viewport.height > 0 {
                 controller.replayCameraReturn = nil
                 pendingCamera = nil
+                interruptGestureTiming()
                 stopMotion()
                 set(request.camera, sync: true)
             }
@@ -2702,13 +2732,20 @@ struct MapView: UIViewRepresentable {
                 stats.record(seconds: interval)
             }
             if !metrics.isHidden, t - lastReport > 0.5 {
-                lastReport = t
-                let report = stats.summary()
-                metrics.text = String(format: "  均值 %.1f · P95 %.1f · P99 %.1f ms  \n  峰值 %.1f ms · 超 50 ms 共 %d 次  \n  1%% low %.0f fps · 连续绘制间隔  ",
-                                      report.meanMS, report.p95MS, report.p99MS, report.peakMS, report.over50, report.lowFPS)
-                    + (controller.simText.isEmpty ? "" : "\n" + controller.simText)
-                PerfLog.record(frameMs: report.meanMS, lowFPS: report.lowFPS, sim: controller.simText)
+                updateMetrics(at: t)
             }
+        }
+
+        private func updateMetrics(at t: CFTimeInterval) {
+            lastReport = t
+            let report = stats.summary()
+            let gesture = renderer?.gestureReadout?.read()
+            metrics.text = String(format: "  均值 %.1f · P95 %.1f · P99 %.1f ms  \n  峰值 %.1f ms · 超 50 ms 共 %d 次  \n  1%% low %.0f fps · 连续绘制间隔  ",
+                                  report.meanMS, report.p95MS, report.p99MS, report.peakMS, report.over50, report.lowFPS)
+                + (gesture?.text ?? "")
+                + (controller.simText.isEmpty ? "" : "\n" + controller.simText)
+            PerfLog.record(frameMs: report.meanMS, lowFPS: report.lowFPS, sim: controller.simText,
+                           gestureColumns: gesture?.columns)
         }
 
         func stop() {

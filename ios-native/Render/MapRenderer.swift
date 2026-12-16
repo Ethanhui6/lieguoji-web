@@ -194,6 +194,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var saturated = 0, interactionDeferrals = 0, unordered = 0, missingDrawable = 0
         var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
         var reliefInLand = 0, reliefOverlay = 0
+        var gestureToPresent = [Double]()
         var screenHz = 0
     }
     static var frameProbe: FrameProbe?
@@ -692,6 +693,57 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         confirmedCapture = nil
         surface.invalidate(release: release)
     }
+    /// Allocated only for the optional device readout. Interrupted gestures
+    /// never contribute an interval across an idle wait or a covered map.
+    @MainActor final class GestureReadout {
+        let hz: Int
+        private var window = FrameBudgetTelemetry()
+        private(set) var segment: UInt64 = 0
+        private var dirty = false
+        private var scheduled = false
+        private var text = ""
+        let active: () -> Bool
+        let refresh: (GestureReadout) -> Void
+
+        init(hz: Int, active: @escaping () -> Bool, refresh: @escaping (GestureReadout) -> Void) {
+            self.hz = max(1, hz)
+            self.active = active
+            self.refresh = refresh
+        }
+        func interrupt() { segment &+= 1 }
+
+        func presented(at time: Double, input: Double?, segment: UInt64) {
+            window.record(presented: time, input: input, budgetMs: 1000 / Double(hz), segment: segment)
+            dirty = true
+            guard !scheduled else { return }
+            scheduled = true
+            // The last presentation can arrive after the draw link has stopped.
+            // Update the label only. Never wake Metal for the metrics overlay.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                if self.dirty { self.refresh(self) }
+            }
+        }
+
+        func read() -> (text: String, columns: String?) {
+            guard dirty else { return (text, nil) }
+            dirty = false
+            let stats = window.summary()
+            text = ""
+            if let p95 = stats.inputP95Ms {
+                text = String(format: "\n  首个手势回调到上屏 P95 %.1f 毫秒 · %d 帧  ", p95, stats.inputs)
+            }
+            if let excess = stats.excessMsPerSecond {
+                text += String(format: "\n  屏幕上限 %d Hz · 每秒超出 %.1f 毫秒  ", hz, excess)
+            }
+            let fields = [String(hz), String(stats.intervals),
+                          stats.excessMsPerSecond.map { String(format: "%.2f", $0) } ?? "",
+                          String(stats.inputs), stats.inputP95Ms.map { String(format: "%.2f", $0) } ?? ""]
+            return (text, fields.joined(separator: "\t"))
+        }
+    }
+    var gestureReadout: GestureReadout?
     var sampledGesture: CFTimeInterval?
     func recordGesture(_ time: CFTimeInterval) {
         if sampledGesture == nil { sampledGesture = time }

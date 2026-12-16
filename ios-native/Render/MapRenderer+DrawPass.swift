@@ -892,6 +892,7 @@ extension MapRenderer {
             }
             #if !targetEnvironment(simulator)
             probe.pendingPresentation += 1
+            let gestureStart = sampledGesture
             drawable.addPresentedHandler { [weak probe] d in
                 let t = d.presentedTime
                 DispatchQueue.main.async { [weak probe] in
@@ -900,22 +901,40 @@ extension MapRenderer {
                     guard t.isFinite && t > 0 else { return }
                     guard t > probe.lastPresent else { probe.unordered += 1; return }
                     if t >= encodedAt { probe.encodeEndToPresent.append((t - encodedAt) * 1000) }
+                    if let gestureStart, gestureStart > 0, t >= gestureStart {
+                        probe.gestureToPresent.append((t - gestureStart) * 1000)
+                    }
                     if probe.lastPresent > 0 { probe.presented.append((t - probe.lastPresent) * 1000) }
                     probe.lastPresent = t
                 }
             }
             #endif
         }
-        if let sample = sampledGesture {
+        let inputSample = sampledGesture
+        if let sample = inputSample {
             sampledGesture = nil
             PerfLog.stages.record(.gestureToSubmit, ms: (CACurrentMediaTime() - sample) * 1000)
-            #if !targetEnvironment(simulator)
-            drawable.addPresentedHandler { presented in
-                let time = presented.presentedTime
-                if time > 0 { PerfLog.stages.record(.gestureToPresent, ms: (time - sample) * 1000) }
-            }
-            #endif
         }
+        #if !targetEnvironment(simulator)
+        // Include every presented frame of the gesture and its glide. Touch
+        // events can arrive less frequently than display refreshes.
+        let readout = gestureReadout.flatMap { inputSample != nil || $0.active() ? $0 : nil }
+        if inputSample != nil || readout != nil {
+            let segment = readout?.segment ?? 0
+            drawable.addPresentedHandler { [weak readout] presented in
+                let time = presented.presentedTime
+                guard time.isFinite, time > 0 else { return }
+                if let inputSample, inputSample > 0, inputSample <= time {
+                    PerfLog.stages.record(.gestureToPresent, ms: (time - inputSample) * 1000)
+                }
+                if let readout {
+                    DispatchQueue.main.async {
+                        readout.presented(at: time, input: inputSample, segment: segment)
+                    }
+                }
+            }
+        }
+        #endif
         if let id = captureRequest, confirmedCapture?.id != id || confirmedCapture?.camera != camera {
             let painted = camera
             let pixels = view.drawableSize

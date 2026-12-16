@@ -556,6 +556,14 @@ enum ShotTour {
         await shoot("03a-landscape-base")
         model.controller.display.landscapeBase = savedBase
         await wait(0.85)
+        // Measure before any wall-clock-driven simulation. A setup with no
+        // opening armies still runs the original four-scene check after play.
+        let openingPanels = !model.playing && model.state?.armies.isEmpty == false
+        if openingPanels {
+            await profilePausedPanels(model, show: show, phase: "opening")
+            show(nil)
+            await wait(0.9)
+        }
         await checkWarRules(model)
         await checkColors(model)
         await checkNamePlacement(model)
@@ -613,8 +621,10 @@ enum ShotTour {
         show(nil); await wait(0.4)
         model.pause(saving: false)
         await captureQuickWheel(model)
-        await profilePausedPanels(model, show: show)
-        show(nil); await wait(0.9)
+        if !openingPanels {
+            await profilePausedPanels(model, show: show, phase: "afterPlay")
+            show(nil); await wait(0.9)
+        }
         views(true); await wait(1.0); await shoot("07-views"); views(false); await wait(0.6)
         let nation = model.state?.nations.indices.max { (model.state?.nations[$0].provinces ?? 0) < (model.state?.nations[$1].provinces ?? 0) } ?? 0
         let liveArmy = model.state?.armies.firstIndex { $0.troops > 0 && $0.status != "destroyed" } ?? 0
@@ -1418,7 +1428,7 @@ enum ShotTour {
 
     /// Keep one world frozen across all panel measurements. Saving is outside the measured window;
     /// the before/after bytes ensure a background tail or an inspection query did not change it.
-    @MainActor private static func profilePausedPanels(_ model: GameModel, show: (Panel?) -> Void) async {
+    @MainActor private static func profilePausedPanels(_ model: GameModel, show: (Panel?) -> Void, phase: String) async {
         let deadline = Date().addingTimeInterval(15)
         var stable = 0, day = -1
         while Date() < deadline, stable < 3 {
@@ -1489,7 +1499,7 @@ enum ShotTour {
             hash.update(data: db.dynamicPayload)
             return hash.finalize().map { String(format: "%02x", $0) }.joined()
         }()
-        let report: [String: Any] = ["version": 2, "frozen": frozen, "day": day, "endDay": engineDay,
+        let report: [String: Any] = ["version": 2, "phase": phase, "frozen": frozen, "day": day, "endDay": engineDay,
                                      "contentSHA256": stateDigest, "armies": model.state?.armies.count ?? 0,
                                      "worldSHA256": digest, "panels": rows]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys) {
@@ -1663,6 +1673,7 @@ enum ShotTour {
             "cpuDrawToEncodeEndMs": distribution(probe.cpuDraw),
             "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
             "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),
+            "gestureToPresentMs": distribution(probe.gestureToPresent),
             "presentation": FramePacingReport.stats(intervals: probe.presented, refreshHz: probe.screenHz),
             // Retain only actual Metal presentations for paired device runs.
             // A simulator or an occluded map may legitimately have none.

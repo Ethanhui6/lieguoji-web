@@ -448,7 +448,8 @@ public enum MapLODLayout {
     public static func placeTroopBadge(
         x: Float, y: Float, lift: Float, width: Float, height: Float,
         viewportWidth: Float, viewportHeight: Float,
-        cities: SpatialGrid, badges: inout SpatialGrid, extraTiers: Int = 0
+        cities: SpatialGrid, badges: inout SpatialGrid, extraTiers: Int = 0,
+        preferAbove: Bool = false
     ) -> Float? {
         let halfW = width * 0.5 + 1.5
         let halfH = height * 0.5 + 1.0
@@ -460,7 +461,8 @@ public enum MapLODLayout {
         let attempts = 2 + 2 * min(2, max(0, extraTiers))
         for side in 0..<attempts {
             let distance = lift + Float(side / 2) * (height + 4)
-            let dy = side.isMultiple(of: 2) ? distance : -distance
+            // 只沿用上一帧的方向，距离、碰撞和可点选区域都按本帧重算。
+            let dy = side.isMultiple(of: 2) != preferAbove ? distance : -distance
             let centerY = y + dy
             guard centerY >= halfH, centerY + halfH <= viewportHeight else { continue }
             let rect = ScreenRect(minX: x - halfW, maxX: x + halfW, minY: centerY - halfH, maxY: centerY + halfH)

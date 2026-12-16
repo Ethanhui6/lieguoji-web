@@ -777,7 +777,8 @@ extension MapRenderer {
 
             // 6.5. v14.0.0/v20.0.0 纯 Metal 都城/城名 + 120Hz 零延迟军牌兵力条（移除已弃用的每帧 160 军团 armyObstacles 投影空循环）
             if let ml = metalLabels {
-                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
+                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size,
+                              showSummits: chart && (mode == .terrain || (mode == .political && viewKey.isEmpty)))
                 if stage >= 0.99 && showArmies && showTroopBadges && !compactArmies && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(mapIconPoints)
                     let individuals = iconPx >= 15.8 && camera.scale >= 1.15
@@ -797,13 +798,14 @@ extension MapRenderer {
                             if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
                                 continue
                             }
-                            guard spriteBadgeCache.indices.contains(item.spriteIdx), let b = spriteBadgeCache[item.spriteIdx],
-                                  individuals || b.garrison != nil, !b.text.isEmpty else { continue }
                             let markerSize = item.sprite.selected ? iconPx * 1.3 : iconPx
                             let spread = item.spread * markerSize
                             let delta = camera.screenDelta(Double(item.pos.x - cx), Double(item.pos.y - cy))
                             let sx = w * 0.5 + Float(delta.x) + spread.x
                             let sy = h * 0.5 + Float(delta.y) + spread.y
+                            ml.reserveTroopMarker(x: sx, y: sy, size: markerSize, viewport: size)
+                            guard spriteBadgeCache.indices.contains(item.spriteIdx), let b = spriteBadgeCache[item.spriteIdx],
+                                  individuals || b.garrison != nil, !b.text.isEmpty else { continue }
                             guard sx >= 15.5, sx + 15.5 <= w, sy >= 0, sy <= h else { continue }
                             if totals, let g = b.garrison, let province = item.sprite.cityProvince {
                                 ml.troopLayout.add(.init(index: scratchTroopBadges.count, nation: item.sprite.nation,

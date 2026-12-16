@@ -26,11 +26,12 @@ def source(root):
         read(geo + "MapCamera.swift"), read(geo + "MapLODLayout.swift"),
         symbol(read(geo + "MapPalette.swift"), "public struct RGB:"),
         read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
-        read("Render/TroopGlyphCache.swift"), STUBS,
+        read("Render/TroopGlyphCache.swift"), read("Render/MetalLabelTerrain.swift"), STUBS,
         symbol(labels, "struct TroopBadgeInput {"),
         symbol(labels, "struct TroopFrame:"),
         symbol(labels, "private func resetCityTextGrid(").replace("private func", "func"),
         symbol(labels, "func clearTroopBadges("), symbol(labels, "func beginTroopPass("),
+        symbol(labels, "func reserveTroopMarker("),
         symbol(labels, "private struct RegionalRun").replace("private struct", "struct"),
         symbol(labels, "private func visibleRanges(").replace("private func", "func"),
         symbol(labels, "private func drawBuffer("),
@@ -72,6 +73,8 @@ final class MetalLabelRenderer {
     var missing: Character?
     var cityTextGrid = MapLODLayout.SpatialGrid()
     var troopOccupiedGrid = MapLODLayout.SpatialGrid(cellSize: 36)
+    var singleBadgeHits: [(rect: CGRect, key: String)] = []
+    var aboveLastFrame = Set<String>(), aboveThisFrame = Set<String>()
     var troopLayout = TroopSummaryLayout()
     var revealAlpha: Float = 1
     var log = [Float]()
@@ -134,6 +137,14 @@ final class MapRenderer {
     var armySprites: [ArmySprite] = []
     var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
     func currentVisibleWorldRect(paddingMultiplier: Double) -> CGRect { projections += 1; return .null }
+    // Each rendered plate is followed by its track and bar. Sample the actual
+    // submitted centre, not a duplicate of the layout's lift/priority logic.
+    func pillCenter(_ index: Int) -> CGPoint {
+        let v = encoder.drawn, i = index * 30
+        let anchor = camera.toScreen(x: Double(v[i]), y: Double(v[i+1]),
+                                     viewport: (Double(lastViewportSize.width), Double(lastViewportSize.height)))
+        return CGPoint(x: anchor.x + Double(v[i+2]), y: anchor.y + Double(v[i+3]))
+    }
     func add(_ a: ArmySprite, x: Float, y: Float = 0) {
         lastEvaluatedSprites.append((armySprites.count, a, SIMD2(x,y), .zero))
         armySprites.append(a)
@@ -160,6 +171,9 @@ r.add(.init(army: 3, key: "d", fighting: true), x: 65)
 r.frame()
 let tap = CGPoint(x: 200, y: 270)
 precondition(ml.log == [-65,65,0])
+precondition(r.renderedTroopGroup(at: r.pillCenter(0))?.map(\.key) == ["c"])
+precondition(r.renderedTroopGroup(at: r.pillCenter(1))?.map(\.key) == ["d"])
+precondition(r.renderedTroopGroup(at: r.pillCenter(2))?.map(\.key) == ["a","b"])
 precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
 precondition(r.renderedTroopGroup(at: CGPoint(x: 200, y: 250)) == nil)
 let first = r.encoder.drawn
@@ -186,7 +200,7 @@ r.frame()
 precondition(r.encoder.drawn == first && ml.uploads == 2)
 r.camera.scale = 2.5
 r.frame()
-precondition(ml.log == [-65,65,0,15] && r.renderedTroopGroup(at: tap) == nil)
+precondition(ml.log == [-65,65,0,15] && r.renderedTroopGroup(at: tap)?.map(\.key) == ["a"])
 r.camera.scale = 1.0
 r.frame()
 precondition(ml.log == [0] && r.renderedTroopGroup(at: tap)?.count == 2)
@@ -217,26 +231,35 @@ changed {
 precondition(r.renderedTroopGroup(at: tap) == nil && r.renderedTroopGroup(at: upper)?.count == 2)
 precondition(ml.allowsRegionalName(at: tap) && !ml.allowsRegionalName(at: upper))
 changed { ml.resetCityTextGrid() }
+precondition(ml.allowsRegionalName(at: tap) && !ml.allowsRegionalName(at: upper))
+changed {
+    ml.resetCityTextGrid()
+    ml.cityTextGrid.insert(.init(minX: 192, maxX: 208, minY: 220, maxY: 237))
+}
 precondition(!ml.allowsRegionalName(at: tap) && ml.allowsRegionalName(at: upper))
+changed { ml.resetCityTextGrid() }
 changed { r.troopBadgeColors["a"] = RGB(0.91, 0.53, 0.08) }
 precondition(r.encoder.drawn != first)
 changed { r.troopBadgeRatios["c"] = 0.2 }
 changed { r.troopBadgeTexts["d"] = "4187" }
 changed { r.garrisons["a"] = .init(count: 410, capacity: 1000) }
 changed { r.garrisons.removeAll() }
-precondition(r.renderedTroopGroup(at: tap) == nil)
+precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a"])
 changed {
     r.garrisons["a"] = .init(count: 900, capacity: 1000)
     r.garrisons["b"] = .init(count: 900, capacity: 1000)
 }
 precondition(r.renderedTroopGroup(at: tap)?.count == 2)
 changed { r.lastEvaluatedSprites[1].pos.x = 35; r.troopBadgeRevision &+= 1 }
-precondition(r.renderedTroopGroup(at: tap) == nil)
+precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a"])
 changed { r.lastEvaluatedSprites[1].pos.x = 15; r.troopBadgeRevision &+= 1 }
 changed { r.mapIconPoints = 22 }
 changed { r.lastViewportSize.width = 412 }
 changed { r.camera.centerY = 1 }
 changed { r.camera = r.camera.oriented(heading: 0.19, pitch: 0.22) }
+precondition(r.renderedTroopGroup(at: r.pillCenter(0))?.map(\.key) == ["c"])
+changed { r.lastEvaluatedSprites[2].spread = SIMD2(0.9, -0.6); r.troopBadgeRevision &+= 1 }
+precondition(r.renderedTroopGroup(at: r.pillCenter(0))?.map(\.key) == ["c"])
 changed { ml.revealAlpha = 0.98 }
 changed { ml.isInteracting = true }
 changed { ml.isInteracting = false }
@@ -303,7 +326,7 @@ edge.add(.init(army: 1, key: "e"), x: -131)
 edge.add(.init(army: 2, key: "f"), x: -116)
 edge.frame()
 precondition(edge.metalLabels!.log == [-131,-116])
-precondition(edge.renderedTroopGroup(at: CGPoint(x: 18, y: 270)) == nil)
+precondition(edge.renderedTroopGroup(at: CGPoint(x: 18, y: 270))?.map(\.key) == ["e"])
 for index in 0...8 {
     let t = MapRenderer()
     var s = MapRenderer.ArmySprite(army: 0, key: "g")
@@ -321,9 +344,45 @@ for index in 0...8 {
     t.add(s,x: 0)
     t.add(.init(army: 1, key: "h"), x: 2)
     t.frame()
-    precondition(t.metalLabels!.log.count == 2 && t.renderedTroopGroup(at: tap) == nil)
+    precondition(t.metalLabels!.log.count == 2)
+    precondition(t.renderedTroopGroup(at: t.pillCenter(0))?.map(\.key) == ["g"])
+    precondition(t.renderedTroopGroup(at: t.pillCenter(1))?.map(\.key) == ["h"])
 }
 print("PASS production badge layout, draw order, failed submission, fallback, zoom, stable IDs, protected units and camera invalidation")
+let crowded = MapRenderer()
+crowded.add(.init(army: 1, key: "focus", selected: true), x: 0)
+crowded.add(.init(army: 2, key: "blank"), x: 0, y: 16)
+crowded.troopBadgeTexts["blank"] = ""
+crowded.frame()
+let badge = crowded.pillCenter(0)
+precondition(badge.y < 250 && crowded.metalLabels!.log == [0])
+precondition(crowded.renderedTroopGroup(at: badge)?.map(\.key) == ["focus"])
+precondition(crowded.renderedTroopGroup(at: CGPoint(x: badge.x + 15, y: badge.y)) == nil)
+precondition(crowded.renderedTroopGroup(at: CGPoint(x: badge.x, y: badge.y + 9)) == nil)
+crowded.lastEvaluatedSprites[1].pos.y = 60
+crowded.troopBadgeRevision &+= 1
+crowded.frame()
+precondition(crowded.pillCenter(0) == badge)
+crowded.armySprites.removeFirst()
+precondition(crowded.renderedTroopGroup(at: badge) == nil)
+print("PASS projected single and group hits, marker exclusion, stable side and removed units")
+let ridges = MetalLabelTerrain(elevation: [86, 75, 72, 78, 23, 23, 23, 23],
+    sites: [8,6, 8,5, 9,6, 8,7, 15,6, 15,5, 16,6, 15,7],
+    edges: [(0,1), (0,2), (0,3), (0,-1), (4,5), (4,6), (4,7)],
+    cells: { $0 }, cancelled: { false })!
+var peaks = 0
+ridges.visible(x: 8, y: 6, halfWidth: 1, halfHeight: 1) {
+    precondition($0.x == 8 && $0.y == 6 && $0.elevation == 86)
+    peaks += 1
+    return true
+}
+precondition(peaks == 1)
+ridges.visible(x: 15, y: 6, halfWidth: 2, halfHeight: 2) { _ in preconditionFailure() }
+precondition(MetalLabelTerrain.summitAlpha(at: 4.8, elevation: 86) == 0)
+precondition(MetalLabelTerrain.summitAlpha(at: 7, elevation: 86) > 0)
+precondition(MetalLabelTerrain.summitAlpha(at: 7, elevation: 48) == 0)
+precondition(MetalLabelTerrain.summitAlpha(at: 13, elevation: 48) == 1)
+print("PASS only high local summits at actual sites, zoom ramp and viewport rejection")
 """
 
 

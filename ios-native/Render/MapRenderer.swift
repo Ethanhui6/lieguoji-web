@@ -2472,13 +2472,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return hits
     }
 
-    /// 只认本帧实际显示的合计牌。成员变化后绝不按旧数组下标选军。
+    /// 只认本帧实际显示的陆军或舰队单牌及驻军合计牌。成员变化后绝不按旧数组下标选军。
     func renderedTroopGroup(at point: CGPoint) -> [ArmySprite]? {
         guard showArmies, showTroopBadges, reveal >= 0.99, !badgeCacheDirty,
               let ids = metalLabels?.troopGroup(at: point, camera: camera, viewport: lastViewportSize) else { return nil }
         var wanted = Set(ids)
         var found = [String: ArmySprite](minimumCapacity: ids.count)
-        for sprite in armySprites where sprite.army >= 0 && wanted.remove(sprite.key) != nil {
+        for sprite in armySprites where (sprite.army >= 0 || (ids.count == 1 && sprite.army > -100_000)) && wanted.remove(sprite.key) != nil {
             found[sprite.key] = sprite
             if wanted.isEmpty { break }
         }

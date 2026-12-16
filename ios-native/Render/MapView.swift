@@ -253,6 +253,7 @@ struct MapView: UIViewRepresentable {
         private var spotlightID: UUID?
         private var nukeFlashID: UUID?
         /// The seal ring over a spotlit place; it follows the map while it shows.
+        private var pendingOutlineControls = false
         private var spot: (x: Double, y: Double, layer: CALayer, pendingSeat: Int?)?
         /// 落指点选水晕同样锚定世界坐标，随地图平移缩放同步跟随。
         private var tapRipples: [(id: UUID, layer: CALayer, x: Double, y: Double)] = []
@@ -509,15 +510,13 @@ struct MapView: UIViewRepresentable {
             }
             renderer?.onOutlines = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
+                // Several terrain layers can finish before one draw. Resolve
+                // controls against the settlement list of the frame we submit.
+                self.pendingOutlineControls = true
                 if self.mapFrozenForSheet {
                     self.pendingFlushAfterSheet = true
                     return
                 }
-                if let renderer = self.renderer, renderer.camera.scale > 8 {
-                    self.updateLens(for: renderer, viewport: self.viewport)
-                }
-                if self.spot?.pendingSeat != nil { self.placeSpot() }
-                // The submitted frame can discover a new fade. Static outlines need no second tick.
                 self.requestAsyncMetalRedraw(force: true)
             }
             let labelsView = MapLabelsView(map: map)
@@ -1130,7 +1129,18 @@ struct MapView: UIViewRepresentable {
             }
         }
         /// 手势、惯性滑行或飞行动画收尾：单次原子 CATransaction 归零 GPU 变换矩阵并补齐全部延迟刷新（零双算、零回跳）。
+        private func refreshOutlineControls() {
+            guard pendingOutlineControls, canPresent, let renderer else { return }
+            pendingOutlineControls = false
+            if renderer.camera.scale > 8 {
+                updateLens(for: renderer, viewport: viewport)
+            }
+            if spot?.pendingSeat != nil, renderer.settlementLayout != nil { placeSpot() }
+        }
+
         private func updateLens(for renderer: MapRenderer, viewport vp: (width: Double, height: Double)) {
+            // A gesture may have already consumed this placement before draw.
+            if spot?.pendingSeat == nil { pendingOutlineControls = false }
             let lens = renderer.camera
             let sites = renderer.lensSettlements(camera: lens, viewport: vp)
             let current = controller.lens.offset
@@ -1172,7 +1182,6 @@ struct MapView: UIViewRepresentable {
                         var c = override.isValid ? override : camera
                         c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
                         renderer.camera = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
-                        updateLens(for: renderer, viewport: vp)
                     }
                 }
             }
@@ -2653,6 +2662,7 @@ struct MapView: UIViewRepresentable {
         private func frameDrawn(_ t: CFTimeInterval, drawSeconds: CFTimeInterval) {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
+            refreshOutlineControls()
             controller.recordMapFrame(at: t, drawSeconds: drawSeconds,
                                       interactive: link != nil && linkPace == .full && cameraInteractive && !mapFrozenForSheet,
                                       cruising: link != nil && linkPace == .glide && !cameraInteractive && !mapFrozenForSheet)

@@ -67,6 +67,8 @@ source = [
     """
     }
     final class Renderer {
+        var surface: Renderer { self }
+        var isAcquiring = false, settlementLayout: Int?
         var camera = initial, metalLabels: Sink? = Sink(), reveal = 1.0
     }
     struct Pan { func stop() {} }
@@ -93,8 +95,11 @@ source = [
         func syncWeather(purePan: Bool = false) {}
         func updateTroops(fastPan: Bool) {}
         func syncTroopVisibility(reveal: Double) {}
-        func placeSpot() {}
-        func updateLens(for renderer: Renderer, viewport: (width:Double,height:Double)) {}
+        struct Spot { var pendingSeat: Int? }
+        var pendingOutlineControls = false, lensUpdates = 0, spotUpdates = 0
+        var spot: Spot?
+        func placeSpot() { if spot?.pendingSeat != nil { spotUpdates += 1 } }
+        func updateLens(for renderer: Renderer, viewport: (width:Double,height:Double)) { lensUpdates += 1 }
         func scheduleClearPresentsWithTransactionIfIdle() {}
         func startDrift() {}
         func animate(to: MapCamera, duration: Double) { flights += 1; animation = 1 }
@@ -142,6 +147,7 @@ source = [
     symbol(view, "private func layoutBattleEffects("),
     symbol(view, "private func applyOverlays("),
     symbol(view, "private func settleLabels("),
+    symbol(view, "private func refreshOutlineControls("),
     section(view, "private func stopMotion()", "private var canPresent:"),
     symbol(view, "private func wakeForGesture("),
     """
@@ -154,6 +160,18 @@ source = [
             deferredViewLabelsUpdate = true; deferredTroopsUpdate = true
             settleLabels(cameraOverride: goal)
             precondition(CATransaction.depth == 0 && syncs == 1 && sharp == 1 && camera == goal)
+            precondition(lensUpdates == 1)
+            for _ in 0..<30 { pendingOutlineControls = true }
+            spot = Spot(pendingSeat: 7)
+            refreshOutlineControls()
+            refreshOutlineControls()
+            precondition(lensUpdates == 2 && spotUpdates == 0)
+            pendingOutlineControls = true
+            renderer?.settlementLayout = 1
+            refreshOutlineControls()
+            precondition(lensUpdates == 3 && spotUpdates == 1)
+            spot = nil
+            print("PASS single final lens, 30 callbacks to 1 placement, seat waits for layout")
             precondition(!deferredWorldUpdate && !deferredEffectsUpdate && !deferredViewLabelsUpdate && !deferredTroopsUpdate)
             precondition(!needsFullLabelUpdate && overlayCanvas.transform == .identity && !controller.isInteracting)
             precondition(effects.selection == [goal] && labels!.full == 1)

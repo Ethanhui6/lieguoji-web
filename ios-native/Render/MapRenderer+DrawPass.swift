@@ -402,6 +402,7 @@ extension MapRenderer {
             encoder.setFragmentTexture(proceduralReliefTex ?? sea ?? parchment, index: 8)
             encoder.setFragmentTexture(terrainCover?.texture ?? sea ?? parchment, index: 9)
             encoder.setFragmentTexture(snowTexture ?? sea ?? parchment, index: 10)
+            encoder.setFragmentTexture(sea ?? parchment, index: 11)
             let stage = reveal
             func ramp(_ from: Float) -> Float {
                 let t = min(1, max(0, (stage - from) / 0.14))
@@ -588,9 +589,9 @@ extension MapRenderer {
                 drawLandscapePlots(encoder, uniforms:&u, raised:raised)
             }
 
-            // 3. 接战留淡墨，停战收墨。只有易主才铺国色。
+            // 3. 接战留国色彩墨，停战收墨。
             if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
-            if !portraitOverview.active && stage >= 1 && (display.battleGround ?? true) && fills == nil {
+            if stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()
                 drawWashes(encoder, &u, command: buffer, visibleRect: detailWorldRect, cull: zoomCull)
                 if marchInk.active {
@@ -616,6 +617,7 @@ extension MapRenderer {
 
             // 4. 矢量图层（空间分块近景视口裁剪 + 1 指令 colorFragment / flatFragment）
             if display.provinceLines && portraitOverview.showsProvinceLines { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
+            else if display.provinceLines { borderSdfChunked(provinceLines, alpha: ramp(0.71) * 0.30) }
             if let rivers, rivers.count > 0, stage > 0.18 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
@@ -676,7 +678,9 @@ extension MapRenderer {
             if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
             if display.gridLines == true && stage >= 1 { colored(gridLines) }
             let chart = portraitOverview.showsRegionalNames && (display.mapDetail ?? true)
-            if chart { colored(ornaments, alpha: ramp(0.44), detail: ornamentPass) }
+            if display.mapDetail ?? true {
+                colored(ornaments, alpha: portraitOverview.showsRegionalNames ? ramp(0.44) : ramp(0.44) * 0.78, detail: ornamentPass)
+            }
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01, let fine = fineDetail {
                 let strength = ramp(0.44)*fineFade

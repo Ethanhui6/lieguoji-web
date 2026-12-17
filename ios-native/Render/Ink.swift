@@ -73,22 +73,26 @@ struct InkPipelines {
         // 水先墨行：推进锋面外缘极轻的润纸水痕
         float waterRim = smoothstep(thresh - soft * 1.15, thresh - soft * 0.25, level) * (1.0 - reached) * (1.0 - show * 0.65) * fade;
         float intensity = clamp(k.pad.x > 0.01 ? k.pad.x : 1.0, 0.25, 1.45);
-        float outAlpha = clamp((reached * (0.86 + 0.14 * show) * (0.24 + 0.76 * fade) + waterRim * 0.12) * intensity, 0.0, 1.0);
+        float outAlpha = clamp((reached * (0.86 + 0.14 * show) * fade + waterRim * 0.12) * intensity, 0.0, 1.0);
         if (outAlpha < 0.004) discard_fragment();
-        // 争夺与行军不借用进攻方的国色。中性水墨只提示压力，真实换色仅由归属缓冲触发。
-        const float3 pigment = float3(0.16, 0.145, 0.125);
-        float3 col = mix(in.terrain, pigment, 0.68) * in.shade;
-        // Deepen only established pressure. Preserve the thin wet rim
-        // and let withdrawing ink return to the old, lighter density.
-        outAlpha *= mix(0.24, 0.36, reached * show * fade);
+        // 取进攻方真实国色调制宣纸彩墨，退墨后露出原属国与山川底色。
+        float3 e = colours[in.nation].rgb;
+        float3 lin = float3(inkToLinear(e.r), inkToLinear(e.g), inkToLinear(e.b));
+        lin = mix(float3(in.gray), lin, min(0.97, max(0.84, k.stateAlpha * 1.24)));
+        float3 col = float3(inkToSrgb(lin.r), inkToSrgb(lin.g), inkToSrgb(lin.b));
+        float luma = dot(col, float3(0.299, 0.587, 0.114));
+        col = clamp(mix(float3(luma), col, 1.30), 0.0, 1.0);
+        col = mix(in.terrain, col, max(0.86, k.density));
+        col = min(float3(1.0), col * in.shade);
+        outAlpha = clamp(outAlpha * mix(0.76, 0.94, reached * show * fade), 0.0, 0.95);
         // 与 revealFragment 一致的初湿墨沉 + 湿锋蓄墨深环（front = reached * (1 - reached) * 4.0）
         float fresh = clamp(1.0 - max(0.0, level - thresh) * 4.2, 0.0, 1.0) * reached * (1.0 - show * 0.45) * fade;
         float front = reached * (1.0 - reached) * 4.0;
         float3 inkCol = col * (1.0 - 0.14 * fresh);
-        inkCol = mix(inkCol, inkCol * 0.68, front * (0.56 * fade + 0.18 * retreat));
+        inkCol = mix(inkCol, inkCol * 0.60, front * (0.64 * fade + 0.20 * retreat));
         // 回染收水时泛出淡淡宣纸润白水际
         inkCol += float3(0.04 * front * retreat);
-        float3 haloCol = mix(col * 0.92, in.terrain * in.shade, 0.48);
+        float3 haloCol = mix(col * 0.95, in.terrain * in.shade, 0.30);
         float3 finalCol = mix(haloCol, inkCol, clamp(reached / max(outAlpha, 1e-4), 0.0, 1.0));
         return float4(clamp(finalCol, 0.0, 1.0), outAlpha);
     }

@@ -10,7 +10,7 @@ struct MapBeautify753Probe {
         precondition(condition, "FAIL [\(checks)]: \(message)")
     }
 
-    static func main() {
+    static func main() throws {
         // 1. Clean troop & fleet map badges: zero single-char duty/supply prefix clutter.
         do {
             let a1 = MapClutterPolicy.cleanTroopBadge(troops: 12_500)
@@ -138,6 +138,23 @@ struct MapBeautify753Probe {
             }
         }
 
-        print("PASS MapBeautify753Probe (\(checks) assertions: clean-badges, callout-declutter, nation-visibility, sleek-edges)")
+        let render = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Render")
+        let ink = try String(contentsOf: render.appendingPathComponent("Ink.swift"), encoding: .utf8)
+        expect(ink.contains("colours[in.nation].rgb"), "wash reads the attacking nation palette")
+        expect(!ink.contains("0.16, 0.145, 0.125"), "no fixed neutral wash")
+        expect(ink.contains("mix(0.76, 0.94, reached * show * fade)"), "wet pigment follows pressure and withdrawal")
+        let shaders = try String(contentsOf: render.appendingPathComponent("MapShaders.swift"), encoding: .utf8)
+        let land = shaders.components(separatedBy: "fragment float4 landFragment(").dropFirst().first?
+            .components(separatedBy: "fragment ").first ?? ""
+        let sea = shaders.components(separatedBy: "fragment float4 seaFragment(").dropFirst().first?
+            .components(separatedBy: "fragment ").first ?? ""
+        expect(land.contains("landWeight = mix(0.82, 1.0, u.pad2)") && land.contains("ridgeShade * reliefWeight"),
+               "political overview retains mountain relief")
+        expect(sea.contains("overviewSea = (1.0 - smoothstep(1.15, 2.85, in.scale)) * (1.0 - lake)"),
+               "chart fades on zoom and excludes lakes")
+        expect(sea.contains("in.uv * float2(12.0, 6.0)") && sea.contains("fwidth(gridUV)") && sea.contains("half(graticule * 0.085)"),
+               "antialiased ocean graticule reaches the sea color")
+        print("PASS MapBeautify753Probe (\(checks) assertions: clean-badges, callout-declutter, nation-visibility, sleek-edges, nation-ink, overview)")
     }
 }

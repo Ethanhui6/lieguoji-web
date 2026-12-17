@@ -1875,6 +1875,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         struct Trail {
             var marks: [Mark] = []
+            var color: SIMD3<Float>? = nil
 
             mutating func append(_ value: Mark, scale: Float) {
                 if let last = marks.last {
@@ -1910,6 +1911,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var impact: SIMD2<Float>?
             var seen = false
             var released: Double?
+            var color: SIMD3<Float>? = nil
         }
         private(set) var blooms = [Bloom]()
         private(set) var vertices = [Float]()
@@ -1917,6 +1919,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let pair: Contact
             let point: SIMD2<Float>
             var onset: Bool
+            var color: SIMD3<Float>? = nil
         }
         private var engagements = [Engagement]()
         private var slots = [Contact: Int]()
@@ -1929,18 +1932,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             engagements.removeAll(keepingCapacity: true)
         }
 
-        mutating func track(_ id: String, against other: String, at point: SIMD2<Float>, onset: Bool) {
+        mutating func track(_ id: String, against other: String, at point: SIMD2<Float>, onset: Bool,
+                            color: SIMD3<Float>? = nil) {
             guard !id.isEmpty, !other.isEmpty, id != other, point.x.isFinite, point.y.isFinite else { return }
             let pair = Contact(first: min(id, other), second: max(id, other))
             // Both armies report the same midpoint. Either one may have just
             // arrived, or both may have been fighting different opponents.
             if let i = slots[pair] {
                 if onset { engagements[i].onset = true }
+                if engagements[i].color == nil { engagements[i].color = color }
                 return
             }
             let joining = !previousSlots.isEmpty && previousSlots[pair] == nil
             slots[pair] = engagements.count
-            engagements.append(Engagement(pair: pair, point: point, onset: onset || joining))
+            engagements.append(Engagement(pair: pair, point: point, onset: onset || joining, color: color))
         }
 
         // Snapshot membership is independent of sprite culling. Only visible
@@ -1958,7 +1963,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let e = engagements[i]
                 if e.onset { engagements[i].onset = false }
                 guard visible(e.point) else { continue }
-                engage(e.pair.first, against: e.pair.second, at: e.point, now: now, scale: scale, onset: e.onset && !paused)
+                engage(e.pair.first, against: e.pair.second, at: e.point, now: now, scale: scale,
+                       onset: e.onset && !paused, color: e.color)
             }
             finishContacts(now: now, paused: paused)
         }
@@ -1970,11 +1976,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         /// A live contact keeps one quiet stain. Resuming a saved fight
         /// or panning back over it must not replay its first impact.
         mutating func engage(_ id: String, against other: String, at p: SIMD2<Float>,
-                             now: Double, scale: Float, onset: Bool) {
+                             now: Double, scale: Float, onset: Bool, color: SIMD3<Float>? = nil) {
             guard !id.isEmpty, !other.isEmpty, id != other, now.isFinite,
                   p.x.isFinite, p.y.isFinite, scale.isFinite, scale > 0 else { return }
             let pair = Contact(first: min(id, other), second: max(id, other))
             if let i = blooms.firstIndex(where: { $0.pair == pair && $0.released == nil }) {
+                if blooms[i].color == nil { blooms[i].color = color }
                 // A moving front leaves its first splash behind. The quiet
                 // live stain follows the pair, without dragging that splash.
                 if let first = blooms[i].impact, hypot(first.x - p.x, first.y - p.y) * scale > 4 {
@@ -1982,7 +1989,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     blooms[i].impact = nil
                     blooms[i].time = now - 1
                     if now - start < 0.86 && blooms.count < 24 {
-                        blooms.append(Bloom(point: first, time: start))
+                        blooms.append(Bloom(point: first, time: start, color: blooms[i].color))
                     }
                 }
                 blooms[i].point = p
@@ -2003,7 +2010,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 blooms.remove(at: fading)
             }
             guard blooms.count < 24 else { return }
-            blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, impact: onset ? p : nil, seen: true))
+            blooms.append(Bloom(point: p, time: onset ? now : now - 1, pair: pair, impact: onset ? p : nil, seen: true, color: color))
         }
 
         /// Release only the contacts absent from the latest projection.
@@ -2016,18 +2023,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
 
         mutating func sample(_ key: String, point: SIMD2<Float>, now: Double, scale: Float,
-                             moving: Bool, controlled: Bool, contact: Bool) {
+                             moving: Bool, controlled: Bool, contact: Bool, color: SIMD3<Float>? = nil) {
             guard !key.isEmpty, point.x.isFinite, point.y.isFinite, now.isFinite,
                   scale.isFinite, scale > 0 else { return }
             let value = Mark(point: point, time: now)
             if controlled && (moving || trails[key] != nil) && (trails.count < 24 || trails[key] != nil) {
                 trails[key, default: Trail()].append(value, scale: scale)
+                if let color { trails[key]?.color = color }
             }
             guard contact, blooms.count < 24 else { return }
             // 多支部队在同一处交锋，扩散只触发一次，不叠成一团黑斑。
             if !blooms.contains(where: {
                 now - $0.time < 0.6 && hypot($0.point.x - point.x, $0.point.y - point.y) * scale < 21
-            }) { blooms.append(Bloom(point: point, time: now)) }
+            }) { blooms.append(Bloom(point: point, time: now, color: color)) }
         }
 
         private mutating func vertex(_ p: SIMD2<Float>, _ rgb: SIMD3<Float>, _ a: Float) {
@@ -2049,9 +2057,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if let end = bloom.released { return now - end >= 0.38 }
                 return bloom.pair == nil && now - bloom.time >= 0.86
             }
-            let pigment = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
+            func resolvePigment(_ raw: SIMD3<Float>?, fallback: SIMD3<Float>) -> SIMD3<Float> {
+                guard let raw else { return fallback }
+                let luma = raw.x * 0.299 + raw.y * 0.587 + raw.z * 0.114
+                let saturated = raw * 1.22 - SIMD3<Float>(repeating: luma * 0.22)
+                let gain = 1 - 0.12 * luma
+                return SIMD3(min(1, max(0, saturated.x)) * gain,
+                             min(1, max(0, saturated.y)) * gain,
+                             min(1, max(0, saturated.z)) * gain)
+            }
+            let fallback = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
             let rim = atlas ? SIMD3<Float>(0.71, 0.89, 0.81) : SIMD3<Float>(0.96, 0.79, 0.52)
             for trail in trails.values where trail.marks.count >= 2 {
+                let pigment = resolvePigment(trail.color, fallback: fallback)
                 var distance: Float = 0
                 for i in (1..<trail.marks.count).reversed() {
                     let a = trail.marks[i-1], b = trail.marks[i]
@@ -2063,7 +2081,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let strength = (1 - age) * (1 - distance / 64)
                     let width = (1.5 + 2.2 * strength) / scale
                     let normal = SIMD2(-delta.y, delta.x) / length * width
-                    let alpha = strength * (dark ? 0.38 : 0.32)
+                    let alpha = strength * (dark ? 0.68 : 0.60)
                     for side: Float in [-1, 1] {
                         let offset = normal * side
                         vertex(a.point, pigment, alpha)
@@ -2077,6 +2095,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
             for bloom in blooms {
+                let bloomPigment = resolvePigment(bloom.color, fallback: fallback)
+                let bloomRim = bloomPigment * 0.58 + rim * 0.42
                 let t = min(Float(1), max(0, Float((bloom.released ?? now) - bloom.time) / 0.86))
                 // Hold the last confirmed spot briefly, then ease into and
                 // out of the fade. No new pulse or movement on disengagement.
@@ -2095,16 +2115,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let p = SIMD2(cos(a), sin(a) * 0.86) * radius * f
                     if i > 0 {
                         let center = bloom.point
-                        vertex(center, pigment, fade * 0.5)
-                        vertex(center + last, pigment, 0)
-                        vertex(center + p, pigment, 0)
+                        vertex(center, bloomPigment, fade * 0.78)
+                        vertex(center + last, bloomPigment, 0)
+                        vertex(center + p, bloomPigment, 0)
                         // 淡润外缘先于墨心展开，接触后自行淡出，无持续频闪。
-                        vertex(center + last * 0.60, rim, 0)
-                        vertex(center + last, rim, fade * 0.32)
-                        vertex(center + p, rim, fade * 0.32)
-                        vertex(center + p, rim, fade * 0.32)
-                        vertex(center + p * 0.60, rim, 0)
-                        vertex(center + last * 0.60, rim, 0)
+                        vertex(center + last * 0.60, bloomRim, 0)
+                        vertex(center + last, bloomRim, fade * 0.46)
+                        vertex(center + p, bloomRim, fade * 0.46)
+                        vertex(center + p, bloomRim, fade * 0.46)
+                        vertex(center + p * 0.60, bloomRim, 0)
+                        vertex(center + last * 0.60, bloomRim, 0)
                     }
                     last = p
                 }
@@ -2133,7 +2153,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var awaitingContact = Set<String>()
     let marchInkPool = MapBufferPool()
     var allowsMarchInk: Bool {
-        !portraitOverview.active && showArmies && (display.battleGround ?? true) && !(display.reducedMapFX ?? false) &&
+        showArmies && (display.battleGround ?? true) && !(display.reducedMapFX ?? false) &&
             fills == nil && reveal >= 1 && !UIAccessibility.isReduceMotionEnabled
     }
     func clearMarchInk() {
@@ -2569,7 +2589,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             submittedHarbours = nil
             armyFramePending = !armySprites.isEmpty
             hasOverviewMarker = portraitOverview.compactUnits && armySprites.contains(where: showsMarker)
-            if portraitOverview.active { clearMarchInk() }
         }
     }
     func showsMarker(_ s: ArmySprite) -> Bool {
@@ -2795,7 +2814,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if fading || metalLabels?.isAnimating == true { return true }
         // Match drawWashes. A thematic fill hides these layers, so its render
         // pass never ticks a sweep. Don't let that sweep keep the link alive.
-        guard !portraitOverview.active, fills == nil, display.battleGround != false, reveal >= 1 else { return false }
+        guard fills == nil, display.battleGround != false, reveal >= 1 else { return false }
         return washesAnimating || (simDaysPerSecond > 0.001 && marchInk.animating(at: combatClock.phase))
     }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
@@ -3082,6 +3101,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 let target = SIMD2(s.x, s.y)
                 if !showsMarker(s) {
+                    if portraitOverview.active && canBloom && s.fighting && contacts.count < 96 &&
+                        (!previousFighting.contains(s.key) || awaitingContact.contains(s.key)) {
+                        contacts.insert(s.key)
+                    }
                     // 远景没有逐帧推进这些单位的插值。保留最新确认位置，放大时从此处接续，
                     // 避免先显示缩远之前的旧位置，再把隐藏期间的行程补跑一遍。
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
@@ -3486,6 +3509,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         troopBadgeRevision &+= 1
         armyFramePending = false
         markerGroups.begin(enabled: canGroupMarkers, zoom: camera.scale)
+        marchInk.beginContacts()
+        defer { if marchInk.active { projectCombatInk() } }
+        if portraitOverview.active && allowsMarchInk {
+            for sprite in armySprites where sprite.fighting && sprite.army > -100_000 && !showsMarker(sprite) {
+                let onset = awaitingContact.remove(sprite.key) != nil
+                let color = nationColors.indices.contains(sprite.nation) ? nationColors[sprite.nation] : nil
+                let pigment = color.map { SIMD3<Float>($0.r, $0.g, $0.b) }
+                if let facing = sprite.facing {
+                    facing.forEachReady(excluding: { arriving[$0] != nil }) { contact in
+                        marchInk.track(sprite.key, against: contact.opponent, at: contact.midpoint, onset: onset, color: pigment)
+                    }
+                } else if onset {
+                    marchInk.sample(sprite.key, point: SIMD2(sprite.x, sprite.y), now: combatClock.phase,
+                                    scale: Float(camera.scale), moving: false, controlled: false, contact: true, color: pigment)
+                }
+            }
+        }
         if !needsArmyPresentation {
             // 整幅山海没有选中或关注的单位时，不更新每军朝向、聚类、队列或上传精灵。
             compactArmies = usesCompactArmies
@@ -3499,8 +3539,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             gateAnimating = false
             return
         }
-        marchInk.beginContacts()
-        defer { if marchInk.active { projectCombatInk() } }
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
         // 没有退场动画时直接读取当前精灵数组，不在每一帧逐个复制。
@@ -3765,10 +3803,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let engaged = a.fighting && !isGhost && (!hasArriving || arriving[a.key] == nil) && (a.facing == nil || ready != nil)
             let opponent = engaged ? ready?.opponent : nil
             if prior != opponent { combatOpponent[a.key] = opponent }
+            let c = m.color
+            let inkColor = a.selected && nationColors.indices.contains(a.nation) ? nationColors[a.nation] : c
+            let nationInk = SIMD3<Float>(inkColor.r, inkColor.g, inkColor.b)
             let bloom = engaged && hasAwaiting && awaitingContact.remove(a.key) != nil
             if drawingInk && engaged && a.army > -100_000, let facing = a.facing {
                 facing.forEachReady(excluding: { hasArriving && arriving[$0] != nil }) { contact in
-                    marchInk.track(a.key, against: contact.opponent, at: contact.midpoint, onset: bloom)
+                    marchInk.track(a.key, against: contact.opponent, at: contact.midpoint, onset: bloom, color: nationInk)
                 }
             }
             let at = evaluatedPos[idx]
@@ -3776,7 +3817,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if at.x < cullMinX || at.x > cullMaxX || at.y < cullMinY || at.y > cullMaxY { continue }
             }
             let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, m.deathDelay * invLegLen))) : m.isFresh ? -1 : engaged && !calmCombat ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
-            let c = m.color
             let o = scratchSpreadVec[idx]
             let vel = evaluatedVel[idx]
             let speedSq = vel.x * vel.x + vel.y * vel.y
@@ -3826,7 +3866,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let tail = hasArriving && arriving[a.key] != nil && marchInk.trails[a.key] != nil
                     marchInk.sample(a.key, point: at, now: combatClock.phase, scale: inkScale,
                                     moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
-                                    contact: bloom && a.facing == nil)
+                                    contact: bloom && a.facing == nil, color: nationInk)
                 }
             }
 

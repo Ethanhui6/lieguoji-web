@@ -945,14 +945,16 @@ extension MapRenderer {
         return mix(float3(1.0), rel, clamp(strength, 0.0, 1.0));
     }
 
+    static float2 waterShore(float alpha, float mode);
+
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
-                                 texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]]) {
+                                 texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]], texture2d<float> coastAtlas [[texture(11)]]) {
         half3 rgb = half3(in.color.rgb * u.landTint.rgb);
         half lum = dot(rgb, half3(0.299h, 0.587h, 0.114h));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
         if (u.pad2 < 1.0) {
             half sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
-            half soften = half(smoothstep(0.30, 0.82, float(sat)) * 0.24);
+            half soften = half(smoothstep(0.30, 0.82, float(sat)) * 0.10);
             half3 warmGray = half3(lum * 1.022h, lum * 0.996h, lum * 0.944h);
             rgb = mix(rgb, warmGray, soften * half(1.0 - u.pad2));
         }
@@ -976,8 +978,8 @@ extension MapRenderer {
                 // Near the ground favour the baked hillshade over paper
                 // grain. No extra texture fetch or geometry for each zoom.
                 float landform = smoothstep(3.5, 13.0, in.scale) * smoothstep(0.02, 0.48, groundRelief.a);
-                float ridgeShade = clamp((groundRelief.g - mix(0.78, 0.84, landform)) *
-                                         (1.15 + 0.82 * landform), -0.14 - 0.10 * landform, 0.14 + 0.05 * landform);
+                float ridgeShade = clamp((groundRelief.g - mix(0.76, 0.84, landform)) *
+                                         (1.65 + 0.65 * landform), -0.26 - 0.08 * landform, 0.20 + 0.05 * landform);
                 // Follow surveyed elevation, even on maps with no biome atlas.
                 // Suppress level plateaus and subpixel terraces. Use the
                 // unwrapped height for derivatives so a crest never flashes.
@@ -992,14 +994,21 @@ extension MapRenderer {
                     float layers = smoothstep(6.0,13.0,in.scale)*highland*incline*resolve;
                     ridgeShade += layers*(0.052*shoulder - 0.078*lip);
                 }
-                float landWeight = mix(0.48, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
-                half3 warmth = mix(half3(0.912h, 0.956h, 1.032h), half3(1.078h, 1.036h, 0.958h), half(aspect));
-                rgb *= mix(half3(1.0h), warmth, half(landWeight * (0.48 + 0.52 * highland)));
-                rgb *= half(1.0 + ridgeShade * landWeight * (0.35 + 0.65 * highland));
+                float landWeight = mix(0.82, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
+                half3 warmth = mix(half3(0.870h, 0.932h, 1.045h), half3(1.105h, 1.050h, 0.942h), half(aspect));
+                float reliefWeight = landWeight * (0.54 + 0.46 * highland);
+                rgb *= mix(half3(1.0h), warmth, half(reliefWeight));
+                rgb *= half(1.0 + ridgeShade * reliefWeight);
+                if (in.scale < 2.85 && u.fxParams2.z > 1.5) {
+                    constexpr sampler coastFilter(coord::normalized, address::clamp_to_edge, filter::linear);
+                    float2 coast = waterShore(coastAtlas.sample(coastFilter, mapUV, level(0.0)).a, u.fxParams2.z);
+                    float lowCoast = smoothstep(0.55, 0.98, coast.x) * (1.0 - coast.y) * (1.0 - smoothstep(0.02, 0.16, groundRelief.a));
+                    rgb *= half(1.0 - 0.065 * lowCoast * (1.0 - smoothstep(1.15, 2.85, in.scale)) * landWeight);
+                }
             }
             rgb *= half3(studioLight(mapUV, k * 0.90));
             // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
-            float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.024;
+            float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.036;
             rgb *= half(1.0 + macroTooth * k);
 
             // Keep grain continuous across province, triangle and tile boundaries.
@@ -1232,10 +1241,10 @@ extension MapRenderer {
         float bank = shore.x, lake = shore.y;
 
         // v39.2.7+ 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚碧青，增强远近景海盆纵深感
-        half3 shallowTint = half3(0.928h, 1.064h, 1.046h);
-        half3 deepTint = half3(0.832h, 0.904h, 1.016h);
+        half3 shallowTint = half3(0.944h, 1.104h, 1.078h);
+        half3 deepTint = half3(0.765h, 0.855h, 0.994h);
         half3 rgb = base * mix(deepTint, shallowTint, half(shallowMask));
-        rgb += half3(0.012h, 0.038h, 0.032h) * half(shallowMask);
+        rgb += half3(0.022h, 0.054h, 0.046h) * half(shallowMask);
 
         // 精简为 3 道柔和渐隐大陆架等深线 + 淡雅沿岸玉带（受 fxParams.y 等深线开关控制）
         if (u.fxParams.y > 0.5) {
@@ -1245,15 +1254,25 @@ extension MapRenderer {
             float iso3 = 1.0 - smoothstep(0.0, fw * 1.55, abs(shallowMask - 0.28));
             float isoLine = (iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08) * (1.0 - lake) *
                             (1.0 - 0.74 * smoothstep(8.0, 23.0, in.scale) * smoothstep(0.02, 0.54, bank));
-            float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.085;
+            float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.155;
             rgb = mix(rgb, half3(0.87h, 0.93h, 0.91h), half(jadeBelt));
-            rgb = mix(rgb, half3(0.88h, 0.94h, 0.93h), half(clamp(isoLine * (0.58 + 0.42 * detail), 0.0, 0.26)));
+            rgb = mix(rgb, half3(0.88h, 0.94h, 0.93h), half(clamp(isoLine * (0.78 + 0.22 * detail), 0.0, 0.34)));
         }
 
         // 有机柔缎水纹与克制慢速涌光（以非周期 fbm2 取代重复鱼鳞刻纹与刺眼油光）
         float driftA = fbm2(w * float2(0.036, 0.068) + float2(-tm * 0.045, tm * 0.028));
         float driftB = fbm2(w * float2(0.082, 0.145) + float2(tm * 0.032, -tm * 0.040));
         float swell = (driftA * 0.62 + driftB * 0.38) - 0.5;
+        float overviewSea = (1.0 - smoothstep(1.15, 2.85, in.scale)) * (1.0 - lake);
+        float2 gridUV = in.uv * float2(12.0, 6.0);
+        float2 gridFw = max(fwidth(gridUV) * 1.15, float2(0.003));
+        if (overviewSea > 0.005) {
+            float2 gridDist = abs(fract(gridUV + 0.5) - 0.5);
+            float2 gridLine = 1.0 - smoothstep(float2(0.0), gridFw, gridDist);
+            float graticule = max(gridLine.x, gridLine.y) * (1.0 - shallowMask * 0.65) * overviewSea;
+            rgb = mix(rgb, half3(0.86h, 0.92h, 0.90h), half(graticule * 0.085));
+            rgb += half(swell * 0.026 * overviewSea * (1.0 - shallowMask));
+        }
         float fineSatin = 0.0;
         if (closeZoom > 0.0) {
             fineSatin = (fbm2(w * float2(0.18, 0.34) + float2(-tm * 0.06, 0.02)) - 0.5) * closeZoom;

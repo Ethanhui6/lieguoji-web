@@ -667,6 +667,13 @@ extension MapRenderer {
     }
 
     private func encodeCityBatches(_ assets: PalaceAssets, encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        var resolvedStudies: [StudyKind: StudyAssets.Buffers?] = [:]
+        func resolveStudy(_ kind: StudyKind) -> StudyAssets.Buffers? {
+            if let cached = resolvedStudies[kind] { return cached }
+            let study = studies.detail(kind, device: device)
+            resolvedStudies.updateValue(study, forKey: kind)
+            return study
+        }
         encoder.setCullMode(.none)
         encoder.setFrontFacing(.counterClockwise)
         encoder.setDepthStencilState(assets.depth)
@@ -681,74 +688,75 @@ extension MapRenderer {
                 studyBound = false
             }
         }
-        func useStudy() {
-            if !studyBound {
-                encoder.setRenderPipelineState(assets.studyPipeline)
-                studyBound = true
+        enum Source { case city(Int), precinct(Int) }
+        struct DeferredStudy {
+            let kind: StudyKind
+            let study: StudyAssets.Buffers
+            let source: Source
+            let range: Range<Int>
+            let mirrored: Bool
+        }
+        var deferredStudies: [DeferredStudy] = []
+        func placements(for source: Source) -> [PalaceAssets.Placement] {
+            switch source {
+            case .city(let slot): return settlementBatches[slot]
+            case .precinct(let slot): return precinctBatches[slot]
             }
         }
-        func withPlacementChunks(_ placements: [PalaceAssets.Placement], draw: (Int, Bool) -> Void) {
-            guard !placements.isEmpty else { return }
-            let split = placements.firstIndex { $0.basis.z < 0 } ?? placements.count
+        func bindPlacements(_ placements: [PalaceAssets.Placement], range: Range<Int>) {
             let stride = MemoryLayout<PalaceAssets.Placement>.stride
             placements.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress else { return }
-                func submit(_ range: Range<Int>) {
-                    encoder.setVertexBytes(base.advanced(by: range.lowerBound * stride), length: range.count * stride, index: 3)
-                    draw(range.count, range.lowerBound >= split)
-                }
-                for group in [0..<split, split..<placements.count] where !group.isEmpty {
-                    if group.count <= CullWindingPolicy.maxInlineInstances {
-                        submit(group)
-                    } else {
-                        for range in CullWindingPolicy.chunkRanges(from: group.lowerBound, to: group.upperBound) {
-                            submit(range)
-                        }
+                encoder.setVertexBytes(base.advanced(by: range.lowerBound * stride), length: range.count * stride, index: 3)
+            }
+        }
+        func withPlacementChunks(_ source: Source, draw: (Range<Int>, Bool) -> Void) {
+            let batch = placements(for: source)
+            guard !batch.isEmpty else { return }
+            let split = batch.firstIndex { $0.basis.z < 0 } ?? batch.count
+            func submit(_ range: Range<Int>) {
+                bindPlacements(batch, range: range)
+                draw(range, range.lowerBound >= split)
+            }
+            for group in [0..<split, split..<batch.count] where !group.isEmpty {
+                if group.count <= CullWindingPolicy.maxInlineInstances {
+                    submit(group)
+                } else {
+                    for range in CullWindingPolicy.chunkRanges(from: group.lowerBound, to: group.upperBound) {
+                        submit(range)
                     }
                 }
             }
         }
-        func drawStudyCulled(_ study: StudyAssets.Buffers, instances: Int, mirrored: Bool) {
-            useStudy()
-            let facing = CullWindingPolicy.facing(closedSolid: true, mirrored: mirrored)
-            encoder.setFrontFacing(facing == .clockwise ? .clockwise : .counterClockwise)
-            encoder.setCullMode(.back)
-            study.draw(encoder, instances: instances)
+        func drawReplacedMesh(_ source: Source, mesh: MTLBuffer, total: Int, replacements: [StudyReplacement]?,
+                              draw: ([Range<Int>], Int) -> Void) {
+            var replacedRanges: [Range<Int>] = []
+            var ready: [(StudyKind, StudyAssets.Buffers)] = []
+            for part in replacements ?? [] {
+                guard let study = resolveStudy(part.kind) else { continue }
+                replacedRanges.append(part.span)
+                ready.append((part.kind, study))
+            }
+            let retained = SettlementDrawOrderPolicy.retainedSpans(total: total, replaced: replacedRanges)
+            withPlacementChunks(source) { range, mirrored in
+                if !retained.isEmpty { encoder.setVertexBuffer(mesh, offset: 0, index: 0) }
+                draw(retained, range.count)
+                for (kind, study) in ready {
+                    deferredStudies.append(DeferredStudy(kind: kind, study: study, source: source,
+                                                         range: range, mirrored: mirrored))
+                }
+            }
         }
         var missing = Set<PalaceAssets.Job>()
         for slot in activeCityBatches {
             guard let entry = assets.mesh(for: slot, missing: &missing) else { continue }
-            let mesh = entry.buffer
-            withPlacementChunks(settlementBatches[slot]) { instances, mirrored in
-                let total = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
-                var meshBound = false
-                func draw(_ range: Range<Int>) {
-                    guard !range.isEmpty else { return }
-                    usePalace()
-                    if !meshBound {
-                        encoder.setVertexBuffer(mesh, offset: 0, index: 0)
-                        meshBound = true
-                    }
+            let total = entry.buffer.length / MemoryLayout<PalaceMesh.Vertex>.stride
+            drawReplacedMesh(.city(slot), mesh: entry.buffer, total: total, replacements: entry.replacements) { retained, instances in
+                for range in retained {
                     encoder.drawPrimitives(type:.triangle,vertexStart:range.lowerBound,
                                            vertexCount:range.count,instanceCount:instances)
                 }
-                if let parts = entry.replacements, !parts.isEmpty {
-                    var cursor = 0
-                    for part in parts {
-                        if let study = studies.detail(part.kind, device: device) {
-                            draw(cursor..<part.span.lowerBound)
-                            drawStudyCulled(study, instances: instances, mirrored: mirrored)
-                            studies.record(part.kind)
-                            meshBound = false
-                            cursor = part.span.upperBound
-                        }
-                    }
-                    draw(cursor..<total)
-                } else {
-                    draw(0..<total)
-                }
                 if let trim = settlementTrim.detail(slot, device:device), assets.hasMesh(slot) {
-                    usePalace()
                     encoder.setVertexBuffer(trim, offset:0, index:0)
                     encoder.drawPrimitives(type:.triangle,vertexStart:0,
                                            vertexCount:trim.length / MemoryLayout<PalaceMesh.Vertex>.stride,
@@ -756,46 +764,41 @@ extension MapRenderer {
                 }
             }
         }
-        if !activePrecinctBatches.isEmpty {
-            for slot in activePrecinctBatches {
-                withPlacementChunks(precinctBatches[slot]) { instances, mirrored in
-                    if slot < PalaceAssets.firstLane {
-                        guard let cut = assets.precinctCut(for: slot, missing: &missing) else { return }
-                        let mesh = cut.mesh
-                        var meshBound = false
-                        func retained(_ slice: Range<Int>) {
-                            guard !slice.isEmpty else { return }
-                            usePalace()
-                            if !meshBound {
-                                encoder.setVertexBuffer(mesh, offset: 0, index: 0)
-                                meshBound = true
-                            }
-                            encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
-                                indexBuffer:cut.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
-                        }
-                        if let parts = cut.studySpans, !parts.isEmpty {
-                            var cursor = 0
-                            for part in parts {
-                                if let study = studies.detail(part.kind, device: device) {
-                                    retained(cursor..<part.span.lowerBound)
-                                    drawStudyCulled(study, instances: instances, mirrored: mirrored)
-                                    studies.record(part.kind)
-                                    meshBound = false
-                                    cursor = part.span.upperBound
-                                }
-                            }
-                            retained(cursor..<cut.count)
-                        } else {
-                            retained(0..<cut.count)
-                        }
-                    } else if let plot = assets.plot(slot - PalaceAssets.firstLane, missing: &missing) {
-                        usePalace()
-                        encoder.setVertexBuffer(plot, offset: 0, index: 0)
-                        encoder.drawPrimitives(type: .triangle, vertexStart: 0,
-                                               vertexCount: plot.length / MemoryLayout<PalaceMesh.Vertex>.stride,
-                                               instanceCount: instances)
+        for slot in activePrecinctBatches where !precinctBatches[slot].isEmpty {
+            if slot < PalaceAssets.firstLane {
+                guard let cut = assets.precinctCut(for: slot, missing: &missing) else { continue }
+                drawReplacedMesh(.precinct(slot), mesh: cut.mesh, total: cut.count, replacements: cut.studySpans) { retained, instances in
+                    for slice in retained {
+                        encoder.drawIndexedPrimitives(type:.triangle,indexCount:slice.count,indexType:.uint32,
+                            indexBuffer:cut.indices,indexBufferOffset:slice.lowerBound*4,instanceCount:instances)
                     }
                 }
+            } else if let plot = assets.plot(slot - PalaceAssets.firstLane, missing: &missing) {
+                withPlacementChunks(.precinct(slot)) { range, _ in
+                    encoder.setVertexBuffer(plot, offset: 0, index: 0)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0,
+                                           vertexCount: plot.length / MemoryLayout<PalaceMesh.Vertex>.stride,
+                                           instanceCount: range.count)
+                }
+            }
+        }
+        if !deferredStudies.isEmpty {
+            let order = SettlementDrawOrderPolicy.orderedStudyIndices(deferredStudies,
+                kindIndex: { $0.kind.rawValue }, mirrored: { $0.mirrored })
+            encoder.setRenderPipelineState(assets.studyPipeline)
+            studyBound = true
+            encoder.setCullMode(.back)
+            var lastMirrored: Bool?
+            for index in order {
+                let item = deferredStudies[index]
+                if lastMirrored != item.mirrored {
+                    let facing = CullWindingPolicy.facing(closedSolid: true, mirrored: item.mirrored)
+                    encoder.setFrontFacing(facing == .clockwise ? .clockwise : .counterClockwise)
+                    lastMirrored = item.mirrored
+                }
+                bindPlacements(placements(for: item.source), range: item.range)
+                item.study.draw(encoder, instances: item.range.count)
+                studies.record(item.kind)
             }
         }
         // Start bundled detail reads alongside the procedural mesh. They
@@ -804,7 +807,7 @@ extension MapRenderer {
             for job in missing.sorted(by: PalaceAssets.Job.ordered) {
                 guard let slot = job.citySlot else { continue }
                 if case .city = job, missing.contains(.precinct(slot)) { continue }
-                for kind in StudyKind.buildings(slot: slot) { _ = studies.detail(kind, device: device) }
+                for kind in StudyKind.buildings(slot: slot) { _ = resolveStudy(kind) }
             }
         }
         pendingCityDetails = missing

@@ -26,6 +26,7 @@ def source(root):
         read(geo + "MapCamera.swift"), read(geo + "MapLODLayout.swift"),
         read("Render/SiegeFormationLayout.swift"), read("Render/SiegeMarker.swift"),
         symbol(read(geo + "MapPalette.swift"), "public struct RGB:"),
+        read("Render/MountainClusterPolicy.swift"),
         read("Render/TroopBadgePolicy.swift"), read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
         read("Render/MapAnnotationLayout.swift").replace("import LieguojiCore", ""),
         read("Render/TroopGlyphCache.swift"), read("Render/MetalLabelTerrain.swift"), STUBS,
@@ -134,6 +135,9 @@ final class MetalLabelRenderer {
 
 FIXTURE = r"""
 final class MapRenderer {
+    struct Terrain { var elevation = [44] }
+    struct Picker { func cell(atX: Float, y: Float) -> Int? { 0 } }
+    var map = Terrain(), settlementPicker: Picker?
     typealias Uniforms = Int
     struct ArmySprite {
         var army: Int, key: String
@@ -289,6 +293,30 @@ compact.frame()
 precondition(compact.renderedTroopGroup(at: compact.pillCenter(0))?.map(\.key) == ["retreat"])
 precondition(!TroopBadgePolicy(width: 0, height: 42, scale: 0.5, compact: true, iconPixels: 18).valid)
 print("PASS compact portrait priority, retreat, garrison and matching taps")
+let ridge = MapRenderer()
+for index in 0..<8 {
+    ridge.add(.init(army: index, key: "ridge-\(index)"), x: index.isMultiple(of: 2) ? 0 : 9.5,
+              y: Float(index / 2) * 36 - 54)
+}
+ridge.camera.scale = 2.8
+ridge.frame()
+precondition(ridge.metalLabels!.troopLayout.members.isEmpty)
+ridge.settlementPicker = .init()
+for step in 0...120 {
+    ridge.camera.scale = 2.6 - 0.6 * cos(Double(step) * .pi / 30)
+    ridge.frame()
+    let renderer = ridge.metalLabels!
+    precondition(renderer.log.count == 4 && renderer.troopLayout.collect().count == 4)
+    for pair in 0..<4 {
+        let keys = ridge.renderedTroopGroup(at: ridge.pillCenter(pair))?.map(\.key)
+        precondition(keys == ["ridge-\(2 * pair)", "ridge-\(2 * pair + 1)"])
+    }
+    if ridge.camera.scale > 3.1 { precondition(renderer.troopLayout.collect(radius: 26).isEmpty) }
+}
+ridge.camera.scale = 3.26
+ridge.frame()
+precondition(ridge.metalLabels!.troopLayout.members.isEmpty)
+print("PASS mountain pinch 2.0-3.2x: 121 frames, 484 exact group taps, exit at 3.26x")
 r.compactArmies = false
 r.showTroopBadges = false
 r.frame()

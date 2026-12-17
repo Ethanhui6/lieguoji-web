@@ -35,6 +35,7 @@ struct TroopSummaryLayout {
     }
     private var grouping = TroopBadgeGroups()
     private var distant = false
+    private(set) var clusterRadius: Float = 24
     private var covered: Set<Int> = []
     private var hits: [Hit] = []
     private var labels: [Int: String] = [:]
@@ -48,17 +49,27 @@ struct TroopSummaryLayout {
 
     mutating func begin(scale: Double) -> Bool {
         // 两个阈值之间沿用上一帧，捏合停在分界处不会反复拆合。
-        distant = scale.isFinite && scale > 0 && scale < (distant ? 2.12 : 1.85)
+        _ = begin(scale: scale, visibleUnits: 0, mountainShare: 0, militaryView: false)
+        clusterRadius = 24
         return distant
+    }
+
+    mutating func begin(scale: Double, visibleUnits: Int, mountainShare: Float,
+                        militaryView: Bool) -> MountainClusterPolicy.ClusterConfig {
+        let cfg = MountainClusterPolicy.clusterConfig(scale: scale, wasMerging: distant, visibleUnits: visibleUnits,
+                                                      mountainShare: mountainShare, militaryView: militaryView)
+        distant = cfg.mergeActive
+        clusterRadius = cfg.radius
+        return cfg
     }
 
     mutating func add(_ member: TroopBadgeGroups.Member) {
         members.append(member)
     }
 
-    mutating func collect(radius: Float = 24) -> [TroopBadgeGroups.Group] {
+    mutating func collect(radius: Float? = nil) -> [TroopBadgeGroups.Group] {
         guard distant, members.count > 1 else { return [] }
-        return grouping.collect(members, radius: radius)
+        return grouping.collect(members, radius: radius ?? clusterRadius)
     }
 
     mutating func label(_ count: Int) -> String {

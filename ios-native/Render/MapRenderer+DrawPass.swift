@@ -860,7 +860,19 @@ extension MapRenderer {
                     let policy = TroopBadgePolicy(width: Double(size.width), height: Double(size.height),
                                                   scale: camera.scale, compact: compactArmies, iconPixels: iconPx,
                                                   military: viewKey == "military")
-                    let totals = ml.troopLayout.begin(scale: camera.scale) && policy.allowGroups && !garrisons.isEmpty
+                    var visibleCount = 0, highlandCount = 0
+                    for projected in scratchProjectedTroops where projected.inViewport {
+                        visibleCount += 1
+                        let pos = lastEvaluatedSprites[projected.spriteIdx].pos
+                        if let cell = settlementPicker?.cell(atX: pos.x, y: pos.y),
+                           map.elevation.indices.contains(cell), map.elevation[cell] >= 44 {
+                            highlandCount += 1
+                        }
+                    }
+                    let mountainShare = Float(highlandCount) / Float(max(1, visibleCount))
+                    let cfg = ml.troopLayout.begin(scale: camera.scale, visibleUnits: visibleCount,
+                                                   mountainShare: mountainShare, militaryView: viewKey == "military")
+                    let totals = cfg.mergeActive && policy.allowGroups && !garrisons.isEmpty
                     if policy.showPriority || policy.showSingles || totals { rebuildBadgeCacheIfNeeded() }
                     let priorityOnly = !policy.showSingles && policy.showPriority && hasPriorityBadge
                     if let frame = ml.beginTroopPass(individuals: policy.showSingles, totals: totals, priorityOnly: priorityOnly, revision: troopBadgeRevision,

@@ -1684,7 +1684,8 @@ final class MetalLabelRenderer {
         func place(_ run: NationRun, edgeBleed: Bool) -> Bool {
             let raw = run.ink.em * scale
             let wasVisible = previous.contains(run.index)
-            let minPx = wasVisible ? run.ink.minPx * 0.86 : run.ink.minPx
+            let minPx = MountainClusterPolicy.pinchMinPixelThreshold(
+                baseMinPx: run.ink.minPx, wasVisible: wasVisible, interacting: isInteracting)
             guard raw > minPx, raw < 176 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
             if !edgeBleed && portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
@@ -2498,6 +2499,7 @@ final class MetalLabelRenderer {
         let iconPixels, reveal: Float
         let individuals, totals, priorityOnly, interacting: Bool
         let revision, glyphGeneration: UInt64
+        var clusterRadius: Float = 24
     }
     private var troopFrame: TroopFrame?
     private var troopVertexCount = 0
@@ -2532,7 +2534,8 @@ final class MetalLabelRenderer {
         guard revealAlpha > 0.95, individuals || totals || priorityOnly else { clearTroopBadges(); return nil }
         let frame = TroopFrame(camera: camera, viewport: viewport, iconPixels: iconPixels, reveal: revealAlpha,
                                individuals: individuals, totals: totals, priorityOnly: priorityOnly, interacting: isInteracting,
-                               revision: revision, glyphGeneration: troopGlyphCache.generation)
+                               revision: revision, glyphGeneration: troopGlyphCache.generation,
+                               clusterRadius: totals ? troopLayout.clusterRadius : 24)
         if frame == troopFrame, troopVertexCount > 0, let buffer = troopPool.buffer {
             var params = PassParams(revealAlpha: revealAlpha, nameScale: 1)
             drawBuffer(buffer, count: troopVertexCount, pool: troopPool, encoder: encoder,
@@ -2612,8 +2615,9 @@ final class MetalLabelRenderer {
         guard revealAlpha > 0.95, !items.isEmpty else { return }
         let individuals = frame.individuals, iconPixels = frame.iconPixels, viewport = frame.viewport
         var complete = true
-        let groups = troopLayout.collect(radius: MapAnnotationLayout.denseClusterRadius(
-            scale: frame.camera.scale, military: frame.individuals, visibleUnits: items.count))
+        let denseRadius = MapAnnotationLayout.denseClusterRadius(
+            scale: frame.camera.scale, military: frame.individuals, visibleUnits: items.count)
+        let groups = troopLayout.collect(radius: max(frame.clusterRadius, denseRadius))
         guard individuals || frame.priorityOnly || !groups.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
         let vpHalfW = Float(viewport.width) * 0.5

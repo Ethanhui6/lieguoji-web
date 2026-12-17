@@ -21,6 +21,7 @@ def read(path):
     return path.read_text(encoding="utf-8-sig").replace("import LieguojiCore", "")
 
 source = "\n".join([
+    read(render / "MountainClusterPolicy.swift"),
     read(geo / "MapCamera.swift"), read(geo / "MapLODLayout.swift"),
     read(render / "MapAnnotationLayout.swift"), read(render / "PortraitMapOverview.swift"),
     read(render / "CityLabelIndex.swift"), read(render / "MapClutterPolicy.swift"),
@@ -36,6 +37,7 @@ struct Map {
     func isLand(_ i: Int) -> Bool { elevation[i] > 0 }
 }
 final class TestInk {
+    var isInteracting = false
     struct City { var x, y: Float }
     struct Model { var center: SIMD2<Float> }
     var models = [Model](), modelLabels = [SIMD2<Float>: Int](), lakeCenters = [SIMD2<Float>: SIMD2<Float>]()
@@ -159,6 +161,32 @@ for i in 0..<120 { precondition(zoom(i.isMultiple(of: 2) ? 0.287 : 0.303) == 54)
 precondition(zoom(0.34) == 48)
 for i in 0..<120 { precondition(zoom(i.isMultiple(of: 2) ? 0.287 : 0.303) == 48) }
 precondition(zoom(0.25) == 54)
+ink.portraitOverview = .normal
+ink.isInteracting = true
+let tracked = ["齐", "楚", "秦", "燕"]
+ink.nationRuns = tracked.indices.map { index in
+    let posX: Float = index.isMultiple(of: 2) ? -90 : 90
+    let posY: Float = index < 2 ? -120 : 120
+    return run(index + 10, tracked[index], 60 + index * 6, rect(posX, posY, 12), 10)
+}
+var frames = [[MountainClusterPolicy.NationSample]]()
+for step in 0...120 {
+    let scale = 0.56 + 0.06 * cos(Double(step) * .pi / 30)
+    ink.projectNationRuns(camera: MapCamera(centerX: 0, centerY: 0, scale: scale), viewport: portrait)
+    precondition(ink.overviewNationIndices == [10, 11, 12, 13] && ink.acceptedNations.count == 4)
+    frames.append(ink.acceptedNations.map { accepted in
+        let title = ink.nationRuns.first { $0.vertices == accepted.vertices }!
+        let box = accepted.box
+        return .init(name: title.text, centerX: (box.minX + box.maxX) / 2,
+                     centerY: (box.minY + box.maxY) / 2, fontSize: title.ink.em * Float(scale))
+    })
+}
+let stability = MountainClusterPolicy.evaluateMultiNationStability(frames: frames, trackedNames: tracked)
+precondition(stability.totalBlinks == 0 && stability.maxJumpPt > 0 && stability.maxJumpPt <= 1)
+ink.isInteracting = false
+ink.projectNationRuns(camera: MapCamera(centerX: 0, centerY: 0, scale: 0.5), viewport: portrait)
+precondition(ink.acceptedNations.isEmpty)
+print("PASS 4-nation pinch: blinks=", stability.totalBlinks, "maxJumpPt=", stability.maxJumpPt)
 print("PASS HUD/clean map, rotated envelopes, ownership, full and compact title hysteresis, clipping and priority")
 """])
 with tempfile.TemporaryDirectory() as tmp:

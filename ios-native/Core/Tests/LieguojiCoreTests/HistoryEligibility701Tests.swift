@@ -416,4 +416,148 @@ final class HistoryEligibility701Tests: XCTestCase {
         XCTAssertEqual(r.regimes.campaignOrders[id].targetId.optionalString, pair.province.id.optionalString)
         XCTAssertTrue(try status(r, second).decision?.changes.contains { $0.contains("1支部队") } == true)
     }
+
+    // MARK: - 43.2.3 / 722
+    func test722ModeSwitchUsesFreeBranchAndRechecksHistoricalTruce() throws {
+        for mode in ["random", "historical"] {
+            let game = try start("cuban_1962", "decide")
+            let r = game.run, id = "live722_\(mode)"
+            try focus(r, [rule(id, effect: "war:\(us):\(ussr):0")])
+            HistoricalEvents.tickDay(r)
+            XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+            let relation = try truce(r, forDays: 12)
+            XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: mode).ok)
+            XCTAssertNil(HistoricalEvents.pendingModal(r))
+            XCTAssertEqual(relation.status.optionalString, "peace")
+            let choice = r.regimes["historyChoices"][id]
+            let announcement = "【历史大事件】\(id)（1962年10月）"
+            let entries = r.chronicle.entries.asArray.filter { $0.text.optionalString == announcement }
+            XCTAssertEqual(entries.count, mode == "random" ? 1 : 0)
+            XCTAssertEqual(r.world.events.asArray.filter { $0.text.optionalString == announcement }.count, entries.count)
+            if mode == "random" {
+                // Only the peaceful alternative is eligible, independent of the seed.
+                XCTAssertEqual(choice["index"].safeOptionalInt, 1)
+                XCTAssertFalse(choice["manual"].isTruthy)
+                XCTAssertEqual(choice.title.optionalString, "另议")
+                XCTAssertTrue(entries.first?.reason.asString.contains("另议") == true)
+            } else {
+                XCTAssertTrue(choice.isNull)
+                XCTAssertTrue(r.regimes.firedEvents[id].isNull)
+                XCTAssertTrue(try status(r, id).decision?.reason?.contains("停战") == true)
+            }
+        }
+    }
+
+    func test722ManualAndPriorRevisionAcknowledgementsStayQuiet() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run
+        for revision in [722, 712] {
+            let id = "live722_quiet_\(revision)"
+            r.regimes["historyRevision"] = JS(revision)
+            try focus(r, [rule(id)])
+            HistoricalEvents.tickDay(r)
+            XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+            if revision == 722 {
+                XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: id, choiceIndex: 0).ok)
+            } else {
+                XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "historical").ok)
+            }
+            let choice = r.regimes["historyChoices"][id]
+            XCTAssertEqual(choice["index"].safeOptionalInt, 0)
+            XCTAssertEqual(choice["manual"].isTruthy, revision == 722)
+            let announcement = "【历史大事件】\(id)（1962年10月）"
+            XCTAssertFalse(r.chronicle.entries.asArray.contains { $0.text.optionalString == announcement })
+            XCTAssertFalse(r.world.events.asArray.contains { $0.text.optionalString == announcement })
+        }
+    }
+
+    func test722EvidenceKeepsAllWinningFactsAcrossSaveAndOmitsFailedConjunction() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run, id = "live722_facts"
+        let n = try nation(r, ussr)
+        let count = r.world.provinces.asArray.filter { $0.controller.optionalString == n }.count
+        let leader: Row = ["type":"leaderIs", "specId":us, "personName":"约翰·肯尼迪"]
+        let actual: Row = ["type":"provinceCountAtLeast", "specId":ussr, "count":count]
+        let season: Row = ["type":"seasonMonths", "months":[10]]
+        let failed: [Row] = [["type":"provinceCountAtLeast", "specId":ussr, "count":1],
+                             ["type":"nationDead", "specId":us]]
+        let winning: [Row] = [leader, actual, season, leader]
+        let options: [Row] = [["type":"allOf", "children":failed], ["type":"allOf", "children":winning]]
+        try focus(r, [rule(id, conditions: [["type":"anyOf", "children":options],
+                                            ["type":"nationAlive", "specId":us]])])
+        HistoricalEvents.tickDay(r)
+        let evidence = try XCTUnwrap(HistoricalEvents.pendingModal(r)?.triggerReason)
+        XCTAssertEqual(evidence.components(separatedBy: "肯尼迪").count, 2, evidence)
+        XCTAssertTrue(evidence.contains("\(count)/\(count)州"), evidence)
+        XCTAssertFalse(evidence.contains("\(count)/1州"), evidence)
+        XCTAssertTrue(evidence.contains("时令已到10月"), evidence)
+        XCTAssertTrue(evidence.contains("仍在场"), evidence)
+        XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "historical").ok)
+        let saved = try NativeEngine(world: game.save())
+        saved.enableAppRules()
+        XCTAssertEqual(try status(saved.run, id).decision?.triggerReason, evidence)
+    }
+
+    func test722ResolvedBulletinDoesNotStrandNextAutomaticDecision() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run, id = "live722_queue"
+        let actor = try nation(r, us)
+        try focus(r, [rule(id, effect: "gold:\(us):220")])
+        HistoricalEvents.tickDay(r)
+        let pending = r.regimes.pendingEvent.clone()
+        XCTAssertEqual(pending.id.optionalString, id)
+        let gold = try XCTUnwrap(r.finance.nations[actor].gold.optionalNumber)
+        let news = JS.object()
+        news.id = JS("previous_notice")
+        news.resolved = JS(true)
+        news.choices = .array()
+        r.regimes.eventQueue = .array([pending, pending.clone()])
+        r.regimes.pendingEvent = news
+        XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "historical").ok)
+        XCTAssertTrue(r.regimes["historyChoices"][id].isNull)
+        XCTAssertEqual(r.finance.nations[actor].gold.asNumber, gold, accuracy: 0.01)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: "previous_notice", choiceIndex: 0).ok)
+        XCTAssertTrue(r.regimes.pendingEvent.isNull)
+        XCTAssertEqual(r.regimes.eventQueue.length, 0)
+        let outcome = r.regimes["historyChoices"][id]
+        XCTAssertEqual(outcome["index"].safeOptionalInt, 0)
+        XCTAssertFalse(outcome["manual"].isTruthy)
+        XCTAssertEqual(r.finance.nations[actor].gold.asNumber, gold + 220, accuracy: 0.01)
+        let announcement = "【历史大事件】\(id)（1962年10月）"
+        XCTAssertEqual(r.chronicle.entries.asArray.filter { $0.text.optionalString == announcement }.count, 1)
+    }
+
+    func test722QueuedOctoberReportFollowedByDuplicateStillOpensTalksThatDay() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run
+        for _ in 16..<27 {
+            if let pending = HistoricalEvents.pendingModal(r) {
+                XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: pending.id, choiceIndex: 0).ok)
+            }
+            game.advance(days: 1)
+        }
+        let report = "v39_cb_black_saturday_arkhipov", talks = "cb1962_black_saturday_deal"
+        XCTAssertEqual(r.life.currentDate.day.asInt, 27)
+        let pending = r.regimes.pendingEvent.clone()
+        XCTAssertEqual(pending.id.optionalString, report)
+        XCTAssertTrue(r.regimes["historyChoices"][talks].isNull)
+        let news = JS.object()
+        news.id = JS("previous_notice")
+        news.resolved = JS(true)
+        news.choices = .array()
+        r.regimes.eventQueue = .array([pending, pending.clone()])
+        r.regimes.pendingEvent = news
+        let today = r.world.day.asInt
+        XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "historical").ok)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(r, eventId: "previous_notice", choiceIndex: 0).ok)
+        XCTAssertEqual(r.regimes.eventQueue.length, 0)
+        XCTAssertFalse(HistoricalEvents.hasBlockingPendingEvent(r))
+        XCTAssertEqual(r.life.currentDate.day.asInt, 27)
+        for id in [report, talks] {
+            let choice = r.regimes["historyChoices"][id]
+            XCTAssertEqual(choice.day.safeOptionalInt, today, id)
+            XCTAssertTrue(choice["historical"].isTruthy, id)
+            XCTAssertFalse(choice["manual"].isTruthy, id)
+        }
+    }
 }

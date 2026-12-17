@@ -21,14 +21,17 @@ struct EventTriggerNote: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilitySortPriority(2)
 
-                Text(fact.detail)
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(nil)
-                    .multilineTextAlignment(.leading)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilitySortPriority(1)
+                let lines = EventEvidenceFormatter.detailLines(for: fact)
+                ForEach(lines.indices, id: \.self) { index in
+                    Text(lines[index])
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilitySortPriority(1 - Double(index))
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)

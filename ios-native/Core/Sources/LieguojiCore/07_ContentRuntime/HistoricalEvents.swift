@@ -318,8 +318,7 @@ public enum HistoricalEvents {
         // v38.5.4：从「亲手抉择」切回「史实自动 / 自由演义」时，立刻自动结算当前挂起事件，防止时间仍被旧弹窗卡死！
         if clean != "decide", !r.regimes.pendingEvent.isNull, !r.regimes.pendingEvent.resolved.isTruthy {
             let pid = r.regimes.pendingEvent.id.optionalString ?? ""
-            let choices = r.regimes.pendingEvent.choices.isArray ? r.regimes.pendingEvent.choices.asArray : []
-            let histIdx = choices.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
+            let histIdx = queuedChoice(r, card: r.regimes.pendingEvent, mode: clean)
             let switched = (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 712
             _ = resolveChoice(r, eventId: pid, choiceIndex: histIdx, manual: !switched)
         }
@@ -448,7 +447,7 @@ public enum HistoricalEvents {
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
-            r.regimes["historyRevision"] = JS(712)
+            r.regimes["historyRevision"] = JS(722)
             r.regimes["historyTriggers"] = JS.object()
             if scenario.id == "cuban_1962" { r.regimes["borderCeasefire661"] = JS(true) }
             r.regimes["historyChoices"] = JS.object()
@@ -758,20 +757,37 @@ public enum HistoricalEvents {
         }
     }
 
+    /// Include every satisfied fact in a winning branch. A true leaf of a
+    /// failed conjunction does not explain why the enclosing OR succeeded.
+    private static func appendEvidence(_ condition: EventCondition, ctx: inout ConditionEvalContext,
+                                       to facts: inout [String]) {
+        guard evaluateCondition(condition, ctx: &ctx).met else { return }
+        switch condition {
+        case let .allOf(parts), let .anyOf(parts):
+            for part in parts { appendEvidence(part, ctx: &ctx, to: &facts) }
+        default:
+            if let detail = matchedFact(condition, ctx: &ctx), !facts.contains(detail) { facts.append(detail) }
+        }
+    }
+
     private static func triggerEvidence(_ ev: EventSpec, actor: String, target: String?,
                                         ctx: inout ConditionEvalContext) -> String {
         let r = ctx.r
         var facts = [String]()
         if let (a, b) = ev.requireAtWar, let detail = matchedFact(.atWar(a, b), ctx: &ctx) { facts.append(detail) }
         if let (a, b) = ev.requireAtPeace, let detail = matchedFact(.atPeace(a, b), ctx: &ctx) { facts.append(detail) }
-        for condition in ev.conditions where facts.count < 2 {
-            if let detail = matchedFact(condition, ctx: &ctx), !facts.contains(detail) { facts.append(detail) }
+        for condition in ev.conditions {
+            if ctx.completeEvidence {
+                appendEvidence(condition, ctx: &ctx, to: &facts)
+            } else if facts.count < 2, let detail = matchedFact(condition, ctx: &ctx), !facts.contains(detail) {
+                facts.append(detail)
+            }
         }
         if ctx.rechecksDelays, let progress = powerProgress(ev, ctx: &ctx), progress.met { facts.append(progress.detail) }
         if let target, ev.maxTargetControlRatio != nil, facts.count < 2 || ctx.rechecksDelays {
             facts.append("目标实控州数为开局的\(Int((100 * ctx.controlRatio(target)).rounded()))%")
         }
-        if let req = ev.requiresEvent, let previous = eventById[req], facts.count < 2 {
+        if let req = ev.requiresEvent, let previous = eventById[req], ctx.completeEvidence || facts.count < 2 {
             if let title = r.regimes["historyChoices"][req]["title"].optionalString {
                 facts.append("「\(previous.title)」选择了\(title)")
             } else {
@@ -909,17 +925,91 @@ public enum HistoricalEvents {
         return reason
     }
 
+    /// Switching from a paused newspaper uses the same weights and day seed
+    /// as processing the event in that mode from the outset.
+    private static func automaticChoice(_ ev: EventSpec, actorNid: String, targetNid: String?,
+                                        historical: Bool, ctx: inout ConditionEvalContext) -> Int {
+        let r = ctx.r, curDay = ctx.r.world.day.asInt
+        let pickedIndex: Int
+        if historical || ev.choices.count <= 1 {
+            pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+        } else {
+            let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
+            let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
+            var powerRatio = 1.0
+            if let tNid = targetNid, ctx.isAlive(tNid) {
+                powerRatio = ctx.power(actorNid) / ctx.power(tNid)
+            }
+            var weights = [Double]()
+            weights.reserveCapacity(ev.choices.count)
+            var totalW = 0.0
+            for ch in ev.choices {
+                var w = max(0.02, ch.aiWeight ?? (ch.isHistorical ? 0.64 : 0.36 / Double(altCount)))
+                let code = ch.effectCode
+                if ctx.liveRules, truceBlock(r, effect: code) != nil {
+                    weights.append(0)
+                    continue
+                }
+                let isAggressive = code.contains("war:") || code.contains("annex:") || code.contains("amphibious_assault:")
+                let isConciliatory = code.contains("peace:") || code.contains("pact:") || code == "ack"
+                if powerRatio < 0.75 {
+                    if ch.isHistorical { w *= 0.62 }
+                    if isAggressive { w *= 0.55 }
+                    if isConciliatory { w *= 1.55 }
+                } else if powerRatio > 1.65 {
+                    if ch.isHistorical { w *= 1.25 }
+                    if isAggressive { w *= 1.35 }
+                }
+                weights.append(w)
+                totalW += w
+            }
+            let threshold = (Double(Opening.hash(seed) % 10_000) / 10_000.0) * max(0.0001, totalW)
+            var acc = 0.0
+            var chosen = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+            for (ci, w) in weights.enumerated() where w > 0 {
+                acc += w
+                if threshold <= acc {
+                    chosen = ci
+                    break
+                }
+            }
+            pickedIndex = chosen
+        }
+        return pickedIndex
+    }
+
+    private static func queuedChoice(_ r: JS, card: JS, mode: String) -> Int {
+        let fallback = card.choices.asArray.firstIndex { $0.isHistorical.isTruthy } ?? 0
+        guard mode == "random", (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 722,
+              let id = card.id.optionalString, let event = eventById[id],
+              !card["triggerReason"].isNull, sameOffer(r, card: card, event: event),
+              let actor = nationId(r, specId: event.actorSpecId) else { return fallback }
+        let target = event.targetSpecId.flatMap { nationId(r, specId: $0) }
+        var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: currentMonth(r))
+        return automaticChoice(event, actorNid: actor, targetNid: target, historical: false, ctx: &ctx)
+    }
+
     private static func presentNextCard(_ r: JS) {
         guard r.regimes.pendingEvent.isNull, r.regimes.eventQueue.isArray, r.regimes.eventQueue.length > 0 else { return }
-        let cards = r.regimes.eventQueue.asArray
-        var consumed = 0
-        for card in cards {
-            consumed += 1
-            if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 701, withdrawIfStale(r, card: card) != nil { continue }
+        let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+        let mode = eventControlMode(r)
+        // A resolved bulletin stays readable. Pending choices behind it must
+        // recheck the situation left by each preceding decision in turn.
+        let initialCount = r.regimes.eventQueue.length
+        for _ in 0..<initialCount {
+            guard r.regimes.pendingEvent.isNull, let card = r.regimes.eventQueue.asArray.first else { return }
+            r.regimes.eventQueue = .array(Array(r.regimes.eventQueue.asArray.dropFirst()))
+            if revision >= 722, mode != "decide", !card.resolved.isTruthy,
+               !card["triggerReason"].isNull, let id = card.id.optionalString, !id.isEmpty {
+                r.regimes.pendingEvent = card
+                let index = queuedChoice(r, card: card, mode: mode)
+                _ = resolveChoice(r, eventId: id, choiceIndex: index, manual: false, advanceQueue: false)
+                continue
+            }
+            if revision >= 701, withdrawIfStale(r, card: card) != nil { continue }
             r.regimes.pendingEvent = card
-            break
+            return
         }
-        r.regimes.eventQueue = .array(Array(cards.dropFirst(consumed)))
     }
 
     public static func tickDay(_ r: JS) {
@@ -1057,51 +1147,8 @@ public enum HistoricalEvents {
             }
 
             // 自动结算分支：史实自动遵循史实分支；自由演义结合 Choice.aiWeight、双方综合国力比与进攻/避战倾向确定性加权抉择！
-            let pickedIndex: Int
-            if autoFollowHistorical || ev.choices.count <= 1 {
-                pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
-            } else {
-                let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
-                let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
-                var powerRatio = 1.0
-                if let tNid = targetNid, evalCtx.isAlive(tNid) {
-                    powerRatio = evalCtx.power(actorNid) / evalCtx.power(tNid)
-                }
-                var weights = [Double]()
-                weights.reserveCapacity(ev.choices.count)
-                var totalW = 0.0
-                for ch in ev.choices {
-                    var w = max(0.02, ch.aiWeight ?? (ch.isHistorical ? 0.64 : 0.36 / Double(altCount)))
-                    let code = ch.effectCode
-                    if evalCtx.liveRules, truceBlock(r, effect: code) != nil {
-                        weights.append(0)
-                        continue
-                    }
-                    let isAggressive = code.contains("war:") || code.contains("annex:") || code.contains("amphibious_assault:")
-                    let isConciliatory = code.contains("peace:") || code.contains("pact:") || code == "ack"
-                    if powerRatio < 0.75 {
-                        if ch.isHistorical { w *= 0.62 }
-                        if isAggressive { w *= 0.55 }
-                        if isConciliatory { w *= 1.55 }
-                    } else if powerRatio > 1.65 {
-                        if ch.isHistorical { w *= 1.25 }
-                        if isAggressive { w *= 1.35 }
-                    }
-                    weights.append(w)
-                    totalW += w
-                }
-                let threshold = (Double(Opening.hash(seed) % 10_000) / 10_000.0) * max(0.0001, totalW)
-                var acc = 0.0
-                var chosen = ev.choices.firstIndex(where: \.isHistorical) ?? 0
-                for (ci, w) in weights.enumerated() where w > 0 {
-                    acc += w
-                    if threshold <= acc {
-                        chosen = ci
-                        break
-                    }
-                }
-                pickedIndex = chosen
-            }
+            let pickedIndex = automaticChoice(ev, actorNid: actorNid, targetNid: targetNid,
+                                                historical: autoFollowHistorical, ctx: &evalCtx)
             let choice = ev.choices[pickedIndex]
             recordDecision(r, id: ev.id, index: pickedIndex, historical: choice.isHistorical, title: choice.title, manual: false)
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
@@ -1283,6 +1330,7 @@ public enum HistoricalEvents {
         var livingNations: Set<String>?
         let liveRules: Bool
         let rechecksDelays: Bool
+        let completeEvidence: Bool
 
         mutating func isAlive(_ id: String) -> Bool {
             if livingNations == nil { livingNations = Vassals.livingNations(r) }
@@ -1329,6 +1377,7 @@ public enum HistoricalEvents {
             let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
             liveRules = revision >= 701
             rechecksDelays = revision >= 712
+            completeEvidence = revision >= 722
         }
 
         mutating func ensureProvs() -> [String: JS] {
@@ -2103,7 +2152,22 @@ public enum HistoricalEvents {
         resolveChoice(r, eventId: eventId, choiceIndex: choiceIndex, manual: true)
     }
 
-    private static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int, manual: Bool) -> (ok: Bool, reason: String) {
+    /// On 27 October the naval report and the talks are separate decisions.
+    /// Only the outer caller advances the day’s remaining events. A duplicate or
+    /// withdrawn queue entry after the report must not postpone the talks.
+    private static func advanceAfterChoice(_ r: JS, accepted: String?) {
+        let report = "v39_cb_black_saturday_arkhipov"
+        let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+        let crisis = revision >= 624 && r.regimes.historicalScenarioId.optionalString == "cuban_1962"
+        let undecided = crisis && revision >= 722 && r.regimes["historyChoices"][report].isNull
+        presentNextCard(r)
+        guard crisis, r.regimes.pendingEvent.isNull,
+              r.regimes.firedEvents["cb1962_black_saturday_deal"].isNull,
+              accepted == report || (undecided && !r.regimes["historyChoices"][report].isNull) else { return }
+        tickDay(r)
+    }
+
+    private static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int, manual: Bool, advanceQueue: Bool = true) -> (ok: Bool, reason: String) {
         guard !r.regimes.isNull, !r.regimes.pendingEvent.isNull else { return (true, "已批阅") }
         let cur = r.regimes.pendingEvent
         // v17.1.0：绝不因跨帧/重连重复点击而向玩家报错「事件已过期」；仅当 eventId 与当前挂起事件一致（或空串）时批阅，否则幂等同步
@@ -2118,16 +2182,20 @@ public enum HistoricalEvents {
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
         if let reason = withdrawIfStale(r, card: cur, chosenEffect: code) {
-            presentNextCard(r)
+            if advanceQueue { advanceAfterChoice(r, accepted: nil) }
             return (true, reason)
         }
         if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
             recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: manual)
         }
-        if !alreadyResolved && code != "ack" {
+        // The normal automatic path records even a peaceful acknowledgement
+        // in the chronicle. Keep that entry on a switch, but never on a reread.
+        let automaticAcknowledgement = !manual && code == "ack" && choicesArr.indices.contains(safeIdx)
+            && !cur["triggerReason"].isNull && (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 722
+        if !alreadyResolved && (code != "ack" || automaticAcknowledgement) {
             if let ev = eventById[curId] {
                 applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
-            } else {
+            } else if code != "ack" {
                 // 允许测试或自定义动态事件执行真实 effectCode
                 let fallbackEv = EventSpec(
                     id: curId, scenarioIds: [], triggerYear: 0, triggerMonth: 1, minDay: 0,
@@ -2142,16 +2210,7 @@ public enum HistoricalEvents {
                 applyEffectCode(r, code: code, ev: fallbackEv, chosenTitle: title)
             }
         }
-        // 若同月队列中仍有待批历史事件，自动无缝出队衔接下一条
-        presentNextCard(r)
-        // 10 月 27 日的海上通报与密谈是两次独立决定。仅在玩家刚作出
-        // 第一个决定时检查同日余下事件，保留待办队列和旧档的原有节奏。
-        if !alreadyResolved, curId == "v39_cb_black_saturday_arkhipov",
-           (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624,
-           r.regimes.historicalScenarioId.optionalString == "cuban_1962",
-           r.regimes.pendingEvent.isNull, r.regimes.firedEvents["cb1962_black_saturday_deal"].isNull {
-            tickDay(r)
-        }
+        if advanceQueue { advanceAfterChoice(r, accepted: alreadyResolved ? nil : curId) }
         return (true, "已批阅历史事件")
     }
 

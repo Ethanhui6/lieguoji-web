@@ -37,6 +37,15 @@ enum EventEvidenceFormatter {
         return result
     }
 
+    /// 引擎只用带空格的间隔号连接证据。人名中的「·」属于原文。
+    static func detailLines(for line: Line) -> [String] {
+        guard line.title == "触发依据" else { return [line.detail] }
+        let parts = line.detail.components(separatedBy: " · ").compactMap(normalized)
+        guard let head = parts.first else { return [] }
+        let hasDate = head == "开局" || (head.hasPrefix("第") && head.hasSuffix("日"))
+        return parts.count > (hasDate ? 3 : 2) ? parts : [line.detail]
+    }
+
     private static func normalized(_ raw: String?) -> String? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else {

@@ -2,6 +2,13 @@ import Foundation
 
 @main struct HistoryDecisionTextProbe {
     static func main() {
+        let long = "第10日 · 约翰·肯尼迪在任 · 两国停战 · 时令已到10月"
+        let lines = EventEvidenceFormatter.detailLines(for: .init(title: "触发依据", detail: long))
+        precondition(lines == ["第10日", "约翰·肯尼迪在任", "两国停战", "时令已到10月"])
+        precondition(EventEvidenceFormatter.detailLines(for: .init(title: "恢复经过", detail: long)) == [long])
+        let brief = "开局 · 两国停战 · 时令已到10月"
+        precondition(EventEvidenceFormatter.detailLines(for: .init(title: "触发依据", detail: brief)) == [brief])
+
         let player = HistoryDecisionText.lines(title: " 另议 ", historical: false, manual: true,
             day: 0, awaiting: false, changes: [" 甲离任，乙接任 ", "甲离任，乙接任", ""],
             reason: "此前未达成协议", delayedDay: nil)

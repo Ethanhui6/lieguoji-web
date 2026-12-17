@@ -2568,7 +2568,8 @@ extension MapRenderer {
         } else {
             // 目标战区防空高炮烟团与曳光爆闪（屏幕空间定尺）
             float radPx = 28.0 * max(0.75, min(1.35, u.iconZoom));
-            o.position = clip(float2(air.p1), u, corner * radPx);
+            float flakLift = smoothstep(8.0, 34.0, u.scale) * 26.0;
+            o.position = clip(float2(air.p1), u, corner * radPx + float2(0.0, -flakLift));
             o.uv = corner;
             o.arcMeta = float4(radPx, u.scale, 0.0, 0.0);
         }

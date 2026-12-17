@@ -353,10 +353,11 @@ extension MapRenderer {
         guard !released, !shelfBusy, shelfAttempt != shelfRevision,
               !seaSource.isEmpty, !map.edges.isEmpty else { return }
         let generation = shelfRevision, source = map, gpu = device
+        let harbours = harbourAnchors.map(\.point)
         shelfBusy = true
         shelfAttempt = generation
         DispatchQueue.global(qos:.utility).async { [weak self] in
-            let mesh = LakeShelf.mesh(source)
+            let mesh = LakeShelf.mesh(source, harbours: harbours)
             let buffer = mesh.vertices.withUnsafeBytes { bytes -> MTLBuffer? in
                 guard !bytes.isEmpty, let address = bytes.baseAddress else { return nil }
                 return gpu.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)

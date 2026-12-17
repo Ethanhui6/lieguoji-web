@@ -804,6 +804,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }()
     var seaLaneKey: [SIMD2<Float>] = []
     var harbourAnchors: [HarbourAnchor] = []
+    var lakeShelfHarbours: [SIMD2<Float>] = []
     var submittedHarbours: HarbourProjection?
     var uniquePorts: [Int: SIMD2<Float>] = [:]
     var pierOffsets: [SIMD2<Float>: SIMD2<Float>] = [:]
@@ -1577,6 +1578,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.landmarkInstances = []
         infraLandmarkPool.reset()
         harbourAnchors.removeAll(keepingCapacity: false)
+        lakeShelfHarbours.removeAll(keepingCapacity: false)
         submittedHarbours = nil
         uniquePorts.removeAll()
         pierOffsets.removeAll()

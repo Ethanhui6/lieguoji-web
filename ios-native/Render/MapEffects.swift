@@ -113,6 +113,7 @@ struct MapEffects: Equatable {
 }
 
 final class EffectsView: UIView {
+    private typealias LayerZ = CombatLayerPolicy.LayerZ
     /// Smoke, fire and sparks (设置 › 粒子特效).
     static var particles = true
     /// v38.9.6：经典战场刀兵动画（40 帧原作刀刃交叉、攻城烽火、海战炮火、两栖抢滩、占城王旗与回放涟漪）总开关。
@@ -288,7 +289,9 @@ final class EffectsView: UIView {
     /// 锚定在地图世界坐标 (worldX, worldY) 的容器层上，随镜头拖拽、缩放、惯性滑行逐帧贴地跟随，绝不滞留屏幕原地！
     private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String, path: CGRect)] = []
     /// 飘字放在地名之上的一层（特效本身在地名之下）。
-    weak var floatHost: CALayer?
+    weak var floatHost: CALayer? {
+        didSet { floatHost?.zPosition = LayerZ.floatText }
+    }
     /// v38.0.2：高倍速或大规模混战期间压制高频 CoreAnimation 飘字与多重墨团图层爆发，把帧预算留给 GPU 战场。
     var highLoadCombat = false
     func float(_ text: String, worldX: Double, worldY: Double, naval: Bool) {
@@ -320,6 +323,7 @@ final class EffectsView: UIView {
               }) else { return }
         let fill = naval ? UIColor(red: 0.12, green: 0.36, blue: 0.72, alpha: 1) : UIColor(red: 0.76, green: 0.14, blue: 0.08, alpha: 1)
         let host = CALayer()
+        host.zPosition = LayerZ.floatText
         host.bounds = .zero
         host.position = CGPoint(x: s.x, y: s.y)
         let l = CATextLayer()
@@ -410,6 +414,7 @@ final class EffectsView: UIView {
         let flip = CAKeyframeAnimation(keyPath: "contentsRect"); flip.values = Self.waveFrames; flip.calculationMode = .discrete
         flip.duration = 2.7; flip.fillMode = .forwards; flip.isRemovedOnCompletion = false
         l.add(Self.calm(flip), forKey: "wave")
+        l.zPosition = LayerZ.groundVector
         layer.insertSublayer(l, at: 0)
         waves.append((l, Double(spot.x), Double(spot.y), camera.scale))
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.7) { [weak self, weak l] in
@@ -1348,7 +1353,8 @@ final class EffectsView: UIView {
         var displaced = false
         overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
                          highLoad: highLoadCombat, now: now,
-                         cityClearance: CombatReadability.cityClearance(scale: camera.scale)) { rect in
+                         cityClearance: CombatReadability.cityClearance(scale: camera.scale),
+                         battleCrests: scratchMarks) { rect in
             guard grid?.overlapsTroops(rect) == true else { return false }
             displaced = true
             return true
@@ -1368,6 +1374,7 @@ final class EffectsView: UIView {
                 tag.cornerRadius = 3
                 tag.cornerCurve = .continuous
                 tag.backgroundColor = UIColor(GiltTokens.Folio.sheet).withAlphaComponent(0.91).cgColor
+                tag.zPosition = LayerZ.combatCallout
                 layer.addSublayer(tag)
                 combatLabels[mark.key] = tag
                 if animate, let age = mark.arrivalOffset(at: now) {
@@ -1513,6 +1520,7 @@ final class EffectsView: UIView {
                 // The dashes run towards the clash.
                 let flow = CABasicAnimation(keyPath: "lineDashPhase"); flow.fromValue = 9; flow.toValue = 0; flow.duration = 0.45; flow.repeatCount = .infinity
                 c.add(Self.calm(flow), forKey: "flow")
+                c.zPosition = LayerZ.groundVector
                 layer.insertSublayer(c, at: 0)
                 return c
             }
@@ -1521,7 +1529,10 @@ final class EffectsView: UIView {
         for b in effects.battles {
             if let old = battleLayers[b.key] { battleLayers[b.key] = (old.layer, b.x, b.y); setStrength(old.layer, b) }
             else {
-                let l = b.key.hasPrefix("s") ? navalLayer(culture: b.culture) : battleLayer(culture: b.culture); layer.addSublayer(l); battleLayers[b.key] = (l, b.x, b.y)
+                let l = b.key.hasPrefix("s") ? navalLayer(culture: b.culture) : battleLayer(culture: b.culture)
+                l.zPosition = LayerZ.battleCrest
+                layer.addSublayer(l)
+                battleLayers[b.key] = (l, b.x, b.y)
                 setStrength(l, b)
                 // 交锋处浮现：0.35 秒由淡到实、略放大到原大（不弹跳）。
                 let grow = CABasicAnimation(keyPath: "transform.scale"); grow.fromValue = 0.7; grow.toValue = 1
@@ -1534,7 +1545,12 @@ final class EffectsView: UIView {
         for (key, v) in siegeLayers where !sieges.contains(key) { Self.retire(v.layer); siegeLayers[key] = nil }
         for s in effects.sieges {
             let color = UIColor(red: s.r, green: s.g, blue: s.b, alpha: 1)
-            let entry = siegeLayers[s.key] ?? { let (l, ring) = siegeLayer(color: color); layer.addSublayer(l); return (l, ring, s.x, s.y) }()
+            let entry = siegeLayers[s.key] ?? {
+                let (bar, ring) = siegeLayer(color: color)
+                bar.zPosition = LayerZ.siegeBar
+                layer.addSublayer(bar)
+                return (bar, ring, s.x, s.y)
+            }()
             siegeLayers[s.key] = (entry.layer, entry.ring, s.x, s.y)
             // 进度合拢的弧：每步平滑走到新值。
             CATransaction.setDisableActions(false); CATransaction.setAnimationDuration(0.45)
@@ -1547,6 +1563,7 @@ final class EffectsView: UIView {
             guard flashLayers.count < 10, flashLayers[id] == nil, !seen.contains(id) else { continue }
             let col = UIColor(red: f.r, green: f.g, blue: f.b, alpha: 1)
             let l = f.atlasStyle ? atlasRippleLayer(color: col) : flashLayer(color: col, culture: f.culture)
+            l.zPosition = LayerZ.transientBurst
             layer.addSublayer(l)
             flashLayers[id] = (l, f.x, f.y)
             let ttl = f.remaining(at: tCA)
@@ -1556,7 +1573,12 @@ final class EffectsView: UIView {
         for (key, v) in battleArrows where !liveArrows.contains(key) { Self.retire(v.root); battleArrows[key] = nil }
         for a in effects.arrows {
             if let old = battleArrows[a.key] { battleArrows[a.key] = (old.root, old.fill, old.gradient, old.outline, old.head, old.reveal, a) }
-            else { let l = arrowLayer(a); layer.insertSublayer(l.0, at: 0); battleArrows[a.key] = (l.0, l.1, l.2, l.3, l.4, l.5, a) }
+            else {
+                let l = arrowLayer(a)
+                l.0.zPosition = LayerZ.groundVector
+                layer.insertSublayer(l.0, at: 0)
+                battleArrows[a.key] = (l.0, l.1, l.2, l.3, l.4, l.5, a)
+            }
         }
         let liveBurstCap = highLoadCombat ? 12 : 24
         for b in effects.bursts where !seen.contains(b.id) {
@@ -1571,27 +1593,40 @@ final class EffectsView: UIView {
                 }
                 sealIDs.insert(b.id)
             }
-            let l = burstLayer(b); layer.addSublayer(l); burstLayers[b.id] = (l, b.x, b.y)
+            let l = burstLayer(b)
+            l.zPosition = LayerZ.transientBurst
+            layer.addSublayer(l)
+            burstLayers[b.id] = (l, b.x, b.y)
             let id = b.id
             let ttl: Double = b.kind == .merged ? 0.65 : (b.kind == .destroyed ? 1.65 : (b.kind == .encircled ? 2.10 : 2.15))
             once(id, after: ttl + b.delay) { [weak self] in self?.burstLayers[id]?.layer.removeFromSuperlayer(); self?.burstLayers[id] = nil; self?.sealIDs.remove(id) }
         }
         for d in effects.declarations where !seen.contains(d.id) {
             guard arrowLayers.count < 4 else { continue }
-            let (line, head) = declarationLayers(); layer.addSublayer(line); layer.addSublayer(head)
+            let (line, head) = declarationLayers()
+            line.zPosition = LayerZ.groundVector
+            head.zPosition = LayerZ.groundVector
+            layer.addSublayer(line)
+            layer.addSublayer(head)
             arrowLayers[d.id] = (line, head, d)
             let id = d.id
             once(id, after: 2.1) { [weak self] in self?.arrowLayers[id]?.layer.removeFromSuperlayer(); self?.arrowLayers[id]?.head.removeFromSuperlayer(); self?.arrowLayers[id] = nil }
         }
         for c in effects.claims where !seen.contains(c.id) {
             guard claimLayers.count < 8 else { continue }
-            let l = claimLayer(c); layer.addSublayer(l); claimLayers[c.id] = (l, c.x, c.y)
+            let l = claimLayer(c)
+            l.zPosition = LayerZ.transientBurst
+            layer.addSublayer(l)
+            claimLayers[c.id] = (l, c.x, c.y)
             let id = c.id
             once(id, after: 4.2 + c.delay) { [weak self] in self?.claimLayers[id]?.layer.removeFromSuperlayer(); self?.claimLayers[id] = nil }
         }
         for p in effects.peaces where !seen.contains(p.id) {
             guard peaceLayers.count < 4 else { continue }
-            let l = peaceLayer(); layer.addSublayer(l); peaceLayers[p.id] = (l, p.x, p.y)
+            let l = peaceLayer()
+            l.zPosition = LayerZ.transientBurst
+            layer.addSublayer(l)
+            peaceLayers[p.id] = (l, p.x, p.y)
             let id = p.id
             once(id, after: 1.8) { [weak self] in self?.peaceLayers[id]?.layer.removeFromSuperlayer(); self?.peaceLayers[id] = nil }
         }
@@ -1622,6 +1657,7 @@ final class EffectsView: UIView {
                     l.strokeColor = UIColor(red: 0.16, green: 0.48, blue: 0.68, alpha: 0.72).cgColor
                     l.lineWidth = 1.5; l.lineDashPattern = [6, 3]
                 }
+                l.zPosition = LayerZ.groundVector
                 layer.insertSublayer(l, at: 0)
                 geoArcLayers[arc.key] = (l, arc)
             }
@@ -1634,6 +1670,7 @@ final class EffectsView: UIView {
             } else {
                 let col = UIColor(red: blk.r, green: blk.g, blue: blk.b, alpha: 1)
                 let l = blockadeLayer(color: col, occupied: blk.occupied)
+                l.zPosition = LayerZ.harbourStatus
                 layer.addSublayer(l)
                 blockadeLayers[blk.key] = (l, blk.x, blk.y)
             }
@@ -1650,6 +1687,8 @@ final class EffectsView: UIView {
             } else {
                 let col = UIColor(red: lnd.r, green: lnd.g, blue: lnd.b, alpha: 1)
                 let (l, arc) = landingLayer(color: col, hasFire: lnd.hasFire)
+                l.zPosition = LayerZ.harbourStatus
+                arc?.zPosition = LayerZ.harbourStatus
                 layer.addSublayer(l)
                 if let arc { layer.addSublayer(arc) }
                 landingLayers[lnd.key] = (l, arc, lnd)
@@ -1696,7 +1735,7 @@ final class EffectsView: UIView {
             set(latestEffects)
             return
         }
-        positionCombatMarkers(camera, viewport: viewport)
+        scratchMarks.removeAll(keepingCapacity: true)
         positionFloats(camera)
         if !hasActiveLayers {
             pathLayoutCamera = nil
@@ -1707,6 +1746,46 @@ final class EffectsView: UIView {
         func screen(_ x: Double, _ y: Double) -> CGPoint {
             let p = camera.toScreen(x: x, y: y, viewport: vp)
             return CGPoint(x: p.x, y: p.y)
+        }
+
+        let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
+        func positionCombatLayers(panOnly: Bool) {
+            for key in battleOrder {
+                guard let v = battleLayers[key] else { continue }
+                if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
+                let pairedWithSiege = siegeLayers.values.contains { siege in
+                    CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: siege.x, by: siege.y)
+                }
+                var p = screen(v.x, v.y)
+                p.y += CombatLayerPolicy.battleOffsetY(scale: camera.scale, badgeScale: k,
+                                                      nearCity: pairedWithSiege, pairedWithSiege: pairedWithSiege)
+                guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
+                    visibility(v.layer, visible: false)
+                    continue
+                }
+                let slot = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
+                                              occupied: scratchMarks, viewport: viewport)
+                visibility(v.layer, visible: slot != nil)
+                guard let slot else { continue }
+                scratchMarks.append(slot)
+                v.layer.position = slot
+                if !panOnly, let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
+                    let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
+                    badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 2.4)
+                }
+            }
+            for v in siegeLayers.values {
+                if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
+                let pairedWithBattle = battleLayers.values.contains { battle in
+                    CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: battle.x, by: battle.y)
+                }
+                var p = screen(v.x, v.y)
+                p.y += CombatLayerPolicy.siegeOffsetY(scale: camera.scale, badgeScale: k, pairedWithBattle: pairedWithBattle)
+                let vis = p.x.isFinite && p.y.isFinite && visibleRect.contains(p)
+                if vis { v.layer.position = p }
+                visibility(v.layer, visible: vis)
+            }
+            positionCombatMarkers(camera, viewport: viewport)
         }
 
         // Pure-pan fast path: scale & viewport & effect set are unchanged — translate all existing CALayers
@@ -1722,7 +1801,6 @@ final class EffectsView: UIView {
             let panDy = CGFloat(motion.y)
             guard panDx.isFinite, panDy.isFinite else { return }
             let panOffset = CGPoint(x: panDx, y: panDy)
-            let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
@@ -1731,23 +1809,7 @@ final class EffectsView: UIView {
                 let p = screen(w.x, w.y)
                 if p.x.isFinite && p.y.isFinite { w.layer.position = p }
             }
-            if !battleOrder.isEmpty {
-                scratchMarks.removeAll(keepingCapacity: true)
-                for key in battleOrder {
-                    guard let v = battleLayers[key] else { continue }
-                    var p = screen(v.x, v.y); p.y -= 19 * k
-                    guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
-                        visibility(v.layer, visible: false)
-                        continue
-                    }
-                    let badge = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
-                                                   occupied: scratchMarks, viewport: viewport)
-                    visibility(v.layer, visible: badge != nil)
-                    guard let badge else { continue }
-                    scratchMarks.append(badge)
-                    v.layer.position = badge
-                }
-            }
+            positionCombatLayers(panOnly: true)
             for v in clashLayers.values {
                 let m = screen(v.battle.x, v.battle.y)
                 let visible = m.x.isFinite && m.y.isFinite && visibleRect.contains(m)
@@ -1755,12 +1817,6 @@ final class EffectsView: UIView {
                 guard visible else { continue }
                 v.a.position = panOffset
                 v.b.position = panOffset
-            }
-            for v in siegeLayers.values {
-                var p = screen(v.x, v.y); p.y -= 14 * k
-                let vis = p.x.isFinite && p.y.isFinite && visibleRect.contains(p)
-                if vis { v.layer.position = p }
-                visibility(v.layer, visible: vis)
             }
             for v in flashLayers.values {
                 let p = screen(v.x, v.y)
@@ -1821,28 +1877,7 @@ final class EffectsView: UIView {
                 w.layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
             }
         }
-        let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
-        // The same slots as the pan path keep neighbouring fronts apart at close zoom.
-        scratchMarks.removeAll(keepingCapacity: true)
-        for key in battleOrder {
-            guard let v = battleLayers[key] else { continue }
-            v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
-            var p = screen(v.x, v.y); p.y -= 19 * k
-            guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
-                visibility(v.layer, visible: false)
-                continue
-            }
-            let slot = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
-                                          occupied: scratchMarks, viewport: viewport)
-            visibility(v.layer, visible: slot != nil)
-            guard let slot else { continue }
-            scratchMarks.append(slot)
-            v.layer.position = slot
-            if let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
-                let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
-                badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 2.4)
-            }
-        }
+        positionCombatLayers(panOnly: false)
         for v in clashLayers.values {
             let m = screen(v.battle.x, v.battle.y)
             let a = screen(v.battle.ax, v.battle.ay), b = screen(v.battle.bx, v.battle.by)
@@ -1856,13 +1891,6 @@ final class EffectsView: UIView {
             } else {
                 visibility(v.a, visible: false); visibility(v.b, visible: false)
             }
-        }
-        for v in siegeLayers.values {
-            v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
-            var p = screen(v.x, v.y); p.y -= 14 * k
-            let vis = p.x.isFinite && p.y.isFinite && visibleRect.contains(p)
-            if vis { v.layer.position = p }
-            visibility(v.layer, visible: vis)
         }
         for v in flashLayers.values {
             let p = screen(v.x, v.y)

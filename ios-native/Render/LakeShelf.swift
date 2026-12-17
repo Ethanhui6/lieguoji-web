@@ -22,7 +22,7 @@ enum LakeShelf {
         var inkMask: Float { (lakes ? 1 : 0) + (sea ? 2 : 0) }
     }
 
-    static func mesh(_ map: WorldMap) -> Mesh {
+    static func mesh(_ map: WorldMap, harbours: [Point] = []) -> Mesh {
         let n = map.cellCount
         guard n > 0, n <= MapResolutionTier.ultra120K.expectedCells, map.sites.count == 2*n, map.elevation.count == n,
               map.offsets.count == n+1, Int(map.offsets[n]) == map.vertices.count/2,
@@ -42,9 +42,9 @@ enum LakeShelf {
                 if lakes.contains(map.isLand(a) ? b : a) { lakeCount += 1 } else { seaCount += 1 }
             }
             let reserve = 12 * (seaCount + lakeCount) <= limit ? 12 * seaCount : 0
-            result.lakes = append(map, lakes:lakes, sea:false, limit:limit-reserve, to:&result.vertices)
+            result.lakes = append(map, lakes:lakes, sea:false, limit:limit-reserve, harbours:harbours, to:&result.vertices)
         }
-        result.sea = append(map, lakes:lakes, sea:true, limit:limit, to:&result.vertices)
+        result.sea = append(map, lakes:lakes, sea:true, limit:limit, harbours:harbours, to:&result.vertices)
         roundFans(&result.vertices, limit:limit)
         return result
     }
@@ -79,7 +79,7 @@ enum LakeShelf {
 
     // Keep the original colour at a town anchor and where the last
     // sections of a river cross the strand. This runs once per map.
-    private static func protectedCorners(_ map: WorldMap, joins: [Point:Join]) -> Set<Point> {
+    private static func protectedCorners(_ map: WorldMap, joins: [Point:Join], harbours: [Point] = []) -> Set<Point> {
         // Look up only candidate bends. A broad 3x3 bin veto used to
         // suppress a whole headland beside a town while missing the middle
         // of a long river reach whose two endpoints were in other bins.
@@ -108,6 +108,9 @@ enum LakeShelf {
             let p = Point(city.x,city.y)
             protect(p,p,radius:1.6)
         }
+        for point in harbours {
+            protect(point, point, radius: CombatLayerPolicy.harbourCornerProtectionRadius)
+        }
         let river = map.rivers
         for i in stride(from:0,to:river.count - 11,by:12) {
             func vertex(_ k: Int) -> Point { Point(river[i+k],river[i+k+1]) }
@@ -121,7 +124,7 @@ enum LakeShelf {
     }
 
     private static func append(_ map: WorldMap, lakes: Set<Int>, sea: Bool, limit: Int,
-                               to mesh: inout [Vertex]) -> Bool {
+                               harbours: [Point] = [], to mesh: inout [Vertex]) -> Bool {
         let n = map.cellCount, start = mesh.count
         let capacity = (limit-start)/12 // at least two quads per edge
         guard capacity > 0 else { return false }
@@ -183,7 +186,7 @@ enum LakeShelf {
 
         guard !banks.isEmpty else { return false }
         if turns {
-            for p in protectedCorners(map,joins:joins) { joins[p]?.turn = 0 }
+            for p in protectedCorners(map,joins:joins,harbours:harbours) { joins[p]?.turn = 0 }
         }
         let slope = grades.mapValues { sample -> Float in
             let mean = min(1,sample.x/sample.y)

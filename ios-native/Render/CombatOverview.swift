@@ -21,6 +21,7 @@ struct CombatOverview {
 
     mutating func arrange(_ marks: [Marker], camera: MapCamera, viewport: CGSize,
                           enabled: Bool, highLoad: Bool, now: Double, cityClearance: CGFloat = 0,
+                          battleCrests: [CGPoint] = [],
                           blocked: (CGRect) -> Bool = { _ in false }) {
         labels.removeAll(keepingCapacity: true)
         projected.removeAll(keepingCapacity: true)
@@ -44,9 +45,15 @@ struct CombatOverview {
                 if screen.intersects(area) { besieged.append(area) }
             }
         }
+        let protectCrests = !distant && cityClearance.isFinite && cityClearance > 18
+        let badgeScale = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
         let sites = besieged
         func occupied(_ rect: CGRect) -> Bool {
-            sites.contains { $0.intersects(rect) } || blocked(rect.insetBy(dx: -2, dy: -1))
+            if protectCrests && battleCrests.contains(where: { center in
+                CGRect(x: center.x - 30 * badgeScale, y: center.y - 43 * badgeScale,
+                       width: 60 * badgeScale, height: 73 * badgeScale).intersects(rect)
+            }) { return true }
+            return sites.contains { $0.intersects(rect) } || blocked(rect.insetBy(dx: -2, dy: -1))
         }
         for (i, mark) in marks.enumerated() where mark.expires > now {
             if !distant && layout.isFull { break }
@@ -57,9 +64,9 @@ struct CombatOverview {
             guard p.x.isFinite, p.y.isFinite, p.x >= 0, p.x <= size.width,
                   p.y >= 0, p.y <= size.height else { continue }
             let point = CGPoint(x: p.x, y: p.y)
-            if mark.role == .retreat {
+            if !distant, mark.role == .retreat {
                 // Several units leaving one front should read as one local event.
-                guard !distant, !labels.contains(where: { label in
+                guard !labels.contains(where: { label in
                     marks[label.index].role == .retreat &&
                     abs(label.rect.midX - point.x) < 108 && abs(label.rect.midY - point.y) < 98
                 }) else { continue }

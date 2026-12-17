@@ -399,6 +399,10 @@ extension MapRenderer {
         guard anchors != harbourAnchors || (seaLaneKey.isEmpty && !anchors.isEmpty) else { return changed }
         harbourAnchors = anchors
         let ports = anchors.map(\.point)
+        if ports != lakeShelfHarbours {
+            lakeShelfHarbours = ports
+            invalidateLakeShelf()
+        }
         let grouped = Dictionary(grouping: anchors, by: \.province)
         let counts = Dictionary(grouping: anchors, by: \.point)
         uniquePorts = grouped.compactMapValues { matches in

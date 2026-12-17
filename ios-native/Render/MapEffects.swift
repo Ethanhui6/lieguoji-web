@@ -348,7 +348,13 @@ final class EffectsView: UIView {
             self?.activeFloats.removeAll { $0.id == id }
         }
     }
+    func reconcileFloatsForHUD() {
+        guard !activeFloats.isEmpty, let camera else { return }
+        positionFloats(camera)
+    }
+
     private func canPlaceFloat(_ rect: CGRect, camera: MapCamera) -> Bool {
+        if let source = badgeSource, !source.allowsFloat(rect) { return false }
         guard showCombatStatus, BattleFloatLayout.visible(rect, viewport: viewport, scale: camera.scale),
               !overview.labels.contains(where: { $0.rect.intersects(rect) }) else { return false }
         guard let frame = badgeSource?.combatObstacles, frame.camera == camera,

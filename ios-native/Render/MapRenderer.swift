@@ -646,6 +646,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private(set) var troopBadgeRevision: UInt64 = 0
     var spriteBadgeCache: [DenseBadge?] = []
     var scratchTroopBadges: [MetalLabelRenderer.TroopBadgeInput] = []
+    var scratchProjectedTroops: [MapAnnotationLayout.ProjectedTroop] = []
     var showTroopBadges = true
     let landDepthState: MTLDepthStencilState?
     let landOnlyDepthState: MTLDepthStencilState?
@@ -1405,6 +1406,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// 世界切换前夕抢先释放高内存瞬态数据（墨场、拓扑、扫色、海面源字节与展卷场），在保留最后一帧静图的同时削平双世界内存尖峰。
     func releaseHeavyTransientResources() {
+        scratchProjectedTroops.removeAll(keepingCapacity: false)
         invalidateSurface(release: true)
         settlementGrowth = SettlementBatchGrowth()
         placedCities.removeAll()

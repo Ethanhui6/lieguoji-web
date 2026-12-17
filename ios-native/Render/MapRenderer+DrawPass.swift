@@ -798,25 +798,34 @@ extension MapRenderer {
                 gpuAirPool.recordRead(in: buffer)
             }
 
+            scratchProjectedTroops.removeAll(keepingCapacity: true)
+            let icon = Float(mapIconPoints)
+            if metalLabels != nil && showArmies && (encodedMarkers || (showTroopBadges && stage >= 0.99)) {
+                scratchProjectedTroops.reserveCapacity(lastEvaluatedSprites.count)
+                for (index, item) in lastEvaluatedSprites.enumerated() where item.sprite.army > -100_000 {
+                    if let projected = MapAnnotationLayout.projectTroop(
+                        spriteIdx: index, worldX: item.pos.x, worldY: item.pos.y,
+                        spreadX: item.spread.x, spreadY: item.spread.y,
+                        markerSize: item.sprite.selected ? icon * 1.3 : icon, camera: camera, viewport: size) {
+                        scratchProjectedTroops.append(projected)
+                    }
+                }
+            }
+
             // 5.5. 国名与地名预留本帧可见军标、选中兵力和工具栏位置。
             if let ml = metalLabels {
                 let lblRaw = Float(max(0, min(1, (Double(stage) - 0.72) / 0.26)))
                 ml.revealAlpha = lblRaw * lblRaw * (3.0 - 2.0 * lblRaw)
-                let icon = Float(mapIconPoints)
                 let markers = encodedMarkers && showArmies && !lastEvaluatedSprites.isEmpty
                 let numbers = showTroopBadges && stage >= 0.99
                 let military = viewKey == "military"
                 if ml.beginAnnotations(camera: camera, viewport: size, icon: icon, revision: troopBadgeRevision,
                                        markers: markers, military: military, numbers: numbers) {
                     if markers {
-                        let cx = Float(camera.centerX), cy = Float(camera.centerY)
-                        let halfW = Float(size.width) * 0.5, halfH = Float(size.height) * 0.5
-                        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
-                            let s = item.sprite.selected ? icon * 1.3 : icon
-                            let offset = camera.screenDelta(Double(item.pos.x-cx), Double(item.pos.y-cy))
-                            ml.markUnit(x: halfW + Float(offset.x) + item.spread.x*s,
-                                        y: halfH + Float(offset.y) + item.spread.y*s,
-                                        size: s, viewport: size, badge: numbers && (item.sprite.selected || military))
+                        for projected in scratchProjectedTroops where projected.inViewport {
+                            let item = lastEvaluatedSprites[projected.spriteIdx]
+                            ml.markUnit(x: projected.sx, y: projected.sy, size: projected.markerSize,
+                                        viewport: size, badge: numbers && (item.sprite.selected || military))
                         }
                     }
                     ml.endAnnotations(viewport: size)
@@ -855,22 +864,12 @@ extension MapRenderer {
                                                      camera: camera, viewport: size, iconPixels: iconPx) {
                         scratchTroopBadges.removeAll(keepingCapacity: true)
                         scratchTroopBadges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
-                        let badgeVis = currentVisibleWorldRect(paddingMultiplier: 1.12)
-                        let bvMinX = Float(badgeVis.minX), bvMaxX = Float(badgeVis.maxX)
-                        let bvMinY = Float(badgeVis.minY), bvMaxY = Float(badgeVis.maxY)
-                        let cx = Float(camera.centerX), cy = Float(camera.centerY)
                         let w = Float(size.width), h = Float(size.height)
                         var combatSlots = policy.combatLimit
-                        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
-                            if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
-                                continue
-                            }
-                            let markerSize = item.sprite.selected ? iconPx * 1.3 : iconPx
-                            let spread = item.spread * markerSize
-                            let delta = camera.screenDelta(Double(item.pos.x - cx), Double(item.pos.y - cy))
-                            let sx = w * 0.5 + Float(delta.x) + spread.x
-                            let sy = h * 0.5 + Float(delta.y) + spread.y
-                            ml.reserveTroopMarker(x: sx, y: sy, size: markerSize, viewport: size)
+                        for projected in scratchProjectedTroops where projected.inViewport {
+                            let item = lastEvaluatedSprites[projected.spriteIdx]
+                            let sx = projected.sx, sy = projected.sy
+                            ml.reserveTroopMarker(x: sx, y: sy, size: projected.markerSize, viewport: size)
                             guard spriteBadgeCache.indices.contains(item.spriteIdx), let b = spriteBadgeCache[item.spriteIdx],
                                   !b.text.isEmpty else { continue }
                             let priority = policy.priority(selected: item.sprite.selected, fighting: item.sprite.fighting,
@@ -886,7 +885,7 @@ extension MapRenderer {
                                                          province: province, x: sx, y: sy, count: g.count, capacity: g.capacity))
                             }
                             scratchTroopBadges.append(.init(key: item.sprite.key, worldX: item.pos.x, worldY: item.pos.y,
-                                spreadPxX: spread.x, spreadPxY: spread.y, sx: sx, sy: sy,
+                                spreadPxX: projected.spreadX, spreadPxY: projected.spreadY, sx: sx, sy: sy,
                                 text: b.text, ratio: b.ratio, nationColor: b.color,
                                 priority: priority))
                         }
@@ -908,8 +907,10 @@ extension MapRenderer {
         // Cover the four exterior regions once, after all map detail. An opaque
         // leaf prevents tilted or oversized marks from bleeding into its margin.
         if deskVisible {
-            var bands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
+            let rawBands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
                 viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)
+            var bands = MapAnnotationLayout.portraitFraming(rawBands: rawBands, mapWidth: u.mapWidth,
+                mapHeight: u.mapHeight, scale: u.scale, viewport: size, chrome: metalLabels?.labelHUD ?? MapHUDLayout()).bands
             encoder.setScissorRect(fullScissor)
             if let noDepthState { encoder.setDepthStencilState(noDepthState) }
             encoder.setRenderPipelineState(mountPipeline)

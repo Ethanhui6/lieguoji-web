@@ -56,9 +56,9 @@ struct TroopSummaryLayout {
         members.append(member)
     }
 
-    mutating func collect() -> [TroopBadgeGroups.Group] {
+    mutating func collect(radius: Float = 24) -> [TroopBadgeGroups.Group] {
         guard distant, members.count > 1 else { return [] }
-        return grouping.collect(members, radius: 24)
+        return grouping.collect(members, radius: radius)
     }
 
     mutating func label(_ count: Int) -> String {

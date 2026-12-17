@@ -1201,6 +1201,8 @@ struct MapView: UIViewRepresentable {
             if hudChanged {
                 labels?.labelHUD = hud
                 renderer.metalLabels?.labelHUD = hud
+                renderer.metalLabels?.refreshAnnotationHUD(viewport: size)
+                effects.reconcileFloatsForHUD()
             }
             renderer.groupsOrdinaryUnits = !inspecting
             let next = renderer.portraitOverview.resolved(width: Double(size.width), height: Double(size.height),
@@ -1398,7 +1400,7 @@ struct MapView: UIViewRepresentable {
                         let b = MapCamera.scaleBounds(map: mapSize, viewport: vp)
                         var c = override.isValid ? override : camera
                         c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
-                        renderer.camera = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
+                        renderer.camera = framedCamera(c, viewport: vpSize, fitScale: b.lowerBound)
                     }
                 }
             }
@@ -1418,6 +1420,23 @@ struct MapView: UIViewRepresentable {
             controller.onInteractionEnded?()
             if controller.drifting { startDrift() }
         }
+        private func framedCamera(_ camera: MapCamera, viewport size: CGSize, fitScale: Double) -> MapCamera {
+            let width = Double(size.width), height = Double(size.height)
+            var result = camera.clamped(map: mapSize, viewport: (width, height), margin: pageMargin(at: camera.scale))
+            guard height > width, result.heading == 0, result.pitch == 0,
+                  result.scale * mapSize.width < width, result.scale <= fitScale * 1.11 else { return result }
+            let framing = MapAnnotationLayout.portraitFraming(rawBands: .zero, mapWidth: map.width,
+                mapHeight: map.height, scale: Float(result.scale), viewport: size, chrome: controller.labelHUD)
+            let halfChart = mapSize.height * result.scale * 0.5
+            let room = min(height * 0.5 - Double(framing.titleSafeTop),
+                           Double(framing.titleSafeBottom) - height * 0.5) - halfChart
+            guard room > 0 else { return result }
+            let shift = Double(framing.opticalCenterY) - height * 0.5
+            let weight = min(1, max(0, (1.11 - result.scale / fitScale) / 0.11))
+            result.centerY = mapSize.height * 0.5 - min(room, max(-room, shift)) * weight / result.scale
+            return result
+        }
+
         private func set(_ camera: MapCamera, sync: Bool = false, skipLabels: Bool = false, fastPan: Bool = false, fromLayout: Bool = false) {
             guard let renderer, let mtk else { return }
             let vpSize = mtk.bounds.size
@@ -1427,7 +1446,7 @@ struct MapView: UIViewRepresentable {
             let prevCam = renderer.camera
             var c = camera.isValid ? camera : MapCamera.cover(map: mapSize, viewport: vp)
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
-            let clamped = c.clamped(map: mapSize, viewport: vp, margin: pageMargin(at: c.scale))
+            let clamped = framedCamera(c, viewport: vpSize, fitScale: b.lowerBound)
             renderer.camera = clamped
             updateLens(for: renderer, viewport: vp)
             if mapFrozenForSheet {

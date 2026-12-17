@@ -1522,13 +1522,23 @@ final class MetalLabelRenderer {
         let frame = TroopFrame(camera: camera, viewport: viewport, iconPixels: icon, reveal: revealAlpha,
                                individuals: markers, totals: military, priorityOnly: numbers,
                                interacting: labelHUD.visible, revision: revision, glyphGeneration: geoRevision)
-        if annotationFrame == frame { return false }
+        if annotationFrame == frame && annotationLayout.currentHUD == labelHUD { return false }
         if annotationFrame?.camera != camera || annotationFrame?.viewport != viewport {
             projectionDirty = true
         }
         annotationFrame = frame
         annotationLayout.begin()
         return true
+    }
+
+    func refreshAnnotationHUD(viewport: CGSize) {
+        annotationFrame = nil
+        annotationLayout.begin()
+        endAnnotations(viewport: viewport)
+    }
+
+    func allowsFloat(_ rect: CGRect) -> Bool {
+        annotationLayout.allowsFloat(rect)
     }
 
     func markUnit(x: Float, y: Float, size: Float, viewport: CGSize, badge: Bool) {
@@ -1637,10 +1647,13 @@ final class MetalLabelRenderer {
             }
         }
         var seen = Set<String>()
+        let safe = annotationLayout.safeRect
+        let portraitFit = portraitOverview.active && viewport.height > viewport.width
         func place(_ run: NationRun) -> Bool {
             let raw = run.ink.em * scale
             guard raw > run.ink.minPx, raw < 112 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
+            if portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
             // A few points of entry hysteresis protect a complete name on a
             // moving edge. Its position stays fixed to the territorial spine.
             guard annotationLayout.allows(box, padding: previous.contains(run.index) ? 1 : 4),
@@ -2539,7 +2552,8 @@ final class MetalLabelRenderer {
         guard revealAlpha > 0.95, !items.isEmpty else { return }
         let individuals = frame.individuals, iconPixels = frame.iconPixels, viewport = frame.viewport
         var complete = true
-        let groups = troopLayout.collect()
+        let groups = troopLayout.collect(radius: MapAnnotationLayout.denseClusterRadius(
+            scale: frame.camera.scale, military: frame.individuals, visibleUnits: items.count))
         guard individuals || frame.priorityOnly || !groups.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
         let vpHalfW = Float(viewport.width) * 0.5
@@ -2600,9 +2614,13 @@ final class MetalLabelRenderer {
                 // A selected neighbour occupies 1.3 times the icon height.
                 // Leave room for it even when both armies share the same anchor.
                 let clearance = max(iconPixels * 0.65, markerSize * 0.56)
+                let padding: Float = summary ? 0 : MapAnnotationLayout.mountainBadgePadding(
+                    visibleUnits: items.count, military: frame.individuals, priority: it.priority)
+                let extraWidth = max(0, padding - 3)
+                let extraHeight = max(0, padding - 2)
                 guard let dy = MapLODLayout.placeTroopBadge(
-                    x: sx, y: sy, lift: clearance + 9.5,
-                    width: pillW, height: pillH,
+                    x: sx, y: sy, lift: clearance + 9.5 + extraHeight * 0.5,
+                    width: pillW + extraWidth, height: pillH + extraHeight,
                     viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
                     cities: cityTextGrid, badges: &troopOccupiedGrid, extraTiers: priority,
                     preferAbove: aboveLastFrame.contains(it.key)

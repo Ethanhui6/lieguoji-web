@@ -33,112 +33,130 @@ struct GameTopChrome: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            GameTopBar(
-                totalWidth: totalWidth,
-                model: model,
-                controller: controller,
-                landscape: landscape,
-                panel: panel,
-                barHeight: barHeight,
-                trailInset: trailSafe,
-                viewsOpen: $viewsOpen,
-                weatherDrawerOpen: $weatherDrawerOpen,
-                cloudPickerOpen: $cloudPickerOpen,
-                cleanMap: $cleanMap,
-                show: show,
-                say: say
-            )
-            .offset(y: hudVisible ? 0 : -72)
-            .scaleEffect(hudVisible ? 1 : 0.96, anchor: .top)
-            .opacity(hudVisible ? 1 : 0)
-            .allowsHitTesting(hudVisible)
-            .animation(GameView.hudSpring, value: hudVisible)
+        let showCloudPopover = cloudPickerOpen && hudVisible && !viewsOpen
+        let showMinimizedModal = !showCloudPopover && model.pendingHistoricalModal != nil && model.eventModalMinimized
+        let showReconnect = !showCloudPopover && !showMinimizedModal && model.remoteReconnecting
+        let showActionBanner = !showCloudPopover && !showMinimizedModal && !showReconnect && hasBanner
+        let showWeatherDrawer = !showCloudPopover && !showMinimizedModal && !showReconnect && !showActionBanner && hudVisible && hasWeather && weatherDrawerOpen
+        let hasPersistentOverlay = showCloudPopover || showMinimizedModal || showReconnect || showActionBanner || showWeatherDrawer
 
-            // v38.6.3 顶栏防叠罗汉与零悬空药丸：常驻「云服待命」已收编为顶栏状态圆点（点按轻弹 3 态浮层）；
-            // 天气警报已收编进日期胶囊微徽标，仅在点开时展开天气条，把 92%+ 干净海面还给玩家！
-            if cloudPickerOpen && hudVisible && !viewsOpen {
-                HStack {
-                    Spacer(minLength: 0)
-                    GameCloudStatusPopover(
+        VStack(spacing: 6) {
+            VStack(spacing: 6) {
+                GameTopBar(
+                    totalWidth: totalWidth,
+                    model: model,
+                    controller: controller,
+                    landscape: landscape,
+                    panel: panel,
+                    barHeight: barHeight,
+                    trailInset: trailSafe,
+                    viewsOpen: $viewsOpen,
+                    weatherDrawerOpen: $weatherDrawerOpen,
+                    cloudPickerOpen: $cloudPickerOpen,
+                    cleanMap: $cleanMap,
+                    show: show,
+                    say: say
+                )
+                .offset(y: hudVisible ? 0 : -72)
+                .scaleEffect(hudVisible ? 1 : 0.96, anchor: .top)
+                .opacity(hudVisible ? 1 : 0)
+                .allowsHitTesting(hudVisible)
+                .animation(GameView.hudSpring, value: hudVisible)
+
+                // v38.6.3 顶栏防叠罗汉与零悬空药丸：常驻「云服待命」已收编为顶栏状态圆点（点按轻弹 3 态浮层）；
+                // 天气警报已收编进日期胶囊微徽标，仅在点开时展开天气条，把 92%+ 干净海面还给玩家！
+                if showCloudPopover {
+                    HStack {
+                        Spacer(minLength: 0)
+                        GameCloudStatusPopover(
+                            model: model,
+                            open: $cloudPickerOpen,
+                            routeSheetOpen: $routeSheetOpen,
+                            say: say
+                        )
+                    }
+                    .padding(.trailing, trailSafe)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4)),
+                        removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4))
+                    ))
+                } else if showMinimizedModal, let minimized = model.pendingHistoricalModal {
+                    MinimizedHistoricalEventBanner(
+                        modal: minimized,
+                        onRestore: {
+                            model.restoreHistoricalEventModal()
+                        },
+                        onLocate: {
+                            if let pIdx = minimized.focusProvince { controller.fly(to: pIdx) }
+                        }
+                    )
+                    .padding(.leading, leadSafe)
+                    .padding(.trailing, trailSafe)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if showReconnect {
+                    GameReconnectBanner(
                         model: model,
-                        open: $cloudPickerOpen,
-                        routeSheetOpen: $routeSheetOpen,
+                        leadInset: leadSafe,
+                        trailInset: trailSafe,
                         say: say
                     )
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if showActionBanner {
+                    GameActionBanners(
+                        model: model,
+                        controller: controller,
+                        barHeight: barHeight,
+                        leadInset: leadSafe,
+                        trailInset: trailSafe,
+                        marchRetreat: marchRetreat,
+                        rtsDefend: $rtsDefend,
+                        say: say
+                    )
+                } else if showWeatherDrawer {
+                    GameWeatherOverflowBar(
+                        model: model,
+                        controller: controller,
+                        weatherDrawerOpen: $weatherDrawerOpen,
+                        say: say
+                    )
+                    .padding(.leading, leadSafe)
+                    .padding(.trailing, trailSafe)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.trailing, trailSafe)
-                .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4)),
-                    removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4))
-                ))
-            } else if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
-                MinimizedHistoricalEventBanner(
-                    modal: minimized,
-                    onRestore: {
-                        model.restoreHistoricalEventModal()
-                    },
-                    onLocate: {
-                        if let pIdx = minimized.focusProvince { controller.fly(to: pIdx) }
-                    }
-                )
-                .padding(.leading, leadSafe)
-                .padding(.trailing, trailSafe)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else if model.remoteReconnecting {
-                GameReconnectBanner(
-                    model: model,
-                    leadInset: leadSafe,
-                    trailInset: trailSafe,
-                    say: say
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else if hasBanner {
-                GameActionBanners(
-                    model: model,
-                    controller: controller,
-                    barHeight: barHeight,
-                    leadInset: leadSafe,
-                    trailInset: trailSafe,
-                    marchRetreat: marchRetreat,
-                    rtsDefend: $rtsDefend,
-                    say: say
-                )
-            } else if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
-                HistoricalExpressBanner(
-                    modal: express,
-                    onTapOpen: {
-                        GameFeel.shared.tap()
-                        model.readExpressEvent(express)
-                    },
-                    onDismiss: {
-                        GameFeel.shared.tap()
-                        model.expressEventToast = nil
-                    }
-                )
-                .padding(.leading, leadSafe)
-                .padding(.trailing, trailSafe)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else if hudVisible && hasWeather && weatherDrawerOpen {
-                GameWeatherOverflowBar(
-                    model: model,
-                    controller: controller,
-                    weatherDrawerOpen: $weatherDrawerOpen,
-                    say: say
-                )
-                .padding(.leading, leadSafe)
-                .padding(.trailing, trailSafe)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else if hudVisible && model.pendingHistoricalModal == nil {
-                GameHeraldHost(
-                    model: model,
-                    controller: controller,
-                    hudVisible: hudVisible,
-                    panelOpen: panel != nil,
-                    viewsOpen: viewsOpen,
-                    leadInset: leadSafe,
-                    trailInset: trailSafe
-                )
+            }
+            .onGeometryChange(for: CGFloat.self) { MapHUDLayout.measured($0.size.height) } action: { height in
+                controller.labelHUD.top = height
+            }
+
+            // Ephemeral herald/express news toasts float beneath persistent chrome without
+            // mutating labelHUD.top so northern nation names never blink during war playback.
+            if !hasPersistentOverlay {
+                if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
+                    HistoricalExpressBanner(
+                        modal: express,
+                        onTapOpen: {
+                            GameFeel.shared.tap()
+                            model.readExpressEvent(express)
+                        },
+                        onDismiss: {
+                            GameFeel.shared.tap()
+                            model.expressEventToast = nil
+                        }
+                    )
+                    .padding(.leading, leadSafe)
+                    .padding(.trailing, trailSafe)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if hudVisible && model.pendingHistoricalModal == nil {
+                    GameHeraldHost(
+                        model: model,
+                        controller: controller,
+                        hudVisible: hudVisible,
+                        panelOpen: panel != nil,
+                        viewsOpen: viewsOpen,
+                        leadInset: leadSafe,
+                        trailInset: trailSafe
+                    )
+                }
             }
         }
         .animation(cloudPickerOpen ? Motion.popupOpen : Motion.popupClose, value: cloudPickerOpen)

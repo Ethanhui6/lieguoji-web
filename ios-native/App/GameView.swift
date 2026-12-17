@@ -941,9 +941,6 @@ private struct GameHudCanvas: View {
                     show: show,
                     say: say
                 )
-                .onGeometryChange(for: CGFloat.self) { MapHUDLayout.measured($0.size.height) } action: { height in
-                    controller.labelHUD.top = height
-                }
             }
             .overlay {
                 // v14.0.0：钢铁雄心级历史重大抉择弹窗（支持「暂隐看战区」真正收起遮罩并解冻地图镜头自由勘察）

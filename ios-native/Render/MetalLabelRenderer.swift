@@ -956,6 +956,17 @@ final class MetalLabelRenderer {
                 ))
             }
         }
+        if !overviewNationIndices.isEmpty {
+            let previousVisible = Set(overviewNationIndices)
+            var remapped = [Int]()
+            remapped.reserveCapacity(overviewNationIndices.count)
+            for (newIdx, match) in matches.enumerated() {
+                if let oldIdx = match.reuse, previousVisible.contains(oldIdx) {
+                    remapped.append(newIdx)
+                }
+            }
+            overviewNationIndices = remapped
+        }
         nationItems = next
         nationalMotionEnds = next.reduce(0.0) { end, item in
             item.animDuration > 0 ? max(end, item.animStart + item.animDuration) : end
@@ -1672,12 +1683,14 @@ final class MetalLabelRenderer {
         let portraitFit = portraitOverview.active && viewport.height > viewport.width
         func place(_ run: NationRun, edgeBleed: Bool) -> Bool {
             let raw = run.ink.em * scale
-            guard raw > run.ink.minPx, raw < 176 else { return false }
+            let wasVisible = previous.contains(run.index)
+            let minPx = wasVisible ? run.ink.minPx * 0.86 : run.ink.minPx
+            guard raw > minPx, raw < 176 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
             if !edgeBleed && portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
             // A few points of entry hysteresis protect a complete name on a
             // moving edge. Its position stays fixed to the territorial spine.
-            guard annotationLayout.allowsNation(box, padding: previous.contains(run.index) ? 1 : 4, allowEdgeBleed: edgeBleed),
+            guard annotationLayout.allowsNation(box, padding: wasVisible ? 0 : 4, allowEdgeBleed: edgeBleed),
                   !nationGrid.overlaps(box), seen.insert(run.text).inserted else { return false }
             nationGrid.insert(box)
             acceptedNations.append(.init(vertices: run.vertices, box: box))
@@ -1686,23 +1699,46 @@ final class MetalLabelRenderer {
         }
         // Both variants are baked and territory-checked. Never let an almost
         // transparent full title occupy a slot that could hold a clear short name.
+        // Group runs per nation and preserve already-visible nations first so
+        // stationary war updates cannot blink a displayed title out and back.
+        var groups: [(title: NationRun, brief: NationRun?)] = []
+        groups.reserveCapacity(nationRuns.count)
         var i = 0
         while i < nationRuns.count {
-            if portraitOverview.limitsNames && acceptedNations.count >= portraitOverview.nameLimit { break }
             let title = nationRuns[i]
             i += 1
-            guard i < nationRuns.count, nationRuns[i].index == title.index else {
-                if !place(title, edgeBleed: false) { _ = place(title, edgeBleed: true) }
-                continue
+            if i < nationRuns.count, nationRuns[i].index == title.index {
+                groups.append((title, nationRuns[i]))
+                i += 1
+            } else {
+                groups.append((title, nil))
             }
-            let brief = nationRuns[i]
-            i += 1
-            let preferBrief = MapAnnotationLayout.prefersBrief(title: title.ink.em * scale,
+        }
+        func tryGroup(_ group: (title: NationRun, brief: NationRun?)) {
+            if portraitOverview.limitsNames && acceptedNations.count >= portraitOverview.nameLimit { return }
+            guard let brief = group.brief else {
+                if !place(group.title, edgeBleed: false) { _ = place(group.title, edgeBleed: true) }
+                return
+            }
+            let preferBrief = MapAnnotationLayout.prefersBrief(title: group.title.ink.em * scale,
                 brief: brief.ink.em * scale, hadBrief: priorRuns.contains(brief.vertices.lowerBound))
             for edgeBleed in [false, true] {
-                if place(preferBrief ? brief : title, edgeBleed: edgeBleed)
-                    || place(preferBrief ? title : brief, edgeBleed: edgeBleed) { break }
+                if place(preferBrief ? brief : group.title, edgeBleed: edgeBleed)
+                    || place(preferBrief ? group.title : brief, edgeBleed: edgeBleed) { break }
             }
+        }
+        if !previous.isEmpty {
+            for group in groups where previous.contains(group.title.index) {
+                tryGroup(group)
+            }
+        }
+        for group in groups where !previous.contains(group.title.index) {
+            tryGroup(group)
+        }
+        if !previous.isEmpty && acceptedNations.count > 1 {
+            let order = acceptedNations.indices.sorted { overviewNationIndices[$0] < overviewNationIndices[$1] }
+            acceptedNations = order.map { acceptedNations[$0] }
+            overviewNationIndices = order.map { overviewNationIndices[$0] }
         }
         cityFrame = nil
         projectionDirty = false

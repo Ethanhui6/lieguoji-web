@@ -736,6 +736,7 @@ final class HistoryEligibility701Tests: XCTestCase {
 
     func test751ThirdPartyTruceOnQueuedAndParallelOrders() throws {
         for parallel in [false, true] {
+            HistoricalEvents.resetExternalEvents()
             let game = try start("cuban_1962", "decide"), run = game.run
             let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
             let id = "live751_truce_\(parallel)"
@@ -756,6 +757,7 @@ final class HistoryEligibility701Tests: XCTestCase {
 
     func test751RewrittenDiplomacyAndPrimaryPactBreak() throws {
         for kind in ["alliance", "pact", "war", "opposing"] {
+            HistoricalEvents.resetExternalEvents()
             let game = try start("cuban_1962"), run = game.run
             let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
             let id = "live751_rewrite_\(kind)", parallel = kind == "alliance" || kind == "pact"

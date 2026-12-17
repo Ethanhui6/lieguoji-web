@@ -402,7 +402,7 @@ public enum ThirdPartyEventPolicy {
                     return blocked("\(displayName(leader))保持中立，无法牵头联合阵线。", kind: .neutral, thirdParty: true)
                 }
                 let leaderAggRel = relation(leader, agg)
-                if !leaderAggRel.atWar && (leaderAggRel.allied || leaderAggRel.hasPact) {
+                if !hasPrimaryWar && !leaderAggRel.atWar && (leaderAggRel.allied || leaderAggRel.hasPact) {
                     return blocked("\(displayName(leader))与\(displayName(agg))已有协约，不再组建原定联合阵线。", kind: .diplomacyChanged, thirdParty: true)
                 }
 
@@ -464,6 +464,9 @@ public enum ThirdPartyEventPolicy {
 
                 let nonLeaderMembers = validMembers.filter { $0 != leader }
                 if !rawMembers.filter({ $0 != leader }).isEmpty && nonLeaderMembers.isEmpty {
+                    if hasPrimaryWar {
+                        continue
+                    }
                     return blocked("原定联合阵线的第三方均已无法参战。", kind: firstKind ?? .diplomacyChanged, thirdParty: true)
                 }
 

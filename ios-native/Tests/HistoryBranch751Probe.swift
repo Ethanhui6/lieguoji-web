@@ -224,6 +224,21 @@ struct HistoryBranch751Probe {
                 relation: { allOutRels[pair($0, $1)] ?? .init() }
             )
             expect(blockedUF.blockedReason != nil && blockedUF.isThirdPartyBlock, "empty united_front blocks cleanly")
+
+            // When paired with a primary war (e.g. marco_polo_1937 after refusing Xi'an),
+            // drop only the empty united_front clause while letting the primary war proceed.
+            let marcoPolo = ThirdPartyEventPolicy.evaluateChoice(
+                effectCode: "war:japan:roc:0|lock_war:japan:roc:1945|united_front:uf_china_1931:本局抗日协作:roc:japan:roc,cpc:coordinate",
+                actorSpec: "japan",
+                targetSpec: "roc",
+                nations: map,
+                relation: { allOutRels[pair($0, $1)] ?? .init() }
+            )
+            expect(marcoPolo.blockedReason == nil, "primary war must proceed even when optional united_front loses all third-party members")
+            expect(!marcoPolo.filteredEffectCode.contains("united_front:"), "empty united_front clause stripped alongside primary war")
+            expect(marcoPolo.filteredEffectCode.contains("war:japan:roc:0"), "primary war clause preserved")
+            expect(marcoPolo.participants == ["日本", "国民政府"], "excluded cpc omitted from participants")
+            expect(marcoPolo.exclusions.contains { $0.specId == "cpc" }, "cpc exclusion reason retained")
         }
 
         // 7. HistoryDecisionText chronicle formatting: participants, diversion note, deduplication, old-save compatibility.

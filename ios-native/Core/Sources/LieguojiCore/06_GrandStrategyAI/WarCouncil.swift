@@ -62,7 +62,7 @@ public enum WarCouncil {
     /// A column that has waited past its patience goes with what it has. A column too small for its
     /// target waits twice as long, but never for ever: two hosts facing each other across a border
     /// each found the other too strong and neither crossed (1.11.0), so a declared war was never fought.
-    public static func muster(_ duties: [String: Duty], forces: [Force], attack: [Post], rally: [Int: Int], patience: Double = 15, bypassDominant: Bool = false) -> [String: Duty] {
+    public static func muster(_ duties: [String: Duty], forces: [Force], attack: [Post], rally: [Int: Int], patience: Double = 15, bypassDominant: Bool = false, friendlySupport: [Int: Double] = [:]) -> [String: Duty] {
         var out = duties
         var columns = [Int: [Force]]()
         for f in forces {
@@ -70,7 +70,8 @@ public enum WarCouncil {
         }
         for post in attack {
             guard let at = rally[post.province], let column = columns[post.province], column.count > 1 else { continue }
-            var ready = 0.0, total = 0.0, waited = 0.0
+            let allied = max(0, friendlySupport[post.province] ?? 0)
+            var ready = allied, total = allied, waited = 0.0
             for f in column {
                 total += f.troops
                 let marching = !f.movable || (f.target == post.province && !f.pledged)
@@ -126,6 +127,13 @@ public enum WarCouncil {
         }
     }
 
+    static func manualDestination(saved: Int?, travel: ArmyTravel, inCarrierTransit: Bool,
+                                  carrierTarget: Int?, provinceAtCell: (Int) -> Int?) -> Int? {
+        if inCarrierTransit { return carrierTarget ?? saved }
+        guard travel.status == .moving, let end = travel.nodes.last else { return nil }
+        return provinceAtCell(end)
+    }
+
     static func distance(_ f: Force, _ p: Post) -> Double {
         let dx = f.x - p.x, dy = f.y - p.y
         guard dx.isFinite && dy.isFinite else { return 1e9 }
@@ -136,13 +144,13 @@ public enum WarCouncil {
 
     /// Fills the posts in order: the armies already bound for a post count first (up to what it needs),
     /// then the nearest free armies. Whatever is left joins the nearest attack.
-    public static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post]) -> [String: Duty] {
-        assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack, reliefCosts: nil)
+    public static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post], friendlySupport: [Int: Double] = [:]) -> [String: Duty] {
+        assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack, reliefCosts: nil, friendlySupport: friendlySupport)
     }
 
     static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post],
                        reliefCosts: ((Post, [Force]) -> [String: Double])?,
-                       restAt: [String: Int] = [:], rallyGoals: Set<Int> = []) -> [String: Duty] {
+                       restAt: [String: Int] = [:], rallyGoals: Set<Int> = [], friendlySupport: [Int: Double] = [:]) -> [String: Duty] {
         var duties = [String: Duty]()
         // Do not spend a free reserve before a formation already in contact is counted.
         var free = forces.sorted { $0.movable != $1.movable ? !$0.movable : $0.id < $1.id }
@@ -165,16 +173,17 @@ public enum WarCouncil {
             let reachable = free.reduce(0.0) { sum, f in
                 sum + (available(f) ? f.troops : 0)
             }
-            if !post.mustHold && reachable < post.need * 0.5 {
+            let allied = max(0, friendlySupport[post.province] ?? 0)
+            if !ManualHandoffPolicy.canRelieve(reachableAI: reachable, alliedSupport: allied, need: post.need, mustHold: post.mustHold) {
                 for f in committed { duties[f.id] = make(post.province) }
                 let engaged = Set(committed.map(\.id))
                 free.removeAll { engaged.contains($0.id) }
                 return
             }
-            var have = 0.0
+            var have = allied
             var rest = [Force]()
             for f in free {
-                if f.target == post.province && have < post.need && available(f) { have += f.troops; duties[f.id] = make(post.province) }
+                if f.target == post.province && (have < post.need || (allied > 0 && !f.movable)) && available(f) { have += f.troops; duties[f.id] = make(post.province) }
                 else { rest.append(f) }
             }
             free = rest
@@ -195,12 +204,12 @@ public enum WarCouncil {
         }
 
         var open = Double.infinity
-        var assignedTroops = [Int: Double]()
+        var assignedTroops = friendlySupport
         func track(_ post: Post, budget: inout Double, make: (Int) -> Duty) {
             let beforeCount = duties.count
             fill(post, budget: &budget, make: make)
             if duties.count > beforeCount {
-                var sum = 0.0
+                var sum = max(0, friendlySupport[post.province] ?? 0)
                 for f in forces where duties[f.id] == make(post.province) { sum += f.troops }
                 assignedTroops[post.province] = sum
             }
@@ -416,6 +425,7 @@ extension ArmyOrders {
             let reorgActive = r.reorganization.active
             let hasReorg = !reorgActive.isNull && reorgActive.objectCount > 0
             let hasManual = !manual.isEmpty
+            let handoffEnabled = UnitKinds.enabled && r.regimes.enabled.isTruthy
             let hasHeld = !held.isEmpty
             for v in space {
                 let a = v.army, nid = a.fieldString("nationId")
@@ -441,7 +451,17 @@ extension ArmyOrders {
                 let at = g.location(travel).point
                 let row = autoArmies[id]
                 let proposed = row.targetId.optionalString.flatMap { provinceAt[$0] }
-                let ordered = WarCouncil.activePost(proposed, travel: travel, province: pIdx, targetCell: { g.targetCell(province: $0) })
+                var ordered = WarCouncil.activePost(proposed, travel: travel, province: pIdx, targetCell: { g.targetCell(province: $0) })
+                let isManual = hasManual && manual.contains(id)
+                let inTransit = handoffEnabled && CarrierTransit.inService(r, id) && (isManual || row.fieldString("decision") == "supporting")
+                if inTransit || (handoffEnabled && isManual && ordered == nil && travel.status == .moving) {
+                    let port = inTransit ? r.regimes.passages[id].targetProvId.optionalString.flatMap { provinceAt[$0] } : nil
+                    ordered = WarCouncil.manualDestination(saved: proposed, travel: travel, inCarrierTransit: inTransit, carrierTarget: port) { cell in
+                        guard g.provinces.indices.contains(cell) else { return nil }
+                        let index = Int(g.provinces[cell])
+                        return provIds.indices.contains(index) ? index : nil
+                    }
+                }
                 // A denied move, lost post, new front or manual order invalidates a saved pledge.
                 var pledge: Int?
                 if let goalID = row.pledge.optionalString, row.fieldString("decision") == "staging",
@@ -465,11 +485,11 @@ extension ArmyOrders {
                     cell: v.cell,
                     provinceIndex: pIdx,
                     provinceController: pIdx.map { provControllers[$0] },
-                    manual: hasManual && manual.contains(id),
+                    manual: isManual,
                     retreating: retreating,
                     reorganizing: hasReorg && !reorgActive[id].isNull,
                     fighting: (hasHeld && held.contains(Daily.key("army", id))) || statusStr == "fighting",
-                    still: travel.status == .arrived || travel.status == .halted,
+                    still: !inTransit && (travel.status == .arrived || travel.status == .halted),
                     pledge: pledge,
                     ordered: ordered,
                     waited: rawWaited.isFinite ? max(0, rawWaited) : 0,
@@ -1152,9 +1172,19 @@ extension ArmyOrders {
         let routes: ((WarCouncil.Post, [WarCouncil.Force]) -> [String: Double])? = c.unitKindsEnabled ? { post, free in
             reliefCosts(nation: nation, enemies: enemySet, context: c, post: post, forces: free)
         } : nil
+        var friendlySupport = [Int: Double]()
+        if c.unitKindsEnabled {
+            let manualUnits = mySnaps.compactMap { v -> ManualHandoffPolicy.ManualUnit? in
+                guard v.manual else { return nil }
+                return .init(id: v.id, troops: v.troops, province: v.provinceIndex, destination: v.ordered,
+                             still: v.still, retreating: v.retreating, reorganizing: v.reorganizing,
+                             atSea: v.provinceIndex == nil && !v.still)
+            }
+            friendlySupport = ManualHandoffPolicy.tallyAlliedPresence(manualUnits: manualUnits)
+        }
         var duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget,
                                        attack: attack, reliefCosts: routes, restAt: restAt,
-                                       rallyGoals: c.unitKindsEnabled ? Set(rally.keys) : [])
+                                       rallyGoals: c.unitKindsEnabled ? Set(rally.keys) : [], friendlySupport: friendlySupport)
         // v17.1.0 补给与士气休整意识：断粮（<26）或士气崩低（<26）的非交战主力暂停无脑冲锋，主动退回最近己方安全州休整补给！
         if c.unitKindsEnabled && !capitalInvaded && !owned.isEmpty {
             let safeFriendly = owned.filter { foes($0) <= 0 }
@@ -1179,6 +1209,6 @@ extension ArmyOrders {
                 }
             }
         }
-        return WarCouncil.muster(duties, forces: forces, attack: attack, rally: rally, patience: min(5.0, iq?.musterPatience ?? 5.0), bypassDominant: true)
+        return WarCouncil.muster(duties, forces: forces, attack: attack, rally: rally, patience: min(5.0, iq?.musterPatience ?? 5.0), bypassDominant: true, friendlySupport: friendlySupport)
     }
 }

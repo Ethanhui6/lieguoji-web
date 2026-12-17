@@ -59,7 +59,9 @@ extension NativeEngine {
             clearArmyWaypoints(armyId)
             let row = r.armyAutonomy.armies[armyId]
             if !row.isNull {
-                row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                row.decision = JS("manual"); row.garrisonId = .null; row.campaignId = .null
+                row.targetId = UnitKinds.enabled && r.regimes.enabled.isTruthy && r.world.provinces.asArray.indices.contains(provinceIndex)
+                    ? r.world.provinces[provinceIndex].id.clone() : .null
                 row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone(); row.reason = JS("玩家军令生效，自主决策保留手动控制。")
                 Vassals.bump(r.armyAutonomy)
             }

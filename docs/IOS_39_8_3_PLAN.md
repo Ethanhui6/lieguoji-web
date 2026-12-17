@@ -4,7 +4,7 @@
 
 ## 43.4.4 至 43.5.3 · 近景、开页和长期游玩
 
-[43.4.3 御览奏折](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3) 已发布，733 至 742 共十版合为一个安装包。首次整批推送 a49c23dd，按巡览结果同版修正至 dd932107。[最终运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49887413141)和[性能记录](PERF_CAMERA_742.md)已核对。下一批本地完成 7/10，43.5.0 尚未发布。下一项 43.5.1，完成整批后统一推送。
+[43.4.3 御览奏折](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3) 已发布，733 至 742 共十版合为一个安装包。首次整批推送 a49c23dd，按巡览结果同版修正至 dd932107。[最终运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49887413141)和[性能记录](PERF_CAMERA_742.md)已核对。下一批本地完成 8/10，43.5.1 尚未发布。下一项 43.5.2，完成整批后统一推送。
 
 ### 玩家还会遇到什么
 
@@ -22,7 +22,7 @@
 | **43.4.8 / 747** | 选日本、欧洲和世界剧本时让小图上的首都和重要地名读得清。 | Codex 管 RegionalAtlasView 与 ScenarioSnapshotCache，反重力管 AtlasSiteLabels 和窄图样本。 | 已本地实现，未推送。反重力 e9e49607 提供紧凑排版、长国名简称回退、小国首都邻距与选中角落兜底及 747 探针（181 断言通过，721 与 AtlasSiteLabelsProbe 1180/1180 零回归）；Codex 接入 RegionalAtlasView 与 ScenarioSnapshotCache，38 个真实剧本缓存键兼容检查及严格门禁通过。日本/欧洲/世界实图待云端巡览核对。 |
 | **43.4.9 / 748** | 改选资源后保留能续传的部分，稳定下载时减少反复换线。 | Codex 管 HotPackManager 与 IPATransfer，反重力管 IPAHTTP 与断点样本。 | 已本地实现，未推送。反重力 2637364e 修正瞬时状态分类并新增改选留存与稳态防换线策略，748 断点探针 52 条断言通过；Codex 接入 HotPackManager、BackgroundTransfer、HotPackTransfer 与 IPATransfer，联测并发抖动、失败回退、暂停校验及三项旧探针与严格门禁全过。锁屏与真实网络波动待真机验收。 |
 | **43.5.0 / 749** | 长按收藏的地点与部队能按存档找回，失效目标有明确提示。 | Codex 管 GameModel、RadialActionWheel，反重力管 QuickWheelReach 与旧档探针。 | 已本地实现，未推送。反重力 fa37a397 提供存档级四类收藏模型、旧档迁移解码与失效校验探针（24 条断言通过，QuickWheelReach728Probe 854 项零回归）；Codex 接入 ObservableStores、GameModel、WorldArchive 与 RadialActionWheel，check_quick_orders.py 全套回归与严格门禁通过。真机陆海长按与重载待合包验收。 |
-| **43.5.1 / 750** | 手动指挥和交还军机时，附近部队考虑已经到场的友军，减少重复折返。 | Codex 管 WarCouncil 和手令入口，反重力管陆海交接与回放对照。 | 待做。改令、驻留、跨海救援、读档与确定性。 |
+| **43.5.1 / 750** | 手动指挥和交还军机时，附近部队考虑已经到场的友军，减少重复折返。 | Codex 管 WarCouncil 和手令入口，反重力管陆海交接与回放对照。 | 已本地实现，未推送。反重力 1bf5e5ef 提供陆海手令交接与在场友军协同规则及探针（1214 条断言通过，含驻留、改令、跨海救援、撤退整编过滤与排列无关确定性）；Codex 接入 Commands、ArmyCommands、WarCouncil 与 WarCouncilTests（19/19 通过，含 5 项新增用例）及严格门禁通过。全量 Swift 套件与真机长期对战待合包验收。 |
 | **43.5.2 / 751** | 外交关系改变时，涉及第三方的历史事件按实际局势改向，纪事说明谁参与。 | Codex 管 HistoricalEvents 条件，反重力管 HistoryDecisionText 和分支样本。 | 待做。核对中立、已退场、停战、玩家改写与旧档。 |
 | **43.5.3 / 752** | 港湾岸线与城池上方的战斗层次更清楚，集中修整巡览发现的遮挡。 | Codex 管地形与 MapEffects、合包，反重力管 ShotTour 和画面对照。 | 待做。核对岸线、三种图幅、部队命中和整批说明。 |
 

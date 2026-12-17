@@ -8,6 +8,78 @@ final class WarCouncilTests: XCTestCase {
     }
     private func post(_ p: Int, _ x: Double, need: Double) -> WarCouncil.Post { WarCouncil.Post(province: p, x: x, y: 0, feature: 1, need: need) }
 
+    func testManual750FullCoverKeepsEngagedButDoesNotRecallReserves() {
+        let units = [force("engaged", 0, target: 1, movable: false), force("reserve", 1), force("bound", 2, target: 1)]
+        let support = ManualHandoffPolicy.tallyAlliedPresence(manualUnits: [
+            .init(id: "guard", troops: 4000, province: 1, destination: 2, still: true)
+        ])
+        for capital in [false, true] {
+            let front = WarCouncil.Post(province: 1, x: 0, y: 0, feature: 1, need: 4000, mustHold: capital)
+            let jobs = WarCouncil.assign(forces: units, defend: [front], hold: [], holdBudget: 0, attack: [], friendlySupport: support)
+            XCTAssertEqual(jobs, ["engaged": .defend(1)])
+        }
+    }
+
+    func testManual750ReliefThresholdAndNetShortfall() {
+        let units = [force("far", 40), force("near", 1)]
+        let front = post(1, 0, need: 10000)
+        func plan(_ support: Double, _ forces: [WarCouncil.Force]) -> [String: WarCouncil.Duty] {
+            WarCouncil.assign(forces: forces, defend: [front], hold: [], holdBudget: 0, attack: [],
+                              reliefCosts: { _, _ in ["near": 1, "far": 40] }, friendlySupport: [1: support])
+        }
+        XCTAssertTrue(plan(999, units).isEmpty)
+        XCTAssertEqual(plan(1000, units), ["near": .defend(1), "far": .defend(1)])
+        XCTAssertEqual(plan(8000, units), ["near": .defend(1)])
+        XCTAssertEqual(plan(8000, units), plan(8000, units.reversed()))
+    }
+
+    func testManual750ReorderAndSeaPassageCountOnlyAtDestination() {
+        let trip = ArmyTravel(origin: TravelPoint(x: 0, y: 0), nodes: [10, 30])
+        let land = WarCouncil.manualDestination(saved: 2, travel: trip, inCarrierTransit: false, carrierTarget: nil) { $0 / 10 }
+        let sea = WarCouncil.manualDestination(saved: 1, travel: trip, inCarrierTransit: true, carrierTarget: 3) { _ in 1 }
+        XCTAssertEqual(land, 3)
+        XCTAssertEqual(sea, 3)
+        XCTAssertEqual(WarCouncil.manualDestination(saved: nil, travel: trip, inCarrierTransit: false, carrierTarget: nil) { $0 / 10 }, 3)
+        XCTAssertEqual(WarCouncil.manualDestination(saved: 3, travel: trip, inCarrierTransit: true, carrierTarget: nil) { _ in 1 }, 3)
+        var stopped = trip
+        stopped.status = .halted
+        XCTAssertNil(WarCouncil.manualDestination(saved: 3, travel: stopped, inCarrierTransit: false, carrierTarget: nil) { $0 / 10 })
+        let allies: [ManualHandoffPolicy.ManualUnit] = [
+            .init(id: "march", troops: 2000, province: 1, destination: land, still: false),
+            .init(id: "ship", troops: 3000, province: nil, destination: sea, still: false, atSea: true),
+            .init(id: "withdraw", troops: 5000, province: 1, destination: 3, still: false, retreating: true),
+            .init(id: "rest", troops: 5000, province: 1, destination: nil, still: true, reorganizing: true)
+        ]
+        let support = ManualHandoffPolicy.tallyAlliedPresence(manualUnits: allies)
+        XCTAssertEqual(support, [3: 5000])
+        XCTAssertEqual(support, ManualHandoffPolicy.tallyAlliedPresence(manualUnits: allies.reversed()))
+        let jobs = WarCouncil.assign(forces: [force("near", 0)], defend: [post(3, 0, need: 5000), post(2, 1, need: 1000)],
+                                     hold: [], holdBudget: 0, attack: [], friendlySupport: support)
+        XCTAssertEqual(jobs["near"], .defend(2))
+    }
+
+    func testManual750MusterCountsAlliesAsReadyAndInColumn() {
+        let orders: [String: WarCouncil.Duty] = ["first": .attack(9), "second": .attack(9)]
+        let units = [force("first", 0, troops: 1000, target: 9), force("second", 1, troops: 1000)]
+        let goal = post(9, 0, need: 5000)
+        XCTAssertEqual(WarCouncil.muster(orders, forces: units, attack: [goal], rally: [9: 5])["second"], .stage(at: 5, goal: 9))
+        XCTAssertEqual(WarCouncil.muster(orders, forces: units, attack: [goal], rally: [9: 5], friendlySupport: [9: 3000]), orders)
+    }
+
+    func testManual750ReleaseRetainsGuardMarchAndCarrierPost() {
+        for (moving, carrier, expected) in [(false, false, 1), (true, false, 3), (false, true, 3)] {
+            let intent = ManualHandoffPolicy.resolveReleaseIntent(currentProvince: 1, activeDestination: 3,
+                isMoving: moving, inCarrierTransit: carrier, isFriendlyCurrent: true)
+            XCTAssertEqual(intent.retainedTarget, expected)
+            XCTAssertEqual(intent.preserveCarrier, carrier)
+            XCTAssertEqual(intent.decisionTag, expected == 1 ? "guarding" : "supporting")
+            let units = [force("released", 100, target: intent.retainedTarget), force("reserve", 0)]
+            let jobs = WarCouncil.assign(forces: units, defend: [post(expected, 0, need: 2000)], hold: [], holdBudget: 0, attack: [])
+            XCTAssertEqual(jobs, ["released": .defend(expected)])
+            XCTAssertEqual(jobs["released"]?.replaces(target: intent.retainedTarget, decision: intent.decisionTag), false)
+        }
+    }
+
     func testMuster730KeepsEachLiveColumnOnItsFrontUntilReliefOrClosure() {
         let east = WarCouncil.Force(id: "east", troops: 2000, x: 0, y: 0, feature: 1,
             target: 2, movable: true, province: 3, still: false, pledged: true, rallyPost: 4)

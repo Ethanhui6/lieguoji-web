@@ -17,9 +17,37 @@ extension NativeEngine {
             if !isManual(id) { r.voyages.manualArmies.push(JS(id)) }
         }
         else {
+            let handoff = UnitKinds.enabled && r.regimes.enabled.isTruthy && isManual(id)
             r.voyages.manualArmies = .array(r.voyages.manualArmies.asArray.filter { $0.asString != id })
             let row = r.armyAutonomy.armies[id]
-            if !row.isNull { row.decision = JS("waiting"); row.nextTick = JS(0); row.targetId = .null; row.reason = JS("交还自主指挥，等待下一次军令评估。") }
+            if !row.isNull {
+                row.nextTick = JS(0)
+                if handoff, let bridge = Armies.bridge, let army = liveArmy(id) {
+                    let provinces = r.world.provinces.asArray, graph = bridge.graph
+                    let travel = bridge.travel(r.armyPositions.records[id])
+                    func provinceAtCell(_ cell: Int) -> Int? {
+                        guard graph.provinces.indices.contains(cell) else { return nil }
+                        let index = Int(graph.provinces[cell])
+                        return provinces.indices.contains(index) ? index : nil
+                    }
+                    func provinceIndex(_ key: String) -> Int? { provinces.firstIndex { $0.id.optionalString == key } }
+                    let current = travel.nodes.isEmpty ? nil : provinceAtCell(graph.location(travel).cell)
+                    let carrier = CarrierTransit.inService(r, id)
+                    let port = carrier ? r.regimes.passages[id].targetProvId.optionalString.flatMap(provinceIndex) : nil
+                    let destination = WarCouncil.manualDestination(saved: row.targetId.optionalString.flatMap(provinceIndex),
+                        travel: travel, inCarrierTransit: carrier, carrierTarget: port, provinceAtCell: provinceAtCell)
+                    let intent = ManualHandoffPolicy.resolveReleaseIntent(currentProvince: current, activeDestination: destination,
+                        isMoving: travel.status == .moving, inCarrierTransit: carrier,
+                        isFriendlyCurrent: current.map { provinces[$0].controller.optionalString == army.nationId.optionalString } ?? false)
+                    if let target = intent.retainedTarget { row.targetId = provinces[target].id.clone() }
+                    else if !intent.preserveCarrier { row.targetId = .null }
+                    row.decision = JS(intent.decisionTag)
+                    row.reason = JS(intent.retainedTarget == nil ? "交还自主指挥，等待下一次军令评估。" : "交还自主指挥，暂沿用当前军令。")
+                } else {
+                    row.decision = JS("waiting"); row.targetId = .null
+                    row.reason = JS("交还自主指挥，等待下一次军令评估。")
+                }
+            }
             Vassals.bump(r.armyAutonomy)
         }
         Vassals.bump(r.voyages)
@@ -79,6 +107,11 @@ extension NativeEngine {
         }
         clearArmyWaypoints(id)
         setManual(id, true)
+        let row = run.armyAutonomy.armies[id]
+        if UnitKinds.enabled && run.regimes.enabled.isTruthy && !row.isNull && !row.targetId.isNull {
+            row.targetId = .null
+            Vassals.bump(run.armyAutonomy)
+        }
         return (true, "\(a.name.asString)就地驻守。")
     }
 

@@ -45,6 +45,37 @@ final class HistoryBoundaries642Tests: XCTestCase {
         XCTAssertTrue(note.contains("留白不代表中立"))
     }
 
+    func test721CoastalSitesSurvivePartitionAndReloadNearTheirActualPositions() throws {
+        let inputs = try NativeCreationTests.inputs()
+        HistoricalBasemaps.loadAtlasDirectory(atlas)
+        let cases = [("china_1931", "japan", ["大连", "京城"]),
+                     ("ww2_eve_1936", "france", ["拉巴特", "突尼斯", "阿尔及尔"]),
+                     ("ww2_europe_1939", "france", ["拉巴特", "突尼斯", "阿尔及尔"])]
+        for (id, nation, towns) in cases {
+            var sc = try XCTUnwrap(HistoricalScenarios.scenario(id: id))
+            let index = try XCTUnwrap(sc.nations.firstIndex { $0.id == nation })
+            let field = try XCTUnwrap(RegionalPlayfield.prepare(sc, document: inputs.document, atlas: atlas))
+            let map = try reload(sc, field, inputs)
+            let picker = CellPicker(map: map)
+            let pitch = sqrt(Double(map.width) * Double(map.height) / Double(map.cellCount))
+            for town in towns {
+                let pin = try XCTUnwrap(sc.nations[index].anchors.first { $0.provinceName == town })
+                let p = try XCTUnwrap(field.projection.point(lon: pin.lon, lat: pin.lat,
+                                                             width: Double(map.width), height: Double(map.height)))
+                let sites = map.meta.cities.filter { $0.name == town }
+                XCTAssertEqual(sites.count, 1, town)
+                let city = try XCTUnwrap(sites.first, town)
+                let cell = try XCTUnwrap(picker.cell(atX: city.x, y: city.y), town)
+                XCTAssertEqual(map.meta.provinces[city.province].nation, index, town)
+                XCTAssertEqual(map.nation(ofCell: cell), index, town)
+                XCTAssertLessThan(hypot(Double(city.x)-p.x, Double(city.y)-p.y), 1.5 * pitch, town)
+            }
+            sc.startDay = (sc.startDay ?? 1) + 1
+            let changed = try XCTUnwrap(RegionalPlayfield.prepare(sc, document: inputs.document, atlas: atlas))
+            XCTAssertTrue(changed.coastalCells.isEmpty, id)
+        }
+    }
+
     func testAdditionalExtentNeedsItsSourceAndOldAtlasStillLoads() throws {
         let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww1_1914"))
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

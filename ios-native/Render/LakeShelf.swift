@@ -6,7 +6,13 @@ import LieguojiCore
 enum LakeShelf {
     typealias Point = SIMD2<Float>
     typealias Vertex = SIMD4<Float> // position, inward fraction or signed turn, signed bank type
-    static let maxVertices = 98_304   // 1.5 MiB at 16 bytes per vertex
+    // 120K world alone has 10,842 surveyed edges (two six-vertex
+    // strips per edge), before filling a single corner. One shared GPU
+    // buffer per map, at most 3 MiB. Smaller tiers keep their 1.5 MiB cap.
+    static let maxVertices = 196_608
+    static func budget(for cells: Int) -> Int {
+        cells > 90_000 ? maxVertices : 98_304
+    }
 
     struct Mesh: Equatable {
         var vertices = [Vertex]()
@@ -18,18 +24,28 @@ enum LakeShelf {
 
     static func mesh(_ map: WorldMap) -> Mesh {
         let n = map.cellCount
-        guard n > 0, n <= 90_000, map.sites.count == 2*n, map.elevation.count == n,
+        guard n > 0, n <= MapResolutionTier.ultra120K.expectedCells, map.sites.count == 2*n, map.elevation.count == n,
               map.offsets.count == n+1, Int(map.offsets[n]) == map.vertices.count/2,
               !map.edges.isEmpty, map.edges.count <= 540_000 else { return Mesh() }
         let lakes = Set(InlandWater.displayLakeCells(map))
         var result = Mesh()
         // Keep existing lake shores first. Empty, incomplete or oversized
         // coast data must never drop that layer or hide the fallback ink.
+        let limit = budget(for: n)
         if !lakes.isEmpty {
-            result.lakes = append(map, lakes:lakes, sea:false, to:&result.vertices)
+            // Reserve paired strips before allocating optional lake wedges.
+            // For unsupported input that cannot fit both, retain lake priority.
+            var lakeCount = 0, seaCount = 0
+            for edge in map.edges {
+                let a = Int(edge.a), b = Int(edge.b)
+                guard a >= 0, b >= 0, a < n, b < n, map.isLand(a) != map.isLand(b) else { continue }
+                if lakes.contains(map.isLand(a) ? b : a) { lakeCount += 1 } else { seaCount += 1 }
+            }
+            let reserve = 12 * (seaCount + lakeCount) <= limit ? 12 * seaCount : 0
+            result.lakes = append(map, lakes:lakes, sea:false, limit:limit-reserve, to:&result.vertices)
         }
-        result.sea = append(map, lakes:lakes, sea:true, to:&result.vertices)
-        roundFans(&result.vertices)
+        result.sea = append(map, lakes:lakes, sea:true, limit:limit, to:&result.vertices)
+        roundFans(&result.vertices, limit:limit)
         return result
     }
 
@@ -38,9 +54,9 @@ enum LakeShelf {
         return progress*progress*(3-2*progress)
     }
 
-    private static func roundFans(_ mesh: inout [Vertex]) {
+    private static func roundFans(_ mesh: inout [Vertex], limit: Int) {
         for index in stride(from:0,to:mesh.count,by:3) {
-            guard mesh.count+3 <= maxVertices else { break }
+            guard mesh.count+3 <= limit else { break }
             let tip = mesh[index], left = mesh[index+1], right = mesh[index+2]
             guard abs(tip.z) >= 2, left.z == 1, right.z == 1 else { continue }
             let first = Point(left.x-tip.x,left.y-tip.y), second = Point(right.x-tip.x,right.y-tip.y)
@@ -104,10 +120,10 @@ enum LakeShelf {
         return blocked
     }
 
-    private static func append(_ map: WorldMap, lakes: Set<Int>, sea: Bool,
+    private static func append(_ map: WorldMap, lakes: Set<Int>, sea: Bool, limit: Int,
                                to mesh: inout [Vertex]) -> Bool {
         let n = map.cellCount, start = mesh.count
-        let capacity = (maxVertices-start)/12 // at least two quads per edge
+        let capacity = (limit-start)/12 // at least two quads per edge
         guard capacity > 0 else { return false }
         func key(_ p: Point, _ q: Point) -> Vertex {
             p.x < q.x || (p.x == q.x && p.y < q.y)
@@ -170,8 +186,14 @@ enum LakeShelf {
             let mean = min(1,sample.x/sample.y)
             return 0.56*mean + 0.44*ease(mean)
         }
+        // Keep both faces of every surveyed shore in the budget before
+        // adding optional corner fill. At 120K a long coastline can otherwise
+        // exhaust the buffer partway through and drop all its beaches.
+        let spare = limit - start - 12 * banks.count
+        let fullCorners = spare >= 12 * banks.count
+        var extra = spare
         var sides = 0
-        mesh.reserveCapacity(min(maxVertices,start+24*banks.count))
+        mesh.reserveCapacity(min(limit,start+24*banks.count))
         func corner(_ i: Int) -> Point { Point(map.vertices[i*2],map.vertices[i*2+1]) }
         for cell in cells.sorted() {
             let first = Int(map.offsets[cell]), end = Int(map.offsets[cell+1])
@@ -215,11 +237,11 @@ enum LakeShelf {
             }
             for k in first..<end {
                 let a = corner(k), b = corner(k+1 == end ? first : k+1)
-                if mesh.count+6 > maxVertices {
-                    mesh.removeSubrange(start...)
-                    return false
-                }
                 if banks.contains(key(a,b)) {
+                    guard sides < 2 * banks.count else {
+                        mesh.removeSubrange(start...)
+                        return false
+                    }
                     sides += 1
                     let p = point(a), q = point(b)
                     let l = point(a,toward:site), r = point(b,toward:site)
@@ -227,11 +249,15 @@ enum LakeShelf {
                 } else {
                     // Fill only the corner wedges beside a shore. Touching
                     // cells agree on the end of each wedge along their edge.
-                    if slope[a] != nil {
+                    // On dense coastlines spend the remaining allowance on
+                    // headlands and bays, leaving straight edges continuous.
+                    if extra >= 3, slope[a] != nil, fullCorners || (joins[a]?.turn ?? 0) != 0 {
                         mesh.append(contentsOf:[point(a),point(a,toward:b),point(a,toward:site)])
+                        extra -= 3
                     }
-                    if slope[b] != nil {
+                    if extra >= 3, slope[b] != nil, fullCorners || (joins[b]?.turn ?? 0) != 0 {
                         mesh.append(contentsOf:[point(b),point(b,toward:site),point(b,toward:a)])
+                        extra -= 3
                     }
                 }
             }

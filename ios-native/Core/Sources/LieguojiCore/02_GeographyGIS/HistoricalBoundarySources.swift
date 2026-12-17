@@ -7,13 +7,13 @@ public enum HistoricalBoundarySources {
         guard scenario.isOfficial else { return nil }
         switch (scenario.id, scenario.year) {
         case ("china_1931", 1931):
-            return "1931 年开局 · 政区参考 1930 年。东北军与日方据点按剧本区分。"
+            return "1931 年开局 · 政区参考 1930 年。大连按当时的关东州租借地标示，京城为当时地名。"
         case ("china_1937", 1937):
             return "1937 年开局 · 政区参考 1938 年。华北控制范围按开局推定。"
         case ("ww2_eve_1936", 1936):
-            return "1936 年开局 · 政区参考 1938 年。奥地利、捷克斯洛伐克仍独立。"
+            return "1936 年开局 · 政区参考 1938 年。奥地利、捷克斯洛伐克仍独立。北非仅补入有依据的沿海据点。"
         case ("ww2_europe_1939", 1939):
-            return "1939 年开局 · 政区参考 1938 年。捷克地区与波兰战线按开局调整。"
+            return "1939 年开局 · 政区参考 1938 年。但泽自由市在本局并入波方战区推演。拉巴特按法方保护地据点标示。"
         case ("barbarossa_1941", 1941):
             return "1941 年开局 · 政区参考 1938 年。苏德分界与法国占领区为推定。"
         case ("ww2_asia_1941", 1941):

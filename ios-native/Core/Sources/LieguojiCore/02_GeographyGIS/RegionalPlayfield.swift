@@ -6,6 +6,7 @@ public struct RegionalPlayfield: Sendable {
     public let projection: RegionalProjection
     let coast: RegionalCoastline
     let capitalCells: [Int: Int]
+    let coastalCells: [Int: Int]
     public let heights: [UInt8]
     public let geography: HistoricalBasemaps.BakedScenarioGIS?
     let scenarioID: String
@@ -121,11 +122,14 @@ public struct RegionalPlayfield: Sendable {
                 pin(town.lon, town.lat, owner: jp, preserveSite: true)
             }
         }
+        let coastalCells = grid == nil ? [:] : HistoricalBoundarySites.coastalSites(
+            scenario, projection: p, document: doc, heights: &elevation, owners: &owners,
+            capitals: Set(capitalCells.values), coast: coast, drySeats: &drySeats)
         fitCoastalSeats(drySeats, document: doc, heights: &elevation)
         let gis = grid == nil ? nil : HistoricalBasemaps.BakedScenarioGIS(
             id: scenario.id, region: region.rawValue, nationCount: scenario.nations.count,
             ownerMask: owners, popDensity: density)
-        return Self(projection: p, coast: coast, capitalCells: capitalCells, heights: elevation, geography: gis, scenarioID: scenario.id)
+        return Self(projection: p, coast: coast, capitalCells: capitalCells, coastalCells: coastalCells, heights: elevation, geography: gis, scenarioID: scenario.id)
     }
 
     /// Clip mixed triangles against a verified dry capital. The scalar shoreline uses

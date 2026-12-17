@@ -2271,10 +2271,10 @@ public enum HistoricalScenarios {
             deploy("roc", cityHint: "武汉/南京", troops: 20000, name: "中央教导总队")
             deploy("northeast", cityHint: "沈阳/长春/锦州", troops: 14000, name: "东北边防军关外留守旅")
             deploy("cpc", cityHint: "瑞金/赣州", troops: 14000, name: "中央红军第一方面军")
-            deploy("japan", cityHint: "旅大/平壤/汉城", troops: 34000, name: "日本关东军先遣突击师团")
+            deploy("japan", cityHint: "大连/旅大/平壤/京城/汉城", troops: 34000, name: "日本关东军先遣突击师团")
             if let jp = specIdToNationId["japan"] {
                 HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 12, fleetName: "帝国海军第三舰队")
-                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "旅大", ships: 10, fleetName: "联合舰队旅顺分遣队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "大连/旅大", ships: 10, fleetName: "联合舰队旅顺分遣队")
             }
         case "ww2_eve_1936":
             deploy("germany", cityHint: "柏林/科隆", troops: 28000, name: "国防军第一装甲师")
@@ -4457,10 +4457,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 129.72, lat: 33.16, provinceName: "佐世保", weight: 1.05),
                     HistoricalAnchor(lon: 140.87, lat: 38.27, provinceName: "仙台", weight: 1.15),
                     HistoricalAnchor(lon: 141.35, lat: 43.06, provinceName: "札幌", weight: 1.25),
-                    HistoricalAnchor(lon: 127.0, lat: 37.6, provinceName: "汉城", weight: 1.2),
+                    HistoricalAnchor(lon: 127.0, lat: 37.6, provinceName: "京城", weight: 1.2),
                     HistoricalAnchor(lon: 125.75, lat: 39.02, provinceName: "平壤", weight: 1.15),
                     HistoricalAnchor(lon: 129.0, lat: 35.18, provinceName: "釜山", weight: 1.15),
-                    HistoricalAnchor(lon: 121.6, lat: 38.9, provinceName: "旅大", weight: 0.92),
+                    HistoricalAnchor(lon: 121.6, lat: 38.9, provinceName: "大连", weight: 0.92),
                     HistoricalAnchor(lon: 121.5, lat: 25.0, provinceName: "台北", weight: 1.2),
                 ],
                 rulerName: "裕仁", rulerTitle: "天皇",
@@ -5100,7 +5100,7 @@ public enum HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 19.9, lat: 50.1, provinceName: "克拉科夫", weight: 0.95),
                     HistoricalAnchor(lon: 16.9, lat: 52.4, provinceName: "波兹南", weight: 0.9),
-                    HistoricalAnchor(lon: 18.6, lat: 54.3, provinceName: "格但斯克", weight: 0.9),
+                    HistoricalAnchor(lon: 18.6, lat: 54.3, provinceName: "但泽", weight: 0.9),
                     HistoricalAnchor(lon: 24.0, lat: 49.8, provinceName: "利沃夫", weight: 1.0),
                     HistoricalAnchor(lon: 23.7, lat: 52.1, provinceName: "布列斯特", weight: 0.95),
                 ],

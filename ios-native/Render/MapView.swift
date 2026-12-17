@@ -126,15 +126,14 @@ struct MapView: UIViewRepresentable {
         private var deferredTroopsUpdate = false
         private var lastCitiesSignature: (Int, Int) = (-1, -1)
         private var overlayTransformActive: Bool {
-            overlayCanvas.transform != .identity || panning || pinching || isFlinging
+            overlayCanvas.transform != .identity || panning || pinching || rotating || isFlinging
         }
         private var lastAppearanceKey: (mode: MapMode, highlight: Int?, relations: [Int: UInt32], fills: [RGB]?, view: String)?
         private var lastBorderWide: Set<Int> = []
         private var scrollEdgeMargin: Double { (controller.display.scrollMount ?? controller.display.darkEdges) ? 26 : 12 }
         private var panning = false
         private weak var mapPan: UIPanGestureRecognizer?
-        private var rebasePan = false
-        private var allowFlingAfter: CFTimeInterval = 0
+        private var gestureHandoff = GestureHandoff()
         private var firstGestureSample: CFTimeInterval?
         private var sheetThrottled = false
         private var restoringSheetFrame = false
@@ -253,7 +252,6 @@ struct MapView: UIViewRepresentable {
         private var zoomID: UUID?
         private var orientationID: UUID?
         private var rotating = false
-        private var turned = false
         private var usesTabletop: Bool { controller.display.tabletop != false && !specialDragMode }
         private var unrollID: UUID?
         private var spotlightID: UUID?
@@ -848,6 +846,7 @@ struct MapView: UIViewRepresentable {
                 if fingerDragging || pendingCamera != nil || isFlinging {
                     let final = pendingCamera
                     panning = false; pinching = false; rotating = false
+                    gestureHandoff = GestureHandoff()
                     panMotion.stop()
                     pendingCamera = nil
                     pendingPurePan = false
@@ -1381,6 +1380,62 @@ struct MapView: UIViewRepresentable {
             if let sample = firstGestureSample { renderer?.recordGesture(sample) }
             firstGestureSample = nil
         }
+        private func beginCameraGesture() {
+            guard !fingerDragging else { return }
+            interruptGestureTiming()
+            stopMotion()
+            gestureHandoff = GestureHandoff()
+            controller.isInteracting = true
+            controller.onMapBrowsing?(true)
+        }
+
+        /// Keep the last pending pose and the same label transaction through
+        /// pinch → single-finger pan → glide. Only the final recognizer can land.
+        private func finishCameraGesture(cancelled: Bool, nativeVelocity: CGPoint = .zero) {
+            if cancelled { gestureHandoff.cancel() }
+            guard !fingerDragging else { return }
+            controller.onMapBrowsing?(false)
+            let final = pendingCamera
+            pendingCamera = nil
+            pendingPurePan = false
+            commitGestureSample()
+            let now = CACurrentMediaTime()
+            let pose = final ?? camera
+            let release = gestureHandoff.finish(nativeVelocity: nativeVelocity, at: now,
+                heading: pose.heading, tabletop: usesTabletop && pose.scale >= 6,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled || !canPresent)
+            // A focus command can arrive between the last sample and lift-off.
+            // Leave that flight in charge of the final label layout.
+            guard animation == nil else { return }
+            switch release {
+            case .settle:
+                panMotion.stop()
+                settleLabels(cameraOverride: final)
+                return
+            case .glide(let velocity):
+                panMotion.release(velocity, at: now, allowAfter: 0)
+                guard isFlinging else { settleLabels(cameraOverride: final); return }
+            case .north(let duration):
+                panMotion.stop()
+                let north = pose.oriented(heading: 0, pitch: pose.pitch)
+                    .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+                animation = MapCameraFlight(from: pose, to: north, start: now, duration: duration,
+                    zoomAnchor: nil, tabletop: true, viewport: viewport, bounds: bounds)
+            }
+            if let final { set(final, fastPan: true) }
+            startLink()
+            if let link { pace(link, to: .full) }
+        }
+
+        private func trackPan(_ g: UIPanGestureRecognizer, in view: UIView) {
+            let delta = gestureHandoff.pan(g.translation(in: view), touches: g.numberOfTouches,
+                began: g.state == .began, at: CACurrentMediaTime(), motion: &panMotion)
+            guard delta != .zero else { return }
+            sampleGesture()
+            pendingCamera = gestureCamera.panned(dx: Double(delta.x), dy: Double(delta.y))
+                .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+            pendingPurePan = true
+        }
         @objc private func handlePan(_ g: UIPanGestureRecognizer) {
             guard controller.interactive, let mtk else {
                 panning = false
@@ -1416,81 +1471,24 @@ struct MapView: UIViewRepresentable {
                 }
                 return
             }
-            // While two fingers pinch, the pinch alone moves the map (no double drag), and the
-            // finger left after a pinch does not fling.
-            if pinching {
-                panning = false
-                rebasePan = true
-                g.setTranslation(.zero, in: mtk)
-                return
-            }
-            // UIKit 的中心在增减手指时会突变。两指平移先交给 pan，pinch 识别后只由 pinch 处理。
-            if g.state == .began {
-                interruptGestureTiming()
-                rebasePan = false
-                panMotion.resetTranslation()
-                allowFlingAfter = 0
-            } else if rebasePan {
-                rebasePan = false
-                panMotion.resetTranslation()
-                g.setTranslation(.zero, in: mtk)
-                allowFlingAfter = CACurrentMediaTime() + 0.12
-                if g.state == .changed {
-                    panning = true
-                    controller.isInteracting = true
-                    controller.onMapBrowsing?(true)
-                    return
-                }
-            }
-            if g.numberOfTouches > 1 { allowFlingAfter = CACurrentMediaTime() + 0.12 }
+            // Pinch owns centroid travel. Keep the pan recognizer's cumulative
+            // value intact so its remaining finger can take over immediately.
+            guard !pinching else { return }
             switch g.state {
             case .began, .changed:
+                beginCameraGesture()
                 panning = true
-                if g.state == .began {
-                    stopMotion()
-                    controller.isInteracting = true
-                    controller.onMapBrowsing?(true)
-                } else if !controller.isInteracting { controller.isInteracting = true }
-                let t = panMotion.delta(g.translation(in: mtk))
-                if t != .zero {
-                    sampleGesture()
-                    pendingCamera = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                    pendingPurePan = true
-                }
+                trackPan(g, in: mtk)
                 wakeForGesture()
             case .ended:
-                let rawVelocity = g.velocity(in: mtk)
-                let now = CACurrentMediaTime()
-                let t = panMotion.delta(g.translation(in: mtk))
+                guard panning else { return }
+                trackPan(g, in: mtk)
                 panning = false
-                controller.onMapBrowsing?(false)
-                let finalCam = t == .zero ? pendingCamera : gestureCamera.panned(dx: Double(t.x), dy: Double(t.y))
-                    .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
-                pendingCamera = nil
-                pendingPurePan = false
-                commitGestureSample()
-                if t != .zero && animation != nil { stopMotion() }
-                if canPresent { panMotion.release(rawVelocity, at: now, allowAfter: allowFlingAfter) }
-                else { panMotion.stop() }
-                if isFlinging {
-                    animation = nil
-                    if let finalCam {
-                        set(finalCam, fastPan: true)
-                    }
-                    startLink()
-                    if let l = link { pace(l, to: .full) }
-                } else {
-                    settleLabels(cameraOverride: finalCam)
-                }
+                finishCameraGesture(cancelled: false, nativeVelocity: g.velocity(in: mtk))
             default:
+                guard panning else { return }
                 panning = false
-                panMotion.stop()
-                controller.onMapBrowsing?(false)
-                let pending = pendingCamera
-                pendingCamera = nil
-                pendingPurePan = false
-                commitGestureSample()
-                settleLabels(cameraOverride: pending)
+                finishCameraGesture(cancelled: true)
             }
         }
         private var atUnrollFloor = false
@@ -1499,31 +1497,17 @@ struct MapView: UIViewRepresentable {
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
                 guard rotating else { return }
                 rotating = false
-                if !pinching && !panning {
-                    controller.onMapBrowsing?(false)
-                    let final = pendingCamera
-                    pendingCamera = nil
-                    pendingPurePan = false
-                    commitGestureSample()
-                    settleLabels(cameraOverride: final)
-                }
+                finishCameraGesture(cancelled: g.state != .ended)
                 return
             }
             guard controller.interactive, usesTabletop, !pressing, gestureCamera.scale >= 6, g.numberOfTouches == 2 else { return }
-            if !rotating {
-                renderer?.gestureReadout?.interrupt()
-                rotating = true
-                turned = false
-                stopMotion()
-                controller.isInteracting = true
-                controller.onMapBrowsing?(true)
-            }
-            let rotation = Double(g.rotation)
-            guard rotation.isFinite, turned || abs(rotation) > 0.055 else { return }
-            let delta = turned ? rotation : rotation - (rotation < 0 ? -0.055 : 0.055)
-            turned = true
-            g.rotation = 0
             let p = g.location(in: mtk)
+            guard p.x.isFinite, p.y.isFinite else { return }
+            let starting = !rotating
+            beginCameraGesture()
+            rotating = true
+            guard let delta = gestureHandoff.turn(Double(g.rotation), began: starting) else { return }
+            g.rotation = 0
             sampleGesture()
             pendingCamera = gestureCamera.zoomed(by: 1, anchorX: Double(p.x), anchorY: Double(p.y),
                 viewport: viewport, bounds: bounds, tabletop: true, turn: delta)
@@ -1541,20 +1525,15 @@ struct MapView: UIViewRepresentable {
             if (g.state == .began || g.state == .changed) && (!p.x.isFinite || !p.y.isFinite) { return }
             switch g.state {
             case .began:
-                interruptGestureTiming()
-                stopMotion()
-                if !specialDragMode {
-                    rebasePan = true
-                    mapPan?.setTranslation(.zero, in: mtk)
-                }
+                beginCameraGesture()
+                gestureHandoff.beginPinch()
                 lastPinch = p; pinching = true; panning = false
                 pinchTouches = g.numberOfTouches
                 g.scale = 1
-                controller.isInteracting = true
-                controller.onMapBrowsing?(true)
                 atUnrollFloor = gestureCamera.scale <= bounds.lowerBound * 1.015
                 if let l = link { pace(l, to: .full) }
             case .changed:
+                guard pinching, g.numberOfTouches >= 2 else { return }
                 // A finger lifted or added moves the touch centre: re-anchor instead of jumping.
                 if g.numberOfTouches != pinchTouches { pinchTouches = g.numberOfTouches; lastPinch = p; g.scale = 1; return }
                 let scaleFactor = Double(g.scale)
@@ -1573,19 +1552,14 @@ struct MapView: UIViewRepresentable {
                 g.scale = 1; lastPinch = p
                 wakeForGesture()
             default:
+                guard pinching else { return }
                 pinching = false; pinchTouches = 2
-                if !specialDragMode {
-                    mapPan?.setTranslation(.zero, in: mtk)
-                    rebasePan = true
-                    allowFlingAfter = CACurrentMediaTime() + 0.12
+                if g.state == .ended, !specialDragMode, let pan = mapPan, pan.numberOfTouches == 1,
+                   pan.state == .began || pan.state == .changed {
+                    gestureHandoff.resumePan(pan.translation(in: mtk), at: CACurrentMediaTime(), motion: &panMotion)
+                    panning = true
                 }
-                commitGestureSample()
-                if rotating { return }
-                controller.onMapBrowsing?(false)
-                let finalCam = pendingCamera
-                pendingCamera = nil
-                pendingPurePan = false
-                settleLabels(cameraOverride: finalCam)
+                finishCameraGesture(cancelled: g.state != .ended)
             }
         }
         @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
@@ -2174,10 +2148,12 @@ struct MapView: UIViewRepresentable {
             if !controller.interactive {
                 panning = false
                 pinching = false
+                rotating = false
+                gestureHandoff = GestureHandoff()
+                panMotion.stop()
                 pendingCamera = nil
                 pendingPurePan = false
                 interruptGestureTiming()
-                rebasePan = false
                 controller.isInteracting = false
             }
             guard !mapFrozenForSheet else {

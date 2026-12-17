@@ -918,8 +918,20 @@ extension MapRenderer {
             var mountStyle = SIMD4<Float>(mountDark, mountAtlas, 20.0, 1.0)
             let rawBands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
                 viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)
+            let hud = metalLabels?.labelHUD ?? MapHUDLayout()
             var bands = MapAnnotationLayout.portraitFraming(rawBands: rawBands, mapWidth: u.mapWidth,
-                mapHeight: u.mapHeight, scale: u.scale, viewport: size, chrome: metalLabels?.labelHUD ?? MapHUDLayout()).bands
+                mapHeight: u.mapHeight, scale: u.scale, viewport: size, chrome: hud).bands
+            if size.height > size.width && portraitOverview.active {
+                let fitScale = MapCamera.scaleBounds(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH)).lowerBound
+                let weight = camera.portraitFrameWeight(viewport: size, mapWidth: Double(map.width), fitScale: fitScale)
+                if weight > 0 {
+                    let metrics = hud.portraitMetrics(in: size)
+                    let restrained = PortraitFramePolicy.restrainedBands(rawBands: bands, mapWidth: u.mapWidth,
+                        mapHeight: u.mapHeight, scale: u.scale, viewport: size,
+                        topClearance: Float(metrics.topClearance), bottomClearance: Float(metrics.bottomClearance))
+                    bands.y += (restrained.bands.y - bands.y) * Float(weight)
+                }
+            }
             encoder.setScissorRect(fullScissor)
             if let noDepthState { encoder.setDepthStencilState(noDepthState) }
             encoder.setRenderPipelineState(mountPipeline)

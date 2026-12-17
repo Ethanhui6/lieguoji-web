@@ -1094,16 +1094,24 @@ struct GamePortraitBottomBar: View {
         FolioBarLayout.stackedTransport(width: totalWidth)
     }
 
+    private var compactLeaves: Bool {
+        FolioBarLayout.compactNavLeaves(width: totalWidth)
+    }
+
+    private var sideInset: CGFloat {
+        FolioBarLayout.horizontalInset(width: totalWidth, landscape: false)
+    }
+
     private var navLeaves: some View {
         HStack(spacing: 0) {
-            TabButton(symbol: "building.columns", title: "国家", glyph: .nation, active: activeTab == "nations", marker: tabMarker, flexible: true, compact: false) { show(.nations) }
-            TabButton(symbol: "shield", title: "军事", glyph: .military, active: activeTab == "military", marker: tabMarker, flexible: true, compact: false) { show(.military) }
-            TabButton(symbol: "scroll", title: "外交", glyph: .diplomacy, active: activeTab == "diplomacy", marker: tabMarker, flexible: true, compact: false) { show(.diplomacy) }
-            TabButton(symbol: "book", title: "纪事", glyph: .chronicle, active: activeTab == "chronicle", marker: tabMarker, flexible: true, compact: false) { show(.chronicle) }
-            TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: false) { show(.statistics) }
+            TabButton(symbol: "building.columns", title: "国家", glyph: .nation, active: activeTab == "nations", marker: tabMarker, flexible: true, compact: compactLeaves) { show(.nations) }
+            TabButton(symbol: "shield", title: "军事", glyph: .military, active: activeTab == "military", marker: tabMarker, flexible: true, compact: compactLeaves) { show(.military) }
+            TabButton(symbol: "scroll", title: "外交", glyph: .diplomacy, active: activeTab == "diplomacy", marker: tabMarker, flexible: true, compact: compactLeaves) { show(.diplomacy) }
+            TabButton(symbol: "book", title: "纪事", glyph: .chronicle, active: activeTab == "chronicle", marker: tabMarker, flexible: true, compact: compactLeaves) { show(.chronicle) }
+            TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: compactLeaves) { show(.statistics) }
         }
         .animation(GiltMotion.segmentSlide, value: activeTab)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, compactLeaves ? 3 : 5)
         .frame(maxWidth: .infinity)
         .frame(height: Theme.Control.dockHeight)
         .background { FolioPaper(columns: 5) }
@@ -1133,7 +1141,7 @@ struct GamePortraitBottomBar: View {
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.bottom, 6)
+        .padding(.horizontal, sideInset).padding(.bottom, 6)
     }
 }
 

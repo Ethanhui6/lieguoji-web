@@ -275,8 +275,8 @@ struct GameTopBar: View {
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(3)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, trailInset)
+        .padding(.leading, FolioBarLayout.horizontalInset(width: totalWidth, landscape: landscape))
+        .padding(.trailing, max(trailInset, FolioBarLayout.horizontalInset(width: totalWidth, landscape: landscape)))
         .padding(.top, landscape ? 3 : 4)
     }
 }

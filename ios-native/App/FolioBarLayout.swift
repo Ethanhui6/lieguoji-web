@@ -17,4 +17,14 @@ enum FolioBarLayout {
         guard width.isFinite else { return true }
         return width < (landscape ? 625 : 375) || (!landscape && wars > 0 && count >= 10)
     }
+
+    static func compactNavLeaves(width: CGFloat) -> Bool {
+        width.isFinite && width >= 364 && width < 386
+    }
+
+    static func horizontalInset(width: CGFloat, landscape: Bool) -> CGFloat {
+        guard width.isFinite else { return 12 }
+        if width < 364 { return 8 }
+        return (landscape && width >= 960) ? 16 : 12
+    }
 }

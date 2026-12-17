@@ -3,6 +3,21 @@ import UIKit
 import MetalKit
 import LieguojiCore
 
+extension MapHUDLayout {
+    func portraitMetrics(in size: CGSize) -> PortraitFramePolicy.ChromeMetrics {
+        PortraitFramePolicy.chromeMetrics(width: size.width, height: size.height, wars: 0, dateChars: 0,
+            measuredTop: top, measuredBottom: bottom, hudVisible: visible)
+    }
+}
+
+extension MapCamera {
+    func portraitFrameWeight(viewport: CGSize, mapWidth: Double, fitScale: Double) -> Double {
+        guard viewport.height > viewport.width, heading == 0, pitch == 0,
+              scale * mapWidth < Double(viewport.width), fitScale > 0 else { return 0 }
+        return min(1, max(0, (1.11 - scale / fitScale) / 0.11))
+    }
+}
+
 /// Breaks `CADisplayLink` strong-target retain cycles: if `owner` is deallocated without `stop()`,
 /// the next VSync tick automatically invalidates the link and releases the proxy.
 @MainActor private final class WeakDisplayLinkProxy: NSObject {
@@ -1478,17 +1493,16 @@ struct MapView: UIViewRepresentable {
         private func framedCamera(_ camera: MapCamera, viewport size: CGSize, fitScale: Double) -> MapCamera {
             let width = Double(size.width), height = Double(size.height)
             var result = camera.clamped(map: mapSize, viewport: (width, height), margin: pageMargin(at: camera.scale))
-            guard height > width, result.heading == 0, result.pitch == 0,
-                  result.scale * mapSize.width < width, result.scale <= fitScale * 1.11 else { return result }
-            let framing = MapAnnotationLayout.portraitFraming(rawBands: .zero, mapWidth: map.width,
-                mapHeight: map.height, scale: Float(result.scale), viewport: size, chrome: controller.labelHUD)
-            let halfChart = mapSize.height * result.scale * 0.5
-            let room = min(height * 0.5 - Double(framing.titleSafeTop),
-                           Double(framing.titleSafeBottom) - height * 0.5) - halfChart
-            guard room > 0 else { return result }
-            let shift = Double(framing.opticalCenterY) - height * 0.5
-            let weight = min(1, max(0, (1.11 - result.scale / fitScale) / 0.11))
-            result.centerY = mapSize.height * 0.5 - min(room, max(-room, shift)) * weight / result.scale
+            let weight = result.portraitFrameWeight(viewport: size, mapWidth: mapSize.width, fitScale: fitScale)
+            guard weight > 0 else { return result }
+            let metrics = controller.labelHUD.portraitMetrics(in: size)
+            let shift = PortraitFramePolicy.portraitOpticalCenterShift(viewportHeight: Float(height),
+                topClearance: Float(metrics.topClearance), bottomClearance: Float(metrics.bottomClearance),
+                scale: Float(result.scale), overviewActive: true)
+            let room = (height - mapSize.height * result.scale) * 0.5 - 4
+            let topRoom = max(0, room - Double(metrics.topClearance)) / result.scale
+            let bottomRoom = max(0, room - Double(metrics.bottomClearance)) / result.scale
+            result.centerY = mapSize.height * 0.5 + min(topRoom, max(-bottomRoom, Double(shift))) * weight
             return result
         }
 

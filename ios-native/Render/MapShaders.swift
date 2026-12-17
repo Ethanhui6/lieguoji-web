@@ -28,6 +28,7 @@ extension MapRenderer {
         float4 cameraBasis;
         float4 weatherState;
         float2 snowState;
+        float lightGrain;
     };
     struct QuadUniforms { float2 origin; float2 size; };
     struct ColorOut { float4 position [[position]]; float4 color; };
@@ -234,7 +235,13 @@ extension MapRenderer {
                            : float3(a.z,a.w,dusk);
         return o;
     }
+    static float vnoise(float2 p);
     static float fbm2(float2 p);
+    // Preserve the first octave and the expected mean of the finer one.
+    static float surfaceGrain(float2 p, float light) {
+        if (light > 0.5) return vnoise(p) * 0.65 + 0.175;
+        return fbm2(p);
+    }
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
         if (in.finish.z < -0.5) {
@@ -257,7 +264,7 @@ extension MapRenderer {
             float cover = smoothstep(41.0,57.0,alt) * (close + 0.68*close*(1.0-close)*rise);
             if (cover < 0.003) discard_fragment();
             float ridge = fbm2(xy*0.58 + normal.xy*0.78);
-            float debris = fbm2(xy*2.22 + ridge*1.78);
+            float debris = surfaceGrain(xy*2.22 + ridge*1.78, u.lightGrain);
             float zBand = alt*0.17 + ridge*1.6 + debris*0.42;
             float gouge = 1.0-smoothstep(0.035,0.18,abs(fract(zBand)-0.5));
             float4 weather = localWeather(in.place.xy, u, field);
@@ -337,7 +344,8 @@ extension MapRenderer {
             // Near-zoom procedural micro-texture: roof tile ribs, masonry courses & flagstones.
             if (u.scale > 11.0 && u.fxParams2.z > 0.5) {
                 half texFade = half(smoothstep(11.0, 22.0, u.scale)) * (1.0h - lit * 0.90h) * lightAmt;
-                half grain = half(fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5);
+                half grain = 0.0h;
+                if (u.lightGrain < 0.5) grain = half(fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5);
                 half roofRib = half(sin(in.place.x * 34.0) * sin(in.place.y * 34.0)) * roofGloss;
                 half masonry = half(sin(in.finish.x * 68.0)) * verticalWall * half(smoothstep(0.04, 0.18, in.finish.x));
                 half micro = grain * 0.085h + roofRib * 0.028h + masonry * 0.024h;
@@ -485,7 +493,8 @@ extension MapRenderer {
             // Near-zoom stone & tile micro-grain, attenuated on sleek glossy gold/turquoise domes.
             if (u.scale > 11.0 && u.fxParams2.z > 0.5) {
                 half texFade = half(smoothstep(11.0, 22.0, u.scale)) * (1.0h - lit * 0.90h) * (1.0h - gloss * 0.62h) * lightAmt;
-                half grain = half(fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5);
+                half grain = 0.0h;
+                if (u.lightGrain < 0.5) grain = half(fbm2(in.place.xy * 6.4 + float2(in.finish.x * 5.0, -in.finish.x * 3.0)) - 0.5);
                 half masonry = half(sin(in.finish.x * 68.0)) * verticalWall * half(smoothstep(0.04, 0.18, in.finish.x));
                 rgb *= 1.0h + (grain * 0.078h + masonry * 0.022h) * texFade;
             }
@@ -915,7 +924,7 @@ extension MapRenderer {
                                        * (1.0 - 0.58 * rockFace);
                     float2 ground = in.world;
                     float earth = fbm2(ground * 0.63 + fineTooth * 6.0);
-                    float fleck = fbm2(ground * float2(2.7, 3.45) + earth * 1.6);
+                    float fleck = surfaceGrain(ground * float2(2.7, 3.45) + earth * 1.6, u.lightGrain);
                     float vein = 1.0 - smoothstep(0.012, 0.11, abs(earth + fleck * 0.085 - 0.43));
                     float mineral = smoothstep(0.31, 0.75, earth + 0.24 * fleck);
                     rgb *= half(1.0 + ((earth - 0.49) * 0.135 + (fleck - 0.49) * 0.112 - 0.034 * vein) * reliefZoom);
@@ -927,7 +936,7 @@ extension MapRenderer {
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
                         rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }
-                    if (in.scale > 10.0) {
+                    if (in.scale > 10.0 && u.lightGrain < 0.5) {
                         // High-zoom tactile ground grain & subtle lowland field contours so capital surroundings stay sharp.
                         float nearZoom = smoothstep(10.0, 26.0, in.scale) * k * (1.0 - 0.65 * rockFace);
                         float pebble = vnoise(ground * float2(13.5, 16.2) + fleck * 2.4) - 0.5;

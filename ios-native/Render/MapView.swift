@@ -2817,6 +2817,7 @@ struct MapView: UIViewRepresentable {
             refreshOutlineControls()
             effects.reconcileCombatLabels()
             let gpu = renderer?.submissions.takeGPUCost(at: t) ?? 0
+            renderer?.grainBudget.record(gpuSeconds: gpu, at: t)
             controller.recordMapFrame(at: t, drawSeconds: drawSeconds, gpuSeconds: gpu,
                                       interactive: link != nil && linkPace == .full && cameraInteractive && !mapFrozenForSheet,
                                       cruising: link != nil && linkPace == .glide && !cameraInteractive && !mapFrozenForSheet)

@@ -193,7 +193,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var lastPresent: CFTimeInterval = 0
         var saturated = 0, interactionDeferrals = 0, unordered = 0, missingDrawable = 0
         var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
-        var reliefInLand = 0, reliefOverlay = 0
+        var reliefInLand = 0, reliefOverlay = 0, lightGrainFrames = 0
         var gestureToPresent = [Double]()
         var screenHz = 0
     }
@@ -890,6 +890,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var weatherState = SIMD4<Float>.zero
         // Simulation days since the last deposit, maximum melt duration.
         var snowState = SIMD2<Float>(-1,0)
+        var lightGrain: Float = 0
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
@@ -3911,6 +3912,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     private var unitBufferPool: [String: MapBufferPool] = [:]
     var mipmapFollowUpScheduled = false
+    var grainBudget = ZoomRenderBudget()
+    var lastGrainCamera: MapCamera?
+    var grainRestorePending = false
+    var lastLightGrainAt: CFTimeInterval = 0
 
     var showArmies = true
     var iconScale: Float = 1 { didSet { if iconScale != oldValue { rebuildArmies() } } }

@@ -1677,6 +1677,7 @@ enum ShotTour {
             "asyncCommitted": probe.asyncCommitted, "syncCommitted": probe.syncCommitted,
             "attachmentFallbacks": probe.attachmentFallbacks,
             "reliefInLand": probe.reliefInLand, "reliefOverlay": probe.reliefOverlay,
+            "lightGrainFrames": probe.lightGrainFrames,
             "cpuDrawToEncodeEndMs": distribution(probe.cpuDraw),
             "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
             "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),

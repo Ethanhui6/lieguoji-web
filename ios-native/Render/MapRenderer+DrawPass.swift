@@ -43,6 +43,24 @@ extension MapRenderer {
         ready(time, presented)
     }
 
+    // A stationary finger can put a paused map to sleep before the gesture ends.
+    // Coalesce redraws during a drag, then request one full-detail frame.
+    @MainActor private func restoreGrainWhenStill(in view: MTKView) {
+        guard !grainRestorePending else { return }
+        grainRestorePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self, weak view] in
+            guard let self else { return }
+            self.grainRestorePending = false
+            guard !self.released, let view, view.delegate === self, view.window != nil,
+                  self.lastLightGrainAt > 0 else { return }
+            if CACurrentMediaTime() - self.lastLightGrainAt < 0.075 {
+                self.restoreGrainWhenStill(in: view)
+            } else {
+                view.setNeedsDisplay()
+            }
+        }
+    }
+
     @MainActor func draw(in view: MTKView) {
         guard !released else { return }
         let size = view.bounds.size
@@ -168,6 +186,11 @@ extension MapRenderer {
             )
         )
         u.cameraBasis = SIMD4<Float>(camera.basis)
+        let grainMoving = metalLabels?.isInteracting == true && lastGrainCamera != nil &&
+            lastGrainCamera != camera && captureRequest == nil && !view.presentsWithTransaction
+        if grainBudget.useLightGrain(scale: camera.scale, moving: grainMoving, at: now) {
+            u.lightGrain = 1
+        }
         // The sea uses RGB only. Keep the CPU/Metal uniform layout unchanged.
         let allowCover = waterDetail && wantsTerrainCover && fills == nil &&
             (isTerrainMode || (mode == .political && viewKey.isEmpty))
@@ -974,6 +997,14 @@ extension MapRenderer {
             #endif
         }
         recordTroopProjection(viewport: size, markers: encodedMarkers, badges: encodedBadgePass)
+        lastGrainCamera = camera
+        if u.lightGrain > 0 {
+            probe?.lightGrainFrames += 1
+            lastLightGrainAt = CACurrentMediaTime()
+            restoreGrainWhenStill(in: view)
+        } else {
+            lastLightGrainAt = 0
+        }
         submitted = true
         if view.presentsWithTransaction {
             buffer.commit()

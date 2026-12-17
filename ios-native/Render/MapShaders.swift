@@ -241,73 +241,84 @@ extension MapRenderer {
             float2 uv = in.color.xy;
             float soil = in.color.z, reach = in.color.w;
             float2 pixel = max(fwidth(uv),float2(0.0001));
-            // Most of a large supporting triangle may be uncultivated.
-            // Reject it before the parcel math or the weather texture fetch.
-            if (abs(uv.x) > 1.14 || uv.y < -0.94 || uv.y > max(0.94,reach)) discard_fragment();
-            float aa = 0.55 * max(pixel.x,pixel.y);
+            // Preserve the underlying map at every margin. The surveyed disk
+            // fits on this same dry support, including its irregular grass lip.
+            float radius2 = dot(uv,uv);
+            bool feed = reach > 0.0 && u.scale > 12.5 && uv.y > 0.0 && abs(uv.x) < 0.39;
+            if (radius2 >= 2.0736 && !feed) discard_fragment();
+            float aa = 0.55*max(pixel.x,pixel.y);
             float farInk = smoothstep(1.8,4.6,u.scale);
             float middle = smoothstep(4.5,12.5,u.scale);
             float nearInk = smoothstep(12.5,25.0,u.scale);
-            float bend = soil - 0.5;
-            float x = uv.x + (0.09 + 0.16*bend)*uv.y + 0.04*uv.y*uv.y;
-            float y = uv.y - (0.06 + 0.22*bend)*uv.x*uv.x + 0.08*bend*uv.x;
-            // Neighbouring strips share a curved bank. Their ends and cross
-            // banks fall at different places so the land reads as one holding.
-            float lower = y + 0.23 - 0.18*bend - 0.032*x;
-            float upper = y - 0.26 - 0.12*bend + 0.058*x;
-            float feather = max(aa,0.013);
-            float lo = 1.0-smoothstep(-feather,feather,lower);
-            float hi = smoothstep(-feather,feather,upper);
-            float left = 0.98 - lo*(0.21+0.18*bend) - hi*(0.06-0.10*bend);
-            float right = 0.93 - hi*(0.28-0.20*bend) + lo*0.04;
-            float side = min(x+left,right-x) - 0.10*y*y;
-            float rim = min(side,min(y+0.70+0.065*x,0.69-y-0.06*x*x));
-            float margin = min(0.17,aa+mix(0.11,0.030,middle));
-            float bed = smoothstep(-margin,margin,rim);
-            // Only verified river intakes have a reach. The feeder narrows
-            // towards the wet bank and ends precisely on its saved triangle.
-            float ditch = 0.0, silt = 0.0;
-            if (reach > 0.0 && nearInk > 0.0) {
-                float t = saturate(uv.y/reach);
-                float channel = abs(uv.x - bend*0.21*t*(1.0-t));
-                float width = mix(0.020,0.012,t);
-                float flow = nearInk*smoothstep(0.02,0.18,uv.y);
-                float soft = max(0.003,0.55*pixel.x);
-                ditch = flow*saturate((width+soft-channel)/(2.0*soft))*min(1.0,width/soft);
-                silt = flow*saturate((0.036+soft-channel)/(2.0*soft))*min(1.0,0.036/soft);
-            }
-            float coverage = max(bed,silt);
-            if (coverage*farInk < 0.003) discard_fragment();
-            float crossBank = x - 0.32*bend + 0.13*y + lo*(0.33+0.28*bend) - hi*(0.28-0.23*bend);
-            // Some strips are worked whole, others are subdivided. Keep
-            // this choice per strip and independent of the viewer's zoom.
-            float3 breaks = smoothstep(float3(0.21),float3(0.32),fract(soil*float3(3.79,7.31,5.47)));
+            float bend = soil-0.5;
+            // The two neighbouring bands taper in opposite directions. Their
+            // banks follow the contour, with separate ends and grass breaks.
+            float x = uv.x + (0.09+0.23*bend)*uv.y + 0.09*uv.y*uv.y;
+            float y = uv.y - (0.12+0.30*bend)*uv.x*uv.x + 0.14*bend*uv.x;
+            float lower = y + 0.20 - 0.20*bend - 0.105*x;
+            float upper = y - 0.24 - 0.23*bend + 0.096*x;
+            float feather = max(aa,0.011);
+            float lo = 1.0-smoothstep(-0.063,0.063,lower);
+            float hi = smoothstep(-0.063,0.063,upper);
+            float left = 1.07 - lo*(0.43+0.36*bend) - hi*(0.14-0.16*bend);
+            float right = 0.89 - hi*(0.35-0.39*bend) + lo*(0.13+0.14*bend);
+            float side = min(x+left,right-x) - 0.16*y*y;
+            float head = min(y+0.65+0.12*x,0.72-y-0.18*x*x+0.11*x);
+            float rim = min(side,head)-0.32*max(0.0,0.24-abs(side-head));
+            float tuft = middle*(vnoise(in.place.xy*4.65)-0.5);
+            float fray = rim + 0.18*tuft;
+            float outer = 1.0-smoothstep(1.02,2.0736,radius2);
+            float bed = outer*smoothstep(-0.115-aa,0.106+aa,fray);
+            float verge = outer*smoothstep(-0.50-aa,0.12,fray+0.15*tuft);
+            float crossBank = x - 0.46*bend + 0.17*y + lo*(0.39+0.38*bend) - hi*(0.29-0.27*bend);
+            float3 breaks = smoothstep(float3(0.12),float3(0.27),fract(soil*float3(3.79,7.31,5.47)));
             float division = dot(breaks,float3(lo,1.0-lo-hi,hi));
             float across = division*(smoothstep(-feather,feather,crossBank)-0.5);
-            float tone = saturate(soil*0.62 + 0.18 + middle*(across*0.22 + (lo-hi)*0.11));
-            float3 clay = float3(0.49,0.379,0.254);
-            float3 crop = float3(0.70,0.602,0.384);
-            crop = mix(crop,float3(0.58,0.587,0.361),u.seasonWeights.y);
-            crop = mix(crop,float3(0.491,0.531,0.311),u.seasonWeights.z);
-            crop = mix(crop,float3(0.751,0.603,0.314),u.seasonWeights.w);
-            crop = mix(crop,float3(0.738,0.647,0.468),u.seasonWeights.x);
-            float3 land = mix(clay,crop,tone);
-            if (middle > 0.0) {
-                float cut = abs(crossBank) + 1.0-division;
-                float edge = min(min(abs(lower),abs(upper)),min(cut,abs(rim-0.025)));
-                float strip = middle*saturate((0.026+feather-edge)/(2.0*feather))*min(1.0,0.026/feather);
-                float3 bank = mix(float3(0.45,0.366,0.241),float3(0.635,0.563,0.364),soil);
-                float grain = nearInk*(1.0-smoothstep(0.23,0.50,8.0*pixel.y));
-                if (grain > 0.001) {
-                    float rows = y*(6.4+2.2*soil) + x*(0.42*bend+0.23*across) + 0.36*hi;
-                    land *= 1.0 + grain*0.068*cos(6.2831853*rows);
-                    if (u.lightGrain < 0.5 && u.fxParams2.z > 0.5)
-                        land *= 1.0 + grain*0.019*sin(39.0*x+14.0*y);
-                }
-                land = mix(land,bank,strip);
-                land = mix(land,clay,silt);
-                land = mix(land,float3(0.268,0.305,0.243),ditch);
+            float cut = abs(crossBank) + 1.0-division;
+            float edge = min(min(abs(lower),abs(upper)),cut);
+            // Narrow low banks and a porous, irregular transition to the
+            // actual land colour; no solid silhouette or uniform border.
+            float seam = middle*(1.0-smoothstep(0.018,0.095+aa,edge));
+            float coverage = (bed*0.72 + verge*0.28)*(1.0-0.24*seam);
+            float ditch = 0.0, silt = 0.0;
+            if (feed) {
+                // Same curved centre line surveyed by LandscapePlots. Enter
+                // the outer terrace on its shared bank, not through the beds.
+                float t = saturate(uv.y/reach);
+                float steer = (soil < 0.5 ? -1.0 : 1.0)*(0.24+0.12*abs(bend));
+                float axis = steer*(4.0*t*(1.0-t))*(1.40-3.25*t);
+                float channel = abs(uv.x-axis);
+                float flow = nearInk*smoothstep(0.13,0.32,uv.y);
+                float soft = max(0.004,0.55*pixel.x);
+                float width = mix(0.0085,0.018,t);
+                ditch = flow*saturate((width+soft-channel)/(2.0*soft))*min(1.0,width/soft);
+                silt = flow*(1.0-smoothstep(0.018,0.105+0.03*tuft,channel));
+                coverage = max(coverage,0.59*silt + 0.32*ditch);
             }
+            if (coverage*farInk < 0.003) discard_fragment();
+            float tone = saturate(soil*0.36 + 0.31 + middle*(across*0.48 + (lo-hi)*0.19) + tuft*0.17);
+            float3 clay = float3(0.49,0.371,0.238);
+            float3 crop = float3(0.70,0.602,0.384);
+            crop = mix(crop,float3(0.60,0.606,0.351),u.seasonWeights.y);
+            crop = mix(crop,float3(0.509,0.553,0.319),u.seasonWeights.z);
+            crop = mix(crop,float3(0.766,0.622,0.352),u.seasonWeights.w);
+            crop = mix(crop,float3(0.764,0.669,0.48),u.seasonWeights.x);
+            float3 land = mix(clay,crop,tone);
+            float3 grass = mix(float3(0.494,0.505,0.282),float3(0.724,0.63,0.418),u.seasonWeights.x);
+            if (middle > 0.0) {
+                float strip = middle*saturate((0.017+feather-edge)/(2.0*feather))*min(1.0,0.017/feather);
+                float grain = nearInk*(1.0-smoothstep(0.23,0.50,8.0*max(pixel.y,pixel.x)));
+                grain *= smoothstep(0.04,0.19,min(edge,fray))*(0.4+0.6*tone);
+                if (grain > 0.001) {
+                    float rows = y*(6.4+1.7*soil+1.1*lo-1.4*hi) + x*(0.82*bend+1.73*across+0.87*hi-0.69*lo);
+                    land *= 1.0 + grain*0.056*cos(6.2831853*rows + tuft);
+                }
+                land = mix(land,mix(clay,grass,0.48+tuft*0.48),seam*0.42);
+                land = mix(land,clay*0.87,strip);
+            }
+            land = mix(mix(clay,grass,0.62+0.40*tuft),land,smoothstep(-0.09,0.13,fray));
+            land = mix(land,mix(grass,clay,0.62),silt);
+            land = mix(land,float3(0.298,0.351,0.279),ditch);
             float4 weather = localWeather(in.place.xy,u,field);
             land = mix(land,float3(0.90,0.90,0.85),weather.r*0.55);
             land *= u.landTint.rgb*(1.0-weatherShadow(in.place.xy,weather,u));
@@ -1031,6 +1042,18 @@ extension MapRenderer {
             float wSpring = u.seasonWeights.y;
             float wSummer = u.seasonWeights.z;
             float wAutumn = u.seasonWeights.w;
+            // Printed grassland keeps the value variation of the ground.
+            // In winter only vegetation shifts to dry grass and bare loam,
+            // leaving political fills, water, rock and snow unaffected.
+            if (u.pad2 > 0.0) {
+                half green = rgb.g - max(rgb.r, rgb.b);
+                half cover = smoothstep(0.035h,0.28h,green) * half(u.pad2);
+                half light = dot(rgb,half3(0.299h,0.587h,0.114h));
+                half3 hay = light*half3(1.14h,1.01h,0.75h) + half3(0.028h,0.014h,0.004h);
+                half3 meadow = mix(rgb,light*half3(1.012h,1.018h,0.82h),0.53h);
+                half cold = half(saturate(u.seasonWeights.x*1.18 + wAutumn*0.38));
+                rgb = mix(rgb,mix(meadow,hay,cold),cover);
+            }
             if (wSpring > 0.02) {
                 float valleyMist = (1.0 - smoothstep(0.10, 0.54, groundRelief.a)) * smoothstep(0.08, 0.45, mapUV.y);
                 rgb = mix(rgb, rgb * half3(0.96h, 1.07h, 0.98h) + half3(0.010h, 0.020h, 0.010h), half(wSpring * valleyMist * 0.26 * sScale * k));

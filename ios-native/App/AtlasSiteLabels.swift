@@ -39,6 +39,35 @@ enum AtlasSiteLabels {
             && box.minY <= pad.maxY && box.maxY >= pad.minY
     }
 
+    /// A label needs both space for ink and a distinct point of reference.
+    /// Two names on opposite sides of a crowded bay may clear each other
+    /// geometrically and still be impossible to associate with the right dots.
+    struct Spacing {
+        let siteLimit: Int
+        let featureLimit: Int
+        let gap: CGSize
+        private let reach: CGSize
+
+        init(visibleMap: CGRect, zoom: CGFloat, islandChain: Bool) {
+            let area = visibleMap.isNull || visibleMap.isInfinite ? 0 : visibleMap.width * visibleMap.height
+            let areaInPoints = area.isFinite ? max(0, min(2_000_000, area)) : 0
+            let detail = min(1, max(0, (zoom - 1) / 2.5))
+            let overviewCost: CGFloat = islandChain ? 22_000 : 16_500
+            let cellArea = overviewCost + (7_200 - overviewCost) * detail
+            siteLimit = min(32, max(4, Int((areaInPoints / cellArea).rounded())))
+            featureLimit = min(10, max(1, Int(areaInPoints / (58_000 - 34_000 * detail))))
+            let wide: CGFloat = islandChain ? 72 : 64
+            let tall: CGFloat = islandChain ? 50 : 43
+            reach = CGSize(width: wide + (29 - wide) * detail, height: tall + (22 - tall) * detail)
+            gap = CGSize(width: 10 - 6 * detail, height: 6 - 3 * detail)
+        }
+
+        func separates(_ a: CGPoint, _ b: CGPoint) -> Bool {
+            let dx = (a.x - b.x) / reach.width, dy = (a.y - b.y) / reach.height
+            return dx * dx + dy * dy >= 1
+        }
+    }
+
     /// 每个画面只登记一次控件、点位、选中圆环与已落笔的铭牌。
     /// 屏幕格只做候选查询，最终仍逐矩形核对，格边相触也算遮挡。
     struct Layout {
@@ -46,8 +75,12 @@ enum AtlasSiteLabels {
         private let step: CGFloat
         private var boxes: [Int: [CGRect]] = [:]
 
-        init(in viewport: CGRect) {
+        private let spacing: Spacing?
+        private var namedSites: [CGPoint] = []
+
+        init(in viewport: CGRect, spacing: Spacing? = nil) {
             self.viewport = viewport
+            self.spacing = spacing
             step = max(44, max(viewport.width, viewport.height) / 128)
         }
 
@@ -81,12 +114,22 @@ enum AtlasSiteLabels {
             return false
         }
 
+        /// Called before resolving and measuring a font. Only names that
+        /// actually fit consume space, in selection / scenario priority order.
+        func canName(_ dot: CGPoint) -> Bool {
+            guard viewport.contains(dot) else { return false }
+            guard let spacing else { return true }
+            return namedSites.count < spacing.siteLimit && namedSites.allSatisfy { spacing.separates(dot, $0) }
+        }
+
         mutating func place(at dot: CGPoint, extent: CGSize, selected: Bool = false) -> CGRect? {
-            guard viewport.contains(dot),
+            guard selected ? viewport.contains(dot) : canName(dot),
                   let rect = AtlasSiteLabels.placement(at: dot, extent: extent, in: viewport,
                                                        selected: selected, sliding: true,
                                                        blocked: blocked) else { return nil }
-            reserve(rect.insetBy(dx: -2, dy: -1))
+            if spacing != nil { namedSites.append(dot) }
+            let gap = spacing?.gap ?? .zero
+            reserve(rect.insetBy(dx: -2 - gap.width, dy: -1 - gap.height))
             return rect
         }
 
@@ -94,7 +137,8 @@ enum AtlasSiteLabels {
         mutating func reserveFeature(_ rect: CGRect) -> Bool {
             let pad = rect.insetBy(dx: -4, dy: -2)
             guard rect.size.width > 0, rect.size.height > 0, viewport.contains(pad), !blocked(pad) else { return false }
-            reserve(pad)
+            let gap = spacing?.gap ?? .zero
+            reserve(pad.insetBy(dx: -gap.width, dy: -gap.height))
             return true
         }
     }

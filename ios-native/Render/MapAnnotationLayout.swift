@@ -78,6 +78,12 @@ struct MapAnnotationLayout {
         box.minX < box.maxX && box.minY < box.maxY && !occupied.overlaps(box)
     }
 
+    /// Only switch to the catalog's compact title for a meaningful increase in
+    /// legibility. Different entry/exit thresholds keep a pinching hand steady.
+    static func prefersBrief(title: Float, brief: Float, hadBrief: Bool) -> Bool {
+        title < (hadBrief ? 9.4 : 8.3) && brief >= title * 1.10
+    }
+
     /// A rotated envelope encloses all glyphs, including both lines. Never
     /// intersect it with the screen before testing whether the entire run fits.
     static func screenBounds(_ box: Box, camera: MapCamera, viewport: CGSize) -> Box {

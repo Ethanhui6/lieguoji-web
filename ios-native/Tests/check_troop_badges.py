@@ -98,7 +98,10 @@ final class MetalLabelRenderer {
     }
     func emitGlyphEntries(_ entries: [GlyphEntry], totalAdv: Float, worldX: Float, worldY: Float,
             pxOffsetX: Float, pxOffsetY: Float, fontSizePx: Float, letterSpacingEm: Float,
-            fillR: Float, fillG: Float, fillB: Float, alpha: Float, haloStrength: Float) { log.append(worldX) }
+            fillR: Float, fillG: Float, fillB: Float, alpha: Float, haloStrength: Float) {
+        precondition(max(fillR, fillG, fillB) < 0.22 && haloStrength == 0)
+        log.append(worldX)
+    }
     func bindBuffer(_ buffer: MTLBuffer, encoder: MTLRenderCommandEncoder, uniforms: inout Int,
                     params: inout PassParams) {
         precondition(params.revealAlpha == revealAlpha && params.nameScale == 1)
@@ -218,6 +221,11 @@ precondition(r.renderedTroopGroup(at: tap)?.map(\.key) == ["a","b"])
 precondition(r.renderedTroopGroup(at: CGPoint(x: 200, y: 250)) == nil)
 let first = r.encoder.drawn
 precondition(!first.isEmpty)
+// A warm paper stock remains legible on dark and saturated map colours.
+for i in stride(from: 0, to: first.count, by: 30) {
+    precondition(first[i+6] > first[i+7] && first[i+7] > first[i+8])
+    precondition(first[i+8] >= 0.78 && first[i+9] >= 0.90)
+}
 for _ in 1..<240 {
     r.frame()
     precondition(r.encoder.drawn == first && ml.log.isEmpty)

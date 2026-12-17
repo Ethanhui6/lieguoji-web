@@ -203,6 +203,21 @@ struct LandscapePlots {
     // The gate is a point on the saved water triangle, never a notional
     // irrigation source. All unlisted plots receive rain only.
     var fieldIntakes = [P:P]()
+
+    static func soilSeed(_ p: P) -> Float {
+        var h = p.x.bitPattern &* 0x9e3779b9 ^ p.y.bitPattern
+        h = (h ^ (h >> 16)) &* 0x85ebca6b
+        return Float((h ^ (h >> 13)) & 65535) / 65536
+    }
+
+    /// Match the contour-space polynomial in palaceFragment. Both end
+    /// points are exact. Intermediate stations, including the banks, must
+    /// pass the same clearance checks as the original dry plot.
+    static func feederOffset(at t: Float, soil: Float) -> Float {
+        let bend = (soil < 0.5 ? Float(-1) : 1) * (0.24 + 0.12*abs(soil-0.5))
+        return bend * (4*t*(1-t)) * (1.40 - 3.25*t)
+    }
+
     var packedTrees = [PackedSite]()
     var packedGround = [[PackedSite]](repeating:[],count:GroundPatch.allCases.count)
     var packedBanks = [PackedSite]()
@@ -664,9 +679,17 @@ struct LandscapePlots {
                inside(bank,i,radius:0.08) {
                 // Reject feeds crossing a road, a town, a grove or a cell
                 // boundary. Nothing is inferred from terrain colour alone.
-                let clear = (1...8).allSatisfy { j in
-                    let q = p + flow * (Float(j)/8)
-                    return !reserve.contains(q) && !claimed.contains(block(q)) && inside(q,i,radius:0.08)
+                let soil = Self.soilSeed(p)
+                let side = P(flow.y,-flow.x) * (scale / reach)
+                let clear = (1...16).allSatisfy { j in
+                    let t = Float(j)/16
+                    let q = p + flow*t + side*Self.feederOffset(at:t,soil:soil)
+                    let clearance = min(0.12*scale,0.08+0.2*(1-t))
+                    guard inside(q,i,radius:clearance) else { return false }
+                    for point in [q,q-side*0.065,q+side*0.065] {
+                        if reserve.contains(point) || claimed.contains(block(point)) { return false }
+                    }
+                    return true
                 }
                 if clear {
                     turn = atan2(-flow.x,flow.y)

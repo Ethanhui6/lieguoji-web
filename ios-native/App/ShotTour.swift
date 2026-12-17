@@ -324,36 +324,7 @@ enum ShotTour {
             inspectionArmy = nil
             receivedOrders = nil
         }
-        // Use a single surveyed holding after the regular pan/zoom measurements.
-        // Only the lighting phase is overridden. Never advance the saved date,
-        // inject a water source or place a fixture onto unsuitable ground.
-        model.mapView = .terrain
-        await wait(0.6)
-        if let renderer = c.renderer?(), renderer.cultivatedGround != nil, renderer.wantsTerrainCover {
-            let plots = renderer.landscapePlots
-            var selected: SIMD2<Float>?
-            var weight: Float = -1
-            for site in plots.fields {
-                let center = SIMD2(site.x,site.y)
-                guard plots.supports[center] == nil else { continue }
-                let irrigated = plots.fieldIntakes[center] != nil
-                let preference: Float = irrigated ? 20 : 0
-                let score = preference + site.z + (interior(site.x,site.y) ? 4 : 0)
-                if score > weight { selected = center; weight = score }
-            }
-            if let center = selected {
-                let previousSeason = c.seasonPhase
-                c.seasonPhase = 0
-                await move(center)
-                report["fieldSite"] = [center.x, center.y]
-                report["fieldIrrigated"] = plots.fieldIntakes[center] != nil
-                await frame("20h-field-far", 4)
-                await frame("20i-field-mid", 11)
-                await frame("20j-field-winter", 34)
-                c.seasonPhase = previousSeason
-                report["cameras"] = positions
-            }
-        }
+        if !fieldReport.isEmpty { report["openingFields"] = fieldReport }
         report["endDay"] = model.state?.day ?? -1
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
             try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)
@@ -598,6 +569,7 @@ enum ShotTour {
         await checkColors(model)
         await checkNamePlacement(model)
         await shootWinterReadability(model)
+        await captureWinterGround(model)
         await checkAdvanceOwnership(model)
         await checkEarlyHeralds(model)
         // 国名稳定: while the war redraws the borders and the camera stands still, every frame is compared
@@ -1318,9 +1290,13 @@ enum ShotTour {
                 drawnAtlasID = nil
             }
             host.view.layoutIfNeeded()
-            let until = Date().addingTimeInterval(25)
-            while drawnAtlasID != id && Date() < until && !Task.isCancelled {
-                await wait(0.08)
+            // A cold simulator can spend over 30 s in the first GPU
+            // submission. Keep this exact window alive until the regional
+            // labels and relief have really drawn. Never accept a placeholder.
+            let until = CACurrentMediaTime() + 100
+            while (drawnAtlasID != id || host.view.window !== stage) &&
+                  CACurrentMediaTime() < until && !Task.isCancelled {
+                await wait(0.12)
             }
             guard !Task.isCancelled else { return }
             guard drawnAtlasID == id, host.view.window === stage else {
@@ -1636,6 +1612,58 @@ enum ShotTour {
         if let data = try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys) {
             try? data.write(to: dir.appendingPathComponent("name-placement.json"), options: .atomic)
         }
+    }
+
+    @MainActor private static var fieldReport: [String: Any] = [:]
+
+    /// Inspect the actual opening winter before the war starts. A late-season
+    /// paused world must never be presented as January by changing only its tint.
+    @MainActor private static func captureWinterGround(_ model: GameModel) async {
+        fieldReport = [:]
+        guard !model.playing, let map = model.map, let day = model.state?.day,
+              WorldSeason.of(month: model.hudClock.month) == .winter else { return }
+        let c = model.controller
+        let oldMode = model.mapView
+        model.mapView = .terrain
+        await wait(0.5)
+        if let current = c.cameraScale?(), current.scale > 0 { c.zoom(11 / current.scale) }
+        await settleFlight(c, after: 1.1)
+        let deadline = CACurrentMediaTime() + 12
+        while c.renderer?()?.cultivatedGround == nil && CACurrentMediaTime() < deadline && !Task.isCancelled {
+            await wait(0.15)
+        }
+        if let renderer = c.renderer?(), renderer.cultivatedGround != nil, renderer.wantsTerrainCover {
+            let plots = renderer.landscapePlots
+            var selected: SIMD2<Float>?
+            var weight: Float = -1
+            for site in plots.fields {
+                let center = SIMD2(site.x,site.y)
+                guard plots.supports[center] == nil else { continue }
+                let interior = site.x > 0.13 * map.width && site.x < 0.87 * map.width &&
+                               site.y > 0.18 * map.height && site.y < 0.82 * map.height
+                let preference: Float = plots.fieldIntakes[center] != nil ? 20 : 0
+                let score = preference + site.z + (interior ? 4 : 0)
+                if score > weight { selected = center; weight = score }
+            }
+            if let center = selected {
+                c.fly(x: Double(center.x), y: Double(center.y))
+                await settleFlight(c, after: 1.15)
+                var scales: [Double] = []
+                let frames: [(String, Double)] = [("20h-field-far", 4), ("20i-field-mid", 11), ("20j-field-winter", 34)]
+                for (name, scale) in frames {
+                    guard !Task.isCancelled, model.state?.day == day, let current = c.cameraScale?(), current.scale > 0 else { break }
+                    c.zoom(scale / current.scale)
+                    await settleFlight(c, after: 1.15)
+                    scales.append(renderer.camera.scale)
+                    await shoot(name)
+                }
+                fieldReport = ["day": day, "month": model.hudClock.month, "scales": scales,
+                               "site": [center.x, center.y], "irrigated": plots.fieldIntakes[center] != nil]
+            }
+        }
+        model.mapView = oldMode
+        c.resetRequest = UUID()
+        await settleFlight(c, after: 1.1)
     }
 
     /// 隆冬政区色块可读性实拍：固定隆冬节气相位（0.0），确认冬季薄霜光影不淹没列国国色。

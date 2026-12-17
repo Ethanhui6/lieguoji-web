@@ -25,13 +25,7 @@ enum FieldBanks {
         var tiles = [Tile]()
     }
 
-    private static func seed(_ p: P) -> Float {
-        var h = p.x.bitPattern &* 0x9e3779b9 ^ p.y.bitPattern
-        h = (h ^ (h >> 16)) &* 0x85ebca6b
-        return Float((h ^ (h >> 13)) & 65535) / 65536
-    }
-
-    /// The flatland envelope is inside the surveyed radius of 1.51.
+    /// The painted flatland is inside the surveyed radius of 1.51.
     /// No visible rectangle is drawn. Its transparent margin accommodates
     /// staggered end parcels. The feeder is a narrow extension of the same
     /// surface which terminates exactly on a verified bank.
@@ -39,7 +33,7 @@ enum FieldBanks {
         let p = patch.center, s = patch.site
         let along = P(cos(s.w), sin(s.w))*s.z
         let across = P(-along.y, along.x)
-        let tone = seed(p)
+        let tone = LandscapePlots.soilSeed(p)
         let end = patch.intake.map { hypot($0.x-p.x,$0.y-p.y) / s.z } ?? 0
         func point(_ u: Float, _ v: Float) -> Vertex {
             let q = p + along*u + across*v
@@ -50,8 +44,11 @@ enum FieldBanks {
             let c = point(half,stop), d = point(-half,stop)
             vertices.append(contentsOf:[a,b,c,a,c,d])
         }
-        strip(1.14,-0.94,0.94)
-        if end > 0.94 { strip(0.074,0.94,end) }
+        // The fragment footprint is clipped to a 1.44-radius dry disk. The
+        // extra room outside the beds carries an eroded grass/earth verge.
+        // The second strip contains the whole surveyed S-bend and berms.
+        strip(1.45,-1.45,1.45)
+        if end > 1.45 { strip(0.39,1.45,end) }
     }
 
     /// Reuse complete triangles adjoining each surveyed terrace vertex.
@@ -99,7 +96,7 @@ enum FieldBanks {
             }
             guard parity.isEmpty, spacious > 0.65 else { continue }
             let tangent = P(cos(patch.site.w),sin(patch.site.w)) * (1.51 / spacious)
-            let tone = seed(p)
+            let tone = LandscapePlots.soilSeed(p)
             func drape(_ index: Int) -> Vertex {
                 let d = delta(index)
                 let u = d.x*tangent.x + d.y*tangent.y

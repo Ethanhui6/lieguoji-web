@@ -8,6 +8,32 @@ final class WarCouncilTests: XCTestCase {
     }
     private func post(_ p: Int, _ x: Double, need: Double) -> WarCouncil.Post { WarCouncil.Post(province: p, x: x, y: 0, feature: 1, need: need) }
 
+    func testMuster730KeepsEachLiveColumnOnItsFrontUntilReliefOrClosure() {
+        let east = WarCouncil.Force(id: "east", troops: 2000, x: 0, y: 0, feature: 1,
+            target: 2, movable: true, province: 3, still: false, pledged: true, rallyPost: 4)
+        let reserve = force("reserve", 7)
+        let westGoal = post(1, 0, need: 2000), eastGoal = post(2, 100, need: 2000)
+        func plan(_ units: [WarCouncil.Force], _ goals: [WarCouncil.Post],
+                  relief: [WarCouncil.Post] = []) -> [String: WarCouncil.Duty] {
+            WarCouncil.assign(forces: units, defend: relief, hold: [], holdBudget: 0, attack: goals,
+                              reliefCosts: nil, rallyGoals: Set(goals.map(\.province)))
+        }
+        let expected: [String: WarCouncil.Duty] = ["east": .attack(2), "reserve": .attack(1)]
+        for order in [[east, reserve], [reserve, east]] {
+            XCTAssertEqual(plan(order, [westGoal, eastGoal]), expected)
+            XCTAssertEqual(plan(order, [eastGoal, westGoal]), expected)
+            XCTAssertEqual(plan(order, [westGoal])["east"], .attack(1))
+            XCTAssertEqual(plan(order, [eastGoal], relief: [westGoal])["east"], .defend(1))
+        }
+    }
+
+    func testMuster730RestingArmyDoesNotUseTheReserveNeededAtAnotherPost() {
+        let units = [force("tired", 0), force("ready", 10)]
+        let jobs = WarCouncil.assign(forces: units, defend: [], hold: [post(1, 0, need: 2000)],
+            holdBudget: 2000, attack: [post(2, 50, need: 2000)], reliefCosts: nil, restAt: ["tired": 3])
+        XCTAssertEqual(jobs, ["tired": .hold(3), "ready": .hold(1)])
+    }
+
     func testOnlyAsManyArmiesAsTheInvasionCallsForTurnBack() {
         let forces = (0..<6).map { force("a\($0)", Double($0) * 10) }
         let duties = WarCouncil.assign(forces: forces, defend: [post(1, 0, need: 3000)], hold: [], holdBudget: 0, attack: [post(2, 100, need: 2500)])

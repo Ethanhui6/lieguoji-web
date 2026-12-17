@@ -276,6 +276,38 @@ final class CoordinatedOrder658Tests: XCTestCase {
         XCTAssertEqual(r.armyPositions.records[f.id].jsonData(), before)
     }
 
+    func testMuster730OperationCannotRedraftAnArrivedColumnAfterReload() throws {
+        let f = try fixture(distance: 0), r = f.r
+        let nation = f.army.nationId.asString
+        let enemy = try XCTUnwrap(ArmyOrders.enemies(r, nation).first).nation
+        let provinces = r.world.provinces.asArray
+        let goal = try XCTUnwrap(provinces.indices.first { $0 != f.home })
+        provinces[goal].controller = JS(enemy)
+        WorldSoA.clearSharedCache()
+        let soa = WorldSoA.shared(for: r)
+        let here = try XCTUnwrap(Armies.space(r).first { $0.army.id.asString == f.id })
+        func reserved() -> Bool { ArmyOrders.isRestingOrGathering(r, here: here, soa: soa) }
+        f.army.morale = JS(90)
+        XCTAssertFalse(reserved())
+        f.army.morale = JS(22)
+        XCTAssertTrue(reserved())
+        f.army.morale = JS(90)
+        f.army.supplies = JS(18)
+        XCTAssertTrue(reserved())
+        f.army.supplies = JS(90)
+        ArmyOrders.acceptRally(f.row, post: provinces[f.home].id.asString, goal: provinces[goal].id.asString,
+                               tick: r.clock.tick.asInt, arrived: true, changed: true)
+        f.row.decision = JS("staging")
+        XCTAssertTrue(reserved())
+        r.armyAutonomy.armies[f.id] = try JS.parse(f.row.jsonData())
+        XCTAssertTrue(reserved())
+        f.row.pledge = provinces[f.home].id.clone()
+        XCTAssertFalse(reserved(), "目标已经不再敌对")
+        f.row.pledge = provinces[goal].id.clone()
+        f.row.targetId = provinces[goal].id.clone()
+        XCTAssertFalse(reserved(), "已失守的集结地不能继续占位")
+    }
+
     func testRejectedOrderCannotExplainTheNextAcceptedWithdrawal() throws {
         let f = try fixture()
         f.army.status = JS("fighting")

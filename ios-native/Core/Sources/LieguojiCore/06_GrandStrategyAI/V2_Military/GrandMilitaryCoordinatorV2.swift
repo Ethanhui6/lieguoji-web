@@ -402,6 +402,8 @@ public enum GrandMilitaryCoordinatorV2 {
                   aJS.fieldString("status") != "destroyed", aJS.fieldString("status") != "retreating",
                   r.armyPositions.records[aid] === loc.travel,
                   ArmyOrders.availableForOperation(r, id: aid, day: today, manual: manual) else { continue }
+            if !dir.isRetreat, dir.priority < 90, dir.role != .recoveryRotation,
+               ArmyOrders.isRestingOrGathering(r, here: loc, soa: soa) { continue }
             // 正在激烈野战交锋中的军团除紧急撤退突围（priority >= 90）外绝不打断抽动！
             if aJS.fieldString("status") == "fighting" && !(dir.isRetreat && dir.priority >= 90.0) {
                 continue

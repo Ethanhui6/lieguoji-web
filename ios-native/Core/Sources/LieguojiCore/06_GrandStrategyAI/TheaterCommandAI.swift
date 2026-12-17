@@ -1179,6 +1179,7 @@ public enum TheaterCommandAI {
                 let st = v.army.fieldString("status")
                 guard st == "idle", ["arrived", "halted"].contains(v.travel.fieldString("status")),
                       r.armyPositions.records[aid] === v.travel,
+                      !ArmyOrders.isRestingOrGathering(r, here: v, soa: soa),
                       ArmyOrders.availableForOperation(r, id: aid, day: day, manual: manualSet) else { return false }
                 if v.army.troops.asNumber < minExpTroops { return false }
                 let ctrl = pr.fieldString("controller")

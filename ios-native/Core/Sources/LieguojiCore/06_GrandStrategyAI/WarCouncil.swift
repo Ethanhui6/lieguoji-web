@@ -141,19 +141,25 @@ public enum WarCouncil {
     }
 
     static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post],
-                       reliefCosts: ((Post, [Force]) -> [String: Double])?) -> [String: Duty] {
+                       reliefCosts: ((Post, [Force]) -> [String: Double])?,
+                       restAt: [String: Int] = [:], rallyGoals: Set<Int> = []) -> [String: Duty] {
         var duties = [String: Duty]()
         // Do not spend a free reserve before a formation already in contact is counted.
         var free = forces.sorted { $0.movable != $1.movable ? !$0.movable : $0.id < $1.id }
         let contested = Set(defend.map(\.province))
 
-        func fill(_ post: Post, budget: inout Double, routes: [String: Double]? = nil, make: (Int) -> Duty) {
+        func fill(_ post: Post, budget: inout Double, routes: [String: Double]? = nil,
+                  relief: Bool = false, make: (Int) -> Duty) {
             // Decide whether this post can be relieved before committing any marching armies.
             // Counting them first left an outmatched column assigned even when this check refused
             // the relief. Armies already engaged at the post keep their orders; they cannot leave.
             let committed = free.filter { !$0.movable && $0.target == post.province }
             func available(_ f: Force) -> Bool {
                 if !f.movable { return f.target == post.province }
+                // A still-active column belongs to its own front even when
+                // another front is ranked first today. Relief can recall it.
+                if !relief, !post.mustHold, f.pledged, f.rallyPost != nil,
+                   let goal = f.target, goal != post.province, rallyGoals.contains(goal) { return false }
                 return routes == nil || routes?[f.id] != nil
             }
             let reachable = free.reduce(0.0) { sum, f in
@@ -201,7 +207,16 @@ public enum WarCouncil {
         }
         for post in defend where !free.isEmpty {
             let routes = reliefCosts?(post, free)
-            fill(post, budget: &open, routes: routes) { .defend($0) }
+            fill(post, budget: &open, routes: routes, relief: true) { .defend($0) }
+        }
+        // Remove resting formations before budgeting garrisons and assaults.
+        // Otherwise the reserve is sent elsewhere and the column leaves short.
+        if !restAt.isEmpty {
+            free.removeAll { f in
+                guard f.movable, let p = restAt[f.id] else { return false }
+                duties[f.id] = .hold(p)
+                return true
+            }
         }
         var reserve = holdBudget
         for post in hold { fill(post, budget: &reserve) { .hold($0) } }
@@ -593,7 +608,7 @@ extension ArmyOrders {
                 isHistoricalRoute: isHistRoute,
                 specByNation: specByNation,
                 firedEvents: firedEvents,
-                unitKindsEnabled: UnitKinds.enabled,
+                unitKindsEnabled: UnitKinds.enabled && r.regimes.enabled.isTruthy,
                 strategicMustHold: strategicMustHold,
                 theaterBreach: theaterBreach,
                 theaterPinches: theaterPinches,
@@ -710,6 +725,7 @@ extension ArmyOrders {
         }
 
         var forces = [WarCouncil.Force]()
+        var restAt = [String: Int]()
         forces.reserveCapacity(mySnaps.count)
         for v in mySnaps {
             if v.manual || v.retreating || v.reorganizing { continue }
@@ -723,6 +739,12 @@ extension ArmyOrders {
                 }
             }
             let feat = c.geo.cellFeature.indices.contains(v.cell) ? c.geo.cellFeature[v.cell] : -1
+            if c.unitKindsEnabled, !capitalInvaded, !v.fighting, v.provinceController == nation,
+               let p = v.provinceIndex, c.provIds.indices.contains(p), foes(p) == 0,
+               enemySiegeOnUs[c.provIds[p]] == nil,
+               WarCouncil.restReason(morale: v.morale, supplies: v.supplies) != nil {
+                restAt[v.id] = p
+            }
             let liveRally = v.pledge != nil && !v.fighting ? v.ordered.flatMap { foes($0) == 0 ? $0 : nil } : nil
             forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.fighting ? v.provinceIndex : (liveRally != nil ? v.pledge : v.ordered),
                                            movable: (!inEnemyLand || homeCrisis) && !v.fighting && !siegeCommitted,
@@ -783,10 +805,14 @@ extension ArmyOrders {
         // 主攻: 纯读接敌边境州（等价于 stateBorders，零 JS 访问）
         var frontier = [String: [Int]]()
         var seenFront = Set<Int>()
+        let landEdges = c.unitKindsEnabled ? (c.geo.landNeighbors ?? c.provNeighbors) : c.provNeighbors
         for p in owned {
             let borderList: [Int] = CombatReader.borders.indices.contains(p) ? CombatReader.borders[p] : c.provNeighbors[p]
             var localSeen = Set<Int>()
             for q in borderList where q >= 0 && q < pCount && localSeen.insert(q).inserted {
+                // A drawn border across a lake cannot be the last land link
+                // of a rally. Let the existing overseas planner handle it.
+                if c.unitKindsEnabled && (!landEdges.indices.contains(p) || !landEdges[p].contains(q)) { continue }
                 let ctrl = c.provControllers[q]
                 if ctrl != nation && enemySet.contains(ctrl) && seenFront.insert(q).inserted {
                     frontier[ctrl, default: []].append(q)
@@ -1110,9 +1136,9 @@ extension ArmyOrders {
                 attack.append(post(item.p, need: need))
                 if isOverseasFront, let portIdx = embarkPortIdx {
                     rally[item.p] = portIdx
-                } else if !isOverseasFront {
+                } else if !isOverseasFront, landEdges.indices.contains(item.p) {
                     var best = -1, bestDistance = Double.infinity
-                    for qi in c.provNeighbors[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
+                    for qi in landEdges[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
                         let at = center(qi)
                         let d: Double = jsHypot(at.x - cx, at.y - cy)
                         if d < bestDistance || (d == bestDistance && qi < best) { bestDistance = d; best = qi }
@@ -1127,7 +1153,8 @@ extension ArmyOrders {
             reliefCosts(nation: nation, enemies: enemySet, context: c, post: post, forces: free)
         } : nil
         var duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget,
-                                       attack: attack, reliefCosts: routes)
+                                       attack: attack, reliefCosts: routes, restAt: restAt,
+                                       rallyGoals: c.unitKindsEnabled ? Set(rally.keys) : [])
         // v17.1.0 补给与士气休整意识：断粮（<26）或士气崩低（<26）的非交战主力暂停无脑冲锋，主动退回最近己方安全州休整补给！
         if c.unitKindsEnabled && !capitalInvaded && !owned.isEmpty {
             let safeFriendly = owned.filter { foes($0) <= 0 }

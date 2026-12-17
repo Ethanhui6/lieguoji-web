@@ -62,11 +62,20 @@ func context(_ roads: [[Int]], _ x: [Double]) -> Context {
                    provDefense: Array(repeating: 1, count: roads.count), geo: geo)
 }
 func assign(_ c: Context, _ units: [Force]) -> [String: WarCouncil.Duty] {
-    WarCouncil.assign(forces: units, defend: [post], hold: [], holdBudget: 0, attack: []) { target, free in
+    WarCouncil.assign(forces: units, defend: [post], hold: [], holdBudget: 0, attack: [], reliefCosts: { target, free in
         ArmyOrders.reliefCosts(nation: "home", enemies: ["enemy"], context: c, post: target, forces: free)
-    }
+    })
 }
 let near = force("near", 1, 1), reserve = force("reserve", 3, 6), island = force("island", 5, 0.1, sea: true)
+let second = WarCouncil.Post(province: 4, x: 100, y: 0, feature: 0, need: 1250)
+let gathering = Force(id: "gathering", troops: 1600, x: 1, y: 0, feature: 0, target: 4,
+                      movable: true, province: 1, still: false, pledged: true, rallyPost: 3)
+let fronts = WarCouncil.assign(forces: [gathering, reserve], defend: [], hold: [], holdBudget: 0,
+                               attack: [post, second], reliefCosts: nil, rallyGoals: [0,4])
+precondition(fronts == ["reserve":.attack(0), "gathering":.attack(4)])
+let depleted = WarCouncil.assign(forces: [near, reserve], defend: [], hold: [post], holdBudget: 1600,
+                                 attack: [second], reliefCosts: nil, restAt: ["near":1])
+precondition(depleted == ["reserve":.hold(0), "near":.hold(1)])
 var c = context([[2,3,4],[2],[0,1],[0],[0],[]], [0,1,0.5,6,100,0.1])
 c.provControllers[2] = "neutral"
 precondition(assign(c, [island, near, reserve]) == ["reserve":.defend(0)])
@@ -97,6 +106,7 @@ chain.provControllers[2] = "neutral"
 pops = 0
 precondition(assign(chain, (0..<120).map { force("v\($0)", 799, 799) }).isEmpty && pops == 3)
 print("PASS 720 access, detour, arrivals, blockade, history. 800 provinces / 120 units. Heap pops \(short) nearby, \(pops) closed.")
+print("PASS 730 active rally and resting reserves.")
 """
 
 if __name__ == "__main__":

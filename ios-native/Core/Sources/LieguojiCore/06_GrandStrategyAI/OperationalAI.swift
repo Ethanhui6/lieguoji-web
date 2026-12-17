@@ -440,6 +440,7 @@ public enum OperationalAI {
             let aid = v.army.fieldString("id")
             return r.armyPositions.records[aid] !== v.travel ||
                 !["arrived", "halted"].contains(v.travel.fieldString("status")) ||
+                ArmyOrders.isRestingOrGathering(r, here: v, soa: soa) ||
                 !ArmyOrders.availableForOperation(r, id: aid, day: day, manual: manualSet)
         }
         let tfArray = JS.array()

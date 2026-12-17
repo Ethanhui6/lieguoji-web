@@ -1197,6 +1197,25 @@ public enum ArmyOrders {
         return camp.isNull || (camp.untilDay.safeOptionalInt ?? -1) < day
     }
 
+    /// Later planners see an idle formation at its rally as an available reserve.
+    /// Protect only a live post and a still-hostile goal, never a stale order label.
+    static func isRestingOrGathering(_ r: JS, here: Armies.Located, soa: WorldSoA) -> Bool {
+        guard UnitKinds.enabled, r.regimes.enabled.isTruthy else { return false }
+        let a = here.army
+        if WarCouncil.restReason(morale: a.optFieldNumber("morale") ?? 80,
+                                 supplies: a.optFieldNumber("supplies") ?? 100) != nil { return true }
+        let id = a.fieldString("id"), row = r.armyAutonomy.armies[id]
+        guard row.fieldString("decision") == "staging",
+              let pledge = row.pledge.optionalString, let goal = soa.provIndex[pledge],
+              let postID = row.targetId.optionalString, let post = soa.provIndex[postID],
+              let nation = soa.nationIndex[a.fieldString("nationId")],
+              Int(soa.provController[post]) == nation, soa.isAtWar(nation, Int(soa.provController[goal])),
+              r.armyPositions.records[id] === here.travel, let bridge = Armies.bridge else { return false }
+        let province = here.province.flatMap { soa.provIndex[$0.fieldString("id")] }
+        return WarCouncil.activePost(post, travel: bridge.travel(here.travel), province: province,
+                                     targetCell: { bridge.graph.targetCell(province: $0) }) != nil
+    }
+
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
     static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil, bypassLock: Bool = false, coordinatedReason: String? = nil, assignment: String? = nil, landingSea: Int? = nil) -> Bool {
@@ -2752,14 +2771,13 @@ public enum ArmyOrders {
                 guard originalTargets, UnitKinds.enabled, aStatus == "idle", !en.isEmpty,
                       hereProvIdx >= 0, hereProvIdx < pCount, nationIdx >= 0,
                       Int(soaProvCtrl[hereProvIdx]) == nationIdx, !besieged.contains(hereProvIdx),
-                      enemyAtIdx(hereProvIdx) == nil, !ongoing || !targetOwned,
+                      enemyAtIdx(hereProvIdx) == nil, !ongoing || !targetOwned || row.fieldString("decision") == "staging",
                       r.regimes.campaignOrders[id].isNull, r.regimes.manualOrders[id].isNull,
                       r.regimes.manualArmies[id].isNull, r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false
                 else { return nil }
                 switch duty {
-                case .attack, .stage: break
-                case .hold(let post) where post == hereProvIdx: break
-                default: return nil
+                case .defend: return nil
+                case .attack, .stage, .hold, nil: break
                 }
                 return WarCouncil.restReason(morale: a.optFieldNumber("morale") ?? 80,
                                              supplies: a.optFieldNumber("supplies") ?? 100)
@@ -2913,14 +2931,18 @@ public enum ArmyOrders {
                     let hostile = controller(goalID).map { enemySet.contains($0) } ?? false
                     let trip = bridge.travel(here.travel)
                     let sameGoal = row.pledge.optionalString == goalID
+                    let approaches = UnitKinds.enabled && geo.landNeighbors?.indices.contains(goal) == true
+                        ? geo.landNeighbors?[goal] : nil
                     let accepted = reviewRally && (sameGoal || targetIdx == at)
                         ? WarCouncil.activePost(targetIdx, travel: trip, province: hereProvIdx, targetCell: { g.targetCell(province: $0) })
                         : nil
                     let origin = g.location(trip).point
                     let rally = hostile ? WarCouncil.rallyPost(planned: at, accepted: accepted, safe: { q in
                         q >= 0 && q < pCount && nationIdx >= 0 && Int(soaProvCtrl[q]) == nationIdx &&
-                            !besieged.contains(q) && enemyAtIdx(q) == nil
+                            !besieged.contains(q) && enemyAtIdx(q) == nil &&
+                            (q == at || approaches?.contains(q) != false)
                     }, alternatives: {
+                        if let approaches { return approaches }
                         let edges = Int(soaAdjOffsets[goal])..<Int(soaAdjOffsets[goal + 1])
                         return edges.map { Int(soaAdjList[$0]) }
                     }, distance: { q in

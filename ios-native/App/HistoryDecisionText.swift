@@ -9,17 +9,32 @@ enum HistoryDecisionText {
         awaiting: Bool,
         changes: [String],
         reason: String?,
-        delayedDay: Int?
+        delayedDay: Int?,
+        participants: [String] = [],
+        diversionNote: String? = nil
     ) -> [String] {
         let handovers = changes.compactMap { clean($0) }
         let summary = summaryLine(choice: clean(title), historical: historical, manual: manual, day: recordedDay(day), awaiting: awaiting)
-        let delay = delayLine(reason: clean(reason), delayedDay: recordedDay(delayedDay), resolved: awaiting || summary != nil || !handovers.isEmpty)
+        let actorsLine = participantsLine(participants)
+        let diversion = clean(diversionNote)
+        let delay = delayLine(reason: clean(reason), delayedDay: recordedDay(delayedDay), resolved: awaiting || summary != nil || !handovers.isEmpty || actorsLine != nil || diversion != nil)
         var result: [String] = []
         var seen = Set<String>()
-        for line in [summary, delay].compactMap({ $0 }) + handovers where seen.insert(line).inserted {
+        for line in [summary, actorsLine, diversion, delay].compactMap({ $0 }) + handovers where seen.insert(line).inserted {
             result.append(line)
         }
         return result
+    }
+
+    private static func participantsLine(_ participants: [String]) -> String? {
+        var unique: [String] = []
+        var seen = Set<String>()
+        for raw in participants {
+            guard let name = clean(raw), seen.insert(name).inserted else { continue }
+            unique.append(name)
+        }
+        guard !unique.isEmpty else { return nil }
+        return "参与方：" + unique.joined(separator: "、")
     }
 
     private static func summaryLine(choice: String?, historical: Bool?, manual: Bool?, day: Int?, awaiting: Bool) -> String? {

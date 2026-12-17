@@ -527,6 +527,9 @@ struct LedgerSearch: View {
     let prompt: String
     @Binding var query: String
     let count: Int
+    var deferInput = false
+    @State private var requestedInput = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -535,11 +538,31 @@ struct LedgerSearch: View {
             HStack(spacing: 8) {
                 PhosphorIcon(glyph: .search, size: 15, weight: .light)
                     .foregroundStyle(focused ? Theme.tealInk : Theme.ink2)
-                TextField(prompt, text: $query)
-                    .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.tealInk)
-                    .focused($focused).submitLabel(.search)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .onSubmit { focused = false }
+                if deferInput && !requestedInput && !focused && query.isEmpty && !voiceOver {
+                    // Keep the same capsule, prompt and touch target. Do not
+                    // set up a keyboard or editing session just to read a board.
+                    Button {
+                        requestedInput = true
+                    } label: {
+                        Text(prompt).font(Theme.body).foregroundStyle(Theme.ink2)
+                            .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .keyboardShortcut("f", modifiers: .command)
+                } else {
+                    TextField(prompt, text: $query)
+                        .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.tealInk)
+                        .focused($focused).submitLabel(.search)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onAppear {
+                            if requestedInput { focused = true }
+                        }
+                        .onChange(of: focused) { _, active in
+                            if active { requestedInput = false }
+                        }
+                        .onSubmit { focused = false }
+                }
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         PhosphorIcon(glyph: .close, size: 13, weight: .light)
@@ -712,7 +735,7 @@ struct StatisticsSheet: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                     .padding(.bottom, 14)
                 }
-                LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count)
+                LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count, deferInput: true)
                     .padding(.bottom, 14)
                 if failed {
                     Button { retry &+= 1 } label: {
@@ -735,7 +758,7 @@ struct StatisticsSheet: View {
                     Group {
                         // Keep the same chart and hit areas when details arrive.
                         if category == "power" {
-                            StatisticsOpeningChart(items: current?.chart ?? [], onSelect: pick)
+                            StatisticsOpeningChart(items: current?.chart ?? [], entering: load.overviewOnly, onSelect: pick)
                         } else {
                             GiltBarChart(items: current?.chart ?? [], chartHeight: 84, onSelect: pick)
                         }
@@ -800,18 +823,17 @@ struct StatisticsSheet: View {
         let revision = model.stateRevision
         let localWars = scope.category == "wars"
         let map = localWars ? model.map : nil
-        let previous = model.recentPowerBoard
+        if let previous = model.recentPowerBoard,
+           pending.canReuseDetail(from: previous.request, revision: previous.revision, current: revision) {
+            if result?.id != previous.board.id { result = previous.board }
+            if failedRead != nil { failedRead = nil }
+            return
+        }
         let reply: [StatisticsRow]? = localWars ? [] : await model.statistics(scope.category)
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         guard let rows = reply,
               scope.category != "power" || !rows.isEmpty || state?.nations.contains(where: { $0.alive }) != true else {
             failedRead = pending
-            return
-        }
-        if let previous, previous.request == pending, previous.revision == revision,
-           revision == model.stateRevision, previous.board.rows == rows {
-            if result?.id != previous.board.id { result = previous.board }
-            failedRead = nil
             return
         }
         let end = localWars ? state?.dateText : model.state?.dateText
@@ -968,53 +990,54 @@ struct StatisticsSheet: View {
 
         var body: some View {
             let tint = row.color.map { Names.color($0) } ?? color
-            Group2 {
-                VStack(spacing: 6) {
-                    Text(label)
-                        .font(GiltTokens.Typography.numeral(10.5))
-                        .tracking(1.0)
-                        .foregroundStyle(rank == 0 ? GiltTokens.Palette.amberInk : color)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background {
-                            if rank == 0 {
-                                Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
-                            } else {
-                                Capsule().fill(color.opacity(0.14))
-                            }
+            let card = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+            VStack(spacing: 6) {
+                Text(label)
+                    .font(GiltTokens.Typography.numeral(10.5))
+                    .tracking(1.0)
+                    .foregroundStyle(rank == 0 ? GiltTokens.Palette.amberInk : color)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background {
+                        if rank == 0 {
+                            Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                        } else {
+                            Capsule().fill(color.opacity(0.14))
                         }
-                        .overlay(
-                            Capsule().strokeBorder(rank == 0 ? Color.clear : color.opacity(0.38), lineWidth: 0.75)
-                        )
-                    let metrics = row.metrics
-                    let pPrimary = metrics.primary
-                    let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
-                    HStack(spacing: 4) {
-                        Circle().fill(tint).frame(width: 6, height: 6)
-                        Text(row.name)
-                            .font(rank == 0 ? Theme.section : Theme.body)
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1).minimumScaleFactor(0.76)
                     }
-                    Text(pPrimary)
-                        .font(Theme.caption)
-                        .foregroundStyle(rank == 0 ? Theme.goldDeep : Theme.ink)
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
-                        .contentTransition(.numericText())
-                    if pDetail != nil || reserveDetail {
-                        Text(pDetail ?? " ")
-                            .accessibilityHidden(pDetail == nil)
-                            .font(Theme.sans(9.5))
-                            .foregroundStyle(Theme.ink2)
-                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
-                    }
-                    InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
-                        .padding(.top, 2)
-                        .animation(reduceMotion ? nil : Motion.panel, value: share)
+                    .overlay(
+                        Capsule().strokeBorder(rank == 0 ? Color.clear : color.opacity(0.38), lineWidth: 0.75)
+                    )
+                let metrics = row.metrics
+                let pPrimary = metrics.primary
+                let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
+                HStack(spacing: 4) {
+                    Circle().fill(tint).frame(width: 6, height: 6)
+                    Text(row.name)
+                        .font(rank == 0 ? Theme.section : Theme.body)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1).minimumScaleFactor(0.76)
                 }
-                .padding(.horizontal, 10).padding(.vertical, rank == 0 ? 13 : 11)
-                .frame(maxWidth: .infinity)
+                Text(pPrimary)
+                    .font(Theme.caption)
+                    .foregroundStyle(rank == 0 ? Theme.goldDeep : Theme.ink)
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                    .contentTransition(.numericText())
+                if pDetail != nil || reserveDetail {
+                    Text(pDetail ?? " ")
+                        .accessibilityHidden(pDetail == nil)
+                        .font(Theme.sans(9.5))
+                        .foregroundStyle(Theme.ink2)
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                }
+                InkBar(fraction: share, color: tint, height: 2.0, gradient: false)
+                    .padding(.top, 2)
+                    .animation(reduceMotion ? nil : Motion.panel, value: share)
             }
+            .padding(.horizontal, 10).padding(.vertical, rank == 0 ? 13 : 11)
+            .frame(maxWidth: .infinity)
+            .background(GiltTokens.Palette.surfaceRaised, in: card)
+            .overlay(card.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95).allowsHitTesting(false))
             .padding(.bottom, lift)
         }
     }

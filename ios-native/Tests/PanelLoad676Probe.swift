@@ -28,6 +28,13 @@ import Foundation
             let reading = StatisticsRead.Load(direct, settled: false, searching: false)
             precondition(reading.detailRequest(prepared: nil, visible: nil) == direct)
         }
+        precondition(request.canReuseDetail(from: request, revision: 3, current: 3))
+        precondition(!request.canReuseDetail(from: request, revision: 3, current: 4))
+        precondition(!request.canReuseDetail(from: next, revision: 3, current: 3))
+        precondition(!retry.canReuseDetail(from: retry, revision: 3, current: 3))
+        precondition(!wars.canReuseDetail(from: wars, revision: 3, current: 3))
+        let edited = StatisticsRead(scope: old, publishedDay: 51, retry: 0)
+        precondition(!request.canReuseDetail(from: edited, revision: 3, current: 3))
         precondition(!request.accepts(retry, cancelled: false) && !request.accepts(request, cancelled: true))
         print("PASS preview, missing data, edits, search, retry, category, cancellation and settlement")
     }

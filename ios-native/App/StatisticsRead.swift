@@ -32,6 +32,12 @@ struct StatisticsRead: Equatable, Sendable {
         scope.category == "power" && retry == 0 && (1...64).contains(nations)
     }
 
+    /// The same paused board can be reopened without a second engine read.
+    /// A retry, edit, rewind, world switch or new state revision must go through.
+    func canReuseDetail(from prior: StatisticsRead, revision: UInt64, current: UInt64) -> Bool {
+        scope.category == "power" && retry == 0 && self == prior && revision == current
+    }
+
     /// During a sheet transition present one usable score board. Its detailed
     /// successor can wait for the slide unless a player requests it directly.
     struct Load: Equatable {

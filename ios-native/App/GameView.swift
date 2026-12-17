@@ -566,10 +566,28 @@ struct GameView: View {
             return false
         }()
         if panel == nil {
-            pageTransition.cancel()
             trail = []
-            sheetDetent = wantHigh ? Self.highDetent : Self.midDetent
-            panel = next
+            let initial = wantHigh ? Self.highDetent : Self.midDetent
+            sheetDetent = initial
+            let sidebar = landscape && !next.usesDrawer
+            // Before SwiftUI creates the first page, yield the map's frame
+            // budget. The normal onChange call is idempotent for these insets.
+            if sidebar {
+                syncSheetFocusInsets(for: next)
+            } else {
+                controller.setSheetPresentation(open: true, bottomFraction: wantHigh ? 0.89 : 0.52, trailingFraction: 0)
+            }
+            if sidebar && !reduceBattleMotion {
+                let ticket = pageTransition.begin(next.id)
+                withAnimation(Motion.panel, completionCriteria: .logicallyComplete) {
+                    panel = next
+                } completion: {
+                    pageTransition.finish(ticket)
+                }
+            } else {
+                pageTransition.cancel()
+                panel = next
+            }
             return
         }
         switchPage(to: next) {

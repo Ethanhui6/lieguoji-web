@@ -2062,9 +2062,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let luma = raw.x * 0.299 + raw.y * 0.587 + raw.z * 0.114
                 let saturated = raw * 1.22 - SIMD3<Float>(repeating: luma * 0.22)
                 let gain = 1 - 0.12 * luma
-                return SIMD3(min(1, max(0, saturated.x)) * gain,
-                             min(1, max(0, saturated.y)) * gain,
-                             min(1, max(0, saturated.z)) * gain)
+                let pigment = SIMD3(min(1, max(0, saturated.x)) * gain,
+                                    min(1, max(0, saturated.y)) * gain,
+                                    min(1, max(0, saturated.z)) * gain)
+                func smoothstep(_ low: Float, _ high: Float) -> Float {
+                    let fraction = min(1, max(0, (luma - low) / (high - low)))
+                    return fraction * fraction * (3 - 2 * fraction)
+                }
+                let paleDrop = smoothstep(0.74, 0.96) * 0.55
+                let darkLift = (1 - smoothstep(0.06, 0.22)) * 0.65
+                let toned = pigment + (pigment * SIMD3<Float>(0.76, 0.74, 0.72) - pigment) * paleDrop
+                let lifted = toned * 1.45 + SIMD3<Float>(0.055, 0.052, 0.058)
+                let result = toned + (lifted - toned) * darkLift
+                return SIMD3(min(1, result.x), min(1, result.y), min(1, result.z))
             }
             let fallback = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
             let rim = atlas ? SIMD3<Float>(0.71, 0.89, 0.81) : SIMD3<Float>(0.96, 0.79, 0.52)

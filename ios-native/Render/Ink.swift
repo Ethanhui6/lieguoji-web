@@ -82,6 +82,11 @@ struct InkPipelines {
         float3 col = float3(inkToSrgb(lin.r), inkToSrgb(lin.g), inkToSrgb(lin.b));
         float luma = dot(col, float3(0.299, 0.587, 0.114));
         col = clamp(mix(float3(luma), col, 1.30), 0.0, 1.0);
+        float paleDrop = smoothstep(0.74, 0.96, luma);
+        col = mix(col, col * float3(0.76, 0.74, 0.72), paleDrop * 0.55);
+        float darkLift = 1.0 - smoothstep(0.06, 0.22, luma);
+        float3 lifted = max(col, col * 1.45 + float3(0.055, 0.052, 0.058));
+        col = mix(col, lifted, darkLift * 0.65);
         col = mix(in.terrain, col, max(0.86, k.density));
         col = min(float3(1.0), col * in.shade);
         outAlpha = clamp(outAlpha * mix(0.76, 0.94, reached * show * fade), 0.0, 0.95);

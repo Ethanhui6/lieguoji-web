@@ -27,6 +27,7 @@ def source(root):
         read("Render/SiegeFormationLayout.swift"), read("Render/SiegeMarker.swift"),
         symbol(read(geo + "MapPalette.swift"), "public struct RGB:"),
         read("Render/TroopBadgePolicy.swift"), read("Render/TroopBadgeGroups.swift"), read("Render/TroopSummaryLayout.swift"),
+        read("Render/MapAnnotationLayout.swift").replace("import LieguojiCore", ""),
         read("Render/TroopGlyphCache.swift"), read("Render/MetalLabelTerrain.swift"), STUBS,
         symbol(labels, "struct TroopBadgeInput {"),
         symbol(labels, "struct TroopFrame:"),
@@ -44,7 +45,13 @@ def source(root):
         symbol(render, "struct TroopProjection {"), "var submittedTroops: TroopProjection?",
         symbol(render, "func recordTroopProjection(viewport:"),
         symbol(render, "func renderedTroopGroup(at point:"),
-        START_FRAME, draw[start:end], "}}", TESTS
+        START_FRAME,
+        draw[start:end].replace(
+            "scratchTroopBadges.removeAll(keepingCapacity: true)",
+            "projections += 1; scratchTroopBadges.removeAll(keepingCapacity: true)",
+            1,
+        ),
+        "}}", TESTS,
     ])
 
 
@@ -147,6 +154,7 @@ final class MapRenderer {
     var badgeCacheDirty = true
     var spriteBadgeCache: [DenseBadge?] = []
     var scratchTroopBadges: [MetalLabelRenderer.TroopBadgeInput] = []
+    var scratchProjectedTroops: [MapAnnotationLayout.ProjectedTroop] = []
     var armySprites: [ArmySprite] = []
     var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
     func currentVisibleWorldRect(paddingMultiplier: Double) -> CGRect { projections += 1; return .null }
@@ -175,6 +183,16 @@ START_FRAME = r"""
         var u = 0
         ml.hasTroopBadges = false
         ml.log.removeAll()
+        scratchProjectedTroops.removeAll(keepingCapacity: true)
+        let icon = Float(mapIconPoints)
+        for (index, item) in lastEvaluatedSprites.enumerated() where item.sprite.army > -100_000 {
+            if let projected = MapAnnotationLayout.projectTroop(
+                spriteIdx: index, worldX: item.pos.x, worldY: item.pos.y,
+                spreadX: item.spread.x, spreadY: item.spread.y,
+                markerSize: item.sprite.selected ? icon * 1.3 : icon, camera: camera, viewport: size) {
+                scratchProjectedTroops.append(projected)
+            }
+        }
 """
 TESTS = r"""
 var clusters = MapMarkerGroups()

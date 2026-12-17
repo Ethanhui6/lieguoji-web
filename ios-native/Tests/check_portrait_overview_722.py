@@ -21,7 +21,7 @@ func mode(_ zoom: Double, previous: PortraitMapOverview = .normal,
 }
 let fit = MapCamera.fit(map: world, viewport: phone).scale
 let far = mode(fit)
-precondition(far.active && far.nameLimit == 6 && mode(fit, minimal: true).nameLimit == 3)
+precondition(far.active && far.nameLimit == 11 && mode(fit, minimal: true).nameLimit == 5)
 precondition(mode(fit, width: 320, height: 568).nameLimit < mode(fit, width: 430, height: 932).nameLimit)
 precondition(mode(fit, previous: far, width: 844, height: 390).active)
 precondition(mode(fit, previous: far, width: 768, height: 1024).active)

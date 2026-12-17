@@ -1,5 +1,41 @@
 # 《列国纪》开发主计划
 
+<a id="batch762"></a>
+
+## 43.5.4 至 43.6.3 · 全主题彩墨海图、山岭圣地减负、面板提速与战局精修
+
+> 当前状态：`43.5.3 / 752` 首次云端运行 [49983909931](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49983909931) 暴露 3 项问题（`HistoryEligibility701Tests` 外部包跨轮泄漏、`HistoryFronts642Tests` 七七事变 `united_front` 阻断主战、`screenshots` 顶部传报横幅抖动致国名闪烁 5 次），现已在同版主线 `884ea436` 全部修好并补推，云端新运行 [49994884985](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49994884985) 正在构建打包与验证截图（线上可下载最新仍为 [v43.4.3](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3)）。本批 `43.5.4–43.6.3` 全部在**本地逐版实现与提交**，待 `v43.5.3` 发布页出现安装包且本批 10 版全部完成验收后再统一推送发布。
+
+### 反重力 CLI 核对发现（对照 43.5.3 代码、742 巡览与主计划）
+
+按玩家影响从高到低梳理：
+
+1. **三主题远景海图与极端国色彩墨自适应不足 + 剩余战区浮标圆角未收口**：`ios-native/Render/MapShaders.swift`（L1257–L1275）新加的陆棚玉带（`jadeBelt 0.155`）、等深线（`isoLine 0.34`）与远景经纬（`graticule 0.085`）直接向固定亮色 `half3(0.87, 0.93, 0.91)` 混合，深海/夜色风格易偏白发灰；`ios-native/Render/Ink.swift`（L79–L97）对极浅淡（`luma > 0.78`）或极暗深（`luma < 0.14`）进攻国色缺乏明度护栏；`MapEffects.swift`（L456、L576、L1150）与 `MapView.swift`（L620）仍有非 `.continuous` 浮标圆角；`check_portrait_overview_722.py`（仍断言旧 `6/3` 国名上限）与 `check_troop_badges.py`（43.4.6 抽取缺符号）存在回归脚本漂移。**需实机/模拟器确认**：深色/海图/经典三主题实际海面明暗与极端浅/深国色交战晕染观感。
+2. **山岭中景（4.8×）与近景（13.0×）绘制耗时居高**：[742 巡览](PERF_CAMERA_742.md)显示山岭中景 CPU 编码 `13.68 ms` / GPU `21.64 ms`，近景 GPU `12.47 ms` / 最长回调 `69.1 ms`。`MountainRelief.swift`（L160–L228）对 20K 地图全部执行 16× 二次细分（~349k 三角），`MapShaders.swift`（L331–L350）在 `palaceFragment` 丢弃 `alt <= 41` 与远景片元前仍先算 `cross(dfdx, dfdy)` + `normalize`，且 `MapRenderer+Landscape.swift`（L203–L207）在 4.8× 中景就会提前触发 `prepareRidges()` 争抢 CPU。**改法**：共用顶点缓冲保留 1/4 中景索引档、`palaceFragment` 低海拔/远景前置早退、推迟非必要中景山体预热。**需真机确认**：15 分钟热态与 4.8×/13× 实际呈现间隔。
+3. **圣地与名城 34× 近景合批往返切换管线**：[742 巡览](PERF_CAMERA_742.md)圣地近景最长回调 `50.0 ms`、GPU `6.61 ms`。`MapRenderer+Settlements.swift`（L669–L814）在单个 `slot` 循环内交错切 `palacePipeline` / `studyPipeline` 并重复查表 `studies.detail`。**改法**：按管线归组提交并缓存每帧解析后的地标缓冲。
+4. **重型面板连续开关仍有二次顿挫**：[742 巡览](PERF_CAMERA_742.md)中菜单二/三次打开仍达 `199/164 ms`、关闭 `102/82/79 ms`；纪事打开 `459/115/165 ms`、关闭 `75/64/66 ms`；编辑器关闭 `150 ms`。`ChronicleSheets.swift`（L204–L276）每次 `body` 重算 `shown`/`grouped`；`MenuSheets.swift` 同时观察三大对象；`WorldEditor.swift` 首帧挂载多组笔刷；`GameView.swift` 关闭抽屉时集中唤醒与重排。**改法**：缓存纪事筛选与分组结果、收窄菜单/编辑器首帧观察与挂载范围、平滑关窗返图。
+5. **交互控件小热区存量偏高**：`check-quality-gates.mjs` 当前统计 `smallInteract=268/312`，其中舰队船型 ± 步进器（`ArmySheets.swift:2637,2652` 仅 `30×28`）、阵型 ± 按钮（`StrategyDepthViews.swift:658,668` 仅 `22×22`）、邦交/同盟胶囊与顶栏浮层行（`DiplomacyBoard.swift`、`FlowLayout.swift`、`GameTopBarViews.swift`、`ProvinceSheet.swift`）低于 44pt。**改法**：不膨胀视觉尺寸的前提下补齐 ≥44pt 触控热区并下调质量门禁棘轮。
+6. **竖屏全图纸面留白与多尺寸屏幕适配**：[742 巡览](PERF_CAMERA_742.md)指出竖屏展示横向地图时上下纸面偏宽；需在 SE（320/375pt）、标准（390pt）、大屏（430pt）与横屏分栏下协同收束案边留白与顶底胶囊防挤断。**需实机确认**：不同刘海/灵动岛机型安全区实景。
+7. **密集山地军标偏密与多国名连续缩放稳定性**：[742 巡览](PERF_CAMERA_742.md)指出 `20a` 山地相邻军标仍多，且此前国名稳定性仅抽查单个国名。**改法**：完善山地战区动态聚类半径、连续缩放滞回，并扩展多国名连续帧不闪不跳校验。
+8. **11× 中景农田辨识度不足**：[742 巡览](PERF_CAMERA_742.md)指出 `20i`（11×）中景田块在斑驳地表中辨识度偏弱。**改法**：在 `MapShaders.swift` 保持窄低土埂与弯曲水渠前提下，增强 8×–16× 耕作田块与底土的四季色阶层次。**需模拟器截图确认**：`20h/20i/20j` 新图观感。
+9. **跨海运兵与封锁换港边界场景**：`CarrierTransit.swift` 与 `SeaZoneControl.swift` 在目标登岸港临时易主、被封锁或容量变化时需进一步加固确定性改道与防原地空转逻辑。
+10. **战后和约白话可读性与同世界性能对照口径**：`Settlement.swift` 执行割地/赔款/附庸后纪事与邦交摘要可更直白呈现得失；[742 巡览](PERF_CAMERA_742.md)中因两次巡览世界内容不同无法直接横向比对 P95，需在 `ShotTour.swift` 固化同世界校验指纹与多国名稳定报告。
+
+### 连续十版排期与分工（43.5.4 至 43.6.3）
+
+| 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度与验收 |
+|---|---|---|---|
+| **43.5.4 / 753** | 深色、海图与经典三主题下远景经纬和陆棚玉带更柔和耐看，极浅或极深国色的进攻彩墨与战区浮标圆角同样清晰分明。 | 反重力管 `InkContrastPolicy`、`MapEffects`/`MapView` 剩余连续圆角、`InkContrast753Probe` 与修复 `722`/`troop_badges` 回归；Codex 管 `MapShaders`、`Ink`、`MapRenderer`（`MarchInk`）三主题海图与极端国色保护。 | **已本地实现，未推送**（反重力 `InkContrast753Probe` 319/319、`722`、`troop_badges` 全过；Codex `MapShaders`/`Ink`/`MarchInk` 三主题与明度护栏、`check_map_render`、`726` 与严格门禁全过；待合包云端截图实景核对三主题海图与极端国色彩墨）。 |
+| **43.5.5 / 754** | 缩放查看山岭中景与近景更跟手流畅，减少中景（4.8×）与山麓低地无效绘制，降低机身发热。 | 反重力管 `RidgeLODPolicy` 与 `RidgeLOD754Probe`；Codex 管 `MountainRelief` 中景 1/4 索引档、`MapRenderer+Landscape` 延迟预热与 `MapShaders` 山麓前置早退。 | 待开始 |
+| **43.5.6 / 755** | 34× 拉近名城与圣地时减少顿挫，建筑群与精雕地标切换更顺滑。 | 反重力管 `SettlementDrawOrderPolicy` 与 `SettlementBatch755Probe`；Codex 管 `MapRenderer+Settlements` 按管线归组合批与地标查表缓存。 | 待开始 |
+| **43.5.7 / 756** | 连续开关纪事、菜单、编辑器和排行更轻快，减少二次打开顿挫与关窗返图卡滞。 | 反重力管 `ChronicleSheets` 筛选分组缓存、`MenuSheets` 观察收窄、`WorldEditor` 延迟次级栏与 `PanelOpen756Probe`；Codex 管 `GameView` 关窗返图防重排联调。 | 待开始 |
+| **43.5.8 / 757** | 舰队船型、阵型加减、邦交与筛选按钮点按更宽容，手机单手操作不易误点落空。 | 反重力管高频小热区治理（10 个 App 页面补齐 ≥44pt 热区并收紧质量门禁棘轮）；Codex 复核横竖屏排版防挤压与严格门禁。 | 待开始 |
+| **43.5.9 / 758** | 竖屏全图上下留白更克制，小屏、标准屏、大屏与横屏分栏下的顶底圆角栏更舒展协调。 | 反重力管 `PortraitFramePolicy`、`PortraitFrame758Probe` 与顶底栏窄屏防挤断；Codex 管 `ScrollMountLayout` 与 `PortraitMapOverview` 联调。 | 待开始 |
+| **43.6.0 / 759** | 密集山地战区的相邻军牌自动疏朗归并，连续捏合缩放时多国国名与合计军牌稳住不抖不闪。 | 反重力管 `MountainClusterPolicy` 与 `BattleCluster759Probe`；Codex 管 `TroopSummaryLayout`、`TroopBadgeGroups`、`MetalLabelRenderer` 与多国名稳定测试。 | 待开始 |
+| **43.6.1 / 760** | 11× 中景看农田时田块色调与明暗层次更清晰，同时保留窄低土埂、弯曲水渠与冬季枯草裸土质感。 | 反重力管 `MidZoomFarmlandPolicy` 与 `FarmlandMid760Probe`；Codex 管 `MapShaders` 中景耕作与四季地表对比度调优。 | 待开始 |
+| **43.6.2 / 761** | 跨海运兵、海港受封锁或目标港易主时舰队改道与登岸交接更稳，减少原地反复空转。 | 反重力管 `AmphibiousHandoffPolicy` 与 `Amphibious761Probe`；Codex 管 `CarrierTransit`、`SeaZoneControl` 接入与 Core 确定性单测。 | 待开始 |
+| **43.6.3 / 762** | 停战和约的割地、赔款与附庸结果在纪事与邦交里写得更明白；固化同世界性能巡览对照并完成整批十版总验收。 | 反重力管 `PeaceSummaryFormatter`、`PeaceSummary762Probe` 与 `ChronicleSheets`/`DiplomacyBoard` 展示；Codex 管 `Settlement`、`ShotTour` 同世界对照元数据与整批总回归。 | 待开始 |
+
 <a id="batch752"></a>
 
 ## 43.4.4 至 43.5.3 · 近景、开页和长期游玩

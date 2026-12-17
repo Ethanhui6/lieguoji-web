@@ -617,7 +617,7 @@ struct MapView: UIViewRepresentable {
             bindController()
             metrics.font = UIFont(name: "TW-Kai-98_1", size: 13) ?? .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             metrics.textColor = .white; metrics.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-            metrics.numberOfLines = 0; metrics.layer.cornerRadius = 8; metrics.layer.masksToBounds = true
+            metrics.numberOfLines = 0; metrics.layer.cornerRadius = InkContrastPolicy.metricsHudCornerRadius; metrics.layer.cornerCurve = .continuous; metrics.layer.masksToBounds = true
             metrics.isHidden = true; metrics.translatesAutoresizingMaskIntoConstraints = false
             containerView.addSubview(metrics)
             NSLayoutConstraint.activate([metrics.trailingAnchor.constraint(lessThanOrEqualTo: containerView.safeAreaLayoutGuide.trailingAnchor, constant: -12),

@@ -1236,6 +1236,7 @@ extension MapRenderer {
         float2 w = in.world;
         float tm = u.fxParams2.w;
         float lum = float(dot(base, half3(0.299h, 0.587h, 0.114h)));
+        float seaLight = smoothstep(0.14, 0.56, lum);
         float shallowMask = smoothstep(0.40, 0.78, lum);
         float2 shore = waterShore(chart.a, u.fxParams2.z);
         float bank = shore.x, lake = shore.y;
@@ -1254,9 +1255,10 @@ extension MapRenderer {
             float iso3 = 1.0 - smoothstep(0.0, fw * 1.55, abs(shallowMask - 0.28));
             float isoLine = (iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08) * (1.0 - lake) *
                             (1.0 - 0.74 * smoothstep(8.0, 23.0, in.scale) * smoothstep(0.02, 0.54, bank));
-            float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.155;
-            rgb = mix(rgb, half3(0.87h, 0.93h, 0.91h), half(jadeBelt));
-            rgb = mix(rgb, half3(0.88h, 0.94h, 0.93h), half(clamp(isoLine * (0.78 + 0.22 * detail), 0.0, 0.34)));
+            half3 shelfTint = mix(half3(0.46h, 0.60h, 0.62h), half3(0.87h, 0.93h, 0.91h), half(shallowMask));
+            float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.155 * mix(0.58, 1.0, shallowMask);
+            rgb = mix(rgb, shelfTint, half(jadeBelt));
+            rgb = mix(rgb, shelfTint, half(clamp(isoLine * (0.78 + 0.22 * detail), 0.0, 0.34)));
         }
 
         // 有机柔缎水纹与克制慢速涌光（以非周期 fbm2 取代重复鱼鳞刻纹与刺眼油光）
@@ -1270,7 +1272,9 @@ extension MapRenderer {
             float2 gridDist = abs(fract(gridUV + 0.5) - 0.5);
             float2 gridLine = 1.0 - smoothstep(float2(0.0), gridFw, gridDist);
             float graticule = max(gridLine.x, gridLine.y) * (1.0 - shallowMask * 0.65) * overviewSea;
-            rgb = mix(rgb, half3(0.86h, 0.92h, 0.90h), half(graticule * 0.085));
+            half3 gridTint = mix(half3(0.54h, 0.68h, 0.72h), half3(0.86h, 0.92h, 0.90h), half(seaLight));
+            graticule *= mix(0.62, 1.0, seaLight);
+            rgb = mix(rgb, gridTint, half(graticule * 0.085));
             rgb += half(swell * 0.026 * overviewSea * (1.0 - shallowMask));
         }
         float fineSatin = 0.0;

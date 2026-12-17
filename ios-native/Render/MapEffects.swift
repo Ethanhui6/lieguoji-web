@@ -453,7 +453,7 @@ final class EffectsView: UIView {
         _ = culture
         let root = CALayer(); root.bounds = CGRect(x: 0, y: 0, width: 56, height: 50)
         let strength = CALayer(); strength.name = "strength"; strength.bounds = CGRect(x: 0, y: 0, width: 42, height: 4.8); strength.position = CGPoint(x: 28, y: -6)
-        strength.cornerRadius = 2.4; strength.masksToBounds = true; strength.borderWidth = 0.85
+        strength.cornerRadius = 2.4; strength.cornerCurve = .continuous; strength.masksToBounds = true; strength.borderWidth = 0.85
         strength.borderColor = UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 0.96).cgColor; strength.isHidden = true
         strength.addSublayer(CALayer()); strength.addSublayer(CALayer()); root.addSublayer(strength)
 
@@ -573,7 +573,7 @@ final class EffectsView: UIView {
         _ = culture
         let root = CALayer(); root.bounds = CGRect(x: 0, y: 0, width: 48, height: 44)
         let strength = CALayer(); strength.name = "strength"; strength.bounds = CGRect(x: 0, y: 0, width: 44, height: 5.0); strength.position = CGPoint(x: 24, y: -6)
-        strength.cornerRadius = 2.5; strength.masksToBounds = true; strength.borderWidth = 0.85
+        strength.cornerRadius = 2.5; strength.cornerCurve = .continuous; strength.masksToBounds = true; strength.borderWidth = 0.85
         strength.borderColor = UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 0.95).cgColor; strength.isHidden = true
         strength.addSublayer(CALayer()); strength.addSublayer(CALayer()); root.addSublayer(strength)
 
@@ -1147,7 +1147,8 @@ final class EffectsView: UIView {
             stamp.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
             stamp.position = CGPoint(x: 60, y: 60)
             stamp.backgroundColor = sealRed.withAlphaComponent(0.92).cgColor
-            stamp.cornerRadius = 4.0
+            stamp.cornerRadius = InkContrastPolicy.encirclementSealCornerRadius
+            stamp.cornerCurve = .continuous
             stamp.borderWidth = 1.15
             stamp.borderColor = paperIvory.cgColor
             stamp.opacity = 0

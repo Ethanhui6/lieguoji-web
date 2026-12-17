@@ -853,6 +853,8 @@ struct RegionalAtlasView: View {
 
         let viewport = CGRect(origin: .zero, size: size)
         let compact = size.width < 390
+        let isCompactCanvas = size.width < 365 || min(size.width, size.height) < 280
+        let lowLandscape = size.width > size.height && size.height < 280
         let activeSite = selectedSite(in: art)
         let topBannerHeight: CGFloat = {
             if let site = activeSite {
@@ -860,20 +862,21 @@ struct RegionalAtlasView: View {
             }
             return 54
         }()
-        let bottomTrailingWidth: CGFloat = compact ? 204 : 216
+        let bannerWidth: CGFloat = activeSite != nil ? 296 : (compact ? 208 : (lowLandscape ? 264 : 296))
+        let bottomTrailingWidth: CGFloat = compact ? 188 : 198
         let paper = CGRect(origin: origin, size: CGSize(width: scale * art.aspect, height: scale))
         let visible = paper.intersection(viewport)
         let spacing = AtlasSiteLabels.Spacing(visibleMap: visible, zoom: camera.zoom,
                                               islandChain: scenario.region == .japanDetail)
         var labels = AtlasSiteLabels.Layout(in: viewport, spacing: spacing)
         func reserveControl(_ part: Overlay, fallback: CGRect) {
-            let frame = overlayFrames[part] ?? fallback
+            let frame = overlayFrames[part].flatMap { !$0.isEmpty && viewport.contains($0) ? $0 : nil } ?? fallback
             labels.reserve(frame.insetBy(dx: -3, dy: -3))
         }
-        reserveControl(.banner, fallback: CGRect(x: 0, y: 0, width: min(296, size.width - 16), height: topBannerHeight))
-        reserveControl(.find, fallback: CGRect(x: 0, y: size.height - 64, width: compact ? 92 : 98, height: 64))
-        reserveControl(.zoom, fallback: CGRect(x: max(0, size.width - bottomTrailingWidth), y: size.height - 64,
-                                               width: bottomTrailingWidth, height: 64))
+        reserveControl(.banner, fallback: CGRect(x: 10, y: 10, width: min(bannerWidth, size.width - 20), height: topBannerHeight - 10))
+        reserveControl(.find, fallback: CGRect(x: 10, y: size.height - 54, width: compact ? 68 : 74, height: 44))
+        reserveControl(.zoom, fallback: CGRect(x: size.width - 10 - bottomTrailingWidth, y: size.height - 54,
+                                               width: bottomTrailingWidth, height: 44))
 
         func screenPoint(_ position: CGPoint) -> CGPoint {
             CGPoint(x: origin.x + position.x * scale, y: origin.y + position.y * scale)
@@ -951,15 +954,28 @@ struct RegionalAtlasView: View {
             if active { context.stroke(slip, with: .color(Stock.vermilion), lineWidth: 0.9) }
         }
         func placeLabel(_ site: AtlasDrawing.Site, at dot: CGPoint, active: Bool = false) {
-            guard !site.name.isEmpty, active || labels.canName(dot) else { return }
             let important = site.isCapital && site.weight > 0
-            let points: CGFloat = active ? 14 : (important ? 13 : (site.isCapital ? 12 : 11.5))
+            let smallStateCapital = site.isCapital && !important
+            guard active || labels.canName(dot, smallStateCapital: smallStateCapital) else { return }
+            let names = AtlasSiteLabels.labelCandidates(name: site.name, isCompactCanvas: isCompactCanvas)
+            guard let fullName = names.first else { return }
             let ink = active ? Stock.vermilion : Stock.ink.opacity(site.isCapital ? 1 : 0.90)
-            let text = context.resolve(Text(site.name).font(Theme.kai(points)).foregroundColor(ink))
-            let extent = text.measure(in: CGSize(width: max(512, size.width), height: 128))
-            guard let rect = labels.place(at: dot, extent: extent, selected: active) else { return }
+            var variants: [(text: String, extent: CGSize)] = []
+            var resolved: [GraphicsContext.ResolvedText] = []
+            func measure(_ name: String, compactAttempt: Bool) {
+                let points = AtlasSiteLabels.fontSize(viewport: size, active: active, important: important,
+                                                     isCapital: site.isCapital, compactAttempt: compactAttempt)
+                let text = context.resolve(Text(name).font(Theme.kai(points)).foregroundColor(ink))
+                variants.append((name, text.measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 128))))
+                resolved.append(text)
+            }
+            measure(fullName, compactAttempt: false)
+            for name in names { measure(name, compactAttempt: true) }
+            guard let (chosenText, rect) = labels.placeWithFallback(at: dot, variants: variants, selected: active,
+                                                                   smallStateCapital: smallStateCapital),
+                  let index = variants.firstIndex(where: { $0.text == chosenText && $0.extent == rect.size }) else { return }
             paperSlip(rect, active: active, secondary: !site.isCapital)
-            context.draw(text, in: rect)
+            context.draw(resolved[index], in: rect)
         }
 
         // 1. 优先绘制当前点中的都城或据点铭牌
@@ -1000,7 +1016,8 @@ struct RegionalAtlasView: View {
                 let center = screenPoint(frame.point(x: CGFloat(entry.x), y: CGFloat(entry.y)))
                 guard visible.contains(center) else { continue }
                 let landform = entry.kind == .landform || entry.kind == .pass
-                let text = context.resolve(Text(entry.text).font(Theme.kai(entry.isMacro ? 12 : 11))
+                let points: CGFloat = (entry.isMacro ? 12 : 11) - (isCompactCanvas ? 1.5 : 0)
+                let text = context.resolve(Text(entry.text).font(Theme.kai(points))
                     .foregroundColor(landform ? Stock.ink.opacity(0.88) : Stock.ink))
                 let extent = text.measure(in: CGSize(width: max(512, size.width), height: 128))
                 let rect = CGRect(x: center.x - extent.width / 2, y: center.y - extent.height / 2,

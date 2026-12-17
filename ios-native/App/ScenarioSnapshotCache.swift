@@ -220,7 +220,14 @@ struct ScenarioMapInputIdentity: Equatable, Sendable {
         mapKey = "\(sc.id)|\(sc.region.rawValue)|\(tier.rawValue)|\(detail)|\(gisFingerprint)|\(String(h, radix: 16))"
     }
 
-    func thumbnailKey(width: Int) -> String { "\(mapKey)|w\(width)" }
+    func thumbnailKey(width: Int) -> String {
+        #if HISTORICAL_MAP_SOURCE_PROBE
+        let labelVersion = "probe"
+        #else
+        let labelVersion = AtlasSiteLabels.thumbnailLabelVersion
+        #endif
+        return "\(mapKey)|w\(width)|\(labelVersion)"
+    }
 
     func snapshotSeed(schemaVersion: String, contentPackFingerprint: String, route: String,
                       control: String, rebel: String, relations: String) -> String {

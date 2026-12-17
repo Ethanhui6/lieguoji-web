@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
@@ -1305,7 +1306,7 @@ private struct GameSidePanelOverlay: View {
                         ZStack(alignment: .top) {
                             GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
                                 .id(panel.id)
-                                .environment(\.drawerSettled, reduceMotion || actions.transition.settled(panel.id))
+                                .modifier(DrawerDetailGate(page: panel.id, transition: actions.transition, arrival: nil))
                                 .environment(\.inSidePanel, true)
                                 .environment(\.hasBackBar, true)
                                 .environment(\.sidePanelClose, nil)
@@ -1482,6 +1483,39 @@ extension EnvironmentValues {
     }
 }
 
+// The sheet can navigate before UIKit finishes presenting it. Keep the
+// arrival signal on the sheet, not on a particular destination or page ID.
+@Observable private final class DrawerArrival {
+    var appeared = false
+}
+
+private struct DrawerArrivalObserver: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let arrival: DrawerArrival
+
+    var body: some View {
+        if !arrival.appeared && !reduceMotion {
+            DrawerInstantSnapshotCoordinator { arrival.appeared = true }
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+// Observe completion inside the destination. The navigation bar, gesture
+// hosts and panel router no longer need to be built again just to pass it on.
+private struct DrawerDetailGate: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let page: String
+    let transition: PanelTransition
+    let arrival: DrawerArrival?
+
+    func body(content: Content) -> some View {
+        content.environment(\.drawerSettled, DrawerPresentationPolicy.settled(
+            sidebar: arrival == nil, appeared: arrival?.appeared ?? false,
+            transitionComplete: transition.settled(page), reducedMotion: reduceMotion))
+    }
+}
+
 private struct GamePortraitSheetHost: View {
     let model: GameModel
     let controller: MapController
@@ -1492,7 +1526,7 @@ private struct GamePortraitSheetHost: View {
     @Binding var sheetDetent: PresentationDetent
     let actions: GamePanelActions
     @State private var subPageStore = PanelSubPageStore()
-    @State private var presented = false
+    @State private var arrival = DrawerArrival()
 
     var body: some View {
         let hasBack = lastTrail != nil
@@ -1506,7 +1540,7 @@ private struct GamePortraitSheetHost: View {
             ZStack(alignment: .top) {
                 GamePanelRouter(model: model, controller: controller, panel: active, actions: actions)
                     .id(active.id)
-                    .environment(\.drawerSettled, reduceMotion || (presented && actions.transition.settled(active.id)))
+                    .modifier(DrawerDetailGate(page: active.id, transition: actions.transition, arrival: arrival))
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
                     .environment(\.panelSubPage, subPageStore)
@@ -1515,12 +1549,7 @@ private struct GamePortraitSheetHost: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
-        .background {
-            if !presented && !reduceMotion {
-                DrawerInstantSnapshotCoordinator { presented = true }
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }
+        .background { DrawerArrivalObserver(arrival: arrival) }
         // 旧页的退出回调只能注销自己，不能在换页时清掉新页已注册的返回动作。
         .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
         .modifier(PanelBackDrag(page: active.id, subpage: subpage?.gestureID ?? "",
@@ -1791,6 +1820,11 @@ private struct GameWorldPanelRouter: View {
 
 // MARK: - Split Lifecycle & Selection Modifiers (keeps GameView.Body shallow)
 
+private struct DrawerPosition: Equatable {
+    let page: String?
+    let detent: PresentationDetent
+}
+
 private struct GameLifecycleModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: GameModel
@@ -1820,15 +1854,20 @@ private struct GameLifecycleModifier: ViewModifier {
             .onChange(of: controller.marchingFleet == nil) { _, ended in if ended { pendingSailing = nil } }
             .onChange(of: model.worldEpoch) { _, _ in pendingMarch = nil; pendingSailing = nil }
             .onChange(of: panel) { _, p in handlePanelChange(p) }
-            .onChange(of: sheetDetent) { _, _ in
-                GiltHaptics.shared.detent()
-                syncSheetFocusInsets(panel)
+            .onChange(of: DrawerPosition(page: panel?.id, detent: sheetDetent)) { old, new in
+                // Opening a new page already has its own sound, haptic and inset update.
+                if DrawerPresentationPolicy.feedback(previous: old.page, current: new.page,
+                    detentChanged: old.detent != new.detent, enabled: GameFeel.shared.haptics) {
+                    GiltHaptics.shared.detent()
+                }
+                if old.detent != new.detent, old.page == new.page, panel != nil {
+                    syncSheetFocusInsets(panel)
+                }
             }
             .onChange(of: landscape) { _, _ in syncSheetFocusInsets(panel) }
             .onChange(of: viewsOpen) { _, open in if open { model.dismissHerald() } }
             .onChange(of: weatherDrawerOpen) { _, open in if open { model.dismissHerald() } }
             .onChange(of: model.replayActive) { _, active in if active { model.dismissHerald() } }
-            .sensoryFeedback(.impact(weight: .light), trigger: panel?.id)
     }
 
     private func teardownMapHandlers() {

@@ -260,7 +260,10 @@ import LieguojiCore
         effects.play(sound, gain: gain)
     }
     func tap() { if haptics { light.impactOccurred() }; playSfx(.seal, gain: 0.42) }
-    func scrollOpen() { if haptics { light.impactOccurred(intensity: 0.55) }; playSfx(.scroll, gain: 0.55) }
+    func scrollOpen() {
+        if haptics { GiltHaptics.shared.pageOpen() }
+        playSfx(.scroll, gain: 0.55)
+    }
     func orderMarch() { if haptics { rigid.impactOccurred(intensity: 0.7) }; playSfx(.march, gain: 0.75) }
     func orderAnchor() { if haptics { rigid.impactOccurred(intensity: 0.65) }; playSfx(.anchor, gain: 0.72) }
     /// A new battle: at most once every eight seconds (with many armies a new fight began every step,

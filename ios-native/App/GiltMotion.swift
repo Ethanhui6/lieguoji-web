@@ -126,6 +126,13 @@ final class GiltHaptics {
         selectionGen.prepare()
     }
 
+    /// Opening a page can follow a row or tab tap in the same transaction.
+    func pageOpen() {
+        guard canFire() else { return }
+        lightGen.impactOccurred(intensity: 0.55)
+        lightGen.prepare()
+    }
+
     /// 抽屉跨档位 / 主题切换轻柔触感
     func detent() {
         guard canFire() else { return }

@@ -2322,37 +2322,74 @@ struct ScrollPowerPlacard: View {
     }
 }
 
-/// 全屏抽屉顶部安全区防侵入垫片：
-/// 半屏（`.medium` / `.fraction(0.38)`）或停在安全区下方时高度为 0pt；
-/// 若抽屉被拉升至贴顶全屏进入灵动岛/刘海/状态栏区域，自动按主窗口真实 `safeAreaInsets.top` 补足留白（+6pt），
-/// 彻底防止 `< 返回州郡` 按钮或标题栏与系统时间/信号栏重叠。
+/// Read the hosting window once at attachment and on actual inset changes.
+/// Dragging a sheet must not search every scene for an unrelated key window.
+private struct DrawerWindowInsets: UIViewRepresentable {
+    @Binding var top: CGFloat
+
+    final class Probe: UIView {
+        var changed: ((CGFloat) -> Void)?
+        private var last: CGFloat?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            last = nil
+            measure()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            measure()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            measure()
+        }
+
+        private func measure() {
+            guard let window else { return }
+            let inset = window.safeAreaInsets.top
+            guard inset != last else { return }
+            last = inset
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window, self.last == inset else { return }
+                self.changed?(inset)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.changed = { [binding = $top] value in binding.wrappedValue = value }
+        return view
+    }
+
+    func updateUIView(_ uiView: Probe, context: Context) {
+        uiView.changed = { [binding = $top] value in binding.wrappedValue = value }
+    }
+}
+
+/// Half-height sheets need no extra space. Only update the spacer when the
+/// snapped overlap with this window's status area changes by a visible point.
 struct SheetTopSafeClearance: View {
     @State private var extraTop: CGFloat = 0
-
-    @MainActor
-    private static var hardwareTopInset: CGFloat {
-        DisplayScreenMetrics.safeAreaTop
-    }
+    @State private var top: CGFloat = 0
 
     var body: some View {
         Color.clear
             .frame(height: extraTop)
-            .background(
+            .background { DrawerWindowInsets(top: $top) }
+            .background {
                 GeometryReader { geo in
-                    let minY = geo.frame(in: .global).minY
-                    let needed = max(0, Self.hardwareTopInset - minY + 6)
-                    Color.clear
-                        .onAppear { update(needed) }
-                        .onChange(of: minY) { _, newMinY in
-                            update(max(0, Self.hardwareTopInset - newMinY + 6))
-                        }
+                    let needed = DrawerPresentationPolicy.padding(top: top, minY: geo.frame(in: .global).minY)
+                    Color.clear.onChange(of: needed, initial: true) { _, value in
+                        if abs(value - extraTop) >= 1 || (value == 0 && extraTop != 0) { extraTop = value }
+                    }
                 }
-            )
-    }
-
-    private func update(_ value: CGFloat) {
-        let snapped = min(72, (value * 2).rounded() / 2)
-        if abs(snapped - extraTop) >= 1 { extraTop = snapped }
+            }
     }
 }
 

@@ -36,7 +36,6 @@ extension MapRenderer {
     struct FlatOut { float4 position [[position]]; };
     struct QuadOut { float4 position [[position]]; float2 uv; };
     struct SeaOut { float4 position [[position]]; float2 uv; float2 world; float scale; float2 slope; };
-    struct DeskOut { float4 position [[position]]; float2 uv; float2 screenPx; };
     struct ScrollRingOut { float4 position [[position]]; float2 world; };
 
     static float2 groundDelta(float2 d, constant Uniforms& u) {
@@ -1130,31 +1129,6 @@ extension MapRenderer {
         QuadOut o; float2 c = corners[id]; o.position = clip(q.origin + c * q.size, u, float2(0.0)); o.uv = c; return o;
     }
 
-    // 画心外缘的青墨背景。
-    vertex DeskOut deskVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]]) {
-        const float2 ndc[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
-        float2 p = ndc[id];
-        DeskOut o;
-        o.position = float4(p, 0.0, 1.0);
-        o.uv = p * 0.5 + 0.5;
-        o.screenPx = o.uv * u.viewport;
-        return o;
-    }
-    fragment float4 deskFragment(DeskOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
-        // 只在画心外露出青墨底。与屏幕相对静止，拖动时没有细纹爬动。
-        float2 c = (in.uv - float2(0.46, 0.42)) * float2(1.14, 1.0);
-        float3 rgb = mix(float3(0.185, 0.249, 0.238), float3(0.095, 0.144, 0.145),
-                         smoothstep(0.02, 0.70, dot(c, c)));
-        // Screen-space penumbra remains thin when zooming. The map is drawn over this backdrop.
-        float2 p = float2(in.screenPx.x, u.viewport.y - in.screenPx.y);
-        float2 local = (p - u.viewport * 0.5) / float2(1.0, u.cameraBasis.z);
-        float2 w = u.center * u.scale + float2(dot(u.cameraBasis.xy, local), u.cameraBasis.x*local.y - u.cameraBasis.y*local.x);
-        float2 edge = max(max(-w, w - float2(u.mapWidth, u.mapHeight) * u.scale), 0.0);
-        float separation = smoothstep(0.0, 1.0, dot(edge, edge) / 324.0);
-        rgb *= mix(0.78, 1.0, separation);
-        return float4(rgb, 1.0);
-    }
-
     // 宋画青绿海图着色器（纯解析零噪声）：青碧浅海大陆架 + 双波法线日照波光 + 铜版细浪刻纹 + 近岸微沫 + 冬日北洋寒冰
     vertex SeaOut seaVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]], constant QuadUniforms& q [[buffer(3)]]) {
         const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
@@ -1407,116 +1381,93 @@ extension MapRenderer {
         return float4(float3(macro), 1.0);
     }
 
-    // 四条互不重叠的画外带。用世界位置采样，木轴、包边和角饰不会随镜头滑动。
+    // Four disjoint strips cover the complement of the chart, including
+    // the corners. Their inner vertices use exactly the map's clip transform.
     vertex ScrollRingOut mountVertex(uint id [[vertex_id]], uint side [[instance_id]],
-                                     constant Uniforms& u [[buffer(2)]], constant float4& b [[buffer(3)]]) {
+                                     constant Uniforms& u [[buffer(2)]]) {
         const float2 corners[6] = { float2(0,0), float2(1,0), float2(0,1),
                                     float2(0,1), float2(1,0), float2(1,1) };
-        float w = u.mapWidth, h = u.mapHeight, e = b.w;
-        float2 origin = side == 0 ? float2(-e,-e) : (side == 1 ? float2(w,-e) :
-                        (side == 2 ? float2(0,-e) : float2(0,h)));
-        float2 extent = side < 2 ? float2(e,h+2*e) : float2(w,e);
+        float w = u.mapWidth, h = u.mapHeight;
+        float bleed = (2.0 * max(u.viewport.x,u.viewport.y) + 8.0) / u.scale;
+        float2 lo = side == 0 ? float2(-bleed,-bleed) : (side == 1 ? float2(w,-bleed) :
+                    (side == 2 ? float2(0,-bleed) : float2(0,h)));
+        float2 hi = side == 0 ? float2(0,h+bleed) : (side == 1 ? float2(w+bleed,h+bleed) :
+                    (side == 2 ? float2(w,0) : float2(w,h+bleed)));
         ScrollRingOut out;
-        // Forty joined strips form a rounded spine and a shallow silk lip.
-        // Both ends meet the desk at zero height, including the corner seam.
-        float2 c = corners[id%6u];
-        uint strip = id / 6u;
-        float t = side < 2 ? (float(strip)+c.x)/120.0 : (float(strip%40u)+c.y)/40.0;
-        float endFade = 1.0;
-        if (side<2) {
-            c.x=t;
-        } else {
-            // Fold the lip down *along* the last handspan at both ends.
-            // Adjacent strips share exactly the same end vertices.
-            float rim = min(0.25, b.x / max(1.0,w));
-            float boundaries[4] = {0.0,rim,1.0-rim,1.0};
-            uint cornerIndex = strip / 40u + uint(c.x);
-            endFade = (cornerIndex == 0u || cornerIndex == 3u) ? 0.0 : 1.0;
-            c.x = boundaries[cornerIndex];
-            c.y=t;
-        }
-        out.world = origin + c * extent;
-        float outward = (side==0 || side==2 ? 1.0-t : t)*e;
-        float uRoll = saturate((b.x-outward)/max(0.001,b.x*0.438));
-        float uSilk = saturate(1.0-outward/max(0.001,b.y));
-        float hRoll = sqrt(max(0.0,4.0*uRoll*(1.0-uRoll))) * b.x * 0.161;
-        float hLip = sin(uSilk*3.14159265)*b.y*0.081;
-        float lift = side<2 ? hRoll : hLip*endFade;
-        out.position = clip(out.world,u,float2(0,-lift*u.scale*u.cameraBasis.w));
+        out.world = select(lo,hi,corners[id] > float2(0.5));
+        out.position = clip(out.world,u,float2(0.0));
         return out;
     }
-    static float mountDistance(float2 v, float2 size) {
-        float2 q = abs(v) - size;
-        return length(max(q, float2(0))) + min(max(q.x, q.y), 0.0);
+
+    static float folioRim(float2 p, float2 size, float2 offset) {
+        float2 margin = max(-p + offset, p - size - offset);
+        return max(margin.x,margin.y);
+    }
+    static float folioRule(float d, float radius, float aa) {
+        return 1.0 - smoothstep(max(0.0,radius-aa), radius+aa, abs(d));
     }
     fragment float4 mountFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
-                                   constant float4& b [[buffer(3)]], texture2d<float> silk [[texture(0)]],
-                                   texture2d<float> roller [[texture(1)]], texture2d<float> corner [[texture(2)]],
-                                   sampler samp [[sampler(0)]]) {
-        float2 size = float2(u.mapWidth, u.mapHeight);
-        float2 p = in.world;
-        float2 q = min(p, size - p);
-        float r = max(b.x, 0.0001), t = b.y, cap = b.z;
-        float2 mid = size * 0.5;
-        float2 shadowAt = p - mid - r * float2(0.12, 0.19);
-        float sd = mountDistance(shadowAt, mid + float2(r, t));
-        float shade = 0.38 * (1.0 - smoothstep(0.0, 0.70*r, max(0.0, sd)));
-        shade += 0.21 * (1.0 - smoothstep(0.0, 0.19*r, max(0.0, sd)));
-        float3 color = float3(0.050,0.039,0.025);
-        float alpha = shade;
-        float strip = 1.0 + q.x/r;
-        float bar = 1.0 + q.y/t;
-        float edge = 1.0 / max(1.0, r*u.scale);
-        if (q.x < 0.0 && strip >= 0.0 && q.y >= -t-cap) {
-            float along = (p.y + t + cap) / (size.y + 2.0*(t+cap));
-            float pin = clamp(1.0 + (q.y+t)/cap, 0.0, 1.0);
-            float cylinder = clamp(strip/0.438, 0.0, 1.0);
-            // 轴头单独收圆，外侧木纹压暗，中间保留窄高光，右轴仍从西北受光。
-            float bevel = (1.0-pin)*(1.0-pin);
-            float rim = 0.22 + (strip-0.22) * (1.0 + bevel*0.25);
-            float wood = clamp(rim/0.438,0.0,1.0);
-            float uvx = rim < 0.438 ? 0.438*(wood+0.055*sin(wood*6.283185)) : rim;
-            color = roller.sample(samp,float2(uvx,along)).rgb;
-            float lit = p.x < 0.0 ? cylinder : (1.0-cylinder);
-            float spec = exp(-pow(abs(lit-0.32)*7.0,2.0));
-            float oak = 0.74 + 0.30*sin(cylinder*3.141593) + 0.20*spec;
-            float fold = 1.0 - 0.21*exp(-abs(strip-0.43)*21.0);
-            color *= mix(oak,fold,smoothstep(0.392,0.46,strip));
-            float ends = 1.0 - smoothstep(0.02,0.085,abs(pin-0.66));
-            float collar = ends * (1.0-smoothstep(0.37,0.46,strip)) * (1.0-step(0.99,pin));
-            color = mix(color,float3(0.78,0.58,0.29)*(0.76+0.41*spec),0.82*collar);
-            color *= 1.0-0.24*bevel;
-            float topRound = (q.y+t+cap)/r - 0.09*pow(abs(cylinder-0.5)*2.0,2.0);
-            float mask = smoothstep(-edge*0.4,edge*0.4,min(rim,topRound));
-            if (q.y < -t) mask *= 1.0-smoothstep(0.432-edge*0.35,0.44+edge*0.35,rim);
-            color = mix(float3(0.050,0.039,0.025),color,mask);
-            alpha = max(alpha,mask);
-        } else if (q.x >= 0.0 && bar >= 0.0) {
-            // 织锦按原比例镜像接续。上下压痕、翻边与纸张截面占有各自的厚度。
-            float repeatCount = max(1.0,round(size.x / (5.33333*t)));
-            float across = 1.0-abs(2.0*fract(p.x/size.x*repeatCount*0.5)-1.0);
-            float v = clamp(bar + 0.023*sin(bar*6.283185),0.0,1.0);
-            color = silk.sample(samp,float2(across,v)).rgb;
-            float curl = 0.83 + 0.18*sin(bar*3.141593);
-            curl += 0.14*exp(-pow(abs(bar-0.16)*13.0,2.0));
-            curl -= 0.21*exp(-pow(abs(bar-0.88)*12.0,2.0));
-            color *= curl * (p.y < 0.0 ? 1.03 : 0.91);
-            color = mix(color,float3(0.97,0.91,0.77),0.78*smoothstep(0.87,0.94,bar));
-            float layers = smoothstep(0.86,0.935,bar)*smoothstep(10.0,21.0,t*u.scale);
-            color *= 1.0-layers*(0.074+0.067*cos(bar*138.0));
-            color *= 1.0-0.58*smoothstep(0.965,1.0,bar);
-            color *= 1.0-0.32*exp(-q.x/(r*0.31));
-            alpha = 1.0;
+                                   constant float4& b [[buffer(3)]]) {
+        // Work in projected points. No sheet overdraw, texture decode, clock
+        // or secondary scene pass. The same distance field turns every corner.
+        float2 p = in.world * u.scale;
+        float2 chart = float2(u.mapWidth,u.mapHeight) * u.scale;
+        float2 leaf = chart + 2.0*b.xy;
+        float2 onLeaf = p + b.xy;
+        float aa = clamp(0.48 * length(dfdx(p)),0.14,0.52);
+        float rim = folioRim(onLeaf,leaf,float2(0.0));
+        float inset = folioRim(p,chart,float2(0.0));
+        float fiber = hash21(floor(in.position.xy)) - 0.5;
+        // A narrow lacquer reveal and the two page edges below the face.
+        // Light falls from the upper left, as it does on the chart.
+        if (rim > -aa) {
+            float under = folioRim(onLeaf,leaf,float2(1.2,1.85)*b.w);
+            float edge = folioRim(onLeaf,leaf,float2(0.54,0.82)*b.w);
+            float3 wood = mix(float3(0.133,0.095,0.074),float3(0.248,0.175,0.119),
+                              smoothstep(0.0,4.0,under));
+            wood += fiber*0.016;
+            float3 back = mix(wood,float3(0.64,0.53,0.38),1.0-smoothstep(-aa,aa,under));
+            back = mix(back,float3(0.83,0.76,0.63),1.0-smoothstep(-aa,aa,edge));
+            back = mix(back,float3(0.938,0.895,0.807),1.0-smoothstep(-aa,aa,rim));
+            return float4(back,1.0);
         }
-        float2 cornerUV = (q+float2(0.56*r,t))/(1.24*r);
-        if (all(cornerUV >= 0.0) && all(cornerUV <= 1.0)) {
-            float4 ornament = corner.sample(samp,cornerUV);
-            float metalA = clamp(ornament.a,0.0,1.0);
-            color = mix(color,clamp(ornament.rgb/max(0.001,metalA),0.0,1.0),metalA);
-            alpha = max(alpha,metalA);
+
+        float2 unit = onLeaf / max(leaf,float2(1.0));
+        float3 sheet = mix(float3(0.965,0.934,0.862),float3(0.921,0.866,0.757),
+                           saturate(unit.y*0.58+unit.x*0.22));
+        // Short dry strands in the sheet, kept still relative to the fibre grain.
+        float2 grain = in.position.xy;
+        float strands = hash21(floor(float2(grain.x*0.145,grain.y+grain.x*0.057))) - 0.5;
+        sheet += fiber*0.021 + strands*0.012;
+        sheet -= float3(0.035,0.043,0.057)*(1.0-smoothstep(0.0,8.0,-rim));
+        sheet += 0.041 * folioRule(rim+0.72,0.22,aa);
+
+        // Fold pitch is tied to the chart, with alternating valley and ridge.
+        // Creases fade before the ruling and exist only in the paper margins.
+        float foldArea = smoothstep(6.2,22.0,inset)*b.z;
+        if (foldArea > 0.0) {
+            float pitch = max(42.0,chart.x / clamp(round(u.mapWidth/u.mapHeight*3.0),4.0,9.0));
+            float leafX = (p.x-chart.x*0.5)/pitch;
+            float dx = (fract(leafX+0.5)-0.5)*pitch;
+            float polarity = 1.0-2.0*step(0.5,fract((leafX+0.5)*0.5));
+            float flank = (1.0-smoothstep(0.0,7.5,abs(dx)))*(smoothstep(-0.9,0.9,dx)-0.5);
+            float fold = 0.073*flank*polarity - 0.024*folioRule(dx,0.25,aa);
+            float flankLight = (0.5-abs(dx)/pitch)*polarity*0.021;
+            sheet += foldArea*(fold+flankLight);
         }
-        if (alpha < 0.002) discard_fragment();
-        return float4(clamp(color,0.0,1.0),alpha*u.alpha);
+        // One ink hairline and a much quieter bronze companion. Extend only
+        // the outer rule a few points into a mitred corner accent.
+        if (inset < 9.0 && b.z > 0.0) {
+            float2 e = min(p,chart-p);
+            float atCorner = 1.0-smoothstep(3.5,7.8,max(e.x,e.y));
+            float ink = folioRule(inset-1.25,0.27,aa);
+            float bronze = folioRule(inset-3.18,0.18+0.08*atCorner,aa);
+            float elbow = atCorner*folioRule(inset-5.1,0.30,aa);
+            sheet = mix(sheet,float3(0.29,0.225,0.155),ink*0.81*b.z);
+            sheet = mix(sheet,float3(0.54,0.374,0.17),max(bronze*0.64,elbow*0.80)*b.z);
+            sheet *= 1.0 - 0.11*b.z*(1.0-smoothstep(0.0,0.92,inset));
+        }
+        return float4(sheet,1.0);
     }
 
     // v20.0.0（M1-03）：纯 Metal GPU Instanced 军牌管线（64B 16 字节对齐 SpriteInstance，每军团单实例 6 顶点硬件展开，CPU→GPU 上传量直降 6×！）

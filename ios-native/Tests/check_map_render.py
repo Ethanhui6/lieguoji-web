@@ -1096,19 +1096,56 @@ func testHarbours() {
     print("PASS harbour fade and landmark clearance, retained labels and stable anchors", samples, "plus 4061 zoom steps and 1024 unit tints")
 }
 testHarbours()
-func testRollers() {
-    for shape: (Float, Float) in [(1600,900),(2048,1024),(320,320),(650,1300)] {
-        for step in 1...1600 {
-            let s = Float(step)/100
-            let a = ScrollMountLayout.bands(width: shape.0, height: shape.1, scale: s)
-            precondition(a.x > a.y && a.w > a.y+a.z && a.x*s <= 23.001)
-            precondition(a.x <= shape.0*0.055 && a.y+a.z <= shape.1*0.055)
+func testFolio() {
+    typealias Paper = ScrollMountLayout
+    for vp: (width: Double, height: Double) in [(390,844),(844,390),(320,568),(1024,1366)] {
+        let screen = SIMD2(Float(vp.width), Float(vp.height))
+        for shape: (width: Double, height: Double) in [(1600,900),(2048,1024),(320,320),(650,1300)] {
+            let w = Float(shape.width), h = Float(shape.height)
+            let fit = MapCamera.fit(map: shape, viewport: vp)
+            func paper(_ pose: MapCamera, _ decorated: Bool = true) -> SIMD4<Float> {
+                Paper.bands(width: w, height: h, camera: pose, viewport: screen, decorated: decorated)
+            }
+            let full = paper(fit)
+            let outside = (screen - SIMD2(w,h) * Float(fit.scale)) * 0.5 - SIMD2(full.x,full.y)
+            precondition(abs(outside.x - 5.5) < 0.001 && abs(outside.y - 5.5) < 0.001)
+            precondition(full.z == 1 && full.w == 1 && paper(fit,false).z == 0)
+            var last: Float = 1
+            for i in 1...400 {
+                var pose = fit
+                pose.scale = Double(i) * max(vp.width / shape.width, vp.height / shape.height) / 200
+                let leaf = paper(pose)
+                let margin = Paper.margin(width: w, height: h, scale: pose.scale, viewport: vp, decorated: true)
+                precondition(leaf.x >= 0 && leaf.y >= 0 && leaf.z >= 0 && leaf.z <= last && last - leaf.z < 0.01)
+                precondition(margin * pose.scale <= 15.501)
+                if i >= 345 { precondition(leaf == .zero && margin == 0) }
+                last = leaf.z
+            }
+            for pose in [fit, fit.oriented(heading: 0.63, pitch: 0.55).panned(dx: 11, dy: -9)] {
+                let leaf = paper(pose)
+                for x in [0.0, vp.width] {
+                    for y in [0.0, vp.height] {
+                        let corner = pose.toWorld(x: x, y: y, viewport: vp)
+                        precondition(max(-corner.x, corner.x-shape.width) * pose.scale <= Double(leaf.x)+5.501)
+                        precondition(max(-corner.y, corner.y-shape.height) * pose.scale <= Double(leaf.y)+5.501)
+                    }
+                }
+                for xy in [(-0.01,0.0), (0,-0.01), (shape.width+0.01,0), (0,shape.height+0.01), (shape.width/2,shape.height/2)] {
+                    let p = pose.toScreen(x: xy.0, y: xy.1, viewport: vp)
+                    let anchor = MapPressAnchor(screen: CGPoint(x: p.x, y: p.y), camera: pose, viewport: vp)!
+                    let inside = Paper.contains(x: anchor.world.x, y: anchor.world.y, width: w, height: h)
+                    precondition(inside == (xy.0 == shape.width/2))
+                }
+            }
+            precondition(!Paper.contains(x: shape.width, y: 0, width: w, height: h))
+            precondition(!Paper.contains(x: 0, y: shape.height, width: w, height: h))
+            precondition(!Paper.contains(x: .nan, y: 0, width: w, height: h))
+            precondition(Paper.bands(width: .nan, height: h, camera: fit, viewport: screen, decorated: true) == .zero)
         }
     }
-    precondition(ScrollMountLayout.bands(width: .nan, height: 40, scale: 1) == .zero)
-    print("PASS 6400 scroll layouts at four aspect ratios")
+    print("PASS 6400 folio zoom samples, portrait/landscape, tilted corners and paper hit exclusion")
 }
-testRollers()
+testFolio()
 testUpdates()
 testRanks()
 testRoleBatches()

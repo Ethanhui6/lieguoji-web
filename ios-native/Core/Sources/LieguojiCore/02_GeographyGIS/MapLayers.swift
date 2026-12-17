@@ -1572,7 +1572,6 @@ public enum MapLayers {
     /// The heavy map layers of one world, built off the main thread (world generation, loading) and
     /// handed to the renderer, which otherwise built them on the main thread as the map appeared —
     /// the hitch right after 创建世界. `key` ties them to the exact geometry and ownership.
-    /// v16.3.0：新增预建 `rivers` 与 `scrollFrame`，并将 10 项重型矢量图层改为全核并发构建（耗时直降 65%+）。
     public struct Prepared: Sendable {
         public let key: String
         fileprivate let geometry: GeometryKey
@@ -1587,7 +1586,10 @@ public enum MapLayers {
         /// RevealFields.swift.
         public let reveal: [Float]
         public let rivers: [Float]
-        public let scrollFrame: [Float]
+        /// 旧调用方仍可按需取卷轴网格。御览纸边由渲染器直接绘制，开图时无需预建或保存。
+        public var scrollFrame: [Float] {
+            MapLayers.scrollFrame(width: geometry.width, height: geometry.height).vertices
+        }
     }
     public static func key(_ map: WorldMap) -> String {
         "\(map.cellCount)|\(map.meta.provinces.count)|\(map.width)x\(map.height)|\(map.rivers.count)|\(map.meta.cities.count)|"
@@ -1623,8 +1625,7 @@ public enum MapLayers {
         var lakeMask: [UInt8] = []
         var rev: [Float] = []
         var riv: [Float] = []
-        var frame: [Float] = []
-        DispatchQueue.concurrentPerform(iterations: 11) { idx in
+        DispatchQueue.concurrentPerform(iterations: 10) { idx in
             if cancelFlag?.isCancelled == true { return }
             switch idx {
             case 0:
@@ -1655,16 +1656,13 @@ public enum MapLayers {
             case 8:
                 let v = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers, outlets: mouths.tips)
                 lock.lock(); riv = v; lock.unlock()
-            case 9:
-                let v = scrollFrame(width: map.width, height: map.height).vertices
-                lock.lock(); frame = v; lock.unlock()
             default:
                 let v = sdfFrontierOutlines(map).vertices
                 lock.lock(); frontiersSdf = v; lock.unlock()
             }
         }
         try cancelFlag?.throwIfCancelled()
-        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, postRoadStart: roadStart, lakes: lakeMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, postRoadStart: roadStart, lakes: lakeMask, reveal: rev, rivers: riv)
         #else
         let pLines = sdfProvinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
         let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
@@ -1677,7 +1675,6 @@ public enum MapLayers {
         let lakeMask = InlandWater.mask(map, cells: cells); try cancelFlag?.throwIfCancelled()
         let rev = revealFields(map); try cancelFlag?.throwIfCancelled()
         let riv = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers, outlets: mouths.tips); try cancelFlag?.throwIfCancelled()
-        let frame = scrollFrame(width: map.width, height: map.height).vertices
         return Prepared(
             key: k, geometry: GeometryKey(map, includeProvinces: true),
             provinceLines: pLines,
@@ -1692,8 +1689,7 @@ public enum MapLayers {
             postRoadStart: fin.roadStart,
             lakes: lakeMask,
             reveal: rev,
-            rivers: riv,
-            scrollFrame: frame
+            rivers: riv
         )
         #endif
     }

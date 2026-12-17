@@ -113,56 +113,54 @@ enum HarbourDetail {
     }
 }
 
-/// 装裱位于画心外。短边决定远景的卷径，近景限制到 23 点，避免放大成一堵墙。
+/// Paper measurements are in view points. The chart keeps its own unmodified projection.
 struct ScrollMountLayout {
-    static func bands(width: Float, height: Float, scale: Float) -> SIMD4<Float> {
-        guard width.isFinite, height.isFinite, scale.isFinite, min(width, height, scale) > 0 else { return .zero }
-        let unit = min(width, height)
-        let roller = min(unit * 0.051, 23 / scale)
-        let silk = roller * 0.64
-        let cap = roller * 0.38
-        return SIMD4(roller, silk, cap, roller * 1.96)
+    private static func visibility(width: Float, height: Float, scale: Float, viewport: SIMD2<Float>) -> Float {
+        guard width.isFinite, height.isFinite, scale.isFinite, viewport.x.isFinite, viewport.y.isFinite,
+              min(width, height, scale, viewport.x, viewport.y) > 0 else { return 0 }
+        let cover = max(viewport.x / width, viewport.y / height)
+        let t = max(0, min(1, (scale / cover - 0.86) / 0.86))
+        return 1 - t * t * (3 - 2 * t)
     }
-}
 
-final class ScrollTextures: @unchecked Sendable {
-    struct Set {
-        let silk: MTLTexture
-        let roller: MTLTexture
-        let corner: MTLTexture
-        let readyAt: CFTimeInterval
+    /// xy = paper extending past each map edge. z = ruling. w = overall reveal.
+    /// Any surplus height on a portrait phone belongs to the unfolded leaf.
+    static func bands(width: Float, height: Float, camera: MapCamera, viewport: SIMD2<Float>, decorated: Bool) -> SIMD4<Float> {
+        guard camera.isValid, width.isFinite, height.isFinite, viewport.x.isFinite, viewport.y.isFinite,
+              min(width, height, viewport.x, viewport.y) > 0 else { return .zero }
+        // Measure the actual four corners in the plane of the tilted chart.
+        // Include an off-centre landing during a focus or pinch transition.
+        let half = camera.halfExtents(width: Double(viewport.x), height: Double(viewport.y))
+        let scale = Float(camera.scale)
+        let span = SIMD2(Float(half.x), Float(half.y)) * (2 * scale)
+        let show = visibility(width: width, height: height, scale: scale, viewport: span)
+        let drift = SIMD2(abs(Float(camera.centerX) - width * 0.5), abs(Float(camera.centerY) - height * 0.5))
+        let space = (span - SIMD2(width, height) * scale) * 0.5 + drift * scale
+        let inset = 5.5 * show
+        let rim = 10 * show
+        return SIMD4(max(rim, space.x - inset), max(rim, space.y - inset), decorated ? show : 0, show)
     }
-    let lock = NSLock()
-    var art: Set?
-    func current() -> Set? {
-        lock.lock()
-        defer { lock.unlock() }
-        return art
+
+    /// The previous fixed world margin could reveal 884 points of desk at 34x.
+    /// Keep the pan allowance small in screen points and retire it close up.
+    static func margin(width: Float, height: Float, scale: Double, viewport: (width: Double, height: Double),
+                       decorated: Bool) -> Double {
+        let show = visibility(width: width, height: height, scale: Float(scale),
+                              viewport: SIMD2(Float(viewport.width), Float(viewport.height)))
+        guard show > 0 else { return 0 }
+        return min(decorated ? 26 : 12, Double(show) * (decorated ? 15.5 : 8) / scale)
     }
-    init(device: MTLDevice) {
-        // 随共享管线只准备一次，绝不在捏合或拖动手势里解码图片。
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let loader = MTKTextureLoader(device: device)
-            func load(_ name: String) -> MTLTexture? {
-                guard let path = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art")
-                        ?? Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
-                return try? loader.newTexture(URL: path, options: [.SRGB: false, .generateMipmaps: true])
-            }
-            guard let silk = load("scroll-border-h"), let roller = load("scroll-roller-v"),
-                  let corner = load("scroll-corner"), let self else { return }
-            let set = Set(silk: silk, roller: roller, corner: corner, readyAt: CACurrentMediaTime())
-            self.lock.lock()
-            self.art = set
-            self.lock.unlock()
-        }
+
+    static func contains(x: Double, y: Double, width: Float, height: Float) -> Bool {
+        width.isFinite && height.isFinite && x >= 0 && y >= 0 && x < Double(width) && y < Double(height)
     }
 }
 
 /// Single-pass Metal map renderer:
 /// sea texture → land cells (1-multiply seasonal tint) → war ink wash & flip sweep →
 /// province lines → rivers → ornaments / relief → state borders → city/fort/port icons →
-/// carved-lacquer armies & fleets → parchment multiply → precomputed geometric antique scroll mount.
-/// Zero offscreen render targets, zero per-pixel noise/SDF heaters, zero dead pipelines.
+/// carved-lacquer armies & fleets → parchment multiply → four outer paper bands.
+/// No offscreen render targets or framing textures.
 final class MapRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -447,9 +445,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var formationBasis = SIMD4<Double>.zero
 
 
-    let deskPipeline: MTLRenderPipelineState
     let mountPipeline: MTLRenderPipelineState
-    let mountTextures: ScrollTextures
     let seaPipeline: MTLRenderPipelineState
     let reliefTilePipeline: MTLRenderPipelineState
     let proceduralReliefPipeline: MTLRenderPipelineState
@@ -846,8 +842,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var seaSurface = SeaSurface()
     var shorePacked = false
     var coastRefined = false
-    /// 画心之外的薄纸镶边。
-    var scrollFrameMesh: (buffer: MTLBuffer, count: Int)?
     var sea: MTLTexture?
     let parchment: MTLTexture?
     let paperDetail: MTLTexture?
@@ -917,9 +911,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let borderSdfPipeline: MTLRenderPipelineState
         let gpuLandmarkPipeline: MTLRenderPipelineState
         let palaceAssets: PalaceAssets?
-        let deskPipeline: MTLRenderPipelineState
         let mountPipeline: MTLRenderPipelineState
-        let mountTextures: ScrollTextures
         let seaPipeline: MTLRenderPipelineState
         let reliefTilePipeline: MTLRenderPipelineState
         let proceduralReliefPipeline: MTLRenderPipelineState
@@ -1201,9 +1193,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         pipeline: try pipeline("palaceVertex", "palaceFragment", .alpha),
                         studyPipeline: try pipeline("studyVertex", "studyFragment", .alpha)
                     ),
-                    deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
-                    mountPipeline: try pipeline("mountVertex", "mountFragment", .alpha),
-                    mountTextures: ScrollTextures(device: device),
+                    mountPipeline: try pipeline("mountVertex", "mountFragment", .none),
                     seaPipeline: try pipeline("waterVertex", "seaFragment", .none),
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
                     proceduralReliefPipeline: try pipeline("seaVertex", "proceduralReliefFragment", .multiply),
@@ -1269,9 +1259,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         borderSdfPipeline = assets.borderSdfPipeline
         gpuLandmarkPipeline = assets.gpuLandmarkPipeline
         palaceAssets = assets.palaceAssets
-        deskPipeline = assets.deskPipeline
         mountPipeline = assets.mountPipeline
-        mountTextures = assets.mountTextures
         seaPipeline = assets.seaPipeline
         reliefTilePipeline = assets.reliefTilePipeline
         proceduralReliefPipeline = assets.proceduralReliefPipeline
@@ -1352,11 +1340,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         coastRefined = !map.coast.isEmpty
         seaMask = ready?.sea ?? MapLayers.waterlines(map)
         lakeMask = ready?.lakes ?? InlandWater.mask(map)
-        if let readyFrame = ready?.scrollFrame, !readyFrame.isEmpty {
-            scrollFrameMesh = buffer(readyFrame, stride: 6)
-        } else {
-            scrollFrameMesh = buffer(MapLayers.scrollFrame(width: map.width, height: map.height).vertices, stride: 6)
-        }
         uploadSea()
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
@@ -1601,7 +1584,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         ruinKey.removeAll(keepingCapacity: false)
         shownPrecincts.removeAll(keepingCapacity: false)
         precinctIndex.removeAll(keepingCapacity: false)
-        scrollFrameMesh = nil
         route = nil
         simDaysPerSecond = 0
         combatClock = WeatherClock()

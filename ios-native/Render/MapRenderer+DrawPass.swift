@@ -306,15 +306,6 @@ extension MapRenderer {
         }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
 
-        // 只有露出画心外缘时才绘制背景。
-        if deskVisible {
-            encoder.setScissorRect(fullScissor)
-            encoder.setRenderPipelineState(deskPipeline)
-            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-        }
-
         func quad(_ texture: MTLTexture?, _ pipeline: MTLRenderPipelineState, x: Float, y: Float, width: Float, height: Float, seaPass: Bool = false) {
             guard let texture else { return }
             var q = QuadUniforms(origin: SIMD2(x, y), size: SIMD2(width, height))
@@ -916,28 +907,18 @@ extension MapRenderer {
             }
         }
 
-        // 7. 边框全部位于画心之外，画心铺满时跳过。
-        encoder.setScissorRect(fullScissor)
-        if deskVisible && (display.scrollMount ?? display.darkEdges) {
-            if let art = mountTextures.current(), let sampler {
-                var bands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, scale: u.scale)
-                let fade = UIAccessibility.isReduceMotionEnabled ? Float(1) : min(1, max(0, Float((frameTime - art.readyAt) / 0.18)))
-                if fade < 1 { colored(scrollFrameMesh, alpha: 1 - fade) }
-                u.alpha = fade
-                encoder.setRenderPipelineState(mountPipeline)
-                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-                encoder.setVertexBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
-                encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
-                encoder.setFragmentTexture(art.silk, index: 0)
-                encoder.setFragmentTexture(art.roller, index: 1)
-                encoder.setFragmentTexture(art.corner, index: 2)
-                encoder.setFragmentSamplerState(sampler, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6 * 120, instanceCount: 4)
-                u.alpha = 1
-            } else {
-                colored(scrollFrameMesh)
-            }
+        // Cover the four exterior regions once, after all map detail. An opaque
+        // leaf prevents tilted or oversized marks from bleeding into its margin.
+        if deskVisible {
+            var bands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
+                viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)
+            encoder.setScissorRect(fullScissor)
+            if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+            encoder.setRenderPipelineState(mountPipeline)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
         }
 
         encoder.endEncoding()

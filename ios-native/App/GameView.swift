@@ -907,9 +907,6 @@ private struct GameHudCanvas: View {
             .onChange(of: hudVisible && !hiddenByMode, initial: true) { _, shown in
                 controller.labelHUDVisible = shown
             }
-            .overlay {
-                GameInkVignette(landscape: landscape, hidden: wallpaper || !hudVisible)
-            }
             .task {
                 guard ShotTour.on else { return }
                 await ShotTour.play(model, show: onTourShow, views: { viewsOpen = $0 })
@@ -1048,32 +1045,6 @@ private struct GameHudCanvas: View {
             .animation(reduceMotion ? GiltMotion.fade : Motion.panel, value: controller.reveal >= 1)
     }
 }
-
-private struct GameInkVignette: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let landscape: Bool
-    let hidden: Bool
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(
-                colors: [GiltTokens.Palette.canvas.opacity(landscape ? 0.30 : 0.42), GiltTokens.Palette.canvas.opacity(0.08), Color.clear],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: landscape ? 56 : 108)
-            Spacer()
-            LinearGradient(
-                colors: [Color.clear, GiltTokens.Palette.canvas.opacity(0.08), GiltTokens.Palette.canvas.opacity(landscape ? 0.24 : 0.38)],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: landscape ? 40 : 122)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .opacity(hidden ? 0 : 1)
-        .animation(reduceMotion ? GiltMotion.fade : GameView.hudSpring, value: hidden)
-    }
-}
-
 
 private struct GameWallpaperOverlay: View {
     let onDismiss: () -> Void

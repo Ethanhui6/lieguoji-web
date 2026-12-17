@@ -130,7 +130,11 @@ struct MapView: UIViewRepresentable {
         }
         private var lastAppearanceKey: (mode: MapMode, highlight: Int?, relations: [Int: UInt32], fills: [RGB]?, view: String)?
         private var lastBorderWide: Set<Int> = []
-        private var scrollEdgeMargin: Double { (controller.display.scrollMount ?? controller.display.darkEdges) ? 26 : 12 }
+        private func pageMargin(at scale: Double) -> Double {
+            ScrollMountLayout.margin(width: map.width, height: map.height, scale: scale, viewport: viewport,
+                                     decorated: controller.display.scrollMount ?? controller.display.darkEdges)
+        }
+        private var scrollEdgeMargin: Double { pageMargin(at: gestureCamera.scale) }
         private var panning = false
         private weak var mapPan: UIPanGestureRecognizer?
         private var gestureHandoff = GestureHandoff()
@@ -913,9 +917,26 @@ struct MapView: UIViewRepresentable {
             // than 12 seconds. Retire exactly the outstanding automatic request.
             if let id = controller.directorFocusID, controller.focusPoint?.id == id { focusPointID = id }
         }
+        // The margin belongs to the sheet, never to a province or a sea cell.
+        // Use the displayed pose, including pitch and rotation, before any
+        // proximity hit (even if a badge would extend beyond the chart).
+        private func chartPoint(at p: CGPoint) -> (x: Double, y: Double)? {
+            guard let origin = MapPressAnchor(screen: p, camera: camera, viewport: viewport),
+                  ScrollMountLayout.contains(x: origin.world.x, y: origin.world.y,
+                                             width: map.width, height: map.height) else { return nil }
+            return (origin.world.x, origin.world.y)
+        }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Continuous camera gestures can span the two blank leaves on a
+            // portrait phone. Editing and picking must start on the actual map.
+            let editing = g is UIPanGestureRecognizer &&
+                (controller.terrainBrush || controller.paintNation != nil || controller.boxSelecting)
+            if editing || g is UITapGestureRecognizer || g is UIRotationGestureRecognizer {
+                guard let mtk, chartPoint(at: touch.location(in: mtk)) != nil else { return false }
+            }
             if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
                 pressStart = capturePress(at:touch.location(in:mtk))
+                guard pressStart != nil else { return false }
             }
             // Any new touch stops a fling or a camera animation, as in Maps, and defers director cruise.
             yieldDirectorToTouch()
@@ -1317,7 +1338,7 @@ struct MapView: UIViewRepresentable {
             let prevCam = renderer.camera
             var c = camera.isValid ? camera : MapCamera.cover(map: mapSize, viewport: vp)
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
-            let clamped = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
+            let clamped = c.clamped(map: mapSize, viewport: vp, margin: pageMargin(at: c.scale))
             renderer.camera = clamped
             updateLens(for: renderer, viewport: vp)
             if mapFrozenForSheet {
@@ -1386,7 +1407,11 @@ struct MapView: UIViewRepresentable {
         private func boxSelect(_ g: UIPanGestureRecognizer) {
             guard let mtk else { return }
             let p = g.location(in: mtk)
-            guard p.x.isFinite && p.y.isFinite else { return }
+            guard chartPoint(at: p) != nil, g.state != .cancelled, g.state != .failed else {
+                boxLayer.path = nil
+                if g.state != .changed { boxStart = nil }
+                return
+            }
             switch g.state {
             case .began: boxStart = p
             case .changed:
@@ -1511,7 +1536,7 @@ struct MapView: UIViewRepresentable {
             if controller.terrainBrush && !pinching && g.numberOfTouches <= 1 {
                 let p = g.location(in: mtk)
                 if g.state == .ended || g.state == .cancelled || g.state == .failed { showBrush(at: nil); controller.onTerrainStrokeEnd?(); return }
-                let w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
+                guard let w = chartPoint(at: p) else { showBrush(at: nil); return }
                 showBrush(at: p)
                 controller.onTerrainStroke?(w.x, w.y)
                 return
@@ -1523,7 +1548,7 @@ struct MapView: UIViewRepresentable {
                     if controller.editorMap != nil { controller.onTerrainStrokeEnd?() }
                     return
                 }
-                let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
+                guard let w = chartPoint(at: g.location(in: mtk)) else { return }
                 if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 {
                     let province = Int(map.province[cell])
                     if province != lastPainted { lastPainted = province; selection.selectionChanged(); controller.onPaint?(province, SIMD2(w.x, w.y)) }
@@ -1624,14 +1649,14 @@ struct MapView: UIViewRepresentable {
         @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
-            guard p.x.isFinite && p.y.isFinite else { return }
+            guard chartPoint(at: p) != nil else { return }
             impact.impactOccurred()
             zoom(by: 2, around: p)
         }
         @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
-            guard p.x.isFinite && p.y.isFinite else { return }
+            guard chartPoint(at: p) != nil else { return }
             zoom(by: 0.5, around: p)
         }
         /// A long press ends as a tap too: that tap is not a selection.
@@ -1673,7 +1698,7 @@ struct MapView: UIViewRepresentable {
             let inspection = settlementInspection
             guard let origin = MapPressAnchor(screen:point,camera:inspection.camera,viewport:viewport) else { return nil }
             let w = origin.world
-            guard w.x >= 0, w.y >= 0, w.x < Double(map.width), w.y < Double(map.height) else { return nil }
+            guard ScrollMountLayout.contains(x: w.x, y: w.y, width: map.width, height: map.height) else { return nil }
             // 图框内没有命中地块的水面也能标注、移近和查港。
             let land = picker.cell(atX: Float(w.x), y: Float(w.y)).flatMap { cell -> Int? in
                 guard map.province.indices.contains(cell), map.isLand(cell) else { return nil }
@@ -1736,7 +1761,8 @@ struct MapView: UIViewRepresentable {
         @objc private func handleTap(_ g: UITapGestureRecognizer) {
             guard worldID == controller.activeWorldID, controller.interactive, let mtk else { return }
             if pressing || controller.replayLocked { return }
-            let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
+            let p = g.location(in: mtk)
+            guard let w = chartPoint(at: p) else { return }
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
             var province: Int?
             var tappedWasteland = false
@@ -1903,7 +1929,7 @@ struct MapView: UIViewRepresentable {
             t.scale = min(bounds.upperBound, max(bounds.lowerBound, t.scale))
             let source = zoomAnchor == nil ? camera : gestureCamera
             let start = source.isValid ? source : MapCamera.cover(map: mapSize, viewport: viewport)
-            let end = t.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+            let end = t.clamped(map: mapSize, viewport: viewport, margin: pageMargin(at: t.scale))
             if UIAccessibility.isReduceMotionEnabled {
                 stopMotion()
                 pendingCamera = nil

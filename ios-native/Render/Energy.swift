@@ -263,3 +263,89 @@ enum Energy {
         }
     }
 }
+
+/// Hysteretic render-scale controller that prevents distracting sharpness
+/// oscillation when thermal state hovers near a boundary. Never changes
+/// drawable scale mid-gesture; requires sustained heat to step down and a
+/// longer cool dwell before stepping back up.
+struct ThermalScalePolicy: Equatable, Sendable {
+    static let seriousDownDwell: Double = 4.0
+    static let criticalDownDwell: Double = 1.5
+    static let recoverUpDwell: Double = 12.0
+    static let minDelta: Double = 0.04
+
+    private(set) var currentScale: Double = 0
+    private var lastBase: Double = 0
+    private var lastAutoCool: Bool = true
+    private var pendingTarget: Double?
+    private var pendingSince: Double?
+
+    static func targetScale(preferred: Double, deviceScale: Double, thermalLevel: Int, autoCool: Bool) -> Double {
+        let safeDevice = deviceScale.isFinite && deviceScale >= 1 ? min(4.0, deviceScale) : 2.0
+        let safePref = preferred.isFinite && preferred >= 1 ? preferred : safeDevice
+        let full = max(1.0, min(safeDevice, safePref))
+        guard autoCool else { return full }
+        let heat = max(0, min(3, thermalLevel))
+        switch heat {
+        case 0, 1:
+            return full
+        case 2:
+            return min(full, max(1.25, (full * 0.84 * 20).rounded() / 20))
+        default:
+            return min(full, max(1.10, (full * 0.72 * 20).rounded() / 20))
+        }
+    }
+
+    mutating func evaluate(
+        preferred: Double,
+        deviceScale: Double,
+        thermalLevel: Int,
+        interactive: Bool,
+        autoCool: Bool,
+        at now: Double
+    ) -> Double {
+        let base = Self.targetScale(preferred: preferred, deviceScale: deviceScale, thermalLevel: 0, autoCool: false)
+        let desired = Self.targetScale(preferred: preferred, deviceScale: deviceScale, thermalLevel: thermalLevel, autoCool: autoCool)
+
+        // First sample or explicit player quality / display-scale / autoCool change applies immediately.
+        if currentScale <= 0 || abs(base - lastBase) >= 0.01 || autoCool != lastAutoCool {
+            lastBase = base
+            lastAutoCool = autoCool
+            currentScale = desired
+            pendingTarget = nil
+            pendingSince = nil
+            return currentScale
+        }
+
+        // Never reallocate the Metal drawable scale mid-gesture.
+        guard !interactive, now.isFinite else {
+            return currentScale
+        }
+
+        if abs(desired - currentScale) < Self.minDelta {
+            pendingTarget = nil
+            pendingSince = nil
+            return currentScale
+        }
+
+        let steppingDown = desired < currentScale
+        let requiredDwell: Double
+        if steppingDown {
+            requiredDwell = thermalLevel >= 3 ? Self.criticalDownDwell : Self.seriousDownDwell
+        } else {
+            requiredDwell = Self.recoverUpDwell
+        }
+
+        if let prev = pendingTarget, abs(prev - desired) < Self.minDelta, let since = pendingSince, now >= since {
+            if now - since >= requiredDwell {
+                currentScale = desired
+                pendingTarget = nil
+                pendingSince = nil
+            }
+        } else {
+            pendingTarget = desired
+            pendingSince = now
+        }
+        return currentScale
+    }
+}

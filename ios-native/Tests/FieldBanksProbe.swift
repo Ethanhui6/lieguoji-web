@@ -16,6 +16,12 @@ import LieguojiCore
         let tip = plains.vertices.filter { $0.paint.y == 3 }
         let ends = Set(tip.map { P($0.site.x,$0.site.y) })
         precondition(ends.count == 2 && ends.reduce(P.zero,+)/2 == wet.intake!)
+        for seed: Float in [0,0.25,0.5,0.75,1] {
+            let route = (0...64).map { LandscapePlots.feederOffset(at:Float($0)/64,soil:seed) }
+            precondition(route.first == 0 && route.last == 0)
+            precondition(abs(route[16]) > 0.09 && route[16]*route[48] < 0)
+            precondition(route.allSatisfy { abs($0)+0.12 <= 0.39 })
+        }
         let visible = ViewportBackingCachePlanner(tiles:plains.tiles.map { ($0.bounds,$0.range) })
         let left = CGRect(x:30,y:30,width:50,height:50)
         precondition(visible.visibleRanges(in:left) == [0..<6])
@@ -122,11 +128,10 @@ import LieguojiCore
                 }
                 let dx = SIMD2(cos(site.w),sin(site.w))*site.z
                 let dy = SIMD2(-dx.y,dx.x)
-                for u: Float in [-1.14,1.14] {
-                    for v: Float in [-0.94,0.94] {
-                        let q = p + dx*u + dy*v
-                        precondition(picker.cell(atX:q.x,y:q.y) == cell)
-                    }
+                for i in 0..<16 {
+                    let a = Float(i)*Float.pi/8
+                    let q = p + dx*(1.44*cos(a)) + dy*(1.44*sin(a))
+                    precondition(picker.cell(atX:q.x,y:q.y) == cell)
                 }
                 if let intake = plots.fieldIntakes[p] {
                     let direction = intake-p, reach = hypot(direction.x,direction.y)
@@ -135,6 +140,11 @@ import LieguojiCore
                     let tip = p + dy*(reach/site.z)
                     precondition(hypot(tip.x-intake.x,tip.y-intake.y) < 0.001)
                     precondition(picker.cell(atX:intake.x,y:intake.y) == cell)
+                    for j in 1..<16 {
+                        let t = Float(j)/16
+                        let q = p + direction*t + dx*LandscapePlots.feederOffset(at:t,soil:LandscapePlots.soilSeed(p))
+                        precondition(picker.cell(atX:q.x,y:q.y) == cell)
+                    }
                 }
                 for road in map.cityRoads {
                     var links = [(road.start,road.crossing),(road.crossing,road.end)]

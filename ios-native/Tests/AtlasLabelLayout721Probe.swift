@@ -66,7 +66,56 @@ import Foundation
         return placed
     }
 
+    // Portrait previews: a crowded island chain, central Europe and a world
+    // map with long names. Approximate screen dots exercise layout, not geography.
+    private static func overviewSpacing() {
+        let view = CGRect(x: 0, y: 0, width: 390, height: 610)
+        let scenarios: [(String, CGFloat, [(Int,Int)])] = [
+            ("Japan", 390, [(190,375),(201,367),(205,380),(221,364),(178,368),(246,337),(255,304),
+                            (263,252),(253,346),(154,383),(131,385),(119,403),(108,383),(74,397),
+                            (61,418),(52,454),(70,376),(218,328),(207,402),(187,410)]),
+            ("Europe", 250, [(200,308),(229,297),(153,327),(133,310),(179,326),(198,339),(222,342),
+                             (196,364),(180,284),(197,260),(225,262),(241,277),(266,274),(278,326),
+                             (291,316),(259,347),(253,395),(317,372),(164,375),(108,386),(78,344)]),
+            ("World", 190, [(118,252),(206,249),(180,273),(199,270),(224,269),(248,241),(268,280),
+                            (293,260),(325,259),(343,276),(302,300),(328,326),(353,354),(225,341),
+                            (204,300),(146,329),(140,357),(102,287),(77,275),(71,245)])
+        ]
+        for (name, height, points) in scenarios {
+            let paper = CGRect(x:0, y:view.midY-height/2, width:view.width, height:height)
+            let spacing = AtlasSiteLabels.Spacing(visibleMap:paper, zoom:1, islandChain:name == "Japan")
+            let close = AtlasSiteLabels.Spacing(visibleMap:view, zoom:4, islandChain:name == "Japan")
+            let dots = points.map { CGPoint(x:$0.0,y:$0.1) }
+            func place(_ budget: AtlasSiteLabels.Spacing?) -> [Int] {
+                var layout = AtlasSiteLabels.Layout(in:view, spacing:budget)
+                for (i,dot) in dots.enumerated() {
+                    let r: CGFloat = i == 0 ? 8.3 : 4.15
+                    layout.reserve(CGRect(x: dot.x-r, y:dot.y-r, width:r*2, height:r*2))
+                }
+                var placed = [Int](), boxes = [CGRect]()
+                for (i,dot) in dots.enumerated() {
+                    let width: CGFloat = name == "Japan" ? 26 : (i % 3 == 0 ? 60 : 36)
+                    guard let rect = layout.place(at:dot, extent:CGSize(width:width,height:15), selected:i == 0) else { continue }
+                    if let budget {
+                        precondition(placed.allSatisfy { budget.separates(dot,dots[$0]) })
+                        let padded = rect.insetBy(dx:-2, dy:-1)
+                        precondition(view.contains(padded) && !boxes.contains { touches($0,padded) })
+                        boxes.append(padded.insetBy(dx:-budget.gap.width,dy:-budget.gap.height))
+                    }
+                    placed.append(i)
+                }
+                return placed
+            }
+            let original = place(nil), distant = place(spacing), detail = place(close)
+            precondition(distant.first == 0 && distant == place(spacing))
+            precondition(distant.count >= 3 && distant.count <= spacing.siteLimit && distant.count < original.count)
+            precondition(close.featureLimit > spacing.featureLimit && detail.count > distant.count)
+            print(name, "labels without spacing / overview / detail", original.count, distant.count, detail.count)
+        }
+    }
+
     static func main() {
+        overviewSpacing()
         narrowGap(selected: false)
         narrowGap(selected: true)
         for size in [CGSize(width: 320, height: 520), CGSize(width: 390, height: 710),

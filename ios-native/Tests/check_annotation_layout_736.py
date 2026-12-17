@@ -135,7 +135,21 @@ precondition(ink.overviewNationIndices == [0,2,5])
 ink.portraitOverview = .init(stage: .overview, nameLimit: 1)
 ink.projectNationRuns(camera: cam, viewport: portrait)
 precondition(ink.overviewNationIndices == [0])
-print("PASS HUD/clean map, rotated envelopes, national ownership, alias, clipping, priority and marker jitter")
+// Phone fit: a barely readable long name cannot block its sharper short name.
+// Enlarging switches to the full style only once, with hysteresis on reversal.
+ink.nationRuns = [run(0, "full", 48, rect(0, 0, 45), 30),
+                  run(0, "brief", 54, rect(0, 0, 30), 43)]
+func zoom(_ s: Double) -> Int {
+    ink.projectNationRuns(camera: MapCamera(centerX: 0, centerY: 0, scale: s), viewport: portrait)
+    precondition(ink.acceptedNations.count == 1)
+    return ink.acceptedNations[0].vertices.lowerBound
+}
+precondition(zoom(0.225) == 54)
+for i in 0..<120 { precondition(zoom(i.isMultiple(of: 2) ? 0.287 : 0.303) == 54) }
+precondition(zoom(0.34) == 48)
+for i in 0..<120 { precondition(zoom(i.isMultiple(of: 2) ? 0.287 : 0.303) == 48) }
+precondition(zoom(0.25) == 54)
+print("PASS HUD/clean map, rotated envelopes, ownership, full and compact title hysteresis, clipping and priority")
 """])
 with tempfile.TemporaryDirectory() as tmp:
     main = Path(tmp) / "main.swift"

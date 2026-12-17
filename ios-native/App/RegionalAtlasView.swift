@@ -861,7 +861,11 @@ struct RegionalAtlasView: View {
             return 54
         }()
         let bottomTrailingWidth: CGFloat = compact ? 204 : 216
-        var labels = AtlasSiteLabels.Layout(in: viewport)
+        let paper = CGRect(origin: origin, size: CGSize(width: scale * art.aspect, height: scale))
+        let visible = paper.intersection(viewport)
+        let spacing = AtlasSiteLabels.Spacing(visibleMap: visible, zoom: camera.zoom,
+                                              islandChain: scenario.region == .japanDetail)
+        var labels = AtlasSiteLabels.Layout(in: viewport, spacing: spacing)
         func reserveControl(_ part: Overlay, fallback: CGRect) {
             let frame = overlayFrames[part] ?? fallback
             labels.reserve(frame.insetBy(dx: -3, dy: -3))
@@ -939,23 +943,32 @@ struct RegionalAtlasView: View {
             }
         }
 
-        func placeLabel(_ name: String, at dot: CGPoint, color: Color, active: Bool = false) {
-            guard !name.isEmpty else { return }
-            let text = context.resolve(Text(name).font(Theme.caption).foregroundColor(color))
+        typealias Stock = GiltTokens.Folio
+        func paperSlip(_ rect: CGRect, active: Bool, secondary: Bool) {
+            let pad = rect.insetBy(dx: -2, dy: -1)
+            let slip = FolioSlip(cut: active ? 2 : 1.3).path(in: pad)
+            context.fill(slip, with: .color(Stock.sheet.opacity(active ? 1 : (secondary ? 0.84 : 0.92))))
+            if active { context.stroke(slip, with: .color(Stock.vermilion), lineWidth: 0.9) }
+        }
+        func placeLabel(_ site: AtlasDrawing.Site, at dot: CGPoint, active: Bool = false) {
+            guard !site.name.isEmpty, active || labels.canName(dot) else { return }
+            let important = site.isCapital && site.weight > 0
+            let points: CGFloat = active ? 14 : (important ? 13 : (site.isCapital ? 12 : 11.5))
+            let ink = active ? Stock.vermilion : Stock.ink.opacity(site.isCapital ? 1 : 0.90)
+            let text = context.resolve(Text(site.name).font(Theme.kai(points)).foregroundColor(ink))
             let extent = text.measure(in: CGSize(width: max(512, size.width), height: 128))
             guard let rect = labels.place(at: dot, extent: extent, selected: active) else { return }
-            let pad = rect.insetBy(dx: -2, dy: -1)
-            context.fill(Path(roundedRect: pad, cornerRadius: 3), with: .color(Theme.paperLight.opacity(0.88)))
+            paperSlip(rect, active: active, secondary: !site.isCapital)
             context.draw(text, in: rect)
         }
 
         // 1. 优先绘制当前点中的都城或据点铭牌
         if case .capital(let selCap) = selected, pins.indices.contains(selCap), viewport.contains(pins[selCap]) {
-            placeLabel(art.capitals[selCap].name, at: pins[selCap], color: Theme.ink, active: true)
+            placeLabel(art.capitals[selCap], at: pins[selCap], active: true)
         } else if case .anchor(let selAnc) = selected, art.anchors.indices.contains(selAnc) {
             let dot = screenPoint(art.anchors[selAnc].position)
             if viewport.contains(dot) {
-                placeLabel(art.anchors[selAnc].name, at: dot, color: Theme.ink, active: true)
+                placeLabel(art.anchors[selAnc], at: dot, active: true)
             }
         }
 
@@ -964,24 +977,22 @@ struct RegionalAtlasView: View {
             if selected == .capital(i) { continue }
             let dot = pins[i]
             guard viewport.contains(dot) else { continue }
-            placeLabel(art.capitals[i].name, at: dot, color: Theme.ink)
+            placeLabel(art.capitals[i], at: dot)
         }
 
         // 3. 放大后按权重与避让绘制可见剧本据点铭牌
         if showAnchorsNow {
             for (i, dot) in visibleAnchors {
                 if selected == .anchor(i) { continue }
-                placeLabel(art.anchors[i].name, at: dot, color: Theme.ink2)
+                placeLabel(art.anchors[i], at: dot)
             }
         }
 
         // 留给山川海域的余白在所有城点及铭牌之后确定。拉近时优先局部河湖、山口和海峡。
         guard let features, reliefReadyFor == art.source else { return }
         let frame = AtlasSiteLabels.FeatureFrame(width: features.key.width, height: features.key.height, aspect: art.aspect)
-        let paper = CGRect(origin: origin, size: CGSize(width: scale * art.aspect, height: scale))
-        let visible = paper.intersection(viewport)
         guard !visible.isNull else { return }
-        var remaining = min(16, max(3, Int(visible.width * visible.height / 17_000)))
+        var remaining = spacing.featureLimit
         func placeFeatures(_ entries: [RegionalFeatureLabels.Entry]) {
             for entry in entries {
                 guard remaining > 0 else { break }
@@ -990,13 +1001,12 @@ struct RegionalAtlasView: View {
                 guard visible.contains(center) else { continue }
                 let landform = entry.kind == .landform || entry.kind == .pass
                 let text = context.resolve(Text(entry.text).font(Theme.kai(entry.isMacro ? 12 : 11))
-                    .foregroundColor(landform ? Theme.ink2 : Theme.tealInk))
+                    .foregroundColor(landform ? Stock.ink.opacity(0.88) : Stock.ink))
                 let extent = text.measure(in: CGSize(width: max(512, size.width), height: 128))
                 let rect = CGRect(x: center.x - extent.width / 2, y: center.y - extent.height / 2,
                                   width: extent.width, height: extent.height)
                 guard visible.contains(rect), labels.reserveFeature(rect) else { continue }
-                let pad = rect.insetBy(dx: -2, dy: -1)
-                context.fill(Path(roundedRect: pad, cornerRadius: 3), with: .color(Theme.paperLight.opacity(0.88)))
+                paperSlip(rect, active: false, secondary: true)
                 context.draw(text, in: rect)
                 remaining -= 1
             }

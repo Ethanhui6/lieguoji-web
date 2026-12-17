@@ -77,7 +77,12 @@ final class MetalLabelRenderer {
             // mode == 2: 静态烘焙世界空间曲线国名，GPU 零 CPU 实时计算缩放渐显与 L3/L4 近景宣纸底纹柔化（#191）
             float rawPx = lv.zoomMeta.x * u.scale * p.nameScale;
             float minPx = lv.zoomMeta.y;
-            float fadeIn = clamp((rawPx - minPx) / 3.8, 0.0, 1.0);
+            // Country names at the phone's fit scale are often just 6–9 pt.
+            // Let the readable part of that range carry full ink. Rivers and
+            // mountain ranges retain their longer, quieter reveal.
+            bool nation = lv.extra.y > 2.125;
+            float fadeIn = nation ? smoothstep(minPx, minPx + 1.15, rawPx)
+                                  : clamp((rawPx - minPx) / 3.8, 0.0, 1.0);
             // L3/L4 缩近至州城细部时大国国名柔和隐退；进入近景沙盘都城视角（scale 10→20）时彻底淡化至 3% 轻水印，避免深墨压盖精雕屋顶
             float zoomSoft = rawPx > 46.0 ? max(0.18, 0.92 - (rawPx - 46.0) / 96.0) : 0.92;
             float dioramaFade = (1.0 - smoothstep(10.0, 20.0, u.scale)) * 0.97 + 0.03;
@@ -150,18 +155,20 @@ final class MetalLabelRenderer {
             float aspect = abs(in.extra.x);
             bool plate = in.extra.x > 0.0;
             float2 extent = float2(aspect, 1.0);
-            float radius = min(plate ? 0.46 : 0.85, aspect);
+            float radius = min(plate ? 0.30 : 0.85, aspect);
             float2 d = abs(in.uv * 2.0 - 1.0) * extent - extent + radius;
             float sd = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
             float aa = max(0.012, 0.65 * fwidth(sd));
             float a = (1.0 - smoothstep(-aa, aa, sd)) * aMaster;
-            float rim = plate ? smoothstep(-0.13, -0.025, sd) * (0.44 - 0.20 * in.uv.y) : 0.0;
-            return float4(mix(in.fill.rgb, float3(0.87, 0.75, 0.51), rim), a);
+            float rim = plate ? smoothstep(-0.105, -0.018, sd) * 0.43 : 0.0;
+            return float4(mix(in.fill.rgb, float3(0.49, 0.36, 0.19), rim), a);
         }
         float4 smp = atlas.sample(s, in.uv);
         // v15.0.0：屏幕空间导数自适应抗锯齿（fwidth），任意缩放倍率下皆锐利通透、零糊块！
         float fw = clamp(fwidth(smp.r) * 1.10, 0.05, 0.24);
-        float ink = smoothstep(0.42 - fw, 0.42 + fw, smp.r);
+        // Counter the loss of narrow Kai strokes in the smallest mip levels.
+        float threshold = in.extra.y > 2.125 ? 0.315 : (in.extra.y < 0.5 ? 0.365 : 0.42);
+        float ink = smoothstep(threshold - fw, threshold + fw, smp.r);
         float hfw = clamp(fwidth(smp.g) * 1.20, 0.07, 0.26);
         float halo = smoothstep(0.18 - hfw, 0.32 + hfw, smp.g) * min(1.0, in.extra.x * 1.12);
         float outA = max(ink, halo) * aMaster;
@@ -872,7 +879,7 @@ final class MetalLabelRenderer {
                 // A global map on a phone can shrink to 0.20×. Lift the old
                 // 25–40pt ceiling only where both axes of the interior permit.
                 let room = min(box.width * 10 * unit / width, box.height * 10 * unit / 1.05)
-                return max(size, min(44, size * 1.8, room * 0.90))
+                return max(size, min(52, size * 2.20, room))
             }
             let size = fittedEm(shown)
             let spine = makeSpine(box: box, unit: unit)
@@ -882,7 +889,7 @@ final class MetalLabelRenderer {
             let compact = !brief.isEmpty && brief != shown && brief.count < shown.count ? brief : ""
             let compactSize = compact.isEmpty ? size : fittedEm(compact)
             let fit = NationFit(owner: box.nation, brief: compact, briefEm: compactSize)
-            fresh.append((shown, box.x, box.y, size, box.angle ?? 0, spine, 5.8, fit))
+            fresh.append((shown, box.x, box.y, size, box.angle ?? 0, spine, 5.1, fit))
         }
         applyNationItems(fresh, animated: animated)
     }
@@ -1367,6 +1374,7 @@ final class MetalLabelRenderer {
             return (px, py, cos(ang), sin(ang))
         }
 
+        let textMode: Float = regional ? 2 : 2.25
         let firstVertex = scratchVerts.count
         var bounds: MapLODLayout.ScreenRect?
         var cursorS = startS
@@ -1402,10 +1410,10 @@ final class MetalLabelRenderer {
                     nationInk.append(WorldInk(box: box, em: effEm, minPx: minPx))
                 }
 
-                let v00 = LabelVertex(worldX: p00.0, worldY: p00.1, pxX: 0, pxY: 0, uvX: g.u0, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
-                let v10 = LabelVertex(worldX: p10.0, worldY: p10.1, pxX: 0, pxY: 0, uvX: g.u1, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
-                let v01 = LabelVertex(worldX: p01.0, worldY: p01.1, pxX: 0, pxY: 0, uvX: g.u0, uvY: g.v1, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
-                let v11 = LabelVertex(worldX: p11.0, worldY: p11.1, pxX: 0, pxY: 0, uvX: g.u1, uvY: g.v1, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: 2, worldEm: effEm, minPx: minPx)
+                let v00 = LabelVertex(worldX: p00.0, worldY: p00.1, pxX: 0, pxY: 0, uvX: g.u0, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: textMode, worldEm: effEm, minPx: minPx)
+                let v10 = LabelVertex(worldX: p10.0, worldY: p10.1, pxX: 0, pxY: 0, uvX: g.u1, uvY: g.v0, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: textMode, worldEm: effEm, minPx: minPx)
+                let v01 = LabelVertex(worldX: p01.0, worldY: p01.1, pxX: 0, pxY: 0, uvX: g.u0, uvY: g.v1, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: textMode, worldEm: effEm, minPx: minPx)
+                let v11 = LabelVertex(worldX: p11.0, worldY: p11.1, pxX: 0, pxY: 0, uvX: g.u1, uvY: g.v1, fillR: fillR, fillG: fillG, fillB: fillB, alpha: alpha, haloA: haloStrength, mode: textMode, worldEm: effEm, minPx: minPx)
 
                 scratchVerts.append(v00); scratchVerts.append(v10); scratchVerts.append(v01)
                 scratchVerts.append(v01); scratchVerts.append(v10); scratchVerts.append(v11)
@@ -1573,7 +1581,7 @@ final class MetalLabelRenderer {
                     emitCurvedWorldText(ln.text,
                         spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
                         worldEm: em * ln.emScale, minPx: item.minPoints,
-                        fillR: 0.130, fillG: 0.098, fillB: 0.071, alpha: item.alpha, haloStrength: 0.66)
+                        fillR: 0.105, fillG: 0.076, fillB: 0.052, alpha: item.alpha, haloStrength: 0.72)
                     guard scratchVerts.count > before else {
                         scratchVerts.removeSubrange(vertexStart...)
                         return false
@@ -1594,10 +1602,14 @@ final class MetalLabelRenderer {
                 return true
             }
             let base = st.em * nameScale
-            if !emit(item.text, em: base) { _ = emit(item.text, em: base * 0.79) }
+            if !emit(item.text, em: base) && !emit(item.text, em: base * 0.87) {
+                _ = emit(item.text, em: base * 0.72)
+            }
             if let fit = item.fit, !fit.brief.isEmpty {
-                let brief = min(base * 1.65, fit.briefEm * nameScale)
-                if !emit(fit.brief, em: brief) { _ = emit(fit.brief, em: brief * 0.79) }
+                let brief = fit.briefEm * nameScale
+                if !emit(fit.brief, em: brief) && !emit(fit.brief, em: brief * 0.87) {
+                    _ = emit(fit.brief, em: brief * 0.72)
+                }
             }
         }
         nationInk.removeAll(keepingCapacity: true)
@@ -1605,6 +1617,7 @@ final class MetalLabelRenderer {
 
     private func projectNationRuns(camera: MapCamera, viewport: CGSize) {
         let previous = Set(overviewNationIndices)
+        let priorRuns = Set(acceptedNations.map { $0.vertices.lowerBound })
         overviewNationIndices.removeAll(keepingCapacity: true)
         acceptedNations.removeAll(keepingCapacity: true)
         nationGrid.clear()
@@ -1624,19 +1637,35 @@ final class MetalLabelRenderer {
             }
         }
         var seen = Set<String>()
-        for run in nationRuns {
-            if portraitOverview.limitsNames && acceptedNations.count >= portraitOverview.nameLimit { break }
-            guard overviewNationIndices.last != run.index else { continue }
+        func place(_ run: NationRun) -> Bool {
             let raw = run.ink.em * scale
-            guard raw > run.ink.minPx, raw < 112 else { continue }
+            guard raw > run.ink.minPx, raw < 112 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
             // A few points of entry hysteresis protect a complete name on a
             // moving edge. Its position stays fixed to the territorial spine.
             guard annotationLayout.allows(box, padding: previous.contains(run.index) ? 1 : 4),
-                  !nationGrid.overlaps(box), seen.insert(run.text).inserted else { continue }
+                  !nationGrid.overlaps(box), seen.insert(run.text).inserted else { return false }
             nationGrid.insert(box)
             acceptedNations.append(.init(vertices: run.vertices, box: box))
             overviewNationIndices.append(run.index)
+            return true
+        }
+        // Both variants are baked and territory-checked. Never let an almost
+        // transparent full title occupy a slot that could hold a clear short name.
+        var i = 0
+        while i < nationRuns.count {
+            if portraitOverview.limitsNames && acceptedNations.count >= portraitOverview.nameLimit { break }
+            let title = nationRuns[i]
+            i += 1
+            guard i < nationRuns.count, nationRuns[i].index == title.index else {
+                _ = place(title)
+                continue
+            }
+            let brief = nationRuns[i]
+            i += 1
+            let preferBrief = MapAnnotationLayout.prefersBrief(title: title.ink.em * scale,
+                brief: brief.ink.em * scale, hadBrief: priorRuns.contains(brief.vertices.lowerBound))
+            if !place(preferBrief ? brief : title) { _ = place(preferBrief ? title : brief) }
         }
         cityFrame = nil
         projectionDirty = false
@@ -1851,7 +1880,7 @@ final class MetalLabelRenderer {
         var candidates = [MapLODLayout.CityCandidate]()
         candidates.reserveCapacity(min(cityItems.count, 240))
         func fontSize(_ c: CityItem) -> Float {
-            if c.isCapital { return min(12.6, max(9.8, 9.2 + scale * 0.65)) }
+            if c.isCapital { return portraitOverview.active ? 8.8 : min(12.6, max(9.8, 9.2 + scale * 0.65)) }
             return c.tier == .provinceSeat
                 ? min(11.0, max(8.8, 8.4 + scale * 0.44))
                 : min(10.0, max(8.2, 7.8 + scale * 0.34))
@@ -2016,7 +2045,7 @@ final class MetalLabelRenderer {
                     letterSpacingEm: spacing,
                     fillR: r, fillG: g, fillB: b,
                     alpha: smoothA * revealAlpha,
-                    haloStrength: 0.96
+                    haloStrength: showFew ? 0.55 : 0.82
                 )
             }
             // 清理已离屏项的 alpha，防止长期累积
@@ -2565,7 +2594,7 @@ final class MetalLabelRenderer {
                     cached = (entries, max(0.5, wEm))
                 }
                 let textW = cached.widthEm * fontPx
-                let pillW = max(28, textW + 9)
+                let pillW = max(28, textW + 7)
                 let pillH: Float = 16
                 let markerSize = it.priority == 2 ? iconPixels * 1.3 : iconPixels
                 // A selected neighbour occupies 1.3 times the icon height.
@@ -2590,17 +2619,17 @@ final class MetalLabelRenderer {
                 let pxY = it.spreadPxY + dy
 
                 // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
-                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
+                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.969, g: 0.923, b: 0.820, a: 0.94 * revealAlpha)
                 do {
                     let trackW = pillW - 6
                     let trackY = pxY + 5.5
                     let barW = max(0.6, trackW * min(1, it.ratio))
                     let barX = pxX - (trackW - barW) * 0.5
                     let bar = it.barColor
-                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
-                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: bar.r, g: bar.g, b: bar.b, a: revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.5, r: 0.67, g: 0.59, b: 0.45, a: 0.52 * revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.5, r: bar.r * 0.79, g: bar.g * 0.76, b: bar.b * 0.72, a: revealAlpha)
                 }
-                // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
+                // 保持与战况批注一致的暖纸底、松烟字，国色只用于纸签下沿的细刻度。
                 if !cached.entries.isEmpty {
                     emitGlyphEntries(
                         cached.entries,
@@ -2609,8 +2638,8 @@ final class MetalLabelRenderer {
                         pxOffsetX: pxX, pxOffsetY: pxY - 1.35,
                         fontSizePx: fontPx,
                         letterSpacingEm: 0.0,
-                        fillR: 0.97, fillG: 0.95, fillB: 0.90,
-                        alpha: 0.96 * revealAlpha,
+                        fillR: 0.123, fillG: 0.091, fillB: 0.064,
+                        alpha: revealAlpha,
                         haloStrength: 0.0
                     )
                 }

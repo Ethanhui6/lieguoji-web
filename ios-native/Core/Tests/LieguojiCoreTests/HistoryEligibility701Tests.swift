@@ -659,6 +659,172 @@ final class HistoryEligibility701Tests: XCTestCase {
         XCTAssertEqual(r.finance.nations[actor].gold.optionalNumber, before)
     }
 
+    private func relation751(_ run: JS, _ first: String, _ second: String, war: Bool = false, truceDays: Int = 0) {
+        let relation = Wars.relation(run, first, second) ?? JS.object()
+        if relation.a.isNull {
+            relation.a = JS(first)
+            relation.b = JS(second)
+            run.world.statecraft.relations.push(relation)
+        }
+        relation.status = JS(war ? "war" : "peace")
+        relation.truceUntilDay = JS(run.world.day.asInt + truceDays)
+    }
+
+    private func treaty751(_ run: JS, _ first: String, _ second: String, kind: String) {
+        let treaty = JS.object()
+        treaty.a = JS(first)
+        treaty.b = JS(second)
+        treaty.kind = JS(kind)
+        treaty.until = JS(run.regimes.month.asInt + 12)
+        if run.regimes.pacts.isNull { run.regimes.pacts = .array() }
+        run.regimes.pacts.push(treaty)
+    }
+
+    func test751NeutralRedirectAndParallelExclusionSurviveReload() throws {
+        let game = try start("cuban_1962"), run = game.run
+        let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
+        let names = [actor, target].map { Vassals.name(run, $0) }
+        let sole = "live751_neutral", parallel = "live751_parallel"
+        let extra = "war:india_1962:\(ussr):0"
+        try focus(run, [rule(sole, effect: extra), rule(parallel, effect: "war:\(us):\(ussr):0|\(extra)")], automatic: true)
+        XCTAssertEqual(run.regimes["historyRevision"].safeOptionalInt, 751)
+        HistoricalEvents.setPermanentNeutral(run, nationId: third, neutral: true)
+        HistoricalEvents.tickDay(run)
+        XCTAssertEqual(Wars.relation(run, actor, target)?.status.optionalString, "war")
+        XCTAssertNotEqual(Wars.relation(run, third, target)?.status.optionalString, "war")
+        let copy = try NativeEngine(world: game.save())
+        copy.enableAppRules()
+        for state in [run, copy.run] {
+            let redirected = try XCTUnwrap(status(state, sole).decision)
+            XCTAssertEqual(redirected.title, "另议")
+            XCTAssertEqual(redirected.participants, names)
+            XCTAssertTrue(redirected.diversionNote?.contains("中立") == true)
+            let kept = try XCTUnwrap(status(state, parallel).decision)
+            XCTAssertEqual(kept.title, "接受")
+            XCTAssertEqual(kept.participants, names)
+            XCTAssertNil(kept.diversionNote)
+            XCTAssertTrue(kept.changes.contains { $0.contains("中立") })
+        }
+        XCTAssertTrue(run.chronicle.entries.asArray.contains {
+            $0.text.asString.contains(parallel) && $0.reason.asString.contains("参与方：" + names.joined(separator: "、"))
+        })
+    }
+
+    func test751EliminatedMemberLeavesCoalitionAndFrontButCannotSign() throws {
+        let game = try start("cuban_1962"), run = game.run
+        let actor = try nation(run, us), target = try nation(run, ussr)
+        let gone = try nation(run, "india_1962"), ally = try nation(run, "australia_1962")
+        let coalition = "live751_coalition", sign = "live751_sign"
+        let code = "war:\(us):\(ussr):0|war:india_1962:\(ussr):0|war:australia_1962:\(ussr):0|" +
+            "united_front:front751:联合阵线:\(us):\(ussr):india_1962,australia_1962"
+        try focus(run, [rule(coalition, effect: code), rule(sign, effect: "ally:\(us):india_1962")], automatic: true)
+        for province in run.world.provinces.asArray where province.controller.optionalString == gone { province.controller = JS(actor) }
+        HistoricalEvents.tickDay(run)
+        let decision = try XCTUnwrap(status(run, coalition).decision)
+        XCTAssertEqual(decision.participants, [actor, target, ally].map { Vassals.name(run, $0) })
+        XCTAssertTrue(decision.changes.contains { $0.contains("退场") })
+        XCTAssertEqual(Wars.relation(run, ally, target)?.status.optionalString, "war")
+        XCTAssertNotEqual(Wars.relation(run, gone, target)?.status.optionalString, "war")
+        let front = try XCTUnwrap(UnitedFront.activeFronts(run).first { $0.id.optionalString == "front751" })
+        XCTAssertEqual(Set(front.members.asArray.map(\.asString)), [actor, ally])
+        XCTAssertTrue(run.regimes["historyChoices"][sign].isNull)
+        XCTAssertTrue(try status(run, sign).decision?.lastBlockReason?.contains("双方") == true)
+        XCTAssertTrue(HistoricalEvents.setEventControl(run, mode: "random").ok)
+        HistoricalEvents.tickDay(run)
+        XCTAssertEqual(try status(run, sign).decision?.title, "另议")
+    }
+
+    func test751ThirdPartyTruceOnQueuedAndParallelOrders() throws {
+        for parallel in [false, true] {
+            let game = try start("cuban_1962", "decide"), run = game.run
+            let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
+            let id = "live751_truce_\(parallel)"
+            let code = (parallel ? "war:\(us):\(ussr):0|" : "") + "war:india_1962:\(ussr):0"
+            try focus(run, [rule(id, effect: code)])
+            HistoricalEvents.tickDay(run)
+            XCTAssertEqual(HistoricalEvents.pendingModal(run)?.id, id)
+            relation751(run, third, target, truceDays: 14)
+            XCTAssertTrue(HistoricalEvents.setEventControl(run, mode: "historical").ok)
+            let decision = try XCTUnwrap(status(run, id).decision)
+            XCTAssertEqual(decision.title, parallel ? "接受" : "另议")
+            XCTAssertEqual(decision.participants, [actor, target].map { Vassals.name(run, $0) })
+            XCTAssertTrue((decision.diversionNote ?? decision.changes.joined()).contains("停战"))
+            XCTAssertEqual(Wars.relation(run, actor, target)?.status.optionalString == "war", parallel)
+            XCTAssertEqual(Wars.relation(run, third, target)?.status.optionalString, "peace")
+        }
+    }
+
+    func test751RewrittenDiplomacyAndPrimaryPactBreak() throws {
+        for kind in ["alliance", "pact", "war", "opposing"] {
+            let game = try start("cuban_1962"), run = game.run
+            let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
+            let id = "live751_rewrite_\(kind)", parallel = kind == "alliance" || kind == "pact"
+            let code = parallel ? "war:\(us):\(ussr):0|war:india_1962:\(ussr):0" : "ally:\(us):india_1962"
+            try focus(run, [rule(id, effect: code)], automatic: true)
+            HistoricalEvents.setPermanentNeutral(run, nationId: third, neutral: false)
+            if parallel { treaty751(run, actor, target, kind: "pact") }
+            switch kind {
+            case "alliance":
+                let alliance = JS.object()
+                alliance.members = .array([JS(third), JS(target)])
+                run.alliances.records = .array([alliance])
+            case "pact": treaty751(run, third, target, kind: "pact")
+            case "war": relation751(run, actor, third, war: true)
+            default:
+                treaty751(run, third, target, kind: "defense")
+                relation751(run, actor, target, war: true)
+            }
+            HistoricalEvents.tickDay(run)
+            let decision = try XCTUnwrap(status(run, id).decision)
+            XCTAssertEqual(decision.title, parallel ? "接受" : "另议", kind)
+            XCTAssertEqual(decision.participants, [actor, target].map { Vassals.name(run, $0) }, kind)
+            if parallel {
+                XCTAssertFalse(decision.changes.isEmpty)
+                XCTAssertEqual(Wars.relation(run, actor, target)?.status.optionalString, "war")
+                XCTAssertFalse(DiplomacyDeep.hasTreaty(run, actor, target, kind: "pact"))
+                XCTAssertNotEqual(Wars.relation(run, third, target)?.status.optionalString, "war")
+            } else {
+                XCTAssertTrue(decision.diversionNote?.contains(kind == "war" ? "交战" : "对立") == true)
+            }
+        }
+    }
+
+    func test751ManualAcknowledgementKeepsParticipantsWithoutRepeatingChanges() throws {
+        let game = try start("cuban_1962", "decide"), run = game.run, id = "live751_manual"
+        let actor = try nation(run, us), target = try nation(run, ussr), third = try nation(run, "india_1962")
+        try focus(run, [rule(id, effect: "ally:\(us):india_1962")])
+        HistoricalEvents.tickDay(run)
+        HistoricalEvents.setPermanentNeutral(run, nationId: third, neutral: true)
+        XCTAssertTrue(HistoricalEvents.resolveChoice(run, eventId: id, choiceIndex: 1).ok)
+        let decision = try XCTUnwrap(status(run, id).decision)
+        XCTAssertEqual(decision.manual, true)
+        XCTAssertEqual(decision.participants, [actor, target].map { Vassals.name(run, $0) })
+        XCTAssertTrue(decision.diversionNote?.contains("中立") == true)
+        let outcome = run.regimes["historyChoices"][id]
+        outcome["changes"] = .array([JS("原任离任")])
+        HistoricalEvents.recordParticipants(run, id: id, participants: decision.participants,
+                                            extraChanges: ["原任离任", "未参战", "未参战"])
+        XCTAssertEqual(try status(run, id).decision?.changes, ["原任离任", "未参战"])
+    }
+
+    func test751LegacyRulesAndDecisionJSON() throws {
+        let game = try start("cuban_1962"), run = game.run, id = "live751_legacy"
+        let third = try nation(run, "india_1962"), target = try nation(run, ussr)
+        run.regimes["historyRevision"] = JS(732)
+        try focus(run, [rule(id, effect: "war:india_1962:\(ussr):0")], automatic: true)
+        HistoricalEvents.setPermanentNeutral(run, nationId: third, neutral: true)
+        HistoricalEvents.tickDay(run)
+        XCTAssertEqual(Wars.relation(run, third, target)?.status.optionalString, "war")
+        let outcome = run.regimes["historyChoices"][id]
+        XCTAssertEqual(outcome.title.optionalString, "接受")
+        XCTAssertTrue(outcome["participants"].isNull && outcome["diversionNote"].isNull)
+        let json = Data(#"{"title":"旧议","awaiting":false,"changes":["交接"]}"#.utf8)
+        let decoded = try JSONDecoder().decode(HistoricalEvents.DecisionSnapshot.self, from: json)
+        XCTAssertEqual(decoded.changes, ["交接"])
+        XCTAssertEqual(decoded.participants, [])
+        XCTAssertNil(decoded.diversionNote)
+    }
+
     func test732OfficialVichyUsesActualDefenderAndPreservesAlternative() throws {
         let game = try start("ww2_europe_1939")
         let r = game.run, id = "vichy_france_1940"

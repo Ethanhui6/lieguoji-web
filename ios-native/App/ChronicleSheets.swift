@@ -1100,7 +1100,8 @@ struct ChronicleSheet: View {
                 let lines = HistoryDecisionText.lines(
                     title: decision.title, historical: decision.historical, manual: decision.manual,
                     day: decision.day, awaiting: decision.awaiting, changes: decision.changes,
-                    reason: decision.reason, delayedDay: decision.delayedDay
+                    reason: decision.reason, delayedDay: decision.delayedDay,
+                    participants: decision.participants, diversionNote: decision.diversionNote
                 )
                 ForEach(lines, id: \.self) { line in
                     Text(line)

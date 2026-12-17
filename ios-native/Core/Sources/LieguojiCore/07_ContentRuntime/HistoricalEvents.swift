@@ -447,7 +447,7 @@ public enum HistoricalEvents {
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
         if scenario.isOfficial && HistoricalScenarios.scenario(id: scenario.id) != nil {
-            r.regimes["historyRevision"] = JS(732)
+            r.regimes["historyRevision"] = JS(ThirdPartyEventPolicy.revision)
             r.regimes["historyTriggers"] = JS.object()
             if scenario.id == "cuban_1962" { r.regimes["borderCeasefire661"] = JS(true) }
             r.regimes["historyChoices"] = JS.object()
@@ -726,15 +726,21 @@ public enum HistoricalEvents {
         // while the treaty is still in force. A different reply was available
         // on the original card and a newly offered card never executes itself.
         if ctx.rechecksDelays, let code = r.regimes["historyDivergence"][ev.id]["heldEffect"].optionalString,
-           ev.choices.contains(where: { $0.effectCode == code }), let reason = truceBlock(r, effect: code) {
-            return .blocked(reason, final: false)
+           ev.choices.contains(where: { $0.effectCode == code }) {
+            let held = ctx.checksThirdParty ? evaluateThirdParty(code, ev: ev, ctx: &ctx).filteredEffectCode : code
+            if let reason = truceBlock(r, effect: held) { return .blocked(reason, final: false) }
         }
         if ctx.liveRules, let primary = ev.choices.first(where: \.isHistorical) ?? ev.choices.first,
-           let reason = choiceBlock(primary.effectCode, ctx: &ctx),
-           historicalOnly || ev.choices.allSatisfy({ choiceBlock($0.effectCode, ctx: &ctx) != nil ||
-               (ctx.checksFront && reversal(r, ev: ev, actorNid: actor, targetNid: target, evalCtx: &ctx,
-                                           curDay: r.world.day.asInt, effect: $0.effectCode) != nil) }) {
-            return .blocked(reason, final: !ctx.rechecksDelays)
+           let reason = choiceBlock(primary.effectCode, ev: ev, ctx: &ctx) {
+            let maySteer = !historicalOnly || (ctx.checksThirdParty &&
+                evaluateThirdParty(primary.effectCode, ev: ev, ctx: &ctx).canRedirectHistorical)
+            if !maySteer || !ev.choices.contains(where: {
+                $0.effectCode != primary.effectCode && choiceBlock($0.effectCode, ev: ev, ctx: &ctx) == nil &&
+                    (!ctx.checksFront || reversal(r, ev: ev, actorNid: actor, targetNid: target, evalCtx: &ctx,
+                                                  curDay: r.world.day.asInt, effect: $0.effectCode) == nil)
+            }) {
+                return .blocked(reason, final: !ctx.rechecksDelays)
+            }
         }
         return .ready(actor, target)
     }
@@ -841,7 +847,52 @@ public enum HistoricalEvents {
     // Check the real signatories before recording a decision or granting the
     // first reward in a compound order. They can differ from the card's two
     // speakers. A fallen target may still be discussed, but cannot sign.
-    private static func choiceBlock(_ effect: String, ctx: inout ConditionEvalContext) -> String? {
+    private static func evaluateThirdParty(_ effect: String, ev: EventSpec, ctx: inout ConditionEvalContext)
+        -> ThirdPartyEventPolicy.ChoiceEvaluation {
+        let run = ctx.r
+        var specs: Set<String> = [ev.actorSpecId]
+        if let target = ev.targetSpecId { specs.insert(target) }
+        for clause in effect.split(separator: "|") {
+            let parts = effectParts(String(clause))
+            specs.formUnion(parts.dropFirst())
+            if parts.first == "united_front", parts.count >= 6 {
+                specs.formUnion(parts[5].split(separator: ",").map(String.init))
+            }
+        }
+        var nations = [String: ThirdPartyEventPolicy.NationState]()
+        for spec in specs where !spec.isEmpty {
+            guard let nation = nationId(run, specId: spec),
+                  run.world.nations.asArray.contains(where: { $0.id.optionalString == nation }) else { continue }
+            nations[spec] = .init(specId: spec, nationId: nation, name: Vassals.name(run, nation),
+                                  alive: ctx.isAlive(nation), permanentNeutral: isPermanentNeutral(run, nationId: nation))
+        }
+        func partners(_ nation: String) -> Set<String> {
+            let members = Vassals.allianceOf(run, nation)?.members.asArray.compactMap { $0.optionalString } ?? []
+            return Set(members).union(DiplomacyDeep.defensePartners(run, of: nation)).subtracting([nation])
+        }
+        return ThirdPartyEventPolicy.evaluateChoice(effectCode: effect, actorSpec: ev.actorSpecId,
+                                                      targetSpec: ev.targetSpecId, nations: nations) { left, right in
+            guard let first = nations[left]?.nationId, let second = nations[right]?.nationId else { return .init() }
+            let relation = Wars.relation(run, first, second)
+            let firstPartners = partners(first), secondPartners = partners(second)
+            func opposes(_ nation: String, _ allies: Set<String>) -> Bool {
+                allies.contains { $0 != nation && ctx.isAlive($0) && Wars.relation(run, nation, $0)?.status.optionalString == "war" }
+            }
+            return .init(atWar: relation?.status.optionalString == "war",
+                         truceDaysLeft: max(0, (relation?.truceUntilDay.safeOptionalInt ?? 0) - run.world.day.asInt),
+                         allied: Alliances.areAllies(run, first, second) || firstPartners.contains(second) || secondPartners.contains(first),
+                         hasPact: DiplomacyDeep.hasTreaty(run, first, second, kind: "pact"),
+                         opposingAllies: opposes(first, secondPartners) || opposes(second, firstPartners))
+        }
+    }
+
+    private static func choiceBlock(_ effect: String, ev: EventSpec? = nil, ctx: inout ConditionEvalContext) -> String? {
+        var effect = effect
+        if ctx.checksThirdParty, let ev {
+            let evaluation = evaluateThirdParty(effect, ev: ev, ctx: &ctx)
+            if let reason = evaluation.blockedReason { return reason }
+            effect = evaluation.filteredEffectCode
+        }
         let r = ctx.r
         if let reason = truceBlock(r, effect: effect) { return reason }
         guard ctx.checksFront else { return nil }
@@ -951,7 +1002,7 @@ public enum HistoricalEvents {
                         reason = detail
                         permanent = final
                     case let .ready(actor, target):
-                        if let code = chosenEffect, let conflict = choiceBlock(code, ctx: &ctx) {
+                        if let code = chosenEffect, let conflict = choiceBlock(code, ev: event, ctx: &ctx) {
                             reason = conflict
                             if truceBlock(r, effect: code) != nil { heldEffect = code }
                             permanent = false
@@ -998,8 +1049,15 @@ public enum HistoricalEvents {
                                         historical: Bool, ctx: inout ConditionEvalContext) -> Int {
         let r = ctx.r, curDay = ctx.r.world.day.asInt
         let pickedIndex: Int
-        if historical || ev.choices.count <= 1 {
-            pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+        let primaryIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+        var followPrimary = historical
+        if historical, ctx.checksThirdParty, ev.choices.count > 1 {
+            let code = ev.choices[primaryIndex].effectCode
+            followPrimary = choiceBlock(code, ev: ev, ctx: &ctx) == nil &&
+                reversal(r, ev: ev, actorNid: actorNid, targetNid: targetNid, evalCtx: &ctx, curDay: curDay, effect: code) == nil
+        }
+        if followPrimary || ev.choices.count <= 1 {
+            pickedIndex = primaryIndex
         } else {
             let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
             let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
@@ -1013,7 +1071,7 @@ public enum HistoricalEvents {
             for ch in ev.choices {
                 var w = max(0.02, ch.aiWeight ?? (ch.isHistorical ? 0.64 : 0.36 / Double(altCount)))
                 let code = ch.effectCode
-                if ctx.liveRules, choiceBlock(code, ctx: &ctx) != nil ||
+                if ctx.liveRules, choiceBlock(code, ev: ev, ctx: &ctx) != nil ||
                     (ctx.checksFront && reversal(r, ev: ev, actorNid: actorNid, targetNid: targetNid,
                                                 evalCtx: &ctx, curDay: curDay, effect: code) != nil) {
                     weights.append(0)
@@ -1034,7 +1092,7 @@ public enum HistoricalEvents {
             }
             let threshold = (Double(Opening.hash(seed) % 10_000) / 10_000.0) * max(0.0001, totalW)
             var acc = 0.0
-            var chosen = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+            var chosen = primaryIndex
             for (ci, w) in weights.enumerated() where w > 0 {
                 acc += w
                 if threshold <= acc {
@@ -1049,13 +1107,15 @@ public enum HistoricalEvents {
 
     private static func queuedChoice(_ r: JS, card: JS, mode: String) -> Int {
         let fallback = card.choices.asArray.firstIndex { $0.isHistorical.isTruthy } ?? 0
-        guard mode == "random", (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 722,
+        let revision = r.regimes["historyRevision"].safeOptionalInt ?? 0
+        guard mode == "random" || (mode == "historical" && revision >= ThirdPartyEventPolicy.revision), revision >= 722,
               let id = card.id.optionalString, let event = eventById[id],
               !card["triggerReason"].isNull, sameOffer(r, card: card, event: event),
               let actor = nationId(r, specId: event.actorSpecId) else { return fallback }
         let target = event.targetSpecId.flatMap { nationId(r, specId: $0) }
         var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: currentMonth(r))
-        return automaticChoice(event, actorNid: actor, targetNid: target, historical: false, ctx: &ctx)
+        if mode == "historical", case .blocked = liveEligibility(event, ctx: &ctx, historicalOnly: true) { return fallback }
+        return automaticChoice(event, actorNid: actor, targetNid: target, historical: mode == "historical", ctx: &ctx)
     }
 
     private static func presentNextCard(_ r: JS) {
@@ -1222,7 +1282,8 @@ public enum HistoricalEvents {
             let pickedIndex = automaticChoice(ev, actorNid: actorNid, targetNid: targetNid,
                                                 historical: autoFollowHistorical, ctx: &evalCtx)
             let choice = ev.choices[pickedIndex]
-            recordDecision(r, id: ev.id, index: pickedIndex, historical: choice.isHistorical, title: choice.title, manual: false)
+            recordLiveDecision(ev, index: pickedIndex, historical: choice.isHistorical, title: choice.title,
+                               manual: false, code: choice.effectCode, ctx: &evalCtx)
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
             enqueueOrShowPendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
             // A first decision can transfer provinces, create a state or move
@@ -1271,9 +1332,10 @@ public enum HistoricalEvents {
                       let reason = reversalReason(r, actorNid: winner, defender: victim, evalCtx: &evalCtx,
                           surrender: parts[0] == "puppet_split" || ev.title.contains("投降") || ev.title.contains("维希"))
                 else { continue }
-                if allowAlternatives {
+                if allowAlternatives || (evalCtx.checksThirdParty && effect == nil &&
+                    evaluateThirdParty(code, ev: ev, ctx: &evalCtx).canRedirectHistorical) {
                     for other in ev.choices where other.effectCode != code {
-                        if choiceBlock(other.effectCode, ctx: &evalCtx) == nil,
+                        if choiceBlock(other.effectCode, ev: ev, ctx: &evalCtx) == nil,
                            reversal(r, ev: ev, actorNid: actorNid, targetNid: targetNid, evalCtx: &evalCtx,
                                     curDay: curDay, effect: other.effectCode) == nil { return nil }
                     }
@@ -1447,6 +1509,7 @@ public enum HistoricalEvents {
         let rechecksDelays: Bool
         let completeEvidence: Bool
         let checksFront: Bool
+        let checksThirdParty: Bool
 
         mutating func isAlive(_ id: String) -> Bool {
             if livingNations == nil { livingNations = Vassals.livingNations(r) }
@@ -1496,6 +1559,7 @@ public enum HistoricalEvents {
             rechecksDelays = revision >= 712
             completeEvidence = revision >= 722
             checksFront = revision >= 732
+            checksThirdParty = revision >= ThirdPartyEventPolicy.revision
         }
 
         mutating func ensureProvs() -> [String: JS] {
@@ -2318,6 +2382,21 @@ public enum HistoricalEvents {
         tickDay(r)
     }
 
+    private static func recordLiveDecision(_ event: EventSpec, index: Int, historical: Bool, title: String,
+                                           manual: Bool, code: String, ctx: inout ConditionEvalContext) {
+        var participants = [String]()
+        var note: String?
+        if ctx.checksThirdParty {
+            participants = evaluateThirdParty(code, ev: event, ctx: &ctx).participants
+            if !historical, let primary = event.choices.first(where: \.isHistorical),
+               let reason = choiceBlock(primary.effectCode, ev: event, ctx: &ctx) {
+                note = ThirdPartyEventPolicy.redirectionNote(originalTitle: primary.title, reason: reason)
+            }
+        }
+        recordDecision(ctx.r, id: event.id, index: index, historical: historical, title: title, manual: manual,
+                       participants: participants, diversionNote: note)
+    }
+
     private static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int, manual: Bool, advanceQueue: Bool = true) -> (ok: Bool, reason: String) {
         guard !r.regimes.isNull, !r.regimes.pendingEvent.isNull else { return (true, "已批阅") }
         let cur = r.regimes.pendingEvent
@@ -2337,7 +2416,13 @@ public enum HistoricalEvents {
             return (true, reason)
         }
         if !alreadyResolved, choicesArr.indices.contains(safeIdx) {
-            recordDecision(r, id: curId, index: safeIdx, historical: choicesArr[safeIdx].isHistorical.isTruthy, title: title, manual: manual)
+            let historical = choicesArr[safeIdx].isHistorical.isTruthy
+            if let event = eventById[curId], (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= ThirdPartyEventPolicy.revision {
+                var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: currentMonth(r))
+                recordLiveDecision(event, index: safeIdx, historical: historical, title: title, manual: manual, code: code, ctx: &ctx)
+            } else {
+                recordDecision(r, id: curId, index: safeIdx, historical: historical, title: title, manual: manual)
+            }
         }
         // The normal automatic path records even a peaceful acknowledgement
         // in the chronicle. Keep that entry on a switch, but never on a reread.
@@ -2368,8 +2453,14 @@ public enum HistoricalEvents {
     // MARK: - 真实引擎级效果执行器（吞并、割地、瓜分、附庸、锁盟、宣战、闪电战 Buff、核试）
 
     private static func applyEffectCode(_ r: JS, code: String, ev: EventSpec, chosenTitle: String) {
-        let code = HistoricalDiplomacy.compatibleEffect(r, event: ev.id, code: code)
-        let clauses = code.split(separator: "|").map(String.init)
+        let compatibleCode = HistoricalDiplomacy.compatibleEffect(r, event: ev.id, code: code)
+        var evaluation: ThirdPartyEventPolicy.ChoiceEvaluation?
+        if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= ThirdPartyEventPolicy.revision {
+            var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: currentMonth(r))
+            evaluation = evaluateThirdParty(compatibleCode, ev: ev, ctx: &ctx)
+            guard evaluation?.blockedReason == nil else { return }
+        }
+        let clauses = (evaluation?.filteredEffectCode ?? compatibleCode).split(separator: "|").map(String.init)
         // A continuous war after refusing Tanggu has no second opening army.
         // Sample the relation before the event can change it.
         let ongoingNorthChinaWar: Bool = {
@@ -2381,10 +2472,12 @@ public enum HistoricalEvents {
                   let japan = nationId(r, specId: "japan"), let roc = nationId(r, specId: "roc") else { return false }
             return Wars.relation(r, japan, roc)?.status.asString == "war"
         }()
-        var involvedNations = [String]()
-        if let a = nationId(r, specId: ev.actorSpecId) { involvedNations.append(a) }
-        if let t = ev.targetSpecId.flatMap({ nationId(r, specId: $0) }), !involvedNations.contains(t) {
-            involvedNations.append(t)
+        var involvedNations = evaluation?.participantNationIds ?? []
+        if involvedNations.isEmpty {
+            if let actor = nationId(r, specId: ev.actorSpecId) { involvedNations.append(actor) }
+            if let target = ev.targetSpecId.flatMap({ nationId(r, specId: $0) }), !involvedNations.contains(target) {
+                involvedNations.append(target)
+            }
         }
 
         for clause in clauses {
@@ -2831,11 +2924,20 @@ public enum HistoricalEvents {
             }
         }
 
+        var reason = "\(ev.headline) — \(chosenTitle)。\(ev.effectSummary)"
+        if let evaluation {
+            var names = evaluation.participants
+            for nation in involvedNations.dropFirst(evaluation.participantNationIds.count) {
+                names.append(Vassals.name(r, nation))
+            }
+            recordParticipants(r, id: ev.id, participants: names, extraChanges: evaluation.exclusions.map(\.reason))
+            if !names.isEmpty { reason += " 参与方：\(names.joined(separator: "、"))。" }
+        }
         _ = People.announce(
             r,
             kind: "event",
             text: "【历史大事件】\(ev.title)（\(ev.dateLabel)）",
-            reason: "\(ev.headline) — \(chosenTitle)。\(ev.effectSummary)",
+            reason: reason,
             nations: involvedNations,
             province: nil
         )

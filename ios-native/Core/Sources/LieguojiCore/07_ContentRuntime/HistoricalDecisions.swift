@@ -16,6 +16,44 @@ extension HistoricalEvents {
         /// A later disruption need not be the same as the original delay.
         public let lastBlockReason: String?
         public let recoveryReason: String?
+        public let participants: [String]
+        public let diversionNote: String?
+
+        public init(title: String?, historical: Bool?, manual: Bool?, day: Int?, awaiting: Bool,
+                    changes: [String], reason: String?, delayedDay: Int?, triggerReason: String?,
+                    lastBlockReason: String?, recoveryReason: String?, participants: [String] = [],
+                    diversionNote: String? = nil) {
+            self.title = title
+            self.historical = historical
+            self.manual = manual
+            self.day = day
+            self.awaiting = awaiting
+            self.changes = changes
+            self.reason = reason
+            self.delayedDay = delayedDay
+            self.triggerReason = triggerReason
+            self.lastBlockReason = lastBlockReason
+            self.recoveryReason = recoveryReason
+            self.participants = participants
+            self.diversionNote = diversionNote
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            title = try values.decodeIfPresent(String.self, forKey: .title)
+            historical = try values.decodeIfPresent(Bool.self, forKey: .historical)
+            manual = try values.decodeIfPresent(Bool.self, forKey: .manual)
+            day = try values.decodeIfPresent(Int.self, forKey: .day)
+            awaiting = try values.decode(Bool.self, forKey: .awaiting)
+            changes = try values.decode([String].self, forKey: .changes)
+            reason = try values.decodeIfPresent(String.self, forKey: .reason)
+            delayedDay = try values.decodeIfPresent(Int.self, forKey: .delayedDay)
+            triggerReason = try values.decodeIfPresent(String.self, forKey: .triggerReason)
+            lastBlockReason = try values.decodeIfPresent(String.self, forKey: .lastBlockReason)
+            recoveryReason = try values.decodeIfPresent(String.self, forKey: .recoveryReason)
+            participants = try values.decodeIfPresent([String].self, forKey: .participants) ?? []
+            diversionNote = try values.decodeIfPresent(String.self, forKey: .diversionNote)
+        }
     }
 
     static func decisionSnapshot(_ r: JS, _ event: EventSpec) -> DecisionSnapshot? {
@@ -42,13 +80,16 @@ extension HistoricalEvents {
             reason: delayed.reason.optionalString, delayedDay: delayed.day.safeOptionalInt,
             triggerReason: r.regimes["historyTriggers"][event.id].optionalString,
             lastBlockReason: delayed["lastBlockReason"].optionalString,
-            recoveryReason: delayed["recoveryReason"].optionalString
+            recoveryReason: delayed["recoveryReason"].optionalString,
+            participants: chosen["participants"].asArray.compactMap { $0.optionalString },
+            diversionNote: chosen["diversionNote"].optionalString
         )
     }
 
     /// Record outcomes once, alongside the decision. Reading the log never
     /// replays the transition or derives former officeholders from today's map.
-    static func recordDecision(_ r: JS, id: String, index: Int, historical: Bool, title: String, manual: Bool) {
+    static func recordDecision(_ r: JS, id: String, index: Int, historical: Bool, title: String, manual: Bool,
+                               participants: [String] = [], diversionNote: String? = nil, extraChanges: [String] = []) {
         guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= 624 else { return }
         if r.regimes["historyChoices"].isNull { r.regimes["historyChoices"] = JS.object() }
         let outcome = JS.object()
@@ -59,6 +100,12 @@ extension HistoricalEvents {
         outcome.day = r.world.day.clone()
         let firstDecision = r.regimes["historyChoices"][id].isNull
         r.regimes["historyChoices"][id] = outcome
+        defer {
+            if (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= ThirdPartyEventPolicy.revision {
+                if let diversionNote { outcome["diversionNote"] = JS(diversionNote) }
+                recordParticipants(r, id: id, participants: participants, extraChanges: extraChanges)
+            }
+        }
         if firstDecision, let event = eventById[id] {
             HistoricalParticipants.record(r, event: event, choice: title, manual: manual, historical: historical)
         }
@@ -87,5 +134,16 @@ extension HistoricalEvents {
             if let name = p.identity.name.optionalString { changes.append(name + "身故") }
         }
         if !changes.isEmpty { outcome["changes"] = .array(changes.map { JS($0) }) }
+    }
+
+    static func recordParticipants(_ r: JS, id: String, participants: [String], extraChanges: [String] = []) {
+        guard (r.regimes["historyRevision"].safeOptionalInt ?? 0) >= ThirdPartyEventPolicy.revision else { return }
+        let outcome = r.regimes["historyChoices"][id]
+        guard !outcome.isNull else { return }
+        outcome["participants"] = .array(participants.map { JS($0) })
+        guard !extraChanges.isEmpty else { return }
+        var changes = outcome["changes"].asArray.compactMap { $0.optionalString }
+        for change in extraChanges where !changes.contains(change) { changes.append(change) }
+        outcome["changes"] = .array(changes.map { JS($0) })
     }
 }

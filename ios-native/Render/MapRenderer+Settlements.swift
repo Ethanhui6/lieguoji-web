@@ -667,6 +667,8 @@ extension MapRenderer {
     }
 
     private func encodeCityBatches(_ assets: PalaceAssets, encoder: MTLRenderCommandEncoder, uniforms: inout Uniforms) {
+        encoder.setCullMode(.none)
+        encoder.setFrontFacing(.counterClockwise)
         encoder.setDepthStencilState(assets.depth)
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
@@ -685,51 +687,39 @@ extension MapRenderer {
                 studyBound = true
             }
         }
-        func drawStudyCulled(_ study: StudyAssets.Buffers, placements: [PalaceAssets.Placement]) {
-            let total = placements.count
-            guard total > 0 else { return }
-            // The complete array was bound by the outer city/precinct batch.
-            // A non-mirrored batch or a fully mirrored one needs only a winding
-            // change. Mixed batches restore the complete binding for trims.
-            useStudy()
-            if placements[total - 1].basis.z >= 0 || placements[0].basis.z < 0 {
-                encoder.setFrontFacing(placements[0].basis.z >= 0 ? .clockwise : .counterClockwise)
-                encoder.setCullMode(.back)
-                study.draw(encoder, instances: total)
-                return
-            }
+        func withPlacementChunks(_ placements: [PalaceAssets.Placement], draw: (Int, Bool) -> Void) {
+            guard !placements.isEmpty else { return }
+            let split = placements.firstIndex { $0.basis.z < 0 } ?? placements.count
             let stride = MemoryLayout<PalaceAssets.Placement>.stride
-            var posCount = 0
-            while posCount < total && placements[posCount].basis.z >= 0 { posCount += 1 }
-            let negCount = total - posCount
             placements.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress else { return }
-                if posCount > 0 {
-                    encoder.setFrontFacing(.clockwise)
-                    encoder.setCullMode(.back)
-                    encoder.setVertexBytes(base, length: posCount * stride, index: 3)
-                    study.draw(encoder, instances: posCount)
+                func submit(_ range: Range<Int>) {
+                    encoder.setVertexBytes(base.advanced(by: range.lowerBound * stride), length: range.count * stride, index: 3)
+                    draw(range.count, range.lowerBound >= split)
                 }
-                if negCount > 0 {
-                    encoder.setFrontFacing(.counterClockwise)
-                    encoder.setCullMode(.back)
-                    encoder.setVertexBytes(base.advanced(by: posCount * stride), length: negCount * stride, index: 3)
-                    study.draw(encoder, instances: negCount)
-                }
-                if posCount > 0 && negCount > 0 {
-                    encoder.setVertexBytes(base, length: total * stride, index: 3)
+                for group in [0..<split, split..<placements.count] where !group.isEmpty {
+                    if group.count <= CullWindingPolicy.maxInlineInstances {
+                        submit(group)
+                    } else {
+                        for range in CullWindingPolicy.chunkRanges(from: group.lowerBound, to: group.upperBound) {
+                            submit(range)
+                        }
+                    }
                 }
             }
+        }
+        func drawStudyCulled(_ study: StudyAssets.Buffers, instances: Int, mirrored: Bool) {
+            useStudy()
+            let facing = CullWindingPolicy.facing(closedSolid: true, mirrored: mirrored)
+            encoder.setFrontFacing(facing == .clockwise ? .clockwise : .counterClockwise)
+            encoder.setCullMode(.back)
+            study.draw(encoder, instances: instances)
         }
         var missing = Set<PalaceAssets.Job>()
         for slot in activeCityBatches {
             guard let entry = assets.mesh(for: slot, missing: &missing) else { continue }
             let mesh = entry.buffer
-            let batchPlacements = settlementBatches[slot]
-            batchPlacements.withUnsafeBytes { bytes in
-                guard let start = bytes.baseAddress else { return }
-                encoder.setVertexBytes(start, length: bytes.count, index: 3)
-                let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
+            withPlacementChunks(settlementBatches[slot]) { instances, mirrored in
                 let total = mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride
                 var meshBound = false
                 func draw(_ range: Range<Int>) {
@@ -747,7 +737,7 @@ extension MapRenderer {
                     for part in parts {
                         if let study = studies.detail(part.kind, device: device) {
                             draw(cursor..<part.span.lowerBound)
-                            drawStudyCulled(study, placements: batchPlacements)
+                            drawStudyCulled(study, instances: instances, mirrored: mirrored)
                             studies.record(part.kind)
                             meshBound = false
                             cursor = part.span.upperBound
@@ -768,11 +758,7 @@ extension MapRenderer {
         }
         if !activePrecinctBatches.isEmpty {
             for slot in activePrecinctBatches {
-                let batchPlacements = precinctBatches[slot]
-                batchPlacements.withUnsafeBytes { bytes in
-                    guard let start = bytes.baseAddress else { return }
-                    let instances = bytes.count / MemoryLayout<PalaceAssets.Placement>.stride
-                    encoder.setVertexBytes(start, length: bytes.count, index: 3)
+                withPlacementChunks(precinctBatches[slot]) { instances, mirrored in
                     if slot < PalaceAssets.firstLane {
                         guard let cut = assets.precinctCut(for: slot, missing: &missing) else { return }
                         let mesh = cut.mesh
@@ -792,7 +778,7 @@ extension MapRenderer {
                             for part in parts {
                                 if let study = studies.detail(part.kind, device: device) {
                                     retained(cursor..<part.span.lowerBound)
-                                    drawStudyCulled(study, placements: batchPlacements)
+                                    drawStudyCulled(study, instances: instances, mirrored: mirrored)
                                     studies.record(part.kind)
                                     meshBound = false
                                     cursor = part.span.upperBound

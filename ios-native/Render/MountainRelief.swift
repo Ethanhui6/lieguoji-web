@@ -154,8 +154,8 @@ struct MountainRelief {
             normals[Int(b)] += weighted
             normals[Int(c)] += weighted
             groups[tile, default:[]].append(a)
-            groups[tile, default:[]].append(b)
-            groups[tile, default:[]].append(c)
+            groups[tile, default:[]].append(normal.z < 0 ? c : b)
+            groups[tile, default:[]].append(normal.z < 0 ? b : c)
         }
         for joint in junctions {
             let a = joint.a, b = joint.b, c = joint.c

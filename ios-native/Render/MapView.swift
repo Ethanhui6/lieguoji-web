@@ -197,6 +197,45 @@ struct MapView: UIViewRepresentable {
         private var weatherInReplay = false
         private var shownWeatherSeasonBucket = -999
         private var thermalObservers: [NSObjectProtocol] = []
+        private var thermalScalePolicy = ThermalScalePolicy()
+        private var scaleRecheck: DispatchWorkItem?
+        private var scheduledScale: Double?
+
+        @discardableResult
+        private func syncRenderScale(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+            guard let mtk else { return false }
+            let preferred = controller.play.renderScale
+            let deviceScale = Double(DisplayScreenMetrics.scale)
+            let level = Energy.level
+            let scale = thermalScalePolicy.evaluate(preferred: preferred, deviceScale: deviceScale,
+                thermalLevel: level, interactive: cameraInteractive, autoCool: Energy.autoCool, at: now)
+            let target = ThermalScalePolicy.targetScale(preferred: preferred, deviceScale: deviceScale,
+                thermalLevel: level, autoCool: Energy.autoCool)
+            let pending = abs(target - scale) >= ThermalScalePolicy.minDelta ? target : nil
+            if scheduledScale != pending {
+                scaleRecheck?.cancel()
+                scaleRecheck = nil
+                scheduledScale = nil
+                if let pending, !cameraInteractive {
+                    let delay = pending > scale ? ThermalScalePolicy.recoverUpDwell :
+                        (level >= 3 ? ThermalScalePolicy.criticalDownDwell : ThermalScalePolicy.seriousDownDwell)
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self else { return }
+                        self.scheduledScale = nil
+                        self.scaleRecheck = nil
+                        self.controller.scheduleSync()
+                    }
+                    scheduledScale = pending
+                    scaleRecheck = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                }
+            }
+            guard abs(Double(mtk.contentScaleFactor) - scale) >= 0.01 else { return false }
+            renderer?.invalidateSurface()
+            mtk.contentScaleFactor = CGFloat(scale)
+            renderer?.surface.resizeIfIdle(mtk)
+            return true
+        }
         private var lastSimPaused = false
         private func installThermalObservers() {
             guard thermalObservers.isEmpty else { return }
@@ -204,6 +243,7 @@ struct MapView: UIViewRepresentable {
                 Task { @MainActor [weak self] in
                     guard let self, !self.presentationSuspended else { return }
                     self.appliedFrameRange = nil
+                    self.syncRenderScale()
                     self.syncWaves()
                     self.syncWeather()
                     // Refresh combat layers and Metal while paused, including a change to Reduce Motion.
@@ -493,9 +533,10 @@ struct MapView: UIViewRepresentable {
             mtkView.framebufferOnly = true
             // 地图清晰度 (default 2×): on a 3× screen the map (drawn with 4× multisampling) cost more than twice
             // the GPU work for no visible gain; the names and labels above it stay at full resolution.
-            mtkView.contentScaleFactor = min(DisplayScreenMetrics.scale, controller.play.renderScale)
             mtkView.isUserInteractionEnabled = controller.interactive
             self.mtk = mtkView
+            Energy.autoCool = controller.play.autoCool
+            syncRenderScale()
             renderer = MapRenderer(view: mtkView, map: map, picker: picker, parchmentURL: Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
                                    unitURL: { Bundle.main.url(forResource: "unit-\($0)", withExtension: "png", subdirectory: "World") })
             let initialReveal = controller.revealNow ?? controller.reveal
@@ -2337,6 +2378,7 @@ struct MapView: UIViewRepresentable {
                 let tail = needsMotionTail
                 stopFrameLink()
                 panMotion.stop()
+                if syncRenderScale() { requestAsyncMetalRedraw(force: true) }
                 if !fingerDragging && needsFullLabelUpdate {
                     settleLabels()
                 } else {
@@ -2704,13 +2746,7 @@ struct MapView: UIViewRepresentable {
                 Energy.autoCool = controller.play.autoCool
                 Energy.load = Double(controller.play.simLoad) / 100
                 EffectsView.fps = controller.play.effectFPS
-                let scale = min(DisplayScreenMetrics.scale, controller.play.renderScale)
-                if let mtk, mtk.contentScaleFactor != scale {
-                    renderer.invalidateSurface()
-                    mtk.contentScaleFactor = scale
-                    renderer.surface.resizeIfIdle(mtk)
-                    dirty = true
-                }
+                if syncRenderScale() { dirty = true }
                 if controller.play != appliedPlay {
                     appliedPlay = controller.play
                     if !mapFrozenForSheet {
@@ -3007,6 +3043,9 @@ struct MapView: UIViewRepresentable {
             sheetMapRefresh.cancel()
             for obs in thermalObservers { NotificationCenter.default.removeObserver(obs) }
             thermalObservers.removeAll()
+            scaleRecheck?.cancel()
+            scaleRecheck = nil
+            scheduledScale = nil
             for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
                 NotificationCenter.default.removeObserver(self, name: name, object: nil)
             }

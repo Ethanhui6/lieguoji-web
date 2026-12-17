@@ -217,6 +217,8 @@ extension MapRenderer {
                                 width:half.x*2,height:half.y*2).insetBy(dx:-18,dy:-18)
             let spans = fields.visibility.visibleRanges(in:bounds)
             if !spans.isEmpty {
+                encoder.setFrontFacing(.clockwise)
+                encoder.setCullMode(.back)
                 var piece = PalaceAssets.Placement(scene:.zero, basis:.zero,
                                                    offset:SIMD4(0,0,raised ? 1 : 0,0.75))
                 encoder.setDepthStencilState(assets.depth)
@@ -231,6 +233,8 @@ extension MapRenderer {
                 bound = true
             }
         }
+        encoder.setCullMode(.none)
+        encoder.setFrontFacing(.counterClockwise)
         @discardableResult
         func draw(_ sites: [LandscapePlots.PackedSite], mesh: [PalaceMesh.Vertex], limit: Int, scaleMult: Float) -> Int {
             guard limit > 0, !sites.isEmpty, !mesh.isEmpty else { return 0 }
@@ -281,6 +285,8 @@ extension MapRenderer {
             }
             draw(landscapePlots.packedBanks, mesh:Self.bankMesh, limit:(Energy.hot || map.cellCount >= 90_000) ? 40 : 64, scaleMult:growth)
         }
+        encoder.setCullMode(.none)
+        encoder.setFrontFacing(.counterClockwise)
         if bound { encoder.setDepthStencilState(restore) }
     }
 
@@ -310,6 +316,8 @@ extension MapRenderer {
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let bounds = CGRect(x:camera.centerX-half.x, y:camera.centerY-half.y, width:half.x*2, height:half.y*2)
         var piece = PalaceAssets.Placement(scene:.zero,basis:.zero,offset:SIMD4(0,0,1,0.5))
+        encoder.setFrontFacing(.clockwise)
+        encoder.setCullMode(.back)
         encoder.setDepthStencilState(assets.depth)
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBuffer(atlas.vertices,offset:0,index:0)
@@ -323,6 +331,8 @@ extension MapRenderer {
                 indexBuffer:atlas.indices,indexBufferOffset:range.lowerBound*MemoryLayout<UInt32>.stride)
             drewSummit = true
         }
+        encoder.setCullMode(.none)
+        encoder.setFrontFacing(.counterClockwise)
         encoder.setDepthStencilState(restore)
     }
 

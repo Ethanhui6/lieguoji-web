@@ -296,7 +296,9 @@ extension MapRenderer {
                 coverage = max(coverage,0.59*silt + 0.32*ditch);
             }
             if (coverage*farInk < 0.003) discard_fragment();
-            float tone = saturate(soil*0.36 + 0.31 + middle*(across*0.48 + (lo-hi)*0.19) + tuft*0.17);
+            float midContrast = middle*(1.0-smoothstep(12.5,18.0,u.scale));
+            float tone = saturate(soil*0.36 + 0.31 + middle*(across*0.48 + (lo-hi)*0.19)
+                                  + midContrast*(across*0.26 + (lo-hi)*0.10) + tuft*0.17);
             float3 clay = float3(0.49,0.371,0.238);
             float3 crop = float3(0.70,0.602,0.384);
             crop = mix(crop,float3(0.60,0.606,0.351),u.seasonWeights.y);
@@ -305,6 +307,7 @@ extension MapRenderer {
             crop = mix(crop,float3(0.764,0.669,0.48),u.seasonWeights.x);
             float3 land = mix(clay,crop,tone);
             float3 grass = mix(float3(0.494,0.505,0.282),float3(0.724,0.63,0.418),u.seasonWeights.x);
+            land += midContrast*((grass-clay)*(0.24*(hi-lo)-0.29*across) + (crop-grass)*0.18*(1.0-lo-hi));
             if (middle > 0.0) {
                 float strip = middle*saturate((0.017+feather-edge)/(2.0*feather))*min(1.0,0.017/feather);
                 float grain = nearInk*(1.0-smoothstep(0.23,0.50,8.0*max(pixel.y,pixel.x)));
@@ -314,7 +317,7 @@ extension MapRenderer {
                     land *= 1.0 + grain*0.056*cos(6.2831853*rows + tuft);
                 }
                 land = mix(land,mix(clay,grass,0.48+tuft*0.48),seam*0.42);
-                land = mix(land,clay*0.87,strip);
+                land = mix(land,clay*(0.87-0.09*midContrast),strip);
             }
             land = mix(mix(clay,grass,0.62+0.40*tuft),land,smoothstep(-0.09,0.13,fray));
             land = mix(land,mix(grass,clay,0.62),silt);
@@ -322,7 +325,7 @@ extension MapRenderer {
             float4 weather = localWeather(in.place.xy,u,field);
             land = mix(land,float3(0.90,0.90,0.85),weather.r*0.55);
             land *= u.landTint.rgb*(1.0-weatherShadow(in.place.xy,weather,u));
-            float ink = farInk*(0.19 + middle*0.32 + nearInk*0.23)*mix(0.78,1.0,u.pad2);
+            float ink = farInk*(0.19 + middle*0.32 + midContrast*0.14 + nearInk*0.23)*mix(0.78,1.0,u.pad2);
             return float4(inMoonlight(land,u.landTint.w,0.0),ink*coverage);
         }
         if (in.finish.z < -0.5) {

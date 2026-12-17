@@ -2422,7 +2422,7 @@ private struct TerrainSilhouette: View {
         let ridgeStroke = Theme.goldDeep.opacity(active ? 0.90 : 0.72)
 
         ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                 .fill(LinearGradient(colors: [seaTop, seaBot], startPoint: .topLeading, endPoint: .bottomTrailing))
             Canvas { ctx, size in
                 let w = size.width, h = size.height
@@ -2594,13 +2594,13 @@ private struct TerrainSilhouette: View {
                     drawLand([(0.34, 0.76), (0.50, 0.74), (0.54, 0.85), (0.38, 0.87)])
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                     .stroke(active ? Theme.tealInk.opacity(0.78) : Theme.ink.opacity(0.20), lineWidth: active ? 1.1 : 0.85)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 11.5, style: .continuous)
                     .stroke(active ? Theme.goldRim.opacity(0.55) : Theme.gold.opacity(0.26), lineWidth: 0.55)
                     .padding(1.8)
             )

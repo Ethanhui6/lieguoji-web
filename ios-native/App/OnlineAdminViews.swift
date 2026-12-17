@@ -151,8 +151,8 @@ struct HubAdminTabView: View {
                         .lineLimit(3...6)
                         .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
                         .padding(10)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                     PaperSwitch(title: "置顶显示", on: $annPinned)
                     EditorialTactileButton(title: "颁布公告", icon: .stamp, solid: true, compact: true, fullWidth: true, disabled: busy || annTitle.isEmpty || annBody.isEmpty) {
                         Task {
@@ -209,8 +209,8 @@ struct HubAdminTabView: View {
                         .lineLimit(2...5)
                         .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
                         .padding(10)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                     EditorialTactileButton(title: "发送兰台诏书", icon: .diplomacy, solid: true, compact: true, fullWidth: true, disabled: busy || mailTitle.isEmpty || mailBody.isEmpty) {
                         Task {
                             busy = true

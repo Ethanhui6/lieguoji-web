@@ -216,8 +216,8 @@ struct DossierDockWorkspace: View {
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .frame(height: 68)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
                     HStack(spacing: 8) {
                         EditorialTactileButton(title: "保存史志", solid: true, compact: true) {
                             onSaveCustomLore?(tab, loreDraft)
@@ -236,7 +236,7 @@ struct DossierDockWorkspace: View {
                     .lineLimit(3)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
             }
 
             HStack(spacing: 8) {

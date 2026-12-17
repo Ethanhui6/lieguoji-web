@@ -1196,9 +1196,9 @@ struct ProvinceSheet: View {
                             .foregroundStyle(Theme.onSemanticFill)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                            .padding(.horizontal, 11)
+                            .padding(.horizontal, 12)
                             .frame(height: 30)
-                            .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Theme.seal, in: Capsule(style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -1579,10 +1579,10 @@ struct ProvinceSheet: View {
     private func infraTitleAndEffect(_ row: ProvinceInfo.InfraRow, maxLv: Int, fixedTitle: Bool) -> some View {
         HStack(alignment: .center, spacing: 11) {
             ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                     .fill(row.level > 0 ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.6))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                             .stroke(row.level > 0 ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.7)
                     )
                 InkIcon(glyph: infraGlyph(for: row.id), size: 15, weight: 1.7)
@@ -1634,10 +1634,10 @@ struct ProvinceSheet: View {
                     .foregroundStyle(Theme.jade)
                     .lineLimit(1)
                     .fixedSize(horizontal: !fullWidth, vertical: false)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
                     .frame(minWidth: 88, maxWidth: fullWidth ? .infinity : nil, minHeight: 32)
-                    .background(Theme.jade.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+                    .background(Theme.jade.opacity(0.09), in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
             } else if row.available {
                 Button {
                     guard !isInfraBusy else { return }
@@ -1668,9 +1668,9 @@ struct ProvinceSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .frame(minWidth: 88, maxWidth: fullWidth ? .infinity : nil, minHeight: GiltTokens.Space.minTouch)
-                        .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
-                        .contentShape(Rectangle())
+                        .background(Theme.seal.opacity(0.08), in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                        .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(isInfraBusy)

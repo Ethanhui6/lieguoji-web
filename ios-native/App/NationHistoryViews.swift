@@ -272,7 +272,7 @@ struct NationHistoryTab: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Text("\(r.peakProvinces)").font(Theme.caption).foregroundStyle(isStrong ? Theme.tealInk : Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(r.active ? Theme.tealInk : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
                                     .frame(maxWidth: 20).frame(height: h)
                                 Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.tealInk : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
@@ -443,7 +443,7 @@ struct NationHistoryTab: View {
                             }
                         }
                         .padding(10)
-                        .background(Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                     }
                 }
                 .padding(.horizontal, GiltTokens.Space.cardPadding).padding(.vertical, 12)

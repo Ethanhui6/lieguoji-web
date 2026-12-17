@@ -79,8 +79,8 @@ struct GameWeatherOverflowBar: View {
                                     PhosphorIcon(glyph: .locate, size: 12, weight: .light).foregroundStyle(GiltTokens.Palette.tealInk)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
+                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
                             }
                             .buttonStyle(.giltRow)
                         }

@@ -201,9 +201,9 @@ struct WarRateRows: View {
                 }
                 .foregroundStyle(Theme.tealInk)
                 .background {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Capsule(style: .continuous)
                         .fill(Theme.wash)
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.65))
+                        .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.65))
                         .frame(height: 34)
                 }
             }

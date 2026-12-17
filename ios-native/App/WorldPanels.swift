@@ -592,7 +592,7 @@ private struct ProvinceFrontDetail: View {
                             Rectangle().fill(Theme.paper).frame(width: 1).offset(x: max(0, width - 0.5))
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .clipShape(Capsule(style: .continuous))
                 }
                 .frame(height: 6).accessibilityHidden(true)
             }
@@ -1303,8 +1303,8 @@ struct FaithCard: View {
                     Text("教规").font(Theme.label).foregroundStyle(Theme.ink2)
                     ForEach(f.practices, id: \.self) { p in
                         Text(p).font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
-                            .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.paper2, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line))
+                            .padding(.horizontal, 9).padding(.vertical, 3.5).background(Theme.paper2, in: Capsule(style: .continuous))
+                            .overlay(Capsule(style: .continuous).stroke(Theme.line))
                     }
                 }
                 Text("信徒约 \(Names.wan(followers.reduce(0) { $0 + $1.population })) · 奉行国家 \(followers.count) 个").font(Theme.label).foregroundStyle(Theme.ink2)

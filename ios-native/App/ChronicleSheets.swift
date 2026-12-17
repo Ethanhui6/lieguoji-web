@@ -546,8 +546,8 @@ struct ChronicleSheet: View {
                     maxWidth: fullWidth ? .infinity : nil,
                     minHeight: GiltTokens.Space.minTouch
                 )
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
-                .contentShape(Rectangle())
+                .overlay(Capsule(style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
+                .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(PressStyle())
         }
@@ -570,8 +570,8 @@ struct ChronicleSheet: View {
                 maxWidth: fullWidth ? .infinity : nil,
                 minHeight: GiltTokens.Space.minTouch
             )
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.75))
-            .contentShape(Rectangle())
+            .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.75))
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(PressStyle())
     }
@@ -1242,9 +1242,9 @@ struct ChronicleDynastyScroll: View {
                                                 .frame(height: max(3, geo.size.height * CGFloat(sl.p) / CGFloat(total)))
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .strokeBorder(f.major ? Theme.seal : Theme.hairline, lineWidth: f.major ? 1.1 : 0.65)
                                     )
                                 }
@@ -1335,9 +1335,9 @@ private struct ChronicleEraCompareCard: View {
                         .frame(width: 60, alignment: .leading)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            Capsule(style: .continuous)
                                 .fill(Theme.ink.opacity(0.07))
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            Capsule(style: .continuous)
                                 .fill(nationColor(sl.i).opacity(0.84))
                                 .frame(width: geo.size.width * frac)
                         }

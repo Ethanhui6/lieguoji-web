@@ -280,8 +280,8 @@ struct GiltRuledProgress: View {
         let clamped = min(1.0, max(0.0, progress))
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Theme.hairline).frame(height: 1.0)
-                Rectangle().fill(tint).frame(width: geo.size.width * clamped, height: 2.0)
+                Capsule(style: .continuous).fill(Theme.hairline).frame(height: 2.0)
+                Capsule(style: .continuous).fill(tint).frame(width: geo.size.width * clamped, height: 2.5)
             }
             .frame(maxHeight: .infinity, alignment: .center)
         }
@@ -356,11 +356,11 @@ struct AtlasSegmentBar<T: Hashable>: View {
                             if let badge = item.badge, !badge.isEmpty {
                                 Text(badge)
                                     .font(GiltTokens.Typography.numeral(10.8))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
                                     .background(
                                         active ? GiltTokens.Palette.mark : GiltTokens.Palette.wash,
-                                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        in: Capsule(style: .continuous)
                                     )
                             }
                         }

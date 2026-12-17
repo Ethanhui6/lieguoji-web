@@ -267,9 +267,9 @@ struct SandboxModWorkshopSheet: View {
                                     Text(slot.name)
                                         .font(Theme.sans(10))
                                         .foregroundStyle(Theme.ink)
-                                        .padding(.horizontal, 6)
+                                        .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
-                                        .background(Theme.wash.opacity(0.7), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        .background(Theme.wash.opacity(0.7), in: Capsule(style: .continuous))
                                 }
                             }
                         }
@@ -826,9 +826,9 @@ struct SandboxModWorkshopSheet: View {
                                     .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .frame(height: 32)
-                            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: Capsule(style: .continuous))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
@@ -913,7 +913,7 @@ struct StampNotchCard<Content: View>: View {
             .background(Theme.paperLight, in: StampTicketShape())
             .overlay(StampTicketShape().stroke(Theme.line, lineWidth: 0.8))
             .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(Theme.goldRim.opacity(0.55), style: StrokeStyle(lineWidth: 0.7, dash: [3, 3]))
                     .padding(4)
                     .allowsHitTesting(false)

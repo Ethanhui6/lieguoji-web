@@ -1183,7 +1183,7 @@ private struct HistoricalScenarioCard: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.seal.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(Theme.seal.opacity(0.06), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                         }
 
                         if !scenario.openingAlliances.isEmpty {
@@ -1201,7 +1201,7 @@ private struct HistoricalScenarioCard: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.jade.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(Theme.jade.opacity(0.07), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                         }
                     }
                     .transition(.opacity)
@@ -2072,9 +2072,9 @@ struct HistoricalScenarioPublishSheet: View {
                                     Text(region.title).font(Theme.body).foregroundStyle(Theme.ink)
                                     InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)
                                 }
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 12)
                                 .frame(height: 32)
-                                .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .background(Theme.wash.opacity(0.55), in: Capsule(style: .continuous))
                             }
                         }
                     }
@@ -2133,8 +2133,8 @@ struct HistoricalScenarioPublishSheet: View {
                                 .tint(Theme.tealInk)
                                 .lineLimit(2...5)
                                 .padding(10)
-                                .background(Theme.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                                .background(Theme.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                         }
                     }
                     .padding(14)
@@ -2348,9 +2348,9 @@ struct HistoricalScenarioPublishSheet: View {
                                 Text(styleLabel).font(Theme.body).foregroundStyle(Theme.seal)
                                 InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .frame(height: 30)
-                            .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Theme.seal.opacity(0.08), in: Capsule(style: .continuous))
                         }
                     }
 
@@ -2372,9 +2372,9 @@ struct HistoricalScenarioPublishSheet: View {
                                 Text(cultureLabel).font(Theme.body).foregroundStyle(Theme.ink)
                                 InkIcon(glyph: .chevronDown, size: 12).foregroundStyle(Theme.ink2)
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .frame(height: 30)
-                            .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Theme.wash.opacity(0.55), in: Capsule(style: .continuous))
                         }
                     }
 

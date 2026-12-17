@@ -1252,7 +1252,7 @@ struct ArmySheet: View {
                             }
                         }
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
                         .contentShape(Rectangle())
                     }
@@ -2290,7 +2290,7 @@ struct FleetSheet: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
             .contentShape(Rectangle())
         }
@@ -2401,7 +2401,7 @@ struct FleetSheet: View {
                             if draftLight > 0 { Rectangle().fill(Theme.jade).frame(width: unit * CGFloat(draftLight)) }
                             if draftGunboats > 0 { Rectangle().fill(Theme.gold).frame(width: unit * CGFloat(draftGunboats)) }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .clipShape(Capsule(style: .continuous))
                     }
                     .frame(height: 8)
                     .accessibilityHidden(true)
@@ -2620,7 +2620,7 @@ struct FleetSheet: View {
     @ViewBuilder
     private func shipClassStepper(title: String, note: String, color: Color, count: Binding<Int>, otherSum: Int) -> some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2.5).fill(color).frame(width: 6, height: 32)
+            Capsule(style: .continuous).fill(color).frame(width: 6, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(Theme.section).foregroundStyle(Theme.ink)
                 Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -2635,8 +2635,8 @@ struct FleetSheet: View {
                 } label: {
                     Text("−").font(Theme.section).foregroundStyle(Theme.ink)
                         .frame(width: 30, height: 28)
-                        .background(Theme.paper2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
+                        .background(Theme.paper2, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
                 }
                 .buttonStyle(PressStyle())
 
@@ -2650,8 +2650,8 @@ struct FleetSheet: View {
                 } label: {
                     Text("+").font(Theme.section).foregroundStyle(Theme.ink)
                         .frame(width: 30, height: 28)
-                        .background(Theme.paper2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
+                        .background(Theme.paper2, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
                 }
                 .buttonStyle(PressStyle())
             }

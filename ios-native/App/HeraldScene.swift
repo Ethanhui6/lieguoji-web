@@ -84,9 +84,9 @@ struct HeraldBanner: View {
 
             livingArtStage
                 .frame(width: form == .fieldSlip ? 62 : 76, height: form == .fieldSlip ? 42 : 50)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                         .strokeBorder(GiltTokens.Palette.gold.opacity(0.42), lineWidth: 0.8)
                 )
 
@@ -331,10 +331,10 @@ struct HeraldBanner: View {
     @ViewBuilder private var livingArtStage: some View {
         let clip = videoClipName
         if InkVideoStage.hasVideo(clip) {
-            InkVideoStage(clip: clip, cornerRadius: 6, tint: accent, playVideo: playVideo && !reduceMotion && !Energy.hot)
+            InkVideoStage(clip: clip, cornerRadius: GiltTokens.Radius.chip, tint: accent, playVideo: playVideo && !reduceMotion && !Energy.hot)
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                     .fill(Theme.wash.opacity(0.7))
                 Seal(text: String(title.prefix(1)), size: 30)
             }

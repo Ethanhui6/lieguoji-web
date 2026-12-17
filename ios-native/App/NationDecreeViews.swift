@@ -30,8 +30,8 @@ struct NationQuickBar: View {
                 Text(title).font(Theme.caption).foregroundStyle(Theme.ink).lineLimit(1)
             }
             .frame(maxWidth: .infinity).frame(height: 48)
-            .background(Theme.paper2.opacity(0.86), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
+            .background(Theme.paper2.opacity(0.86), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
         }
         .buttonStyle(PressStyle())
     }
@@ -974,8 +974,8 @@ struct NationTerritoryTab: View {
                 Text(title).font(Theme.caption).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity).frame(height: 44)
-            .background(Theme.paper2.opacity(0.88), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
+            .background(Theme.paper2.opacity(0.88), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
             .opacity(busy ? 0.55 : 1)
         }
         .buttonStyle(PressStyle())
@@ -1093,8 +1093,8 @@ struct NationMilitaryControlBar: View {
                     }
                     .foregroundStyle(Theme.seal)
                     .frame(maxWidth: .infinity).frame(height: 40)
-                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 1))
+                    .background(Theme.seal.opacity(0.08), in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 1))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -1109,8 +1109,8 @@ struct NationMilitaryControlBar: View {
                 Text(title).font(Theme.caption).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity).frame(height: 44)
-            .background(Theme.paper2.opacity(0.88), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
+            .background(Theme.paper2.opacity(0.88), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.9))
             .opacity(busy ? 0.55 : 1)
         }
         .buttonStyle(PressStyle())

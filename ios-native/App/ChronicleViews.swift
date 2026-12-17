@@ -166,7 +166,7 @@ struct ChronicleDigest: View {
                                         .frame(width: 46, height: 112)
                                         .background {
                                             if row.id == now.id {
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                                                     .fill(Theme.tealWash)
                                                     .transition(.opacity)
                                             }
@@ -296,8 +296,8 @@ struct ChronicleFilterBar: View {
                 }
                 .padding(.leading, 12).padding(.trailing, keyword.isEmpty ? 12 : 0)
                 .frame(minHeight: 44)
-                .background(Theme.paper2.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .background(Theme.paper2.opacity(0.6), in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous)
                     .strokeBorder(focused ? Theme.tealInk : Theme.hairline, lineWidth: focused ? 1 : 0.75))
                 if focused {
                     Button("完成") { focused = false }
@@ -363,8 +363,8 @@ private struct NationTag: View {
                     .foregroundStyle(Theme.ink2)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+            .padding(.horizontal, 7).padding(.vertical, 2.5)
+            .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
         }
     }
 }

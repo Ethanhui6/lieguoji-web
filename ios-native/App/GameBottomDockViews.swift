@@ -569,7 +569,7 @@ struct GameTacticalMicroDock: View {
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                Capsule(style: .continuous)
                     .fill(tint)
                     .frame(width: 9, height: 18)
                 VStack(alignment: .leading, spacing: 2) {
@@ -854,7 +854,7 @@ struct GameTacticalMicroDock: View {
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                Capsule(style: .continuous)
                     .fill(tint)
                     .frame(width: 9, height: 18)
                 VStack(alignment: .leading, spacing: 2) {

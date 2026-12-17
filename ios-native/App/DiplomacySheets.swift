@@ -112,7 +112,7 @@ struct DiplomacyOverviewView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(items.indices, id: \.self) { i in
                         HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 2).fill(color(items[i].0)).frame(width: 10, height: 10)
+                            Circle().fill(color(items[i].0)).frame(width: 10, height: 10)
                             Text(name(items[i].0)).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
                             Text(items[i].1).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         }
@@ -451,7 +451,7 @@ struct DiplomacySheet: View {
             action()
         } label: {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 6, height: 34)
+                Capsule(style: .continuous).fill(color).frame(width: 6, height: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(roleLabel).font(Theme.kai(11)).foregroundStyle(Theme.ink2)
                     Text(title).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
@@ -511,9 +511,9 @@ struct DiplomacySheet: View {
                                     runWarAction(EnvoyPair(source: war.attacker, target: war.defender), in: world, declareWar: false, war: war)
                                 } label: {
                                     Text("议和").font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.jade)
-                                        .padding(.horizontal, 11).frame(height: 30)
-                                        .background(busy ? Theme.wash : Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
+                                        .padding(.horizontal, 12).frame(height: 30)
+                                        .background(busy ? Theme.wash : Theme.jadeWash, in: Capsule(style: .continuous))
+                                        .overlay(Capsule(style: .continuous).strokeBorder(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
                                         .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
@@ -562,7 +562,7 @@ struct DiplomacySheet: View {
                             pickingRole = nil
                         } label: {
                             HStack(spacing: 10) {
-                                RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 8, height: 30)
+                                Capsule(style: .continuous).fill(color).frame(width: 8, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(title).font(Theme.section).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     Text("\(state.nations[n].provinces) 州 · \(Names.wan(troops)) 兵").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()

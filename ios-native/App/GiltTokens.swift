@@ -205,21 +205,21 @@ enum GiltTokens {
         static let tab: SwiftUI.Font = kai(11.2)
     }
 
-    // MARK: - 3. 统一几何圆角（Brass Fretlight 18pt 浮卡 + 胶囊主行动钮）
+    // MARK: - 3. 统一苹果同心连续圆角体系（对齐历史网页 ios-polish.css 与 Apple HIG 28/24/20/18/14/12 + 全胶囊）
 
     enum Radius {
-        /// 轻标签与分段滑块
-        static let chip: CGFloat = 10
-        /// 标准浮卡（`DESIGN.md`: `card: 18px`）
-        static let card: CGFloat = 18
-        /// 横幅与提示卡（`DESIGN.md`: `banner: 16px`）
-        static let note: CGFloat = 16
-        /// 常规输入与次级控件
-        static let control: CGFloat = 12
-        /// 地图悬浮工具条与底坞（流线胶囊舱）
-        static let hud: CGFloat = 22
-        /// 底部抽屉与侧栏外缘
-        static let sheet: CGFloat = 24
+        /// 轻标签与紧凑芯片（独立标签/药丸优先 `Capsule(style: .continuous)`）
+        static let chip: CGFloat = 12
+        /// 常规输入、列表行与次级控件（对齐 `ios-polish.css` 12–14px）
+        static let control: CGFloat = 14
+        /// 横幅与提示卡（对齐 `ios-polish.css` `.c47-notice: 18px`）
+        static let note: CGFloat = 18
+        /// 标准浮卡与分组内容卡（对齐 `unified-ui.css` `20px`）
+        static let card: CGFloat = 20
+        /// 地图悬浮工具条与底坞（单行条优先 `Capsule(style: .continuous)`）
+        static let hud: CGFloat = 24
+        /// 底部抽屉、侧栏、弹窗与模态外缘（对齐 `ios-polish.css` `border-radius: 28px`）
+        static let sheet: CGFloat = 28
     }
 
     // MARK: - 4. 间距、基准线与触控安全网格（Layout, Spacing & Rhythm）

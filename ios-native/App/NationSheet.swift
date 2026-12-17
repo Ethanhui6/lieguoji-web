@@ -570,7 +570,7 @@ struct NationSheet: View {
                                             .font(Theme.serif(10))
                                             .foregroundStyle(Theme.onAccent)
                                             .frame(width: 17, height: 17)
-                                            .background(ic.opacity(0.85), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                            .background(ic.opacity(0.85), in: Circle())
                                         Text(item.sourceName)
                                             .font(Theme.sans(10.8))
                                             .foregroundStyle(Theme.ink2)
@@ -630,9 +630,9 @@ struct NationSheet: View {
                                             .font(Theme.sans(10.5, weight: .medium))
                                             .monospacedDigit()
                                             .foregroundStyle(tc)
-                                            .padding(.horizontal, 7)
+                                            .padding(.horizontal, 8)
                                             .padding(.vertical, 2.5)
-                                            .background(tc.opacity(0.10), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                            .background(tc.opacity(0.10), in: Capsule(style: .continuous))
                                     }
                                 }
                             }
@@ -2483,8 +2483,8 @@ struct NationSheet: View {
                     Button { if !PressGuard.consume() { appointing = AppointTarget(office: o.office) } } label: {
                         HStack(spacing: 10) {
                             Text(Self.title(o.office, info)).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.onSemanticFill).lineLimit(1).minimumScaleFactor(0.6)
-                                .frame(width: 70, height: 26).background(o.name.isEmpty ? Theme.wash : Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(o.name.isEmpty ? Theme.hairline : Color.clear, lineWidth: 0.75))
+                                .frame(width: 70, height: 26).background(o.name.isEmpty ? Theme.wash : Theme.seal, in: Capsule(style: .continuous))
+                                .overlay(Capsule(style: .continuous).stroke(o.name.isEmpty ? Theme.hairline : Color.clear, lineWidth: 0.75))
                             Text(o.name.isEmpty ? "空缺" : o.name).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.ink).lineLimit(1)
                             if !o.name.isEmpty { Text("\(HistoryRosterLabel.age(o.age, evidence: o.ageEvidence))").font(Theme.caption).foregroundStyle(Theme.ink2) }
                             Spacer(minLength: 6)
@@ -2655,8 +2655,8 @@ struct NationSheet: View {
                         }
                         .foregroundStyle(Theme.seal)
                         .frame(maxWidth: .infinity).frame(height: 38)
-                        .background(Theme.paper2.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.35)))
+                        .background(Theme.paper2.opacity(0.85), in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.seal.opacity(0.35)))
                     }
                     .buttonStyle(PressStyle())
                     .padding(.horizontal, 16)
@@ -2734,7 +2734,7 @@ struct NationSheet: View {
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2).fill(Self.partyColor(index)).frame(width: 10, height: 10)
+                            Circle().fill(Self.partyColor(index)).frame(width: 10, height: 10)
                             Text(p.name).font(Theme.body).foregroundStyle(Theme.ink)
                             if let line = p.line { Text(line).font(Theme.caption).foregroundStyle(Self.partyColor(index)).padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().stroke(Self.partyColor(index).opacity(0.6))) }
                             if i == 0 { PaperTag(text: "执政") }
@@ -3139,9 +3139,9 @@ struct NationSheet: View {
         Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = p } } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
                         .fill(tint == nil ? Theme.paper : tint!.opacity(0.88))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                     InkIcon(glyph: GameActionLabel.glyph(for: p.symbol) ?? .edict, size: 16, weight: 1.7)
                         .foregroundStyle(tint == nil ? Theme.ink : Theme.onAccent)
                 }
@@ -3262,7 +3262,7 @@ struct NationSheet: View {
                             } label: {
                                 SealFace(text: sym, size: 30, color: on ? Theme.tealInk : Theme.ink2.opacity(0.65))
                                     .padding(3)
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Theme.tealInk : Color.clear, lineWidth: 1.5))
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.tealInk : Color.clear, lineWidth: 1.5))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -3350,8 +3350,8 @@ struct NationSheet: View {
                                 Text(s.note).font(Theme.caption).foregroundStyle(on ? Theme.onAccent.opacity(0.86) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.6)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Theme.tealInk : Theme.line))
+                            .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(on ? Theme.tealInk : Theme.line))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -3441,9 +3441,9 @@ struct NationSheet: View {
                 EditorialValueText("\(pct)%", size: 16, color: color == Theme.seal ? Theme.seal : Theme.ink)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 7)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(color == Theme.seal ? Theme.seal.opacity(0.42) : Theme.line, lineWidth: 0.85))
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(color == Theme.seal ? Theme.seal.opacity(0.42) : Theme.line, lineWidth: 0.85))
             .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
         }
         .buttonStyle(PressStyle())
@@ -3462,8 +3462,8 @@ struct NationSheet: View {
                 Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
             }
             .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tint.opacity(0.28), lineWidth: 0.8))
+            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(tint.opacity(0.28), lineWidth: 0.8))
         }
         .buttonStyle(PressStyle())
     }
@@ -3676,9 +3676,9 @@ struct NationSheet: View {
                                         Text(pr)
                                             .font(Theme.caption)
                                             .foregroundStyle(Theme.seal)
-                                            .padding(.horizontal, 7).padding(.vertical, 2)
-                                            .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.seal.opacity(0.28), lineWidth: 0.65))
+                                            .padding(.horizontal, 8).padding(.vertical, 2.5)
+                                            .background(Theme.seal.opacity(0.08), in: Capsule(style: .continuous))
+                                            .overlay(Capsule(style: .continuous).stroke(Theme.seal.opacity(0.28), lineWidth: 0.65))
                                     }
                                 }
                             }

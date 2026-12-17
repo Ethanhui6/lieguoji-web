@@ -1322,7 +1322,7 @@ private struct ShareBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
+                Circle().fill(color).frame(width: 10, height: 10)
                 Text(title).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 6)
                 if !tags.isEmpty && !expanded {
@@ -1349,7 +1349,7 @@ private struct ShareBar: View {
                             .padding(.vertical, 2.5)
                             .background(
                                 idx == 0 ? Theme.tealInk.opacity(0.09) : Theme.wash.opacity(0.65),
-                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                in: Capsule(style: .continuous)
                             )
                     }
                     Spacer(minLength: 0)
@@ -1394,7 +1394,7 @@ private struct SiegeRow: View {
     let share: Double
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 8, height: 34)
+            Capsule(style: .continuous).fill(color).frame(width: 8, height: 34)
             VStack(alignment: .leading, spacing: 5) {
                 Text(place).font(Theme.section).foregroundStyle(Theme.ink)
                 Text("\(holder)守城 · 城防剩余 \(Int((share * 100).rounded()))%")
@@ -1428,7 +1428,7 @@ private struct GeneralRow: View {
                     if entry.fallen { Text("已故").font(Theme.caption).foregroundStyle(Theme.ink2) }
                 }
                 HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
+                    Circle().fill(color).frame(width: 8, height: 8)
                     Text(service).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
             }

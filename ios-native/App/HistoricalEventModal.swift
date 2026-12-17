@@ -1148,7 +1148,7 @@ struct HistoricalEventModalOverlay: View {
                 if let actor = modal.actorName, !actor.isEmpty {
                     VStack(alignment: .leading, spacing: 1.5) {
                         HStack(spacing: 4.5) {
-                            RoundedRectangle(cornerRadius: 1.5).fill(actorCol).frame(width: 3.5, height: 12)
+                            Capsule(style: .continuous).fill(actorCol).frame(width: 3.5, height: 12)
                             Text(actor)
                                 .font(Theme.sans(12, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
@@ -1183,7 +1183,7 @@ struct HistoricalEventModalOverlay: View {
                                 .font(Theme.sans(12, weight: .semibold))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
-                            RoundedRectangle(cornerRadius: 1.5).fill(targetCol).frame(width: 3.5, height: 12)
+                            Capsule(style: .continuous).fill(targetCol).frame(width: 3.5, height: 12)
                         }
                         if hasForceStats {
                             Text(forceMetricLine(troops: tTroops, prov: tProv, ic: tIC))
@@ -1201,10 +1201,10 @@ struct HistoricalEventModalOverlay: View {
                 GeometryReader { barGeo in
                     let w = max(20, barGeo.size.width)
                     HStack(spacing: 1.5) {
-                        RoundedRectangle(cornerRadius: 2)
+                        Capsule(style: .continuous)
                             .fill(actorCol.opacity(0.88))
                             .frame(width: max(8, w * actorShare - 1))
-                        RoundedRectangle(cornerRadius: 2)
+                        Capsule(style: .continuous)
                             .fill(targetCol.opacity(0.84))
                             .frame(maxWidth: .infinity)
                     }
@@ -1279,9 +1279,9 @@ struct HistoricalEventModalOverlay: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         .stroke(Theme.seal.opacity(0.22), lineWidth: 0.7)
                 )
             }
@@ -1368,10 +1368,10 @@ struct HistoricalEventModalOverlay: View {
                     Text("改亲手抉择")
                         .font(Theme.sans(12, weight: .semibold))
                         .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 14)
                         .frame(height: 38)
-                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                        .background(Theme.wash, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -1386,8 +1386,8 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                 }
                 .frame(maxWidth: .infinity, minHeight: 38)
-                .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .contentShape(Rectangle())
+                .background(Theme.commandSurface, in: Capsule(style: .continuous))
+                .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(PressStyle())
             .disabled(choosing || !inputGuardReady)

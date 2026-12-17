@@ -295,14 +295,14 @@ private struct GameDialogSealBadge: View {
         Text(text)
             .font(Theme.kai(13))
             .foregroundStyle(destructive ? Theme.onSemanticFill : Theme.amberInk)
-            .frame(width: 28, height: 28)
+            .frame(width: 30, height: 30)
             .background(
                 destructive ? AnyShapeStyle(Theme.seal) : AnyShapeStyle(GiltTokens.Palette.goldMetallicGradient),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: Circle()
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.45), lineWidth: 0.7)
+                Circle()
+                    .strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.45), lineWidth: 0.75)
             )
     }
 }
@@ -313,7 +313,7 @@ private struct GameAlertCardView: View {
     let onCancel: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
         let nonCancel = payload.actions.filter { $0.style != .cancel }
         let explicitCancel = payload.actions.first { $0.style == .cancel }
         let hasDestructive = nonCancel.contains { $0.style == .destructive }
@@ -400,11 +400,11 @@ private struct GameAlertCardView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
                 .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
-                .padding(.horizontal, 12)
-                .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                .padding(.horizontal, 14)
+                .background(Theme.wash, in: Capsule(style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.9)
+                    Capsule(style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.85)
                 )
         }
         .buttonStyle(.giltStandard)
@@ -412,7 +412,7 @@ private struct GameAlertCardView: View {
 
     @ViewBuilder
     private func actionButton(_ act: GameDialogAction) -> some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+        let shape = Capsule(style: .continuous)
         let isPrimary = act.style == .primary
         let isDestructive = act.style == .destructive
         Button {
@@ -466,7 +466,7 @@ private struct GameChoiceCardView: View {
     @State private var dragY: CGFloat = 0
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
         let items = payload.actions.filter { $0.style != .cancel }
         let explicitCancel = payload.actions.first { $0.style == .cancel }
         let hasDestructiveOnly = !items.isEmpty && items.allSatisfy { $0.style == .destructive }
@@ -628,7 +628,7 @@ private struct GameInputCardView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
         let fieldShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -674,8 +674,8 @@ private struct GameInputCardView: View {
                             .font(Theme.kai(15))
                             .foregroundStyle(Theme.ink)
                             .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
-                            .background(Theme.wash, in: fieldShape)
-                            .overlay(fieldShape.strokeBorder(Theme.hairline, lineWidth: 0.9))
+                            .background(Theme.wash, in: Capsule(style: .continuous))
+                            .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.85))
                     }
                     .buttonStyle(.giltStandard)
 
@@ -688,10 +688,10 @@ private struct GameInputCardView: View {
                             .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                             .background(
                                 valid ? AnyShapeStyle(GiltTokens.Palette.goldMetallicGradient) : AnyShapeStyle(Theme.wash),
-                                in: fieldShape
+                                in: Capsule(style: .continuous)
                             )
                             .overlay(
-                                fieldShape.strokeBorder(valid ? GiltTokens.Palette.hudHighlight.opacity(0.32) : Theme.hairline, lineWidth: 0.9)
+                                Capsule(style: .continuous).strokeBorder(valid ? GiltTokens.Palette.hudHighlight.opacity(0.32) : Theme.hairline, lineWidth: 0.85)
                             )
                     }
                     .buttonStyle(.giltPrimary)

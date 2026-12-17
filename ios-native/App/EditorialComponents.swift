@@ -17,9 +17,9 @@ struct EditorialDivider: View {
 extension View {
     /// Gilt Frontispiece 淡金荧光底晕（`#F3ECD3` / `#3A3524`），用于单字重楷体下的克制关键词强调。
     func giltMarkHighlight(active: Bool = true) -> some View {
-        padding(.horizontal, active ? 3 : 0)
-            .padding(.vertical, active ? 0.5 : 0)
-            .background(active ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+        padding(.horizontal, active ? 5 : 0)
+            .padding(.vertical, active ? 1 : 0)
+            .background(active ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -147,16 +147,22 @@ struct EditorialTactileButton: View {
             }
             .foregroundStyle(fg)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: compact ? 34 : 40)
-            .padding(.horizontal, compact ? 11 : 14)
-            .background(
-                bg,
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                    .stroke(stroke, lineWidth: 0.85)
-            )
+            .frame(height: compact ? 34 : 42)
+            .padding(.horizontal, compact ? 12 : 16)
+            .background {
+                if compact {
+                    Capsule(style: .continuous).fill(bg)
+                } else {
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).fill(bg)
+                }
+            }
+            .overlay {
+                if compact {
+                    Capsule(style: .continuous).strokeBorder(stroke, lineWidth: 0.8)
+                } else {
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(stroke, lineWidth: 0.8)
+                }
+            }
             .opacity(disabled ? 0.42 : 1.0)
         }
         .buttonStyle(PressStyle())
@@ -196,15 +202,15 @@ struct EditorialInkButton: View {
             }
             .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : (emphasized ? Theme.tealInk : Theme.ink))
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 46)
+            .frame(minHeight: 48)
             .padding(.horizontal, 18)
             .background(
                 disabled ? Theme.wash : Theme.mark,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: Capsule(style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(disabled ? Theme.hairline : Theme.goldRim, lineWidth: 0.8)
+                Capsule(style: .continuous)
+                    .strokeBorder(disabled ? Theme.hairline : Theme.goldRim, lineWidth: 0.85)
             )
         }
         .buttonStyle(PressStyle())
@@ -259,9 +265,9 @@ struct EditorialActionRow: View {
                     Text("施行中")
                         .font(Theme.sans(12, weight: .regular))
                         .foregroundStyle(Theme.tealInk)
-                        .padding(.horizontal, 8).padding(.vertical, 3.5)
-                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
+                        .padding(.horizontal, 9).padding(.vertical, 3.5)
+                        .background(Theme.mark, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                 } else {
                     HStack(spacing: 3) {
                         Text(actionLabel)

@@ -10,13 +10,13 @@ struct FlowChips: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, it in
                 Button { tap(it.0) } label: {
                     HStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 3).fill(it.2).frame(width: 11, height: 11)
+                        Circle().fill(it.2).frame(width: 11, height: 11)
                         Text(it.1).font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1)
                         if let note = it.3 { Text(note).font(Theme.caption).foregroundStyle(Theme.ink2) }
                     }
                     .padding(.horizontal, 9).frame(height: 28)
-                    .background(Theme.paper2, in: Capsule())
-                    .overlay(Capsule().stroke(it.2.opacity(0.55)))
+                    .background(Theme.paper2, in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).stroke(it.2.opacity(0.55)))
                 }
                 .buttonStyle(PressStyle())
             }

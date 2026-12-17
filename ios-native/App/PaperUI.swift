@@ -955,7 +955,7 @@ struct StatisticsSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         if let c = row.color {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            Circle()
                                 .fill(Names.color(c))
                                 .frame(width: 10, height: 10)
                         }
@@ -1378,9 +1378,9 @@ struct PaperMenu<T: Hashable>: View {
                         .minimumScaleFactor(0.8)
                     PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.ink2)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(Theme.paperLight, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).stroke(Theme.line, lineWidth: 0.85))
                 .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
             }
             .padding(.horizontal, 4).frame(minHeight: 48).contentShape(Rectangle())
@@ -1801,9 +1801,9 @@ struct InkBar: View {
         let clamped = min(1, max(0, fraction.isFinite ? fraction : 0))
         let fillHeight = max(2.0, min(height, 3.0))
         ZStack(alignment: .leading) {
-            Rectangle().fill(track).frame(height: 1.0)
+            Capsule(style: .continuous).fill(track).frame(height: max(2.0, fillHeight * 0.72))
             if clamped > 0.001 {
-                Rectangle()
+                Capsule(style: .continuous)
                     .fill(color)
                     .frame(height: fillHeight)
                     .scaleEffect(x: max(0.015, clamped), y: 1, anchor: .leading)
@@ -1824,7 +1824,7 @@ extension View {
     }
 }
 
-/// 极简三色古籍角标（完整回归 4.3 细线留白风格）：零彩底零阴影，仅关键警示点缀朱砂红。
+/// 苹果胶囊式三色轻量标签（统一 `Capsule(style: .continuous)` + 轻透底晕 + 细腻描边，全站所有页面共享）。
 struct PaperTag: View {
     let text: String
     var color: Color = Theme.tealInk
@@ -1832,14 +1832,16 @@ struct PaperTag: View {
     var body: some View {
         let isAccent = (color == Theme.seal || color == Theme.danger)
         let fg = isAccent ? Theme.seal : (color == Theme.tealInk ? Theme.tealInk : Theme.ink2)
+        let bg = isAccent ? Theme.seal.opacity(0.10) : (color == Theme.tealInk ? Theme.tealWash : Theme.wash.opacity(0.75))
         Text(text)
             .font(Theme.sans(size, weight: isAccent ? .medium : .regular))
             .foregroundStyle(fg)
             .lineLimit(1).fixedSize()
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .padding(.horizontal, 8).padding(.vertical, 2.5)
+            .background(bg, in: Capsule(style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .stroke(isAccent ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.75)
+                Capsule(style: .continuous)
+                    .strokeBorder(isAccent ? Theme.seal.opacity(0.36) : Theme.hairline.opacity(0.85), lineWidth: 0.7)
             )
     }
 }
@@ -1900,8 +1902,8 @@ private struct PressMenuCard: View {
                 .animation(Motion.panel.delay(0.025 * Double(i)), value: shown)
             }
         }
-        .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.ink.opacity(0.2), lineWidth: 1))
+        .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous).strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95))
         .overlay(alignment: .top) { Capsule().fill(Theme.seal.opacity(0.7)).frame(width: 40, height: 4).padding(.top, 7) }
         .shadow(color: Theme.shadowLift, radius: 22, y: 10)
         .padding(.horizontal, 32)
@@ -2939,7 +2941,7 @@ struct StrategicNuclearCard: View {
                                 confirmStrikeProvince = pIdx
                             } label: {
                                 HStack(spacing: 10) {
-                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    Capsule(style: .continuous)
                                         .fill(oMeta.map { Names.color($0.color) } ?? Theme.ink2)
                                         .frame(width: 10, height: 22)
                                     VStack(alignment: .leading, spacing: 2) {

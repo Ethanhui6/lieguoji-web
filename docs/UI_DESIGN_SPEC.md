@@ -18,13 +18,14 @@
    - **半透明底与禁用态**：半透明层必须按其下方真实底色（`surfaceRaised` / `canvas`）做 Alpha 合成后再核对比度，禁止通过压低彩色按钮透明度（如 `seal.opacity(0.36/0.72)`）表达进行中或禁用态；**进行中**应保持清晰进度条与高对比文字，**禁用态**统一用中性凹槽底 `Theme.wash` + 次墨 `Theme.ink2` + `Theme.hairline` 轮廓（三主题 4.77–6.67∶1）。
    - **自选任意色**（如国色调色板）：优先分离色样与文字——原色仅作为独立色点展示并原样写入，操作按钮文字落在稳定中性底 `Theme.wash` + `Theme.ink`（三主题恒定 10.64–14.51∶1），从根源消除中灰段与任意 RGB 色域上的对比不足。
    - **严禁**拿会随暗色反黑的 `Theme.paper2` / `Theme.paperLight` 做按钮文字，也**严禁**拿会随暗色反白的 `Theme.ink` 做阴影、弹窗压暗幕布或图片暗角。
-3. **统一连续圆角体系（`GiltTokens.Radius`，全站 `style: .continuous`）**：
-   - 轻标签 / 分段芯片：`10pt`（`Radius.chip`）；
-   - 输入框 / 次级按钮：`12pt`（`Radius.control`）；
-   - 横幅 / 批注便签：`16pt`（`Radius.note`）；
-   - 标准浮卡：`18pt`（`Radius.card`）；
-   - 地图悬浮玻璃舱 / 底坞：`22pt`（`Radius.hud`）；
-   - 底部抽屉与侧栏外缘：`24pt`（`Radius.sheet`）；严禁卡片嵌套卡片。
+3. **统一苹果同心连续圆角体系（`GiltTokens.Radius`，对齐历史网页 `ios-polish.css`，全站 `style: .continuous`）**：
+   - 独立标签 / 药丸 / 主操作按钮：全胶囊 `Capsule(style: .continuous)`；圆钮与关闭键：`Circle()`；
+   - 紧凑芯片 / 格内滑块：`12pt`（`Radius.chip`）；
+   - 输入框 / 列表行 / 次级操作按钮：`14pt`（`Radius.control`）；
+   - 横幅 / 批注便签 / 轻通知：`18pt`（`Radius.note`）；
+   - 标准浮卡与内容分组卡：`20pt`（`Radius.card`）；
+   - 地图悬浮玻璃舱 / 底坞：`24pt` 或全胶囊 `Capsule(style: .continuous)`（`Radius.hud`）；
+   - 底部抽屉、侧栏、弹窗与对话框外缘：`28pt`（`Radius.sheet`）；严禁卡片嵌套卡片。
 4. **全站 60fps 物理弹簧与自动触觉（`GiltMotion` + `GiltSpringButtonStyle`）**：
    - 全站按钮统一使用 `.giltStandard` / `.giltPrimary` / `.giltRow` / `.giltSubtle`（`PressStyle` 已桥接至此），彻底清除无手感的 `.buttonStyle(.plain)`；
    - 页内前后推进统一采用 `GiltTransitions.pageSlide(backward:)` + `GiltMotion.pagePush`，抽屉切档位自动触发 `GiltHaptics.shared.detent()`；

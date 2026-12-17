@@ -309,8 +309,8 @@ struct PrimaryLabel: View {
             .tracking(1.4)
             .frame(maxWidth: .infinity).frame(minHeight: 48).padding(.horizontal, 18)
             .foregroundStyle(GiltTokens.Palette.amberInk)
-            .background(GiltTokens.Palette.goldMetallicGradient, in: Capsule())
-            .overlay(Capsule().strokeBorder(GiltTokens.Palette.onAccent.opacity(0.38), lineWidth: 0.85))
+            .background(GiltTokens.Palette.goldMetallicGradient, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(GiltTokens.Palette.onAccent.opacity(0.38), lineWidth: 0.85))
     }
 }
 struct SecondaryLabel: View {
@@ -319,10 +319,10 @@ struct SecondaryLabel: View {
         GameActionLabel(title: title, symbol: symbol)
             .font(Theme.sans(14.5, weight: .regular))
             .tracking(0.6)
-            .frame(maxWidth: .infinity).frame(minHeight: 44).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity).frame(minHeight: 46).padding(.horizontal, 16)
             .foregroundStyle(GiltTokens.Palette.ink)
-            .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(GiltTokens.Palette.hairline, lineWidth: 1.0))
+            .background(GiltTokens.Palette.surfaceRaised, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.9))
     }
 }
 
@@ -694,7 +694,7 @@ struct NationChip: View {
             ?? meta.map { Names.color($0.color) } ?? Theme.ink2.opacity(0.45)
         let name = state.flatMap { MilitaryOverview.resolvedNationName(nation, state: $0, map: map) } ?? meta?.name ?? "无主"
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 12, height: 12)
+            Circle().fill(color).frame(width: 12, height: 12)
             Text(name).font(Theme.section).foregroundStyle(Theme.ink)
         }
     }

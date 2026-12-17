@@ -197,7 +197,7 @@ struct TitleWorldsSheet: View {
                     if let image = row.image {
                         Image(decorative: image, scale: 1).resizable().scaledToFit()
                             .frame(width: 76, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     } else {
                         PhosphorIcon(glyph: .archive, size: 22, weight: .light)
                             .frame(width: 38, height: 44).foregroundStyle(Theme.goldDeep)

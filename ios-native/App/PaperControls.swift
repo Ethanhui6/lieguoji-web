@@ -24,8 +24,8 @@ struct ChipPicker<T: Hashable>: View {
                 }
             }
             .padding(3)
-            .background(GiltTokens.Palette.bar, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .background(GiltTokens.Palette.bar, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
         } else {
             let useScroll = items.count > 5 || (items.count == 5 && items.contains { $0.1.count > 4 })
             VStack(spacing: 0) {
@@ -74,13 +74,13 @@ struct ChipPicker<T: Hashable>: View {
                 .frame(minHeight: 44)
                 .background {
                     if on {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        Capsule(style: .continuous)
                             .fill(GiltTokens.Palette.mark)
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9))
+                            .overlay(Capsule(style: .continuous).strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.85))
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.giltSubtle)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -101,7 +101,7 @@ struct ChipPicker<T: Hashable>: View {
                 ZStack {
                     Color.clear.frame(height: 2.5)
                     if on {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        Capsule(style: .continuous)
                             .fill(Theme.tealInk)
                             .frame(height: 2.5)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
@@ -154,9 +154,9 @@ struct PaperStepper: View {
             InkIcon(glyph: delta < 0 ? .minus : .plus, size: 14, weight: 1.85)
                 .foregroundStyle(enabled ? Theme.ink : Theme.ink2.opacity(0.4))
                 .frame(width: 44, height: 44)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
-                .contentShape(Rectangle())
+                .background(Theme.paperLight, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.line, lineWidth: 0.75))
+                .contentShape(Circle())
         }
         .buttonStyle(GiltSpringButtonStyle(variant: .subtle, hapticEnabled: false))
         .disabled(!enabled)
@@ -256,7 +256,7 @@ struct NationGrid: View {
                 let on = n == selection
                 Button { withAnimation(Motion.tap) { selection = n } } label: {
                     HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Names.color(map.meta.nations[n].color)).frame(width: 12, height: 12)
+                        Circle().fill(Names.color(map.meta.nations[n].color)).frame(width: 12, height: 12)
                         Text(map.meta.nations[n].name).font(Theme.body).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(minHeight: 40)

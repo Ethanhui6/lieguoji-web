@@ -227,11 +227,11 @@ struct HotUpdateSheet: View {
                                     hotPack.toggleModule(mod.id)
                                 } label: {
                                     HStack(alignment: .center, spacing: 12) {
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        Circle()
                                             .fill(checked ? Theme.commandSurface : Color.clear)
                                             .frame(width: 20, height: 20)
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                Circle()
                                                     .strokeBorder(checked ? Theme.commandSurface : Theme.ink2.opacity(0.45), lineWidth: 1.2)
                                             )
                                             .overlay {
@@ -882,8 +882,8 @@ struct CloudUpdateSheet: View {
                             .font(Theme.sans(11.5))
                             .foregroundStyle(Theme.jade)
                             .monospacedDigit()
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .padding(.horizontal, 7).padding(.vertical, 2.5)
+                            .background(Theme.jade.opacity(0.10), in: Capsule(style: .continuous))
                         if let ms = mirror.latencyMs {
                             Text("\(ms)ms")
                                 .font(Theme.caption)

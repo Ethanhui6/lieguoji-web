@@ -113,8 +113,8 @@ struct PersonEditor: View {
                             } label: {
                                 Text(t).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                                     .frame(maxWidth: .infinity).frame(height: 32)
-                                    .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Color.clear : Theme.line))
+                                    .background(on ? Theme.commandSurface : Theme.paper2, in: Capsule(style: .continuous))
+                                    .overlay(Capsule(style: .continuous).stroke(on ? Color.clear : Theme.line))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -212,9 +212,9 @@ struct EditRow: View {
                     PhosphorIcon(glyph: .brush, size: 11.5, weight: .light)
                         .foregroundStyle(Theme.seal.opacity(0.85))
                 }
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(Theme.paperLight, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).stroke(Theme.line, lineWidth: 0.85))
                 .shadow(color: Theme.shadowSoft, radius: 0, y: 1)
             }
             .padding(.horizontal, 4).padding(.vertical, 10).contentShape(Rectangle())

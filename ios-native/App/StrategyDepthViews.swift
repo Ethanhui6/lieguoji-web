@@ -451,8 +451,8 @@ struct ArmyTacticsPanel: View {
                                 Text(f.short).font(Theme.kai(10)).foregroundStyle(on ? Theme.onAccent.opacity(0.88) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 4)
-                            .background(on ? Theme.commandSurface : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Theme.tealInk : Theme.ink.opacity(0.12), lineWidth: 0.8))
+                            .background(on ? Theme.commandSurface : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(on ? Theme.tealInk : Theme.ink.opacity(0.12), lineWidth: 0.8))
                         }
                         .buttonStyle(PressStyle()).disabled(busy)
                     }
@@ -488,8 +488,8 @@ struct ArmyTacticsPanel: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(on ? Theme.jade : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Theme.jade : Theme.ink.opacity(0.12), lineWidth: 0.8))
+                        .background(on ? Theme.jade : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(on ? Theme.jade : Theme.ink.opacity(0.12), lineWidth: 0.8))
                     }
                     .buttonStyle(PressStyle()).disabled(busy)
                 }
@@ -608,7 +608,7 @@ struct FleetShipyardPanel: View {
                     }
                     .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Theme.commandSurface, in: Capsule(style: .continuous))
                 }
                 .buttonStyle(PressStyle()).disabled(busy || portProvince < 0)
             }
@@ -640,8 +640,8 @@ struct FleetShipyardPanel: View {
                 .font(Theme.caption)
                 .foregroundStyle(isAllOn ? Theme.tealInk : Theme.ink)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(isAllOn ? Theme.mark : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(isAllOn ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
+                .background(isAllOn ? Theme.mark : Theme.wash.opacity(0.65), in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).stroke(isAllOn ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
         }
         .buttonStyle(PressStyle()).disabled(busy)
     }
@@ -656,8 +656,8 @@ struct FleetShipyardPanel: View {
             } label: {
                 Text("−").font(Theme.label).foregroundStyle(Theme.ink)
                     .frame(width: 22, height: 22)
-                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .background(Theme.paperLight, in: Circle())
+                    .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
             }.buttonStyle(.giltStandard)
             Text("\(count.wrappedValue)").font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit().frame(minWidth: 14)
             Button {
@@ -666,14 +666,14 @@ struct FleetShipyardPanel: View {
             } label: {
                 Text("+").font(Theme.label).foregroundStyle(Theme.ink)
                     .frame(width: 22, height: 22)
-                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .background(Theme.paperLight, in: Circle())
+                    .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
             }.buttonStyle(.giltStandard)
         }
         .padding(.horizontal, 7).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
     }
 
     private func buildChip(_ title: String, cost: String, spec: String, targetFleet: String) -> some View {
@@ -691,8 +691,8 @@ struct FleetShipyardPanel: View {
                 Text(cost).font(Theme.kai(10.5)).foregroundStyle(Theme.ink2)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 4)
-            .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+            .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(PressStyle()).disabled(busy || portProvince < 0)
     }
@@ -822,8 +822,8 @@ struct NationDepthSection: View {
                                 Text(ch.detail).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(Theme.paper.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.24), lineWidth: 0.8))
+                            .background(Theme.paper.opacity(0.72), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.seal.opacity(0.24), lineWidth: 0.8))
                         }
                         .buttonStyle(PressStyle()).disabled(busy)
                     }

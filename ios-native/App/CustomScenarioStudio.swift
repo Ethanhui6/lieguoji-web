@@ -648,7 +648,7 @@ struct CustomScenarioEditorSheet: View {
                     FolioCard(accent: Names.color(n.color), padding: 14) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                Circle()
                                     .fill(Names.color(n.color))
                                     .frame(width: 12, height: 12)
                                 Text(n.name)

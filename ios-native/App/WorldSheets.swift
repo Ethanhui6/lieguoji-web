@@ -81,9 +81,9 @@ struct NationsSheet: View {
                             TextField("", text: $search, prompt: Text("搜索国名……").foregroundColor(Theme.ink2.opacity(0.72)))
                                 .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
                         }
-                        .padding(.horizontal, 12).frame(height: 40)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
+                        .padding(.horizontal, 14).frame(height: 40)
+                        .background(Theme.paperLight, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).stroke(Theme.line, lineWidth: 0.85))
                         ChipPicker(items: [("power", "综合国力"), ("provinces", "疆土州郡"), ("troops", "常备兵力")], selection: $sortBy)
                         ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly, style: .pill)
                         if order.isEmpty { Text("没有符合条件的国家").font(Theme.label).foregroundStyle(Theme.ink2) }

@@ -229,7 +229,7 @@ struct DiplomacyBoard: View {
             Group2 {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(alignment: .top, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color(nation)).frame(width: 6, height: 38)
+                        Capsule(style: .continuous).fill(color(nation)).frame(width: 6, height: 38)
                         VStack(alignment: .leading, spacing: 2) {
                             ViewThatFits(in: .horizontal) {
                                 HStack(spacing: 6) {
@@ -365,7 +365,7 @@ struct DiplomacyBoard: View {
                     }
                     .buttonStyle(PressStyle()).disabled(busy)
                     let header = HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color(h.nation)).frame(width: 8, height: 34)
+                        Capsule(style: .continuous).fill(color(h.nation)).frame(width: 8, height: 34)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(name(h.nation)).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
@@ -528,9 +528,9 @@ struct DiplomacyBoard: View {
                 InkIcon(glyph: .chevronDown, size: 11, weight: 1.8)
             }
             .foregroundStyle(Theme.tealInk)
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.7))
+            .padding(.horizontal, 10).padding(.vertical, 4.5)
+            .background(Theme.mark, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(Theme.goldRim, lineWidth: 0.7))
             .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -572,8 +572,8 @@ struct DiplomacyBoard: View {
                 .padding(.horizontal, 9)
                 .frame(maxWidth: fullWidth ? .infinity : nil)
                 .frame(height: 30)
-                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
+                .background(on ? Theme.mark : Theme.folioSurface, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
                 .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: fullWidth ? .infinity : nil, minHeight: GiltTokens.Space.minTouch)
                 .contentShape(Rectangle())
         }
@@ -621,7 +621,7 @@ private struct AllianceCard: View {
         Group2 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Names.color(alliance.color)).frame(width: 10, height: 10)
+                    Circle().fill(Names.color(alliance.color)).frame(width: 10, height: 10)
                     Text(alliance.name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
                     if alliance.unbreakable { PaperTag(text: "铁盟", color: Theme.jade, size: 11) }
                     Spacer(minLength: 4)
@@ -671,7 +671,7 @@ private struct RelationRow: View {
         VStack(alignment: .leading, spacing: 8) {
             let summaryButton = Button(action: toggleExpand) {
                 HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color).frame(width: 8, height: 34)
+                    Capsule(style: .continuous).fill(color).frame(width: 8, height: 34)
                     VStack(alignment: .leading, spacing: 3) {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 5) {
@@ -824,8 +824,8 @@ struct LinkSeal: View {
         } label: {
             ArtEmblem(image: emblem, size: 20, fallback: fallback)
                 .frame(width: 28, height: 28)
-                .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.26), lineWidth: 0.7))
+                .background(color.opacity(0.09), in: Circle())
+                .overlay(Circle().stroke(color.opacity(0.26), lineWidth: 0.7))
                 .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
                 .contentShape(Rectangle())
         }

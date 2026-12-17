@@ -415,8 +415,8 @@ struct NationExtrasView: View {
                                 Text(t.text).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(9).frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
-                            .background(t.on ? Theme.tealInk.opacity(0.08) : Theme.paper2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(t.on ? Theme.tealInk.opacity(0.4) : Theme.line))
+                            .background(t.on ? Theme.tealInk.opacity(0.08) : Theme.paper2, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(t.on ? Theme.tealInk.opacity(0.4) : Theme.line))
                         }
                         .buttonStyle(PressStyle())
                     }

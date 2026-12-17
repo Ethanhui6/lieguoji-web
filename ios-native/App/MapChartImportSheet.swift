@@ -756,10 +756,10 @@ struct MapChartImportSheet: View {
                             refreshBlueprintPreview(bp: bp, draft: d)
                         }
                     } label: {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        Circle()
                             .fill(Names.color(nation.colorHex))
                             .frame(width: 22, height: 22)
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.8))
+                            .overlay(Circle().stroke(Theme.ink.opacity(0.28), lineWidth: 0.8))
                     }
                     .buttonStyle(PressStyle())
 
@@ -810,9 +810,9 @@ struct MapChartImportSheet: View {
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink)
                     .frame(maxWidth: 96)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Theme.wash.opacity(0.55), in: Capsule(style: .continuous))
                     Text("政体：\(Names.polity[nation.polity] ?? nation.polity)").font(Theme.caption).foregroundStyle(Theme.ink2)
                     Spacer()
                     Text(nation.ethnicSummary).font(Theme.sans(10.5)).foregroundStyle(Theme.ink2.opacity(0.85)).lineLimit(1)

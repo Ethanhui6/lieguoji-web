@@ -767,11 +767,11 @@ private struct NavalDoctrineCard: View {
                 Circle().fill(MilitaryOverview.resolvedNationColor(nid, state: state, map: map)).frame(width: 7, height: 7)
                 Text(label).font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink).monospacedDigit().lineLimit(1)
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
+            .padding(.horizontal, 12).padding(.vertical, 5)
             .frame(minHeight: GiltTokens.Space.minTouch)
-            .contentShape(Rectangle())
-            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+            .contentShape(Capsule(style: .continuous))
+            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(.giltRow)
         .accessibilityAddTraits(on ? .isSelected : [])

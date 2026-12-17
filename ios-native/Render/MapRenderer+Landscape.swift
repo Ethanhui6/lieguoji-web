@@ -107,6 +107,8 @@ extension MapRenderer {
     struct RidgeAtlas {
         let vertices, indices: MTLBuffer
         let visibility: ViewportBackingCachePlanner
+        let midIndices: MTLBuffer?
+        let midVisibility: ViewportBackingCachePlanner?
         let focus: SIMD2<Float>
         init?(map: WorldMap, device: MTLDevice) {
             let mesh = MountainRelief(map)
@@ -121,6 +123,13 @@ extension MapRenderer {
             vertices = v
             indices = i
             visibility = ViewportBackingCachePlanner(tiles: mesh.tiles.map { ($0.bounds, $0.range) })
+            if !mesh.midIndices.isEmpty, !mesh.midTiles.isEmpty, let buffer = upload(mesh.midIndices) {
+                midIndices = buffer
+                midVisibility = ViewportBackingCachePlanner(tiles: mesh.midTiles.map { ($0.bounds, $0.range) })
+            } else {
+                midIndices = nil
+                midVisibility = nil
+            }
             focus = point
         }
     }
@@ -200,9 +209,12 @@ extension MapRenderer {
         // Don't prepare any world geometry for an overview or while a
         // far camera is moving. Once ready, keep the same surface on screen
         // across thermal changes, with the fine material tier disabled.
+        if RidgeLODPolicy.shouldWarmRidges(scale: u.scale, tabletop: display.tabletop != false,
+                                           hot: Energy.hot, interacting: metalLabels?.isInteracting == true) {
+            prepareRidges()
+        }
         if groveAttempt != layoutGeneration || groveRegion != activeHistoricalRegion {
             if u.scale <= 8 && (Energy.hot || metalLabels?.isInteracting == true) { return }
-            if display.tabletop != false { prepareRidges() }
             prepareLandscapePlots()
         }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
@@ -326,9 +338,21 @@ extension MapRenderer {
         encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
         // The immutable atlas owns its selection. Only contiguous runs of the
         // same index buffer are combined. Preserve depth, scale and tile order.
-        for range in atlas.visibility.visibleRanges(in: bounds) {
+        ridgeLODTier = RidgeLODPolicy.tier(scale: u.scale, previous: ridgeLODTier, hot: Energy.hot,
+            interacting: metalLabels?.isInteracting == true,
+            hasMidBuffer: atlas.midIndices != nil && atlas.midVisibility != nil)
+        let visibility: ViewportBackingCachePlanner
+        let indices: MTLBuffer
+        if ridgeLODTier == .mid, let midVisibility = atlas.midVisibility, let midIndices = atlas.midIndices {
+            visibility = midVisibility
+            indices = midIndices
+        } else {
+            visibility = atlas.visibility
+            indices = atlas.indices
+        }
+        for range in visibility.visibleRanges(in: bounds) {
             encoder.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,
-                indexBuffer:atlas.indices,indexBufferOffset:range.lowerBound*MemoryLayout<UInt32>.stride)
+                indexBuffer:indices,indexBufferOffset:range.lowerBound*MemoryLayout<UInt32>.stride)
             drewSummit = true
         }
         encoder.setCullMode(.none)

@@ -68,6 +68,8 @@ struct MountainRelief {
     private(set) var vertices = [Vertex]()
     private(set) var indices = [UInt32]()
     private(set) var tiles = [Tile]()
+    private(set) var midIndices = [UInt32]()
+    private(set) var midTiles = [Tile]()
     private(set) var summit: XY?
     private(set) var grades = [Int](repeating:0,count:4)
 
@@ -106,6 +108,7 @@ struct MountainRelief {
         let spacing = sqrt(max(0.001,map.width*map.height/Float(n)))
         let amplitude = min(6.25,spacing*1.18)
         var points = [UInt64:UInt32](), groups = [Int:[UInt32]]()
+        var coarseGroups = [Int:[UInt32]]()
         var mesh = [Vertex](), normals = [V](), gradeSum = [Float](), counts = [Float]()
         var peak: Float = 0
         func at(_ i: Int, _ j: Int, _ grade: Float) -> UInt32 {
@@ -172,6 +175,10 @@ struct MountainRelief {
             let ab = at(a,b,t), bc = at(b,c,t), ca = at(c,a,t)
             let center = (p+q+r)/3
             let tile = Int(center.y/88)*65536 + Int(center.x/88)
+            let reversed = u.x*v.y-u.y*v.x < 0
+            coarseGroups[tile, default:[]].append(x)
+            coarseGroups[tile, default:[]].append(reversed ? z : y)
+            coarseGroups[tile, default:[]].append(reversed ? y : z)
             face(x,ab,ca,tile)
             face(ab,y,bc,tile)
             face(bc,z,ca,tile)
@@ -184,6 +191,7 @@ struct MountainRelief {
         // large triangular facets up close. Large maps already sample densely.
         let refine = n <= 25_000 && mesh.count < 67_000
         if refine {
+            coarseGroups = groups
             for index in mesh.indices {
                 let guide = unit(normals[index])
                 mesh[index].paint = SIMD4(mesh[index].paint.x,guide.x,guide.y,guide.z)
@@ -251,8 +259,14 @@ struct MountainRelief {
                 top = min(top,p.y)
                 bottom = max(bottom,p.y)
             }
-            tiles.append(Tile(bounds:CGRect(x:Double(left),y:Double(top),width:Double(right-left),height:Double(bottom-top))
-                .insetBy(dx:-10,dy:-10),range:start..<indices.count))
+            let bounds = CGRect(x:Double(left),y:Double(top),width:Double(right-left),height:Double(bottom-top))
+                .insetBy(dx:-10,dy:-10)
+            tiles.append(Tile(bounds:bounds,range:start..<indices.count))
+            if let coarse = coarseGroups.removeValue(forKey:tile) {
+                let midStart = midIndices.count
+                midIndices.append(contentsOf:coarse)
+                midTiles.append(Tile(bounds:bounds,range:midStart..<midIndices.count))
+            }
         }
     }
 }

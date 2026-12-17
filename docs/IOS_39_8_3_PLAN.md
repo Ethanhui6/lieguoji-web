@@ -26,7 +26,7 @@
 | 版本 / 构建 | 玩家能看到的功能 | 分工 | 进度与验收 |
 |---|---|---|---|
 | **43.5.4 / 753** | 深色、海图与经典三主题下远景经纬和陆棚玉带更柔和耐看，极浅或极深国色的进攻彩墨与战区浮标圆角同样清晰分明。 | 反重力管 `InkContrastPolicy`、`MapEffects`/`MapView` 剩余连续圆角、`InkContrast753Probe` 与修复 `722`/`troop_badges` 回归；Codex 管 `MapShaders`、`Ink`、`MapRenderer`（`MarchInk`）三主题海图与极端国色保护。 | **已本地实现，未推送**（反重力 `InkContrast753Probe` 319/319、`722`、`troop_badges` 全过；Codex `MapShaders`/`Ink`/`MarchInk` 三主题与明度护栏、`check_map_render`、`726` 与严格门禁全过；待合包云端截图实景核对三主题海图与极端国色彩墨）。 |
-| **43.5.5 / 754** | 缩放查看山岭中景与近景更跟手流畅，减少中景（4.8×）与山麓低地无效绘制，降低机身发热。 | 反重力管 `RidgeLODPolicy` 与 `RidgeLOD754Probe`；Codex 管 `MountainRelief` 中景 1/4 索引档、`MapRenderer+Landscape` 延迟预热与 `MapShaders` 山麓前置早退。 | 待开始 |
+| **43.5.5 / 754** | 缩放查看山岭中景与近景更跟手流畅，减少中景（4.8×）与山麓低地无效绘制，降低机身发热。 | 反重力管 `RidgeLODPolicy` 与 `RidgeLOD754Probe`；Codex 管 `MountainRelief` 中景 1/4 索引档、`MapRenderer+Landscape` 延迟预热与 `MapShaders` 山麓前置早退。 | **已本地实现，未推送**（反重力 `RidgeLOD754Probe` 148/148 通过；Codex 完成共用顶点 1/4 中景索引档（10K/25K/120K 精确 1/4 三角、精细网格逐位一致与全正绕序）、4.8× 延迟预热与山麓早退，`check_map_render` 与严格门禁全过；待真机与合包巡览实测 4.8×/13× 帧间隔与 15 分钟热态）。 |
 | **43.5.6 / 755** | 34× 拉近名城与圣地时减少顿挫，建筑群与精雕地标切换更顺滑。 | 反重力管 `SettlementDrawOrderPolicy` 与 `SettlementBatch755Probe`；Codex 管 `MapRenderer+Settlements` 按管线归组合批与地标查表缓存。 | 待开始 |
 | **43.5.7 / 756** | 连续开关纪事、菜单、编辑器和排行更轻快，减少二次打开顿挫与关窗返图卡滞。 | 反重力管 `ChronicleSheets` 筛选分组缓存、`MenuSheets` 观察收窄、`WorldEditor` 延迟次级栏与 `PanelOpen756Probe`；Codex 管 `GameView` 关窗返图防重排联调。 | 待开始 |
 | **43.5.8 / 757** | 舰队船型、阵型加减、邦交与筛选按钮点按更宽容，手机单手操作不易误点落空。 | 反重力管高频小热区治理（10 个 App 页面补齐 ≥44pt 热区并收紧质量门禁棘轮）；Codex 复核横竖屏排版防挤压与严格门禁。 | 待开始 |

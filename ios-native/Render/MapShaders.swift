@@ -329,6 +329,8 @@ extension MapRenderer {
             return float4(inMoonlight(land,u.landTint.w,0.0),ink*coverage);
         }
         if (in.finish.z < -0.5) {
+            float alt = in.finish.x, close = in.finish.y;
+            if (alt <= 41.0 || close <= 0.0005) discard_fragment();
             // Continuous normals carry the main ridge. Broken bedding follows
             // its elevation, and snow holds on shelves rather than cliff walls.
             float3 rawFace = cross(dfdx(in.place),dfdy(in.place));
@@ -338,12 +340,11 @@ extension MapRenderer {
             // slope cannot reveal the edges of its rendering triangles.
             float crag = smoothstep(0.19,0.57,length(in.color.xy));
             float3 normal = normalize(mix(in.color.xyz,face,crag*0.16) + float3(0.0,0.0,0.0001));
-            float alt = in.finish.x, grade = in.color.w;
+            float grade = in.color.w;
             float2 xy = in.place.xy;
             float slope = saturate(length(normal.xy)*1.72 + grade*0.31);
             // Reveal relief with the same continuous grades as the mesh.
             // Its height and the supports for trees never change here.
-            float close = in.finish.y;
             float rise = smoothstep(0.04,0.49,slope)*smoothstep(0.05,0.90,u.fxParams.x);
             float cover = smoothstep(41.0,57.0,alt) * (close + 0.68*close*(1.0-close)*rise);
             if (cover < 0.003) discard_fragment();

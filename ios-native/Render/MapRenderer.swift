@@ -243,6 +243,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     var architecture = SettlementArchitecture.Index()
     var ridges: RidgeAtlas?
+    var ridgeLODTier: RidgeLODPolicy.Tier = .mid
     var ridgeBusy = false
     var ridgeAttempt: UInt?
     var drewSummit = false

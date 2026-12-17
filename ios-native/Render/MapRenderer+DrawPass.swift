@@ -97,8 +97,10 @@ extension MapRenderer {
             probe.drawableWait.append(waitMs)
             probe.screenHz = view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         }
+        let recordGPU = PerfLog.isRecording
         buffer.addCompletedHandler { [weak self, weak view, gate = submissions] command in
             let cost = command.status == .completed ? command.gpuEndTime - command.gpuStartTime : 0
+            if recordGPU, cost > 0 { PerfLog.stages.record(.gpu, ms: cost * 1000) }
             guard gate.finish(gpuCost: cost, completedAt: CACurrentMediaTime()) else { return }
             DispatchQueue.main.async { [weak self, weak view] in
                 guard gate.consumeWake(), let self, !self.released, let view,
@@ -914,26 +916,25 @@ extension MapRenderer {
             #endif
         }
         let inputSample = sampledGesture
-        if let sample = inputSample {
-            sampledGesture = nil
+        sampledGesture = nil
+        if let sample = inputSample, gestureReadout != nil {
             PerfLog.stages.record(.gestureToSubmit, ms: (CACurrentMediaTime() - sample) * 1000)
         }
         #if !targetEnvironment(simulator)
         // Include every presented frame of the gesture and its glide. Touch
         // events can arrive less frequently than display refreshes.
         let readout = gestureReadout.flatMap { inputSample != nil || $0.active() ? $0 : nil }
-        if inputSample != nil || readout != nil {
-            let segment = readout?.segment ?? 0
+        if let readout {
+            let segment = readout.segment
             drawable.addPresentedHandler { [weak readout] presented in
                 let time = presented.presentedTime
                 guard time.isFinite, time > 0 else { return }
-                if let inputSample, inputSample > 0, inputSample <= time {
-                    PerfLog.stages.record(.gestureToPresent, ms: (time - inputSample) * 1000)
-                }
-                if let readout {
-                    DispatchQueue.main.async {
-                        readout.presented(at: time, input: inputSample, segment: segment)
-                    }
+                DispatchQueue.main.async { [weak readout] in
+                    guard let readout else { return }
+                    // A final presentation may arrive after the link stops.
+                    PerfLog.recordPresentation(at: time, input: inputSample, hz: readout.hz,
+                                               segment: segment, source: readout)
+                    readout.presented(at: time, input: inputSample, segment: segment)
                 }
             }
         }

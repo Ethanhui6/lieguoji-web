@@ -811,6 +811,19 @@ struct MapView: UIViewRepresentable {
             setPresentationSuspended(!attached || (state != nil && state != .foregroundActive))
         }
 
+        private func syncMetrics() {
+            let active = controller.showMetrics && !presentationSuspended
+            if metrics.isHidden == active { metrics.isHidden = !active }
+            if PerfLog.setRecording(active, owner: self) {
+                stats = FrameStatistics()
+                submissionClock.reset()
+                lastReport = 0
+                renderer?.gestureReadout = nil
+                renderer?.sampledGesture = nil
+                firstGestureSample = nil
+            }
+        }
+
         private func setPresentationSuspended(_ suspended: Bool) {
             guard worldID == controller.activeWorldID, controller.isSyncOwner(self, worldID: worldID) else {
                 stopFrameLink()
@@ -818,6 +831,7 @@ struct MapView: UIViewRepresentable {
                 return
             }
             presentationSuspended = suspended
+            syncMetrics()
             if suspended {
                 interruptGestureTiming()
                 sheetMapRefresh.cancel()
@@ -1360,6 +1374,7 @@ struct MapView: UIViewRepresentable {
             renderer?.gestureReadout?.interrupt()
         }
         private func sampleGesture() {
+            guard renderer?.gestureReadout != nil || MapRenderer.frameProbe != nil else { return }
             if firstGestureSample == nil { firstGestureSample = CACurrentMediaTime() }
         }
         private func commitGestureSample() {
@@ -2146,6 +2161,7 @@ struct MapView: UIViewRepresentable {
         func sync() {
             // 严格代次隔离：已过期旧世界视图绝不消费新世界的任何状态、军队、墨晕或地图更新。
             guard worldID == controller.activeWorldID, renderer != nil else { return }
+            syncMetrics()
             guard !presentationSuspended else { pendingFlushAfterSheet = true; return }
             if mapFrozenForSheet != controller.sheetCoversMap || (controller.sheetOpen || controller.modalOpen) != sheetThrottled {
                 let consumesOnThaw = mapFrozenForSheet && !controller.sheetCoversMap && pendingFlushAfterSheet
@@ -2564,9 +2580,8 @@ struct MapView: UIViewRepresentable {
                 }
                 dirty = true
             }
-            metrics.isHidden = !controller.showMetrics
             #if !targetEnvironment(simulator)
-            if controller.showMetrics {
+            if !metrics.isHidden && !presentationSuspended {
                 let hz = mtk?.window?.windowScene?.screen.maximumFramesPerSecond ?? DisplayScreenMetrics.maximumFramesPerSecond
                 if renderer?.gestureReadout?.hz != hz {
                     renderer?.gestureReadout = MapRenderer.GestureReadout(hz: hz, active: { [weak self] in
@@ -2755,10 +2770,11 @@ struct MapView: UIViewRepresentable {
             }
             // A single async draw can start a label fade or material transition.
             if link == nil, canPresent, contentDemand() != .idle { startLink() }
+            guard !metrics.isHidden, !presentationSuspended else { return }
             if let interval = submissionClock.interval(at: t, continuous: (link != nil || drift != nil) && canPresent) {
                 stats.record(seconds: interval)
             }
-            if !metrics.isHidden, t - lastReport > 0.5 {
+            if t - lastReport > 0.5 {
                 updateMetrics(at: t)
             }
         }
@@ -2776,6 +2792,8 @@ struct MapView: UIViewRepresentable {
         }
 
         func stop() {
+            PerfLog.setRecording(false, owner: self)
+            renderer?.gestureReadout = nil
             sheetMapRefresh.cancel()
             for obs in thermalObservers { NotificationCenter.default.removeObserver(obs) }
             thermalObservers.removeAll()

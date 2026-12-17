@@ -237,8 +237,6 @@ extension MapRenderer {
     static float fbm2(float2 p);
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
-        float4 weather = localWeather(in.place.xy, u, field);
-        float shelter = weatherShadow(in.place.xy, weather, u);
         if (in.finish.z < -0.5) {
             // Continuous normals carry the main ridge. Broken bedding follows
             // its elevation, and snow holds on shelves rather than cliff walls.
@@ -251,10 +249,6 @@ extension MapRenderer {
             float3 normal = normalize(mix(in.color.xyz,face,crag*0.16) + float3(0.0,0.0,0.0001));
             float alt = in.finish.x, grade = in.color.w;
             float2 xy = in.place.xy;
-            float ridge = fbm2(xy*0.58 + normal.xy*0.78);
-            float debris = fbm2(xy*2.22 + ridge*1.78);
-            float zBand = alt*0.17 + ridge*1.6 + debris*0.42;
-            float gouge = 1.0-smoothstep(0.035,0.18,abs(fract(zBand)-0.5));
             float slope = saturate(length(normal.xy)*1.72 + grade*0.31);
             // Reveal relief with the same continuous grades as the mesh.
             // Its height and the supports for trees never change here.
@@ -262,6 +256,12 @@ extension MapRenderer {
             float rise = smoothstep(0.04,0.49,slope)*smoothstep(0.05,0.90,u.fxParams.x);
             float cover = smoothstep(41.0,57.0,alt) * (close + 0.68*close*(1.0-close)*rise);
             if (cover < 0.003) discard_fragment();
+            float ridge = fbm2(xy*0.58 + normal.xy*0.78);
+            float debris = fbm2(xy*2.22 + ridge*1.78);
+            float zBand = alt*0.17 + ridge*1.6 + debris*0.42;
+            float gouge = 1.0-smoothstep(0.035,0.18,abs(fract(zBand)-0.5));
+            float4 weather = localWeather(in.place.xy, u, field);
+            float shelter = weatherShadow(in.place.xy, weather, u);
             float facet = (ridge-0.5)*0.26 + (debris-0.5)*0.13;
             // Reinforce broad shoulders using only shared vertex normals.
             // The narrow per-triangle rock highlights stay independently capped.
@@ -293,6 +293,8 @@ extension MapRenderer {
             rock *= u.landTint.rgb;
             return float4(inMoonlight(rock, u.landTint.w, 0.0),cover*mix(0.43,0.94,u.pad2));
         }
+        float4 weather = localWeather(in.place.xy, u, field);
+        float shelter = weatherShadow(in.place.xy, weather, u);
         if (in.finish.y < -1.5) {
             float row = in.finish.x*5.65;
             float detail = 1.0-smoothstep(0.20,0.48,fwidth(row));
@@ -348,9 +350,11 @@ extension MapRenderer {
             // walls and columns. Lanes and wharves near grade stay uncovered.
             half roof = half(smoothstep(0.13, 0.32, in.finish.x) * smoothstep(0.46, 0.89, up)) * (1.0h - lit);
             half rain = half(weather.b * u.fxParams2.y) * roof;
-            half runoff = half(0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2));
-            rgb *= 1.0h - rain * 0.13h;
-            rgb += half3(0.035h, 0.045h, 0.054h) * runoff * rain * (1.0h - 0.65h * night);
+            if (rain > 0.0h) {
+                half runoff = half(0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2));
+                rgb *= 1.0h - rain * 0.13h;
+                rgb += half3(0.035h, 0.045h, 0.054h) * runoff * rain * (1.0h - 0.65h * night);
+            }
             half3 frost = mix(half3(0.91h, 0.95h, 0.97h), half3(0.28h, 0.36h, 0.47h), night);
             rgb = mix(rgb, frost, min(0.79h, half(weather.r * u.fxParams2.y) * roof * 0.70h));
         }
@@ -490,15 +494,19 @@ extension MapRenderer {
         if (u.weatherState.x > 0.5 && u.fxParams2.y > 0.001) {
             half roof = half(smoothstep(0.13, 0.32, in.finish.x) * smoothstep(0.46, 0.89, up)) * (1.0h - lit);
             half rain = half(weather.b * u.fxParams2.y) * roof;
-            half runoff = half(0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2));
-            rgb *= 1.0h - rain * 0.13h;
-            rgb += half3(0.038h, 0.048h, 0.058h) * runoff * rain * (1.0h - 0.65h * night);
+            if (rain > 0.0h) {
+                half runoff = half(0.5 + 0.5 * sin(in.place.x * 11.0 + in.place.y * 5.0 - u.weatherState.z * 2.2));
+                rgb *= 1.0h - rain * 0.13h;
+                rgb += half3(0.038h, 0.048h, 0.058h) * runoff * rain * (1.0h - 0.65h * night);
+            }
             half3 frost = mix(half3(0.91h, 0.95h, 0.97h), half3(0.28h, 0.36h, 0.47h), night);
             rgb = mix(rgb, frost, min(0.79h, half(weather.r * u.fxParams2.y) * roof * 0.70h));
         }
         return float4(float3(clamp(rgb, 0.0h, 1.0h)), in.color.a);
     }
-    static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    static float hashFromSeed(float2 p) { p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    static float2 hashSeed(float2 cell) { return fract(cell * float2(123.34, 456.21)); }
+    static float hash21(float2 p) { return hashFromSeed(hashSeed(p)); }
     // A short-lived annulus at fixed ground coordinates. Only water
     // fragments call this function; roofs and land never receive rings.
     static float rainContact(float2 world, float weight, constant Uniforms& u) {
@@ -515,7 +523,11 @@ extension MapRenderer {
     }
     static float vnoise(float2 p) {
         float2 i = floor(p), f = fract(p), w = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i), b = hash21(i + float2(1.0, 0.0)), c = hash21(i + float2(0.0, 1.0)), d = hash21(i + float2(1.0, 1.0));
+        // Opposite edges share one coordinate. Keep the high corner in
+        // world coordinates until after the multiply, including negative cells.
+        float2 lo = hashSeed(i), hi = hashSeed(i + float2(1.0));
+        float a = hashFromSeed(lo), b = hashFromSeed(float2(hi.x, lo.y));
+        float c = hashFromSeed(float2(lo.x, hi.y)), d = hashFromSeed(hi);
         return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
     }
     static float fbm2(float2 p) {

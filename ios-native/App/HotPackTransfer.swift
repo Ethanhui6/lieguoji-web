@@ -17,6 +17,9 @@ final class HotPackRoutes: @unchecked Sendable {
     private var preferred: String?
     private var alternates: [String: String] = [:]
     private var noRanges: Set<String>
+    private var wholeOnly = Set<URL>()
+    private var missing = Set<URL>()
+    private var transient = Set<String>()
 
     init(scores: [String: Double], preferred: String? = nil, noRanges: Set<String> = []) {
         self.speeds = scores
@@ -31,14 +34,18 @@ final class HotPackRoutes: @unchecked Sendable {
 
     func wholeFileAvailable(_ candidates: [HotPackRoute]) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return candidates.contains { noRanges.contains($0.nodeId) || !$0.supportsRange }
+        let available = candidates.filter { !missing.contains($0.url) }
+        return !available.isEmpty && available.allSatisfy {
+            noRanges.contains($0.nodeId) || !$0.supportsRange || wholeOnly.contains($0.url)
+        }
     }
 
     func next(_ candidates: [HotPackRoute], excluding: Set<URL>, range: Bool,
               now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> HotPackRoute? {
         lock.lock(); defer { lock.unlock() }
         let allowed = candidates.filter {
-            !excluding.contains($0.url) && (!range || ($0.supportsRange && !noRanges.contains($0.nodeId)))
+            !excluding.contains($0.url) && !missing.contains($0.url) &&
+                (!range || ($0.supportsRange && !noRanges.contains($0.nodeId) && !wholeOnly.contains($0.url)))
         }
         guard !allowed.isEmpty else { return nil }
         let healthy = allowed.filter { (blocked[$0.nodeId] ?? 0) <= now }
@@ -59,14 +66,41 @@ final class HotPackRoutes: @unchecked Sendable {
     }
 
     func succeeded(_ id: String, bytes: Int64, seconds: Double) {
-        guard bytes > 0, seconds >= 0.02 else { return }
         lock.lock(); defer { lock.unlock() }
+        transient.remove(id)
+        guard bytes > 0, seconds >= 0.02 else { return }
         let rate = Double(bytes) / seconds
         speeds[id] = (speeds[id] ?? rate) * 0.7 + rate * 0.3
     }
 
+    /// A missing object says nothing about the other objects on this host.
+    /// Return true only for the first short, retryable interruption.
+    func interrupted(_ route: HotPackRoute, status: Int?, ranged: Bool,
+                     now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if status == 200 && ranged {
+            wholeOnly.insert(route.url)
+            return false
+        }
+        if let status, (400..<500).contains(status), status != 408 && status != 429 {
+            if status == 416 && ranged { wholeOnly.insert(route.url) }
+            else { missing.insert(route.url) }
+            return false
+        }
+        let id = route.nodeId
+        if (blocked[id] ?? 0) > now { return false }
+        if transient.insert(id).inserted { return true }
+        drop(id, noRange: false, now: now)
+        return false
+    }
+
     func failed(_ id: String, noRange: Bool = false, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock(); defer { lock.unlock() }
+        drop(id, noRange: noRange, now: now)
+    }
+
+    private func drop(_ id: String, noRange: Bool, now: TimeInterval) {
+        transient.remove(id)
         if noRange { noRanges.insert(id) } else { blocked[id] = now + 30 }
         if preferred == id { preferred = nil }
         alternates = alternates.filter { $0.value != id }

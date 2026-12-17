@@ -11,6 +11,12 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         let data: Data
         let latency: TimeInterval
         let duration: TimeInterval
+        var delivery: URL? = nil
+        func acknowledge() async {
+            #if os(iOS)
+            if let delivery { await BackgroundTransfer.shared.acknowledge(delivery) }
+            #endif
+        }
         var strongETag: String? {
             guard let value = response.value(forHTTPHeaderField: "ETag"),
                   value.first == "\"", value.last == "\"", value.count > 2 else { return nil }
@@ -50,23 +56,42 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func finish() { session.invalidateAndCancel() }
 
+    static func transferRequest(url: URL, piece: IPAPiece? = nil, ifRange: String? = nil,
+                                digest: String, cellular: Bool) -> (request: URLRequest, id: String) {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: piece == nil ? 60 : 22)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if let piece {
+            request.setValue("bytes=\(piece.start)-\(piece.end)", forHTTPHeaderField: "Range")
+            if let ifRange { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
+        }
+        request.allowsCellularAccess = cellular
+        let id = "ipa|\(digest)|\(url.absoluteString)" + (piece == nil ? "|full" : "")
+        return (request, id)
+    }
+
+    #if os(iOS)
+    static func pieceReply(_ output: (URL, HTTPURLResponse), piece: IPAPiece,
+                           started: TimeInterval) async throws -> Reply {
+        try Task.checkCancellation()
+        let (file, http) = output
+        guard http.statusCode == 206, IPADownloadJournal.regularSize(file) == piece.length else {
+            await BackgroundTransfer.shared.acknowledge(file)
+            throw IPATransferError.incorrectRange
+        }
+        // Keep the receipt until the serial writer has persisted the new bitmap.
+        return Reply(response: http, data: try Data(contentsOf: file, options: .mappedIfSafe),
+                     latency: 0, duration: ProcessInfo.processInfo.systemUptime - started, delivery: file)
+    }
+    #endif
+
     func downloadPiece(url: URL, piece: IPAPiece, ifRange: String?, digest: String) async throws -> Reply {
         #if os(iOS)
         let start = ProcessInfo.processInfo.systemUptime
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 22)
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.setValue("bytes=\(piece.start)-\(piece.end)", forHTTPHeaderField: "Range")
-        if let ifRange { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
-        request.allowsCellularAccess = cellular
-        let id = "ipa|\(digest)|\(url.absoluteString)"
-        let (file, http) = try await BackgroundTransfer.shared.download(request, id: id, maximumBytes: piece.length)
-        defer { try? FileManager.default.removeItem(at: file) }
-        try Task.checkCancellation()
-        guard http.statusCode == 206, IPADownloadJournal.regularSize(file) == piece.length else {
-            throw IPATransferError.incorrectRange
-        }
-        return Reply(response: http, data: try Data(contentsOf: file, options: .mappedIfSafe),
-                     latency: 0, duration: ProcessInfo.processInfo.systemUptime - start)
+        let (request, id) = Self.transferRequest(url: url, piece: piece, ifRange: ifRange,
+                                                  digest: digest, cellular: cellular)
+        let output = try await BackgroundTransfer.shared.download(request, id: id, maximumBytes: piece.length)
+        return try await Self.pieceReply(output, piece: piece, started: start)
         #else
         return try await read(url: url, piece: piece, ifRange: ifRange)
         #endif

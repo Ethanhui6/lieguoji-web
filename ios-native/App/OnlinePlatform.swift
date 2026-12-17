@@ -1405,12 +1405,17 @@ private final class TokenBox: @unchecked Sendable {
                                   manifest: String, id: UUID, saved: IPADownloadJournal.Index?) async throws -> [MirrorProbeResult] {
         try Task.checkCancellation()
         guard ipaID == id, !pausingIPA else { throw CancellationError() }
-        // A previously identified single stream may already be complete in
-        // the OS cache. Reclaim it even when this host no longer answers probes.
-        if let saved, saved.singleStream, let node = candidates.first(where: { $0.url == saved.source }) {
-            return [MirrorProbeResult(id: node.id, name: node.name, url: node.url, latencyMs: nil, speedMBs: nil,
-                                      ok: true, supportsRange: false, contentLength: saved.target.total,
-                                      strongETag: saved.strongETag)]
+        // A journal alone does not mean its old endpoint is still reachable.
+        // Preserve a live system transfer unless the player chose a different host.
+        if let saved, saved.singleStream, pinnedURL == nil || pinnedURL == saved.source,
+           let node = candidates.first(where: { $0.url == saved.source }), let url = URL(string: node.url) {
+            let (request, key) = IPAHTTP.transferRequest(url: url, digest: plan.sha256, cellular: plan.cellular)
+            if await BackgroundTransfer.shared.hasRunningTask(request, id: key) {
+                try Task.checkCancellation()
+                return [MirrorProbeResult(id: node.id, name: node.name, url: node.url, latencyMs: nil, speedMBs: nil,
+                                          ok: true, supportsRange: false, contentLength: saved.target.total,
+                                          strongETag: saved.strongETag)]
+            }
         }
         let preferred = pinnedURL ?? saved?.source
         let results: [MirrorProbeResult]
@@ -1462,6 +1467,9 @@ private final class TokenBox: @unchecked Sendable {
         let task = Task { [weak self] in
             guard let self else { return }
             do {
+                try Task.checkCancellation()
+                await BackgroundTransfer.shared.activate(.ipa)
+                try Task.checkCancellation()
                 let url = try await IPATransfer.run(plan, probe: { [weak self] saved in
                     guard let self else { throw CancellationError() }
                     return try await self.probeForTransfer(candidates, pinnedURL: pinned, plan: plan, manifest: manifest, id: id, saved: saved)
@@ -1480,6 +1488,11 @@ private final class TokenBox: @unchecked Sendable {
                 } else { self.downloadDetail = IPATransferError.changed.localizedDescription }
             } catch {
                 guard self.ipaID == id else { return }
+                // The user can pause during disk inspection or probing, before
+                // the new process has attached listeners to the old OS tasks.
+                if self.pausingIPA || Task.isCancelled {
+                    await BackgroundTransfer.shared.pause(.ipa)
+                }
                 // No overlapping writer while the latest on-disk bitmap is being rechecked.
                 let restored = await Task.detached(priority: .utility) {
                     let entries = IPAStore.list()

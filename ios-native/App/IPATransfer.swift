@@ -83,6 +83,88 @@ enum IPATransfer {
         return status
     }
 
+    private static func validPiece(_ reply: IPAHTTP.Reply, piece: IPAPiece, target: IPAIdentity,
+                                   hashes: [String]?, tag: String?) -> Bool {
+        let http = reply.response
+        return IPARangeResponse.validate(status: http.statusCode, header: http.value(forHTTPHeaderField: "Content-Range"),
+                                         type: http.value(forHTTPHeaderField: "Content-Type"),
+                                         encoding: http.value(forHTTPHeaderField: "Content-Encoding"),
+                                         piece: piece, total: target.total,
+                                         length: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init))
+            && IPARangeResponse.validBody(reply.data, for: piece)
+            && (tag == nil || tag == reply.strongETag)
+            && (hashes == nil || hashes?[piece.index] == OnlinePlatform.ipaDigest(reply.data))
+    }
+
+    #if os(iOS)
+    private static func acceptStream(_ delivery: (URL, HTTPURLResponse), journal: IPADownloadJournal) async throws {
+        let (path, http) = delivery
+        let target = journal.index.target
+        try Task.checkCancellation()
+        guard http.statusCode == 200 || http.statusCode == 206,
+              IPARangeResponse.isBinary(type: http.value(forHTTPHeaderField: "Content-Type"),
+                                        encoding: http.value(forHTTPHeaderField: "Content-Encoding")),
+              IPADownloadJournal.regularSize(path) == target.total else {
+            await BackgroundTransfer.shared.acknowledge(path)
+            throw IPATransferError.singleExpired
+        }
+        let digest = OnlinePlatform.sha256OfFile(at: path)
+        try Task.checkCancellation()
+        guard let digest else { throw IPATransferError.disk }
+        guard digest == target.sha256 else {
+            await BackgroundTransfer.shared.acknowledge(path)
+            throw IPATransferError.corrupt
+        }
+        _ = try FileManager.default.replaceItemAt(journal.part, withItemAt: path)
+        await BackgroundTransfer.shared.acknowledge(path)
+    }
+
+    /// Completed background tasks have already used disk space. Drain them
+    /// before probing or reserving space, including the previous fallback host.
+    private static func recover(_ plan: Plan, journal: inout IPADownloadJournal) async throws -> Bool {
+        let index = journal.index
+        let background = BackgroundTransfer.shared
+        let original = IPADownloadJournal.Source(url: index.source, strongETag: index.strongETag)
+        if index.singleStream {
+            guard let url = URL(string: original.url) else { return false }
+            let (request, id) = IPAHTTP.transferRequest(url: url, digest: plan.sha256, cellular: plan.cellular)
+            guard let output = try await background.completedFile(request, id: id) else { return false }
+            do { try await acceptStream(output, journal: journal); return true }
+            catch IPATransferError.singleExpired { return false }
+            catch IPATransferError.corrupt { return false }
+        }
+        var seen = Set<IPADownloadJournal.Source>()
+        let routes = ([original] + (index.routes ?? [])).filter {
+            seen.insert($0).inserted && ($0 == original || plan.hashes != nil ||
+                (index.strongETag != nil && index.strongETag == $0.strongETag))
+        }
+        // Only the outstanding request window can have uncommitted receipts.
+        for piece in journal.missing.prefix(backgroundWindow) {
+            try Task.checkCancellation()
+            for route in routes {
+                guard let url = URL(string: route.url) else { continue }
+                let (request, id) = IPAHTTP.transferRequest(url: url, piece: piece, ifRange: route.strongETag,
+                                                           digest: plan.sha256, cellular: plan.cellular)
+                guard background.hasCompletedFile(request, id: id, bytes: piece.length),
+                      let output = try await background.completedFile(request, id: id) else { continue }
+                do {
+                    let reply = try await IPAHTTP.pieceReply(output, piece: piece, started: ProcessInfo.processInfo.systemUptime)
+                    guard validPiece(reply, piece: piece, target: index.target, hashes: plan.hashes, tag: route.strongETag) else {
+                        await reply.acknowledge()
+                        continue
+                    }
+                    try journal.commit(reply.data, piece: piece, trusted: plan.hashes, digest: OnlinePlatform.ipaDigest)
+                    await reply.acknowledge()
+                    break
+                } catch IPATransferError.incorrectRange { continue }
+            }
+        }
+        return false
+    }
+    #endif
+
+    private static let backgroundWindow = 48
+
     static func run(_ plan: Plan, probe: @escaping Probe, notify: @escaping Notify) async throws -> URL {
         let root = plan.destination.deletingLastPathComponent()
         let fm = FileManager.default
@@ -106,6 +188,7 @@ enum IPATransfer {
         }
 
         var journal: IPADownloadJournal?
+        var singleVerified = false
         do {
             if fm.fileExists(atPath: part.path) {
                 state.file = part
@@ -115,13 +198,31 @@ enum IPATransfer {
                 let target = try plan.identify(size: saved.index.target.total)
                 try saved.reconcile(target: target, trusted: plan.hashes, digest: OnlinePlatform.ipaDigest)
                 journal = saved
+                if saved.index.singleStream, IPADownloadJournal.regularSize(part) == target.total {
+                    let digest = OnlinePlatform.sha256OfFile(at: part)
+                    try Task.checkCancellation()
+                    guard let digest else { throw IPATransferError.disk }
+                    singleVerified = digest == target.sha256
+                    if !singleVerified {
+                        // Older builds promoted a same-length bad stream before
+                        // checking its digest. Keep only its empty placeholder.
+                        try Data().write(to: part, options: .atomic)
+                        try saved.redirectEmptyStream(to: .init(url: saved.index.source, strongETag: saved.index.strongETag),
+                                                      ranged: false)
+                    }
+                }
+                #if os(iOS)
+                if !singleVerified { singleVerified = try await recover(plan, journal: &saved) }
+                #endif
+                journal = saved
                 state.total = target.total
                 state.committed = saved.index.completed
                 state.canResume = true
             }
             try Task.checkCancellation()
-            let singleComplete = journal?.index.singleStream == true && IPADownloadJournal.regularSize(part) == state.total
-            if !singleComplete && (state.total <= 0 || state.committed != state.total) {
+            var rejectedStreams = Set<String>()
+            var streamError: Error?
+            while !singleVerified && (state.total <= 0 || state.committed != state.total) {
                 state.message = "正在检查节点和续传能力，测速流量不计入进度。"
                 await notify(state)
                 let results = try await probe(journal?.index)
@@ -130,15 +231,17 @@ enum IPATransfer {
                                                           publishedMiB: plan.publishedMiB, sha256: plan.sha256,
                                                           observed: results.filter(\.ok).map(\.contentLength))
                 let target = try plan.identify(size: total)
-                let valid = results.filter { $0.ok && $0.contentLength == total }
-                guard !valid.isEmpty else { throw IPATransferError.noSource }
+                let valid = results.filter { $0.ok && $0.contentLength == total && !rejectedStreams.contains($0.url) }
+                guard !valid.isEmpty else { throw streamError ?? IPATransferError.noSource }
                 state.total = total
                 state.available = space(root)
                 // Without publisher chunk hashes, require the exact original node or matching strong ETag.
                 let original = journal?.index.source
                 let tag = journal?.index.strongETag
                 let compatible = valid.filter { node in
-                    guard journal?.index.singleStream != true else { return node.url == original }
+                    // A single-stream journal contains no reusable range data.
+                    // Its old URL constrains only its own resume credential.
+                    if journal?.index.singleStream == true { return true }
                     guard plan.hashes == nil, let original else { return true }
                     if let tag { return tag == node.strongETag }
                     return node.url == original
@@ -146,27 +249,27 @@ enum IPATransfer {
                 let preferred = plan.pinned ?? original
                 let ranges = compatible.filter(\.supportsRange)
                 let ranged = ranges.filter { $0.url == preferred } + ranges.filter { $0.url != preferred }
-                guard let chosen = ranged.first ?? compatible.first, let url = URL(string: chosen.url) else {
+                let pin = compatible.first { $0.url == preferred && (journal?.index.singleStream == true || plan.pinned != nil && journal == nil) }
+                guard let chosen = pin ?? ranged.first ?? compatible.first, let url = URL(string: chosen.url) else {
                     throw IPATransferError.staleSource
                 }
-                var required = total - state.committed
+                let required = total - state.committed
                 #if os(iOS)
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                request.allowsCellularAccess = plan.cellular
-                let key = "ipa|\(plan.sha256)|\(chosen.url)|full"
-                if journal?.index.singleStream == true,
-                   BackgroundTransfer.shared.hasCompletedFile(request, id: key, bytes: total) { required = 0 }
+                let (request, key) = IPAHTTP.transferRequest(url: url, digest: plan.sha256, cellular: plan.cellular)
                 #endif
                 guard let free = state.available, free >= required + 1_048_576 else {
                     await notify(state)
                     throw IPATransferError.disk
                 }
-                let continuing = journal != nil
-                if !continuing {
+                let continuing = journal != nil && chosen.url == original
+                if journal == nil {
                     try Task.checkCancellation()
                     journal = try IPADownloadJournal.create(part, target: target, source: chosen.url,
                                                              strongETag: chosen.strongETag, single: !chosen.supportsRange)
+                } else if journal?.index.singleStream == true, !continuing {
+                    try Task.checkCancellation()
+                    try journal?.redirectEmptyStream(to: .init(url: chosen.url, strongETag: chosen.strongETag),
+                                                     ranged: chosen.supportsRange)
                 }
                 guard var active = journal else { throw IPATransferError.disk }
                 state.file = part
@@ -184,16 +287,22 @@ enum IPATransfer {
                         Task { await notify(update) }
                     }
                     #if os(iOS)
-                    let stream = active
-                    let (path, http) = try await BackgroundTransfer.shared.download(
-                        request, id: key, maximumBytes: target.total, resumeFile: stream.credential,
-                        progress: { written, _ in progress(written) })
-                    defer { try? fm.removeItem(at: path) }
-                    guard http.statusCode == 200 || http.statusCode == 206,
-                          IPARangeResponse.isBinary(type: http.value(forHTTPHeaderField: "Content-Type"),
-                                                    encoding: http.value(forHTTPHeaderField: "Content-Encoding")),
-                          IPADownloadJournal.regularSize(path) == target.total else { throw IPATransferError.singleExpired }
-                    _ = try fm.replaceItemAt(stream.part, withItemAt: path)
+                    do {
+                        let output = try await BackgroundTransfer.shared.download(
+                            request, id: key, maximumBytes: target.total, resumeFile: active.credential,
+                            progress: { written, _ in progress(written) })
+                        try await acceptStream(output, journal: active)
+                        singleVerified = true
+                    } catch {
+                        try Task.checkCancellation()
+                        let failure = error as? IPATransferError
+                        guard rejectedStreams.count < 2, error is URLError || failure == .singleExpired || failure == .corrupt else {
+                            throw error
+                        }
+                        rejectedStreams.insert(chosen.url)
+                        streamError = error
+                        continue
+                    }
                     #else
                     let stream = IPASingleStream(journal: active, resumed: continuing, progress: progress)
                     try await stream.run(url: url, cellular: plan.cellular)
@@ -207,6 +316,7 @@ enum IPATransfer {
                     try await fill(plan, nodes: nodes, journal: &active, status: &state, notify: notify)
                     journal = active
                 }
+                break
             }
 
             try Task.checkCancellation()
@@ -217,7 +327,11 @@ enum IPATransfer {
             state.speed = 0
             await notify(state)
             guard IPADownloadJournal.regularSize(part) == complete.index.target.total,
-                  OnlinePlatform.sha256OfFile(at: part) == plan.sha256 else {
+                  let digest = singleVerified ? plan.sha256 : OnlinePlatform.sha256OfFile(at: part) else {
+                try Task.checkCancellation()
+                throw IPATransferError.disk
+            }
+            guard digest == plan.sha256 else {
                 try Task.checkCancellation()
                 if !complete.index.singleStream {
                     try complete.reconcile(target: complete.index.target, trusted: plan.hashes, digest: OnlinePlatform.ipaDigest)
@@ -225,6 +339,13 @@ enum IPATransfer {
                         state.committed = complete.index.completed
                         await notify(state)
                         throw IPATransferError.incomplete
+                    }
+                    // No publisher hashes and all locally computed hashes still
+                    // match. These bytes are conclusively wrong as a set.
+                    if plan.hashes == nil {
+                        try Task.checkCancellation()
+                        try fm.removeItem(at: part)
+                        complete.removeSidecars()
                     }
                 }
                 throw IPATransferError.corrupt
@@ -246,7 +367,7 @@ enum IPATransfer {
 
     private struct Block: Sendable {
         let piece: IPAPiece
-        let bytes: Data
+        let reply: IPAHTTP.Reply
         let node: String
     }
 
@@ -274,19 +395,12 @@ enum IPATransfer {
             do {
                 let reply = try await network.downloadPiece(url: url, piece: piece, ifRange: node.strongETag,
                                                            digest: target.sha256)
-                let http = reply.response
-                guard IPARangeResponse.validate(status: http.statusCode, header: http.value(forHTTPHeaderField: "Content-Range"),
-                                                type: http.value(forHTTPHeaderField: "Content-Type"),
-                                                encoding: http.value(forHTTPHeaderField: "Content-Encoding"),
-                                                piece: piece, total: target.total,
-                                                length: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)),
-                      IPARangeResponse.validBody(reply.data, for: piece),
-                      node.strongETag == nil || node.strongETag == reply.strongETag,
-                      hashes == nil || hashes?[piece.index] == OnlinePlatform.ipaDigest(reply.data) else {
+                guard validPiece(reply, piece: piece, target: target, hashes: hashes, tag: node.strongETag) else {
+                    await reply.acknowledge()
                     throw IPATransferError.incorrectRange
                 }
                 let current = await pool.succeeded(node.url)
-                return Block(piece: piece, bytes: reply.data, node: current.isEmpty ? node.name : current)
+                return Block(piece: piece, reply: reply, node: current.isEmpty ? node.name : current)
             } catch {
                 try Task.checkCancellation()
                 let invalid = error as? IPATransferError == .incorrectRange
@@ -304,6 +418,7 @@ enum IPATransfer {
                              status: inout Status, notify: Notify) async throws {
         let network = IPAHTTP(cellular: plan.cellular)
         defer { network.finish() }
+        try journal.rememberRoutes(nodes.map { .init(url: $0.url, strongETag: $0.strongETag) })
         let pool = NodePool(nodes)
         let target = journal.index.target
         let started = ProcessInfo.processInfo.systemUptime
@@ -316,7 +431,7 @@ enum IPATransfer {
             // Give the system the whole ordinary IPA so it can keep downloading
             // when no Swift code is scheduled. Bound exceptional oversized packs.
             #if os(iOS)
-            let window = 48
+            let window = backgroundWindow
             #else
             let window = 4
             #endif
@@ -326,7 +441,8 @@ enum IPATransfer {
             }
             while let block = try await group.next() {
                 try Task.checkCancellation()
-                try journal.commit(block.bytes, piece: block.piece, trusted: plan.hashes, digest: OnlinePlatform.ipaDigest)
+                try journal.commit(block.reply.data, piece: block.piece, trusted: plan.hashes, digest: OnlinePlatform.ipaDigest)
+                await block.reply.acknowledge()
                 status.committed = journal.index.completed
                 status.source = block.node
                 let now = ProcessInfo.processInfo.systemUptime

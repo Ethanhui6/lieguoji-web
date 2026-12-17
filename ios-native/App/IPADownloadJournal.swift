@@ -62,7 +62,7 @@ enum IPATransferError: Error, LocalizedError, Equatable {
         case .noManifest: return "清单缺少可信摘要或精确大小。请重新检查版本，或使用浏览器下载。"
         case .incompatible: return "本地下载与当前清单不一致，已保留原文件。可重新检查版本，或在安装包管理中删除旧包。"
         case .incomplete: return "文件有缺片。请点继续，只补下未通过校验的部分。"
-        case .corrupt: return "安装包与发布摘要不符，无法分享。请检查版本，或确认放弃后换源重新下载。"
+        case .corrupt: return "安装包与发布摘要不符，已拦截错误内容。请检查版本或换一条线路重试。"
         case .incorrectRange: return "节点返回的区间或内容不正确，未写入异常数据。请换源后继续。"
         case .noSource: return "网络中断或暂无可用节点。已保留进度，请检查网络或换源后继续。"
         case .singleExpired: return "单流续传凭据不可用。已保留进度，请重试原节点，或确认放弃后重新下载。"
@@ -102,6 +102,10 @@ struct IPARangeResponse {
 
 /// A single transfer owns this value. Network children return bytes only. They never touch files.
 struct IPADownloadJournal {
+    struct Source: Codable, Hashable, Sendable {
+        let url: String
+        let strongETag: String?
+    }
     struct Record: Codable, Equatable {
         let piece: IPAPiece
         let hash: String
@@ -114,6 +118,8 @@ struct IPADownloadJournal {
         let strongETag: String?
         var pieces: [Int: Record]
         var paused: Bool
+        // Optional for format-1 journals written before background failover.
+        var routes: [Source]? = nil
         var completed: Int64 { pieces.values.reduce(0) { $0 + $1.piece.length } }
     }
     typealias Digest = (Data) -> String
@@ -171,6 +177,34 @@ struct IPADownloadJournal {
 
     private func persist(_ updated: Index) throws {
         try JSONEncoder().encode(updated).write(to: metadata, options: .atomic)
+    }
+
+    /// Persist request identities before starting the download window, including
+    /// fallback routes whose responses can arrive while the app is suspended.
+    mutating func rememberRoutes(_ routes: [Source]) throws {
+        guard !index.singleStream, index.routes != routes else { return }
+        var next = index
+        next.routes = routes
+        try persist(next)
+        index = next
+    }
+
+    /// Only an empty single-stream placeholder can move to a different source.
+    /// Its opaque resume credential must never be replayed against a new URL.
+    mutating func redirectEmptyStream(to source: Source, ranged: Bool) throws {
+        guard index.singleStream, index.pieces.isEmpty, Self.regularSize(part) == 0,
+              !source.url.isEmpty else { throw IPATransferError.incompatible }
+        if Self.regularSize(credential) != nil { try FileManager.default.removeItem(at: credential) }
+        if ranged {
+            let file = try FileHandle(forWritingTo: part)
+            defer { try? file.close() }
+            try file.truncate(atOffset: UInt64(index.target.total))
+            try file.synchronize()
+        }
+        let next = Index(format: index.format, target: index.target, singleStream: !ranged,
+                         source: source.url, strongETag: source.strongETag, pieces: [:], paused: false)
+        try persist(next)
+        index = next
     }
 
     /// A read-only launch inspection must not extend retention. The next committed piece repairs stale bits.

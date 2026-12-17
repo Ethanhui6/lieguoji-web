@@ -1110,7 +1110,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
             group.cancelAll()
         }
-        return HotPackRoutes(scores: scores, noRanges: noRanges)
+        let pool = HotPackRoutes(scores: scores)
+        for route in probes where noRanges.contains(route.nodeId) {
+            _ = pool.interrupted(route, status: 200, ranged: true)
+        }
+        return pool
     }
 
     private final class PartWriter: @unchecked Sendable {
@@ -1148,7 +1152,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         _ file: HotPackFile, index: Int, span: Range<Int64>, candidates: [HotPackRoute],
         pool: HotPackRoutes, progress: HotPackProgress, writer: PartWriter
     ) async -> Bool {
-        var attempted = Set<URL>()
+        var attempted = Set<URL>(), retried = Set<URL>()
         let offset = "\(span.lowerBound)-\(span.upperBound - 1)"
         while !Task.isCancelled, let route = pool.next(candidates, excluding: attempted, range: true) {
             attempted.insert(route.url)
@@ -1163,14 +1167,14 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 let (temp, response) = try await BackgroundTransfer.shared.download(
                     request, id: transferID(file, route: route, offset: offset), maximumBytes: Int64(span.count)
                 ) { received, _ in progress.observe(token, bytes: received) }
-                defer { try? FileManager.default.removeItem(at: temp) }
                 guard response.statusCode == 206,
                       HotPackParts.matches(contentRange: response.value(forHTTPHeaderField: "Content-Range"),
                                            span: span, size: file.size),
                       ["", "identity"].contains((response.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()),
                       !(response.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("html"),
                       HotPackTransaction.length(temp) == Int64(span.count) else {
-                    pool.failed(route.nodeId, noRange: response.statusCode == 200)
+                    await BackgroundTransfer.shared.acknowledge(temp)
+                    pool.failed(route.nodeId)
                     continue
                 }
                 do {
@@ -1179,11 +1183,20 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     try writer.save(data, index: index)
                 } catch { return false }
                 saved = true
+                await BackgroundTransfer.shared.acknowledge(temp)
                 pool.succeeded(route.nodeId, bytes: Int64(span.count), seconds: ProcessInfo.processInfo.systemUptime - start)
                 return true
             } catch {
                 if Task.isCancelled { return false }
-                pool.failed(route.nodeId, noRange: (error as? IPATransferError) == .incorrectRange)
+                if (error as? IPATransferError) == .incorrectRange {
+                    pool.failed(route.nodeId)
+                    continue
+                }
+                let status = (error as? BackgroundTransfer.HTTPFailure)?.status
+                if pool.interrupted(route, status: status, ranged: true), retried.insert(route.url).inserted {
+                    attempted.remove(route.url)
+                    try? await Task.sleep(nanoseconds: status == 429 ? 900_000_000 : 300_000_000)
+                }
             }
         }
         return false
@@ -1258,7 +1271,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         let overlap = HotPackParts.load(rootURL.appendingPathComponent(file.path),
                                         size: file.size, sha256: file.sha256)?.bytes ?? 0
-        var attempted = Set<URL>()
+        var attempted = Set<URL>(), retried = Set<URL>()
         while !Task.isCancelled, let route = retained ?? pool.next(candidates, excluding: attempted, range: false) {
             retained = nil
             attempted.insert(route.url)
@@ -1278,19 +1291,22 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     let (temp, response) = try await BackgroundTransfer.shared.download(
                         request, id: transferID(file, route: route, offset: "full"), maximumBytes: file.size
                     ) { received, _ in progress.observe(token, bytes: received) }
-                    defer { try? FileManager.default.removeItem(at: temp) }
                     // A system-resumed task can return 206 with a complete,
                     // reassembled file. Check both length and the full digest.
                     guard [200, 206].contains(response.statusCode), HotPackTransaction.length(temp) == file.size,
                           sha256OfFile(at: temp) == file.sha256 else {
+                        await BackgroundTransfer.shared.acknowledge(temp)
                         pool.failed(route.nodeId)
                         continue
                     }
                     do { try atomicMoveTemp(temp, to: dst) } catch { return false }
                     saved = true
+                    await BackgroundTransfer.shared.acknowledge(temp)
                 } else {
                     let (data, response) = try await session.data(for: request)
-                    guard (response as? HTTPURLResponse)?.statusCode == 200, Int64(data.count) == file.size,
+                    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                    guard http.statusCode == 200 else { throw BackgroundTransfer.HTTPFailure(status: http.statusCode) }
+                    guard Int64(data.count) == file.size,
                           SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == file.sha256 else {
                         pool.failed(route.nodeId)
                         continue
@@ -1302,7 +1318,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 return true
             } catch {
                 if Task.isCancelled { return false }
-                pool.failed(route.nodeId)
+                let status = (error as? BackgroundTransfer.HTTPFailure)?.status
+                if pool.interrupted(route, status: status, ranged: false), retried.insert(route.url).inserted {
+                    attempted.remove(route.url)
+                    try? await Task.sleep(nanoseconds: status == 429 ? 900_000_000 : 300_000_000)
+                }
             }
         }
         return false
@@ -1383,19 +1403,52 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         } else {
             let queue = pending.filter { plan.paths.contains($0.path) }
             transferBytes = queue.reduce(0) { $0 + $1.size }
-            let bytes = await Task.detached(priority: .utility) { Self.scan(queue).bytes }.value
+            await BackgroundTransfer.shared.pause(.hotpack)
+            let base = OnlinePlatform.apiBase
+            let bytes = await Task.detached(priority: .utility) { await Self.scan(queue, base: base).bytes }.value
             guard !Task.isCancelled, generation == updateGeneration, !updating, transferPlan?.id == plan.id else { return }
             showSaved(bytes)
             statusMessage = "已暂停，保留 \(Self.formatBytes(bytes))，可继续下载。"
         }
     }
 
-    nonisolated private static func scan(_ queue: [HotPackFile]) -> (ready: Set<String>, bytes: Int64) {
+    /// A completed system download occupies disk even before the foreground
+    /// transfer plan has staged it. Verify and move it before the space check.
+    nonisolated private static func recoverWhole(_ file: HotPackFile, base: String, staged: URL) async -> Bool {
+        guard file.size >= 1_048_576 else { return false }
+        let key = "hotpack.whole." + file.sha256
+        guard let chosen = UserDefaults.standard.string(forKey: key) else { return false }
+        let routes = candidateURLs(for: file, nodes: defaultHotCDNs(base: base), originBase: base)
+        for route in routes where route.nodeId == chosen {
+            var request = URLRequest(url: route.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            let id = transferID(file, route: route, offset: "full")
+            let transfers = BackgroundTransfer.shared
+            guard transfers.hasCompletedFile(request, id: id, bytes: file.size),
+                  let (body, response) = try? await transfers.completedFile(request, id: id) else { continue }
+            guard [200, 206].contains(response.statusCode), sha256OfFile(at: body) == file.sha256 else {
+                await transfers.acknowledge(body)
+                UserDefaults.standard.removeObject(forKey: key)
+                continue
+            }
+            do { try atomicMoveTemp(body, to: staged) } catch { return false }
+            await transfers.acknowledge(body)
+            UserDefaults.standard.removeObject(forKey: key)
+            return true
+        }
+        return false
+    }
+
+    nonisolated private static func scan(_ queue: [HotPackFile], base: String) async -> (ready: Set<String>, bytes: Int64) {
         var ready = Set<String>()
         var bytes: Int64 = 0
         for file in queue {
             let staged = HotPackTransaction.staged(rootURL, file.path)
-            if HotPackTransaction.length(staged) == file.size, sha256OfFile(at: staged) == file.sha256 {
+            let valid = HotPackTransaction.length(staged) == file.size && sha256OfFile(at: staged) == file.sha256
+            if valid {
+                ready.insert(file.path)
+                bytes += file.size
+            } else if await recoverWhole(file, base: base, staged: staged) {
                 ready.insert(file.path)
                 bytes += file.size
             } else if let parts = HotPackParts.load(rootURL.appendingPathComponent(file.path), size: file.size, sha256: file.sha256) {
@@ -1547,13 +1600,23 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     self.speedBytesPerSec = 0
                 }
             }
+            if !reuse {
+                // Retiring a selection must not leave old system downloads
+                // competing for bandwidth with the newly selected modules.
+                await BackgroundTransfer.shared.pause(.hotpack)
+            }
+            await BackgroundTransfer.shared.activate(.hotpack)
             let initial = await Task.detached(priority: .utility) {
                 Self.cleanupOrphanTempFiles()
                 let persisted = (try? JSONEncoder().encode(plan).write(to: Self.planURL, options: .atomic)) != nil
-                return (Self.scan(queue), persisted)
+                return (await Self.scan(queue, base: base), persisted)
             }.value
             guard self.updateGeneration == runGen else { return }
             self.showSaved(initial.0.bytes)
+            if Task.isCancelled {
+                await self.finishPause()
+                return
+            }
             guard initial.1 else {
                 self.errorMessage = "无法保存续传记录，请检查可用空间后重试。"
                 self.statusMessage = "已保留原有资源。"
@@ -1590,7 +1653,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
             guard self.updateGeneration == runGen else { return }
             if Task.isCancelled {
-                self.statusMessage = "已暂停，保留 \(Self.formatBytes(self.savedBytes))，可继续下载。"
+                await self.finishPause()
                 return
             }
             guard completedCount == queue.count else {
@@ -1674,11 +1737,20 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         taskBox.replace(newTask)
     }
 
+    private func finishPause() async {
+        await systemPause?.value
+        systemPause = nil
+        statusMessage = "已暂停，保留 \(Self.formatBytes(savedBytes))，可继续下载。"
+    }
+
+    private var systemPause: Task<Void, Never>?
+
     func cancelHotUpdate() {
         guard canPause else { return }
         isPausing = true
         UserDefaults.standard.removeObject(forKey: Self.runningKey)
         statusMessage = "正在保存进度…"
+        systemPause = Task { await BackgroundTransfer.shared.pause(.hotpack) }
         taskBox.cancel()
     }
 

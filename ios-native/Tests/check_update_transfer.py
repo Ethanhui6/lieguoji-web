@@ -15,6 +15,7 @@ counts = {}
 payload = bytes(range(256)) * 256
 piece = 2097152
 package = b"PK\x03\x04" + b"Z" * (piece * 2 + 173 - 4)
+small_ipa = b"PK\x03\x04" + b"T" * 4092
 requested = []
 
 
@@ -27,7 +28,22 @@ class Host(BaseHTTPRequestHandler):
         counts[self.path] = counts.get(self.path, 0) + 1
         if self.path == "/slow":
             time.sleep(1)
-        if self.path == "/package":
+        if self.path in ("/503", "/404", "/429"):
+            self.send_response(int(self.path[1:]))
+            body = b"temporarily unavailable"
+        elif self.path in ("/cached-piece", "/new-range"):
+            assert self.headers.get("Range") == "bytes=0-4095"
+            if self.path == "/cached-piece":
+                assert self.headers.get("If-Range") == '"cached"'
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes 0-4095/4096")
+            self.send_header("ETag", '"cached"')
+            body = small_ipa
+        elif self.path in ("/cache-whole", "/bad-whole", "/good-whole"):
+            assert self.headers.get("Range") is None
+            self.send_response(200)
+            body = small_ipa if self.path != "/bad-whole" else small_ipa[:-1] + b"X"
+        elif self.path == "/package":
             start, end = map(int, self.headers["Range"][6:].split("-"))
             requested.append((start, end))
             self.send_response(206)
@@ -50,7 +66,7 @@ class Host(BaseHTTPRequestHandler):
             pass
 
 
-# Replace only the platform-specific digest bridge. Content verification in
+# Replace the platform-specific digest bridge. Content verification in
 # the app continues to use CryptoKit. Here we check every returned byte.
 test = r"""
 import Foundation
@@ -65,7 +81,14 @@ enum OnlinePlatform {
     static func sha256OfFile(at url: URL) -> String? { (try? Data(contentsOf: url)).map(ipaDigest) }
 }
 @main enum Probe {
-    static func main() async throws {
+    static func main() async {
+        do { try await verify() }
+        catch {
+            FileHandle.standardError.write(Data("Transfer probe error \(error)\n".utf8))
+            exit(1)
+        }
+    }
+    static func verify() async throws {
         var pool = UpdateRoutePolicy(ordered: ["a","a","b","c"])
         for _ in 0..<100 { pool.succeeded("a"); precondition(pool.current == "a") }
         pool.failed("a", invalidResponse: false)
@@ -106,10 +129,31 @@ enum OnlinePlatform {
         downloading.cancel()
         do { _ = try await downloading.value; fatalError("Pause not applied") }
         catch is CancellationError {}
+        let group = Task { try await bg.download(slow, id: "hotpack|" + identifier, maximumBytes: 4096) }
+        try await Task.sleep(nanoseconds: 140_000_000)
+        await bg.pause(.hotpack)
+        do { _ = try await group.value; fatalError("Batch pause not applied") }
+        catch is CancellationError {}
+        do {
+            _ = try await bg.download(req, id: "hotpack|" + identifier + "-paused", maximumBytes: 4096)
+            fatalError("Paused batch accepted a new task")
+        } catch is CancellationError {}
         let whole = URLRequest(url: URL(string: base + "/whole")!)
         let (full, _) = try await bg.download(whole, id: identifier + "-whole", maximumBytes: 65536)
         precondition(IPADownloadJournal.regularSize(full) == 65536)
-        try FileManager.default.removeItem(at: full)
+        await bg.acknowledge(full)
+        let leftover = try await bg.completedFile(whole, id: identifier + "-whole")
+        precondition(leftover == nil && !FileManager.default.fileExists(atPath: full.path))
+        await bg.activate(.hotpack)
+        for status in [404, 429, 503] {
+            do {
+                _ = try await bg.download(request("/" + String(status)), id: "hotpack|" + identifier, maximumBytes: 4096)
+                fatalError("Error response marked successful")
+            } catch let failure as BackgroundTransfer.HTTPFailure {
+                precondition(failure.status == status)
+            }
+        }
+        print("PASS isolated group pause, blocked requeue, full ack and HTTP 404/429/503")
         print("PASS stable routes, byte ranges, cold receipt, bad server, pause, whole file")
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(identifier, isDirectory: true)
@@ -140,6 +184,66 @@ enum OnlinePlatform {
         let finalized = try Data(contentsOf: result)
         precondition(finalized == package && !fm.fileExists(atPath: partial.path))
         print("PASS paused IPA resumed on original host, only two missing pieces, complete bytes verified")
+        try fm.removeItem(at: result)
+
+        let tiny = Data([80, 75, 3, 4]) + Data(repeating: 84, count: 4092)
+        let signature = OnlinePlatform.ipaDigest(tiny)
+        let small = IPATransfer.Plan(channel: "fixture", version: "43.2.8", build: 727, size: 4096,
+                                     sha256: signature, hashes: [signature], destination: destination, cellular: false)
+        let target = try small.identify(size: 4096)
+        let cached = URL(string: base + "/cached-piece")!
+        var pending = try IPADownloadJournal.create(partial, target: target, source: base + "/offline",
+                                                   strongETag: nil, single: false)
+        try pending.rememberRoutes([.init(url: cached.absoluteString, strongETag: "\"cached\"")])
+        let network = IPAHTTP(cellular: false)
+        let reply = try await network.downloadPiece(url: cached, piece: target.piece(0)!, ifRange: "\"cached\"",
+                                                    digest: signature)
+        network.finish()
+        let receiptBody = reply.delivery!
+        precondition(fm.fileExists(atPath: receiptBody.path) && pending.index.completed == 0)
+        try pending.markPaused()
+        let noProbe: IPATransfer.Probe = { _ in fatalError("Completed response should not need network probes") }
+        let fromCache = try await IPATransfer.run(small, probe: noProbe, notify: { _ in })
+        let cachedBytes = try Data(contentsOf: fromCache)
+        precondition(cachedBytes == tiny && !fm.fileExists(atPath: receiptBody.path))
+        try fm.removeItem(at: fromCache)
+
+        let wholeURL = URL(string: base + "/cache-whole")!
+        _ = try IPADownloadJournal.create(partial, target: target, source: wholeURL.absoluteString,
+                                          strongETag: nil, single: true)
+        let (wholeRequest, wholeKey) = IPAHTTP.transferRequest(url: wholeURL, digest: signature, cellular: false)
+        let (cachedBody, _) = try await bg.download(wholeRequest, id: wholeKey, maximumBytes: 4096)
+        let rejoined = try await IPATransfer.run(small, probe: noProbe, notify: { _ in })
+        let received = try Data(contentsOf: rejoined)
+        precondition(received == tiny && !fm.fileExists(atPath: cachedBody.path))
+        try fm.removeItem(at: rejoined)
+        print("PASS uncommitted fallback Range and complete system stream recovered before probing")
+
+        let old = try IPADownloadJournal.create(partial, target: target, source: base + "/offline",
+                                                strongETag: nil, single: true)
+        try Data(repeating: 1, count: 4096).write(to: partial)
+        try Data([9, 9, 9]).write(to: old.credential)
+        var selected = small
+        selected.pinned = base + "/new-range"
+        let repaired = try await IPATransfer.run(selected, probe: { saved in
+            precondition(saved?.singleStream == true && IPADownloadJournal.regularSize(partial) == 0)
+            return ["offline", "new-range"].map { host in
+                MirrorProbeResult(id: host, name: host, url: base + "/" + host, latencyMs: 3,
+                                  speedMBs: 1, ok: true, supportsRange: host == "new-range", contentLength: 4096)
+            }
+        }, notify: { _ in })
+        let repairedBytes = try Data(contentsOf: repaired)
+        precondition(repairedBytes == tiny && !fm.fileExists(atPath: old.credential.path))
+        try fm.removeItem(at: repaired)
+        let fallback = try await IPATransfer.run(small, probe: { _ in
+            ["bad-whole", "good-whole"].map { host in
+                MirrorProbeResult(id: host, name: host, url: base + "/" + host, latencyMs: 3,
+                                  speedMBs: 1, ok: true, supportsRange: false, contentLength: 4096)
+            }
+        }, notify: { _ in })
+        let recovery = try Data(contentsOf: fallback)
+        precondition(recovery == tiny)
+        print("PASS corrupt legacy stream, explicit source change, bad stream rejected and replaced")
     }
 }
 """
@@ -155,6 +259,12 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     # against the desktop implementation of URLSession.
     for name in ("IPAHTTP.swift", "IPATransfer.swift"):
         code = (app / name).read_text("utf-8-sig")
+        # Windows Foundation traps on replaceItemAt. Only the probe's tiny,
+        # pre-verified file exchange uses a same-directory atomic Data write.
+        if os.name == "nt" and name == "IPATransfer.swift":
+            swap = "_ = try FileManager.default.replaceItemAt(journal.part, withItemAt: path)"
+            assert code.count(swap) == 1
+            code = code.replace(swap, "try Data(contentsOf: path).write(to: journal.part, options: .atomic)")
         offset = code.index("    static func restore") if name == "IPATransfer.swift" else 0
         (root / name).write_text(code[:offset] + code[offset:].replace("#if os(iOS)", "#if UPDATE_PROBE"), encoding="utf-8")
         sources.append(root / name)
@@ -165,6 +275,9 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         subprocess.run([exe, "http://127.0.0.1:" + str(server.server_port)], check=True, timeout=25)
         assert sorted(requested) == [(piece, piece*2-1), (piece*2, len(package)-1)], requested
         assert "/unused" not in counts, counts
+        assert "/offline" not in counts, counts
+        for path in ("/cached-piece", "/new-range", "/cache-whole", "/bad-whole", "/good-whole"):
+            assert counts.get(path) == 1, counts
         assert counts.get("/range") == 1 and counts.get("/whole") == 1 and counts.get("/ignored") == 1, counts
     finally:
         server.shutdown()

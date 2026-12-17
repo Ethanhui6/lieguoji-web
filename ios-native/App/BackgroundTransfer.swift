@@ -13,6 +13,27 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
     static let shared = BackgroundTransfer()
     static let identifier = "com.lieguoji.native.updates.v1"
     typealias Output = (URL, HTTPURLResponse)
+    enum Batch: String, Sendable { case ipa, hotpack }
+    struct HTTPFailure: Error { let status: Int }
+    private var paused = Set<Batch>()
+
+    // Only a digest and two scheduling flags are stored with the system task.
+    // Version 1 used the bare digest, which remains valid for reconnection.
+    private static func taskKey(_ task: URLSessionTask) -> String? {
+        guard let key = task.taskDescription?.split(separator: ":").last.map(String.init),
+              IPAIdentity.validDigest(key) else { return nil }
+        return key
+    }
+
+    private static func belongs(_ task: URLSessionTask, to batch: Batch) -> Bool {
+        task.taskDescription?.hasPrefix(batch.rawValue + ":") == true
+    }
+
+    private static func rangeLength(_ task: URLSessionTask) -> Int64? {
+        // Foundation may internally use Range to resume a whole download.
+        if task.taskDescription?.contains(":full:") == true { return nil }
+        return rangeLength(task.originalRequest)
+    }
     typealias Progress = @Sendable (Int64, Int64) -> Void
 
     // All mutation is serialized by queue, including delegate callbacks.
@@ -23,6 +44,8 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
         var task: URLSessionDownloadTask?
         var lastUpdate: TimeInterval = 0
         var cancelling = false
+        var batch: Batch = .ipa
+        var pauseWaiters: [DispatchGroup] = []
         var expectedRange: Int64?
         var ceiling: Int64?
         var resumeFile: URL?
@@ -147,6 +170,88 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
         return IPADownloadJournal.regularSize(file(key, "body")) == bytes && fm.fileExists(atPath: file(key, "receipt").path)
     }
 
+    func completedFile(_ request: URLRequest, id: String) async throws -> Output? {
+        guard let url = request.url else { throw URLError(.badURL) }
+        let key = Self.key(id, request)
+        return try await withCheckedThrowingContinuation { done in
+            queue.async {
+                guard self.listeners[key] == nil else { done.resume(returning: nil); return }
+                do { done.resume(returning: try self.take(key, url: url)) }
+                catch { done.resume(throwing: error) }
+            }
+        }
+    }
+
+    func hasRunningTask(_ request: URLRequest, id: String) async -> Bool {
+        let key = Self.key(id, request)
+        return await withCheckedContinuation { done in
+            session.getAllTasks { tasks in
+                done.resume(returning: tasks.contains {
+                    Self.taskKey($0) == key && ($0.state == .running || $0.state == .suspended)
+                })
+            }
+        }
+    }
+
+    func acknowledge(_ body: URL) async {
+        let key = body.deletingPathExtension().lastPathComponent
+        guard IPAIdentity.validDigest(key), body == file(key, "body") else { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                try? self.fm.removeItem(at: self.file(key, "receipt"))
+                try? self.fm.removeItem(at: body)
+                done.resume()
+            }
+        }
+    }
+
+    func activate(_ batch: Batch) async {
+        if Task.isCancelled { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.paused.remove(batch)
+                done.resume()
+            }
+        }
+    }
+
+    // A relaunched app may still be checking the catalogue, with zero
+    // listeners but requests in flight. Wait for both kinds of cancellation.
+    func pause(_ batch: Batch) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.paused.insert(batch)
+                let stopped = DispatchGroup()
+                let entries = self.listeners.filter { $0.value.batch == batch }
+                for (key, entry) in entries {
+                    stopped.enter()
+                    entry.pauseWaiters.append(stopped)
+                    self.cancel(key, token: entry.token)
+                }
+                self.session.getAllTasks { tasks in
+                    self.queue.async {
+                        for case let task as URLSessionDownloadTask in tasks {
+                            guard Self.belongs(task, to: batch), let key = Self.taskKey(task),
+                                  entries[key] == nil, task.state == .running || task.state == .suspended else { continue }
+                            if Self.rangeLength(task) != nil {
+                                task.cancel()
+                            } else {
+                                stopped.enter()
+                                task.cancel(byProducingResumeData: { data in
+                                    self.queue.async {
+                                        self.saveResume(data, key: key, url: nil)
+                                        stopped.leave()
+                                    }
+                                })
+                            }
+                        }
+                        stopped.notify(queue: self.queue) { done.resume() }
+                    }
+                }
+            }
+        }
+    }
+
     /// Each unique request has one consumer. The caller verifies the returned
     /// HTTP status, Content-Range, length and manifest digest, then deletes it.
     func download(_ request: URLRequest, id: String, maximumBytes: Int64? = nil, resumeFile: URL? = nil,
@@ -155,16 +260,19 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
               (request.httpMethod ?? "GET") == "GET", !id.isEmpty else { throw URLError(.badURL) }
         try Task.checkCancellation()
         let token = UUID(), key = Self.key(id, request)
+        let batch: Batch = id.hasPrefix("hotpack|") ? .hotpack : .ipa
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Output, Error>) in
                 if Task.isCancelled { done.resume(throwing: CancellationError()); return }
                 queue.async {
+                    guard !self.paused.contains(batch) else { done.resume(throwing: CancellationError()); return }
                     guard self.listeners[key] == nil else { done.resume(throwing: URLError(.resourceUnavailable)); return }
                     do {
                         try self.fm.createDirectory(at: self.root, withIntermediateDirectories: true)
                         if let saved = try self.take(key, url: url) { done.resume(returning: saved); return }
                     } catch { done.resume(throwing: error); return }
                     let entry = Listener(token, progress, done)
+                    entry.batch = batch
                     entry.ceiling = maximumBytes
                     entry.resumeFile = resumeFile
                     entry.expectedRange = Self.rangeLength(request)
@@ -173,8 +281,13 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
                         self.queue.async {
                             guard let current = self.listeners[key], current.token == token else { return }
                             if current.cancelling {
-                                for task in tasks where task.taskDescription == key { task.cancel() }
-                                self.end(key, .failure(CancellationError()))
+                                if let active = tasks.first(where: { Self.taskKey($0) == key &&
+                                    ($0.state == .running || $0.state == .suspended) }) as? URLSessionDownloadTask {
+                                    current.task = active
+                                    self.stop(active, key: key, entry: current)
+                                } else {
+                                    self.end(key, .failure(CancellationError()))
+                                }
                                 return
                             }
                             // The task can finish between getAllTasks and this block.
@@ -186,17 +299,18 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
                             } catch { self.end(key, .failure(error)); return }
                             let task: URLSessionDownloadTask
                             if let active = tasks.first(where: {
-                                $0.taskDescription == key && ($0.state == .running || $0.state == .suspended)
+                                Self.taskKey($0) == key && ($0.state == .running || $0.state == .suspended)
                             }) as? URLSessionDownloadTask {
                                 task = active
                             } else if request.value(forHTTPHeaderField: "Range") == nil,
-                                      let data = self.resumeData(key, url: resumeFile) {
+                                      let data = self.resumeData(key, url: resumeFile) ?? self.resumeData(key, url: nil) {
                                 task = self.session.downloadTask(withResumeData: data)
-                                try? self.fm.removeItem(at: resumeFile ?? self.file(key, "resume"))
+                                if let resumeFile { try? self.fm.removeItem(at: resumeFile) }
+                                try? self.fm.removeItem(at: self.file(key, "resume"))
                             } else {
                                 task = self.session.downloadTask(with: request)
                             }
-                            task.taskDescription = key
+                            task.taskDescription = batch.rawValue + (current.expectedRange == nil ? ":full:" : ":part:") + key
                             current.task = task
                             if task.state == .suspended { task.resume() }
                         }
@@ -215,24 +329,29 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
             // A task restored by iOS may still be in the getAllTasks reply.
             // Keep this slot reserved until the lookup also cancels that task.
             guard let task = entry.task else { return }
-            if entry.expectedRange != nil {
-                task.cancel()
-                self.end(key, .failure(CancellationError()))
-                return
-            }
-            task.cancel(byProducingResumeData: { data in
-                self.queue.async {
-                    guard self.listeners[key]?.token == token else { return }
-                    self.saveResume(data, key: key, url: entry.resumeFile)
-                    self.end(key, .failure(CancellationError()))
-                }
-            })
+            self.stop(task, key: key, entry: entry)
         }
+    }
+
+    private func stop(_ task: URLSessionDownloadTask, key: String, entry: Listener) {
+        if entry.expectedRange != nil {
+            task.cancel()
+            end(key, .failure(CancellationError()))
+            return
+        }
+        task.cancel(byProducingResumeData: { data in
+            self.queue.async {
+                guard self.listeners[key] === entry else { return }
+                self.saveResume(data, key: key, url: entry.resumeFile)
+                self.end(key, .failure(CancellationError()))
+            }
+        })
     }
 
     private func end(_ key: String, _ result: Result<Output, Error>) {
         guard let entry = listeners.removeValue(forKey: key) else { return }
         entry.done.resume(with: result)
+        entry.pauseWaiters.forEach { $0.leave() }
     }
 
     private func take(_ key: String, url: URL) throws -> Output? {
@@ -250,17 +369,23 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
 
     func urlSession(_ session: URLSession, downloadTask task: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let key = task.taskDescription else { return }
+        guard let key = Self.taskKey(task) else { return }
         let listener = listeners[key]
         if let active = listener?.task, active !== task { return }
         // Foundation can report the first progress callback before publishing
         // the HTTP response. Final validation below always requires a real 206.
         let status = (task.response as? HTTPURLResponse)?.statusCode
-        if let length = listener?.expectedRange ?? Self.rangeLength(task.originalRequest),
+        if let length = listener?.expectedRange ?? Self.rangeLength(task),
            (status != nil && status != 206) || totalBytesWritten > length ||
             totalBytesExpectedToWrite > length {
             task.cancel()
-            if listener?.task === task { end(key, .failure(IPATransferError.incorrectRange)) }
+            if listener?.task === task {
+                if listener?.batch == .hotpack, let status, status != 206 {
+                    end(key, .failure(HTTPFailure(status: status)))
+                } else {
+                    end(key, .failure(IPATransferError.incorrectRange))
+                }
+            }
             return
         }
         guard let entry = listener, entry.task === task, !entry.cancelling else { return }
@@ -277,12 +402,17 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
     }
 
     func urlSession(_ session: URLSession, downloadTask task: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let key = task.taskDescription, IPAIdentity.validDigest(key),
+        guard let key = Self.taskKey(task),
               let http = task.response as? HTTPURLResponse else { return }
         if let active = listeners[key]?.task, active !== task { return }
         do {
             guard let bytes = IPADownloadJournal.regularSize(location) else { throw URLError(.cannotOpenFile) }
-            if let length = listeners[key]?.expectedRange ?? Self.rangeLength(task.originalRequest),
+            let range = listeners[key]?.expectedRange ?? Self.rangeLength(task)
+            if listeners[key]?.batch == .hotpack,
+               http.statusCode != 206 && (range != nil || http.statusCode != 200) {
+                throw HTTPFailure(status: http.statusCode)
+            }
+            if let length = range,
                http.statusCode != 206 || bytes != length { throw IPATransferError.incorrectRange }
             guard http.statusCode == 200 || http.statusCode == 206,
                   bytes <= (listeners[key]?.ceiling ?? Int64.max) else { throw URLError(.badServerResponse) }
@@ -303,7 +433,11 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let key = task.taskDescription, IPAIdentity.validDigest(key) else { return }
+        guard let key = Self.taskKey(task) else { return }
+        if listeners[key] == nil, Self.rangeLength(task) == nil, let error,
+           let data = (error as NSError).userInfo["NSURLSessionDownloadTaskResumeData"] as? Data {
+            saveResume(data, key: key, url: nil)
+        }
         guard let active = listeners[key], active.task === task, !active.cancelling else { return }
         if let error {
             if active.expectedRange == nil,

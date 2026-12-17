@@ -31,6 +31,24 @@ enum HotPackTransferProbe {
         precondition(pool.next([a], excluding: [], range: false)?.nodeId == "one")
         precondition(pool.next([a], excluding: [a.url], range: false) == nil)
 
+        let second = HotPackRoute(nodeId: "one", name: "one", url: URL(string: "https://one.example.com/other")!,
+                                  isOrigin: false, supportsRange: true)
+        let retry = HotPackRoutes(scores: ["one": 9, "two": 4], preferred: "one")
+        precondition(!retry.interrupted(a, status: 404, ranged: false, now: 1))
+        precondition(retry.next([a, b], excluding: [], range: false, now: 1)?.nodeId == "two")
+        precondition(retry.next([second, b], excluding: [], range: true, now: 1)?.nodeId == "one")
+        precondition(retry.interrupted(second, status: 503, ranged: true, now: 2))
+        precondition(retry.selected == "one" && !retry.wholeFileAvailable([second]))
+        retry.succeeded("one", bytes: 8, seconds: 0.001)
+        precondition(retry.interrupted(second, status: 429, ranged: true, now: 3))
+        precondition(!retry.interrupted(second, status: nil, ranged: true, now: 4))
+        precondition(retry.next([second, b], excluding: [], range: true, now: 5)?.nodeId == "two")
+        let partial = HotPackRoutes(scores: ["one": 9, "two": 4], preferred: "one")
+        precondition(!partial.interrupted(a, status: 200, ranged: true))
+        precondition(partial.wholeFileAvailable([a]) && !partial.wholeFileAvailable([a, b]))
+        precondition(partial.next([second, b], excluding: [], range: true)?.nodeId == "one")
+        print("PASS isolated file failures, transient retry and per-URL range capability")
+
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)

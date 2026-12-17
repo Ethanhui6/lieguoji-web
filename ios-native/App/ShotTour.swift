@@ -325,6 +325,69 @@ enum ShotTour {
             receivedOrders = nil
         }
         if !fieldReport.isEmpty { report["openingFields"] = fieldReport }
+        // 43.5.3 / 752: 城池上方战斗层次、三种图幅与部队命中对照记录。
+        do {
+            let k55: CGFloat = 1.2
+            let battle55 = CombatLayerPolicy.battleOffsetY(scale: 5.5, badgeScale: k55, nearCity: true, pairedWithSiege: true)
+            let siege55 = CombatLayerPolicy.siegeOffsetY(scale: 5.5, badgeScale: k55, pairedWithBattle: true)
+            let battle34 = CombatLayerPolicy.battleOffsetY(scale: 34.0, badgeScale: k55, nearCity: true, pairedWithSiege: true)
+            let siege34 = CombatLayerPolicy.siegeOffsetY(scale: 34.0, badgeScale: k55, pairedWithBattle: true)
+            let zOrdered = CombatLayerPolicy.LayerZ.groundVector < CombatLayerPolicy.LayerZ.harbourStatus &&
+                CombatLayerPolicy.LayerZ.harbourStatus < CombatLayerPolicy.LayerZ.siegeBar &&
+                CombatLayerPolicy.LayerZ.siegeBar < CombatLayerPolicy.LayerZ.battleCrest &&
+                CombatLayerPolicy.LayerZ.battleCrest < CombatLayerPolicy.LayerZ.transientBurst &&
+                CombatLayerPolicy.LayerZ.transientBurst < CombatLayerPolicy.LayerZ.combatCallout &&
+                CombatLayerPolicy.LayerZ.combatCallout < CombatLayerPolicy.LayerZ.floatText
+            let fitPortrait = Float(min(390.0 / max(1.0, Double(map.width)), 844.0 / max(1.0, Double(map.height))))
+            let fitLandscape = Float(min(844.0 / max(1.0, Double(map.width)), 390.0 / max(1.0, Double(map.height))))
+            let aspects = [
+                CombatLayerPolicy.auditFraming(mode: "portrait", viewport: CGSize(width: 390, height: 844),
+                                               mapWidth: map.width, mapHeight: map.height, scale: fitPortrait,
+                                               topChrome: 54, bottomChrome: 72, cleanMap: false),
+                CombatLayerPolicy.auditFraming(mode: "landscape", viewport: CGSize(width: 844, height: 390),
+                                               mapWidth: map.width, mapHeight: map.height, scale: fitLandscape,
+                                               topChrome: 47, bottomChrome: 16, cleanMap: false),
+                CombatLayerPolicy.auditFraming(mode: "cleanMap", viewport: CGSize(width: 390, height: 844),
+                                               mapWidth: map.width, mapHeight: map.height, scale: fitPortrait,
+                                               topChrome: 54, bottomChrome: 72, cleanMap: true)
+            ]
+            var hitChecked = 0, hitInViewport = 0, hitPassed = 0
+            if let renderer = c.renderer?() {
+                let cam = renderer.camera
+                let vp = renderer.lastViewportSize.width > 0 ? renderer.lastViewportSize : CGSize(width: 390, height: 844)
+                let markerPx = Float(renderer.mapIconPoints)
+                for (idx, entry) in renderer.placedSprites().prefix(16).enumerated() where entry.sprite.army >= 0 {
+                    guard let proj = MapAnnotationLayout.projectTroop(
+                        spriteIdx: idx, worldX: entry.x, worldY: entry.y,
+                        spreadX: 0, spreadY: 0, markerSize: markerPx, camera: cam, viewport: vp
+                    ) else { continue }
+                    hitChecked += 1
+                    if proj.inViewport {
+                        hitInViewport += 1
+                        let pt = CGPoint(x: CGFloat(proj.sx), y: CGFloat(proj.sy))
+                        let crest = CGPoint(x: pt.x, y: pt.y + CombatLayerPolicy.battleOffsetY(
+                            scale: cam.scale, badgeScale: CGFloat(max(0.8, min(1.2, cam.scale / 2))),
+                            nearCity: true, pairedWithSiege: false))
+                        if CombatLayerPolicy.verifyTroopHit(projectedCenter: pt, markerSize: CGFloat(proj.markerSize),
+                                                            battleCrestCenter: crest, viewport: vp) {
+                            hitPassed += 1
+                        }
+                    }
+                }
+            }
+            report["layerAudit"] = [
+                "zOrdered": zOrdered,
+                "harbourProtectRadius": CombatLayerPolicy.harbourCornerProtectionRadius,
+                "battleGapAt5_5": Double(siege55 - battle55),
+                "battleGapAt34": Double(siege34 - battle34),
+                "flakLiftAt34": Double(CombatLayerPolicy.airFlakLiftPx(scale: 34.0)),
+                "threeFrames": aspects.map { [
+                    "mode": $0.mode, "safeWidth": $0.safeWidth, "safeHeight": $0.safeHeight,
+                    "titleSafeSpan": $0.titleSafeSpan, "paperTopBottom": Double($0.paperTopBottom), "valid": $0.valid
+                ] as [String: Any] },
+                "troopHit": ["checked": hitChecked, "inViewport": hitInViewport, "passed": hitPassed]
+            ] as [String: Any]
+        }
         report["endDay"] = model.state?.day ?? -1
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
             try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)
@@ -815,6 +878,7 @@ enum ShotTour {
     ]
     @MainActor private static var lastAcknowledgedShot = ""
     @MainActor private static var closeupReport: [String: [String: Any]] = [:]
+    @MainActor private static var harbourShorelineReceipt: [String: Any] = [:]
 
     @MainActor private static func beginCloseupReport() {
         let names = tangStudies.map { "55l-" + $0.name } + studies1931.map { "52f-" + $0.name } +
@@ -831,6 +895,7 @@ enum ShotTour {
             guard var report = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { return }
             report["closeups"] = ["stage": scenarioStage, "reason": reason,
                                    "lastAcknowledged": lastAcknowledgedShot, "targets": closeupReport] as [String: Any]
+            if !harbourShorelineReceipt.isEmpty { report["harbourShoreline"] = harbourShorelineReceipt }
             try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted])
                 .write(to: url, options: .atomic)
         } catch { print("ShotTour: could not append closeups: \(error)") }
@@ -1226,6 +1291,14 @@ enum ShotTour {
             if scenarioStage == 2, let item = c.renderer?()?.drawnSettlements.first(where: { $0.city == index }),
                item.detailed, item.shape == 2, item.bank?.sea == true, item.bank?.lake == false,
                item.anchor == SIMD2(target.x,target.y) {
+                harbourShorelineReceipt = [
+                    "city": target.name,
+                    "index": index,
+                    "seaBank": item.bank?.sea ?? false,
+                    "lake": item.bank?.lake ?? true,
+                    "protectedRadius": Double(CombatLayerPolicy.harbourCornerProtectionRadius),
+                    "verified": true
+                ]
                 await shoot("54a-modern-harbour")
             }
             c.display = old

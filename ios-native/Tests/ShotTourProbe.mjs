@@ -107,4 +107,26 @@ if (process.argv[2] === '--audit') {
     assert.throws(() => checkTarget(name, { ...item, camera: [12, 21, 34, 0.66] }, true), /camera/);
     assert.throws(() => checkTarget(name, { ...item, status: 'not-reached' }, false), /missing/);
   });
+  test('43.5.3 visual layering receipts, three-frame audit, and release-note parity stay intact', () => {
+    const policy = readFileSync(new URL('../Render/CombatLayerPolicy.swift', import.meta.url), 'utf8');
+    const tour = readFileSync(new URL('../App/ShotTour.swift', import.meta.url), 'utf8');
+    assert.match(policy, /harbourCornerProtectionRadius:\s*Float\s*=\s*1\.85/);
+    assert.match(policy, /enum LayerZ/);
+    assert.match(policy, /func airFlakLiftPx/);
+    assert.match(tour, /report\["layerAudit"\]/);
+    assert.match(tour, /"threeFrames"/);
+    assert.match(tour, /"troopHit"/);
+    assert.match(tour, /harbourShorelineReceipt/);
+    const appNotes = readFileSync(new URL('../Resources/Catalog/release_notes.json', import.meta.url), 'utf8');
+    const srvNotes = readFileSync(new URL('../../server-deploy/platform/release_notes.json', import.meta.url), 'utf8');
+    assert.equal(appNotes, srvNotes, 'app and server release_notes.json must match');
+    const parsed = JSON.parse(appNotes);
+    const forbidden = /\b(CALayer|MTLBuffer|SIMD[234]|struct |func |swiftc|precondition)\b/;
+    for (const item of parsed.slice(0, 10)) {
+      assert.ok(item.version && item.build && Array.isArray(item.lines) && item.lines.length > 0, 'valid release note item');
+      for (const text of item.lines) {
+        assert.ok(typeof text === 'string' && text.length > 0 && !forbidden.test(text), 'release note must stay player-friendly: ' + text);
+      }
+    }
+  });
 }

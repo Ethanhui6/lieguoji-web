@@ -660,12 +660,13 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let tier: String?
     }
     var canResume: Bool {
-        guard !updating, let plan = transferPlan, plan.modules == selectedModuleIds else { return false }
-        return pendingFiles.contains { plan.paths.contains($0.path) }
+        guard !updating, let plan = transferPlan else { return false }
+        let diff = IPAHTTP.ResumeRetention.planSelectionChange(previous: plan.paths, next: Set(selectedPendingFiles.map(\.path)))
+        return !diff.kept.isEmpty
     }
     var canPause: Bool { updating && downloadingResources && !isInstalling && !isPausing }
     private var downloadingResources = false
-    var resumeTier: String? { transferPlan?.tier }
+    var resumeTier: String? { transferPlan?.modules == selectedModuleIds ? transferPlan?.tier : nil }
     private nonisolated let taskBox = HotTaskBox()
 
     private nonisolated let session: URLSession = {
@@ -1152,7 +1153,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         _ file: HotPackFile, index: Int, span: Range<Int64>, candidates: [HotPackRoute],
         pool: HotPackRoutes, progress: HotPackProgress, writer: PartWriter
     ) async -> Bool {
-        var attempted = Set<URL>(), retried = Set<URL>()
+        var attempted = Set<URL>(), retries = [URL: Int]()
         let offset = "\(span.lowerBound)-\(span.upperBound - 1)"
         while !Task.isCancelled, let route = pool.next(candidates, excluding: attempted, range: true) {
             attempted.insert(route.url)
@@ -1193,9 +1194,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     continue
                 }
                 let status = (error as? BackgroundTransfer.HTTPFailure)?.status
-                if pool.interrupted(route, status: status, ranged: true), retried.insert(route.url).inserted {
+                if pool.interrupted(route, status: status, ranged: true), retries[route.url, default: 0] < 3 {
                     attempted.remove(route.url)
-                    try? await Task.sleep(nanoseconds: status == 429 ? 900_000_000 : 300_000_000)
+                    retries[route.url, default: 0] += 1
+                    try? await Task.sleep(nanoseconds: retries[route.url] == 1 ? (status == 429 ? 900_000_000 : 300_000_000) : 2_100_000_000)
                 }
             }
         }
@@ -1271,7 +1273,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         let overlap = HotPackParts.load(rootURL.appendingPathComponent(file.path),
                                         size: file.size, sha256: file.sha256)?.bytes ?? 0
-        var attempted = Set<URL>(), retried = Set<URL>()
+        var attempted = Set<URL>(), retries = [URL: Int]()
         while !Task.isCancelled, let route = retained ?? pool.next(candidates, excluding: attempted, range: false) {
             retained = nil
             attempted.insert(route.url)
@@ -1319,9 +1321,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             } catch {
                 if Task.isCancelled { return false }
                 let status = (error as? BackgroundTransfer.HTTPFailure)?.status
-                if pool.interrupted(route, status: status, ranged: false), retried.insert(route.url).inserted {
+                if pool.interrupted(route, status: status, ranged: false), retries[route.url, default: 0] < 3 {
                     attempted.remove(route.url)
-                    try? await Task.sleep(nanoseconds: status == 429 ? 900_000_000 : 300_000_000)
+                    retries[route.url, default: 0] += 1
+                    try? await Task.sleep(nanoseconds: retries[route.url] == 1 ? (status == 429 ? 900_000_000 : 300_000_000) : 2_100_000_000)
                 }
             }
         }
@@ -1532,7 +1535,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 
     func startHotUpdate(modules: Set<String>? = nil, tier: String? = nil, onApplied: (() async -> Void)? = nil) {
         guard !updating, !checking, let m = manifest else { return }
-        let resume = modules == nil && tier == nil && canResume ? transferPlan : nil
+        let resume = modules == nil && tier == nil && transferPlan?.modules == selectedModuleIds && canResume ? transferPlan : nil
         let chosen = modules ?? selectedModuleIds
         let targetTier = tier ?? resume?.tier
         let paths = targetTier.map(HotPackTransaction.tierPaths)
@@ -1548,7 +1551,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         let targetPaths = Set(targetFiles.map(\.path))
         let priorPlan = transferPlan
-        let reuse = transferPlan?.paths == targetPaths && transferPlan?.tier == targetTier
+        let diff = IPAHTTP.ResumeRetention.planSelectionChange(previous: priorPlan?.paths ?? [], next: targetPaths)
+        let reuse = priorPlan?.paths == targetPaths && priorPlan?.tier == targetTier
         let plan = TransferPlan(id: resume?.id ?? UUID(), manifest: m, modules: chosen, paths: targetPaths, tier: targetTier)
         let total = targetFiles.reduce(Int64(0)) { $0 + $1.size }
         Self.excludeRootFromBackup()
@@ -1566,8 +1570,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         rankedFastMirrors = []
         statusMessage = "正在核对暂存文件和已保存分片…"
         let defaults = UserDefaults.standard
-        if !reuse { defaults.removeObject(forKey: Self.routeKey) }
-        let retained = defaults.string(forKey: Self.routeKey)
+        if !diff.preserveRoute { defaults.removeObject(forKey: Self.routeKey) }
+        let compatibleRoute = priorPlan?.tier == targetTier || priorPlan?.manifest.packVersion == m.packVersion
+        let retained = compatibleRoute ? defaults.string(forKey: Self.routeKey) : nil
         defaults.set(plan.id.uuidString, forKey: Self.runningKey)
 
         let priority: [String: Int] = [
@@ -1601,10 +1606,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     self.speedBytesPerSec = 0
                 }
             }
-            if !reuse {
-                // Retiring a selection must not leave old system downloads
-                // competing for bandwidth with the newly selected modules.
-                await Self.pauseTransfers(priorPlan, base: base)
+            if !diff.retired.isEmpty {
+                await Self.pauseTransfers(priorPlan, only: diff.retired, base: base)
             }
             await BackgroundTransfer.shared.activate(.hotpack)
             let initial = await Task.detached(priority: .utility) {
@@ -1738,13 +1741,13 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         taskBox.replace(newTask)
     }
 
-    private static func pauseTransfers(_ plan: TransferPlan?, base: String) async {
-        await BackgroundTransfer.shared.pause(.hotpack) { request in
+    private static func pauseTransfers(_ plan: TransferPlan?, only paths: Set<String>? = nil, base: String) async {
+        await BackgroundTransfer.shared.pause(.hotpack, matchingOnly: paths != nil) { request in
             guard let plan, let url = request.url else { return [] }
             let range = request.value(forHTTPHeaderField: "Range")
             let offset = range.map { String($0.dropFirst(6)) } ?? "full"
             let nodes = defaultHotCDNs(base: base)
-            for file in plan.manifest.files where file.size >= 1_048_576 && plan.paths.contains(file.path) {
+            for file in plan.manifest.files where file.size >= 1_048_576 && (paths ?? plan.paths).contains(file.path) {
                 let routes = candidateURLs(for: file, nodes: nodes, originBase: base)
                 let ids = routes.filter { $0.url == url }.map { transferID(file, route: $0, offset: offset) }
                 if !ids.isEmpty { return ids }

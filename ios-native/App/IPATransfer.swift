@@ -382,24 +382,41 @@ enum IPATransfer {
     private actor NodePool {
         let nodes: [MirrorProbeResult]
         private var route: UpdateRoutePolicy
+        private var stability = IPAHTTP.ResumeRetention.RouteStability()
         init(_ nodes: [MirrorProbeResult]) {
             self.nodes = nodes
             route = UpdateRoutePolicy(ordered: nodes.map(\.url))
         }
         func next() -> MirrorProbeResult? { nodes.first { $0.url == route.current } }
         func succeeded(_ url: String) -> String {
+            stability.recordSuccess(route: url)
             route.succeeded(url)
             return next()?.name ?? ""
         }
-        func reject(_ url: String, invalid: Bool) { route.failed(url, invalidResponse: invalid) }
+        func reject(_ url: String, invalid: Bool, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            if invalid {
+                stability.reset(route: url)
+                route.failed(url, invalidResponse: true)
+                return
+            }
+            guard route.current == url, stability.shouldSwitchRoute(route: url, permanentInvalid: false, at: now) else { return }
+            route.failed(url, invalidResponse: false)
+            if route.current == url { route.failed(url, invalidResponse: false) }
+        }
     }
 
     private static func fetch(_ piece: IPAPiece, target: IPAIdentity, hashes: [String]?, pool: NodePool,
                               network: IPAHTTP) async throws -> Block {
         var reason: Error = IPATransferError.noSource
-        for attempt in 0..<6 {
+        var retries = 0
+        var previousURL: String?
+        while true {
             try Task.checkCancellation()
             guard let node = await pool.next(), let url = URL(string: node.url) else { break }
+            if previousURL != node.url {
+                previousURL = node.url
+                retries = 0
+            }
             do {
                 let reply = try await network.downloadPiece(url: url, piece: piece, ifRange: node.strongETag,
                                                            digest: target.sha256)
@@ -411,11 +428,14 @@ enum IPATransfer {
                 return Block(piece: piece, reply: reply, node: current.isEmpty ? node.name : current)
             } catch {
                 try Task.checkCancellation()
-                let invalid = error as? IPATransferError == .incorrectRange
-                if invalid { reason = error }
+                let failure = error as? IPATransferError
+                let invalid = failure == .incorrectRange || failure == .corrupt
+                reason = error
                 await pool.reject(node.url, invalid: invalid)
-                if attempt < 5, !invalid, await pool.next()?.url == node.url {
-                    try await Task.sleep(nanoseconds: UInt64(220_000_000 << min(attempt, 3)))
+                if !invalid, await pool.next()?.url == node.url {
+                    guard retries < 6 else { break }
+                    try await Task.sleep(nanoseconds: UInt64(300_000_000 << min(retries, 3)))
+                    retries += 1
                 }
             }
         }

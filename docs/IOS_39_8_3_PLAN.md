@@ -4,7 +4,7 @@
 
 ## 43.4.4 至 43.5.3 · 近景、开页和长期游玩
 
-[43.4.3 御览奏折](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3) 已发布，733 至 742 共十版合为一个安装包。首次整批推送 a49c23dd，按巡览结果同版修正至 dd932107。[最终运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49887413141)和[性能记录](PERF_CAMERA_742.md)已核对。下一批本地完成 5/10，43.4.8 尚未发布。下一项 43.4.9，完成整批后统一推送。
+[43.4.3 御览奏折](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3) 已发布，733 至 742 共十版合为一个安装包。首次整批推送 a49c23dd，按巡览结果同版修正至 dd932107。[最终运行](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49887413141)和[性能记录](PERF_CAMERA_742.md)已核对。下一批本地完成 6/10，43.4.9 尚未发布。下一项 43.5.0，完成整批后统一推送。
 
 ### 玩家还会遇到什么
 
@@ -20,7 +20,7 @@
 | **43.4.6 / 745** | 忙碌战区里军牌和地名同步移动，飘字避开新出现的指令条。 | Codex 管 DrawPass、MetalLabelRenderer 和 MapEffects，反重力管 MapAnnotationLayout 回归。 | 已本地实现，未推送。反重力 af409890 提供同帧军标投影、指令条避让、密集山地聚类与竖屏留白策略，6041 条回归断言通过；Codex 接入 DrawPass、MetalLabelRenderer、TroopSummaryLayout、MapEffects 与 MapView，736 标注回归、兵牌与地貌回归及严格门禁全部通过。04d、20a、20e 实景画面待云端巡览核对。 |
 | **43.4.7 / 746** | 高倍看圣地、山岭和农田时减少看不到的绘制，避免热态反复变清晰度。 | Codex 管 MapRenderer+Landscape、Settlements 和 MapShaders，反重力管热态切换和镜像模型探针。 | 已本地实现，未推送。反重力 e6ce822c 提供热态稳态清晰度策略、背面绕序分块规则与探针（1623 条断言通过，含 15 分钟热抖动与 360° 镜像校验）；Codex 接入 MountainRelief、Landscape、Settlements、MapShaders 与 MapView，实图核对 349,072 个山岭三角形 0 反向、279 块农田及严格门禁全部通过。20h–20j 新图与真机热态待合包验收。 |
 | **43.4.8 / 747** | 选日本、欧洲和世界剧本时让小图上的首都和重要地名读得清。 | Codex 管 RegionalAtlasView 与 ScenarioSnapshotCache，反重力管 AtlasSiteLabels 和窄图样本。 | 已本地实现，未推送。反重力 e9e49607 提供紧凑排版、长国名简称回退、小国首都邻距与选中角落兜底及 747 探针（181 断言通过，721 与 AtlasSiteLabelsProbe 1180/1180 零回归）；Codex 接入 RegionalAtlasView 与 ScenarioSnapshotCache，38 个真实剧本缓存键兼容检查及严格门禁通过。日本/欧洲/世界实图待云端巡览核对。 |
-| **43.4.9 / 748** | 改选资源后保留能续传的部分，稳定下载时减少反复换线。 | Codex 管 HotPackManager 与 IPATransfer，反重力管 IPAHTTP 与断点样本。 | 待做。复核校验值、后台、暂停、重连和失败回退。锁屏需真机。 |
+| **43.4.9 / 748** | 改选资源后保留能续传的部分，稳定下载时减少反复换线。 | Codex 管 HotPackManager 与 IPATransfer，反重力管 IPAHTTP 与断点样本。 | 已本地实现，未推送。反重力 2637364e 修正瞬时状态分类并新增改选留存与稳态防换线策略，748 断点探针 52 条断言通过；Codex 接入 HotPackManager、BackgroundTransfer、HotPackTransfer 与 IPATransfer，联测并发抖动、失败回退、暂停校验及三项旧探针与严格门禁全过。锁屏与真实网络波动待真机验收。 |
 | **43.5.0 / 749** | 长按收藏的地点与部队能按存档找回，失效目标有明确提示。 | Codex 管 GameModel、RadialActionWheel，反重力管 QuickWheelReach 与旧档探针。 | 待做。陆海长按、删除、换世界和重载。 |
 | **43.5.1 / 750** | 手动指挥和交还军机时，附近部队考虑已经到场的友军，减少重复折返。 | Codex 管 WarCouncil 和手令入口，反重力管陆海交接与回放对照。 | 待做。改令、驻留、跨海救援、读档与确定性。 |
 | **43.5.2 / 751** | 外交关系改变时，涉及第三方的历史事件按实际局势改向，纪事说明谁参与。 | Codex 管 HistoricalEvents 条件，反重力管 HistoryDecisionText 和分支样本。 | 待做。核对中立、已退场、停战、玩家改写与旧档。 |

@@ -42,6 +42,7 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
         let callback: Progress
         let done: CheckedContinuation<Output, Error>
         var task: URLSessionDownloadTask?
+        var request: URLRequest?
         var lastUpdate: TimeInterval = 0
         var cancelling = false
         var batch: Batch = .ipa
@@ -224,16 +225,22 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
     typealias LegacyIDs = @Sendable (URLRequest) -> [String]
     private static func matches(_ task: URLSessionTask, key: String, batch: Batch, ids: LegacyIDs?) -> Bool {
         if belongs(task, to: batch) { return true }
-        guard task.taskDescription == key, let request = task.originalRequest, let ids else { return false }
+        return task.taskDescription == key && matchesSelection(task.originalRequest, key: key, ids: ids)
+    }
+
+    private static func matchesSelection(_ request: URLRequest?, key: String, ids: LegacyIDs?) -> Bool {
+        guard let request, let ids else { return false }
         return ids(request).contains { Self.key($0, request) == key }
     }
 
-    func pause(_ batch: Batch, legacy: LegacyIDs? = nil) async {
+    func pause(_ batch: Batch, matchingOnly: Bool = false, legacy: LegacyIDs? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async {
-                self.paused.insert(batch)
+                if !matchingOnly { self.paused.insert(batch) }
                 let stopped = DispatchGroup()
-                let entries = self.listeners.filter { $0.value.batch == batch }
+                let entries = self.listeners.filter { key, entry in
+                    entry.batch == batch && (!matchingOnly || Self.matchesSelection(entry.request, key: key, ids: legacy))
+                }
                 for (key, entry) in entries {
                     stopped.enter()
                     entry.pauseWaiters.append(stopped)
@@ -243,8 +250,14 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
                     self.queue.async {
                         for case let task as URLSessionDownloadTask in tasks {
                             guard let key = Self.taskKey(task), entries[key] == nil,
-                                  task.state == .running || task.state == .suspended,
-                                  Self.matches(task, key: key, batch: batch, ids: legacy) else { continue }
+                                  task.state == .running || task.state == .suspended else { continue }
+                            if matchingOnly {
+                                var request = task.originalRequest
+                                if task.taskDescription?.contains(":full:") == true {
+                                    request?.setValue(nil, forHTTPHeaderField: "Range")
+                                }
+                                guard Self.matchesSelection(request, key: key, ids: legacy) else { continue }
+                            } else if !Self.matches(task, key: key, batch: batch, ids: legacy) { continue }
                             if Self.rangeLength(task) != nil {
                                 task.cancel()
                             } else {
@@ -285,6 +298,7 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
                     } catch { done.resume(throwing: error); return }
                     let entry = Listener(token, progress, done)
                     entry.batch = batch
+                    entry.request = request
                     entry.ceiling = maximumBytes
                     entry.resumeFile = resumeFile
                     entry.expectedRange = Self.rangeLength(request)
@@ -394,6 +408,8 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
             if listener?.task === task {
                 if listener?.batch == .hotpack, let status, status != 206 {
                     end(key, .failure(HTTPFailure(status: status)))
+                } else if let status, IPAHTTP.classify(status: status, probe: false, binary: true) == .retryableTransient {
+                    end(key, .failure(URLError(.badServerResponse)))
                 } else {
                     end(key, .failure(IPATransferError.incorrectRange))
                 }
@@ -423,6 +439,9 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
             if listeners[key]?.batch == .hotpack,
                http.statusCode != 206 && (range != nil || http.statusCode != 200) {
                 throw HTTPFailure(status: http.statusCode)
+            }
+            if range != nil, IPAHTTP.classify(status: http.statusCode, probe: false, binary: true) == .retryableTransient {
+                throw URLError(.badServerResponse)
             }
             if let length = range,
                http.statusCode != 206 || bytes != length { throw IPATransferError.incorrectRange }

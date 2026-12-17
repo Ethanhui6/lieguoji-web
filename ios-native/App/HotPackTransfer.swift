@@ -19,7 +19,8 @@ final class HotPackRoutes: @unchecked Sendable {
     private var noRanges: Set<String>
     private var wholeOnly = Set<URL>()
     private var missing = Set<URL>()
-    private var transient = Set<String>()
+    private var successes: [String: Int] = [:]
+    private var incidents: [String: (count: Int, time: TimeInterval)] = [:]
 
     init(scores: [String: Double], preferred: String? = nil, noRanges: Set<String> = []) {
         self.speeds = scores
@@ -67,14 +68,14 @@ final class HotPackRoutes: @unchecked Sendable {
 
     func succeeded(_ id: String, bytes: Int64, seconds: Double) {
         lock.lock(); defer { lock.unlock() }
-        transient.remove(id)
+        incidents[id] = nil
+        if bytes > 0 { successes[id] = min(4, successes[id, default: 0] + 1) }
         guard bytes > 0, seconds >= 0.02 else { return }
         let rate = Double(bytes) / seconds
         speeds[id] = (speeds[id] ?? rate) * 0.7 + rate * 0.3
     }
 
     /// A missing object says nothing about the other objects on this host.
-    /// Return true only for the first short, retryable interruption.
     func interrupted(_ route: HotPackRoute, status: Int?, ranged: Bool,
                      now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock(); defer { lock.unlock() }
@@ -89,7 +90,14 @@ final class HotPackRoutes: @unchecked Sendable {
         }
         let id = route.nodeId
         if (blocked[id] ?? 0) > now { return false }
-        if transient.insert(id).inserted { return true }
+        let steady = successes[id] == 4
+        let prior = incidents[id]
+        if steady, let prior, now >= prior.time, now - prior.time < 2 { return true }
+        let count = (prior?.count ?? 0) + 1
+        if count < (steady ? 3 : 2) {
+            incidents[id] = (count, now)
+            return true
+        }
         drop(id, noRange: false, now: now)
         return false
     }
@@ -100,7 +108,8 @@ final class HotPackRoutes: @unchecked Sendable {
     }
 
     private func drop(_ id: String, noRange: Bool, now: TimeInterval) {
-        transient.remove(id)
+        incidents[id] = nil
+        successes[id] = nil
         if noRange { noRanges.insert(id) } else { blocked[id] = now + 30 }
         if preferred == id { preferred = nil }
         alternates = alternates.filter { $0.value != id }

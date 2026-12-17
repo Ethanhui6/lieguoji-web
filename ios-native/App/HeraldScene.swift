@@ -418,9 +418,10 @@ struct HeraldTickerBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 1, style: .continuous)
+            Circle()
                 .fill(leadColor)
-                .frame(width: 2.5, height: 15)
+                .overlay(Circle().strokeBorder(Theme.hairline.opacity(0.55), lineWidth: 0.5))
+                .frame(width: 7, height: 7)
             InkIcon(glyph: glyph, size: 13.5, weight: 1.75)
                 .foregroundStyle(accent)
             Text(herald.text)
@@ -434,22 +435,17 @@ struct HeraldTickerBar: View {
                     .font(Theme.kai(10.5))
                     .monospacedDigit()
                     .foregroundStyle(Theme.ink2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Theme.wash.opacity(0.82), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Theme.wash.opacity(0.82), in: Capsule(style: .continuous))
                     .lineLimit(1)
                     .fixedSize()
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 13)
         .padding(.vertical, 7)
         .frame(maxWidth: 360)
-        .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
-                .strokeBorder(Theme.goldRim, lineWidth: 1.0)
-        )
-        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
+        .glass(Capsule(style: .continuous))
         .padding(.horizontal, 16)
         .frame(minHeight: 44, alignment: .top)
         .contentShape(Rectangle())

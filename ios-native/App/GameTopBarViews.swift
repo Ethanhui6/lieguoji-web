@@ -284,12 +284,19 @@ struct GameTopDateCapsule: View {
                 show(.chronicle)
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
-                    // Soft rounded status indicator pill (cinnabar when running, subtle hairline when paused).
+                    // Apple live status dot (cinnabar glowing dot when running, muted dot when paused).
                     if !cramped {
-                        Capsule(style: .continuous)
-                            .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.45))
-                            .frame(width: 3.5, height: 15)
-                            .accessibilityHidden(true)
+                        ZStack {
+                            if clock.playing {
+                                Circle()
+                                    .fill(Theme.seal.opacity(0.22))
+                                    .frame(width: 12, height: 12)
+                            }
+                            Circle()
+                                .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.42))
+                                .frame(width: 6.5, height: 6.5)
+                        }
+                        .accessibilityHidden(true)
                     }
                     Text(dateShown)
                         .font(cramped ? Theme.kai(12) : Theme.kai(13.5))
@@ -343,7 +350,7 @@ struct GameTopDateCapsule: View {
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, cramped ? 7 : 10)
+        .padding(.horizontal, cramped ? 9 : 13)
         .frame(height: height)
         .background { FolioPaper() }
         .animation(GiltMotion.cardOpen, value: clock.warCount > 0)
@@ -415,7 +422,7 @@ struct GameCloudStatusPopover: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Circle()
@@ -429,7 +436,10 @@ struct GameCloudStatusPopover: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 1)
 
-            Rectangle().fill(Theme.hairline).frame(height: 0.65)
+            Capsule(style: .continuous)
+                .fill(Theme.hairline.opacity(0.62))
+                .frame(height: 0.65)
+                .padding(.horizontal, 4)
 
             optionRow(id: "local", title: "本机原生推演", badge: "0ms", tint: Theme.jade, selected: activeId == "local" || activeId == "standby") {
                 model.switchToOfflineLocal()
@@ -479,10 +489,11 @@ struct GameCloudStatusPopover: View {
             .frame(height: 32)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    // Concentric inside 20pt popover with 8pt padding (20 - 8 = 12pt).
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         .fill(tint.opacity(0.10))
                         .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                                 .strokeBorder(tint.opacity(0.32), lineWidth: 0.65)
                         )
                         .matchedGeometryEffect(id: "cloudSel", in: activeNS)
@@ -1105,7 +1116,7 @@ struct GameSeasonBadge: View {
 
 struct GameToolDivider: View {
     var body: some View {
-        Capsule(style: .continuous).fill(Theme.hairline.opacity(0.65)).frame(width: 0.85, height: 16)
+        Capsule(style: .continuous).fill(Theme.hairline.opacity(0.38)).frame(width: 0.6, height: 13)
     }
 }
 

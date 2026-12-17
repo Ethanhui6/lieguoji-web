@@ -1457,19 +1457,17 @@ struct MinimizedHistoricalEventBanner: View {
                 Text("继续抉择")
                     .font(Theme.sans(11.5, weight: .semibold))
                     .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 12)
                     .frame(height: 30)
-                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim.opacity(0.8), lineWidth: 0.8))
+                    .background(Theme.commandSurface, in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Theme.goldRim.opacity(0.7), lineWidth: 0.75))
             }
             .buttonStyle(.giltPrimary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
         .frame(maxWidth: 460)
-        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).stroke(Theme.goldRim, lineWidth: 1.0))
-        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous))
     }
 }
 
@@ -1506,12 +1504,10 @@ struct HistoricalExpressBanner: View {
             .buttonStyle(.giltSubtle)
             .accessibilityLabel("关闭历史号外")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 2)
-        .padding(.vertical, 2)
-        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.95))
-        .shadow(color: Theme.shadowLift, radius: 12, y: 4)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.vertical, 3)
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { onTapOpen() }
     }

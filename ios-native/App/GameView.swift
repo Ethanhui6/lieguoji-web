@@ -2158,11 +2158,21 @@ struct PlaySealButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                // Sculpted circular cinnabar/vermilion seal button matching the rounded HUD capsule.
+                // Sculpted circular cinnabar seal button: concentric with the 52pt glass dock capsule (26 - 7 = 19pt).
                 Circle()
                     .fill(Theme.seal)
-                    .overlay(Circle().inset(by: 2.0).strokeBorder(Theme.onSemanticFill.opacity(0.35), lineWidth: 0.9))
+                    .overlay(
+                        Circle().fill(
+                            LinearGradient(
+                                colors: [GiltTokens.Palette.hudHighlight.opacity(0.24), Color.clear],
+                                startPoint: .top,
+                                endPoint: UnitPoint(x: 0.5, y: 0.62)
+                            )
+                        )
+                    )
+                    .overlay(Circle().inset(by: 1.8).strokeBorder(Theme.onSemanticFill.opacity(0.32), lineWidth: 0.85))
                     .overlay(Circle().strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.7))
+                    .shadow(color: Theme.seal.opacity(0.28), radius: 5, x: 0, y: 2)
                     .frame(width: size, height: size)
                 PlayPauseMorphShape(t: playing ? 1 : 0)
                     .fill(Theme.onSemanticFill)

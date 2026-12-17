@@ -55,9 +55,9 @@ struct GameWeatherOverflowBar: View {
                         }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 9).frame(height: 30)
-                    .background(GiltTokens.Palette.hudSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(meta.color.opacity(0.42), lineWidth: 0.8))
+                    .padding(.horizontal, 11).frame(height: 30)
+                    .background(GiltTokens.Palette.hudSurface, in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).strokeBorder(meta.color.opacity(0.42), lineWidth: 0.75))
                 }
                 .buttonStyle(.giltStandard)
 
@@ -79,15 +79,15 @@ struct GameWeatherOverflowBar: View {
                                     PhosphorIcon(glyph: .locate, size: 12, weight: .light).foregroundStyle(GiltTokens.Palette.tealInk)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
+                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
                             }
                             .buttonStyle(.giltRow)
                         }
                     }
                     .frame(maxWidth: 214)
                     .padding(7)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous))
                     .transition(GiltTransitions.popover(anchor: .topLeading))
                 }
             }
@@ -215,9 +215,10 @@ struct GamePaintBanner: View {
         let nation = model.map.flatMap { $0.meta.nations.indices.contains(n) ? $0.meta.nations[n] : nil }
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                Circle()
                     .fill(nation.map { Names.color($0.color) } ?? Theme.ink2)
-                    .frame(width: 13, height: 13)
+                    .overlay(Circle().strokeBorder(Theme.hairline.opacity(0.65), lineWidth: 0.6))
+                    .frame(width: 12, height: 12)
                 Text(controller.brushName ?? (controller.placingArmy ? "点按或划过州郡放置" : "绘制\(nation?.name ?? "")疆域"))
                     .font(Theme.kai(13.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                 Button {
@@ -320,17 +321,17 @@ struct GameSquadQuickStrip: View {
                                 .font(Theme.kai(12.2))
                                 .foregroundStyle(Theme.onAccent)
                                 .frame(width: 18, height: 18)
-                                .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .background(Theme.commandSurface, in: Circle())
                             Text("\(cnt)军")
                                 .font(Theme.caption)
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink)
                                 .fixedSize()
                         }
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(GiltTokens.Palette.canvas, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
+                        .background(GiltTokens.Palette.canvas, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
                         .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
                         .contentShape(Rectangle())
                     }
@@ -338,9 +339,9 @@ struct GameSquadQuickStrip: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 11)
         .padding(.vertical, 2)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .glass(Capsule(style: .continuous))
     }
 }
 
@@ -360,10 +361,10 @@ struct GameRtsBanner: View {
             .font(GiltTokens.Typography.kai(12.5))
             .foregroundStyle(color)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .background(Theme.folioSurface, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
             .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
             .contentShape(Rectangle())
     }
@@ -394,13 +395,13 @@ struct GameRtsBanner: View {
                             if active {
                                 if defend {
                                     ZStack {
-                                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        Capsule(style: .continuous)
                                             .fill(Theme.wash)
-                                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        Capsule(style: .continuous)
                                             .fill(GiltTokens.Palette.mark)
                                     }
                                 } else {
-                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    Capsule(style: .continuous)
                                         .fill(Theme.seal)
                                 }
                             }
@@ -413,7 +414,7 @@ struct GameRtsBanner: View {
         }
         .padding(.horizontal, 2)
         .background {
-            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(Theme.wash)
                 .padding(.vertical, 5)
         }
@@ -435,18 +436,18 @@ struct GameRtsBanner: View {
                 .background {
                     if controller.rtsChainMode {
                         ZStack {
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            Capsule(style: .continuous)
                                 .fill(Theme.wash)
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            Capsule(style: .continuous)
                                 .fill(GiltTokens.Palette.mark)
                         }
                     } else {
-                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                        Capsule(style: .continuous)
                             .fill(Theme.wash)
                     }
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                    Capsule(style: .continuous)
                         .strokeBorder(controller.rtsChainMode ? GiltTokens.Palette.gold : Theme.hairline, lineWidth: 0.75)
                 )
                 .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
@@ -519,10 +520,10 @@ struct GameRtsBanner: View {
             .monospacedDigit()
             .foregroundStyle(hasSlot ? Theme.onAccent : Theme.ink2)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(hasSlot ? Theme.commandSurface : Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(hasSlot ? Color.clear : Theme.hairline, lineWidth: 0.7))
+            .background(hasSlot ? Theme.commandSurface : Theme.wash, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(hasSlot ? Color.clear : Theme.hairline, lineWidth: 0.7))
             .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
             .contentShape(Rectangle())
             .onTapGesture {
@@ -598,9 +599,9 @@ struct GameRtsBanner: View {
                     ForEach([1, 2, 3], id: \.self) { slot in
                         controlGroupSlot(slot)
                     }
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(width: 1, height: 14)
+                    Capsule(style: .continuous)
+                        .fill(Theme.hairline.opacity(0.6))
+                        .frame(width: 0.85, height: 14)
                     haltButton
                     releaseAIButton
                 }
@@ -696,7 +697,7 @@ struct GameCleanMapChip: View {
                     }
                     .foregroundStyle(Theme.ink)
                     .frame(width: 76, height: 36)
-                    .background { FolioPaper(radius: 18) }
+                    .background { FolioPaper() }
                     .frame(height: 44)
                     .contentShape(Rectangle())
                 }

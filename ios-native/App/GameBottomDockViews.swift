@@ -51,18 +51,18 @@ struct GameBottomChrome: View {
                     .font(Theme.kai(13))
                     .foregroundStyle(Theme.onAccent)
                     .fixedSize()
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 12)
                     .frame(minHeight: 32)
-                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .background(Theme.commandSurface, in: Capsule(style: .continuous))
                     .frame(minHeight: GiltTokens.Space.minTouch)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.giltPrimary)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
+        .padding(.leading, 16)
+        .padding(.trailing, 7)
         .frame(minHeight: GiltTokens.Space.minTouch)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .glass(Capsule(style: .continuous))
         .frame(maxWidth: landscape ? 560 : .infinity)
         .padding(.leading, landscape ? max(leadSafe, 12) : 12)
         .padding(.trailing, landscape ? max(trailSafe, 12) : 12)
@@ -779,7 +779,7 @@ struct GameTacticalMicroDock: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud + 2, style: .continuous))
     }
 
     @ViewBuilder
@@ -1021,7 +1021,7 @@ struct GameTacticalMicroDock: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud + 2, style: .continuous))
     }
 
     private func microPill(
@@ -1110,9 +1110,10 @@ struct GamePortraitBottomBar: View {
     }
 
     private var transportSlip: some View {
+        // Exact Apple concentricity: 52pt capsule (R=26) minus 7pt inset around 38pt PlaySealButton (R=19).
         GameTransportPill(model: model, landscape: false)
-            .padding(.leading, 6)
-            .padding(.trailing, 4)
+            .padding(.leading, 8)
+            .padding(.trailing, 7)
             .frame(height: Theme.Control.dockHeight)
             .background { FolioPaper() }
     }
@@ -1194,7 +1195,7 @@ struct GameLandscapeRail: View {
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .padding(.vertical, 5).padding(.horizontal, 4)
+        .padding(.vertical, 4).padding(.horizontal, 4)
         .background { FolioPaper(columns: 5, vertical: true) }
         .padding(.leading, 8)
         .padding(.top, 50)

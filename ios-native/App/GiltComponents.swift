@@ -744,7 +744,7 @@ struct BrassDynamicPillToast: View {
     }
 
     var body: some View {
-        let shape = Capsule()
+        let shape = Capsule(style: .continuous)
         HStack(spacing: 10) {
             ZStack {
                 Circle()
@@ -762,38 +762,40 @@ struct BrassDynamicPillToast: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             ZStack(alignment: .leading) {
-                Capsule()
+                Capsule(style: .continuous)
                     .fill(GiltTokens.Palette.hairline)
                     .frame(width: 44, height: 3)
-                Capsule()
+                Capsule(style: .continuous)
                     .fill(accent)
                     .frame(width: max(3, 44 * progress), height: 3)
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, 13)
         .padding(.trailing, 15)
         .padding(.vertical, 10)
         .background {
             ZStack {
-                shape.fill(GiltTokens.Palette.bar.opacity(0.96))
+                shape.fill(.ultraThinMaterial)
+                shape.fill(GiltTokens.Palette.hudSurface)
                 LinearGradient(
-                    colors: [accent.opacity(0.16), Color.clear],
+                    colors: [accent.opacity(0.15), Color.clear],
                     startPoint: .leading,
-                    endPoint: UnitPoint(x: 0.52, y: 0.5)
+                    endPoint: UnitPoint(x: 0.48, y: 0.5)
+                )
+                .clipShape(shape)
+                LinearGradient(
+                    colors: [GiltTokens.Palette.hudHighlight.opacity(0.24), Color.clear],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.55)
                 )
                 .clipShape(shape)
             }
+            .shadow(color: GiltTokens.Palette.shadowLift.opacity(0.65), radius: 3, y: 1)
+            .shadow(color: GiltTokens.Palette.shadowLift, radius: 13, y: 5)
         }
         .overlay(
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [GiltTokens.Palette.gold.opacity(0.45), GiltTokens.Palette.hairline],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 1.0
-            )
-            .allowsHitTesting(false)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.85)
+                .allowsHitTesting(false)
         )
         .scaleEffect(shown || reduceMotion ? 1.0 : 0.90)
         .opacity(shown || reduceMotion ? 1.0 : 0.0)

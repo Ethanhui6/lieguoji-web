@@ -338,13 +338,24 @@ private struct ObsidianMistGlassModifier<S: InsettableShape>: ViewModifier {
             startPoint: .top,
             endPoint: .bottom
         )
+        let sheen = LinearGradient(
+            colors: [
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.12 : 0.30),
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.02 : 0.06),
+                Color.clear
+            ],
+            startPoint: .top,
+            endPoint: UnitPoint(x: 0.5, y: 0.48)
+        )
         content
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
                     shape.fill(Theme.cloudGlass)
+                    shape.fill(sheen)
                 }
-                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.45) : Theme.shadowLift, radius: colorScheme == .dark ? 14 : 10, y: colorScheme == .dark ? 5 : 3)
+                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.30) : Theme.shadowLift.opacity(0.55), radius: 2.5, y: 1)
+                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.48) : Theme.shadowLift, radius: colorScheme == .dark ? 15 : 11, y: colorScheme == .dark ? 6 : 4)
             }
             .overlay(shape.strokeBorder(rim, lineWidth: colorScheme == .dark ? 0.9 : 0.75).allowsHitTesting(false))
     }
@@ -478,7 +489,8 @@ struct TabButton: View {
             .background {
                 if active, let marker {
                     FolioSelection()
-                        .padding(.horizontal, 2)
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 1.5)
                         .matchedGeometryEffect(id: "tab", in: marker)
                 }
             }

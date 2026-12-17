@@ -21,59 +21,81 @@ struct FolioSlip: InsettableShape {
     }
 }
 
-/// Refined three-theme translucent frosted glass HUD capsule with continuous rounded corners,
-/// champagne top-rim highlight, and soft elevation (replaces sharp cut-paper slips on map chrome).
+/// Refined Apple-grade floating Liquid-Glass HUD capsule with true continuous pill geometry,
+/// overhead specular sheen, dual hairline bevel, and two-tier contact + ambient elevation.
 struct FolioPaper: View {
     var columns: Int = 1
     var vertical = false
-    var radius: CGFloat = GiltTokens.Radius.hud
+    var radius: CGFloat? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        ZStack {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(GiltTokens.Palette.hudSurface)
-            if columns > 1 {
-                Canvas { context, size in
-                    let w = size.width, h = size.height
-                    guard w > 24, h > 24 else { return }
-                    var joints = Path()
-                    for col in 1..<columns {
-                        let t = CGFloat(col) / CGFloat(columns)
-                        let x = 6 + t * (w - 12), y = 6 + t * (h - 12)
-                        joints.move(to: vertical ? CGPoint(x: 10, y: y) : CGPoint(x: x, y: 11))
-                        joints.addLine(to: vertical ? CGPoint(x: w - 10, y: y) : CGPoint(x: x, y: h - 11))
-                    }
-                    context.stroke(joints, with: .color(GiltTokens.Palette.hairline.opacity(0.45)), lineWidth: 0.6)
-                }
+        Group {
+            if let radius {
+                glassSurface(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            } else {
+                // Full continuous capsule achieves exact concentric curvature on 44pt top bars,
+                // 52pt portrait bottom docks, 36pt clean-map chips, and 52pt vertical rails.
+                glassSurface(Capsule(style: .continuous))
             }
-            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.9)
-            shape.inset(by: 0.8).strokeBorder(GiltTokens.Palette.hudBorder.opacity(0.42), lineWidth: 0.45)
         }
-        .shadow(
-            color: colorScheme == .dark ? GiltTokens.Palette.shadowLift.opacity(0.55) : GiltTokens.Palette.shadowLift,
-            radius: colorScheme == .dark ? 10 : 8,
-            x: 0,
-            y: 3
-        )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    private func glassSurface<S: InsettableShape>(_ shape: S) -> some View {
+        let topSheen = LinearGradient(
+            colors: [
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.14 : 0.36),
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.03 : 0.08),
+                Color.clear
+            ],
+            startPoint: .top,
+            endPoint: UnitPoint(x: 0.5, y: 0.52)
+        )
+        return ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(GiltTokens.Palette.hudSurface)
+            shape.fill(topSheen)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: colorScheme == .dark ? 0.9 : 0.8)
+            shape.inset(by: 0.75).strokeBorder(GiltTokens.Palette.hudBorder.opacity(colorScheme == .dark ? 0.34 : 0.28), lineWidth: 0.45)
+        }
+        .shadow(
+            color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.32) : GiltTokens.Palette.shadowLift.opacity(0.65),
+            radius: 2.5,
+            x: 0,
+            y: 1
+        )
+        .shadow(
+            color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.46) : GiltTokens.Palette.shadowLift.opacity(0.95),
+            radius: colorScheme == .dark ? 14 : 11,
+            x: 0,
+            y: colorScheme == .dark ? 6 : 4
+        )
+    }
 }
 
-/// Smooth continuous-rounded active pill highlight for top/bottom HUD tabs and tool buttons.
+/// Exact Apple-concentric active glass lens inside floating capsules:
+/// `Capsule(style: .continuous)` naturally satisfies `R_inner = R_outer - inset` on both
+/// horizontal pill bars (`26 - 4 = 22`) and 44×44 square vertical rail buttons (perfect circle `22`).
 struct FolioSelection: View {
     var vertical = false
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        let pill = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-        ZStack(alignment: vertical ? .leading : .bottom) {
-            pill.fill(GiltTokens.Palette.mark)
-                .overlay(pill.strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.7))
-            Capsule(style: .continuous)
-                .fill(GiltTokens.Palette.tealInk)
-                .frame(width: vertical ? 2.5 : 18, height: vertical ? 18 : 2.5)
-                .padding(vertical ? .leading : .bottom, 2)
+        let lens = Capsule(style: .continuous)
+        let lensSheen = LinearGradient(
+            colors: [
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.16 : 0.42),
+                Color.clear
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        ZStack {
+            lens.fill(GiltTokens.Palette.mark)
+            lens.fill(lensSheen)
+            lens.strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.75)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

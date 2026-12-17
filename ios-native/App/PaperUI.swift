@@ -288,7 +288,10 @@ struct MapViewSwitcher: View {
                 }
             }
             if let ctrl = controller {
-                Rectangle().fill(Theme.hairline).frame(height: 0.65)
+                Capsule(style: .continuous)
+                    .fill(Theme.hairline.opacity(0.62))
+                    .frame(height: 0.65)
+                    .padding(.horizontal, 4)
                 MapOverlayQuickToggles(controller: ctrl, model: model, compact: compact)
             }
         }
@@ -320,22 +323,23 @@ struct MapViewSwitcher: View {
             .foregroundStyle(on ? Theme.tealInk : Theme.ink)
             .frame(width: w, height: compact ? 34 : 38)
             .background {
+                // Exact Apple concentricity inside 20pt popover with 8pt outer padding (20 - 8 = 12pt).
                 if on {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         .fill(Theme.mark)
                         .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                .strokeBorder(Theme.goldRim, lineWidth: 0.95)
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                .strokeBorder(Theme.goldRim, lineWidth: 0.9)
                         )
                         .matchedGeometryEffect(id: "seal", in: marker)
                 } else {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         .fill(Theme.folioSurface.opacity(0.65))
                 }
             }
             .overlay {
                 if !on {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                         .strokeBorder(Theme.hairline, lineWidth: 0.65)
                 }
             }
@@ -386,8 +390,8 @@ private struct MapOverlayQuickToggles: View {
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity)
                     .frame(height: compact ? 24 : 26)
-                    .background(Theme.wash.opacity(0.48), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                    .background(Theme.wash.opacity(0.48), in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -407,10 +411,10 @@ private struct MapOverlayQuickToggles: View {
                 .frame(height: compact ? 24 : 26)
                 .background(
                     active ? Theme.tealWash : Theme.folioSurface.opacity(0.55),
-                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    in: Capsule(style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    Capsule(style: .continuous)
                         .strokeBorder(active ? Theme.teal.opacity(0.55) : Theme.hairline, lineWidth: 0.75)
                 )
         }
@@ -447,7 +451,7 @@ struct MapViewLegend: View {
                     Text("\(legend.count)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                 }
             }
-            Rectangle().fill(Theme.ink.opacity(0.2)).frame(height: 0.8)
+            Capsule(style: .continuous).fill(Theme.hairline.opacity(0.7)).frame(height: 0.65)
             ForEach(Array(legend.prefix(6).enumerated()), id: \.element.stableId) { _, e in
                 let active = spotlightColor?.uppercased() == e.color.uppercased()
                 let dimmed = spotlightColor != nil && !active
@@ -461,8 +465,8 @@ struct MapViewLegend: View {
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Names.color(e.color)).frame(width: 12, height: 12)
-                                .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(active ? Theme.tealInk : Theme.ink.opacity(0.22), lineWidth: active ? 1.5 : 0.5))
+                            Circle().fill(Names.color(e.color)).frame(width: 11, height: 11)
+                                .overlay(Circle().strokeBorder(active ? Theme.tealInk : Theme.ink.opacity(0.22), lineWidth: active ? 1.5 : 0.55))
                             Text(e.name.isEmpty ? "—" : e.name)
                                 .font(Theme.label)
                                 .foregroundStyle(active ? Theme.tealInk : Theme.ink.opacity(dimmed ? 0.5 : 1))
@@ -486,14 +490,14 @@ struct MapViewLegend: View {
                         .buttonStyle(.giltRow)
                     }
                 }
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(active ? Theme.tealInk.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(active ? Theme.tealInk.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .frame(minHeight: 22)
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             }
         }
-        .padding(12).frame(width: 228)
-        .glass(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .padding(11).frame(width: 228)
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous))
     }
 }
 

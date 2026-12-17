@@ -39,9 +39,9 @@ for i in 0..<120 {
     let scale = i.isMultiple(of: 2) ? 0.67 : 0.76
     zoomingOut = mode(scale, previous: zoomingOut)
     zoomingIn = mode(scale, previous: zoomingIn)
-    precondition(zoomingOut == normal && zoomingIn == far)
+    precondition(zoomingOut.stage == .priority && zoomingIn == far)
 }
-precondition(mode(0.62, previous: zoomingOut) == far && mode(0.82, previous: zoomingIn) == normal)
+precondition(mode(0.62, previous: zoomingOut) == far && mode(0.82, previous: zoomingIn).stage == .priority)
 for mask in 0..<8 {
     let keep = PortraitMapOverview.keepsMarker(selected: mask & 1 != 0, manual: mask & 2 != 0, watched: mask & 4 != 0)
     precondition(keep == (mask != 0))
@@ -66,15 +66,15 @@ draw = read("MapRenderer+DrawPass.swift")
 labels = read("MetalLabelRenderer.swift")
 view = read("MapView.swift")
 effects = read("MapRenderer+EffectsAndOverlays.swift")
-assert renderer.index("isGhost || !Self.pinnedMarker(a)") < renderer.index("lastEvaluatedSprites.append(")
+assert renderer.index("isGhost || !showsMarker(a)") < renderer.index("lastEvaluatedSprites.append(")
 assert "guard needsArmyPresentation else { return false }" in renderer
-assert "submittedTroops = nil" in renderer.split("var portraitOverview =", 1)[1].split("private static func pinnedMarker", 1)[0]
-assert "guard !portraitOverview.active" in effects.split("func renderedHarbour(", 1)[1].split("let detail", 1)[0]
-assert "display.seaRoutes && !portraitOverview.active" in draw
+assert "submittedTroops = nil" in renderer.split("var portraitOverview =", 1)[1].split("func showsMarker(", 1)[0]
+assert "guard portraitOverview.showsHarbours" in effects.split("func renderedHarbour(", 1)[1].split("let detail", 1)[0]
+assert "display.seaRoutes && portraitOverview.showsSeaRoutes" in draw
 assert 'watched: a.watched == true' in (base / "App/GameModel.swift").read_text(encoding="utf-8-sig")
 assert 'watched: f.watched == true' in (base / "App/GameModel.swift").read_text(encoding="utf-8-sig")
 assert labels.count("finishOverviewName(idx,") == 2
-assert "tierIndex.visible(scale: overview ? 0 : scale" in labels
+assert "tierIndex.visible(scale: portraitOverview.cityScale(scale)" in labels
 assert "labels?.portraitOverview = next" in view and "layoutGroup(nations, national: true)" in read("MapOverlayLabels.swift")
 assert "controller.boxSelecting" in view.split("private func syncOverview(", 1)[1].split("let next =", 1)[0]
 assert "effects.showCombatStatus = !next.active" in view and "let permitSnap = renderer?.portraitOverview.active != true" in view

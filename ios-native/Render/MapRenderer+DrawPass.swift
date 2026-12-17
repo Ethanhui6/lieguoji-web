@@ -404,6 +404,7 @@ extension MapRenderer {
         }
 
         var encodedMarkers = false, encodedBadgePass = false
+        var encodedPortBadges = false, encodedPortLandmarks = false
         if mapScissor.width > 0 && mapScissor.height > 0 {
             encoder.setScissorRect(mapScissor)
             // Shaders branch on weatherState before sampling. Bind a valid
@@ -624,7 +625,7 @@ extension MapRenderer {
             }
 
             // 4. 矢量图层（空间分块近景视口裁剪 + 1 指令 colorFragment / flatFragment）
-            if display.provinceLines && !portraitOverview.active { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
+            if display.provinceLines && portraitOverview.showsProvinceLines { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
             if let rivers, rivers.count > 0, stage > 0.18 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
@@ -663,10 +664,10 @@ extension MapRenderer {
                 u.alpha = 1
             }
             if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
-            if display.seaRoutes && !portraitOverview.active {
+            if display.seaRoutes && portraitOverview.showsSeaRoutes {
                 cartographicStrokes(seaLanes,alpha:ramp(0.7)*0.74,cap:2.0)
             }
-            if !portraitOverview.active, let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
+            if portraitOverview.showsSeaRoutes, let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
                 let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42
                 borderSdf(sFlow, alpha: flowAlpha)
                 strategicFlowPool.recordRead(in: buffer)
@@ -684,7 +685,7 @@ extension MapRenderer {
             if maritimeOverlay != nil { maritimeFillPool.recordRead(in: buffer) }
             if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
             if display.gridLines == true && stage >= 1 { colored(gridLines) }
-            let chart = !portraitOverview.active && (display.mapDetail ?? true)
+            let chart = portraitOverview.showsRegionalNames && (display.mapDetail ?? true)
             if chart { colored(ornaments, alpha: ramp(0.44), detail: ornamentPass) }
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01, let fine = fineDetail {
@@ -732,7 +733,7 @@ extension MapRenderer {
                 encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
-            if display.cityIcons && !portraitOverview.active {
+            if display.cityIcons && portraitOverview.showsHarbours {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {
                     colored(icons, alpha: ramp(0.85))
@@ -746,6 +747,7 @@ extension MapRenderer {
                     landmarkUniforms.pad3 = drawFigures && fieldOrder.contains(where: { $0.kind == .pier || $0.kind == .beacon }) ? 1 : 0
                     encoder.setVertexBytes(&landmarkUniforms, length: uniformLength, index: 2)
                     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: lm.count)
+                    encodedPortLandmarks = stage >= 1 && !harbourAnchors.isEmpty
                     infraLandmarkPool.recordRead(in: buffer)
                     u.alpha = 1
                 }
@@ -763,7 +765,7 @@ extension MapRenderer {
                     encoder.setRenderPipelineState(spritePipeline)
                     var spriteUniforms = u
                     // 和近景栈桥徽共享同一条曲线，避免两个锚标在同位置同时满亮。
-                    spriteUniforms.halfWidth = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
+                    spriteUniforms.halfWidth = encodedPortLandmarks ? HarbourDetail.opacity(at: camera.scale) : 0
                     encoder.setVertexBytes(&spriteUniforms, length: uniformLength, index: 2)
                     encoder.setVertexBytes(&spriteProgress, length: MemoryLayout<Float>.stride, index: 4)
                     encoder.setVertexBytes(&clock, length: MemoryLayout<Float>.stride, index: 5)
@@ -772,6 +774,7 @@ extension MapRenderer {
                         encoder.setVertexBuffer(unit.buffer, offset: 0, index: 0)
                         encoder.setFragmentTexture(unit.texture, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: unit.count)
+                        if unit.port && spriteUniforms.halfWidth < 0.98 { encodedPortBadges = true }
                         unit.pool.recordRead(in: buffer)
                         encodedMarkers = true
                     }
@@ -1002,6 +1005,7 @@ extension MapRenderer {
             #endif
         }
         recordTroopProjection(viewport: size, markers: encodedMarkers, badges: encodedBadgePass)
+        recordHarbourProjection(viewport: size, badges: encodedPortBadges, landmarks: encodedPortLandmarks)
         lastGrainCamera = camera
         if u.lightGrain > 0 {
             probe?.lightGrainFrames += 1

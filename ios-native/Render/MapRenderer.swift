@@ -667,7 +667,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var loadedUnitRootPath: String = ""
 
     /// Army icons grouped by unit type: texture, vertex buffer, count, and pool.
-    var units: [(texture: MTLTexture, buffer: MTLBuffer, count: Int, pool: MapBufferPool)] = []
+    var units: [(texture: MTLTexture, buffer: MTLBuffer, count: Int, pool: MapBufferPool, port: Bool)] = []
     let positions: MTLBuffer
     let vertexCount: Int
     var indices: MTLBuffer
@@ -696,6 +696,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var confirmedCapture: (id: UUID, camera: MapCamera)?
     func invalidateSurface(release: Bool = false) {
         submittedTroops = nil
+        submittedHarbours = nil
         captureRequest = nil
         confirmedCapture = nil
         surface.invalidate(release: release)
@@ -806,6 +807,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }()
     var seaLaneKey: [SIMD2<Float>] = []
     var harbourAnchors: [HarbourAnchor] = []
+    var submittedHarbours: HarbourProjection?
     var uniquePorts: [Int: SIMD2<Float>] = [:]
     var pierOffsets: [SIMD2<Float>: SIMD2<Float>] = [:]
     var pierPinsDirty = true
@@ -1588,6 +1590,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         metalLabels?.landmarkInstances = []
         infraLandmarkPool.reset()
         harbourAnchors.removeAll(keepingCapacity: false)
+        submittedHarbours = nil
         uniquePorts.removeAll()
         pierOffsets.removeAll()
         seaLaneKey.removeAll(keepingCapacity: false)
@@ -2560,24 +2563,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             guard oldValue != portraitOverview else { return }
             metalLabels?.portraitOverview = portraitOverview
             submittedTroops = nil
+            submittedHarbours = nil
             armyFramePending = !armySprites.isEmpty
-            hasOverviewMarker = portraitOverview.active && armySprites.contains(where: Self.pinnedMarker)
+            hasOverviewMarker = portraitOverview.compactUnits && armySprites.contains(where: showsMarker)
             if portraitOverview.active { clearMarchInk() }
         }
     }
-    private static func pinnedMarker(_ s: ArmySprite) -> Bool {
-        s.army > -100_000 && PortraitMapOverview.keepsMarker(selected: s.selected, manual: s.manual, watched: s.watched)
+    func showsMarker(_ s: ArmySprite) -> Bool {
+        guard portraitOverview.compactUnits else { return true }
+        return portraitOverview.showsMarker(army: s.army, port: s.army <= -100_000 && s.unit == "Port",
+            selected: s.selected, manual: s.manual, watched: s.watched, fighting: s.fighting,
+            retreating: s.retreating, besieging: s.siege != nil, banner: s.banner)
     }
     private var hasOverviewMarker = false
-    private var needsArmyPresentation: Bool { !portraitOverview.active || hasOverviewMarker }
+    private var needsArmyPresentation: Bool { !portraitOverview.compactUnits || hasOverviewMarker }
     private var armyLOD: ArmyMapLOD {
         let fit = min(Double(lastViewportSize.width) / max(1, Double(map.width)),
                       Double(lastViewportSize.height) / max(1, Double(map.height)))
         return ArmyMapLOD(fit: fit)
     }
     var usesCompactArmies: Bool {
-        lastViewportSize.width > 1 && lastViewportSize.height > 1 &&
-            armyLOD.compact(scale: camera.scale, wasCompact: compactArmies)
+        portraitOverview.compactUnits || (lastViewportSize.width > 1 && lastViewportSize.height > 1 &&
+            armyLOD.compact(scale: camera.scale, wasCompact: compactArmies))
     }
     var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
@@ -2994,7 +3001,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let points = rawPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite }
             ? rawPoints : rawPoints.filter { $0.x.isFinite && $0.y.isFinite }
         if snap || sprites != armySprites {
-            hasOverviewMarker = portraitOverview.active && sprites.contains(where: Self.pinnedMarker)
+            hasOverviewMarker = portraitOverview.compactUnits && sprites.contains(where: showsMarker)
             let priorGangways = snap ? [:] : gangways
             updateGangways(sprites)
             if snap {
@@ -3023,7 +3030,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if deferArmyFrame {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
-                        next.manual == s.manual && next.watched == s.watched &&
+                        next.manual == s.manual && next.watched == s.watched && next.banner == s.banner &&
                         next.fighting == s.fighting && next.facing == s.facing && next.reorganizing == s.reorganizing &&
                         next.retreating == s.retreating && next.siege == s.siege &&
                         next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
@@ -3058,7 +3065,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     settlementDependencies.bindGate(in: province)
                 }
                 let target = SIMD2(s.x, s.y)
-                if portraitOverview.active && !Self.pinnedMarker(s) {
+                if !showsMarker(s) {
                     // 远景没有逐帧推进这些单位的插值。保留最新确认位置，放大时从此处接续，
                     // 避免先显示缩远之前的旧位置，再把隐藏期间的行程补跑一遍。
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
@@ -3230,7 +3237,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // v18.0.0 彻底消除军队「重影」：高速推演（simDaysPerSecond > 20）、合并整编或非交战离场绝不生成残影副本，
             // 仅低倍速下真正战殁（fighting）部队才留短促 0.18s 消散（最多 12 个）！
             var gone = [ArmySprite]()
-            if !snap && !portraitOverview.active && simDaysPerSecond <= 20.0 {
+            if !snap && !portraitOverview.compactUnits && simDaysPerSecond <= 20.0 {
                 let keys = Set(sprites.lazy.map(\.key))
                 let evalT = now - renderDelay
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
@@ -3511,9 +3518,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         smoothedSimDaysPerSecond = rate.end
         let simRate = rate.mean
 
-        let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
+        let showWake = !portraitOverview.compactUnits && rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
-        let hasFleetWakeTex = unitTextures["0fleetwake"] != nil
+        let hasFleetWakeTex = !portraitOverview.compactUnits && unitTextures["0fleetwake"] != nil
         // Release the dictionary's shared references before resetting the
         // owner buckets. Mutating both copies would allocate on every frame.
         fieldBatches.removeAll(keepingCapacity: true)
@@ -3626,7 +3633,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             for i in 0..<sprites.count {
                 let a = sprites[i]
-                if a.army <= -100_000 || metaList[i].isGhost || (portraitOverview.active && !Self.pinnedMarker(a)) { continue }
+                if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
@@ -3691,7 +3698,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if hadSmoothSpread { nextSmoothSpread.reserveCapacity(smoothSpread.count) }
         for i in 0..<sprites.count {
             let a = sprites[i]
-            if a.army <= -100_000 || metaList[i].isGhost { continue }
+            if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) { continue }
             let tgt = scratchTargetSpreadVec[i]
             if !hadSmoothSpread && tgt == .zero { continue }
             let cur = hadSmoothSpread ? (smoothSpread[a.key] ?? tgt) : tgt
@@ -3721,7 +3728,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let a = sprites[idx]
             let m = metaList[idx]
             let isGhost = m.isGhost
-            if portraitOverview.active && (isGhost || !Self.pinnedMarker(a)) { continue }
+            if portraitOverview.compactUnits && (isGhost || !showsMarker(a)) { continue }
             let prior = hasCombatOpp ? combatOpponent[a.key] : nil
             let ready = a.facing?.ready(preferred: prior) { hasArriving && arriving[$0] != nil }
             let engaged = a.fighting && !isGhost && (!hasArriving || arriving[a.key] == nil) && (a.facing == nil || ready != nil)
@@ -3797,7 +3804,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let isNavalPiece = m.isNaval
 
             modelWeight = 0
-            if a.banner > 0 {
+            if a.banner > 0 && (a.army >= 0 || !portraitOverview.compactUnits || a.selected || engaged) {
                 let k: Float = 0.62
                 quad("banner", at, a.banner == 2 ? RGB(0.95, 0.76, 0.24) : RGB(0.78, 0.20, 0.14), fade, size * k, dir, (0.52 + o.x) / k, (-0.42 + o.y) / k, moveBlend, seed)
             }
@@ -3912,7 +3919,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
             guard let buffer = uploaded else { continue }
-            units.append((texture: texture, buffer: buffer, count: data.count, pool: pool))
+            units.append((texture: texture, buffer: buffer, count: data.count, pool: pool, port: role == "Port"))
         }
     }
     private var unitBufferPool: [String: MapBufferPool] = [:]

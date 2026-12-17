@@ -1092,13 +1092,16 @@ struct MapView: UIViewRepresentable {
                 mapWidth: mapSize.width, mapHeight: mapSize.height, scale: renderer.camera.scale,
                 inspecting: inspecting, minimal: controller.display.legendDensity == "minimal")
             guard next != renderer.portraitOverview else { return false }
+            let combatChanged = next.active != renderer.portraitOverview.active
             renderer.portraitOverview = next
             labels?.portraitOverview = next
-            floats.isHidden = next.active
-            effects.showCombatStatus = !next.active && (controller.replayLocked ? controller.replayShowFX : controller.play.showArmies)
-            effects.showArrows = !next.active && shownWarArrows
-            installGPUCombat(renderer)
-            layoutBattleEffects(camera: renderer.camera, viewport: size, changed: true)
+            if combatChanged {
+                floats.isHidden = next.active
+                effects.showCombatStatus = !next.active && (controller.replayLocked ? controller.replayShowFX : controller.play.showArmies)
+                effects.showArrows = !next.active && shownWarArrows
+                installGPUCombat(renderer)
+                layoutBattleEffects(camera: renderer.camera, viewport: size, changed: true)
+            }
             overlayAnchorCamera = nil
             lastOverlayCamera = nil
             needsFullLabelUpdate = true
@@ -1358,9 +1361,7 @@ struct MapView: UIViewRepresentable {
             if troops.isHidden { troops.isHidden = false }
             _ = fastPan
             let placed = renderer.placedSprites()
-            let visible = renderer.portraitOverview.active ? placed.filter {
-                PortraitMapOverview.keepsMarker(selected: $0.sprite.selected, manual: $0.sprite.manual, watched: $0.sprite.watched)
-            } : placed
+            let visible = renderer.portraitOverview.compactUnits ? placed.filter { renderer.showsMarker($0.sprite) } : placed
             troops.update(visible, camera: renderer.camera, viewport: mtk.bounds.size, spread: renderer.spread)
         }
         private var camera: MapCamera { renderer?.camera ?? MapCamera(centerX: 0, centerY: 0, scale: 1) }

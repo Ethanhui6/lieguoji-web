@@ -719,7 +719,7 @@ final class MapLabelsView: UIView {
             visiblePictures.append(p)
         }
         if !metalBackendActive {
-            if !portraitOverview.active { prepareGeoLabelsIfNeeded() }
+            if portraitOverview.showsRegionalNames { prepareGeoLabelsIfNeeded() }
             if !showCities { for l in cities { l.view.isHidden = true } }
             // The capitals' rings are kept clear first (with a little margin), and the capitals' names are
             // placed before the state names: a state's name gives way instead of covering its capital.
@@ -765,8 +765,11 @@ final class MapLabelsView: UIView {
         var overviewTexts = Set<String>()
         func layoutGroup(_ group: [Label], national: Bool = false) {
         for l in group {
-            if portraitOverview.active && (l.isGeoFeature || (l.province != nil && l.province != selected) ||
-                (national && (overviewNames >= portraitOverview.nameLimit || overviewTexts.contains(l.text)))) {
+            let hideCity = l.province != nil && l.province != selected &&
+                (portraitOverview.active || (portraitOverview.stage == .priority && l.fill !== Self.capitalInk))
+            if hideCity || (l.isGeoFeature && !portraitOverview.showsRegionalNames) ||
+                (national && portraitOverview.limitsNames &&
+                 (overviewNames >= portraitOverview.nameLimit || overviewTexts.contains(l.text))) {
                 if !l.view.isHidden { l.view.isHidden = true }
                 continue
             }
@@ -790,7 +793,7 @@ final class MapLabelsView: UIView {
             if l.isGeoFeature {
                 points = min(l.maxPoints, points)
             }
-            let threshold = national && portraitOverview.active ? max(4.5, l.minPoints) : l.minPoints
+            let threshold = national && portraitOverview.limitsNames ? max(4.5, l.minPoints) : l.minPoints
             let minimum = l.view.isHidden ? threshold : threshold * 0.88
             if points < l.floorPoints, points >= 5.5, l.anchorY != nil { points = l.floorPoints }
             if !points.isFinite || points < minimum || points >= 900 {
@@ -873,7 +876,7 @@ final class MapLabelsView: UIView {
                 }
             }
             if isNationLike { placedNationTexts.insert(l.text) }
-            if national && portraitOverview.active {
+            if national && portraitOverview.limitsNames {
                 overviewTexts.insert(l.text)
                 overviewNames += 1
             }

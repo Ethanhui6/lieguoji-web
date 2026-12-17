@@ -408,22 +408,51 @@ extension MapRenderer {
         rebuildInfraLandmarks()
         return true
     }
+    // 港标可能由军标贴图或独立地标绘出。这两条路径都要记住提交时的镜头，
+    // 否则已挪动但尚未提交的新镜头会把旧画面里的空白海面判成港口。
+    struct HarbourProjection {
+        let camera: MapCamera
+        let viewport: CGSize
+        let icon: Double
+        let badges, landmarks: Bool
+        let anchors: [HarbourAnchor]
+        let offsets: [SIMD2<Float>: SIMD2<Float>]
+    }
+
+    func recordHarbourProjection(viewport: CGSize, badges: Bool, landmarks: Bool) {
+        guard portraitOverview.showsHarbours, badges || landmarks, !harbourAnchors.isEmpty,
+              viewport.width > 1, viewport.height > 1 else {
+            submittedHarbours = nil
+            return
+        }
+        submittedHarbours = HarbourProjection(camera: camera, viewport: viewport, icon: mapIconPoints,
+                                              badges: badges, landmarks: landmarks,
+                                              anchors: harbourAnchors, offsets: pierOffsets)
+    }
+
     func renderedHarbour(at point: CGPoint, overLand: Bool) -> HarbourAnchor? {
-        guard !portraitOverview.active else { return nil }
-        guard reveal >= 1, !harbourAnchors.isEmpty, lastViewportSize.width > 1, lastViewportSize.height > 1 else { return nil }
-        let detail = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
-        let badge = showArmies && submittedTroops?.markers == true && unitTextures["Port"] != nil && detail < 0.98
-        guard badge || detail > 0.02 else { return nil }
-        let vp = SIMD2(Double(lastViewportSize.width), Double(lastViewportSize.height))
+        guard portraitOverview.showsHarbours, reveal >= 1, let frame = submittedHarbours,
+              frame.viewport == lastViewportSize, frame.anchors == harbourAnchors else { return nil }
+        let detail = frame.landmarks && display.cityIcons
+        let candidates: [HarbourAnchor]
+        if detail {
+            candidates = frame.anchors
+        } else {
+            guard frame.badges, showArmies, submittedTroops?.markers == true else { return nil }
+            // 仅在触下时核对经过军标筛选和视锥裁剪的真实港口，不为每帧复制名册。
+            let drawn = Set(lastEvaluatedSprites.lazy.filter { $0.sprite.unit == "Port" }.map { $0.sprite.key })
+            candidates = frame.anchors.filter { drawn.contains($0.key) }
+        }
+        let vp = SIMD2(Double(frame.viewport.width), Double(frame.viewport.height))
         // 扩大水面点选范围，但不吞掉近岸的小州郡。
-        let symbol = max(mapIconPoints * 0.35,
-                         Double(HarbourDetail.landmarkScale(Float(camera.scale)) * 2.15 * MapLayers.cityUnit))
+        let symbol = max(frame.icon * 0.35,
+                         Double(HarbourDetail.landmarkScale(Float(frame.camera.scale)) * 2.15 * MapLayers.cityUnit))
         let radius = overLand ? min(22, max(7, symbol)) : 22
-        return HarbourAnchor.nearest(in: harbourAnchors, tap: SIMD2(Double(point.x), Double(point.y)),
+        return HarbourAnchor.nearest(in: candidates, tap: SIMD2(Double(point.x), Double(point.y)),
                                      viewport: vp, radius: radius) { anchor in
-            let shift = self.pierOffsets[anchor] ?? .zero
-            let shown = anchor + shift * HarbourPin.blend(Float(self.camera.scale))
-            let p = self.camera.toScreen(x: Double(shown.x), y: Double(shown.y), viewport: (vp.x, vp.y))
+            let shift = detail ? (frame.offsets[anchor] ?? .zero) : .zero
+            let shown = anchor + shift * HarbourPin.blend(Float(frame.camera.scale))
+            let p = frame.camera.toScreen(x: Double(shown.x), y: Double(shown.y), viewport: (vp.x, vp.y))
             return SIMD2(p.x, p.y)
         }
     }

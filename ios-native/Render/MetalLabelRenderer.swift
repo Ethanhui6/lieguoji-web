@@ -404,8 +404,10 @@ final class MetalLabelRenderer {
             guard portraitOverview != oldValue else { return }
             cityFrame = nil
             drawnEmblems.clear()
-            bakedNationDirty = true
-            overviewNationIndices.removeAll(keepingCapacity: true)
+            if portraitOverview.nameLimit != oldValue.nameLimit {
+                bakedNationDirty = true
+                overviewNationIndices.removeAll(keepingCapacity: true)
+            }
             clearTroopBadges()
         }
     }
@@ -1040,7 +1042,7 @@ final class MetalLabelRenderer {
     func visibleNationSnapshot() -> [String: Float] {
         var out: [String: Float] = [:]
         for (idx, n) in nationItems.enumerated() where n.alpha > 0.01 {
-            if portraitOverview.active && !overviewNationIndices.contains(idx) { continue }
+            if portraitOverview.limitsNames && !overviewNationIndices.contains(idx) { continue }
             out["\(n.text)#\(idx)"] = n.alpha * revealAlpha
         }
         return out
@@ -1471,7 +1473,7 @@ final class MetalLabelRenderer {
         now: CFTimeInterval
     ) {
         guard revealAlpha > 0.01 else { return }
-        if !portraitOverview.active { rebuildBakedGeoBufferIfNeeded() }
+        if portraitOverview.showsRegionalNames { rebuildBakedGeoBufferIfNeeded() }
         // 温润深松烟墨 (#211912)，告别死黑压屏
         let inkR: Float = 0.130, inkG: Float = 0.098, inkB: Float = 0.071
         var params = PassParams(revealAlpha: revealAlpha, nameScale: nameScale)
@@ -1482,7 +1484,7 @@ final class MetalLabelRenderer {
         }
 
         let animatingNow = now < nationalMotionEnds
-        let overview = portraitOverview.active
+        let overview = portraitOverview.limitsNames
         var names = PortraitMapOverview.Names(limit: portraitOverview.nameLimit)
         // 用这一整条国名刚写入的真实字形边界排斥重叠。世界空间判定只在重烘时运行，
         // 不因为远景平移、轻微缩放重新选国或上传顶点。动态过渡也执行同一规则。
@@ -1649,11 +1651,10 @@ final class MetalLabelRenderer {
         hasTroopBadges = false
         siegeMarkerFrame = nil
         cityNeedsFrame = false
-        let overview = portraitOverview.active
-        let hasCities = (showCities || showIcons) && !cityItems.isEmpty && (!overview || selectedProvince != nil)
+        let hasCities = (showCities || showIcons) && !cityItems.isEmpty && (!portraitOverview.active || selectedProvince != nil)
         let summits = showSummits && showCities && legendDensity != .minimal && camera.scale > 5.5
         if summits { prepareSummitsIfNeeded() }
-        let hasRegional = !overview && ((!macroInk.isEmpty && bakedGeoBuffer != nil) ||
+        let hasRegional = portraitOverview.showsRegionalNames && ((!macroInk.isEmpty && bakedGeoBuffer != nil) ||
             (showCities && preparedRegionalFeatures?.detail.isEmpty == false) || (summits && !terrainLabels.isEmpty))
         guard revealAlpha > 0.01, hasCities || hasRegional else {
             drawnEmblems.clear()
@@ -1748,7 +1749,7 @@ final class MetalLabelRenderer {
             preoccupied.append(.init(minX: sx - glyphR, maxX: sx + glyphR, minY: sy - glyphR, maxY: sy + glyphR))
         }
         var boundsByCity: [SIMD2<Float>: MapLODLayout.ScreenRect] = [:]
-        if showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
+        if portraitOverview.showsHarbours && showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
             let k = HarbourDetail.landmarkScale(scale)
             let center = SIMD2(cx, cy)
             let blend = HarbourPin.blend(scale)
@@ -1783,7 +1784,7 @@ final class MetalLabelRenderer {
                 : min(10.0, max(8.2, 7.8 + scale * 0.34))
         }
 
-        let displayed = hasCities ? (tierIndex.visible(scale: overview ? 0 : scale, selection: selectedProvince)
+        let displayed = hasCities ? (tierIndex.visible(scale: portraitOverview.cityScale(scale), selection: selectedProvince)
             ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH))
             : (tierIndex.visible(scale: 0, selection: selectedProvince) ?? [])
         for idx in displayed {
@@ -1951,14 +1952,14 @@ final class MetalLabelRenderer {
         // 大山系在近景变成横跨整屏的水印。淡出后切换到同一地名志、同一地理锚点的小字。
         let compactNames = showCities && savedProjection != nil && preparedRegionalFeatures?.macro.isEmpty == false
         macroOpacity = compactNames ? 1 - MetalLabelTerrain.fade(scale, from: 5.5, to: 8) : 1
-        if !overview && bakedGeoBuffer != nil && macroOpacity > 0.02 {
+        if portraitOverview.showsRegionalNames && bakedGeoBuffer != nil && macroOpacity > 0.02 {
             for label in macroInk {
                 guard let box = projectedInk(label.ink), !cityTextGrid.overlaps(box), !geoTextGrid.overlaps(box) else { continue }
                 macroRuns.append(RegionalRun(vertices: label.vertices, box: box))
                 geoTextGrid.insert(box)
             }
         }
-        if !overview, showCities, savedProjection != nil, let features = preparedRegionalFeatures {
+        if portraitOverview.showsRegionalNames, showCities, savedProjection != nil, let features = preparedRegionalFeatures {
             emitDetailRegionalGeoLabels(
                 features.detail, compact: scale > 8 ? features.macro : [],
                 cx: cx, cy: cy,

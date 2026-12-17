@@ -560,4 +560,123 @@ final class HistoryEligibility701Tests: XCTestCase {
             XCTAssertFalse(choice["manual"].isTruthy, id)
         }
     }
+
+    // MARK: - 43.3.3 / 732
+    func test732SupplyLossAfterReloadWithdrawsSiegeAndBlocksFollowUp() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run, id = "live732_front", next = "live732_follow"
+        XCTAssertGreaterThanOrEqual(r.regimes["historyRevision"].safeOptionalInt ?? 0, 732)
+        let actor = try nation(r, us)
+        let spot = try XCTUnwrap(Armies.space(r).first {
+            $0.army.nationId.optionalString == actor && $0.army.troops.asNumber > 100 &&
+                $0.army.status.optionalString != "retreating" && $0.province != nil && !$0.travel.isNull
+        })
+        let site = "前线核对732"
+        spot.province?.name = JS(site)
+        let unit = spot.army.id.asString
+        let near: Row = ["type":"armyNearCity", "specId":us, "keywords":[site], "maxHops":0]
+        var follow = rule(next)
+        follow["requiresEvent"] = id
+        try focus(r, [rule(id, conditions: [near], effect: "gold:\(us):300"), follow])
+        for a in r.world.armies.asArray where a.nationId.optionalString == actor {
+            a.supplies = JS(0)
+            a.morale = JS(90)
+        }
+        XCTAssertTrue(try status(r, id).conditions.first?.detail.contains("休整") == true)
+        r.regimes["historyRevision"] = JS(722)
+        XCTAssertEqual(try status(r, id).status, "ready")
+        r.regimes["historyRevision"] = JS(732)
+        HistoricalEvents.tickDay(r)
+        XCTAssertNil(HistoricalEvents.pendingModal(r))
+        spot.army.supplies = JS(90)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(HistoricalEvents.pendingModal(r)?.id, id)
+        XCTAssertTrue(HistoricalEvents.pendingModal(r)?.triggerReason?.contains("军粮") == true)
+        let saved = try NativeEngine(world: game.save())
+        saved.enableAppRules()
+        let s = saved.run
+        let live = try XCTUnwrap(s.world.armies.asArray.first { $0.id.asString == unit })
+        live.morale = JS(0)
+        let before = s.finance.nations[actor].gold.optionalNumber
+        XCTAssertTrue(HistoricalEvents.resolveChoice(s, eventId: id, choiceIndex: 0).reason.contains("休整"))
+        XCTAssertEqual(s.finance.nations[actor].gold.optionalNumber, before)
+        XCTAssertTrue(s.regimes.firedEvents[id].isNull)
+        XCTAssertTrue(s.regimes["historyChoices"][id].isNull)
+        XCTAssertEqual(try status(s, next).status, "pending")
+        live.morale = JS(90)
+        live.status = JS("retreating")
+        XCTAssertEqual(try status(s, id).status, "pending")
+        live.status = JS("idle")
+        HistoricalEvents.tickDay(s)
+        XCTAssertEqual(HistoricalEvents.pendingModal(s)?.id, id)
+        XCTAssertNotNil(HistoricalEvents.pendingModal(s)?.recoveryReason)
+    }
+
+    func test732SameDayRegionalCessionCannotAwardAnotherProvinceOrUnlockSuccessor() throws {
+        let game = try start("cuban_1962")
+        let r = game.run, actor = try nation(r, us), victim = try nation(r, ussr)
+        let capital = Rebellion.capitalProvince(r, victim)
+        let owned = r.world.provinces.asArray.filter { $0.controller.optionalString == victim }
+        XCTAssertGreaterThan(owned.count, 2)
+        let site = try XCTUnwrap(owned.first { $0.id.optionalString != capital })
+        site.name = JS("待交接地区732")
+        let first = "live732_a", second = "live732_b", successor = "live732_c"
+        let code = "cede_region:\(ussr):\(us):待交接地区732:1"
+        var next = rule(successor)
+        next["requiresEvent"] = second
+        try focus(r, [rule(first, effect: code), rule(second, effect: "gold:\(us):300|\(code)"), next], automatic: true)
+        r.world.day = JS(31)
+        let before = r.finance.nations[actor].gold.optionalNumber
+        XCTAssertEqual(try status(r, second).status, "ready")
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(site.controller.optionalString, actor)
+        XCTAssertEqual(owned.filter { $0.controller.optionalString == actor }.count, 1)
+        XCTAssertFalse(r.regimes["historyChoices"][first].isNull)
+        XCTAssertTrue(r.regimes.firedEvents[second].isNull)
+        XCTAssertTrue(try status(r, second).decision?.lastBlockReason?.contains("待交接地区732") == true)
+        HistoricalEvents.tickDay(r)
+        XCTAssertTrue(r.regimes["historyChoices"][successor].isNull)
+        XCTAssertEqual(r.finance.nations[actor].gold.optionalNumber, before)
+    }
+
+    func test732FreeChoiceSkipsImpossibleOccupationAndAbsentSignatory() throws {
+        let game = try start("cuban_1962", "decide")
+        let r = game.run, actor = try nation(r, us), third = try nation(r, "india_1962")
+        let id = "live732_occupation", absent = "live732_absent"
+        let code = "gold:\(us):400|annex_if_controlled:\(us):\(ussr):50"
+        try focus(r, [rule(id, effect: code), rule(absent, effect: "gold:\(us):400|vassal:\(us):india_1962")],
+                  automatic: true)
+        for p in r.world.provinces.asArray where p.controller.optionalString == third { p.controller = JS(actor) }
+        let before = r.finance.nations[actor].gold.optionalNumber
+        HistoricalEvents.tickDay(r)
+        XCTAssertTrue(try status(r, id).decision?.lastBlockReason?.contains("50%") == true)
+        XCTAssertTrue(try status(r, absent).decision?.lastBlockReason?.contains("双方") == true)
+        XCTAssertTrue(HistoricalEvents.setEventControl(r, mode: "random").ok)
+        HistoricalEvents.tickDay(r)
+        for key in [id, absent] {
+            XCTAssertEqual(r.regimes["historyChoices"][key]["index"].safeOptionalInt, 1, key)
+        }
+        XCTAssertEqual(r.finance.nations[actor].gold.optionalNumber, before)
+    }
+
+    func test732OfficialVichyUsesActualDefenderAndPreservesAlternative() throws {
+        let game = try start("ww2_europe_1939")
+        let r = game.run, id = "vichy_france_1940"
+        let card = try XCTUnwrap(HistoricalEvents.eventById[id])
+        let france = try nation(r, "france"), germany = try nation(r, "germany")
+        XCTAssertEqual(card.actorSpecId, "france")
+        XCTAssertEqual(card.targetSpecId, "germany")
+        let provinces = r.world.provinces.asArray
+        r.regimes.initialProvCounts[germany] = JS(4 * provinces.filter { $0.controller.optionalString == germany }.count)
+        r.regimes.initialProvCounts[france] = JS(provinces.filter { $0.controller.optionalString == france }.count)
+        var ctx = HistoricalEvents.ConditionEvalContext(r: r, curYear: 1940, curMonth: 6)
+        let gold = r.finance.nations[france].gold.asNumber
+        XCTAssertFalse(HistoricalEvents.checkButterflyEffectAndSanity(r, ev: card, actorNid: france,
+            targetNid: germany, evalCtx: &ctx, curDay: 120, apply: false, allowAlternatives: true))
+        XCTAssertTrue(r.regimes.butterflyEvents[id].isNull)
+        XCTAssertTrue(HistoricalEvents.checkButterflyEffectAndSanity(r, ev: card, actorNid: france,
+            targetNid: germany, evalCtx: &ctx, curDay: 120))
+        XCTAssertEqual(r.regimes.butterflyEvents[id].target.optionalString, france)
+        XCTAssertEqual(r.finance.nations[france].gold.asNumber, gold + 220, accuracy: 0.01)
+    }
 }

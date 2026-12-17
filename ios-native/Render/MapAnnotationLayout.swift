@@ -27,6 +27,32 @@ struct MapAnnotationLayout {
     private var viewport = CGSize.zero
     private var chrome = MapHUDLayout()
 
+    /// Reusable same-frame troop screen projection shared between label
+    /// avoidance (`beginAnnotations`) and troop badge drawing (`beginTroopPass`)
+    /// so markers, badges and place names move in lockstep with zero drift.
+    struct ProjectedTroop: Equatable, Sendable {
+        let spriteIdx: Int
+        let sx: Float
+        let sy: Float
+        let markerSize: Float
+        let spreadX: Float
+        let spreadY: Float
+        let inViewport: Bool
+    }
+
+    /// Balanced portrait full-map framing that keeps the chart's original
+    /// aspect ratio while trimming oversized top/bottom blank paper slabs and
+    /// aligning title clearance between top chrome and bottom dock.
+    struct PortraitFraming: Equatable, Sendable {
+        let bands: SIMD4<Float>
+        let opticalCenterY: Float
+        let titleSafeTop: Float
+        let titleSafeBottom: Float
+    }
+
+    var safeRect: Box { safe }
+    var currentHUD: MapHUDLayout { chrome }
+
     mutating func begin() {
         pending.removeAll(keepingCapacity: true)
     }
@@ -76,6 +102,132 @@ struct MapAnnotationLayout {
         box.minX >= safe.minX + p && box.minY >= safe.minY + p &&
         box.maxX <= safe.maxX - p && box.maxY <= safe.maxY - p &&
         box.minX < box.maxX && box.minY < box.maxY && !occupied.overlaps(box)
+    }
+
+    /// Check HUD chrome and command-bar masks only (without rejecting against
+    /// troop marker cells), suitable for combat float paths and status captions.
+    func allowsChrome(_ box: Box, padding p: Float = 0) -> Bool {
+        guard box.minX.isFinite, box.maxX.isFinite, box.minY.isFinite, box.maxY.isFinite,
+              p.isFinite, box.minX < box.maxX, box.minY < box.maxY else { return false }
+        guard safe.minX < safe.maxX, safe.minY < safe.maxY else { return false }
+        guard box.minX >= safe.minX + p, box.minY >= safe.minY + p,
+              box.maxX <= safe.maxX - p, box.maxY <= safe.maxY - p else { return false }
+        for mask in masks {
+            if box.minX < mask.maxX + p && mask.minX < box.maxX + p &&
+               box.minY < mask.maxY + p && mask.minY < box.maxY + p {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Verify that a swept battle float path clears the top bar, any newly
+    /// appearing command banner, the bottom dock, and landscape side chrome.
+    func allowsFloat(_ rect: CGRect, padding p: Float = 2) -> Bool {
+        guard !rect.isNull, !rect.isInfinite, !rect.isEmpty,
+              rect.minX.isFinite, rect.maxX.isFinite,
+              rect.minY.isFinite, rect.maxY.isFinite else { return false }
+        let box = Box(minX: Float(rect.minX), maxX: Float(rect.maxX),
+                      minY: Float(rect.minY), maxY: Float(rect.maxY))
+        return allowsChrome(box, padding: p)
+    }
+
+    /// Project a unit's world position + spread once per frame so annotation
+    /// reservation and troop badge rendering consume identical screen coordinates.
+    static func projectTroop(
+        spriteIdx: Int,
+        worldX: Float,
+        worldY: Float,
+        spreadX: Float,
+        spreadY: Float,
+        markerSize: Float,
+        camera: MapCamera,
+        viewport: CGSize
+    ) -> ProjectedTroop? {
+        guard worldX.isFinite, worldY.isFinite, spreadX.isFinite, spreadY.isFinite,
+              markerSize.isFinite, markerSize > 0,
+              viewport.width.isFinite, viewport.height.isFinite,
+              viewport.width > 0, viewport.height > 0, camera.isValid else { return nil }
+        let w = Float(viewport.width), h = Float(viewport.height)
+        let delta = camera.screenDelta(Double(worldX) - camera.centerX, Double(worldY) - camera.centerY)
+        guard delta.x.isFinite, delta.y.isFinite else { return nil }
+        let sx = w * 0.5 + Float(delta.x) + spreadX * markerSize
+        let sy = h * 0.5 + Float(delta.y) + spreadY * markerSize
+        guard sx.isFinite, sy.isFinite else { return nil }
+        let half = markerSize * 0.62
+        let visible = (sx + half >= 0 && sx - half <= w && sy + half >= 0 && sy - half <= h)
+        return ProjectedTroop(
+            spriteIdx: spriteIdx,
+            sx: sx,
+            sy: sy,
+            markerSize: markerSize,
+            spreadX: spreadX * markerSize,
+            spreadY: spreadY * markerSize,
+            inViewport: visible
+        )
+    }
+
+    /// Adaptive troop clustering radius for dense mountain battlefields and
+    /// military view: stays compact on open plains and widens smoothly when
+    /// many units crowd the viewport so badges stay legible without overlapping.
+    static func denseClusterRadius(scale: Double, military: Bool, visibleUnits: Int) -> Float {
+        guard scale.isFinite, scale > 0 else { return 24 }
+        let base: Float = military ? 26 : 24
+        let crowding = max(0, min(1, Float(visibleUnits - 12) / 32))
+        let zoomFactor: Float = scale < 3.0 ? 1.0 : (scale < 6.5 ? 0.85 : 0.72)
+        return base + crowding * (military ? 12 : 16) * zoomFactor
+    }
+
+    /// Cap non-priority individual badge spacing in dense mountain clusters
+    /// while always preserving selected and actively fighting priority badges.
+    static func mountainBadgePadding(visibleUnits: Int, military: Bool, priority: Int) -> Float {
+        if priority >= 2 { return 1 }
+        let dense = visibleUnits >= 18
+        if priority == 1 { return dense ? 3 : 2 }
+        return dense ? (military ? 5 : 6) : 3
+    }
+
+    /// Compute balanced portrait folio framing without altering the map's
+    /// aspect ratio: caps oversized top/bottom blank paper slabs on tall
+    /// portrait screens and reports the optical title safe zone between HUD bars.
+    static func portraitFraming(
+        rawBands: SIMD4<Float>,
+        mapWidth: Float,
+        mapHeight: Float,
+        scale: Float,
+        viewport: CGSize,
+        chrome: MapHUDLayout
+    ) -> PortraitFraming {
+        let w = Float(viewport.width), h = Float(viewport.height)
+        guard w.isFinite, h.isFinite, w > 0, h > 0,
+              mapWidth.isFinite, mapHeight.isFinite, mapWidth > 0, mapHeight > 0,
+              scale.isFinite, scale > 0 else {
+            return PortraitFraming(bands: rawBands, opticalCenterY: max(0, h * 0.5),
+                                   titleSafeTop: 0, titleSafeBottom: max(0, h))
+        }
+        let wide = w > h
+        let topClear: Float = chrome.visible ? max(wide ? 47 : 48, Float(chrome.top)) : 12
+        let bottomBase: Float = chrome.visible && !wide ? (w < 364 ? 116 : 58) : 12
+        let bottomClear: Float = chrome.visible ? max(bottomBase, Float(chrome.bottom)) : 12
+        let opticalCenterY = (topClear + max(topClear, h - bottomClear)) * 0.5
+
+        var adjusted = rawBands
+        if !wide && rawBands.w > 0.001 {
+            let chartH = mapHeight * scale
+            // When a landscape chart fits inside a tall portrait phone, cap
+            // top/bottom paper leaves so they frame the chart crisply instead
+            // of stretching into giant blank white slabs behind the HUD.
+            let maxPaperY = max(18 * rawBands.w, min(max(rawBands.x * 2.4, 34 * rawBands.w), max(28, chartH * 0.28)))
+            if adjusted.y > maxPaperY {
+                adjusted.y = maxPaperY
+            }
+        }
+        return PortraitFraming(
+            bands: adjusted,
+            opticalCenterY: opticalCenterY,
+            titleSafeTop: topClear + 4,
+            titleSafeBottom: max(topClear + 4, h - bottomClear - 4)
+        )
     }
 
     /// Only switch to the catalog's compact title for a meaningful increase in

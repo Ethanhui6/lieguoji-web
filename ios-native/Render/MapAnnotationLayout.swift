@@ -121,6 +121,51 @@ struct MapAnnotationLayout {
         return true
     }
 
+    /// Cartographic nation-name placement guard: keeps the country title clear of
+    /// top/bottom/side HUD bars while NEVER erasing a sovereign nation's name just
+    /// because armies or badges stand inside its territory.
+    /// - When `allowEdgeBleed == false` (default): requires the full title inside
+    ///   `safe` so an unclipped short name cleanly beats a viewport-clipped long name.
+    /// - When `allowEdgeBleed == true`: fallback for wide empires spanning a screen
+    ///   border, allowing partial edge bleed as long as the center & >=50% width / >=60% height fit.
+    func allowsNation(_ box: Box, padding p: Float = 0, allowEdgeBleed: Bool = false) -> Bool {
+        guard box.minX.isFinite, box.maxX.isFinite, box.minY.isFinite, box.maxY.isFinite,
+              p.isFinite, box.minX < box.maxX, box.minY < box.maxY else { return false }
+        guard safe.minX < safe.maxX, safe.minY < safe.maxY else { return false }
+        if !allowEdgeBleed {
+            guard box.minX >= safe.minX + p, box.minY >= safe.minY + p,
+                  box.maxX <= safe.maxX - p, box.maxY <= safe.maxY - p else { return false }
+            for mask in masks {
+                if box.minX < mask.maxX && mask.minX < box.maxX &&
+                   box.minY < mask.maxY && mask.minY < box.maxY {
+                    return false
+                }
+            }
+            return true
+        }
+        let cx = (box.minX + box.maxX) * 0.5
+        let cy = (box.minY + box.maxY) * 0.5
+        // Require the title's optical center to lie inside the unobstructed map band.
+        guard cx >= safe.minX + p, cx <= safe.maxX - p,
+              cy >= safe.minY + p, cy <= safe.maxY - p else { return false }
+        let interW = max(0, min(box.maxX, safe.maxX) - max(box.minX, safe.minX))
+        let interH = max(0, min(box.maxY, safe.maxY) - max(box.minY, safe.minY))
+        let boxW = max(1e-3, box.maxX - box.minX)
+        let boxH = max(1e-3, box.maxY - box.minY)
+        // At least 50% width and 60% height must remain within the safe map canvas.
+        guard interW >= boxW * 0.50, interH >= boxH * 0.60 else { return false }
+        for mask in masks {
+            // Only reject if the label's vertical center band sits under an explicit HUD mask.
+            let midBand = Box(minX: max(box.minX, cx - boxW * 0.30), maxX: min(box.maxX, cx + boxW * 0.30),
+                              minY: max(box.minY, cy - boxH * 0.25), maxY: min(box.maxY, cy + boxH * 0.25))
+            if midBand.minX < mask.maxX && mask.minX < midBand.maxX &&
+               midBand.minY < mask.maxY && mask.minY < midBand.maxY {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Verify that a swept battle float path clears the top bar, any newly
     /// appearing command banner, the bottom dock, and landscape side chrome.
     func allowsFloat(_ rect: CGRect, padding p: Float = 2) -> Bool {
@@ -214,10 +259,9 @@ struct MapAnnotationLayout {
         var adjusted = rawBands
         if !wide && rawBands.w > 0.001 {
             let chartH = mapHeight * scale
-            // When a landscape chart fits inside a tall portrait phone, cap
-            // top/bottom paper leaves so they frame the chart crisply instead
-            // of stretching into giant blank white slabs behind the HUD.
-            let maxPaperY = max(18 * rawBands.w, min(max(rawBands.x * 2.4, 34 * rawBands.w), max(28, chartH * 0.28)))
+            // Keep a sleek, museum-grade rounded border around the chart instead
+            // of oversized top/bottom blank slabs behind the HUD bars.
+            let maxPaperY = max(14 * rawBands.w, min(max(rawBands.x * 1.4, 24 * rawBands.w), max(22, chartH * 0.16)))
             if adjusted.y > maxPaperY {
                 adjusted.y = maxPaperY
             }

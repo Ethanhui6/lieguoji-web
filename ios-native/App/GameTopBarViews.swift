@@ -284,17 +284,16 @@ struct GameTopDateCapsule: View {
                 show(.chronicle)
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
-                    // Small fixed bookbinding mark. Running the clock no longer
-                    // drives a continuous glow on the date or the play seal.
+                    // Soft rounded status indicator pill (cinnabar when running, subtle hairline when paused).
                     if !cramped {
-                        FolioSlip(cut: 1)
-                            .fill(clock.playing ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ruling)
-                            .frame(width: 3, height: 15)
+                        Capsule(style: .continuous)
+                            .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.45))
+                            .frame(width: 3.5, height: 15)
                             .accessibilityHidden(true)
                     }
                     Text(dateShown)
                         .font(cramped ? Theme.kai(12) : Theme.kai(13.5))
-                        .foregroundStyle(GiltTokens.Folio.ink)
+                        .foregroundStyle(Theme.ink)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(GiltMotion.stepperRoll, value: dateShown)
@@ -306,7 +305,7 @@ struct GameTopDateCapsule: View {
                             HStack(spacing: 4) {
                                 GameSeasonBadge(month: clock.month, tight: cramped)
                                 PhosphorIcon(glyph: .chevronDown, size: 9.5, weight: .light)
-                                    .foregroundStyle(GiltTokens.Folio.ruling)
+                                    .foregroundStyle(Theme.ink2)
                             }.fixedSize()
                             GameSeasonBadge(month: clock.month, tight: true).fixedSize()
                             Color.clear.frame(width: 0, height: 1)
@@ -322,17 +321,17 @@ struct GameTopDateCapsule: View {
             .layoutPriority(2)
 
             if clock.warCount > 0 {
-                Rectangle().fill(GiltTokens.Folio.ruling.opacity(0.45)).frame(width: 0.75, height: 13)
+                Capsule(style: .continuous).fill(Theme.hairline).frame(width: 1, height: 14)
                 Button {
                     GameFeel.shared.tap()
                     MilitarySheet.openOn = "wars"
                     show(.military)
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 2.5) {
                         InkIcon(glyph: .war, size: 13, weight: 1.6)
                         Text(String(clock.warCount)).monospacedDigit().font(Theme.kai(13))
                     }
-                        .foregroundStyle(GiltTokens.Folio.vermilion)
+                        .foregroundStyle(Theme.seal)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(minWidth: GiltTokens.Space.minTouch, minHeight: height)
                         .contentShape(Rectangle())
@@ -1094,19 +1093,19 @@ struct GameSeasonBadge: View {
     var body: some View {
         let s = WorldSeason.of(month: month)
         Text(s.name)
-            .font(Theme.kai(12))
-            .foregroundStyle(GiltTokens.Folio.ink)
+            .font(Theme.kai(11.5))
+            .foregroundStyle(Theme.ink)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, tight ? 3 : 4).padding(.vertical, 2)
-            .background(FolioSlip(cut: 2).fill(GiltTokens.Folio.ruling.opacity(0.08)))
-            .overlay(FolioSlip(cut: 2).strokeBorder(GiltTokens.Folio.ruling.opacity(0.62), lineWidth: 0.55))
+            .padding(.horizontal, tight ? 5 : 7).padding(.vertical, 2)
+            .background(Theme.wash, in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
             .animation(Motion.fade, value: s.rawValue)
     }
 }
 
 struct GameToolDivider: View {
     var body: some View {
-        Rectangle().fill(GiltTokens.Folio.ruling.opacity(0.38)).frame(width: 0.65, height: 18)
+        Capsule(style: .continuous).fill(Theme.hairline.opacity(0.65)).frame(width: 0.85, height: 16)
     }
 }
 
@@ -1125,13 +1124,13 @@ struct GameTopToolButton: View {
             ZStack {
                 if active {
                     FolioSelection()
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 4)
                         .padding(.horizontal, 2)
                         .transition(.scale(scale: 0.72).combined(with: .opacity))
                 }
                 InkIcon(glyph: glyph, size: landscape ? 16.5 : 17.5, weight: active ? 2.0 : 1.55, filled: active && glyph != .close,
-                        accent: active ? GiltTokens.Folio.vermilion.opacity(0.24) : nil)
-                    .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+                        accent: active ? Theme.tealInk.opacity(0.24) : nil)
+                    .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                     .rotationEffect(.degrees(active && glyph == .close ? 90 : 0))
             }
             .frame(width: width, height: height)

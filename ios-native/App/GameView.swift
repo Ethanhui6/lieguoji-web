@@ -2158,17 +2158,17 @@ struct PlaySealButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                // A carved stamp on paper, stationary between deliberate changes.
-                let stamp = FolioSlip(cut: 3)
-                stamp.fill(GiltTokens.Folio.vermilion)
-                    .overlay(stamp.inset(by: 2.1).strokeBorder(Theme.onAccent.opacity(0.82), lineWidth: 0.9))
-                    .overlay(stamp.strokeBorder(GiltTokens.Folio.ink.opacity(0.32), lineWidth: 0.65))
+                // Sculpted circular cinnabar/vermilion seal button matching the rounded HUD capsule.
+                Circle()
+                    .fill(Theme.seal)
+                    .overlay(Circle().inset(by: 2.0).strokeBorder(Theme.onSemanticFill.opacity(0.35), lineWidth: 0.9))
+                    .overlay(Circle().strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.7))
                     .frame(width: size, height: size)
                 PlayPauseMorphShape(t: playing ? 1 : 0)
-                    .fill(Theme.onAccent)
+                    .fill(Theme.onSemanticFill)
                     .overlay(
                         PlayPauseMorphShape(t: playing ? 1 : 0)
-                            .stroke(Theme.onAccent, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                            .stroke(Theme.onSemanticFill, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
                     )
                     .frame(width: size * 0.34, height: size * 0.36)
                     .offset(x: playing ? 0 : 1.3)

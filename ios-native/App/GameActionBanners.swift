@@ -694,9 +694,9 @@ struct GameCleanMapChip: View {
                         InkIcon(glyph: .eye, size: 14, weight: 1.65)
                         Text("展开").font(Theme.kai(13))
                     }
-                    .foregroundStyle(GiltTokens.Folio.ink)
-                    .frame(width: 74, height: 36)
-                    .background { FolioPaper() }
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 76, height: 36)
+                    .background { FolioPaper(radius: 18) }
                     .frame(height: 44)
                     .contentShape(Rectangle())
                 }
@@ -743,21 +743,21 @@ struct GameTransportPill: View {
                 GameFeel.shared.tap()
                 model.cycleSpeed()
             } label: {
-                VStack(spacing: 1.5) {
+                VStack(spacing: 2) {
                     Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+                        .foregroundStyle(isUltra ? Theme.seal : Theme.ink)
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .contentTransition(.numericText())
-                    HStack(spacing: 2.0) {
+                    HStack(spacing: 2.2) {
                         ForEach(0..<5, id: \.self) { i in
                             let lit = i < pips
-                            Rectangle()
-                                .fill(lit ? (isUltra ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
-                                          : GiltTokens.Folio.ruling.opacity(0.28))
-                                .frame(width: 4.2, height: 2.2)
+                            Capsule(style: .continuous)
+                                .fill(lit ? (isUltra ? Theme.seal : Theme.tealInk)
+                                          : Theme.hairline)
+                                .frame(width: 4.5, height: 2.4)
                         }
                     }
                 }

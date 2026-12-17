@@ -464,7 +464,7 @@ struct TabButton: View {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
                     InkIcon(glyph: glyph, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active,
-                            accent: active ? GiltTokens.Folio.vermilion.opacity(0.28) : GiltTokens.Folio.ink.opacity(0.14))
+                            accent: active ? Theme.tealInk.opacity(0.26) : Theme.ink2.opacity(0.14))
                         .scaleEffect(active && !reduceMotion ? 1.04 : 1.0)
                         .offset(y: active ? -1.0 : 0)
                         .animation(reduceMotion ? nil : GiltMotion.primarySpring, value: active)
@@ -473,7 +473,7 @@ struct TabButton: View {
                 else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active) }
                 Text(title).font(Theme.kai(compact ? 10.5 : 11.5)).lineLimit(1)
             }
-            .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+            .foregroundStyle(active ? Theme.tealInk : Theme.ink)
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 42 : 44)
             .background {
                 if active, let marker {

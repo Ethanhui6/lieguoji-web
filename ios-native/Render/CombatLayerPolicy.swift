@@ -135,7 +135,7 @@ enum CombatLayerPolicy {
         let paperCapOK: Bool = {
             guard viewport.height > viewport.width else { return true }
             let chartH = mapHeight * scale
-            let maxAllowed = max(18 * rawBands.w, min(max(rawBands.x * 2.4, 34 * rawBands.w), max(28, chartH * 0.28))) + 0.5
+            let maxAllowed = max(14 * rawBands.w, min(max(rawBands.x * 1.4, 24 * rawBands.w), max(22, chartH * 0.16))) + 0.5
             return framing.bands.y <= maxAllowed
         }()
         let cleanReleaseOK = !cleanMap || (safe.minY == 0 && safe.maxY == Float(viewport.height))

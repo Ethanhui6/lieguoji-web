@@ -1172,14 +1172,14 @@ struct GameLandscapeRail: View {
                 } label: {
                     VStack(spacing: 3) {
                         InkIcon(glyph: item.glyph, size: 18, weight: active ? 1.95 : 1.55, filled: active,
-                                accent: active ? GiltTokens.Folio.vermilion.opacity(0.24) : GiltTokens.Folio.ink.opacity(0.12))
+                                accent: active ? Theme.tealInk.opacity(0.24) : Theme.ink2.opacity(0.14))
                             .scaleEffect(active && !reduceMotion ? 1.035 : 1.0)
                             .animation(GiltMotion.primarySpring, value: active)
                         Text(item.title)
                             .font(Theme.kai(11.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+                    .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                     .frame(width: 44, height: 44)
                     .background {
                         if active {

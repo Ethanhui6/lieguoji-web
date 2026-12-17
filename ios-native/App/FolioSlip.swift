@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Continuous cut-paper outline. The inset ruling follows the same mitres at every size.
+/// Legacy cut-paper shape retained for miniature cartographic accents (e.g. atlas preview chips).
 struct FolioSlip: InsettableShape {
     var cut: CGFloat = 4
     private var inset: CGFloat = 0
@@ -16,77 +16,64 @@ struct FolioSlip: InsettableShape {
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: inset, dy: inset)
         guard r.width > 0, r.height > 0 else { return Path() }
-        let a = max(0, min(cut - 0.586 * inset, min(r.width, r.height) * 0.5))
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + a, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - a, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + a))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - a))
-        p.addLine(to: CGPoint(x: r.maxX - a, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX + a, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - a))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + a))
-        p.closeSubpath()
-        return p
+        let radius = max(0, min(cut * 2.2, min(r.width, r.height) * 0.5))
+        return Path(roundedRect: r, cornerRadius: radius, style: .continuous)
     }
 }
 
-/// A separate, static backing. No backdrop filters, timers or animated paper noise.
+/// Refined three-theme translucent frosted glass HUD capsule with continuous rounded corners,
+/// champagne top-rim highlight, and soft elevation (replaces sharp cut-paper slips on map chrome).
 struct FolioPaper: View {
-    typealias Stock = GiltTokens.Folio
     var columns: Int = 1
     var vertical = false
+    var radius: CGFloat = GiltTokens.Radius.hud
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        let outline = FolioSlip()
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            outline.fill(Stock.ruling.opacity(0.55)).offset(y: 1.5)
-            outline.fill(LinearGradient(stops: [
-                .init(color: Stock.sheet, location: 0),
-                .init(color: Stock.edge, location: 0.52),
-                .init(color: Stock.sheet, location: 1)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing))
-            outline.fill(Stock.sheet.opacity(0.82))
-            Canvas { context, size in
-                let w = size.width, h = size.height
-                guard w > 12, h > 12 else { return }
-                var silk = Path()
-                // Short broken fibres in the stock, never across the map.
-                for i in 0..<Int(min(96, w * h / 180)) {
-                    let row = CGFloat((i * 43 + 17) % 113) / 113
-                    let column = CGFloat((i * (73 + i * 3)) % 257) / 257
-                    let x = 5 + (w - 10) * column
-                    let y = 4 + (h - 8) * row
-                    silk.move(to: CGPoint(x: x, y: y))
-                    silk.addLine(to: CGPoint(x: min(w - 4, x + CGFloat(i % 8 + 2)), y: y + CGFloat(i % 3 - 1) * 0.3))
+            shape.fill(.ultraThinMaterial)
+            shape.fill(GiltTokens.Palette.hudSurface)
+            if columns > 1 {
+                Canvas { context, size in
+                    let w = size.width, h = size.height
+                    guard w > 24, h > 24 else { return }
+                    var joints = Path()
+                    for col in 1..<columns {
+                        let t = CGFloat(col) / CGFloat(columns)
+                        let x = 6 + t * (w - 12), y = 6 + t * (h - 12)
+                        joints.move(to: vertical ? CGPoint(x: 10, y: y) : CGPoint(x: x, y: 11))
+                        joints.addLine(to: vertical ? CGPoint(x: w - 10, y: y) : CGPoint(x: x, y: h - 11))
+                    }
+                    context.stroke(joints, with: .color(GiltTokens.Palette.hairline.opacity(0.45)), lineWidth: 0.6)
                 }
-                context.stroke(silk, with: .color(Stock.ruling.opacity(0.13)), lineWidth: 0.38)
-                guard columns > 1 else { return }
-                var joints = Path()
-                for col in 1..<columns {
-                    let t = CGFloat(col) / CGFloat(columns)
-                    let x = 5 + t * (w - 10), y = 5 + t * (h - 10)
-                    joints.move(to: vertical ? CGPoint(x: 8, y: y) : CGPoint(x: x, y: 8))
-                    joints.addLine(to: vertical ? CGPoint(x: w - 8, y: y) : CGPoint(x: x, y: h - 8))
-                }
-                context.stroke(joints, with: .color(Stock.ruling.opacity(0.34)), lineWidth: 0.55)
             }
-            outline.strokeBorder(Stock.ruling.opacity(0.69), lineWidth: 0.65)
-            outline.inset(by: 2.4).strokeBorder(Stock.ruling.opacity(0.42), lineWidth: 0.45)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.9)
+            shape.inset(by: 0.8).strokeBorder(GiltTokens.Palette.hudBorder.opacity(0.42), lineWidth: 0.45)
         }
+        .shadow(
+            color: colorScheme == .dark ? GiltTokens.Palette.shadowLift.opacity(0.55) : GiltTokens.Palette.shadowLift,
+            radius: colorScheme == .dark ? 10 : 8,
+            x: 0,
+            y: 3
+        )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
-/// Small cinnabar mark on a selected leaf. Its baseline stays clear of text.
+/// Smooth continuous-rounded active pill highlight for top/bottom HUD tabs and tool buttons.
 struct FolioSelection: View {
     var vertical = false
     var body: some View {
+        let pill = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
         ZStack(alignment: vertical ? .leading : .bottom) {
-            FolioSlip(cut: 2).fill(GiltTokens.Folio.vermilion.opacity(0.075))
-            FolioSlip(cut: 1)
-                .fill(GiltTokens.Folio.vermilion)
-                .frame(width: vertical ? 2 : 19, height: vertical ? 19 : 2)
+            pill.fill(GiltTokens.Palette.mark)
+                .overlay(pill.strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.7))
+            Capsule(style: .continuous)
+                .fill(GiltTokens.Palette.tealInk)
+                .frame(width: vertical ? 2.5 : 18, height: vertical ? 18 : 2.5)
+                .padding(vertical ? .leading : .bottom, 2)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

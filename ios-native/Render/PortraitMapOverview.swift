@@ -28,8 +28,8 @@ struct PortraitMapOverview: Equatable {
         // 全图约占一屏宽。看清局部后再展开军标，来回捏合时留一段迟滞。
         let fit = min(width / mapWidth, height / mapHeight)
         let threshold = min(max(1.1, fit * 1.45), fit * 2.65 * max(1, 390 / max(width, 320)))
-        let budget = min(9, max(4, Int(width / 56)))
-        let names = minimal ? max(3, budget / 2) : budget
+        let budget = min(16, max(8, Int(width / 34)))
+        let names = minimal ? max(5, budget / 2) : budget
         if scale < threshold * (active ? 1.22 : 1) {
             return Self(stage: .overview, nameLimit: names)
         }

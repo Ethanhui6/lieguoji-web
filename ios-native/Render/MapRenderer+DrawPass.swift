@@ -262,9 +262,7 @@ extension MapRenderer {
             pierMagnified = closeToPier
             alignPierPins(closeToPier ? cities : [])
         }
-        if precinctDirty || settlementsChanged ||
-            (!precinctIndex.isEmpty && !cities.isEmpty && abs(camera.scale - lastPrecinctScale) >= 0.25) {
-            lastPrecinctScale = camera.scale
+        if precinctDirty || settlementsChanged || precinctThresholds.needsRefresh(scale: camera.scale) {
             updatePrecinctPins(cities)
         }
         if settlementsChanged {

@@ -414,12 +414,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var settlementGrowth = SettlementBatchGrowth()
     var placedCities: [SettlementLayout.Instance] = []
     var showsMarketGates = false
+    var hasRoutedMarketCandidate = false
     var activeCityBatches: [Int] = []
     var precinctIndex: [SIMD2<Float>:SettlementPrecinct.Uses] = [:]
     var shownPrecincts = Set<SIMD2<Float>>()
     var scratchPrecincts = Set<SIMD2<Float>>()
     var precinctDirty = false
-    var lastPrecinctScale = 0.0
+    var precinctThresholds = SettlementBatchPolicy()
     var precinctBatches = Array(repeating: [PalaceAssets.Placement](),
                                         count: PalaceAssets.firstLane + SettlementPrecinct.Piece.allCases.count * 4)
     var activePrecinctBatches = [Int]()

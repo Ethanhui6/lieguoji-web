@@ -481,6 +481,7 @@ extension MapRenderer {
     }
 
     func updatePrecinctPins(_ cities: [SettlementLayout.Instance]) {
+        precinctThresholds.reset()
         guard precinctDirty || (!precinctIndex.isEmpty && !cities.isEmpty) || !shownPrecincts.isEmpty else { return }
         precinctDirty = false
         scratchPrecincts.removeAll(keepingCapacity: true)
@@ -488,7 +489,11 @@ extension MapRenderer {
             for item in cities where precinctIndex[item.anchor] != nil {
                 guard settlementLayout?.firstCity[item.province] == item.city else { continue }
                 let projected = item.factor * Float(camera.scale)
-                if projected >= (shownPrecincts.contains(item.anchor) ? 5.6 : 6.5) { scratchPrecincts.insert(item.anchor) }
+                let threshold = shownPrecincts.contains(item.anchor)
+                    ? SettlementBatchPolicy.hideThreshold : SettlementBatchPolicy.showThreshold
+                let visible = projected >= threshold
+                if visible { scratchPrecincts.insert(item.anchor) }
+                precinctThresholds.record(factor: item.factor, shown: visible)
             }
         }
         guard scratchPrecincts != shownPrecincts else { return }
@@ -562,13 +567,17 @@ extension MapRenderer {
 
     private func updateCityBatches(_ items: [SettlementLayout.Instance], gates: Bool) {
         if placedCities != items || architectureEra != activeEra || showsMarketGates != gates {
-            // Market entrances use an exact route-site match. Never carry them across a scale change.
-            if !gates, !showsMarketGates, architectureEra == activeEra,
+            // A visible road is not necessarily connected to a market. When
+            // there is one, entrances still require an exact route-site match.
+            if SettlementBatchPolicy.canGrow(eraMatches: architectureEra == activeEra,
+                                             previousGates: showsMarketGates, gates: gates,
+                                             hadMarket: hasRoutedMarketCandidate),
                settlementGrowth.refresh(from: placedCities, to: items,
                                         batches: &settlementBatches, slots: activeCityBatches,
                                         districts: &precinctBatches, districtSlots: activePrecinctBatches,
                                         firstLane: PalaceAssets.firstLane) {
                 placedCities = items
+                showsMarketGates = gates
                 return
             }
             settlementGrowth.invalidate()
@@ -580,6 +589,7 @@ extension MapRenderer {
 
     private func prepareCityBatches(_ items: [SettlementLayout.Instance]) {
         placedCities = items
+        hasRoutedMarketCandidate = false
         for i in activeCityBatches { settlementBatches[i].removeAll(keepingCapacity:true) }
         activeCityBatches.removeAll(keepingCapacity:true)
         for i in activePrecinctBatches { precinctBatches[i].removeAll(keepingCapacity: true) }
@@ -617,6 +627,11 @@ extension MapRenderer {
             if item.medium {
                 let ward = (plan.ward ?? SettlementArt.ward(item.shape, alternate: item.alternateWard)) * 2 + (item.detailed ? 1 : 0)
                 queueBuilding(ward,placement)
+                if plan.ward == SettlementArchitecture.Model.walledMarket.id {
+                    // Record the candidate even when zoomed out. A real route
+                    // may become eligible on the very next camera sample.
+                    hasRoutedMarketCandidate = true
+                }
                 if showsMarketGates && plan.ward == SettlementArchitecture.Model.walledMarket.id {
                     visibleRoutes?.marketEntrances(at:item) { side,axis in
                         queueBuilding(PalaceAssets.firstGate+side,

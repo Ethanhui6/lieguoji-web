@@ -19,6 +19,7 @@ const renderer = read('MapRenderer+Settlements');
 const baseline = execFileSync('git', ['show', revision + ':' + root + 'MapRenderer+Settlements.swift'], { encoding: 'utf8' }).replaceAll('\r', '');
 const fixture = [
     'import Foundation\nimport LieguojiCore\n',
+    read('SettlementBatchPolicy'),
     slice(read('SettlementArt'), 'enum SettlementArt', '    static func mesh(') + '}\n',
     slice(read('SettlementArchitecture'), 'enum SettlementArchitecture', '    /// Shared by all four sides') + '}\n',
     slice(read('CulturalTowns'), 'enum SettlementPrecinct', '    /// Select whole triangles') + '}\n',

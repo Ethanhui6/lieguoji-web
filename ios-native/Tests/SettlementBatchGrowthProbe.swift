@@ -104,6 +104,19 @@ import Foundation
             }
             benchmark("synthetic-64-\(sea ? "water" : "land")", frames: frames) { BatchFixture() }
         }
+        // Roads at high magnification should not force an unrelated
+        // harbour or hamlet to rebuild its placements at every step.
+        let reference = BatchFixture(), coastal = BatchFixture()
+        for i in 0..<steps {
+            let factor = 0.28 + Float(i % 100) * 0.001
+            let sites = [city(1, factor, false), city(2, factor, true)]
+            let gates = i % 60 > 3
+            reference.baseline(sites, gates: gates)
+            coastal.updateCityBatches(sites, gates: gates)
+            check(reference, coastal, i)
+        }
+        precondition(coastal.refreshes > 120)
+        print("PASS 240 close-up steps with road visibility changes, exact placements, refreshes", coastal.refreshes)
         let old = BatchFixture(), fast = BatchFixture()
         var set = [city(1, 0.2, false), city(2, 0.3, true)]
         for i in 0..<140 {

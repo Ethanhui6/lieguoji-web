@@ -9,7 +9,11 @@ struct WorldEditorSheet: View {
     var takeShot: () -> Void = {}
 
     @Environment(\.drawerSettled) private var drawerSettled
-    @State private var rebelReady = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var mountDetails: Bool {
+        StatisticsRead.OpeningBudget.shouldMountDeferredSection(
+            settled: drawerSettled, reducedMotion: reduceMotion, interacting: tab != .brush)
+    }
     @State private var rebelRevision = 0
     static var tourTab: Tab?
     enum Tab: String, CaseIterable { case brush = "笔刷", land = "疆土", pact = "同盟", map = "山河图", labels = "标注", culture = "文化宗教", output = "导出" }
@@ -17,8 +21,21 @@ struct WorldEditorSheet: View {
 
     @State private var tab = Tab.brush
     @State private var flash: String?
-    @State private var choice: Choice?
-    @State private var picking = false
+    private enum ActiveModal: Identifiable {
+        case choice(Choice), picking, exported(URL)
+        var id: String {
+            switch self {
+            case .choice(let choice): return choice.id.uuidString
+            case .picking: return "picking"
+            case .exported(let url): return url.absoluteString
+            }
+        }
+    }
+    @State private var activeModal: ActiveModal?
+
+    private func presentChoice(title: String, items: [(String, () -> Void)]) {
+        activeModal = .choice(Choice(title: title, items: items))
+    }
     @State private var target = -1
     // 标注
     @State private var labelId = -1
@@ -33,12 +50,21 @@ struct WorldEditorSheet: View {
     @State private var text = ""
     @State private var male = ""
     @State private var female = ""
-    @State private var exported: URL?
     @State private var importing = false
     @State private var newName = ""
-    @State private var rebelMode: String = "historical"
+    @State private var rebelMode: String = ""
     @State private var rebelBusy = false
     private var baseCultures: [String] { Names.cultureIds.filter { !$0.hasPrefix("custom") } }
+
+    init(model: GameModel, close: @escaping () -> Void = {}, takeShot: @escaping () -> Void = {}) {
+        self.model = model
+        self.close = close
+        self.takeShot = takeShot
+        let key = model.panelSnapshotKey(tab: "brush")
+        if let cached = model.recentRebelMode, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
+            _rebelMode = State(initialValue: cached.mode)
+        }
+    }
 
     private func report(_ e: String?, _ ok: String) { flash = e ?? ok; GameFeel.shared.notify(e == nil ? .success : .error) }
 
@@ -75,21 +101,27 @@ struct WorldEditorSheet: View {
             .padding(.bottom, 28)
         }
         .paperToast($flash)
-        .task(id: drawerSettled ? tab : nil) {
-            guard drawerSettled, !Task.isCancelled else { return }
+        .task(id: tab) {
+            guard !Task.isCancelled else { return }
             switch tab {
             case .brush:
                 guard !rebelBusy else { return }
+                let key = model.panelSnapshotKey(tab: "brush")
+                if let cached = model.recentRebelMode, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
+                    if rebelMode != cached.mode { rebelMode = cached.mode }
+                    return
+                }
                 let revision = rebelRevision
                 let settings = await model.worldSettings()
-                guard !Task.isCancelled, !rebelBusy, revision == rebelRevision else { return }
+                guard !Task.isCancelled, !rebelBusy, revision == rebelRevision,
+                      key.world == model.worldID, key.epoch == model.worldEpoch, key.edit == model.panelEditRevision else { return }
                 if let ws = settings {
                     if let m = ws.rebelMode, ["off", "historical", "classic"].contains(m) {
                         rebelMode = m
                     } else {
                         rebelMode = ws.rebellion == false ? "off" : "historical"
                     }
-                    rebelReady = true
+                    if key.revision == model.stateRevision { model.recentRebelMode = (key, rebelMode) }
                 } else {
                     flash = "叛乱规则暂时无法读取，请切回笔刷重试。"
                 }
@@ -100,14 +132,22 @@ struct WorldEditorSheet: View {
             }
         }
         .onAppear { if let t = Self.tourTab { tab = t } }
-        .sheet(item: $choice) { c in
+        .sheet(item: $activeModal) { modal in modalContent(modal) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
+            if case .success(let url) = result { Task { report(await model.importPackage(-1, from: url), "文化宗教已导入") } }
+        }
+    }
+
+    @ViewBuilder private func modalContent(_ modal: ActiveModal) -> some View {
+        switch modal {
+        case .choice(let choice):
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    SheetHeader(title: c.title, seal: "择")
+                    SheetHeader(title: choice.title, seal: "择")
                     Group2 {
-                        ForEach(Array(c.items.enumerated()), id: \.offset) { i, item in
+                        ForEach(Array(choice.items.enumerated()), id: \.offset) { i, item in
                             if i > 0 { Divider2() }
-                            Button { choice = nil; item.1() } label: {
+                            Button { activeModal = nil; item.1() } label: {
                                 HStack { Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1); Spacer() }.padding(.horizontal, 14).frame(minHeight: 42).contentShape(Rectangle())
                             }
                             .buttonStyle(.giltRow)
@@ -118,8 +158,7 @@ struct WorldEditorSheet: View {
                 .padding(.bottom, 20)
             }
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(isPresented: $picking) {
+        case .picking:
             if let map = model.map, let state = model.state {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -127,7 +166,7 @@ struct WorldEditorSheet: View {
                         Group2 { NationGrid(map: map, nations: state.nations.indices.filter { state.nations[$0].alive && $0 < map.meta.nations.count }, selection: $target).padding(12) }.padding(.horizontal, Theme.Layout.pageInset)
                         SealButton(title: "开始绘制", disabled: target < 0) {
                             let t = target
-                            picking = false
+                            activeModal = nil
                             let c = model.controller
                             c.brushName = nil; c.brushAction = nil; c.placingArmy = false; c.paintNation = t
                             close()
@@ -138,28 +177,29 @@ struct WorldEditorSheet: View {
                 }
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
             }
-        }
-        .sheet(item: Binding(get: { exported.map(Shared.init) }, set: { exported = $0?.url })) { ShareSheet(items: [$0.url]) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
-            if case .success(let url) = result { Task { report(await model.importPackage(-1, from: url), "文化宗教已导入") } }
+        case .exported(let url):
+            ShareSheet(items: [url])
         }
     }
-    private struct Shared: Identifiable { let url: URL; var id: URL { url } }
 
     // MARK: 笔刷
     private var brushes: some View {
         LazyVStack(spacing: 14) {
             quickSection("叛乱规则") {
-                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy || !rebelReady) { nextMode in
-                    guard rebelReady, !rebelBusy else { return }
+                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
+                    guard !rebelBusy else { return }
                     rebelRevision &+= 1
                     rebelBusy = true
                     let world = model.worldID, epoch = model.worldEpoch
                     Task {
+                        defer { rebelBusy = false }
                         guard world == model.worldID, epoch == model.worldEpoch else { return }
                         let err = await model.setRebelMode(nextMode)
-                        rebelBusy = false
-                        if err == nil { rebelMode = nextMode }
+                        guard world == model.worldID, epoch == model.worldEpoch else { return }
+                        if err == nil {
+                            rebelMode = nextMode
+                            model.recentRebelMode = (model.panelSnapshotKey(tab: "brush"), nextMode)
+                        }
                         let ok = nextMode == "off" ? "已关闭全局叛乱" : (nextMode == "historical" ? "已切为历史拟真叛乱" : "已切为经典乱世叛乱")
                         report(err, ok)
                     }
@@ -171,39 +211,41 @@ struct WorldEditorSheet: View {
             }
             quickSection("归属与文化") {
                 editorToolGrid(columns: 2) {
-                    editorToolButton("绘制国家", glyph: .brush) { target = -1; picking = true }
+                    editorToolButton("绘制国家", glyph: .brush) { target = -1; activeModal = .picking }
                     editorToolButton("绘制文化", glyph: .culture) {
-                        choice = Choice(title: "刷上哪种文化", items: Names.culture.keys.sorted().map { k in
+                        presentChoice(title: "刷上哪种文化", items: Names.culture.keys.sorted().map { k in
                             (Names.culture[k] ?? k, { brush("绘制文化：\(Names.culture[k] ?? k)") { p in await model.setCityCulture(p, k) } })
                         })
                     }
                     editorToolButton("绘制信仰", glyph: .religion) {
-                        choice = Choice(title: "刷上哪种信仰", items: Names.religion.keys.filter { $0 != "none" }.sorted().map { k in
+                        presentChoice(title: "刷上哪种信仰", items: Names.religion.keys.filter { $0 != "none" }.sorted().map { k in
                             (Names.religion[k] ?? k, { brush("绘制信仰：\(Names.religion[k] ?? k)") { p in await model.setProvinceFaith(p, religion: k) } })
                         })
                     }
                     editorToolButton("定为圣地", glyph: .crown) { brush("定圣地") { p in await model.setHolyProvince(p) } }
                 }
             }
-            quickSection("城防与民生") {
-                editorToolGrid(columns: 2) {
-                    editorToolButton("筑要塞", glyph: .fortress) { brush("筑要塞") { p in await model.editProvince(p, population: nil, fortress: true) } }
-                    editorToolButton("拆要塞", glyph: .trash) { brush("拆要塞") { p in await model.editProvince(p, population: nil, fortress: false) } }
-                    editorToolButton("人口倍增", glyph: .person) { brush("人口倍增") { p in await scale(p, 2) } }
-                    editorToolButton("人口减半", glyph: .minus, destructive: true) { brush("人口减半") { p in await scale(p, 0.5) } }
+            if mountDetails {
+                quickSection("城防与民生") {
+                    editorToolGrid(columns: 2) {
+                        editorToolButton("筑要塞", glyph: .fortress) { brush("筑要塞") { p in await model.editProvince(p, population: nil, fortress: true) } }
+                        editorToolButton("拆要塞", glyph: .trash) { brush("拆要塞") { p in await model.editProvince(p, population: nil, fortress: false) } }
+                        editorToolButton("人口倍增", glyph: .person) { brush("人口倍增") { p in await scale(p, 2) } }
+                        editorToolButton("人口减半", glyph: .minus, destructive: true) { brush("人口减半") { p in await scale(p, 0.5) } }
+                    }
                 }
-            }
-            quickSection("天灾") {
-                editorToolGrid(columns: 3) {
-                    editorToolButton("降瘟疫", glyph: .fire, destructive: true) { brush("降瘟疫") { p in await model.provinceDisaster(p, kind: "plague") } }
-                    editorToolButton("降饥荒", glyph: .fire, destructive: true) { brush("降饥荒") { p in await model.provinceDisaster(p, kind: "famine") } }
-                    editorToolButton("平息灾情", glyph: .peace) { brush("平息灾情") { p in await model.provinceDisaster(p, kind: nil) } }
+                quickSection("天灾") {
+                    editorToolGrid(columns: 3) {
+                        editorToolButton("降瘟疫", glyph: .fire, destructive: true) { brush("降瘟疫") { p in await model.provinceDisaster(p, kind: "plague") } }
+                        editorToolButton("降饥荒", glyph: .fire, destructive: true) { brush("降饥荒") { p in await model.provinceDisaster(p, kind: "famine") } }
+                        editorToolButton("平息灾情", glyph: .peace) { brush("平息灾情") { p in await model.provinceDisaster(p, kind: nil) } }
+                    }
                 }
+                Text("选好笔刷后，一指点按或划过州郡即可落笔，两指移动地图，点顶部「完成」结束。")
+                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.Layout.pageInset)
             }
-            Text("选好笔刷后，一指点按或划过州郡即可落笔，两指移动地图，点顶部「完成」结束。")
-                .font(Theme.label).foregroundStyle(Theme.ink2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
     private func scale(_ p: Int, _ k: Double) async -> String? {
@@ -282,11 +324,11 @@ struct WorldEditorSheet: View {
                 quickGrid {
                     quickTile("新建文化", "plus.circle") {
                         let n = newName
-                        choice = Choice(title: "以哪种文化为底", items: baseCultures.map { k in (Names.culture[k] ?? k, later { let e = await model.edit("createCulture", ["base": k, "name": n]); await model.refreshCustom(); report(e, "\(n)文化已创立") }) })
+                        presentChoice(title: "以哪种文化为底", items: baseCultures.map { k in (Names.culture[k] ?? k, later { let e = await model.edit("createCulture", ["base": k, "name": n]); await model.refreshCustom(); report(e, "\(n)文化已创立") }) })
                     }
                     quickTile("新建宗教", "plus.circle.fill") { let n = newName; Task { let e = await model.edit("createFaith", ["name": n]); await model.refreshCustom(); report(e, "\(n)已创立") } }
-                    quickTile("选文化", "text.book.closed") { choice = Choice(title: "文化", items: Names.culture.keys.sorted().map { k in (Names.culture[k] ?? k, { load(false, k) }) }) }
-                    quickTile("选宗教", "hands.sparkles") { choice = Choice(title: "宗教", items: Names.religion.keys.filter { $0 != "none" }.sorted().map { k in (Names.religion[k] ?? k, { load(true, k) }) }) }
+                    quickTile("选文化", "text.book.closed") { presentChoice(title: "文化", items: Names.culture.keys.sorted().map { k in (Names.culture[k] ?? k, { load(false, k) }) }) }
+                    quickTile("选宗教", "hands.sparkles") { presentChoice(title: "宗教", items: Names.religion.keys.filter { $0 != "none" }.sorted().map { k in (Names.religion[k] ?? k, { load(true, k) }) }) }
                 }
             }
             if !key.isEmpty {
@@ -315,9 +357,9 @@ struct WorldEditorSheet: View {
         quickSection("导出与整理") {
             quickGrid {
                 quickTile("导出地图截图", "camera") { takeShot() }
-                quickTile("导出大事记", "doc.text") { Task { exported = await model.exportChronicle(); if exported == nil { report("暂无大事记", "") } } }
+                quickTile("导出大事记", "doc.text") { Task { if let url = await model.exportChronicle() { activeModal = .exported(url) } else { report("暂无大事记", "") } } }
                 quickTile("清空大事记", "trash", destructive: true) { Task { report(await model.setWorld("clearHistory", 1), "大事记已清空") } }
-                quickTile("导出文化宗教", "square.and.arrow.up") { Task { exported = await model.exportPackage(-1, name: "列国纪文化宗教") } }
+                quickTile("导出文化宗教", "square.and.arrow.up") { Task { if let url = await model.exportPackage(-1, name: "列国纪文化宗教") { activeModal = .exported(url) } } }
                 quickTile("导入文化宗教", "square.and.arrow.down") { importing = true }
             }
         }

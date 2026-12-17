@@ -433,7 +433,7 @@ struct GameView: View {
                                           pauseOnSheet: controller.play.pauseOnSheet,
                                           replaying: model.replayActive || pendingReplayID != nil,
                                           playing: model.playing)
-        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+        clearSheetPresentation()
         if resume { model.play() }
     }
 
@@ -479,11 +479,16 @@ struct GameView: View {
         }
     }
 
+    private func clearSheetPresentation() {
+        guard controller.sheetOpen || controller.sheetBottomFraction != 0 || controller.sheetTrailingFraction != 0 else { return }
+        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+    }
+
     private func syncSheetFocusInsets(for p: Panel?) {
         guard let p else {
             // Rotation and detent notifications can arrive during a drag down.
             guard !nativeSheetMounted else { return }
-            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+            clearSheetPresentation()
             return
         }
         if landscape && !p.usesDrawer {

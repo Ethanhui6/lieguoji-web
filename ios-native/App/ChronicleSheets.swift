@@ -23,6 +23,21 @@ struct ChronicleSheet: View {
     @ObservedObject var model: GameModel
     var fly: (Int) -> Void = { _ in }
     var openReplay: (Int?) -> Void = { _ in }
+    private var mountDetails: Bool {
+        StatisticsRead.OpeningBudget.shouldMountDeferredSection(
+            settled: drawerSettled, reducedMotion: annalsReduceMotion, interacting: page != "annals")
+    }
+
+    init(model: GameModel, fly: @escaping (Int) -> Void = { _ in }, openReplay: @escaping (Int?) -> Void = { _ in }) {
+        self.model = model
+        self.fly = fly
+        self.openReplay = openReplay
+        let key = model.panelSnapshotKey(tab: "all")
+        if let cached = model.recentChronicle, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
+            _entries = State(initialValue: cached.entries)
+            _entriesSource = State(initialValue: (WorldSessionKey(id: key.world, epoch: key.epoch), key.tab, key.revision))
+        }
+    }
     @State private var page = "annals"
     @State private var category = "all"
     @State private var entries: [ChronicleEntry] = []
@@ -74,16 +89,16 @@ struct ChronicleSheet: View {
     }
 
     private enum Reading: Equatable {
-        case annals(WorldSessionKey, String, Int)
+        case annals(WorldSessionKey, String, Int, UInt64)
         case era(WorldSessionKey, Int)
         case tracker(WorldSessionKey, Int, String)
         case encyclopedia(WorldSessionKey, String, String)
     }
 
     private var activeReading: Reading? {
-        guard drawerSettled, page == "encyclopedia" || model.state != nil else { return nil }
+        guard mountDetails, page == "encyclopedia" || model.state != nil else { return nil }
         switch page {
-        case "annals": return .annals(worldKey, category, model.panelReadDay / 30)
+        case "annals": return .annals(worldKey, category, model.panelReadDay / 30, model.panelEditRevision)
         case "era": return .era(worldKey, model.panelReadDay / 10)
         case "tracker" where !isFreedomBusy:
             return .tracker(worldKey, model.panelReadDay / 10, model.activeHistoricalFreedom)
@@ -96,10 +111,19 @@ struct ChronicleSheet: View {
         guard !Task.isCancelled, reading == activeReading else { return }
         let revision = model.stateRevision
         switch reading {
-        case let .annals(_, requested, _):
+        case let .annals(_, requested, _, _):
             if annalsReady && entriesSource?.revision == revision { return }
+            let key = model.panelSnapshotKey(tab: requested)
+            if let cached = model.recentChronicle, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
+                entries = cached.entries
+                entriesSource = (worldKey, requested, revision)
+                return
+            }
             let result = await model.chronicle(requested)
             guard !Task.isCancelled, reading == activeReading else { return }
+            if StatisticsRead.OpeningBudget.isFresh(cached: key, current: model.panelSnapshotKey(tab: requested)) {
+                model.recentChronicle = (key, result)
+            }
             entries = result
             entriesSource = (worldKey, requested, revision)
         case .era:
@@ -300,8 +324,10 @@ struct ChronicleSheet: View {
     @ViewBuilder
     private func annalsBody(onJumpYear: @escaping (Int) -> Void) -> some View {
         let allShown = shown
-        let visible = Array(allShown.prefix(limit))
-        let groups = grouped(visible)
+        let cap = StatisticsRead.OpeningBudget.chronicleEntryLimit(
+            settled: drawerSettled, reducedMotion: annalsReduceMotion,
+            cachedFresh: annalsReady && entriesSource?.revision == model.stateRevision, requestedLimit: limit)
+        let groups = cap == 0 ? [] : grouped(Array(allShown.prefix(cap)))
         let newestId = allShown.first?.id
 
         // Gilt Frontispiece 史册顶部唯一 1pt 淡金空心重点卡（零填充零投影 + 迷你金线盾徽 + 交互青回放入口）
@@ -312,6 +338,11 @@ struct ChronicleSheet: View {
                     VStack(spacing: 8) {
                         replayBannerActions(fullWidth: true)
                     }
+                }
+            } else if !mountDetails {
+                VStack(alignment: .leading, spacing: 10) {
+                    replayBannerHeading(fixedText: false)
+                    HStack(spacing: 8) { replayBannerActions(fullWidth: true) }
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -340,7 +371,7 @@ struct ChronicleSheet: View {
         ChipPicker(items: Self.categories, selection: $category)
             .padding(.horizontal, Theme.Layout.pageInset)
 
-        if groups.count >= 5 {
+        if mountDetails && groups.count >= 5 {
             SailingChronicleTOC(
                 years: groups.map(\.id),
                 selectedYear: $sailingYear,
@@ -392,7 +423,7 @@ struct ChronicleSheet: View {
                 .id("chronicle-year-\(y)")
             }
 
-            if allShown.count > limit {
+            if mountDetails && allShown.count > limit {
                 Button {
                     GameFeel.shared.tap()
                     withAnimation(Motion.panel) { limit += 80 }

@@ -14,18 +14,30 @@ struct MenuSheet: View {
     var wallpaper: () -> Void = {}
     var say: (String) -> Void = { _ in }
     let close: () -> Void
-    @State private var creating = false
-    @State private var archive = false
-    @State private var notes = false
-    @State private var hubOpen = false
-    @State private var authOpen = false
-    @State private var workshopOpen = false
-    @State private var routeSheetOpen = false
-    @State private var exported: ExportFile?
+    @Environment(\.drawerSettled) private var drawerSettled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private enum ActiveModal: Identifiable {
+        case creating, archive, workshopOpen, routeSheetOpen, calendar, notes, authOpen, hubOpen
+        case exported(URL)
+
+        var id: String {
+            switch self {
+            case .creating: return "creating"
+            case .archive: return "archive"
+            case .workshopOpen: return "workshopOpen"
+            case .routeSheetOpen: return "routeSheetOpen"
+            case .calendar: return "calendar"
+            case .notes: return "notes"
+            case .authOpen: return "authOpen"
+            case .hubOpen: return "hubOpen"
+            case .exported(let url): return url.absoluteString
+            }
+        }
+    }
+    @State private var activeModal: ActiveModal?
     @State private var importing = false
     /// 菜单的游戏、画面、推演与战争四个分组。
     @State private var page = MenuSheet.tourWarRules ? "war" : "game"
-    @State private var calendar = false
     @State private var eraText = ""
     @State private var yearText = ""
     @State private var uploadingCloud = false
@@ -115,7 +127,7 @@ struct MenuSheet: View {
                     PaperSwitch(title: "显示帧率与推演耗时", on: $controller.showMetrics)
                     Divider2()
                     Button {
-                        if !PerfLog.isEmpty, let url = PerfLog.export() { exported = ExportFile(url: url) } else { say("还没有记录：先打开「显示帧率与推演耗时」玩一会儿") }
+                        if !PerfLog.isEmpty, let url = PerfLog.export() { activeModal = .exported(url) } else { say("还没有记录：先打开「显示帧率与推演耗时」玩一会儿") }
                     } label: { MenuRow(symbol: "waveform.path.ecg", title: "导出性能日志") }
                     .buttonStyle(PressStyle())
                     Divider2()
@@ -126,7 +138,7 @@ struct MenuSheet: View {
                 Group2 {
                     Button {
                         GameFeel.shared.tap()
-                        if platform.isLoggedIn { hubOpen = true } else { authOpen = true }
+                        if platform.isLoggedIn { activeModal = .hubOpen } else { activeModal = .authOpen }
                     } label: {
                         HStack(spacing: 12) {
                             if let u = platform.user, platform.isLoggedIn {
@@ -164,76 +176,79 @@ struct MenuSheet: View {
                     menuTile(title: "保存进度", note: "立存此世卷宗", symbol: "bookmark.fill", tint: Theme.tealInk) {
                         Task { let ok = await model.saveNow(); GameFeel.shared.notify(ok ? .success : .error); say(ok ? "已保存" : "保存失败"); close() }
                     }
-                    menuTile(title: "世界卷宗", note: "切换或管理存档", symbol: "books.vertical", tint: Theme.ink) { archive = true }
+                    menuTile(title: "世界卷宗", note: "切换或管理存档", symbol: "books.vertical", tint: Theme.ink) { activeModal = .archive }
                     menuTile(title: "世界编辑", note: "改绘山河与列国", symbol: "paintbrush.pointed.fill", tint: Theme.tealInk) { openEditor() }
-                    menuTile(title: "开辟新世界", note: "重选地图与剧本", symbol: "globe.asia.australia", tint: Theme.goldDeep) { creating = true }
+                    menuTile(title: "开辟新世界", note: "重选地图与剧本", symbol: "globe.asia.australia", tint: Theme.goldDeep) { activeModal = .creating }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
-                SectionLabel("世局工具")
-                Group2 {
-                    Button {
-                        GameFeel.shared.tap()
-                        if let saved = model.saveCurrentWorldAsCustomScenario() {
-                            GameFeel.shared.notify(.success)
-                            say("已收录为自建副本「\(saved.title)」并生成高清地图封面")
-                        } else {
-                            say("当前尚未加载世界地图")
-                        }
-                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button {
-                        GameFeel.shared.tap()
-                        routeSheetOpen = true
-                        Task { await model.probeAllRoutes() }
-                    } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button {
-                        eraText = model.state?.era ?? ""
-                        yearText = "\(model.state?.displayYear ?? 1)"
-                        calendar = true
-                    } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button {
-                        guard !uploadingCloud else { return }
-                        uploadingCloud = true
-                        Task {
-                            defer { uploadingCloud = false }
-                            let res = await model.uploadCurrentToCloud()
-                            switch res {
-                            case .success(let card):
+                if StatisticsRead.OpeningBudget.shouldMountDeferredSection(
+                    settled: drawerSettled, reducedMotion: reduceMotion, interacting: page != "game") {
+                    SectionLabel("世局工具")
+                    Group2 {
+                        Button {
+                            GameFeel.shared.tap()
+                            if let saved = model.saveCurrentWorldAsCustomScenario() {
                                 GameFeel.shared.notify(.success)
-                                say("已上传云端存档「\(card.title)」（\(card.sizeText)）")
-                            case .failure(let err):
-                                GameFeel.shared.notify(.error)
-                                say(err.localizedDescription)
+                                say("已收录为自建副本「\(saved.title)」并生成高清地图封面")
+                            } else {
+                                say("当前尚未加载世界地图")
                             }
+                        } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button { GameFeel.shared.tap(); activeModal = .workshopOpen } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button {
+                            GameFeel.shared.tap()
+                            activeModal = .routeSheetOpen
+                            Task { await model.probeAllRoutes() }
+                        } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button {
+                            eraText = model.state?.era ?? ""
+                            yearText = "\(model.state?.displayYear ?? 1)"
+                            activeModal = .calendar
+                        } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button {
+                            guard !uploadingCloud else { return }
+                            uploadingCloud = true
+                            Task {
+                                defer { uploadingCloud = false }
+                                let res = await model.uploadCurrentToCloud()
+                                switch res {
+                                case .success(let card):
+                                    GameFeel.shared.notify(.success)
+                                    say("已上传云端存档「\(card.title)」（\(card.sizeText)）")
+                                case .failure(let err):
+                                    GameFeel.shared.notify(.error)
+                                    say(err.localizedDescription)
+                                }
+                            }
+                        } label: {
+                            MenuRow(symbol: "icloud.and.arrow.up", title: uploadingCloud ? "正在上传云端存档…" : "上传当前世界至云端存档")
                         }
-                    } label: {
-                        MenuRow(symbol: "icloud.and.arrow.up", title: uploadingCloud ? "正在上传云端存档…" : "上传当前世界至云端存档")
+                        .buttonStyle(.giltRow)
+                        .disabled(uploadingCloud)
+                        .opacity(uploadingCloud ? 0.6 : 1)
+                        Divider2()
+                        Button { Task { if let url = await model.exportCopy() { activeModal = .exported(url) } } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.giltRow)
                     }
-                    .buttonStyle(.giltRow)
-                    .disabled(uploadingCloud)
-                    .opacity(uploadingCloud ? 0.6 : 1)
-                    Divider2()
-                    Button { Task { exported = await model.exportCopy().map(ExportFile.init) } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.giltRow)
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.horizontal, Theme.Layout.pageInset)
 
-                Group2 {
-                    Button { notes = true } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.giltRow)
-                    Divider2()
-                    Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.giltRow)
+                    Group2 {
+                        Button { activeModal = .notes } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.giltRow)
+                        Divider2()
+                        Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.giltRow)
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             }
             }
             .atlasTabTransition(id: page)
@@ -241,18 +256,26 @@ struct MenuSheet: View {
         .padding(.bottom, 24)
         }
         .modifier(SheetAppearance())
-        .sheet(isPresented: $creating) {
+        .sheet(item: $activeModal) { modal in modalContent(modal) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
+            if case .success(let url) = result { close(); Task { await model.importSave(from: url) } }
+        }
+    }
+
+    @ViewBuilder private func modalContent(_ modal: ActiveModal) -> some View {
+        switch modal {
+        case .creating:
             NewWorldSheet(
-                start: { options in creating = false; close(); model.launchNewWorld(options) },
-                draw: { options in creating = false; close(); model.openEditor(options) },
+                start: { options in activeModal = nil; close(); model.launchNewWorld(options) },
+                draw: { options in activeModal = nil; close(); model.openEditor(options) },
                 startScenario: { scenario in
                     let cacheKey = HistoricalThumbnailCache.cacheKey(for: scenario)
                     let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
-                    creating = false; close()
+                    activeModal = nil; close()
                     model.launchHistoricalScenario(scenario, preview: cachedPreview)
                 },
                 drawScenario: { scenario in
-                    creating = false; close()
+                    activeModal = nil; close()
                     var opts = GameModel.NewWorld()
                     let cap = NativeHost.selectedResolutionTier.maxProvinces
                     opts.historicalScenario = scenario
@@ -266,21 +289,16 @@ struct MenuSheet: View {
                 onPacksApplied: { await model.applyCloud() }
             )
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(isPresented: $archive) {
-            WorldArchiveSheet(model: model, open: { world in archive = false; close(); Task { await model.openArchived(world) } }, onCloudOpened: { archive = false; close() })
+        case .archive:
+            WorldArchiveSheet(model: model, open: { world in activeModal = nil; close(); Task { await model.openArchived(world) } }, onCloudOpened: { activeModal = nil; close() })
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(isPresented: $workshopOpen) {
-            SandboxModWorkshopSheet(model: model, controller: controller, say: say, close: { workshopOpen = false })
+        case .workshopOpen:
+            SandboxModWorkshopSheet(model: model, controller: controller, say: say, close: { activeModal = nil })
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(isPresented: $routeSheetOpen) {
-            ComputeRouteSheet(model: model, say: say, onClose: { routeSheetOpen = false })
+        case .routeSheetOpen:
+            ComputeRouteSheet(model: model, say: say, onClose: { activeModal = nil })
                 .presentationDetents([.medium, .fraction(0.82)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(item: $exported) { file in ShareSheet(items: [file.url]) }
-        .sheet(isPresented: $calendar) {
+        case .calendar:
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SheetHeader(title: "纪年与日期", subtitle: model.state?.dateText ?? "", seal: "历")
@@ -290,7 +308,7 @@ struct MenuSheet: View {
                     let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
                     let yearValid = trimmedYear.isEmpty || Int(trimmedYear) != nil
                     SealButton(title: yearValid ? "颁行" : "请输入有效整数年份", disabled: !yearValid) {
-                        calendar = false
+                        activeModal = nil
                         Task { if let e = await model.setCalendar(era: eraText, year: Int(trimmedYear)) { say(e) } else { say("纪年已改") } }
                     }
                     .padding(.horizontal, 22)
@@ -298,26 +316,24 @@ struct MenuSheet: View {
                 .padding(.bottom, 24)
             }
             .presentationDetents([.medium, .fraction(0.72)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
-            if case .success(let url) = result { close(); Task { await model.importSave(from: url) } }
-        }
-        .sheet(isPresented: $notes) { ReleaseNotesSheet().presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden) }
-        .sheet(isPresented: $authOpen) {
-            AuthPortalSheet(platform: platform, onAuthenticated: { hubOpen = true })
+        case .notes:
+            ReleaseNotesSheet().presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+        case .authOpen:
+            AuthPortalSheet(platform: platform, onAuthenticated: { activeModal = .hubOpen })
                 .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-        }
-        .sheet(isPresented: $hubOpen) {
+        case .hubOpen:
             OnlineHubSheet(platform: platform, model: model, initialTab: "profile", onOpenArchive: {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 240_000_000)
-                    archive = true
+                    activeModal = .archive
                 }
             }, onResume: { _ in
-                hubOpen = false
+                activeModal = nil
                 close()
             })
             .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+        case .exported(let url):
+            ShareSheet(items: [url])
         }
     }
 

@@ -684,8 +684,8 @@ struct StatisticsSheet: View {
 
     private func displayedBoard(for pending: StatisticsRead) -> Result? {
         if let result, result.scope == pending.scope { return result }
-        if let recent = model.recentPowerBoard, recent.request == pending,
-           recent.revision == model.stateRevision { return recent.board }
+        if let recent = model.recentBoards[pending.scope.category],
+           pending.canReuseCachedBoard(from: recent.request, revision: recent.revision, current: model.stateRevision) { return recent.board }
         guard let state = model.state, pending.canPreviewInline(nations: state.nations.count) else { return nil }
         return opening.read(pending) { Self.powerPreview(pending.scope, state: state) }
     }
@@ -716,6 +716,9 @@ struct StatisticsSheet: View {
         let positions = matches ?? current?.positions ?? []
         let podiumCount = StatisticsRow.podiumCount(category: category, count: rows.count, searching: matches != nil)
         let shownRows = positions.dropFirst(podiumCount)
+        let cap = StatisticsRead.OpeningBudget.openingRowCap(settled: drawerSettled, reducedMotion: reduceMotion,
+                                                            searching: !search.isEmpty, total: shownRows.count)
+        let mountedRows = shownRows.prefix(cap)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "",
@@ -771,8 +774,8 @@ struct StatisticsSheet: View {
                         .transition(.opacity)
                 }
                 // 让滚动容器直接管理每一行，避免把整榜当成一个需要一次测量、裁切和入场的卡片。
-                ForEach(shownRows, id: \.self) { i in
-                    rankEntry(rows[i], source: current, rank: i, top: top, first: i == shownRows.first, last: i == shownRows.last)
+                ForEach(mountedRows, id: \.self) { i in
+                    rankEntry(rows[i], source: current, rank: i, top: top, first: i == mountedRows.first, last: i == mountedRows.last)
                 }
                 if current != nil && positions.isEmpty {
                     Group2 {
@@ -823,8 +826,8 @@ struct StatisticsSheet: View {
         let revision = model.stateRevision
         let localWars = scope.category == "wars"
         let map = localWars ? model.map : nil
-        if let previous = model.recentPowerBoard,
-           pending.canReuseDetail(from: previous.request, revision: previous.revision, current: revision) {
+        if let previous = model.recentBoards[scope.category],
+           pending.canReuseCachedBoard(from: previous.request, revision: previous.revision, current: revision) {
             if result?.id != previous.board.id { result = previous.board }
             if failedRead != nil { failedRead = nil }
             return
@@ -841,8 +844,8 @@ struct StatisticsSheet: View {
                                          date: StatisticsRead.period(start: state?.dateText, end: end))
         guard pending.accepts(request, cancelled: Task.isCancelled) else { return }
         failedRead = nil
-        if scope.category == "power", revision == model.stateRevision {
-            model.recentPowerBoard = (pending, revision, updated)
+        if pending.retry == 0, revision == model.stateRevision {
+            model.recentBoards[scope.category] = (pending, revision, updated)
         }
         result = updated
     }

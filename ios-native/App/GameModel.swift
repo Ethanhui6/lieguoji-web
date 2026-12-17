@@ -53,10 +53,24 @@ import LieguojiCore
     private(set) var lastAttemptedNewWorld: NewWorld?
     private var panelGate = PanelPublishGate()
     private var panelSnapshots = PanelSnapshots()
-    var recentPowerBoard: (request: StatisticsRead, revision: UInt64, board: StatisticsSheet.Result)?
+    var recentBoards: [String: (request: StatisticsRead, revision: UInt64, board: StatisticsSheet.Result)] = [:]
+    var recentChronicle: (key: StatisticsRead.OpeningBudget.SnapshotKey, entries: [ChronicleEntry])?
+    var recentRebelMode: (key: StatisticsRead.OpeningBudget.SnapshotKey, mode: String)?
+
+    func panelSnapshotKey(tab: String) -> StatisticsRead.OpeningBudget.SnapshotKey {
+        .init(world: worldID, epoch: worldEpoch, edit: panelEditRevision,
+              revision: stateRevision, day: state?.day ?? 0, tab: tab)
+    }
+
+    private func clearOpeningCaches() {
+        recentBoards.removeAll()
+        recentChronicle = nil
+        recentRebelMode = nil
+    }
+
     private func releasePanelSnapshots() {
         panelSnapshots = PanelSnapshots()
-        recentPowerBoard = nil
+        clearOpeningCaches()
     }
     let entityPanelIdentity = EntityPanelIdentity()
     let statisticsSheetVM = StatisticsSheetVM()
@@ -73,6 +87,7 @@ import LieguojiCore
     var state: GameState? {
         didSet {
             stateRevision &+= 1
+            clearOpeningCaches()
             if StatisticsRead.invalidatesBoard(previous: oldValue?.day, next: state?.day) {
                 panelEditRevision &+= 1
             }

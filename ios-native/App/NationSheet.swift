@@ -29,7 +29,12 @@ struct NationSheet: View {
     enum Focus { case people, wars, talks }
     @Environment(\.hasBackBar) private var hasBackBar
     @Environment(\.drawerSettled) private var drawerSettled
-    private var showBody: Bool { drawerSettled || focus != nil || tab != .overview || overviewSub != nil }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var showBody: Bool {
+        StatisticsRead.OpeningBudget.shouldMountDeferredSection(
+            settled: drawerSettled, reducedMotion: reduceMotion,
+            interacting: focus != nil || tab != .overview || overviewSub != nil)
+    }
     @Environment(\.panelSubPage) private var panelSubPage
     @State private var subPageOwner = UUID()
     @State private var editing: NationInfo.Person?

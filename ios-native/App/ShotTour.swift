@@ -1447,6 +1447,7 @@ enum ShotTour {
             stable = current >= 0 && current == day && model.state?.day == current ? stable + 1 : 0
             day = current
         }
+        let frozenKey = model.panelSnapshotKey(tab: "tour")
         let before = await model.native.save()
         if let before { try? before.write(to: dir.appendingPathComponent("ci-panel-world.lgj"), options: .atomic) }
         let scenes: [(String, Panel)] = [("nation", .nation(0)), ("province", .province(0)),
@@ -1463,13 +1464,29 @@ enum ShotTour {
             // swallow the entire cold hitch. Measure the same link across all cycles.
             await wait(0.15)
             var starts = [Int](), closes = [Int]()
+            var firstInteractiveMs = [Double]()
+            var dataFreshnessOK = stable >= 3 && frozenKey.day == day
             for _ in 0..<3 {
+                let openingKey = model.panelSnapshotKey(tab: "tour")
+                let pausedAtOpen = !model.playing && model.state?.day == day
                 starts.append(meter.count)
+                meter.beginOpening()
                 show(panel)
                 await wait(0.8)
+                let elapsed = meter.endOpening()
+                firstInteractiveMs.append(elapsed ?? -1)
+                let openMatches = openingKey == frozenKey && model.panelSnapshotKey(tab: "tour") == frozenKey
+                let pausedWhileOpen = !model.playing && model.state?.day == day
                 closes.append(meter.count)
                 show(nil)
                 await wait(0.5)
+                let reportedDay = await model.native.localDayForTour()
+                let matches = openMatches && model.panelSnapshotKey(tab: "tour") == frozenKey
+                let freshness = StatisticsRead.OpeningBudget.CycleFreshness(
+                    expectedDay: day, reportedDay: reportedDay,
+                    worldMatches: matches && pausedAtOpen && pausedWhileOpen && !model.playing && model.state?.day == day,
+                    interactiveOnOpeningFrame: elapsed != nil)
+                dataFreshnessOK = dataFreshnessOK && reportedDay != nil && freshness.isValid
             }
             meter.finish()
             let ends = Array(starts.dropFirst()) + [meter.count]
@@ -1484,6 +1501,8 @@ enum ShotTour {
             row["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
             row["scene"] = name
             row["cycles"] = 3
+            row["firstInteractiveMs"] = firstInteractiveMs
+            row["dataFreshnessOK"] = dataFreshnessOK
             rows.append(row)
         }
         let after = await model.native.save()
@@ -1766,7 +1785,24 @@ enum ShotTour {
             gaps = []; last = 0
             let l = CADisplayLink(target: self, selector: #selector(tick(_:))); l.add(to: .main, forMode: .common); link = l
         }
-        @objc private func tick(_ l: CADisplayLink) { if last > 0 { gaps.append((l.timestamp - last) * 1000) }; last = l.timestamp }
+        private var openingStart: CFTimeInterval?
+        private var openingElapsed: Double?
+        func beginOpening() {
+            openingElapsed = nil
+            openingStart = CACurrentMediaTime()
+        }
+        func endOpening() -> Double? {
+            openingStart = nil
+            return openingElapsed
+        }
+        @objc private func tick(_ link: CADisplayLink) {
+            if let start = openingStart {
+                openingElapsed = (CACurrentMediaTime() - start) * 1000
+                openingStart = nil
+            }
+            if last > 0 { gaps.append((link.timestamp - last) * 1000) }
+            last = link.timestamp
+        }
         func pacing(from start: Int, to end: Int) -> [String: Any] {
             // The callback cadence may be selected by iOS. Do not assign
             // presentation deadlines or a tenfold score to these samples.

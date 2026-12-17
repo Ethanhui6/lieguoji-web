@@ -1482,8 +1482,8 @@ private struct HubUpdateTabView: View {
                 Spacer()
                 if platform.downloadingIPA {
                     let speedLabel = platform.downloadSpeedMBs > 0.05
-                        ? String(format: "并发 · %.1f MB/s", platform.downloadSpeedMBs)
-                        : "多源并发加速中"
+                        ? String(format: "下载 · %.1f MB/s", platform.downloadSpeedMBs)
+                        : "正在准备下载"
                     HubBadgeTag(text: speedLabel, tint: Theme.jade)
                 }
             }
@@ -1587,7 +1587,7 @@ private struct HubUpdateTabView: View {
                     platform.startIPADownload(preferredMirrorURL: node.url)
                     onOpenAppUpdate()
                 } label: {
-                    Text(platform.downloadingIPA ? "下载中…" : "用此源下载 ›")
+                    Text(platform.downloadingIPA ? (activeNode ? "当前线路" : "暂停后可选") : "用此源下载 ›")
                         .font(Theme.caption)
                         .foregroundStyle(isBest ? Theme.seal : Theme.tealInk)
                 }

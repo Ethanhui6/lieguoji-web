@@ -409,9 +409,10 @@ extension MapRenderer {
         return true
     }
     func renderedHarbour(at point: CGPoint, overLand: Bool) -> HarbourAnchor? {
+        guard !portraitOverview.active else { return nil }
         guard reveal >= 1, !harbourAnchors.isEmpty, lastViewportSize.width > 1, lastViewportSize.height > 1 else { return nil }
         let detail = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
-        let badge = showArmies && unitTextures["Port"] != nil && detail < 0.98
+        let badge = showArmies && submittedTroops?.markers == true && unitTextures["Port"] != nil && detail < 0.98
         guard badge || detail > 0.02 else { return nil }
         let vp = SIMD2(Double(lastViewportSize.width), Double(lastViewportSize.height))
         // 扩大水面点选范围，但不吞掉近岸的小州郡。

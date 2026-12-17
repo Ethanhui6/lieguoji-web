@@ -356,8 +356,16 @@ extension GameModel {
     func setCultureEdit(_ k: String, name: String?, text: String?, male: [String], female: [String]) async -> String? { let e = await finish(native.setCultureEdit(k, name: name, text: text, male: male, female: female)); await refreshEditorPart(.catalog); return e }
     func setFaithEdit(_ k: String, name: String?, text: String?) async -> String? { let e = await finish(native.setFaithEdit(k, name: name, text: text)); await refreshEditorPart(.catalog); return e }
     func setMapLabel(id: Int, text: String, x: Double, y: Double, size: Double, color: String, angle: Double) async -> String? {
-        let e = await finish(native.setMapLabel(id: id, text: text, x: Int(x), y: Int(y), size: Int(size), color: color, angle: Int(angle * 1000)))
-        await refreshEditorPart(.labels); return e
+        let world = worldID, epoch = worldEpoch
+        guard let px = Int(exactly: x.rounded(.towardZero)), let py = Int(exactly: y.rounded(.towardZero)),
+              let font = Int(exactly: size.rounded(.towardZero)),
+              let direction = Int(exactly: (angle * 1000).rounded(.towardZero)) else { return "标注位置或格式无效。" }
+        let result = await native.setMapLabel(id: id, text: text, x: px, y: py, size: font, color: color, angle: direction)
+        guard worldID == world, worldEpoch == epoch else { return "已切换对局。" }
+        if let error = await finish(result) { return error }
+        guard worldID == world, worldEpoch == epoch else { return "已切换对局。" }
+        await refreshEditorPart(.labels)
+        return nil
     }
     func removeMapLabel(_ id: Int) async -> String? { let e = await finish(native.removeMapLabel(id: id)); await refreshEditorPart(.labels); return e }
     /// 导出大事记: the whole chronicle as a text file.
@@ -381,7 +389,12 @@ extension GameModel {
         return await finish(native.setProvinceGrain(province, grain: clamped))
     }
     func setReform(_ n: Int, reform: String, on: Bool) async -> String? { await finish(native.setReform(n, reform: reform, on: on)) }
-    func addArmy(_ n: Int, province: Int, count: Int = 1, at point: SIMD2<Double>? = nil) async -> String? { await finish(native.addArmy(n, province: province, count: count, at: point)) }
+    func addArmy(_ n: Int, province: Int, count: Int = 1, at point: SIMD2<Double>? = nil) async -> String? {
+        let world = worldID, epoch = worldEpoch
+        let result = await native.addArmy(n, province: province, count: count, at: point)
+        guard worldID == world, worldEpoch == epoch else { return "已切换对局。" }
+        return await finish(result)
+    }
     func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { await finish(native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
     /// One army order: whether it took, and the engine's message either way.
     func armyAction(_ action: String, armyId: String, text: String = "", flag: Bool = false) async -> (ok: Bool, message: String) {

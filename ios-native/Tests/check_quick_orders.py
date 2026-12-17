@@ -63,6 +63,12 @@ func testGeometry() {
                 let card = CGRect(x:f.caption.x - f.captionWidth/2, y:f.caption.y-24,
                                   width:f.captionWidth, height:48)
                 precondition(bounds.contains(card) && !wheel.intersects(card))
+                // A corner hold can start inside a displaced sector. Drifting
+                // within UIKit's 20 pt slop must still leave the menu pinned.
+                var tremor = WheelPress()
+                tremor.update(point: CGPoint(x: anchor.x + 16, y: anchor.y + 12),
+                              anchor: anchor, wheelCenter: f.center, count: 6)
+                precondition(tremor.end(cancelled: false) == .pinForTap)
                 for i in 0..<6 {
                     let a = Double(i) * .pi / 3
                     let p = CGPoint(x: anchor.x + sin(a)*58, y: anchor.y - cos(a)*58)
@@ -74,16 +80,36 @@ func testGeometry() {
                     back.update(point: p, origin: anchor, count: 6)
                     back.update(point: anchor, origin: anchor, count: 6)
                     precondition(back.end(cancelled: false) == .cancel && !back.tap())
+                    let end = CGPoint(x: f.center.x + sin(a)*80, y: f.center.y - cos(a)*80)
+                    if hypot(end.x - anchor.x, end.y - anchor.y) >= 24 {
+                        var edge = WheelPress()
+                        edge.update(point: end, anchor: anchor, wheelCenter: f.center, count: 6)
+                        precondition(edge.activeIndex == i)
+                        var returnToOrigin = edge
+                        returnToOrigin.update(point: anchor, anchor: anchor, wheelCenter: f.center, count: 6)
+                        precondition(returnToOrigin.end(cancelled: false) == .cancel)
+                        var returnToCenter = edge
+                        returnToCenter.update(point: f.center, anchor: anchor, wheelCenter: f.center, count: 6)
+                        precondition(returnToCenter.end(cancelled: false) == .cancel)
+                        precondition(edge.end(cancelled: false) == .execute(i))
+                    }
                 }
             }
         }
     }
     var pin = WheelPress()
+    precondition(!pin.tap())  // A second finger cannot issue an order mid-drag.
     precondition(pin.end(cancelled: false) == .pinForTap)
     precondition(pin.end(cancelled: false) == .ignore && pin.tap() && !pin.tap())
     var interrupted = WheelPress()
     interrupted.update(point: CGPoint(x:64,y:0), origin: .zero, count: 6)
     precondition(interrupted.end(cancelled: true) == .cancel && !interrupted.tap())
+    for point in [CGPoint(x: 140, y: 0), CGPoint(x: Double.nan, y: 0), CGPoint(x: 0, y: Double.infinity)] {
+        var escaped = WheelPress()
+        escaped.update(point: CGPoint(x: 0, y: -80), origin: .zero, count: 6)
+        escaped.update(point: point, origin: .zero, count: 6)
+        precondition(escaped.end(cancelled: false) == .cancel && !escaped.tap())
+    }
     precondition(WheelSelection.index(point: CGPoint(x:Double.nan,y:1), origin:.zero, count:6, previous:nil) == nil)
     print("PASS 10 safe-area layouts, 90 anchors, 540 directions, release/cancel/pin/repeat and 48 pt caption envelope")
 }
@@ -91,7 +117,45 @@ func testGeometry() {
 func testOrders() {
     let occupied = WheelCommand.choices(owner: 0), vacant = WheelCommand.choices(owner: -1)
     precondition(occupied == [.rally,.muster,.province,.more,.nation,.defend])
-    precondition(vacant == [.found,.rebel,.province,.more,.fort,.focus])
+    precondition(vacant == [.focus,.mark,.province,.more,.nations,.overview])
+    let coastal = WheelCommand.choices(owner: 0, canDeploy: false, hasForces: false)
+    precondition(coastal == [.focus,.mark,.province,.more,.nation,.overview])
+    let water = WheelCommand.surroundings(ground: false, water: true, group: false, port: true)
+    precondition(water == [.focus,.mark,.port,.navy,.editor,.overview])
+    let landStack = WheelCommand.surroundings(ground: true, water: false, group: true, port: false)
+    precondition(landStack == [.units,.mark,.province,.more,.military,.focus])
+    let berth = WheelCommand.surroundings(ground: true, water: true, group: true, port: true)
+    precondition(berth == [.units,.mark,.province,.more,.navy,.focus])
+    for travel in ["moving", "blocked", "arrived", "halted", ""] {
+        for crew in [0, 100] { for decision in ["manual", "busy"] { for port in [true, false] {
+            let menu = WheelCommand.fleetChoices(watched: false, crew: crew, decision: decision,
+                                                 travel: travel, hasPort: port)
+            let available = crew > 0 && decision != "busy"
+            precondition(menu.contains(.sail) == (available && port))
+            precondition(menu.contains(.anchor) == (available && (travel == "moving" || travel == "blocked")))
+        }}}
+    }
+    let flags = [false, true]
+    for group in flags { for sea in flags { for port in flags { for ground in flags {
+        let menu = WheelCommand.surroundings(ground: ground, water: sea, group: group, port: port)
+        precondition(menu.count == 6 && Set(menu).count == 6)
+        precondition(menu.contains(.units) == group)
+        precondition(menu.contains(.port) == (port && !ground))
+        precondition(menu.contains(.province) == ground && menu.contains(.more) == ground)
+        precondition(!menu.contains(.rally) && !menu.contains(.muster))
+    }}}}
+    for fleet in flags { for watched in flags { for move in flags { for halt in flags {
+        for retreat in flags { for ground in flags {
+            let menu = WheelCommand.unit(fleet: fleet, watched: watched, move: move, halt: halt,
+                                         retreat: retreat, ground: ground)
+            precondition(menu.count == 6 && Set(menu).count == 6)
+            precondition(menu.contains(fleet ? .fleet : .army))
+            precondition(menu.contains(.watch) == !watched && menu.contains(.unwatch) == watched)
+            precondition(menu.contains(fleet ? .anchor : .halt) == halt)
+            precondition(menu.contains(fleet ? .sail : .march) == move)
+            precondition(menu.contains(.retreat) == (!fleet && retreat))
+        }}
+    }}}}
     precondition(occupied.filter(\.requiresConfirmation).isEmpty)
     precondition(vacant.filter(\.requiresConfirmation).isEmpty)
     // Verify clamped screen-edge tracking matches visual wheel center 1:1.
@@ -145,7 +209,7 @@ func testOrders() {
     state.armies[1].nation = 0
     state.armies.append(.init(id:"extra",nation:0))
     precondition(orders.resolve(state) == nil)
-    print("PASS 2 x 6 choices, 6 mutating confirmations, immutable origin, world/owner invalidation, roster reorder, stale IDs, arrivals and local ownership")
+    print("PASS 64 unit and 16 terrain/stack combinations, occupied/vacant/coastal choices, immutable origin, world/owner invalidation, roster changes and local ownership")
 }
 testGeometry()
 testOrders()

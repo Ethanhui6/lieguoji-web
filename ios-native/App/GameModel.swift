@@ -2502,7 +2502,7 @@ import LieguojiCore
                                           embarked: embarked,
                                           pathHash: crossing ? 0 : (a.pathHash ?? 0),
                                           pathSpeed: a.pathSpeed ?? 0,
-                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual,
+                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual, watched: a.watched == true,
                                           cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
                                           travel: a.travel, crossing: crossing,
                                           transfer: crossing ? manifest.transfer(for: a) : nil))
@@ -2531,7 +2531,7 @@ import LieguojiCore
                                                   culture: cult,
                                                   pathHash: f.pathHash ?? 0,
                                                   pathSpeed: f.pathSpeed ?? 0,
-                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual,
+                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual, watched: f.watched == true,
                                                   travel: f.travel, crossing: manifest.atBerth(f.id),
                                                   passenger: manifest.passenger(on: f.id)))
         }

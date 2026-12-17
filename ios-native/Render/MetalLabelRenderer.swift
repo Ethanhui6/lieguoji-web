@@ -399,6 +399,17 @@ final class MetalLabelRenderer {
     var isModernEra: Bool = false
     var iconScale: Float = 1.0
     var legendDensity: MapLODLayout.LegendDensity = .standard
+    var portraitOverview = PortraitMapOverview.normal {
+        didSet {
+            guard portraitOverview != oldValue else { return }
+            cityFrame = nil
+            drawnEmblems.clear()
+            bakedNationDirty = true
+            overviewNationIndices.removeAll(keepingCapacity: true)
+            clearTroopBadges()
+        }
+    }
+    private var overviewNationIndices = [Int]()
     var selectedProvince: Int? = nil
     var revealAlpha: Float = 1.0
     /// v16.0.0：手势拖屏/双指缩放/惯性滑行期间严格禁止 CoreText 光栅化与 16MB Mipmap 全图重建，锁定满帧丝滑手感！
@@ -1029,6 +1040,7 @@ final class MetalLabelRenderer {
     func visibleNationSnapshot() -> [String: Float] {
         var out: [String: Float] = [:]
         for (idx, n) in nationItems.enumerated() where n.alpha > 0.01 {
+            if portraitOverview.active && !overviewNationIndices.contains(idx) { continue }
             out["\(n.text)#\(idx)"] = n.alpha * revealAlpha
         }
         return out
@@ -1459,7 +1471,7 @@ final class MetalLabelRenderer {
         now: CFTimeInterval
     ) {
         guard revealAlpha > 0.01 else { return }
-        rebuildBakedGeoBufferIfNeeded()
+        if !portraitOverview.active { rebuildBakedGeoBufferIfNeeded() }
         // 温润深松烟墨 (#211912)，告别死黑压屏
         let inkR: Float = 0.130, inkG: Float = 0.098, inkB: Float = 0.071
         var params = PassParams(revealAlpha: revealAlpha, nameScale: nameScale)
@@ -1470,14 +1482,33 @@ final class MetalLabelRenderer {
         }
 
         let animatingNow = now < nationalMotionEnds
+        let overview = portraitOverview.active
+        var names = PortraitMapOverview.Names(limit: portraitOverview.nameLimit)
+        // 用这一整条国名刚写入的真实字形边界排斥重叠。世界空间判定只在重烘时运行，
+        // 不因为远景平移、轻微缩放重新选国或上传顶点。动态过渡也执行同一规则。
+        func finishOverviewName(_ idx: Int, inkStart: Int, vertexStart: Int) {
+            guard overview, inkStart < nationInk.count else { return }
+            var box = nationInk[inkStart].box
+            for i in (inkStart + 1)..<nationInk.count { box = Self.enclosing(box, nationInk[i].box) }
+            let bounds = CGRect(x: CGFloat(box.minX), y: CGFloat(box.minY),
+                                width: CGFloat(box.maxX - box.minX), height: CGFloat(box.maxY - box.minY))
+            if names.place(nationItems[idx].text, bounds: bounds.insetBy(dx: -3, dy: -3)) {
+                overviewNationIndices.append(idx)
+            } else {
+                nationInk.removeSubrange(inkStart...)
+                scratchVerts.removeSubrange(vertexStart...)
+            }
+        }
         if !animatingNow {
             if bakedNationDirty || bakedNationBuffer == nil {
                 nationInk.removeAll(keepingCapacity: true)
+                overviewNationIndices.removeAll(keepingCapacity: true)
                 cityFrame = nil
                 scratchVerts.removeAll(keepingCapacity: true)
                 // v39.3.7 国名空间防叠压优先级排序：大国字号优先占位，紧邻小国自动适度抬高 minPx 显影阈值，全图不撞字、放大丝滑浮现
                 let orderedIndices: [Int]
-                if let existing = bakedPlacementOrder { orderedIndices = existing }
+                if overview { orderedIndices = Array(nationItems.indices) }
+                else if let existing = bakedPlacementOrder { orderedIndices = existing }
                 else {
                     let scores = nationItems.map { $0.targetEm * sqrt(Float(max(1, $0.text.count))) }
                     orderedIndices = scores.indices.sorted {
@@ -1488,6 +1519,8 @@ final class MetalLabelRenderer {
                 var placedBoxes: [(x: Float, y: Float, hw: Float, hh: Float)] = []
                 placedBoxes.reserveCapacity(nationItems.count)
                 for idx in orderedIndices {
+                    if overview && names.full { break }
+                    let inkStart = nationInk.count, vertexStart = scratchVerts.count
                     let item = nationItems[idx]
                     let baseEm = item.targetEm * nameScale
                     let estHW = max(baseEm * 0.8, Float(max(1, item.text.count)) * baseEm * 0.44)
@@ -1500,7 +1533,7 @@ final class MetalLabelRenderer {
                         }
                     }
                     let effectiveMinPx: Float = collided ? min(15.5, max(item.minPoints * 1.45, 11.5)) : item.minPoints
-                    if !collided {
+                    if !overview && !collided {
                         placedBoxes.append((item.targetX, item.targetY, estHW, estHH))
                     }
                     let lines = MapLODLayout.buildNationLabelLines(
@@ -1518,12 +1551,13 @@ final class MetalLabelRenderer {
                             ln.text,
                             spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
                             worldEm: baseEm * ln.emScale,
-                            minPx: effectiveMinPx,
+                            minPx: overview ? max(4.5, item.minPoints) : effectiveMinPx,
                             fillR: inkR, fillG: inkG, fillB: inkB,
                             alpha: item.alpha,
                             haloStrength: 0.90
                         )
                     }
+                    finishOverviewName(idx, inkStart: inkStart, vertexStart: vertexStart)
                 }
                 bakedNationVertexCount = scratchVerts.count
                 if !scratchVerts.isEmpty {
@@ -1549,9 +1583,12 @@ final class MetalLabelRenderer {
 
         // 疆域变动平滑过渡期（0.35s）：逐帧插值曲线脊线与字号，动画完结即刻切回 0.00ms 静态烘焙缓冲
         nationInk.removeAll(keepingCapacity: true)
+        overviewNationIndices.removeAll(keepingCapacity: true)
         cityFrame = nil
         scratchVerts.removeAll(keepingCapacity: true)
-        for item in nationItems {
+        for (idx, item) in nationItems.enumerated() {
+            if overview && names.full { break }
+            let inkStart = nationInk.count, vertexStart = scratchVerts.count
             let st = currentNationState(item, now: now)
             let baseEm = st.em * nameScale
             let lines = MapLODLayout.buildNationLabelLines(
@@ -1569,12 +1606,13 @@ final class MetalLabelRenderer {
                     ln.text,
                     spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
                     worldEm: baseEm * ln.emScale,
-                    minPx: item.minPoints,
+                    minPx: overview ? max(4.5, item.minPoints) : item.minPoints,
                     fillR: inkR, fillG: inkG, fillB: inkB,
                     alpha: item.alpha,
                     haloStrength: 0.90
                 )
             }
+            finishOverviewName(idx, inkStart: inkStart, vertexStart: vertexStart)
         }
         params.nameScale = 1.0
         bakedNationDirty = true
@@ -1611,11 +1649,12 @@ final class MetalLabelRenderer {
         hasTroopBadges = false
         siegeMarkerFrame = nil
         cityNeedsFrame = false
-        let hasCities = (showCities || showIcons) && !cityItems.isEmpty
+        let overview = portraitOverview.active
+        let hasCities = (showCities || showIcons) && !cityItems.isEmpty && (!overview || selectedProvince != nil)
         let summits = showSummits && showCities && legendDensity != .minimal && camera.scale > 5.5
         if summits { prepareSummitsIfNeeded() }
-        let hasRegional = (!macroInk.isEmpty && bakedGeoBuffer != nil) ||
-            (showCities && preparedRegionalFeatures?.detail.isEmpty == false) || (summits && !terrainLabels.isEmpty)
+        let hasRegional = !overview && ((!macroInk.isEmpty && bakedGeoBuffer != nil) ||
+            (showCities && preparedRegionalFeatures?.detail.isEmpty == false) || (summits && !terrainLabels.isEmpty))
         guard revealAlpha > 0.01, hasCities || hasRegional else {
             drawnEmblems.clear()
             macroRuns.removeAll(keepingCapacity: true)
@@ -1744,7 +1783,7 @@ final class MetalLabelRenderer {
                 : min(10.0, max(8.2, 7.8 + scale * 0.34))
         }
 
-        let displayed = hasCities ? (tierIndex.visible(scale: scale, selection: selectedProvince)
+        let displayed = hasCities ? (tierIndex.visible(scale: overview ? 0 : scale, selection: selectedProvince)
             ?? cityViewport.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH))
             : (tierIndex.visible(scale: 0, selection: selectedProvince) ?? [])
         for idx in displayed {
@@ -1912,14 +1951,14 @@ final class MetalLabelRenderer {
         // 大山系在近景变成横跨整屏的水印。淡出后切换到同一地名志、同一地理锚点的小字。
         let compactNames = showCities && savedProjection != nil && preparedRegionalFeatures?.macro.isEmpty == false
         macroOpacity = compactNames ? 1 - MetalLabelTerrain.fade(scale, from: 5.5, to: 8) : 1
-        if bakedGeoBuffer != nil && macroOpacity > 0.02 {
+        if !overview && bakedGeoBuffer != nil && macroOpacity > 0.02 {
             for label in macroInk {
                 guard let box = projectedInk(label.ink), !cityTextGrid.overlaps(box), !geoTextGrid.overlaps(box) else { continue }
                 macroRuns.append(RegionalRun(vertices: label.vertices, box: box))
                 geoTextGrid.insert(box)
             }
         }
-        if showCities, savedProjection != nil, let features = preparedRegionalFeatures {
+        if !overview, showCities, savedProjection != nil, let features = preparedRegionalFeatures {
             emitDetailRegionalGeoLabels(
                 features.detail, compact: scale > 8 ? features.macro : [],
                 cx: cx, cy: cy,

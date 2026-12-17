@@ -292,6 +292,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     Self.sha256OfFile(at: url) == expected
                 }
             }.value
+            forgetPlan(resetProgress: true)
             reloadInstallation()
             statusMessage = "已恢复上一批资源与安装记录，新增资源已撤回。"
             return true
@@ -344,6 +345,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     item.files.allSatisfy { StorageInventory.inspect($0.url, path: $0.path) == $0 }
                 }
             }.value
+            forgetPlan(resetProgress: true)
             reloadInstallation()
             statusMessage = "\(tier) 高清地图已卸载，需要时可以重新获取。"
             return true
@@ -567,31 +569,6 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    private final class HotProbeMetricsDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        private let lock = NSLock()
-        private var _bodyDuration: Double?
-
-        var bodyDuration: Double? {
-            lock.lock()
-            defer { lock.unlock() }
-            return _bodyDuration
-        }
-
-        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-            guard let tx = metrics.transactionMetrics.last(where: { $0.responseStartDate != nil && $0.responseEndDate != nil }) else {
-                return
-            }
-            if let rs = tx.responseStartDate, let re = tx.responseEndDate {
-                let dt = re.timeIntervalSince(rs)
-                if dt > 0 {
-                    lock.lock()
-                    _bodyDuration = dt
-                    lock.unlock()
-                }
-            }
-        }
-    }
-
     private final class HotTaskBox: @unchecked Sendable {
         private let lock = NSLock()
         private var task: Task<Void, Never>?
@@ -629,6 +606,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     @Published private(set) var updating = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var downloadedBytes: Int64 = 0
+    @Published private(set) var transferBytes: Int64 = 0
+    @Published private(set) var savedBytes: Int64 = 0
+    @Published private(set) var isPausing = false
+    @Published private(set) var isInstalling = false
+    @Published private(set) var hasBackgroundTransfer = false
     @Published private(set) var speedBytesPerSec: Double = 0
     @Published private(set) var activeCDNName: String = ""
     @Published private(set) var rankedFastMirrors: [String] = []
@@ -665,6 +647,25 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 
     private var installedHashes: [String: String] = [:]
     private var updateGeneration: UInt64 = 0
+    @Published private var transferPlan: TransferPlan?
+    private var restoring: Task<Void, Never>?
+    private static let runningKey = "hotpack.runningPlan"
+    private static let routeKey = "hotpack.primaryRoute"
+    nonisolated private static var planURL: URL { rootURL.appendingPathComponent(".download.json") }
+    private struct TransferPlan: Codable, Sendable {
+        let id: UUID
+        let manifest: HotPackManifest
+        let modules: Set<String>
+        let paths: Set<String>
+        let tier: String?
+    }
+    var canResume: Bool {
+        guard !updating, let plan = transferPlan, plan.modules == selectedModuleIds else { return false }
+        return pendingFiles.contains { plan.paths.contains($0.path) }
+    }
+    var canPause: Bool { updating && downloadingResources && !isInstalling && !isPausing }
+    private var downloadingResources = false
+    var resumeTier: String? { transferPlan?.tier }
     private nonisolated let taskBox = HotTaskBox()
 
     private nonisolated let session: URLSession = {
@@ -680,12 +681,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         "\(pendingFiles.count) 项资源 · \(Self.formatBytes(pendingBytes))"
     }
     func isModuleSelected(_ moduleId: String) -> Bool {
-        selectedModuleIds.isEmpty || selectedModuleIds.contains(moduleId)
+        selectedModuleIds.contains(moduleId)
     }
     func toggleModule(_ moduleId: String) {
-        if selectedModuleIds.isEmpty, let m = manifest {
-            selectedModuleIds = Set(m.modules.map(\.id))
-        }
         if selectedModuleIds.contains(moduleId) {
             selectedModuleIds.remove(moduleId)
         } else {
@@ -698,7 +696,6 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
     var selectedPendingFiles: [HotPackFile] {
-        guard !selectedModuleIds.isEmpty else { return pendingFiles }
         return pendingFiles.filter { selectedModuleIds.contains($0.module) }
     }
     var selectedPendingBytes: Int64 {
@@ -713,6 +710,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         loadMount()
         loadInstalledIndex()
         reloadHotContent()
+        if FileManager.default.fileExists(atPath: Self.planURL.path) {
+            restoring = Task { [weak self] in await self?.restoreDownload() }
+        }
     }
 
     deinit {
@@ -748,6 +748,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     /// 彻底修复 3Mbps 源站下发 444KB 未压缩清单偶发 10 秒超时导致「显示没有热更新」的问题！
     @discardableResult
     func checkManifest(autoPrompt: Bool = false, verifyingTier: String? = nil) async -> Bool {
+        await restoring?.value
         guard !checking && !updating else { return false }
         checking = true
         errorMessage = nil
@@ -816,15 +817,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             return false
         }
 
-        var totalSize: Int64 = 0
-        guard Set(m.files.map { $0.path.lowercased() }).count == m.files.count,
-              Set(m.modules.map(\.id)).count == m.modules.count,
-              m.files.allSatisfy({ file in
-                  guard HotPackTransaction.valid(file.path), file.size >= 0,
-                        file.size <= 16_000_000_000, totalSize <= Int64.max - file.size - 200_000_000 else { return false }
-                  totalSize += file.size
-                  return true
-              }) else {
+        guard Self.validManifest(m) else {
             errorMessage = "资源清单路径或大小异常，请稍后再试。"
             return false
         }
@@ -848,7 +841,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
         }
         manifest = m
-        if selectedModuleIds.isEmpty {
+        if let plan = transferPlan, !Self.compatible(plan, with: m) {
+            forgetPlan(resetProgress: true)
+        }
+        let checkedTierIsComplete = repairs.isEmpty
+        if let plan = transferPlan {
+            selectedModuleIds = plan.modules
+            // 只用本次实测结果替换所查档位。其他档位已发现的等长损坏无法靠长度和索引重新识别。
+            let checkedPaths = verifyingTier.map(HotPackTransaction.tierPaths) ?? []
+            repairs.formUnion(plan.paths.subtracting(checkedPaths))
+        } else if selectedModuleIds.isEmpty {
             selectedModuleIds = Set(m.modules.map(\.id))
         } else {
             // 新热更包新增模块（如 v13 content 模块）自动勾选，避免漏更
@@ -871,11 +873,15 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         pendingFiles = diff
         pendingBytes = diffBytes
 
-        if let tier = verifyingTier, repairs.isEmpty {
+        if let plan = transferPlan, !diff.contains(where: { plan.paths.contains($0.path) }) {
+            forgetPlan(resetProgress: true)
+        }
+        if let tier = verifyingTier, checkedTierIsComplete {
             statusMessage = "\(tier) 地图与安装记录已核对完整，无需下载。"
             return false
         }
         if diff.isEmpty {
+            forgetPlan(resetProgress: true)
             installedVersion = m.packVersion
             installedTag = m.releaseTag
             installedTotalBytes = m.totalBytes
@@ -888,9 +894,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             statusMessage = "全部游戏资源与内容已是最新（\(m.releaseTag)）"
             return false
         } else {
-            statusMessage = "发现免换包游戏内更新：\(Self.formatBytes(diffBytes))（\(diff.count) 项）"
+            statusMessage = canResume ? "已暂停，保留 \(Self.formatBytes(savedBytes))，可继续下载。"
+                : "发现免换包游戏内更新：\(Self.formatBytes(diffBytes))（\(diff.count) 项）"
             let dismissedVer = UserDefaults.standard.integer(forKey: "hotpack.dismissedVersion")
-            if autoPrompt && !ShotTour.on && dismissedVer < m.packVersion {
+            if autoPrompt && !canResume && !ShotTour.on && dismissedVer < m.packVersion {
                 showHotUpdateSheet = true
             }
             return true
@@ -914,116 +921,18 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let kind: Kind
         let prefix: String
         let supportsRange: Bool
-        let speedMBps: Double
-    }
-
-    private final class HotMirrorPool: @unchecked Sendable {
-        private let lock = NSLock()
-        let fastNodes: [HotCDNNode]
-        let backupNodes: [HotCDNNode]
-        private var failCounts: [String: Int] = [:]
-        private var cooldownUntil: [String: CFAbsoluteTime] = [:]
-        /// v18.0.0 实时 EMA 吞吐测速表（MB/s）：高速镜像自动抢占更多分片，慢节点自动退居兜底，告别慢节点拖尾！
-        private var emaSpeedMBps: [String: Double] = [:]
-
-        init(fastNodes: [HotCDNNode], backupNodes: [HotCDNNode]) {
-            self.fastNodes = fastNodes
-            self.backupNodes = backupNodes
-            for n in fastNodes where n.speedMBps > 0 { emaSpeedMBps[n.id] = n.speedMBps }
-            for n in backupNodes where n.speedMBps > 0 { emaSpeedMBps[n.id] = n.speedMBps }
-        }
-
-        /// 按实时 EMA 吞吐优先排序的健康节点链（同速段才做轻量轮转，绝不把大块分片硬塞给慢镜）。
-        func orderedNodes(forSlot slot: Int) -> [HotCDNNode] {
-            lock.lock()
-            defer { lock.unlock() }
-            let now = CFAbsoluteTimeGetCurrent()
-
-            var primaryHealthy: [HotCDNNode] = []
-            var primaryCooling: [HotCDNNode] = []
-            for node in fastNodes {
-                if (cooldownUntil[node.id] ?? 0) > now {
-                    primaryCooling.append(node)
-                } else {
-                    primaryHealthy.append(node)
-                }
-            }
-            primaryHealthy.sort { (emaSpeedMBps[$0.id] ?? $0.speedMBps) > (emaSpeedMBps[$1.id] ?? $1.speedMBps) }
-            if primaryHealthy.count >= 2 && (slot % 3 == 1) {
-                let s0 = emaSpeedMBps[primaryHealthy[0].id] ?? primaryHealthy[0].speedMBps
-                let s1 = emaSpeedMBps[primaryHealthy[1].id] ?? primaryHealthy[1].speedMBps
-                if s1 >= s0 * 0.72 {
-                    primaryHealthy.swapAt(0, 1)
-                }
-            }
-
-            var backupHealthy: [HotCDNNode] = []
-            var backupCooling: [HotCDNNode] = []
-            for node in backupNodes {
-                if (cooldownUntil[node.id] ?? 0) > now {
-                    backupCooling.append(node)
-                } else {
-                    backupHealthy.append(node)
-                }
-            }
-            backupHealthy.sort { (emaSpeedMBps[$0.id] ?? $0.speedMBps) > (emaSpeedMBps[$1.id] ?? $1.speedMBps) }
-            return primaryHealthy + backupHealthy + primaryCooling + backupCooling
-        }
-
-        func speedScore(nodeID: String) -> Double {
-            lock.lock()
-            defer { lock.unlock() }
-            return emaSpeedMBps[nodeID] ?? 1.0
-        }
-
-        func reportThroughput(nodeID: String, bytes: Int, seconds: Double) {
-            guard bytes > 0, seconds > 0.005 else { return }
-            let mbps = (Double(bytes) / 1_048_576.0) / seconds
-            lock.lock()
-            failCounts[nodeID] = 0
-            cooldownUntil.removeValue(forKey: nodeID)
-            if let old = emaSpeedMBps[nodeID] {
-                emaSpeedMBps[nodeID] = old * 0.65 + mbps * 0.35
-            } else {
-                emaSpeedMBps[nodeID] = mbps
-            }
-            lock.unlock()
-        }
-
-        func reportSuccess(nodeID: String) {
-            lock.lock()
-            failCounts[nodeID] = 0
-            cooldownUntil.removeValue(forKey: nodeID)
-            lock.unlock()
-        }
-
-        func reportFailure(nodeID: String) {
-            lock.lock()
-            let fails = (failCounts[nodeID] ?? 0) + 1
-            failCounts[nodeID] = fails
-            emaSpeedMBps[nodeID] = max(0.05, (emaSpeedMBps[nodeID] ?? 0.5) * 0.35)
-            cooldownUntil[nodeID] = CFAbsoluteTimeGetCurrent() + (fails >= 2 ? 25.0 : 8.0)
-            lock.unlock()
-        }
-
-        func isCoolingDown(nodeID: String) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return (cooldownUntil[nodeID] ?? 0) > CFAbsoluteTimeGetCurrent()
-        }
     }
 
     nonisolated private static func defaultHotCDNs(base: String) -> [HotCDNNode] {
         let cleanBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var nodes: [HotCDNNode] = cdnMirrors.enumerated().map { idx, item in
+        var nodes: [HotCDNNode] = cdnMirrors.map { item in
             let cleanPrefix = item.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
             return HotCDNNode(
-                id: "cdn-\(idx)",
+                id: "cdn-" + (URL(string: cleanPrefix)?.host?.lowercased() ?? cleanPrefix),
                 name: item.name,
                 kind: .rawProxy,
                 prefix: cleanPrefix,
-                supportsRange: true,
-                speedMBps: 0
+                supportsRange: true
             )
         }
         nodes.append(
@@ -1032,8 +941,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 name: "腾讯云源站专线",
                 kind: .origin,
                 prefix: "\(cleanBase)/api/v1/hotpack/download/",
-                supportsRange: true,
-                speedMBps: 0
+                supportsRange: true
             )
         )
         return nodes
@@ -1068,21 +976,21 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    /// 合并清单内声明的 `cdnUrls`（支持 228MB Hotpack v5 GitHub Release / EdgeOne / Cloudflare / 腾讯云直链）与动态竞速镜像池，自动去重。
+    /// 线路按主机命名，不随清单内某个文件的链接顺序变化。
     nonisolated private static func candidateURLs(
         for file: HotPackFile,
         nodes: [HotCDNNode],
         originBase: String
-    ) -> [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)] {
-        var out: [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)] = []
-        var originDeferred: [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)] = []
+    ) -> [HotPackRoute] {
+        var out: [HotPackRoute] = []
+        var originDeferred: [HotPackRoute] = []
         var seen = Set<String>()
 
         func append(_ nodeId: String, _ name: String, _ url: URL, isOrigin: Bool, supportsRange: Bool) {
             let key = url.absoluteString
             guard !seen.contains(key) else { return }
             seen.insert(key)
-            let item = (nodeId, name, url, isOrigin, supportsRange)
+            let item = HotPackRoute(nodeId: nodeId, name: name, url: url, isOrigin: isOrigin, supportsRange: supportsRange)
             if isOrigin {
                 originDeferred.append(item)
             } else {
@@ -1125,15 +1033,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 if ia != ib { return ia < ib }
                 return a.offset < b.offset
             }
-            for (idx, raw) in sortedRaw {
+            for (_, raw) in sortedRaw {
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let u = URL(string: trimmed) else { continue }
                 let host = (u.host ?? "").lowercased()
                 if host.contains("ghfast.top") || host.contains("lieguoji-edge.pages.dev") || host.contains("lieguoji-web.pages.dev") { continue }
                 let isOrigin = EndpointDirectory.isOriginEndpoint(trimmed)
                 if isExternalReleaseAsset && isOrigin { continue }
-                let label = OnlinePlatform.mirrorLabel(for: trimmed)
-                append("manifest-\(idx)-\(host)", label, u, isOrigin: isOrigin, supportsRange: true)
+                let known = nodes.first(where: { $0.id == "cdn-" + host })
+                let label = known?.name ?? OnlinePlatform.mirrorLabel(for: trimmed)
+                append(known?.id ?? "manifest-\(host)", label, u, isOrigin: isOrigin, supportsRange: true)
             }
         }
 
@@ -1154,471 +1063,459 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         return out + originDeferred
     }
 
-    /// 轻量吞吐测速（探测 World/cultures.json 53 KB，避免 raw.githubusercontent.com 忽略 Range 全量回吐 2.9 MB engine.js 导致测速超时）：严格按实测 MB/s 降序排列，Top 3 组建高速多镜像池。
-    nonisolated private static func raceHotCDNs(base: String) async -> (fast: [HotCDNNode], backups: [HotCDNNode]) {
-        let all = defaultHotCDNs(base: base)
-        let externalNodes = all.filter { $0.kind == .rawProxy }
-        let originNode = all.first(where: { $0.kind == .origin })
-        let probePath = "World/cultures.json"
-
-        let probeCfg = URLSessionConfiguration.ephemeral
-        probeCfg.timeoutIntervalForRequest = 2.5
-        probeCfg.timeoutIntervalForResource = 3.2
-        probeCfg.waitsForConnectivity = false
-        probeCfg.httpMaximumConnectionsPerHost = 6
-        let probeSession = URLSession(configuration: probeCfg)
-        defer { probeSession.invalidateAndCancel() }
-
-        var measured: [HotCDNNode] = []
-        await withTaskGroup(of: HotCDNNode?.self) { group in
-            for node in externalNodes {
+    /// Probe one of the player's selected files. IPAHTTP caps even an ignored
+    /// range, so a probe cannot accidentally buffer a whole map or album.
+    nonisolated private static func preferredRoutes(for sample: HotPackFile, candidates: [HotPackRoute],
+                                                     retained: String?) async -> HotPackRoutes {
+        let span = Int64(0)..<min(131_072, sample.size)
+        if let retained, candidates.contains(where: { $0.nodeId == retained }) {
+            return HotPackRoutes(scores: [:], preferred: retained)
+        }
+        guard span.count >= 16_384, !candidates.isEmpty else { return HotPackRoutes(scores: [:]) }
+        // 同一节点的多个地址只测一次，另留一个名额给该文件实际可用的源站。
+        var sampledIDs = Set<String>()
+        var probes = Array(candidates.filter { !$0.isOrigin && sampledIDs.insert($0.nodeId).inserted }.prefix(4))
+        if let origin = candidates.first(where: { $0.isOrigin }) { probes.append(origin) }
+        let http = IPAHTTP(cellular: true)
+        defer { http.finish() }
+        let piece = IPAPiece(index: 0, start: 0, end: span.upperBound - 1)
+        var scores: [String: Double] = [:]
+        var noRanges = Set<String>()
+        await withTaskGroup(of: (String, Double, Bool)?.self) { group in
+            for route in probes {
                 group.addTask {
-                    guard let url = Self.urlForPath(probePath, on: node) else { return nil }
-                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-                    req.setValue("bytes=0-262143", forHTTPHeaderField: "Range")
-                    req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                    let metrics = HotProbeMetricsDelegate()
-                    let t0 = CFAbsoluteTimeGetCurrent()
-                    do {
-                        let (data, resp) = try await probeSession.data(for: req, delegate: metrics)
-                        let wallDt = max(0.02, CFAbsoluteTimeGetCurrent() - t0)
-                        guard let http = resp as? HTTPURLResponse,
-                              (http.statusCode == 206 || http.statusCode == 200),
-                              data.count >= 16_384 else {
-                            return nil
-                        }
-                        let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                        if ct.contains("text/html") { return nil }
-                        let bodyDuration: Double
-                        if let rawBody = metrics.bodyDuration, rawBody >= 0.005 {
-                            bodyDuration = max(0.02, rawBody)
-                        } else {
-                            bodyDuration = wallDt
-                        }
-                        let speedMBps = (Double(data.count) / 1_048_576.0) / max(0.02, bodyDuration)
-                        return HotCDNNode(
-                            id: node.id,
-                            name: node.name,
-                            kind: node.kind,
-                            prefix: node.prefix,
-                            supportsRange: http.statusCode == 206,
-                            speedMBps: speedMBps
-                        )
-                    } catch {
-                        return nil
-                    }
+                    guard let reply = try? await http.read(url: route.url, piece: piece, probe: true),
+                          reply.data.count == span.count else { return nil }
+                    let partial = reply.response.statusCode == 206
+                    if partial && !HotPackParts.matches(contentRange: reply.response.value(forHTTPHeaderField: "Content-Range"),
+                                                        span: span, size: sample.size) { return nil }
+                    let rate = Double(reply.data.count) / max(0.02, reply.duration + reply.latency)
+                    return (route.nodeId, rate, partial)
                 }
             }
-            for await item in group {
-                if let item {
-                    measured.append(item)
-                    // 拿到 3 个有效国内高速镜像即立刻结束竞速（< 0.5 秒起跑，绝不干等慢节点超时）
-                    if measured.count >= 3 {
-                        group.cancelAll()
-                        break
-                    }
-                }
+            // Bound start-up even if one of the links never responds.
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                return ("", 0, false)
             }
+            var pending = probes.count
+            for await result in group {
+                pending -= 1
+                if let (id, rate, partial) = result {
+                    if id.isEmpty { break }
+                    scores[id] = rate
+                    if !partial && sample.size > span.upperBound { noRanges.insert(id) }
+                }
+                if pending <= 0 || scores.count - noRanges.count >= 2 { break }
+            }
+            group.cancelAll()
         }
-
-        if measured.isEmpty {
-            // 极端弱网全部超时：保留国内高速镜像与源站兜底
-            let fallbackFast = Array(externalNodes.prefix(3))
-            var backups = Array(externalNodes.dropFirst(3))
-            if let originNode { backups.append(originNode) }
-            return (fallbackFast, backups)
-        }
-
-        measured.sort { a, b in
-            if abs(a.speedMBps - b.speedMBps) > 0.01 { return a.speedMBps > b.speedMBps }
-            return a.supportsRange && !b.supportsRange
-        }
-
-        let fastTop3 = Array(measured.prefix(3))
-        var backups = Array(measured.dropFirst(3))
-        // 源站 111.230.153.235 严格放在队尾兜底（永不排在可用高速外镜前面；亦保障管理员刚热更 hot-rules.json 时可回源）
-        if let originNode {
-            backups.append(originNode)
-        }
-        return (fastTop3, backups)
+        return HotPackRoutes(scores: scores, noRanges: noRanges)
     }
 
-    private struct ResumePartMeta: Codable, Sendable {
-        let sha256: String
-        let size: Int64
-        let chunkBytes: Int64
-        var done: [Int]
-    }
-
-    private final class ResumeMetaStore: @unchecked Sendable {
+    private final class PartWriter: @unchecked Sendable {
         private let lock = NSLock()
-        private let metaURL: URL
-        private let sha256: String
-        private let size: Int64
-        private let chunkBytes: Int64
-        private var doneSet: Set<Int>
-        private var dirtyCount = 0
+        private let writer: StreamingDiskWriter
+        private let metadata: URL
+        private var parts: HotPackParts
 
-        init(metaURL: URL, sha256: String, size: Int64, chunkBytes: Int64, initialDone: Set<Int>) {
-            self.metaURL = metaURL
-            self.sha256 = sha256
-            self.size = size
-            self.chunkBytes = chunkBytes
-            self.doneSet = initialDone
+        init(writer: StreamingDiskWriter, metadata: URL, parts: HotPackParts) {
+            self.writer = writer
+            self.metadata = metadata
+            self.parts = parts
         }
 
-        func markDone(_ idx: Int) {
-            var snapshot: ResumePartMeta?
-            lock.lock()
-            doneSet.insert(idx)
-            dirtyCount += 1
-            if dirtyCount >= 8 {
-                dirtyCount = 0
-                snapshot = ResumePartMeta(sha256: sha256, size: size, chunkBytes: chunkBytes, done: Array(doneSet).sorted())
-            }
-            lock.unlock()
-            if let snapshot, let data = try? JSONEncoder().encode(snapshot) {
-                try? data.write(to: metaURL, options: .atomic)
-            }
-        }
-
-        func flush() {
-            lock.lock()
-            let shouldWrite = dirtyCount > 0 || !doneSet.isEmpty
-            dirtyCount = 0
-            let snapshot = ResumePartMeta(sha256: sha256, size: size, chunkBytes: chunkBytes, done: Array(doneSet).sorted())
-            lock.unlock()
-            if shouldWrite, let data = try? JSONEncoder().encode(snapshot) {
-                try? data.write(to: metaURL, options: .atomic)
+        func save(_ data: Data, index: Int) throws {
+            // Serialize the bitmap write as well as the file write. Otherwise a
+            // slower earlier snapshot can overwrite a newer one after a pause.
+            lock.lock(); defer { lock.unlock() }
+            try writer.write(data, at: parts.span(index).lowerBound)
+            parts.done.insert(index)
+            do {
+                try JSONEncoder().encode(parts).write(to: metadata, options: .atomic)
+            } catch {
+                parts.done.remove(index)
+                throw error
             }
         }
     }
 
-    /// 中大文件（≥ 1 MB）多镜像 4 路并发 HTTP Range 真实断点续传（`.part` + `.meta` 分片位图持久化）+ 流式 SHA256 校验。
+    nonisolated private static func transferID(_ file: HotPackFile, route: HotPackRoute, offset: String) -> String {
+        "hotpack|\(file.path)|\(file.sha256)|\(offset)|\(route.nodeId)"
+    }
+
+    nonisolated private static func downloadPart(
+        _ file: HotPackFile, index: Int, span: Range<Int64>, candidates: [HotPackRoute],
+        pool: HotPackRoutes, progress: HotPackProgress, writer: PartWriter
+    ) async -> Bool {
+        var attempted = Set<URL>()
+        let offset = "\(span.lowerBound)-\(span.upperBound - 1)"
+        while !Task.isCancelled, let route = pool.next(candidates, excluding: attempted, range: true) {
+            attempted.insert(route.url)
+            var request = URLRequest(url: route.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
+            request.setValue("bytes=" + offset, forHTTPHeaderField: "Range")
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            let token = progress.begin(route: route.name, module: file.module, length: Int64(span.count), background: true)
+            var saved = false
+            defer { progress.finish(token, saved: saved) }
+            let start = ProcessInfo.processInfo.systemUptime
+            do {
+                let (temp, response) = try await BackgroundTransfer.shared.download(
+                    request, id: transferID(file, route: route, offset: offset), maximumBytes: Int64(span.count)
+                ) { received, _ in progress.observe(token, bytes: received) }
+                defer { try? FileManager.default.removeItem(at: temp) }
+                guard response.statusCode == 206,
+                      HotPackParts.matches(contentRange: response.value(forHTTPHeaderField: "Content-Range"),
+                                           span: span, size: file.size),
+                      ["", "identity"].contains((response.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()),
+                      !(response.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("html"),
+                      HotPackTransaction.length(temp) == Int64(span.count) else {
+                    pool.failed(route.nodeId, noRange: response.statusCode == 200)
+                    continue
+                }
+                do {
+                    let data = try Data(contentsOf: temp, options: .mappedIfSafe)
+                    guard data.count == span.count else { return false }
+                    try writer.save(data, index: index)
+                } catch { return false }
+                saved = true
+                pool.succeeded(route.nodeId, bytes: Int64(span.count), seconds: ProcessInfo.processInfo.systemUptime - start)
+                return true
+            } catch {
+                if Task.isCancelled { return false }
+                pool.failed(route.nodeId, noRange: (error as? IPATransferError) == .incorrectRange)
+            }
+        }
+        return false
+    }
+
+    private enum PartResult { case complete, wholeFile, stopped }
+
+    /// Keep the original .part layout. At most two large files with three
+    /// requests each are scheduled, regardless of how many modules are selected.
     nonisolated private static func downloadLargeFileRangeStreaming(
-        file: HotPackFile,
-        candidates: [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)],
-        pool: HotMirrorPool,
-        session: URLSession,
-        onBytes: @escaping @Sendable (Int64) -> Void
-    ) async -> String? {
-        let expectedSize = file.size
-        guard expectedSize >= 1_048_576 else { return nil }
-        let rangeCandidates = candidates.filter(\.supportsRange)
-        guard !rangeCandidates.isEmpty else { return nil }
-
-        let dst = rootURL.appendingPathComponent(file.path)
-        let dir = dst.deletingLastPathComponent()
-        let partURL = dir.appendingPathComponent(".\(dst.lastPathComponent).part")
-        let metaURL = dir.appendingPathComponent(".\(dst.lastPathComponent).meta")
-
-        // v18.0.0 极速并发分片引擎：大文件 8 路并发 + 实测 EMA 吞吐择优调度 + 1–2 MB 自适应块长，大幅压低尾片拖延！
-        let chunkBytes: Int64 = expectedSize >= 12_000_000 ? 2_097_152 : (expectedSize >= 4_000_000 ? 1_048_576 : 524_288)
-        var allSlices: [(idx: Int, start: Int64, end: Int64)] = []
-        var offset: Int64 = 0
-        var sIdx = 0
-        while offset < expectedSize {
-            let end = min(expectedSize - 1, offset + chunkBytes - 1)
-            allSlices.append((sIdx, offset, end))
-            offset = end + 1
-            sIdx += 1
+        file: HotPackFile, candidates: [HotPackRoute], pool: HotPackRoutes, progress: HotPackProgress
+    ) async -> PartResult {
+        let destination = rootURL.appendingPathComponent(file.path)
+        let paths = HotPackParts.urls(destination)
+        let previous = HotPackParts.load(destination, size: file.size, sha256: file.sha256)
+        let parts = previous ?? HotPackParts(sha256: file.sha256, size: file.size,
+                                              chunkBytes: HotPackParts.chunkSize(file.size), done: [])
+        let missing = (0..<parts.count).filter { !parts.done.contains($0) }
+        if !missing.isEmpty, pool.next(candidates, excluding: [], range: true) == nil { return .wholeFile }
+        if previous == nil { try? FileManager.default.removeItem(at: paths.meta) }
+        guard let disk = try? StreamingDiskWriter(fileURL: paths.part, totalSize: file.size, resume: previous != nil) else {
+            return .stopped
         }
-        guard allSlices.count >= 2 else { return nil }
-
-        let fm = FileManager.default
-        var resumedDone = Set<Int>()
-        var canResume = false
-        if fm.fileExists(atPath: partURL.path),
-           let attrs = try? fm.attributesOfItem(atPath: partURL.path),
-           let diskSz = (attrs[.size] as? NSNumber)?.int64Value,
-           diskSz == expectedSize,
-           let rawMeta = try? Data(contentsOf: metaURL),
-           let parsed = try? JSONDecoder().decode(ResumePartMeta.self, from: rawMeta),
-           parsed.sha256 == file.sha256,
-           parsed.size == expectedSize,
-           parsed.chunkBytes == chunkBytes {
-            resumedDone = Set(parsed.done.filter { $0 >= 0 && $0 < allSlices.count })
-            canResume = true
-        } else {
-            try? fm.removeItem(at: metaURL)
-        }
-
-        let writer: StreamingDiskWriter
-        do {
-            writer = try StreamingDiskWriter(fileURL: partURL, totalSize: expectedSize, resume: canResume)
-        } catch {
-            return nil
-        }
-
-        let metaStore = ResumeMetaStore(
-            metaURL: metaURL,
-            sha256: file.sha256,
-            size: expectedSize,
-            chunkBytes: chunkBytes,
-            initialDone: resumedDone
-        )
-
-        var alreadyBytes: Int64 = 0
-        var missingSlices: [(idx: Int, start: Int64, end: Int64)] = []
-        for s in allSlices {
-            if resumedDone.contains(s.idx) {
-                alreadyBytes += (s.end - s.start + 1)
-            } else {
-                missingSlices.append(s)
-            }
-        }
-        if alreadyBytes > 0 {
-            onBytes(alreadyBytes)
-        }
-
-        var usedNodeName = rangeCandidates[0].name
-        var reportedBytes: Int64 = alreadyBytes
-
-        if !missingSlices.isEmpty {
-            final class SliceCursor: @unchecked Sendable {
-                private let lock = NSLock()
-                private let items: [(idx: Int, start: Int64, end: Int64)]
-                private var pos = 0
-                init(_ items: [(idx: Int, start: Int64, end: Int64)]) { self.items = items }
-                func next() -> (idx: Int, start: Int64, end: Int64)? {
-                    lock.lock(); defer { lock.unlock() }
-                    guard pos < items.count else { return nil }
-                    let item = items[pos]; pos += 1; return item
+        let writer = PartWriter(writer: disk, metadata: paths.meta, parts: parts)
+        let complete = await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
+            var cursor = 0
+            func schedule(_ index: Int) {
+                group.addTask {
+                    await downloadPart(file, index: index, span: parts.span(index), candidates: candidates,
+                                       pool: pool, progress: progress, writer: writer)
                 }
             }
-            let cursor = SliceCursor(missingSlices)
-            let workers = min(8, missingSlices.count)
-
-            let okAll = await withTaskGroup(of: (Bool, String?, Int64).self, returning: Bool.self) { group in
-                for w in 0..<workers {
-                    group.addTask {
-                        var workerLastName: String? = nil
-                        var workerBytes: Int64 = 0
-                        while let slice = cursor.next() {
-                            if Task.isCancelled { return (false, workerLastName, workerBytes) }
-                            let wantLen = Int(slice.end - slice.start + 1)
-                            var healthyExternal = rangeCandidates.filter { !$0.isOrigin && !pool.isCoolingDown(nodeID: $0.nodeId) }
-                            healthyExternal.sort { pool.speedScore(nodeID: $0.nodeId) > pool.speedScore(nodeID: $1.nodeId) }
-                            let coolingExternal = rangeCandidates.filter { !$0.isOrigin && pool.isCoolingDown(nodeID: $0.nodeId) }
-                            let origins = rangeCandidates.filter(\.isOrigin)
-                            var ordered: [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)] = []
-                            if !healthyExternal.isEmpty {
-                                // 仅在 Top 2 速率接近的高速镜像间分流，绝不把大块分片轮转给低速镜像拖慢整体速度！
-                                let topCap = min(2, healthyExternal.count)
-                                let firstIdx = (topCap == 2 && (slice.idx + w) % 2 == 1 && pool.speedScore(nodeID: healthyExternal[1].nodeId) >= pool.speedScore(nodeID: healthyExternal[0].nodeId) * 0.70) ? 1 : 0
-                                ordered.append(healthyExternal[firstIdx])
-                                for k in healthyExternal.indices where k != firstIdx {
-                                    ordered.append(healthyExternal[k])
-                                }
-                            }
-                            ordered.append(contentsOf: origins)
-                            ordered.append(contentsOf: coolingExternal)
-                            var sliceDone = false
-                            for cand in ordered {
-                                if Task.isCancelled { return (false, workerLastName, workerBytes) }
-                                var req = URLRequest(url: cand.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: cand.isOrigin ? 24 : 9)
-                                req.setValue("bytes=\(slice.start)-\(slice.end)", forHTTPHeaderField: "Range")
-                                req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                                let t0 = CFAbsoluteTimeGetCurrent()
-                                do {
-                                    let (data, resp) = try await session.data(for: req)
-                                    guard let http = resp as? HTTPURLResponse,
-                                          http.statusCode == 206,
-                                          data.count == wantLen else {
-                                        pool.reportFailure(nodeID: cand.nodeId)
-                                        continue
-                                    }
-                                    let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                                    if ct.contains("text/html") {
-                                        pool.reportFailure(nodeID: cand.nodeId)
-                                        continue
-                                    }
-                                    let elapsed = max(0.005, CFAbsoluteTimeGetCurrent() - t0)
-                                    try writer.write(data, at: slice.start)
-                                    metaStore.markDone(slice.idx)
-                                    pool.reportThroughput(nodeID: cand.nodeId, bytes: wantLen, seconds: elapsed)
-                                    workerLastName = cand.name
-                                    workerBytes += Int64(wantLen)
-                                    onBytes(Int64(wantLen))
-                                    sliceDone = true
-                                    break
-                                } catch {
-                                    if Task.isCancelled { return (false, workerLastName, workerBytes) }
-                                    pool.reportFailure(nodeID: cand.nodeId)
-                                }
-                            }
-                            if !sliceDone {
-                                return (false, workerLastName, workerBytes)
-                            }
-                        }
-                        return (true, workerLastName, workerBytes)
-                    }
-                }
-                var success = true
-                for await (ok, name, got) in group {
-                    reportedBytes += got
-                    if let name { usedNodeName = name }
-                    if !ok {
-                        success = false
-                        group.cancelAll()
-                    }
-                }
-                return success
+            while cursor < min(3, missing.count) { schedule(missing[cursor]); cursor += 1 }
+            while let ok = await group.next() {
+                if !ok || Task.isCancelled { group.cancelAll(); return false }
+                if cursor < missing.count { schedule(missing[cursor]); cursor += 1 }
             }
-
-            metaStore.flush()
-            writer.close()
-            if !okAll || Task.isCancelled {
-                // 保留 .part 与 .meta 供下次一键秒级断点续传（绝不清空已下完的数百 MB 数据！）
-                if !Task.isCancelled && reportedBytes > 0 { onBytes(-reportedBytes) }
-                return nil
-            }
-        } else {
-            writer.close()
+            return true
         }
-
-        let digest = Self.sha256OfFile(at: partURL)
-        guard digest == file.sha256 else {
-            if reportedBytes > 0 { onBytes(-reportedBytes) }
-            try? fm.removeItem(at: partURL)
-            try? fm.removeItem(at: metaURL)
-            return nil
+        disk.close()
+        guard !Task.isCancelled else { return .stopped }
+        guard complete else { return pool.wholeFileAvailable(candidates) ? .wholeFile : .stopped }
+        guard Self.sha256OfFile(at: paths.part) == file.sha256 else {
+            progress.invalidate(file.size)
+            try? FileManager.default.removeItem(at: paths.part)
+            try? FileManager.default.removeItem(at: paths.meta)
+            return .wholeFile
         }
         do {
-            try Self.atomicMoveTemp(partURL, to: HotPackTransaction.staged(rootURL, file.path))
-            try? fm.removeItem(at: metaURL)
-            return usedNodeName
-        } catch {
-            if reportedBytes > 0 { onBytes(-reportedBytes) }
-            try? fm.removeItem(at: partURL)
-            try? fm.removeItem(at: metaURL)
-            return nil
-        }
+            try atomicMoveTemp(paths.part, to: HotPackTransaction.staged(rootURL, file.path))
+            try? FileManager.default.removeItem(at: paths.meta)
+            return .complete
+        } catch { return .stopped }
     }
 
     nonisolated private static func downloadOne(
-        _ file: HotPackFile,
-        slot: Int,
-        pool: HotMirrorPool,
-        originBase: String,
-        session: URLSession,
-        onBytes: @escaping @Sendable (Int64) -> Void
-    ) async -> (HotPackFile, Bool, String?) {
-        let isLargeFile = file.size >= 1_048_576
-        let nodes = pool.orderedNodes(forSlot: slot)
-        let candidates = Self.candidateURLs(for: file, nodes: nodes, originBase: originBase)
+        _ file: HotPackFile, pool: HotPackRoutes, originBase: String, session: URLSession, progress: HotPackProgress
+    ) async -> Bool {
+        let candidates = candidateURLs(for: file, nodes: defaultHotCDNs(base: originBase), originBase: originBase)
+        let large = file.size >= 1_048_576
         let dst = HotPackTransaction.staged(rootURL, file.path)
-        if HotPackTransaction.length(dst) == file.size, Self.sha256OfFile(at: dst) == file.sha256 {
-            onBytes(file.size)
-            return (file, true, nil)
-        }
-
-        // 中大文件（≥ 1 MB）优先走多镜像 4 路并发 HTTP Range 真实断点续传 + 流式 SHA256 校验
-        if isLargeFile {
-            if let usedName = await Self.downloadLargeFileRangeStreaming(
-                file: file,
-                candidates: candidates,
-                pool: pool,
-                session: session,
-                onBytes: onBytes
-            ) {
-                return (file, true, usedName)
+        let wholeKey = "hotpack.whole." + file.sha256
+        var retained = large ? UserDefaults.standard.string(forKey: wholeKey).flatMap { id in
+            candidates.first(where: { $0.nodeId == id })
+        } : nil
+        if large && retained == nil {
+            switch await downloadLargeFileRangeStreaming(file: file, candidates: candidates, pool: pool, progress: progress) {
+            case .complete: return true
+            case .stopped: return false
+            case .wholeFile: break
             }
-            if Task.isCancelled { return (file, false, nil) }
         }
-
-        for cand in candidates {
-            if Task.isCancelled { return (file, false, nil) }
-            let timeout: TimeInterval = cand.isOrigin ? (isLargeFile ? 90 : 30) : (isLargeFile ? 60 : 14)
-            var req = URLRequest(url: cand.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-            req.setValue(isLargeFile ? "identity" : "gzip", forHTTPHeaderField: "Accept-Encoding")
+        let overlap = HotPackParts.load(rootURL.appendingPathComponent(file.path),
+                                        size: file.size, sha256: file.sha256)?.bytes ?? 0
+        var attempted = Set<URL>()
+        while !Task.isCancelled, let route = retained ?? pool.next(candidates, excluding: attempted, range: false) {
+            retained = nil
+            attempted.insert(route.url)
+            var request = URLRequest(url: route.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: large ? 60 : 16)
+            request.setValue(large ? "identity" : "gzip", forHTTPHeaderField: "Accept-Encoding")
+            let token = progress.begin(route: route.name, module: file.module, length: file.size,
+                                       overlap: overlap, background: large)
+            var saved = false
+            defer { progress.finish(token, saved: saved) }
+            let start = ProcessInfo.processInfo.systemUptime
             do {
-                if isLargeFile {
-                    // 流式直接落盘（不经 Data 内存缓冲），适合数十 MB GIS 图集文件
-                    let (tempFileURL, resp) = try await session.download(for: req)
-                    guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                        try? FileManager.default.removeItem(at: tempFileURL)
-                        pool.reportFailure(nodeID: cand.nodeId)
+                if large {
+                    UserDefaults.standard.set(route.nodeId, forKey: wholeKey)
+                    defer {
+                        if saved || !Task.isCancelled { UserDefaults.standard.removeObject(forKey: wholeKey) }
+                    }
+                    let (temp, response) = try await BackgroundTransfer.shared.download(
+                        request, id: transferID(file, route: route, offset: "full"), maximumBytes: file.size
+                    ) { received, _ in progress.observe(token, bytes: received) }
+                    defer { try? FileManager.default.removeItem(at: temp) }
+                    // A system-resumed task can return 206 with a complete,
+                    // reassembled file. Check both length and the full digest.
+                    guard [200, 206].contains(response.statusCode), HotPackTransaction.length(temp) == file.size,
+                          sha256OfFile(at: temp) == file.sha256 else {
+                        pool.failed(route.nodeId)
                         continue
                     }
-                    let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                    if ct.contains("text/html") {
-                        try? FileManager.default.removeItem(at: tempFileURL)
-                        pool.reportFailure(nodeID: cand.nodeId)
-                        continue
-                    }
-                    let digest = Self.sha256OfFile(at: tempFileURL)
-                    guard digest == file.sha256 else {
-                        try? FileManager.default.removeItem(at: tempFileURL)
-                        pool.reportFailure(nodeID: cand.nodeId)
-                        continue
-                    }
-                    if Task.isCancelled {
-                        try? FileManager.default.removeItem(at: tempFileURL)
-                        return (file, false, nil)
-                    }
-                    try Self.atomicMoveTemp(tempFileURL, to: dst)
-                    pool.reportSuccess(nodeID: cand.nodeId)
-                    onBytes(file.size)
-                    return (file, true, cand.name)
+                    do { try atomicMoveTemp(temp, to: dst) } catch { return false }
+                    saved = true
                 } else {
-                    let (data, resp) = try await session.data(for: req)
-                    guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                        pool.reportFailure(nodeID: cand.nodeId)
+                    let (data, response) = try await session.data(for: request)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, Int64(data.count) == file.size,
+                          SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == file.sha256 else {
+                        pool.failed(route.nodeId)
                         continue
                     }
-                    let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                    if ct.contains("text/html") {
-                        pool.reportFailure(nodeID: cand.nodeId)
-                        continue
-                    }
-                    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                    guard digest == file.sha256 else {
-                        pool.reportFailure(nodeID: cand.nodeId)
-                        continue
-                    }
-                    if Task.isCancelled { return (file, false, nil) }
-                    try Self.atomicWrite(data, to: dst)
-                    pool.reportSuccess(nodeID: cand.nodeId)
-                    onBytes(file.size)
-                    return (file, true, cand.name)
+                    do { try atomicWrite(data, to: dst) } catch { return false }
                 }
+                saved = true
+                pool.succeeded(route.nodeId, bytes: file.size, seconds: ProcessInfo.processInfo.systemUptime - start)
+                return true
             } catch {
-                if Task.isCancelled { return (file, false, nil) }
-                pool.reportFailure(nodeID: cand.nodeId)
-                continue
+                if Task.isCancelled { return false }
+                pool.failed(route.nodeId)
             }
         }
-        return (file, false, nil)
+        return false
     }
 
-    /// 启动多镜像流式热更新（支持 228MB+ Hotpack v5 按模块勾选下载、大文件流式写盘与实时 MB 进度更新 + 严格 SHA256 校验）。
-    func startHotUpdate(modules: Set<String>? = nil, tier: String? = nil, onApplied: (() async -> Void)? = nil) {
-        let targetFilter = modules ?? (selectedModuleIds.isEmpty ? nil : selectedModuleIds)
-        let paths = tier.map(HotPackTransaction.tierPaths)
-        let targetFiles = pendingFiles.filter { file in
-            if let paths { return file.module == "hd-meshes" && paths.contains(file.path) }
-            guard let filter = targetFilter, !filter.isEmpty else { return true }
-            return filter.contains(file.module)
+    nonisolated private static func validManifest(_ m: HotPackManifest) -> Bool {
+        var total: Int64 = 0
+        guard m.ok, !m.files.isEmpty, isManifestCompatible(m),
+              Set(m.files.map { $0.path.lowercased() }).count == m.files.count,
+              Set(m.modules.map(\.id)).count == m.modules.count else { return false }
+        for file in m.files {
+            guard HotPackTransaction.valid(file.path), IPAIdentity.validDigest(file.sha256), file.size >= 0,
+                  file.size <= 16_000_000_000, total <= Int64.max - file.size - 200_000_000 else { return false }
+            total += file.size
         }
-        guard !updating, !checking, let m = manifest, !targetFiles.isEmpty else { return }
+        return true
+    }
+
+    nonisolated private static func compatible(_ plan: TransferPlan, with manifest: HotPackManifest) -> Bool {
+        guard plan.manifest.packVersion == manifest.packVersion, !plan.paths.isEmpty else { return false }
+        if let tier = plan.tier, !plan.paths.isSubset(of: HotPackTransaction.tierPaths(tier)) { return false }
+        let originals = Dictionary(uniqueKeysWithValues: plan.manifest.files.map { ($0.path, $0) })
+        let selected = manifest.files.filter { plan.paths.contains($0.path) }
+        return selected.count == plan.paths.count && selected.allSatisfy {
+            let old = originals[$0.path]
+            return plan.modules.contains($0.module) && old?.module == $0.module && old?.size == $0.size && old?.sha256 == $0.sha256
+        }
+    }
+
+    private func forgetPlan(resetProgress: Bool) {
+        // 启动时的磁盘扫描可能还没返回。卸载、清理或回退后不能再接管旧计划。
+        restoring?.cancel()
+        transferPlan = nil
+        UserDefaults.standard.removeObject(forKey: Self.runningKey)
+        UserDefaults.standard.removeObject(forKey: Self.routeKey)
+        try? FileManager.default.removeItem(at: Self.planURL)
+        if resetProgress {
+            progress = 0
+            downloadedBytes = 0
+            savedBytes = 0
+            transferBytes = 0
+            speedBytesPerSec = 0
+            activeCDNName = ""
+        }
+    }
+
+    /// Keep the selected files, including repairs of equal-length damaged
+    /// maps. The active tree may have already been exchanged before a restart.
+    private func restoreDownload() async {
+        defer { restoring = nil }
+        guard !Task.isCancelled else { return }
+        let generation = updateGeneration
+        let index = installedHashes
+        let result = await Task.detached(priority: .utility) { () -> (TransferPlan, [HotPackFile])? in
+            guard let data = try? Data(contentsOf: Self.planURL),
+                  let plan = try? JSONDecoder().decode(TransferPlan.self, from: data),
+                  Self.validManifest(plan.manifest), Self.compatible(plan, with: plan.manifest) else { return nil }
+            let pending = plan.manifest.files.filter { file in
+                let active = Self.rootURL.appendingPathComponent(file.path)
+                if index[file.path] != file.sha256 || HotPackTransaction.length(active) != file.size { return true }
+                return plan.paths.contains(file.path) && Self.sha256OfFile(at: active) != file.sha256
+            }
+            return (plan, pending)
+        }.value
+        guard !Task.isCancelled, generation == updateGeneration, !updating, !checking else { return }
+        guard let (plan, pending) = result, plan.manifest.packVersion >= installedVersion,
+              pending.contains(where: { plan.paths.contains($0.path) }) else {
+            forgetPlan(resetProgress: true)
+            return
+        }
+        manifest = plan.manifest
+        pendingFiles = pending
+        pendingBytes = pending.reduce(0) { $0 + $1.size }
+        selectedModuleIds = plan.modules
+        transferPlan = plan
+        if UserDefaults.standard.string(forKey: Self.runningKey) == plan.id.uuidString {
+            startHotUpdate()
+        } else {
+            let queue = pending.filter { plan.paths.contains($0.path) }
+            transferBytes = queue.reduce(0) { $0 + $1.size }
+            let bytes = await Task.detached(priority: .utility) { Self.scan(queue).bytes }.value
+            guard !Task.isCancelled, generation == updateGeneration, !updating, transferPlan?.id == plan.id else { return }
+            showSaved(bytes)
+            statusMessage = "已暂停，保留 \(Self.formatBytes(bytes))，可继续下载。"
+        }
+    }
+
+    nonisolated private static func scan(_ queue: [HotPackFile]) -> (ready: Set<String>, bytes: Int64) {
+        var ready = Set<String>()
+        var bytes: Int64 = 0
+        for file in queue {
+            let staged = HotPackTransaction.staged(rootURL, file.path)
+            if HotPackTransaction.length(staged) == file.size, sha256OfFile(at: staged) == file.sha256 {
+                ready.insert(file.path)
+                bytes += file.size
+            } else if let parts = HotPackParts.load(rootURL.appendingPathComponent(file.path), size: file.size, sha256: file.sha256) {
+                bytes += parts.bytes
+            }
+        }
+        return (ready, bytes)
+    }
+
+    private func showSaved(_ bytes: Int64) {
+        savedBytes = bytes
+        downloadedBytes = bytes
+        progress = min(0.998, Double(bytes) / Double(max(1, transferBytes)))
+        speedBytesPerSec = 0
+        hasBackgroundTransfer = false
+    }
+
+    /// Start background maps immediately, even in a batch containing hundreds
+    /// of small foreground assets. A free worker takes the next pending file.
+    nonisolated private static func transfer(
+        _ queue: [HotPackFile], pool: HotPackRoutes, base: String, session: URLSession, progress: HotPackProgress
+    ) async -> Int {
+        var large = queue.filter { $0.size >= 1_048_576 }.makeIterator()
+        var small = queue.filter { $0.size < 1_048_576 }.makeIterator()
+        return await withTaskGroup(of: (Bool, Bool).self, returning: Int.self) { group in
+            func schedule(largeFile: Bool) {
+                guard let file = largeFile ? large.next() : small.next() else { return }
+                group.addTask {
+                    let ok = await downloadOne(file, pool: pool, originBase: base, session: session, progress: progress)
+                    return (largeFile, ok)
+                }
+            }
+            for _ in 0..<2 { schedule(largeFile: true) }
+            let foregroundSlots = group.isEmpty ? 6 : 4
+            for _ in 0..<foregroundSlots { schedule(largeFile: false) }
+            var completed = 0
+            while let (largeFile, ok) = await group.next() {
+                if ok { completed += 1 }
+                // 单个文件失败只影响本批完成数，空出的下载位仍应接手后续文件。
+                if !Task.isCancelled { schedule(largeFile: largeFile) }
+            }
+            return completed
+        }
+    }
+
+    /// Only update the main actor at a bounded cadence. Reused disk data and
+    /// opaque system resume offsets are excluded from measured network speed.
+    private func monitor(_ meter: HotPackProgress, pool: HotPackRoutes, modules: [String: String],
+                         generation: UInt64) async {
+        var samples: [(time: Double, bytes: Int64)] = [(ProcessInfo.processInfo.systemUptime, 0)]
+        var lastPin: String?
+        while !Task.isCancelled && updateGeneration == generation && !isInstalling && updating {
+            let snap = meter.snapshot()
+            let now = ProcessInfo.processInfo.systemUptime
+            samples.append((now, snap.received))
+            while samples.count > 2 && now - samples[0].time > 2.5 { samples.removeFirst() }
+            let elapsed = now - samples[0].time
+            let speed = elapsed > 0.25 ? Double(snap.received - samples[0].bytes) / elapsed : 0
+            if speedBytesPerSec != speed { speedBytesPerSec = speed }
+            if savedBytes != snap.saved { savedBytes = snap.saved }
+            if downloadedBytes != snap.visible {
+                downloadedBytes = min(transferBytes, snap.visible)
+                progress = min(0.998, Double(downloadedBytes) / Double(max(1, transferBytes)))
+            }
+            if let name = snap.route, activeCDNName != name { activeCDNName = name }
+            if let pin = pool.selected, pin != lastPin {
+                lastPin = pin
+                UserDefaults.standard.set(pin, forKey: Self.routeKey)
+            }
+            if hasBackgroundTransfer != snap.hasBackgroundTransfer { hasBackgroundTransfer = snap.hasBackgroundTransfer }
+            if let module = snap.module, !isPausing {
+                let label = modules[module] ?? module
+                if currentModuleName != label {
+                    currentModuleName = label
+                    statusMessage = "正在下载「\(label)」"
+                }
+            }
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+        }
+    }
+
+    func startHotUpdate(modules: Set<String>? = nil, tier: String? = nil, onApplied: (() async -> Void)? = nil) {
+        guard !updating, !checking, let m = manifest else { return }
+        let resume = modules == nil && tier == nil && canResume ? transferPlan : nil
+        let chosen = modules ?? selectedModuleIds
+        let targetTier = tier ?? resume?.tier
+        let paths = targetTier.map(HotPackTransaction.tierPaths)
+        let targetFiles = pendingFiles.filter { file in
+            if let resume { return resume.paths.contains(file.path) }
+            if let paths { return file.module == "hd-meshes" && paths.contains(file.path) }
+            return chosen.contains(file.module)
+        }
+        guard !targetFiles.isEmpty else { return }
         if let paths, paths.isEmpty || !paths.isSubset(of: Set(m.files.filter { $0.module == "hd-meshes" }.map(\.path))) {
             errorMessage = "清单中没有这一档完整地图，请先刷新资源清单。"
             return
         }
-        let targetBytes = targetFiles.reduce(Int64(0)) { $0 + $1.size }
-        let total = max(1, targetBytes)
+        let targetPaths = Set(targetFiles.map(\.path))
+        let reuse = transferPlan?.paths == targetPaths && transferPlan?.tier == targetTier
+        let plan = TransferPlan(id: resume?.id ?? UUID(), manifest: m, modules: chosen, paths: targetPaths, tier: targetTier)
+        let total = targetFiles.reduce(Int64(0)) { $0 + $1.size }
         Self.excludeRootFromBackup()
+        downloadingResources = true
         updating = true
+        isPausing = false
+        isInstalling = false
         errorMessage = nil
-        progress = 0
-        downloadedBytes = 0
-        speedBytesPerSec = 0
+        transferBytes = total
+        showSaved(reuse ? savedBytes : 0)
+        selectedModuleIds = chosen
+        transferPlan = plan
         activeCDNName = ""
+        currentModuleName = ""
         rankedFastMirrors = []
-        statusMessage = "正在 256KB 实测各国内高速镜像吞吐（MB/s）…"
+        statusMessage = "正在核对暂存文件和已保存分片…"
+        let defaults = UserDefaults.standard
+        if !reuse { defaults.removeObject(forKey: Self.routeKey) }
+        let retained = defaults.string(forKey: Self.routeKey)
+        defaults.set(plan.id.uuidString, forKey: Self.runningKey)
 
-        // 优先下载轻量核心包、高精网格与 45 纪元剧本，再并行拉取 8K–16K 卫星地貌瓦片与高清音画
         let priority: [String: Int] = [
             "content": 0, "scenarios": 0, "rules": 0, "lore": 1, "catalog": 1, "world": 2,
             "hd-meshes": 2, "eras-45": 3, "encyclopedia": 4, "era-units": 5,
@@ -1629,154 +1526,80 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let queue = targetFiles.sorted {
             let pa = priority[$0.module] ?? 9, pb = priority[$1.module] ?? 9
             if pa != pb { return pa < pb }
-            return $0.size < $1.size
+            if $0.size != $1.size { return $0.size < $1.size }
+            return $0.path < $1.path
         }
         let moduleNames = Dictionary(uniqueKeysWithValues: m.modules.map { ($0.id, $0.name) })
         let base = OnlinePlatform.apiBase
-        let hasVeryLargeFiles = queue.contains { $0.size >= 10_000_000 }
-
         updateGeneration &+= 1
         let runGen = updateGeneration
 
         let newTask = Task { [weak self] in
             guard let self else { return }
-            let dlSession = self.session
-            let needed = await Task.detached(priority: .utility) {
-                Self.cleanupOrphanTempFiles()
-                return queue.reduce(Int64(0)) { sum, file in
-                    let staged = HotPackTransaction.staged(Self.rootURL, file.path)
-                    return sum + (HotPackTransaction.length(staged) == file.size ? 0 : file.size)
+            defer {
+                if self.updateGeneration == runGen {
+                    UserDefaults.standard.removeObject(forKey: Self.runningKey)
+                    self.isPausing = false
+                    self.isInstalling = false
+                    self.downloadingResources = false
+                    self.updating = false
+                    self.hasBackgroundTransfer = false
+                    self.speedBytesPerSec = 0
                 }
+            }
+            let initial = await Task.detached(priority: .utility) {
+                Self.cleanupOrphanTempFiles()
+                let persisted = (try? JSONEncoder().encode(plan).write(to: Self.planURL, options: .atomic)) != nil
+                return (Self.scan(queue), persisted)
             }.value
             guard self.updateGeneration == runGen else { return }
+            self.showSaved(initial.0.bytes)
+            guard initial.1 else {
+                self.errorMessage = "无法保存续传记录，请检查可用空间后重试。"
+                self.statusMessage = "已保留原有资源。"
+                return
+            }
+            let needed = total - initial.0.bytes
             if let freeBytes = Self.availableDiskSpaceBytes(), freeBytes < needed + 200_000_000 {
                 self.errorMessage = "空间不足，剩余 \(Self.formatBytes(freeBytes))，还需预留 \(Self.formatBytes(needed + 200_000_000))。"
                 self.statusMessage = "暂存和原有资源均已保留。"
-                self.updating = false
                 GameFeel.shared.notify(.warning)
                 return
             }
-
-            let (fastNodes, backupNodes) = await Self.raceHotCDNs(base: base)
-            let mirrorPool = HotMirrorPool(fastNodes: fastNodes, backupNodes: backupNodes)
-
-            if Task.isCancelled || self.updateGeneration != runGen {
-                if self.updateGeneration == runGen {
-                    self.updating = false
-                    self.statusMessage = "已暂停热更新（已完成部分已自动保存，随时可续传）"
-                }
-                return
-            }
-
-            self.rankedFastMirrors = fastNodes.map(\.name)
-            let routeBanner: String
-            if fastNodes.count >= 2, let lead = fastNodes.first {
-                routeBanner = "多路并发 · \(lead.name) 等 \(fastNodes.count) 节点"
-            } else {
-                routeBanner = fastNodes.first?.name ?? backupNodes.first?.name ?? "腾讯云源站专线"
-            }
-            self.activeCDNName = routeBanner
-            // 2 个大文件 × 4 路分片 = 8 并发连接（严守 httpMaximumConnectionsPerHost = 12 上限，彻底告别连接池排队与超时雪崩）
-            let maxWorkers = hasVeryLargeFiles ? 2 : 8
-            self.statusMessage = "已锁定「\(routeBanner)」，正在 \(maxWorkers) 路并发断点续传（\(Self.formatBytes(total))）…"
-
-            final class ProgressAccumulator: @unchecked Sendable {
-                private let lock = NSLock()
-                private var bytes: Int64 = 0
-                private var lastPublishAt: CFAbsoluteTime = 0
-                func add(_ delta: Int64) -> (total: Int64, shouldPublish: Bool) {
-                    lock.lock(); defer { lock.unlock() }
-                    bytes = max(0, bytes + delta)
-                    let now = CFAbsoluteTimeGetCurrent()
-                    let publish = (now - lastPublishAt) >= 0.18
-                    if publish { lastPublishAt = now }
-                    return (bytes, publish)
-                }
-                func current() -> Int64 {
-                    lock.lock(); defer { lock.unlock() }
-                    return bytes
-                }
-            }
-            let liveAcc = ProgressAccumulator()
-            let startTime = CFAbsoluteTimeGetCurrent()
-            var completedCount = 0
-            var failed = 0
-            var nextIdx = 0
-            var speedSamples: [(Double, Int64)] = [(startTime, 0)]
-
-            let publishProgress: @MainActor (Int64) -> Void = { [weak self] curBytes in
-                guard let self, self.updateGeneration == runGen else { return }
-                let clamped = min(total, max(0, curBytes))
-                self.downloadedBytes = clamped
-                self.progress = min(1.0, Double(clamped) / Double(total))
-                let now = CFAbsoluteTimeGetCurrent()
-                speedSamples.append((now, clamped))
-                while speedSamples.count > 2 && (now - speedSamples[0].0) > 3.0 {
-                    speedSamples.removeFirst()
-                }
-                let totalElapsed = max(0.12, now - startTime)
-                let avgSpeed = Double(clamped) / totalElapsed
-                let windowDt = now - speedSamples[0].0
-                let instSpeed = windowDt >= 0.3 ? Double(max(0, clamped - speedSamples[0].1)) / windowDt : avgSpeed
-                self.speedBytesPerSec = self.speedBytesPerSec > 0 ? (self.speedBytesPerSec * 0.4 + instSpeed * 0.6) : instSpeed
-                let modLabel = self.currentModuleName.isEmpty ? "真实地理与典藏包" : self.currentModuleName
-                self.statusMessage = "正在同步「\(modLabel)」· \(completedCount)/\(queue.count)"
-            }
-
-            let onBytesDelta: @Sendable (Int64) -> Void = { delta in
-                let snap = liveAcc.add(delta)
-                if snap.shouldPublish {
-                    Task { @MainActor in publishProgress(snap.total) }
-                }
-            }
-
-            await withTaskGroup(of: (HotPackFile, Bool, String?).self) { group in
-                let initial = min(maxWorkers, queue.count)
-                for _ in 0..<initial {
-                    let slot = nextIdx
-                    let f = queue[slot]
-                    nextIdx += 1
-                    group.addTask {
-                        await Self.downloadOne(f, slot: slot, pool: mirrorPool, originBase: base, session: dlSession, onBytes: onBytesDelta)
+            let missing = queue.filter { !initial.0.ready.contains($0.path) }
+            var completedCount = initial.0.ready.count
+            if let sample = missing.max(by: { $0.size < $1.size }), !Task.isCancelled {
+                self.statusMessage = retained == nil ? "正在比较本批资源的下载速度…" : "正在接续上次下载…"
+                let candidates = Self.candidateURLs(for: sample, nodes: Self.defaultHotCDNs(base: base), originBase: base)
+                let pool = await Self.preferredRoutes(for: sample, candidates: candidates, retained: retained)
+                if !Task.isCancelled {
+                    let winner = pool.next(candidates, excluding: [], range: sample.size >= 1_048_576)
+                        ?? pool.next(candidates, excluding: [], range: false)
+                    if let winner {
+                        UserDefaults.standard.set(winner.nodeId, forKey: Self.routeKey)
+                        self.activeCDNName = winner.name
+                        self.rankedFastMirrors = [winner.name]
                     }
-                }
-                for await (file, ok, usedNode) in group {
-                    if Task.isCancelled || self.updateGeneration != runGen {
-                        group.cancelAll()
-                        continue
-                    }
-                    if ok {
-                        completedCount += 1
-                        self.currentModuleName = moduleNames[file.module] ?? file.module
-                        if fastNodes.count < 2, let usedNode, !usedNode.isEmpty {
-                            self.activeCDNName = usedNode
-                        }
-                    } else {
-                        failed += 1
-                    }
-                    publishProgress(liveAcc.current())
-                    if nextIdx < queue.count && !Task.isCancelled && self.updateGeneration == runGen {
-                        let slot = nextIdx
-                        let f = queue[slot]
-                        nextIdx += 1
-                        group.addTask {
-                            await Self.downloadOne(f, slot: slot, pool: mirrorPool, originBase: base, session: dlSession, onBytes: onBytesDelta)
-                        }
-                    }
+                    let meter = HotPackProgress(saved: initial.0.bytes)
+                    self.statusMessage = "正在接收资源…"
+                    let monitor = Task { await self.monitor(meter, pool: pool, modules: moduleNames, generation: runGen) }
+                    completedCount += await Self.transfer(missing, pool: pool, base: base, session: self.session, progress: meter)
+                    monitor.cancel()
+                    self.showSaved(meter.snapshot().saved)
                 }
             }
             guard self.updateGeneration == runGen else { return }
-            defer { self.updating = false }
             if Task.isCancelled {
-                self.statusMessage = "已暂停，已校验 \(completedCount) 项。分片和暂存文件会在下次继续使用。"
+                self.statusMessage = "已暂停，保留 \(Self.formatBytes(self.savedBytes))，可继续下载。"
                 return
             }
-            guard failed == 0, completedCount == queue.count else {
-                self.errorMessage = "有 \(failed) 项未完成。已暂存 \(completedCount) 项，原有资源仍可用。"
-                self.statusMessage = "请继续下载未完成的资源。"
+            guard completedCount == queue.count else {
+                self.errorMessage = "还有 \(queue.count - completedCount) 项未完成，原有资源仍可用。"
+                self.statusMessage = "已保存 \(Self.formatBytes(self.savedBytes))，可继续下载。"
                 GameFeel.shared.notify(.warning)
                 return
             }
+            self.isInstalling = true
             self.statusMessage = "已暂存 \(completedCount) 项，正在复核并切换整批资源…"
             let changes = Dictionary(uniqueKeysWithValues: queue.map { ($0.path, $0.sha256) })
             let oldIndex = self.installedHashes
@@ -1817,6 +1640,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
             do {
                 try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+                self.forgetPlan(resetProgress: false)
                 self.reloadInstallation()
                 self.progress = 1
                 self.statusMessage = self.pendingFiles.isEmpty
@@ -1829,6 +1653,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     self.installedHashes.removeValue(forKey: failed.file.path)
                     self.saveInstalledIndex()
                     self.reloadInstallation()
+                    // A previously installed file may have decayed without a
+                    // length change. Include it in the next attempt as well.
+                    let repaired = TransferPlan(id: plan.id, manifest: m, modules: chosen,
+                                                paths: plan.paths.union([failed.file.path]), tier: targetTier)
+                    self.transferPlan = repaired
+                    self.transferBytes += failed.file.size
+                    self.showSaved(self.savedBytes)
+                    await Task.detached(priority: .utility) {
+                        try? JSONEncoder().encode(repaired).write(to: Self.planURL, options: .atomic)
+                    }.value
                 }
                 self.statusMessage = "本次未切换资源，原有版本与暂存文件已保留。"
                 if !Task.isCancelled {
@@ -1841,6 +1675,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     }
 
     func cancelHotUpdate() {
+        guard canPause else { return }
+        isPausing = true
+        UserDefaults.standard.removeObject(forKey: Self.runningKey)
+        statusMessage = "正在保存进度…"
         taskBox.cancel()
     }
 
@@ -1860,6 +1698,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             "audio-hd": "AudioHD",
         ]
         guard let folder = dirMap[moduleId] else { return }
+        forgetPlan(resetProgress: true)
         let targetDir = Self.rootURL.appendingPathComponent(folder, isDirectory: true)
         try? FileManager.default.removeItem(at: targetDir)
         let prefix = "\(folder)/"
@@ -1900,6 +1739,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         updateGeneration &+= 1
         taskBox.cancel()
+        forgetPlan(resetProgress: true)
         updating = false
         do {
             if fm.fileExists(atPath: Self.rootURL.path) { try fm.removeItem(at: Self.rootURL) }

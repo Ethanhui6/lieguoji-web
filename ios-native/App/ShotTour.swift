@@ -607,7 +607,9 @@ enum ShotTour {
         let frame = model.controller.openingFrame
         let arrival = frame.map { $0.presented ? "presented" : "gpu-completed" } ?? "timeout"
         let latency = max(0, ((frame?.timestamp ?? 0) - (model.controller.firstSubmitAt ?? 0)) * 1000)
+        let overview = model.controller.renderer?()?.portraitOverview
         let unrolled: [String: Any] = ["version": 1, "scale": reached.scale, "fit": reached.fit,
+                                       "portraitOverview": overview?.active ?? false, "nameLimit": overview?.nameLimit ?? 0,
                                        "openingEvidence": arrival, "submitToCallbackMs": latency,
                                        "seconds": -unrollStart.timeIntervalSinceNow,
                                        "passed": reached.fit > 0 && reached.scale <= reached.fit * 1.02]
@@ -615,6 +617,7 @@ enum ShotTour {
             try? data.write(to: dir.appendingPathComponent("map-unrolled.json"), options: .atomic)
         }
         await shoot("04d-map-unrolled")
+        await captureQuickWheel(model, water: true)
         model.controller.resetRequest = UUID(); await settleFlight(model.controller, after: 0.8)
         // 战争晕染（墨场）：行军、围城、守军、攻占的演示，逐帧记录与压力测量（App/WashTour.swift）。
         await washTour(model)
@@ -688,15 +691,16 @@ enum ShotTour {
     }
 
     /// 只走长按的展示与取消路径。没有挂载实际菜单时不生成合格截图。
-    @MainActor private static func captureQuickWheel(_ model: GameModel) async {
+    @MainActor private static func captureQuickWheel(_ model: GameModel, water: Bool = false) async {
         let key = "quick.radialFirst"
         let original = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.set(true, forKey: key)
         defer { UserDefaults.standard.set(original, forKey: key) }
         let controller = model.controller
-        guard controller.presentWheelProbe?() == true else { return }
+        let present = water ? controller.presentSeaWheelProbe : controller.presentWheelProbe
+        guard present?() == true else { return }
         await wait(0.48)
-        if controller.onLongPressDrag != nil { await shoot("04e-quick-wheel") }
+        if controller.onLongPressDrag != nil { await shoot(water ? "04f-sea-wheel" : "04e-quick-wheel") }
         controller.wheelGesture(.cancelled, .zero)
         await wait(0.35)
     }

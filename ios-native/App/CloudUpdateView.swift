@@ -56,7 +56,7 @@ struct HotpatchSyncBanner: View {
             let speedStr = UpdateSpeedFormat.liveBytesPerSec(hotPack.speedBytesPerSec)
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(hotPack.statusMessage.isEmpty ? "正在游戏内满速热更新…" : hotPack.statusMessage)
+                    Text(hotPack.statusMessage.isEmpty ? "正在更新游戏资源…" : hotPack.statusMessage)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink)
                         .lineLimit(1)
@@ -68,7 +68,7 @@ struct HotpatchSyncBanner: View {
                             .foregroundStyle(Theme.jade)
                             .monospacedDigit()
                     }
-                    let pct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
+                    let pct = Int(min(1.0, max(0.0, hotPack.progress)) * 100)
                     Text("\(pct)%")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.tealInk)
@@ -84,7 +84,7 @@ struct HotpatchSyncBanner: View {
     }
 }
 
-// MARK: - 「游戏内免换包资源热更新」弹窗（多源并发加速 · SHA256 增量差分 · 即时热加载生效）
+// MARK: - 游戏内免换包资源热更新
 
 struct HotUpdateSheet: View {
     @ObservedObject var hotPack: HotPackManager
@@ -96,10 +96,25 @@ struct HotUpdateSheet: View {
     }
 
     private var progressBytesText: String {
-        let selected = hotPack.selectedPendingBytes > 0 ? hotPack.selectedPendingBytes : hotPack.pendingBytes
-        let total = max(selected, hotPack.downloadedBytes)
+        let total = hotPack.transferBytes
         guard total > 0 else { return "" }
         return "\(HotPackManager.formatBytes(hotPack.downloadedBytes)) / \(HotPackManager.formatBytes(total))"
+    }
+
+    private var updateTitle: String {
+        if hotPack.isInstalling { return "正在校验并安装…" }
+        if hotPack.isPausing { return "正在保存进度…" }
+        if hotPack.updating { return "资源下载中 · \(Int(hotPack.progress * 100))%" }
+        if hotPack.checking { return "正在核对清单…" }
+        if hotPack.canResume {
+            let tier = hotPack.resumeTier.map { "\($0) 地图" } ?? "资源"
+            let remaining = max(0, hotPack.transferBytes - hotPack.savedBytes)
+            if remaining == 0 { return "继续校验并安装" }
+            return "继续下载\(tier) · 剩余 \(HotPackManager.formatBytes(remaining))"
+        }
+        let bytes = hotPack.selectedPendingBytes
+        if hotPack.selectedPendingFiles.isEmpty { return "请选择待更新模块" }
+        return "下载所选资源 · \(HotPackManager.formatBytes(bytes))"
     }
 
     var body: some View {
@@ -141,7 +156,7 @@ struct HotUpdateSheet: View {
                                         Text("加速线路")
                                             .font(Theme.caption)
                                             .foregroundStyle(Theme.ink2)
-                                        Text(hotPack.activeCDNName.isEmpty ? "多源边缘自动择优" : hotPack.activeCDNName)
+                                        Text(hotPack.activeCDNName.isEmpty ? "按实测速度选择" : hotPack.activeCDNName)
                                             .font(Theme.label)
                                             .foregroundStyle(Theme.jade)
                                             .lineLimit(1)
@@ -151,7 +166,7 @@ struct HotUpdateSheet: View {
                                         Text("校验方式")
                                             .font(Theme.caption)
                                             .foregroundStyle(Theme.ink2)
-                                        Text("多路断点续传 · SHA256 差分")
+                                        Text("断点续传 · SHA256")
                                             .font(Theme.label)
                                             .foregroundStyle(Theme.ink)
                                             .lineLimit(1)
@@ -170,7 +185,7 @@ struct HotUpdateSheet: View {
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
 
-                        // 实时满速传输仪表卡
+                        // 实际传输量和已落盘的进度分开显示。
                         if hotPack.updating || hotPack.progress > 0 || !hotPack.statusMessage.isEmpty {
                             hotDownloadTelemetryCard
                                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -193,6 +208,7 @@ struct HotUpdateSheet: View {
                                 }
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.seal)
+                                .buttonStyle(.giltSubtle)
                             }
                         }
                         .padding(.horizontal, Theme.Layout.sectionInset)
@@ -269,28 +285,23 @@ struct HotUpdateSheet: View {
 
                     VStack(spacing: 10) {
                         if hotPack.hasPendingUpdate {
-                            let targetBytes = hotPack.selectedPendingBytes > 0 ? hotPack.selectedPendingBytes : hotPack.pendingBytes
-                            let noSelection = !hotPack.selectedModuleIds.isEmpty && hotPack.selectedPendingFiles.isEmpty
-                            let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
-                            SealButton(
-                                title: hotPack.updating
-                                    ? (!speedText.isEmpty
-                                       ? "满速更新中（\(hpPct)% · \(speedText)）"
-                                       : "正在测速并下载（\(hpPct)%）…")
-                                    : (noSelection ? "请至少勾选 1 个待同步模块" : "立即满速热更新（\(HotPackManager.formatBytes(targetBytes))）"),
-                                busy: hotPack.updating,
-                                disabled: hotPack.updating || noSelection
-                            ) {
-                                hotPack.startHotUpdate(onApplied: onApplied)
+                            if !hotPack.canResume {
+                                SealButton(
+                                    title: updateTitle,
+                                    busy: hotPack.updating,
+                                    disabled: hotPack.updating || hotPack.checking || hotPack.selectedPendingFiles.isEmpty
+                                ) {
+                                    hotPack.startHotUpdate(onApplied: onApplied)
+                                }
                             }
-                        } else {
+                        } else if hotPack.manifest != nil {
                             SealButton(title: "已全部生效 · 返回游戏") {
                                 dismiss()
                             }
                         }
 
                         if hotPack.updating {
-                            EditorialTactileButton(title: "转入后台高速下载 · 先进入游戏", icon: .play, compact: false, fullWidth: true) {
+                            EditorialTactileButton(title: "收起面板，继续游戏", icon: .play, compact: false, fullWidth: true) {
                                 dismiss()
                             }
                         } else if hotPack.hasPendingUpdate {
@@ -326,8 +337,8 @@ struct HotUpdateSheet: View {
                             .foregroundStyle(Theme.tealInk)
                             .monospacedDigit()
                     } else {
-                        let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
-                        Text(hotPack.progress >= 1 ? "同步完成" : "\(hpPct)%")
+                        let hpPct = Int(min(1.0, max(0.0, hotPack.progress)) * 100)
+                        Text(hotPack.isInstalling ? "校验中" : hotPack.progress >= 1 ? "同步完成" : "\(hpPct)%")
                             .font(Theme.serif(17))
                             .foregroundStyle(hotPack.progress >= 1 ? Theme.jade : Theme.ink)
                             .monospacedDigit()
@@ -339,7 +350,7 @@ struct HotUpdateSheet: View {
                             .monospacedDigit()
                     }
                     Spacer(minLength: 6)
-                    if hotPack.updating {
+                    if hotPack.canPause {
                         Button {
                             GameFeel.shared.tap()
                             hotPack.cancelHotUpdate()
@@ -348,7 +359,7 @@ struct HotUpdateSheet: View {
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.tealInk)
                                 .padding(.horizontal, 10)
-                                .frame(minHeight: 34)
+                                .frame(minHeight: 44)
                                 .background(Theme.tealInk.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
@@ -360,8 +371,29 @@ struct HotUpdateSheet: View {
                 }
 
                 SongProgressRibbon(progress: hotPack.progress)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("资源下载进度")
+                    .accessibilityValue("\(Int(hotPack.progress * 100))%，\(progressBytesText)")
 
                 VStack(alignment: .leading, spacing: 5) {
+                    if hotPack.canResume {
+                        SealButton(title: updateTitle, disabled: hotPack.checking) {
+                            hotPack.startHotUpdate(onApplied: onApplied)
+                        }
+                    } else if hotPack.canPause {
+                        Text(hotPack.hasBackgroundTransfer
+                             ? "大文件可由系统在后台下载。请勿从多任务界面划掉游戏。"
+                             : "收起面板后可继续游戏。若离开应用，未完成的内容会在返回时接续。")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if hotPack.savedBytes > 0 {
+                            Text("已保存 \(HotPackManager.formatBytes(hotPack.savedBytes))")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .monospacedDigit()
+                        }
+                    }
                     if !hotPack.activeCDNName.isEmpty {
                         HStack(spacing: 6) {
                             Text(hotPack.activeCDNName)
@@ -464,7 +496,7 @@ struct HotUpdateSheet: View {
     }
 }
 
-// MARK: - 客户端内核版本更新弹窗（多源并发满速分块下载 · 实时速率仪表 · 多版本更新志）
+// MARK: - 客户端更新、线路选择与版本记录
 
 struct CloudUpdateSheet: View {
     @ObservedObject var platform: OnlinePlatform
@@ -502,7 +534,8 @@ struct CloudUpdateSheet: View {
                         versionHeroCard(info)
                             .padding(.horizontal, Theme.Layout.pageInset)
 
-                        IPATransferCard(platform: platform, preferredMirrorURL: selectedMirrorURL)
+                        IPATransferCard(platform: platform, preferredMirrorURL: selectedMirrorURL,
+                                        onMinimize: info.forceUpdate ? nil : { dismiss() })
                             .padding(.horizontal, Theme.Layout.pageInset)
 
                         // 多节点实时测速与一键切换矩阵
@@ -635,9 +668,11 @@ struct CloudUpdateSheet: View {
                 }
                 .scrollIndicators(.hidden)
                 .background(MemorialPaper().ignoresSafeArea())
-                .task {
+                .onAppear {
+                    platform.ipaSheetVisible = true
                     syncDefaultSelectedMirror()
                 }
+                .onDisappear { platform.ipaSheetVisible = false }
                 .task(id: source) {
                     let next = await Task.detached(priority: .utility) {
                         ReleaseLedger.merge(local: ReleaseLedger.notes, cloud: source.cloud)
@@ -727,7 +762,7 @@ struct CloudUpdateSheet: View {
                     }
                     Spacer(minLength: 6)
                     VStack(alignment: .trailing, spacing: 3) {
-                        PaperTag(text: "多源并发加速", color: Theme.jade, size: 10.5)
+                        PaperTag(text: "后台可下载", color: Theme.jade, size: 10.5)
                         Text(String(format: "%.1f MB · Build %d", info.ipaSizeMB, info.latestBuild))
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
@@ -886,7 +921,7 @@ struct CloudUpdateSheet: View {
            platform.mirrorResults.contains(where: { $0.url == cur && $0.ok }) {
             return
         }
-        selectedMirrorURL = platform.mirrorResults.first(where: { $0.ok })?.url
+        selectedMirrorURL = nil
     }
 
     private func bestCopyLink(for info: AppUpdateInfo) -> String {
@@ -909,6 +944,7 @@ struct IPATransferCard: View {
     @ObservedObject var platform: OnlinePlatform
     var preferredMirrorURL: String? = nil
     var onOpenDetails: (() -> Void)? = nil
+    var onMinimize: (() -> Void)? = nil
     @AppStorage("updates.ipa.cellular") private var cellular = true
     @State private var deleting: IPAStore.Entry?
     @State private var storage = false
@@ -930,8 +966,10 @@ struct IPATransferCard: View {
     }
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
     private var counter: String {
-        let remaining = max(0, status.total - status.committed)
-        var summary = "已核对 \(size(status.committed)) / \(size(status.total))"
+        let received = min(status.total, max(status.received, status.committed))
+        let remaining = max(0, status.total - received)
+        let label = received > status.committed ? "已接收" : "已核对"
+        var summary = "\(label) \(size(received)) / \(size(status.total))"
         if platform.downloadingIPA && platform.downloadSpeedMBs >= 0.05 {
             summary += String(format: " · %.1f MB/s", platform.downloadSpeedMBs)
             let seconds = Int(Double(remaining) / 1_048_576 / platform.downloadSpeedMBs)
@@ -969,8 +1007,18 @@ struct IPATransferCard: View {
                 }
                 if platform.downloadingIPA {
                     if !status.verifying {
-                        Button(platform.pausingIPA ? "正在暂停…" : "暂停下载") { platform.pauseIPADownload() }
-                            .buttonStyle(.giltStandard).disabled(platform.pausingIPA)
+                        HStack(spacing: 10) {
+                            Button(platform.pausingIPA ? "正在暂停…" : "暂停下载") { platform.pauseIPADownload() }
+                                .buttonStyle(.giltStandard).disabled(platform.pausingIPA)
+                            if let onMinimize, !platform.pausingIPA {
+                                Button("收起并继续", action: onMinimize).buttonStyle(.giltSubtle)
+                            }
+                        }
+                        if !platform.pausingIPA {
+                            Text("切到后台后由系统安排下载。请勿从多任务界面划掉游戏。")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     if !platform.activeDownloadNode.isEmpty {
                         Text(platform.activeDownloadNode).font(Theme.caption).foregroundStyle(Theme.ink2)

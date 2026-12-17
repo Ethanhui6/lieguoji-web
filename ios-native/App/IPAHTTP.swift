@@ -32,11 +32,13 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         }
     }
 
+    private let cellular: Bool
     private let lock = NSLock()
     private var pending: [Int: Request] = [:]
     private var session: URLSession!
 
     init(cellular: Bool) {
+        self.cellular = cellular
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.allowsCellularAccess = cellular
@@ -47,6 +49,28 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func finish() { session.invalidateAndCancel() }
+
+    func downloadPiece(url: URL, piece: IPAPiece, ifRange: String?, digest: String) async throws -> Reply {
+        #if os(iOS)
+        let start = ProcessInfo.processInfo.systemUptime
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 22)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("bytes=\(piece.start)-\(piece.end)", forHTTPHeaderField: "Range")
+        if let ifRange { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
+        request.allowsCellularAccess = cellular
+        let id = "ipa|\(digest)|\(url.absoluteString)"
+        let (file, http) = try await BackgroundTransfer.shared.download(request, id: id, maximumBytes: piece.length)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Task.checkCancellation()
+        guard http.statusCode == 206, IPADownloadJournal.regularSize(file) == piece.length else {
+            throw IPATransferError.incorrectRange
+        }
+        return Reply(response: http, data: try Data(contentsOf: file, options: .mappedIfSafe),
+                     latency: 0, duration: ProcessInfo.processInfo.systemUptime - start)
+        #else
+        return try await read(url: url, piece: piece, ifRange: ifRange)
+        #endif
+    }
 
     func read(url: URL, piece: IPAPiece, probe: Bool = false, ifRange: String? = nil) async throws -> Reply {
         try Task.checkCancellation()

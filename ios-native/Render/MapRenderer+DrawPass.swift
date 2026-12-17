@@ -255,8 +255,8 @@ extension MapRenderer {
 
         // v14.0.0/v16.4.0：每帧动画态按 VSync 实时推进 120Hz 路径航位推演/单调三次 Hermite；若平移动态移出视锥裁剪安全区亦立即补齐可见军团！
         if showArmies && !armySprites.isEmpty {
-            if !cityMarches.isEmpty && formationBasis != camera.basis { armyFramePending = true }
-            if !gangways.isEmpty && (gangwayBasis != camera.basis || gangwayScale != camera.scale) {
+            if !portraitOverview.active && !cityMarches.isEmpty && formationBasis != camera.basis { armyFramePending = true }
+            if !portraitOverview.active && !gangways.isEmpty && (gangwayBasis != camera.basis || gangwayScale != camera.scale) {
                 armyFramePending = true
             }
             let needsFrustumRefill: Bool = {
@@ -576,7 +576,7 @@ extension MapRenderer {
 
             // 3. 接战留淡墨，停战收墨。只有易主才铺国色。
             if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
-            if stage >= 1 && (display.battleGround ?? true) && fills == nil {
+            if !portraitOverview.active && stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()
                 drawWashes(encoder, &u, command: buffer, visibleRect: detailWorldRect, cull: zoomCull)
                 if marchInk.active {
@@ -601,7 +601,7 @@ extension MapRenderer {
             }
 
             // 4. 矢量图层（空间分块近景视口裁剪 + 1 指令 colorFragment / flatFragment）
-            if display.provinceLines { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
+            if display.provinceLines && !portraitOverview.active { borderSdfChunked(provinceLines, alpha: ramp(0.71)) }
             if let rivers, rivers.count > 0, stage > 0.18 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
@@ -640,10 +640,10 @@ extension MapRenderer {
                 u.alpha = 1
             }
             if stage > 0.18 { colored(extraRivers, alpha: ramp(0.18)) }
-            if display.seaRoutes {
+            if display.seaRoutes && !portraitOverview.active {
                 cartographicStrokes(seaLanes,alpha:ramp(0.7)*0.74,cap:2.0)
             }
-            if let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
+            if !portraitOverview.active, let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
                 let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42
                 borderSdf(sFlow, alpha: flowAlpha)
                 strategicFlowPool.recordRead(in: buffer)
@@ -661,7 +661,7 @@ extension MapRenderer {
             if maritimeOverlay != nil { maritimeFillPool.recordRead(in: buffer) }
             if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
             if display.gridLines == true && stage >= 1 { colored(gridLines) }
-            let chart = display.mapDetail ?? true
+            let chart = !portraitOverview.active && (display.mapDetail ?? true)
             if chart { colored(ornaments, alpha: ramp(0.44), detail: ornamentPass) }
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01, let fine = fineDetail {
@@ -707,7 +707,7 @@ extension MapRenderer {
                 encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
-            if display.cityIcons {
+            if display.cityIcons && !portraitOverview.active {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {
                     colored(icons, alpha: ramp(0.85))

@@ -76,6 +76,7 @@ import LieguojiCore
             cameraScale = nil
             cameraInFlight = nil
             presentWheelProbe = nil
+            presentSeaWheelProbe = nil
             nameFrame = nil
             renderer = nil
             onLensFrame = nil
@@ -177,6 +178,7 @@ import LieguojiCore
     }
     /// 截图验收在当前可见地块走实际选点和开轮盘路径，随后直接取消。
     var presentWheelProbe: (() -> Bool)?
+    var presentSeaWheelProbe: (() -> Bool)?
     /// CI 测量：当前的地图渲染器。
     var renderer: (() -> MapRenderer?)?
     var onLensFrame: ((CGRect?) -> Void)?
@@ -342,8 +344,8 @@ import LieguojiCore
     enum LongPressPhase {
         case began, changed, ended, cancelled
     }
-    /// 长按地图: the province and the finger's place in the view.
-    var onLongPress: ((Int, CGPoint, SIMD2<Double>) -> Void)?
+    /// 地块和军标都来自触点对应的地图，拖动只选择命令，不改写落点。
+    var onLongPress: ((MapQuickPress) -> Void)?
     /// 长按不松手连续拖动轨迹回调。
     var onLongPressDrag: ((LongPressPhase, CGPoint) -> Void)?
     // SwiftUI may mount the wheel a frame after UIKit recognizes the hold. Preserve

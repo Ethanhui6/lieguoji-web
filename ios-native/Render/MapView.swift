@@ -608,7 +608,8 @@ struct MapView: UIViewRepresentable {
                 }
             }
             controller.onHits = { [weak self] hits in
-                guard let self, self.worldID == self.controller.activeWorldID, self.controller.play.showBattleFloats, !self.controller.sheetOpen else { return }
+                guard let self, self.worldID == self.controller.activeWorldID, self.controller.play.showBattleFloats,
+                      !self.controller.sheetOpen, self.renderer?.portraitOverview.active != true else { return }
                 for h in hits {
                     self.effects.float(h.text, worldX: Double(h.x), worldY: Double(h.y), naval: h.naval)
                 }
@@ -626,6 +627,24 @@ struct MapView: UIViewRepresentable {
                 guard let self, let renderer = self.renderer else { return (0, 0) }
                 return (renderer.camera.scale, self.bounds.lowerBound)
             }
+            controller.presentSeaWheelProbe = { [weak self] in
+                guard let self, self.worldID == self.controller.activeWorldID else { return false }
+                let vp = self.viewport
+                // Prefer open water by a side edge. Project through the live camera and
+                // perform real hit testing, including the phone overview exceptions.
+                for inset in [0.08, 0.14, 0.22, 0.32, 0.42] {
+                    for fraction in [inset, 1 - inset] {
+                        for row in [0, 1, -1, 2, -2, 3, -3, 4, -4] {
+                            let point = CGPoint(x: vp.width * fraction, y: vp.height * (0.5 + Double(row) * 0.05))
+                            guard let press = self.capturePress(at: point), press.land == nil,
+                                  press.harbour == nil, press.nearby == nil,
+                                  self.pressProvince(press) == nil else { continue }
+                            return self.openWheel(press, province: nil)
+                        }
+                    }
+                }
+                return false
+            }
             controller.presentWheelProbe = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return false }
                 let vp = self.viewport
@@ -635,11 +654,12 @@ struct MapView: UIViewRepresentable {
                         for col in -ring...ring where max(abs(row), abs(col)) == ring {
                             let p = CGPoint(x: vp.width * (0.5 + Double(col) * 0.04),
                                             y: vp.height * (0.5 + Double(row) * 0.04))
-                            guard let press = self.capturePress(at:p),
+                            guard let press = self.capturePress(at:p), press.land != nil,
+                                  press.harbour == nil, press.nearby == nil,
                                   let province = self.pressProvince(press),
                                   self.map.meta.provinces.indices.contains(province),
                                   self.map.meta.provinces[province].nation >= 0 else { continue }
-                            return self.openWheel(press.origin, province: province)
+                            return self.openWheel(press, province: province)
                         }
                     }
                 }
@@ -1060,6 +1080,29 @@ struct MapView: UIViewRepresentable {
             }
             return false
         }
+        // 只在换档时清理旧命中和动画。专题、编辑、框选或指定目标时仍须看见完整布局。
+        private func syncOverview(_ renderer: MapRenderer, size: CGSize) -> Bool {
+            let inspecting = controller.editorMap != nil || controller.replayLocked || controller.mode != .political ||
+                !controller.viewKey.isEmpty || controller.viewFills != nil || controller.viewLabels != nil ||
+                controller.display.legendDensity == "detailed" || controller.display.aiDebugOverlay == true ||
+                controller.boxSelecting || controller.marchingFleet != nil || controller.marchingArmy != nil ||
+                controller.pickPrompt != nil || controller.placingArmy
+            let next = renderer.portraitOverview.resolved(width: Double(size.width), height: Double(size.height),
+                mapWidth: mapSize.width, mapHeight: mapSize.height, scale: renderer.camera.scale,
+                inspecting: inspecting, minimal: controller.display.legendDensity == "minimal")
+            guard next != renderer.portraitOverview else { return false }
+            renderer.portraitOverview = next
+            labels?.portraitOverview = next
+            floats.isHidden = next.active
+            effects.showCombatStatus = !next.active && (controller.replayLocked ? controller.replayShowFX : controller.play.showArmies)
+            effects.showArrows = !next.active && shownWarArrows
+            installGPUCombat(renderer)
+            layoutBattleEffects(camera: renderer.camera, viewport: size, changed: true)
+            overlayAnchorCamera = nil
+            lastOverlayCamera = nil
+            needsFullLabelUpdate = true
+            return true
+        }
         private func installGPUCombat(_ renderer: MapRenderer) {
             var source = shownEffects
             if !effects.showWarSmoke { source.battles = [] }
@@ -1068,7 +1111,7 @@ struct MapView: UIViewRepresentable {
             let frame = combatLens.install(source, encircled: controller.encircledPoints,
                 camera: renderer.camera, viewport: mtk?.bounds.size ?? .zero,
                 enabled: shownBattleFX && effects.showCombatStatus)
-            renderer.setGPUWarFrame(frame, arrows: shownWarArrows ? shownEffects.arrows : [])
+            renderer.setGPUWarFrame(frame, arrows: shownWarArrows && !renderer.portraitOverview.active ? shownEffects.arrows : [])
         }
         private func layoutBattleEffects(camera: MapCamera, viewport: CGSize, changed: Bool = false) {
             // Reposition before selection so a deferred update uses the camera
@@ -1078,7 +1121,7 @@ struct MapView: UIViewRepresentable {
             let localized = !shownEffects.battles.isEmpty || !shownEffects.sieges.isEmpty ||
                 !shownEffects.blockades.isEmpty || !shownEffects.landings.isEmpty ||
                 (shownWarArrows && !EffectsView.useMetalCoreFX && !shownEffects.arrows.isEmpty)
-            if changed || (localized && needsBattleSelection(camera: camera, viewport: viewport)) {
+            if changed || (effects.showCombatStatus && localized && needsBattleSelection(camera: camera, viewport: viewport)) {
                 effects.set(shownEffects)
                 battleViewport = (camera, viewport)
             }
@@ -1145,6 +1188,7 @@ struct MapView: UIViewRepresentable {
             let vpSize = mtk.bounds.size
             guard vpSize.width.isFinite, vpSize.height.isFinite, vpSize.width > 0, vpSize.height > 0 else { return }
             let clamped = renderer.camera
+            let changedOverview = !mapFrozenForSheet && syncOverview(renderer, size: vpSize)
             // The overlay canvas may be moving as a single layer. Metal still follows this frame's camera.
             if !mapFrozenForSheet, let next = combatLens.move(camera: clamped, viewport: vpSize) {
                 renderer.setGPUEffects(next.effects, encircledPoints: next.encircled)
@@ -1160,7 +1204,9 @@ struct MapView: UIViewRepresentable {
             labels?.setInteracting(fastGesture)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            applyOverlays(skipLabels: skipLabels, purePan: purePan, fastGesture: fastGesture, camera: clamped, viewport: vpSize, clipRect: clipRect, fullBounds: fullBounds)
+            applyOverlays(skipLabels: skipLabels && !changedOverview, purePan: purePan && !changedOverview,
+                          fastGesture: fastGesture && !changedOverview, camera: clamped, viewport: vpSize,
+                          clipRect: clipRect, fullBounds: fullBounds)
             if wantsAtomicDraw {
                 if mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = false }
                 if !mtk.presentsWithTransaction { mtk.presentsWithTransaction = true }
@@ -1310,7 +1356,11 @@ struct MapView: UIViewRepresentable {
             if troops.alpha != 1 { troops.alpha = 1 }
             if troops.isHidden { troops.isHidden = false }
             _ = fastPan
-            troops.update(renderer.placedSprites(), camera: renderer.camera, viewport: mtk.bounds.size, spread: renderer.spread)
+            let placed = renderer.placedSprites()
+            let visible = renderer.portraitOverview.active ? placed.filter {
+                PortraitMapOverview.keepsMarker(selected: $0.sprite.selected, manual: $0.sprite.manual, watched: $0.sprite.watched)
+            } : placed
+            troops.update(visible, camera: renderer.camera, viewport: mtk.bounds.size, spread: renderer.spread)
         }
         private var camera: MapCamera { renderer?.camera ?? MapCamera(centerX: 0, centerY: 0, scale: 1) }
 
@@ -1600,23 +1650,49 @@ struct MapView: UIViewRepresentable {
             }
             return snapshot
         }
-        private typealias Press = (origin: MapPressAnchor, inspection: SettlementLayout.Inspection)
+        private struct Press {
+            let origin: MapPressAnchor
+            let inspection: SettlementLayout.Inspection
+            let land: Int?
+            let nearby: NearbyUnits?
+            let harbour: HarbourAnchor?
+        }
         private var pressStart: Press?
         private func capturePress(at point: CGPoint) -> Press? {
+            guard worldID == controller.activeWorldID, controller.interactive, !controller.replayLocked,
+                  canInspectMap, controller.marchingFleet == nil, controller.onLongPress != nil else { return nil }
             let inspection = settlementInspection
             guard let origin = MapPressAnchor(screen:point,camera:inspection.camera,viewport:viewport) else { return nil }
-            return (origin,inspection)
+            let w = origin.world
+            guard w.x >= 0, w.y >= 0, w.x < Double(map.width), w.y < Double(map.height) else { return nil }
+            // 图框内没有命中地块的水面也能标注、移近和查港。
+            let land = picker.cell(atX: Float(w.x), y: Float(w.y)).flatMap { cell -> Int? in
+                guard map.province.indices.contains(cell), map.isLand(cell) else { return nil }
+                return Int(map.province[cell])
+            }
+            // 只在触下时命中一次，等待长按成立期间驶过此处的另一支部队不能替换原目标。
+            let harbour = renderer?.renderedHarbour(at: point, overLand: land != nil)
+            var nearby: NearbyUnits?
+            if controller.armies != nil, let renderer {
+                let hits = renderer.renderedTroopGroup(at: point) ?? renderer.renderedArmies(at: point)
+                if !hits.isEmpty { nearby = NearbyUnits(world: worldID, sprites: hits, harbour: harbour) }
+            }
+            return Press(origin: origin, inspection: inspection, land: land, nearby: nearby, harbour: harbour)
         }
         private func pressProvince(_ press: Press) -> Int? {
             guard worldID == controller.activeWorldID else { return nil }
-            return press.inspection.pressProvince(at:SIMD2<Float>(press.origin.world),map:map,picker:picker)
+            // 即使按下与长按识别之间切入远景，也不让上一帧的城标抢走水面落点。
+            if press.land == nil && (!controller.display.cityIcons || renderer?.portraitOverview.active == true) { return nil }
+            return press.inspection.pressProvince(at: SIMD2<Float>(press.origin.world), map: map, picker: picker)
         }
-        private func openWheel(_ origin: MapPressAnchor, province: Int) -> Bool {
-            guard controller.interactive, !controller.replayLocked, controller.pickPrompt == nil,
-                  controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil,
-                  !controller.boxSelecting, !controller.terrainBrush, let open = controller.onLongPress else { return false }
-            open(province, origin.screen, origin.world)
-            controller.wheelGesture(.began, origin.screen)
+        private func openWheel(_ press: Press, province: Int?) -> Bool {
+            guard worldID == controller.activeWorldID, controller.interactive, !controller.replayLocked,
+                  canInspectMap, controller.marchingFleet == nil, let open = controller.onLongPress else { return false }
+            let target = press.harbour?.province ?? province
+            open(MapQuickPress(worldID: worldID, province: target, point: press.origin.screen, world: press.origin.world,
+                               water: press.land == nil, canDeploy: target != nil && target == press.land,
+                               nearby: press.nearby, harbour: press.harbour))
+            controller.wheelGesture(.began, press.origin.screen)
             return true
         }
         @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
@@ -1625,13 +1701,12 @@ struct MapView: UIViewRepresentable {
             switch g.state {
             case .began:
                 defer { pressStart = nil }
-                guard let press = pressStart, let province = pressProvince(press),
-                      openWheel(press.origin, province: province) else { return }
+                guard let press = pressStart, openWheel(press, province: pressProvince(press)) else { return }
                 pressing = true
                 if p.x.isFinite && p.y.isFinite && hypot(p.x - press.origin.screen.x, p.y - press.origin.screen.y) > 2 {
                     controller.wheelGesture(.changed, p)
                 }
-                impact.impactOccurred(intensity: 0.85)
+                if GameFeel.shared.haptics { impact.impactOccurred(intensity: 0.85) }
             case .changed:
                 guard pressing, p.x.isFinite && p.y.isFinite else { return }
                 controller.wheelGesture(.changed, p)
@@ -1709,7 +1784,7 @@ struct MapView: UIViewRepresentable {
             // 2) 若在缩远视图点中大型邻国，但距袖珍飞地（全国 ≤ 2 州）州心不足 11pt，则优先命中该袖珍飞地。
             // 新图的指令落在原坐标。仅在查看远景时为近岸小岛扩大点选范围。
             let regional = map.meta.regionalMapRegion != nil
-            let permitSnap = !regional || (canInspect && controller.marchingFleet == nil)
+            let permitSnap = renderer?.portraitOverview.active != true && (!regional || (canInspect && controller.marchingFleet == nil))
             if permitSnap && cityHit == nil && !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
                 let shoreRadius = regional ? camera.regionalShorePickRadius : 20.0
                 if province == nil && shoreRadius > 0 {
@@ -2168,6 +2243,10 @@ struct MapView: UIViewRepresentable {
             }
             lastUnitRoot = UnitArt.hotPackEraUnitsRoot
             var dirty = false
+            if let renderer, let mtk, syncOverview(renderer, size: mtk.bounds.size) {
+                syncPresentCameraFrame(skipLabels: false)
+                dirty = true
+            }
             renderer?.metalLabels?.setHistoricalYear(controller.regionalLabelYear)
             labels?.setHistoricalYear(controller.regionalLabelYear)
             if let renderer, renderer.seasonPhase != controller.seasonPhase {
@@ -2384,7 +2463,8 @@ struct MapView: UIViewRepresentable {
             }
             let reducedFX = controller.display.reducedMapFX ?? false
             let reduceMotion = UIAccessibility.isReduceMotionEnabled
-            let wantCombatStatus = controller.replayLocked ? controller.replayShowFX : controller.play.showArmies
+            let wantCombatStatus = renderer?.portraitOverview.active != true &&
+                (controller.replayLocked ? controller.replayShowFX : controller.play.showArmies)
             let wantBattleFX = !reduceMotion && !reducedFX && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
             let wantAmbientFX = !reducedFX && (controller.display.ambientMapFX ?? true)
             let wantWarArrows = !reduceMotion && !reducedFX && (controller.replayLocked ? controller.replayShowFX : controller.play.warArrows)
@@ -2400,7 +2480,7 @@ struct MapView: UIViewRepresentable {
                     shownWarArrows = wantWarArrows
                     shownBattleFX = wantBattleFX
                     effects.showCombatStatus = wantCombatStatus
-                    effects.showArrows = wantWarArrows
+                    effects.showArrows = renderer?.portraitOverview.active != true && wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
                     // A display change below installs the same frame after applying its visibility switches.
                     if let renderer, renderer.display == controller.display {
@@ -2456,7 +2536,7 @@ struct MapView: UIViewRepresentable {
                 if renderer.showArmies != wantArmies || renderer.iconScale != Float(controller.play.iconScale) { dirty = true }
                 renderer.showArmies = wantArmies
                 renderer.iconScale = Float(controller.play.iconScale)
-                effects.showArrows = controller.play.warArrows || controller.replayLocked
+                effects.showArrows = !renderer.portraitOverview.active && (controller.play.warArrows || controller.replayLocked)
                 troops.iconScale = controller.play.iconScale
                 if !controller.sheetOpen && !mapFrozenForSheet && link == nil {
                     mtk?.preferredFramesPerSecond = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))

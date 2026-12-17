@@ -11,11 +11,11 @@ enum Panel: Identifiable, Equatable {
         default: return false
         }
     }
-    case editor, quick(Int, SIMD2<Double>), province(Int, focus: ProvinceBattleFocus? = nil), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
+    case editor, quick(Int, SIMD2<Double>, canDeploy: Bool), province(Int, focus: ProvinceBattleFocus? = nil), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
     var id: String {
         switch self {
         case .editor: return "editor"
-        case .quick(let p, _): return "q\(p)"
+        case .quick(let p, _, _): return "q\(p)"
         case .province(let p, let focus): return focus == nil ? "p\(p)" : "battle\(p)"
         case .army(let a): return "a\(a)"
         case .fleet(let f): return "f\(f)"
@@ -157,8 +157,7 @@ struct GameView: View {
     @Environment(\.verticalSizeClass) private var verticalClass
     /// 横屏 on a phone: its own layout (a rail down the left, pages beside the map).
     private var landscape: Bool { verticalClass == .compact }
-    @State private var ripple: CGPoint?
-    @State private var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
+    @State private var radialWheel: MapQuickPress?
     @AppStorage("quick.radialFirst") private var radialWheelFirst: Bool = true
     /// 入场: the controls settle in a moment after the map is whole.
     @State private var entered = false
@@ -227,7 +226,7 @@ struct GameView: View {
                 controller.selectedFleetId = current.fleet.id
                 controller.marchingFleet = current.index
                 panel = nil
-                say("点选地图上本国的港口州郡")
+                say("点选地图上的目标港口")
             },
             paintNation: { n in
                 controller.placingArmy = false
@@ -298,7 +297,6 @@ struct GameView: View {
                 marchRetreat: $marchRetreat,
                 rtsDefend: $rtsDefend,
                 legendMenu: $legendMenu,
-                ripple: ripple,
                 radialWheel: $radialWheel,
                 toast: $toast,
                 toastSerial: toastSerial,
@@ -338,7 +336,7 @@ struct GameView: View {
                 // Ask MapView once, after release. Its camera test keeps a
                 // visible selection stationary and ignores active map drags.
                 switch panel {
-                case .province(let p, _), .quick(let p, _):
+                case .province(let p, _), .quick(let p, _, _):
                     controller.panAboveSheetIfNeeded(province: p)
                 default: break
                 }
@@ -367,7 +365,6 @@ struct GameView: View {
             viewsOpen: $viewsOpen,
             weatherDrawerOpen: $weatherDrawerOpen,
             sheetDetent: $sheetDetent,
-            ripple: $ripple,
             radialWheel: $radialWheel,
             radialWheelFirst: radialWheelFirst,
             marchRetreat: $marchRetreat,
@@ -760,8 +757,7 @@ private struct GameRootStage: View {
     @Binding var marchRetreat: Bool
     @Binding var rtsDefend: Bool
     @Binding var legendMenu: PressMenu?
-    let ripple: CGPoint?
-    @Binding var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
+    @Binding var radialWheel: MapQuickPress?
     @Binding var toast: String?
     let toastSerial: Int
     let tabMarker: Namespace.ID
@@ -827,28 +823,24 @@ private struct GameRootStage: View {
             .animation(reduceMotion ? GiltMotion.fade : Motion.panel, value: sideKey != nil)
         }
         .overlay {
-            if let ripple {
-                PressRipple().position(ripple).ignoresSafeArea()
-            }
-            if let rw = radialWheel {
+            if let rw = radialWheel, rw.worldID == model.worldID, !model.replayActive {
                 MapRadialQuickOverlay(
                     model: model,
                     controller: controller,
-                    province: rw.province,
-                    anchor: rw.point,
-                    world: rw.world,
+                    press: rw,
                     canvasSize: size,
-                    onOpenQuickSheet: { p in show(.quick(p, rw.world)) },
-                    onOpenProvince: { p in show(.province(p)) },
-                    onOpenNation: { n in show(.nation(n)) },
-                    say: actions.say,
-                    onDismiss: { radialWheel = nil }
+                    actions: actions,
+                    show: show,
+                    onDismiss: { if radialWheel?.id == rw.id { radialWheel = nil } }
                 )
+                .id(rw.id)
             }
         }
+        .onChange(of: model.worldID) { _, _ in radialWheel = nil }
+        .onChange(of: model.replayActive) { _, active in if active { radialWheel = nil } }
         .overlay(alignment: .bottom) {
             GameToastOverlay(
-                toast: toast,
+                toast: radialWheel == nil ? toast : nil,
                 toastSerial: toastSerial,
                 landscape: landscape,
                 hasPanel: panel != nil,
@@ -1597,11 +1589,12 @@ private struct GameEntityPanelRouter: View {
 
     var body: some View {
         switch panel {
-        case .quick(let p, let world):
+        case .quick(let p, let world, let canDeploy):
             ProvinceQuickSheet(
                 model: model,
                 province: p,
                 world: world,
+                canDeploy: canDeploy,
                 openProvince: { actions.open(.province(p)) },
                 openNearbySeat: openNearbySeat,
                 openNation: { n in actions.open(.nation(n)) },
@@ -1789,8 +1782,7 @@ private struct GameLifecycleModifier: ViewModifier {
     @Binding var viewsOpen: Bool
     @Binding var weatherDrawerOpen: Bool
     @Binding var sheetDetent: PresentationDetent
-    @Binding var ripple: CGPoint?
-    @Binding var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
+    @Binding var radialWheel: MapQuickPress?
     let radialWheelFirst: Bool
     @Binding var marchRetreat: Bool
     @Binding var rtsDefend: Bool
@@ -1799,7 +1791,6 @@ private struct GameLifecycleModifier: ViewModifier {
     let handlePanelChange: (Panel?) -> Void
     let syncSheetFocusInsets: (Panel?) -> Void
 
-    @State private var rippleTask: Task<Void, Never>?
     @State private var pendingMarch: UUID?
     @State private var pendingSailing: UUID?
 
@@ -1823,8 +1814,7 @@ private struct GameLifecycleModifier: ViewModifier {
     }
 
     private func teardownMapHandlers() {
-        rippleTask?.cancel()
-        rippleTask = nil
+        radialWheel = nil
         controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         controller.onMapTap = nil
         controller.onGroupTarget = nil
@@ -1877,21 +1867,19 @@ private struct GameLifecycleModifier: ViewModifier {
                 model.refreshArmies()
             }
         }
-        controller.onLongPress = { province, point, world in
-            rippleTask?.cancel()
+        controller.onLongPress = { press in
+            guard press.worldID == model.worldID, !model.replayActive else { return }
             let useRadial = (UserDefaults.standard.object(forKey: "quick.radialFirst") as? Bool) ?? radialWheelFirst
-            if useRadial {
-                // v39.2.6：零额外延迟即时绽放，手指按住不松即可立刻向四周拖动扫选。
-                ripple = nil
-                radialWheel = (province, point, world)
+            if !useRadial, let province = press.province, press.nearby == nil, press.harbour == nil {
+                show(.quick(province, press.world, canDeploy: press.canDeploy))
             } else {
-                ripple = point
-                rippleTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 160_000_000)
-                    guard !Task.isCancelled else { return }
-                    ripple = nil
-                    show(.quick(province, world))
-                }
+                // 原生抽屉在地图浮层上方。先收起旧页，让下缘扇区和新选择器都可操作。
+                if panel != nil { panel = nil }
+                if viewsOpen { viewsOpen = false }
+                if weatherDrawerOpen { weatherDrawerOpen = false }
+                var context = press
+                context.listOnly = !useRadial
+                radialWheel = context
             }
         }
         controller.onPaint = { province, world in
@@ -2033,8 +2021,10 @@ private struct GameSelectionModifier: ViewModifier {
                         // v38.0.1 防误触微操：点选军团展开底部指挥条供检视，不再默认立刻激活地图下一点即发兵，
                         // 防止玩家点军团查看兵力后误触邻省导致主力调头乱跑（需在指挥条轻点「行军」或「撤退」）。
                         controller.selectedProvince = nil
-                        marchRetreat = false
-                        controller.marchingArmy = nil
+                        if controller.marchingArmy != army {
+                            marchRetreat = false
+                            controller.marchingArmy = nil
+                        }
                     } else if case .army = panel {
                         // 已在军团详情页内切换
                     } else {
@@ -2061,7 +2051,7 @@ private struct GameSelectionModifier: ViewModifier {
                     if panel == nil {
                         // v38.0.1 防误触微操：点选舰队先展开水师指挥条供检视与破封锁，不再默认把下一次点图当作出航目标。
                         controller.selectedProvince = nil
-                        controller.marchingFleet = nil
+                        if controller.marchingFleet != fleet { controller.marchingFleet = nil }
                     } else if case .fleet = panel {
                         // 已在舰队详情页内切换
                     } else {

@@ -74,10 +74,86 @@ struct QuickRoster {
     }
 }
 
+/// 水面、无主地和州郡共用一份标注表单，始终写入手指按下处。
+struct QuickMapLabelEditor: View {
+    let model: GameModel
+    let worldID: UUID
+    let epoch: Int
+    let point: SIMD2<Double>
+    let name: String
+    let saved: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var typing: Bool
+    @State private var text = ""
+    @State private var saving = false
+    @State private var failure: String?
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var current: Bool {
+        model.worldID == worldID && model.worldEpoch == epoch && !model.controller.replayLocked && !model.replayActive
+    }
+
+    private func save() {
+        let value = trimmed
+        guard !saving, !value.isEmpty else { return }
+        guard current, point.x.isFinite, point.y.isFinite else { dismiss(); return }
+        saving = true
+        failure = nil
+        Task { @MainActor in
+            defer { saving = false }
+            guard current else { dismiss(); return }
+            let error = await model.setMapLabel(id: -1, text: value, x: point.x, y: point.y,
+                                                size: 28, color: NationSheet.hex(Theme.ink), angle: 0)
+            guard current else { dismiss(); return }
+            GameFeel.shared.notify(error == nil ? .success : .error)
+            if let error {
+                failure = error.isEmpty ? "标注未保存，请稍后重试。" : error
+            } else {
+                saved(value)
+                dismiss()
+            }
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SheetHeader(title: "添加地图标注", subtitle: name + " · 原长按位置", seal: "记")
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("写在地图上的文字", text: $text)
+                        .paperField().focused($typing).submitLabel(.done).onSubmit(save)
+                        .accessibilityIdentifier("quick.label.text")
+                    if let failure {
+                        Text(failure).font(Theme.body).foregroundStyle(Theme.seal)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 12) {
+                        Button { dismiss() } label: { SecondaryLabel(title: "取消", symbol: "xmark") }
+                        Button(action: save) {
+                            PrimaryLabel(title: saving ? "保存中" : "保存标注", symbol: "checkmark")
+                        }
+                        .disabled(trimmed.isEmpty)
+                        .accessibilityIdentifier("quick.label.save")
+                    }
+                    .buttonStyle(.giltStandard)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 24)
+        }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .background(Theme.folioSurface.ignoresSafeArea())
+        .onAppear { typing = true }
+    }
+}
+
 struct ProvinceQuickSheet: View {
     @ObservedObject var model: GameModel
     let province: Int
     let world: SIMD2<Double>
+    let canDeploy: Bool
     var openProvince: () -> Void = {}
     let openNearbySeat: (Int) -> Void
     var openNation: (Int) -> Void = { _ in }
@@ -103,6 +179,7 @@ struct ProvinceQuickSheet: View {
     }
     @State private var afterPicker: Selection?
     @State private var pressed: QuickTarget?
+    @State private var marking = false
     @State private var busy = false
     @State private var loading = true
     @State private var loadID = UUID()
@@ -190,6 +267,10 @@ struct ProvinceQuickSheet: View {
     }
 
     private func act(_ ok: String, _ body: @escaping @MainActor () async -> String?) {
+        perform { (await body(), ok) }
+    }
+
+    private func perform(_ body: @escaping @MainActor () async -> (String?, String)) {
         guard !busy else { return }
         guard let source = pressed, source.matches(model) else {
             report("世界或州郡归属已变化，请重新长按。", "")
@@ -202,7 +283,7 @@ struct ProvinceQuickSheet: View {
                 report("州郡归属已变化，指令已取消。", "")
                 return
             }
-            let error = await body()
+            let (error, ok) = await body()
             guard source.sameWorld(model) else { return }
             report(error, ok)
             await reload()
@@ -316,6 +397,7 @@ struct ProvinceQuickSheet: View {
                                 if owner >= 0 {
                                     EditorialTactileButton(title: "国政朝堂", icon: .nation, accent: true, compact: true, fullWidth: true) { openNation(owner) }
                                 }
+                                EditorialTactileButton(title: "在此标注", icon: .flag, compact: true, fullWidth: true) { marking = true }
                             }
                         }
                     }
@@ -328,7 +410,7 @@ struct ProvinceQuickSheet: View {
                         case .army:
                             armySection(map: map, state: state, p: p, owner: owner, nation: nation)
                         case .land:
-                            landSection(p: p, owner: owner)
+                            landSection(map: map, state: state, p: p, owner: owner)
                         case .diplomacy:
                             diplomacySection(state: state, owner: owner, nation: nation)
                         case .revolt:
@@ -357,6 +439,7 @@ struct ProvinceQuickSheet: View {
             )
             .task(id: source) {
                 if let previous = pressed, previous != source {
+                    marking = false
                     choice = nil
                     picking = nil
                     afterPicker = nil
@@ -369,6 +452,14 @@ struct ProvinceQuickSheet: View {
                 }
                 pressed = source
                 await reload()
+            }
+            .sheet(isPresented: $marking) {
+                QuickMapLabelEditor(model: model, worldID: source.worldID, epoch: source.epoch,
+                                    point: source.world, name: p.name) { label in
+                    flash = "已在长按处标注“\(label)”"
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .sheet(item: $choice, onDismiss: finishPicker) { menu in
                 ScrollView {
@@ -511,10 +602,10 @@ struct ProvinceQuickSheet: View {
         guard let roster = QuickRoster(snapshot, owner: owner) else { report("该国没有可调遣的军团。", ""); return }
         let verb = defend ? "固守" : "来援"
         ask("改派 \(roster.ids.count) 支军队前往\(name)？这会覆盖原有军令。", verb: verb) {
-            act("\(roster.ids.count) 支军队已奉命\(verb)") {
-                guard let live = model.state, let current = roster.resolve(live) else { return "军团名册已变化，请重新核对。" }
+            perform {
+                guard let live = model.state, let current = roster.resolve(live) else { return ("军团名册已变化，请重新核对。", "") }
                 let result = await model.rts(armies: current, to: province, defend: defend)
-                return result.ok ? nil : result.reason
+                return (result.ok ? nil : result.reason, result.reason)
             }
         }
     }
@@ -536,7 +627,10 @@ struct ProvinceQuickSheet: View {
                         }
                         .buttonStyle(.giltRow).layoutPriority(1)
                     }
-                    if selected != owner || owner < 0 {
+                    if !canDeploy {
+                        Text("这里是城港标记，定点放兵请长按本州陆地。也可选择连续布兵。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    } else if selected != owner || owner < 0 {
                         Text("定点放兵需由本州实控国征募。连续布兵可在所选国家的领地内落子。")
                             .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                     }
@@ -544,20 +638,23 @@ struct ProvinceQuickSheet: View {
                 }
             }
             actionGrid {
-                FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.tealInk) {
-                    let n = armyNation >= 0 ? armyNation : owner, c = count
-                    guard n >= 0, n == owner, state.nations.indices.contains(n), state.nations[n].alive else {
-                        report("请选本州实控国，或使用连续布兵前往所选国领地。", "")
-                        return
-                    }
-                    ask("在\(p.name)最初按下的地点集结 \(c) 支军队？", verb: "集结") {
-                        act("\(c) 支军队已集结") {
-                            guard let at = pressed, at.matches(model), at.owner == n else { return "落点或实控国已变化，请重新长按。" }
-                            let error = await model.addArmy(n, province: at.province, count: c, at: at.world)
-                            if error == nil && at.matches(model) {
-                                model.playMuster(nation: n, province: at.province, count: c, at: at.world)
+                if canDeploy, state.nations.indices.contains(owner), state.nations[owner].alive,
+                   armyNation < 0 || armyNation == owner {
+                    FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.tealInk) {
+                        let n = armyNation >= 0 ? armyNation : owner, c = count
+                        guard n >= 0, n == owner, state.nations.indices.contains(n), state.nations[n].alive else {
+                            report("请选本州实控国，或使用连续布兵前往所选国领地。", "")
+                            return
+                        }
+                        ask("在\(p.name)最初按下的地点集结 \(c) 支军队？", verb: "集结") {
+                            act("\(c) 支军队已集结") {
+                                guard let at = pressed, at.matches(model), at.owner == n else { return "落点或实控国已变化，请重新长按。" }
+                                let error = await model.addArmy(n, province: at.province, count: c, at: at.world)
+                                if error == nil && at.matches(model) {
+                                    model.playMuster(nation: n, province: at.province, count: c, at: at.world)
+                                }
+                                return error
                             }
-                            return error
                         }
                     }
                 }
@@ -586,11 +683,13 @@ struct ProvinceQuickSheet: View {
                         }
                     }
                 }
-                FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.tealInk) {
-                    orderRoster(state, owner: owner, name: p.name, defend: false)
-                }
-                FolioActionTile(title: "全军固守", glyph: .fortress, tint: Theme.jade) {
-                    orderRoster(state, owner: owner, name: p.name, defend: true)
+                if state.nations.indices.contains(owner), state.nations[owner].alive, state.nations[owner].troops > 0 {
+                    FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.tealInk) {
+                        orderRoster(state, owner: owner, name: p.name, defend: false)
+                    }
+                    FolioActionTile(title: "全军固守", glyph: .fortress, tint: Theme.jade) {
+                        orderRoster(state, owner: owner, name: p.name, defend: true)
+                    }
                 }
                 FolioActionTile(title: "检阅本州", glyph: .shieldStar, tint: Theme.gold) {
                     let list = state.armies.filter { $0.province == province && $0.troops > 0 && $0.status != "destroyed" }
@@ -640,7 +739,7 @@ struct ProvinceQuickSheet: View {
     }
 
     @ViewBuilder
-    private func landSection(p: WorldMeta.Province, owner: Int) -> some View {
+    private func landSection(map: WorldMap, state: GameState, p: WorldMeta.Province, owner: Int) -> some View {
         quickSection("疆域划界与城建") {
             field("连片划入上限", value: Binding(get: { Double(regionSize) }, set: { regionSize = Int($0) }),
                   1...80, text: "\(regionSize) 州")
@@ -652,11 +751,14 @@ struct ProvinceQuickSheet: View {
                         ask("迁都至\(p.name)？", verb: "迁都") { act("已迁都\(p.name)") { await model.setCapital(owner, province: province) } }
                     }
                 }
-                FolioActionTile(title: "和平立国", glyph: .peace, tint: Theme.jade) {
-                    ask("在\(p.name)和平立国？", verb: "立国") { act("新国已立") { await model.foundNation(province, war: false) } }
-                }
-                FolioActionTile(title: "举兵立国", glyph: .war, destructive: true) {
-                    ask("在\(p.name)举兵立国？", verb: "举兵") { act("新国已立") { await model.foundNation(province, war: true) } }
+                if state.nations.indices.contains(owner), state.nations[owner].alive, state.nations[owner].provinces > 1,
+                   map.meta.cities.contains(where: { $0.province == province }) {
+                    FolioActionTile(title: "和平立国", glyph: .peace, tint: Theme.jade) {
+                        ask("在\(p.name)和平立国？", verb: "立国") { act("新国已立") { await model.foundNation(province, war: false) } }
+                    }
+                    FolioActionTile(title: "举兵立国", glyph: .war, destructive: true) {
+                        ask("在\(p.name)举兵立国？", verb: "举兵") { act("新国已立") { await model.foundNation(province, war: true) } }
+                    }
                 }
                 FolioActionTile(title: info?.kinds.contains { $0.0 == "要塞" } == true ? "拆除要塞" : "筑修要塞", glyph: .fortress, tint: Theme.gold) {
                     guard let info else { report("请先读取州郡资料。", ""); return }
@@ -752,7 +854,7 @@ struct ProvinceQuickSheet: View {
                 }
             }
         } else {
-            FolioCard { Text("无主之地，尚无所属国家。可前往「疆域」页先和平立国或划归列国。").font(Theme.body).foregroundStyle(Theme.ink2) }
+            FolioCard { Text("这里尚无所属国家。可前往「疆域」页将本州划归列国。").font(Theme.body).foregroundStyle(Theme.ink2) }
                 .padding(.horizontal, Theme.Layout.pageInset)
         }
     }

@@ -555,6 +555,15 @@ private final class TokenBox: @unchecked Sendable {
     @Published private(set) var pausingIPA = false
     private var ipaID: UUID?
     private var ipaScanID: UUID?
+    private var ipaProbeStamp: (manifest: String, cellular: Bool, time: TimeInterval)?
+    private static let activeIPAKey = "updates.ipa.active.v1"
+    var ipaSheetVisible = false
+
+    private func transferID(_ info: AppUpdateInfo) -> String {
+        let digest = info.ipaSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let version = info.latestVersion.hasPrefix("v") ? String(info.latestVersion.dropFirst()) : info.latestVersion
+        return Self.ipaDigest(Data("\(ipaChannel)|\(info.latestBuild)|\(version)|\(digest)".utf8))
+    }
     private var bootstrappedOnce = false
     private var lastVersionAttempt: Date?
     private var lastPublicAttempt: Date?
@@ -775,12 +784,16 @@ private final class TokenBox: @unchecked Sendable {
         // 正式包刚发布时，镜像的索引可能落后。保留本次会话已查到的较新版本。
         if let known = updateInfo, known.latestBuild > next.latestBuild, !next.forceUpdate { return }
         if updateInfo != next {
-            if updateInfo?.latestBuild != next.latestBuild && !downloadingIPA {
+            if updateInfo.map({ transferID($0) }) != transferID(next) {
                 mirrorResults = []
                 preferredMirrorIndex = nil
             }
             updateInfo = next
             refreshIPAStorage()
+        }
+        if !ShotTour.on, !downloadingIPA, next.hasAppUpdate,
+           UserDefaults.standard.string(forKey: Self.activeIPAKey) == transferID(next) {
+            startIPADownload(reattaching: true)
         }
     }
 
@@ -1251,19 +1264,19 @@ private final class TokenBox: @unchecked Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 严格吞吐排序：高速外部镜像（非 111.230.153.235 且 ≥ 0.15 MB/s）严格优先于源站，再按实测 MB/s 降序排列。
+    // Compare the time for a two-MiB piece, including one round trip per request.
+    // A 256-KiB burst on a distant mirror is often faster than its sustained rate.
     nonisolated private static func sortProbeResults(_ results: inout [MirrorProbeResult]) {
+        func seconds(_ node: MirrorProbeResult) -> Double {
+            Double(node.latencyMs ?? 60_000) / 1_000 + 2 / max(node.speedMBps, 0.001)
+        }
         results.sort { a, b in
-            if a.ok != b.ok { return a.ok && !b.ok }
-            if a.ok && b.ok {
-                let aFastExt = !Self.isOriginFallbackURL(a.url) && a.speedMBps >= 0.15
-                let bFastExt = !Self.isOriginFallbackURL(b.url) && b.speedMBps >= 0.15
-                if aFastExt != bFastExt { return aFastExt }
-                if abs(a.speedMBps - b.speedMBps) > 0.01 { return a.speedMBps > b.speedMBps }
-                if a.supportsRange != b.supportsRange { return a.supportsRange && !b.supportsRange }
-                return (a.latencyMs ?? Int.max) < (b.latencyMs ?? Int.max)
+            if a.ok != b.ok { return a.ok }
+            if a.ok {
+                if a.supportsRange != b.supportsRange { return a.supportsRange }
+                if seconds(a) != seconds(b) { return seconds(a) < seconds(b) }
             }
-            return a.name < b.name
+            return a.url < b.url
         }
     }
 
@@ -1292,7 +1305,8 @@ private final class TokenBox: @unchecked Sendable {
                                  ok: true, supportsRange: supports, contentLength: total, strongETag: reply.strongETag)
     }
 
-    nonisolated private static func runConcurrent256KProbe(candidates: [IPAMirrorCandidate], cellular: Bool) async -> [MirrorProbeResult] {
+    nonisolated private static func runConcurrent256KProbe(candidates: [IPAMirrorCandidate], cellular: Bool,
+                                                          expected: Int64? = nil, preferred: String? = nil) async -> [MirrorProbeResult] {
         let network = IPAHTTP(cellular: cellular)
         defer { network.finish() }
         var results = [MirrorProbeResult]()
@@ -1301,7 +1315,18 @@ private final class TokenBox: @unchecked Sendable {
                 guard !Task.isCancelled else { break }
                 group.addTask { await probeSingleMirror256K(candidate, network: network) }
             }
-            for await result in group { results.append(result) }
+            for await result in group {
+                if group.isCancelled { break }
+                results.append(result)
+                // Manual diagnostics test the whole list. For a normal download,
+                // don't leave the player waiting for a dead fourth or fifth host.
+                if let expected, expected > 0,
+                   results.filter({ $0.ok && $0.supportsRange && $0.contentLength == expected }).count >= 3,
+                   preferred == nil || results.contains(where: { $0.url == preferred }) {
+                    group.cancelAll()
+                    break
+                }
+            }
         }
         sortProbeResults(&results)
         return results
@@ -1327,8 +1352,10 @@ private final class TokenBox: @unchecked Sendable {
         defer { probingMirrors = false }
         let current = updateInfo
         let candidates = Self.buildMirrorCandidates(info: current, preferredURL: nil, priorResults: [], includeLatestFallback: false)
-        let found = await Self.runConcurrent256KProbe(candidates: candidates, cellular: allowCellularIPA)
-        guard !Task.isCancelled, current == updateInfo, !downloadingIPA else { return }
+        let cellular = allowCellularIPA
+        let found = await Self.runConcurrent256KProbe(candidates: candidates, cellular: cellular)
+        guard !Task.isCancelled, let current, current == updateInfo, !downloadingIPA else { return }
+        ipaProbeStamp = (transferID(current), cellular, ProcessInfo.processInfo.systemUptime)
         mirrorResults = found
     }
 
@@ -1337,23 +1364,18 @@ private final class TokenBox: @unchecked Sendable {
         downloadDetail = value.message
         downloadSpeedMBs = value.speed
         activeDownloadNode = value.source
-        downloadProgress = value.total > 0 ? min(1, max(0, Double(value.committed) / Double(value.total))) : 0
+        downloadProgress = value.total > 0 ? min(1, max(0, Double(max(value.committed, value.received)) / Double(value.total))) : 0
     }
 
     private func observeIPA() {
-        for name in [Notification.Name.ipaStorageChanged, UIApplication.didBecomeActiveNotification,
-                     UIApplication.didEnterBackgroundNotification] {
+        for name in [Notification.Name.ipaStorageChanged, UIApplication.didBecomeActiveNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(ipaNotification(_:)), name: name, object: nil)
         }
         refreshIPAStorage()
     }
 
     @objc private func ipaNotification(_ notification: Notification) {
-        if notification.name == UIApplication.didEnterBackgroundNotification {
-            pauseIPADownload(background: true)
-        } else {
-            refreshIPAStorage()
-        }
+        refreshIPAStorage()
     }
 
     @objc func refreshIPAStorage() {
@@ -1379,16 +1401,37 @@ private final class TokenBox: @unchecked Sendable {
         applyIPA(stage)
     }
 
-    private func probeForTransfer(_ candidates: [IPAMirrorCandidate], pinnedURL: String?, cellular: Bool, id: UUID) async throws -> [MirrorProbeResult] {
-        let results = await Self.runConcurrent256KProbe(candidates: candidates, cellular: cellular)
+    private func probeForTransfer(_ candidates: [IPAMirrorCandidate], pinnedURL: String?, plan: IPATransfer.Plan,
+                                  manifest: String, id: UUID, saved: IPADownloadJournal.Index?) async throws -> [MirrorProbeResult] {
         try Task.checkCancellation()
         guard ipaID == id, !pausingIPA else { throw CancellationError() }
-        mirrorResults = results
+        // A previously identified single stream may already be complete in
+        // the OS cache. Reclaim it even when this host no longer answers probes.
+        if let saved, saved.singleStream, let node = candidates.first(where: { $0.url == saved.source }) {
+            return [MirrorProbeResult(id: node.id, name: node.name, url: node.url, latencyMs: nil, speedMBs: nil,
+                                      ok: true, supportsRange: false, contentLength: saved.target.total,
+                                      strongETag: saved.strongETag)]
+        }
+        let preferred = pinnedURL ?? saved?.source
+        let results: [MirrorProbeResult]
+        if let stamp = ipaProbeStamp, stamp.manifest == manifest, stamp.cellular == plan.cellular,
+           ProcessInfo.processInfo.systemUptime - stamp.time < 120,
+           mirrorResults.contains(where: { $0.ok && (plan.size == nil || $0.contentLength == plan.size) }),
+           preferred == nil || mirrorResults.contains(where: { $0.url == preferred && $0.ok }) {
+            results = mirrorResults
+        } else {
+            results = await Self.runConcurrent256KProbe(candidates: candidates, cellular: plan.cellular,
+                expected: saved != nil && plan.hashes == nil ? nil : plan.size, preferred: preferred)
+            try Task.checkCancellation()
+            guard ipaID == id, !pausingIPA else { throw CancellationError() }
+            ipaProbeStamp = (manifest, plan.cellular, ProcessInfo.processInfo.systemUptime)
+            mirrorResults = results
+        }
         guard let pinnedURL, let pinned = results.first(where: { $0.url == pinnedURL && $0.ok }) else { return results }
         return [pinned] + results.filter { $0.url != pinnedURL }
     }
 
-    func startIPADownload(preferredMirrorURL: String? = nil) {
+    func startIPADownload(preferredMirrorURL: String? = nil, reattaching: Bool = false) {
         guard !downloadingIPA, downloadedIPAURL == nil, IPAStore.sharedURL == nil else { return }
         guard let info = updateInfo, let digest = info.ipaSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               IPAIdentity.validDigest(digest) else {
@@ -1402,24 +1445,26 @@ private final class TokenBox: @unchecked Sendable {
             return
         }
         let pinned = preferredMirrorURL ?? preferredMirrorIndex.flatMap { mirrorResults.indices.contains($0) ? mirrorResults[$0].url : nil }
+        let manifest = transferID(info)
         let candidates = Self.buildMirrorCandidates(info: info, preferredURL: pinned, priorResults: [], includeLatestFallback: true)
         let plan = IPATransfer.Plan(channel: ipaChannel, version: version, build: info.latestBuild,
                                     size: info.ipaSizeBytes, sha256: digest, hashes: info.ipaChunkSha256?.map { $0.lowercased() },
                                     destination: IPAStore.directory.appendingPathComponent(filename), cellular: allowCellularIPA,
-                                    publishedMiB: info.ipaSizeMB)
+                                    publishedMiB: info.ipaSizeMB, pinned: pinned)
         let id = UUID()
         ipaID = id
         ipaScanID = nil
         pausingIPA = false
         downloadingIPA = true
-        downloadSpeedMBs = 0
+        UserDefaults.standard.set(manifest, forKey: Self.activeIPAKey)
+        applyIPA(IPATransfer.Status(total: plan.size ?? 0, available: ipaStatus.available))
         downloadDetail = "正在核对本地安装包和可用空间…"
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try await IPATransfer.run(plan, probe: { [weak self] in
+                let url = try await IPATransfer.run(plan, probe: { [weak self] saved in
                     guard let self else { throw CancellationError() }
-                    return try await self.probeForTransfer(candidates, pinnedURL: pinned, cellular: plan.cellular, id: id)
+                    return try await self.probeForTransfer(candidates, pinnedURL: pinned, plan: plan, manifest: manifest, id: id, saved: saved)
                 }, notify: { [weak self] stage in await self?.receiveIPA(stage, id: id) })
                 guard self.ipaID == id else { return }
                 let size = IPADownloadJournal.regularSize(url) ?? plan.size ?? 0
@@ -1428,8 +1473,10 @@ private final class TokenBox: @unchecked Sendable {
                 self.applyIPA(ready)
                 if self.updateInfo?.ipaSha256?.lowercased() == plan.sha256,
                    self.updateInfo?.latestBuild == plan.build, self.ipaChannel == plan.channel, !self.pausingIPA {
-                    self.downloadedIPAURL = url
-                    GameFeel.shared.notify(.success)
+                    if !reattaching, self.ipaSheetVisible, UIApplication.shared.applicationState == .active {
+                        self.downloadedIPAURL = url
+                        GameFeel.shared.notify(.success)
+                    }
                 } else { self.downloadDetail = IPATransferError.changed.localizedDescription }
             } catch {
                 guard self.ipaID == id else { return }
@@ -1448,8 +1495,10 @@ private final class TokenBox: @unchecked Sendable {
                 } else if (error as NSError).domain == NSCocoaErrorDomain {
                     status.message = IPATransferError.disk.localizedDescription
                 } else { status.message = IPATransferError.noSource.localizedDescription }
+                self.ipaProbeStamp = nil
                 self.applyIPA(status)
             }
+            UserDefaults.standard.removeObject(forKey: Self.activeIPAKey)
             self.ipaID = nil
             self.pausingIPA = false
             self.downloadingIPA = false
@@ -1457,11 +1506,12 @@ private final class TokenBox: @unchecked Sendable {
         lifecycleBox.replaceIPATask(task)
     }
 
-    func pauseIPADownload(background: Bool = false) {
+    func pauseIPADownload() {
         guard downloadingIPA, !pausingIPA, !ipaStatus.verifying else { return }
         pausingIPA = true
         downloadSpeedMBs = 0
-        downloadDetail = background ? "进入后台，正在保存进度…" : "正在暂停，等待分片写入完成…"
+        UserDefaults.standard.removeObject(forKey: Self.activeIPAKey)
+        downloadDetail = "正在暂停，等待分片写入完成…"
         lifecycleBox.replaceIPATask(nil)
     }
 

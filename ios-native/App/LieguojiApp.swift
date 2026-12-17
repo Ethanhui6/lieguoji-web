@@ -4,8 +4,10 @@ import UniformTypeIdentifiers
 import LieguojiCore
 
 @main struct LieguojiApp: App {
+    @UIApplicationDelegateAdaptor(UpdateSessionDelegate.self) private var updateSessionDelegate
     init() {
         CrashBreadcrumb.install()
+        _ = BackgroundTransfer.shared
         AppAppearanceMode.migrateDefaultIfNeeded()
         Theme.registerBundledFonts()
         let barFont = UIFont(name: Theme.fontName, size: 17) ?? .systemFont(ofSize: 17, weight: .semibold)

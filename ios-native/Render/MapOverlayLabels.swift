@@ -398,6 +398,9 @@ final class MapLabelsView: UIView {
     }
 
     var showCities = true
+    var portraitOverview = PortraitMapOverview.normal {
+        didSet { if oldValue != portraitOverview { visibleCacheValid = false } }
+    }
     /// v14.0.0：纯 Metal 世界空间国名/城名接管标志；开启时 UIKit 隐藏国名与城名视图，仅保留自定义贴图/贴纸，彻底消灭双绘与滑屏跳动！
     var metalBackendActive = false {
         didSet {
@@ -716,12 +719,12 @@ final class MapLabelsView: UIView {
             visiblePictures.append(p)
         }
         if !metalBackendActive {
-            prepareGeoLabelsIfNeeded()
+            if !portraitOverview.active { prepareGeoLabelsIfNeeded() }
             if !showCities { for l in cities { l.view.isHidden = true } }
             // The capitals' rings are kept clear first (with a little margin), and the capitals' names are
             // placed before the state names: a state's name gives way instead of covering its capital.
             let ring = Double(MapLayers.cityUnit) * 1.5 * MapLayers.capitalOuter * camera.scale
-            if showCities {
+            if showCities && !portraitOverview.active {
                 for c in capitals {
                     let p = camera.toScreen(x: c.x, y: c.y, viewport: vp)
                     guard p.x > -40, p.y > -40, p.x < vp.width + 40, p.y < vp.height + 40 else { continue }
@@ -758,8 +761,15 @@ final class MapLabelsView: UIView {
             }
             return false
         }
-        func layoutGroup(_ group: [Label]) {
+        var overviewNames = 0
+        var overviewTexts = Set<String>()
+        func layoutGroup(_ group: [Label], national: Bool = false) {
         for l in group {
+            if portraitOverview.active && (l.isGeoFeature || (l.province != nil && l.province != selected) ||
+                (national && (overviewNames >= portraitOverview.nameLimit || overviewTexts.contains(l.text)))) {
+                if !l.view.isHidden { l.view.isHidden = true }
+                continue
+            }
             let isNationLike = (l.province == nil && !l.isGeoFeature)
             if l.isGeoFeature {
                 if !showCities && l.minScale >= 1.1 {
@@ -780,7 +790,8 @@ final class MapLabelsView: UIView {
             if l.isGeoFeature {
                 points = min(l.maxPoints, points)
             }
-            let minimum = l.view.isHidden ? l.minPoints : l.minPoints * 0.88
+            let threshold = national && portraitOverview.active ? max(4.5, l.minPoints) : l.minPoints
+            let minimum = l.view.isHidden ? threshold : threshold * 0.88
             if points < l.floorPoints, points >= 5.5, l.anchorY != nil { points = l.floorPoints }
             if !points.isFinite || points < minimum || points >= 900 {
                 if !l.view.isHidden { l.view.isHidden = true }
@@ -862,6 +873,10 @@ final class MapLabelsView: UIView {
                 }
             }
             if isNationLike { placedNationTexts.insert(l.text) }
+            if national && portraitOverview.active {
+                overviewTexts.insert(l.text)
+                overviewNames += 1
+            }
             place(box)
             let baseScreen = camera.toScreen(x: l.x, y: l.anchorY ?? l.y, viewport: vp)
             l.screenOffsetX = p.x - baseScreen.x
@@ -887,7 +902,7 @@ final class MapLabelsView: UIView {
         }
         layoutGroup(custom)
         if !metalBackendActive {
-            layoutGroup(nations)
+            layoutGroup(nations, national: true)
             layoutGroup(capitalNames)
             layoutGroup(otherCities)
             layoutGroup(geoLabels)

@@ -579,7 +579,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var gpuFxCount: Int = 0
     var battleViewport = BattleViewport()
     var battleVisibility: (effects: Bool, arrows: Bool) {
-        battleViewport.visible(camera, size: lastViewportSize)
+        guard !portraitOverview.active else { return (false, false) }
+        return battleViewport.visible(camera, size: lastViewportSize)
     }
     let gpuAirPool = MapBufferPool()
     var gpuAirBuffer: MTLBuffer?
@@ -587,6 +588,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var flights = AirContinuity()
     var airViewport = SkyViewport()
     var airVisibility: (draw: Bool, animate: Bool) {
+        guard !portraitOverview.active || display.airRouteMode == "full" else { return (false, false) }
         guard gpuAirCount > 0, gpuAirBuffer != nil, display.airRouteMode != "off" else { return (false, false) }
         return airViewport.visibility(camera: camera, size: lastViewportSize, time: flights.time)
     }
@@ -2134,7 +2136,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var awaitingContact = Set<String>()
     let marchInkPool = MapBufferPool()
     var allowsMarchInk: Bool {
-        showArmies && (display.battleGround ?? true) && !(display.reducedMapFX ?? false) &&
+        !portraitOverview.active && showArmies && (display.battleGround ?? true) && !(display.reducedMapFX ?? false) &&
             fills == nil && reveal >= 1 && !UIAccessibility.isReduceMotionEnabled
     }
     func clearMarchInk() {
@@ -2157,6 +2159,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var pathSpeed: Float = 0
         var pathPoints: [SIMD2<Float>] = []
         var manual = false
+        var watched = false
         var cityGate: CityGate?
         var cityProvince: Int?
         var travel = ""
@@ -2545,6 +2548,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var fieldSlotStudyCounts: [Int] = []
     private var fieldActiveSlots: [Int] = []
     var compactArmies = false
+    // 保留完整名册供镜头追踪。仅在换档或换编制时重新判定是否有需要绘制的军标。
+    var portraitOverview = PortraitMapOverview.normal {
+        didSet {
+            guard oldValue != portraitOverview else { return }
+            metalLabels?.portraitOverview = portraitOverview
+            submittedTroops = nil
+            armyFramePending = !armySprites.isEmpty
+            hasOverviewMarker = portraitOverview.active && armySprites.contains(where: Self.pinnedMarker)
+            if portraitOverview.active { clearMarchInk() }
+        }
+    }
+    private static func pinnedMarker(_ s: ArmySprite) -> Bool {
+        s.army > -100_000 && PortraitMapOverview.keepsMarker(selected: s.selected, manual: s.manual, watched: s.watched)
+    }
+    private var hasOverviewMarker = false
+    private var needsArmyPresentation: Bool { !portraitOverview.active || hasOverviewMarker }
     private var armyLOD: ArmyMapLOD {
         let fit = min(Double(lastViewportSize.width) / max(1, Double(map.width)),
                       Double(lastViewportSize.height) / max(1, Double(map.height)))
@@ -2556,6 +2575,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
+        guard needsArmyPresentation else { return false }
         if gateAnimating && simDaysPerSecond > 0.001 { return true }
         if !arriving.isEmpty &&
             (simDaysPerSecond > 0.001 || arriving.values.contains(where: { $0.manualStep })) { return true }
@@ -2742,11 +2762,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var isMotionAnimating: Bool {
         if CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating ||
             ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) { return true }
-        if showArmies && (chasing || (!armySprites.isEmpty && armyFramePending) || hasActivePathMotions) { return true }
+        if showArmies && needsArmyPresentation && (chasing || (!armySprites.isEmpty && armyFramePending) || hasActivePathMotions) { return true }
         if fading || metalLabels?.isAnimating == true { return true }
         // Match drawWashes. A thematic fill hides these layers, so its render
         // pass never ticks a sweep. Don't let that sweep keep the link alive.
-        guard fills == nil, display.battleGround != false, reveal >= 1 else { return false }
+        guard !portraitOverview.active, fills == nil, display.battleGround != false, reveal >= 1 else { return false }
         return washesAnimating || (simDaysPerSecond > 0.001 && marchInk.animating(at: combatClock.phase))
     }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
@@ -2883,7 +2903,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private(set) var spread: [String: SIMD2<Float>] = [:]
     func advanceChase(at time: CFTimeInterval) -> Float {
         let t = progress(time)
-        chasing = time < activeUntilTime || hasActivePathMotions || (!dying.isEmpty && t < 1.0)
+        chasing = needsArmyPresentation && (time < activeUntilTime || hasActivePathMotions || (!dying.isEmpty && t < 1.0))
         return t
     }
 
@@ -2968,6 +2988,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let points = rawPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite }
             ? rawPoints : rawPoints.filter { $0.x.isFinite && $0.y.isFinite }
         if snap || sprites != armySprites {
+            hasOverviewMarker = portraitOverview.active && sprites.contains(where: Self.pinnedMarker)
             let priorGangways = snap ? [:] : gangways
             updateGangways(sprites)
             if snap {
@@ -2996,6 +3017,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if deferArmyFrame {
                     let next = sprites[index]
                     deferArmyFrame = next.army == s.army && next.key == s.key && next.selected == s.selected &&
+                        next.manual == s.manual && next.watched == s.watched &&
                         next.fighting == s.fighting && next.facing == s.facing && next.reorganizing == s.reorganizing &&
                         next.retreating == s.retreating && next.siege == s.siege &&
                         next.cityGate == s.cityGate && next.cityProvince == s.cityProvince && next.travel == s.travel &&
@@ -3030,6 +3052,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     settlementDependencies.bindGate(in: province)
                 }
                 let target = SIMD2(s.x, s.y)
+                if portraitOverview.active && !Self.pinnedMarker(s) {
+                    // 远景没有逐帧推进这些单位的插值。保留最新确认位置，放大时从此处接续，
+                    // 避免先显示缩远之前的旧位置，再把隐藏期间的行程补跑一遍。
+                    nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
+                    from[s.key] = target
+                    to[s.key] = target
+                    continue
+                }
                 // 岸船交接直接取本帧落点，不能延用旧行军或进港路径向前外推。
                 if s.crossing, let previous = priorGangways[s.key], !previous.landing,
                    let next = gangways[s.key], !next.landing, previous.ship == next.ship,
@@ -3194,7 +3224,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // v18.0.0 彻底消除军队「重影」：高速推演（simDaysPerSecond > 20）、合并整编或非交战离场绝不生成残影副本，
             // 仅低倍速下真正战殁（fighting）部队才留短促 0.18s 消散（最多 12 个）！
             var gone = [ArmySprite]()
-            if !snap && simDaysPerSecond <= 20.0 {
+            if !snap && !portraitOverview.active && simDaysPerSecond <= 20.0 {
                 let keys = Set(sprites.lazy.map(\.key))
                 let evalT = now - renderDelay
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
@@ -3249,7 +3279,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             armySpritesRevision &+= 1
             cachedPlacedSprites.removeAll(keepingCapacity: true)
             cachedPlacedSpritesTime = -1
-            chasing = !snap || hasActivePathMotions
+            chasing = needsArmyPresentation && (!snap || hasActivePathMotions)
             if deferArmyFrame && arriving.isEmpty && awaitingContact.isEmpty && dying.isEmpty {
                 // 轨迹、时间戳与查询缓存已在上面更新。GPU 忙或没有 drawable 时保留最新一帧。
                 armyFramePending = true
@@ -3426,6 +3456,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         submittedTroops = nil
         troopBadgeRevision &+= 1
         armyFramePending = false
+        if !needsArmyPresentation {
+            // 整幅山海没有选中或关注的单位时，不更新每军朝向、聚类、队列或上传精灵。
+            compactArmies = usesCompactArmies
+            chasing = false
+            culledWorldRect = .null
+            lastEvaluatedSprites.removeAll(keepingCapacity: true)
+            siegeProjections.removeAll(keepingCapacity: true)
+            units.removeAll(keepingCapacity: true)
+            dying.removeAll(keepingCapacity: true)
+            cityMarches.removeAll(keepingCapacity: true)
+            gateAnimating = false
+            return
+        }
         marchInk.beginContacts()
         defer { if marchInk.active { projectCombatInk() } }
         let tArmies = CACurrentMediaTime()
@@ -3577,7 +3620,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             for i in 0..<sprites.count {
                 let a = sprites[i]
-                if a.army <= -100_000 || metaList[i].isGhost { continue }
+                if a.army <= -100_000 || metaList[i].isGhost || (portraitOverview.active && !Self.pinnedMarker(a)) { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
@@ -3672,6 +3715,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let a = sprites[idx]
             let m = metaList[idx]
             let isGhost = m.isGhost
+            if portraitOverview.active && (isGhost || !Self.pinnedMarker(a)) { continue }
             let prior = hasCombatOpp ? combatOpponent[a.key] : nil
             let ready = a.facing?.ready(preferred: prior) { hasArriving && arriving[$0] != nil }
             let engaged = a.fighting && !isGhost && (!hasArriving || arriving[a.key] == nil) && (a.facing == nil || ready != nil)

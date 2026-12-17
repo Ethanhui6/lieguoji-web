@@ -142,6 +142,23 @@ source = [
             precondition(!overview.labels[0].rect.intersects(overview.labels[1].rect))
         }
     }
+    let retreat = (0..<6).map { i in
+        BattleFeedback.Marker(key:"r" + String(i), x:100 + Double(i), y:200, title:"退却", role:.retreat)
+    }
+    overview.arrange(retreat, camera:close, viewport:viewport, enabled:true, highLoad:false, now:51)
+    precondition(overview.labels.count == 1)
+    overview.arrange(retreat, camera:origin, viewport:viewport, enabled:true, highLoad:false, now:51)
+    precondition(overview.labels.isEmpty)
+    overview.arrange([city], camera:close, viewport:viewport, enabled:true, highLoad:false, now:51) { _ in true }
+    precondition(overview.labels.isEmpty)
+    let path = BattleFloatLayout.path(width:96, stagger:0)!
+    let moved = path.offsetBy(dx:100, dy:160)
+    precondition(moved.contains(CGPoint(x:150,y:104)) && moved.contains(CGPoint(x:50,y:151)))
+    precondition(BattleFloatLayout.visible(moved, viewport:viewport, scale:2))
+    precondition(!BattleFloatLayout.visible(path.offsetBy(dx:150, dy:160), viewport:viewport, scale:3))
+    precondition(!BattleFloatLayout.visible(moved, viewport:viewport, scale:0.8))
+    precondition(!BattleFloatLayout.visible(moved, viewport:viewport, scale:6))
+    precondition(BattleFloatLayout.path(width:137, stagger:0) == nil)
     let reduced = BattleFeedback.Presentation(visible:true, animations:true, reduceMotion:true,
                                              smoke:true, fire:true, paused:true)
     precondition(markers(crowded, animated:chosen, policy:reduced).allSatisfy { $0.minimumScale == 0 })

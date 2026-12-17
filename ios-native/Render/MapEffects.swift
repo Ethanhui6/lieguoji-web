@@ -285,15 +285,15 @@ final class EffectsView: UIView {
     private var waveTimer: Timer?
     /// 战况飘字: a loss rises, swells and fades over the fight (vermilion on land, blue at sea).
     /// 锚定在地图世界坐标 (worldX, worldY) 的容器层上，随镜头拖拽、缩放、惯性滑行逐帧贴地跟随，绝不滞留屏幕原地！
-    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String)] = []
+    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String, path: CGRect)] = []
     /// 飘字放在地名之上的一层（特效本身在地名之下）。
     weak var floatHost: CALayer?
     /// v38.0.2：高倍速或大规模混战期间压制高频 CoreAnimation 飘字与多重墨团图层爆发，把帧预算留给 GPU 战场。
     var highLoadCombat = false
     func float(_ text: String, worldX: Double, worldY: Double, naval: Bool) {
-        // 缩远全景（< 0.48×）与超高倍近观（≥ 2.2×）隐藏飘字，避免全卷缩略视图出现巨型白字叠压；交战高载上限收紧至 4 条。
-        let maxFloats = highLoadCombat ? 3 : 6
-        guard !isPaused, !Energy.hot, let camera, camera.scale >= 0.48, camera.scale < 2.2, activeFloats.count < maxFloats, window != nil,
+        // At very close range the contact caption already includes the change.
+        let maxFloats = highLoadCombat ? 2 : 4
+        guard showCombatStatus, !isPaused, !Energy.hot, let camera, camera.scale >= 1.75, camera.scale < 6, activeFloats.count < maxFloats, window != nil,
               viewport.width > 0, viewport.height > 0 else { return }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
         let s = camera.toScreen(x: worldX, y: worldY, viewport: vp)
@@ -308,8 +308,15 @@ final class EffectsView: UIView {
             if dx < 84 && dy < 32 { nearbyCount += 1 }
         }
         if nearbyCount >= 2 { return }
-        let yStagger = Double(nearbyCount) * 20.0
+        let yStagger = Double(nearbyCount) * 56
         let font = UIFont(name: "TW-Kai-98_1", size: 13.5) ?? .boldSystemFont(ofSize: 13.5)
+        let estW = max(40, ceil((text as NSString).size(withAttributes: [.font: font]).width) + 12)
+        guard let path = BattleFloatLayout.path(width: estW, stagger: yStagger) else { return }
+        let swept = path.offsetBy(dx: s.x, dy: s.y)
+        guard canPlaceFloat(swept, camera: camera),
+              !activeFloats.contains(where: { f in
+                  !f.host.isHidden && f.path.offsetBy(dx: f.host.position.x, dy: f.host.position.y).intersects(swept)
+              }) else { return }
         let fill = naval ? UIColor(red: 0.12, green: 0.36, blue: 0.72, alpha: 1) : UIColor(red: 0.76, green: 0.14, blue: 0.08, alpha: 1)
         let host = CALayer()
         host.bounds = .zero
@@ -318,7 +325,6 @@ final class EffectsView: UIView {
         // Filled and outlined in paper, readable over land, sea and borders without a shadow pass.
         l.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fill, .strokeColor: UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1), .strokeWidth: -3.6])
         l.alignmentMode = .center; l.contentsScale = DisplayScreenMetrics.scale
-        let estW = min(136, max(56, ceil((text as NSString).size(withAttributes: [.font: font]).width) + 14))
         l.bounds = CGRect(x: 0, y: 0, width: estW, height: 22); l.position = CGPoint(x: 0, y: -18 - yStagger)
         host.addSublayer(l)
         (floatHost ?? layer).addSublayer(host)
@@ -335,12 +341,42 @@ final class EffectsView: UIView {
             l.add(Self.calm(g), forKey: "float")
         }
         let id = UUID()
-        activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text))
+        activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text, path: path))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.48) { [weak self, weak host] in
             host?.removeFromSuperlayer()
             self?.activeFloats.removeAll { $0.id == id }
         }
     }
+    private func canPlaceFloat(_ rect: CGRect, camera: MapCamera) -> Bool {
+        guard showCombatStatus, BattleFloatLayout.visible(rect, viewport: viewport, scale: camera.scale),
+              !overview.labels.contains(where: { $0.rect.intersects(rect) }) else { return false }
+        guard let frame = badgeSource?.combatObstacles, frame.camera == camera,
+              frame.viewport == viewport else { return true }
+        return badgeSource?.overlapsTroops(rect) != true
+    }
+
+    // If the camera carries a float into a higher priority label, retire it
+    // for the remainder of this short event. Never blink it back into view.
+    private func positionFloats(_ camera: MapCamera) {
+        guard !activeFloats.isEmpty else { return }
+        let size = (width: Double(viewport.width), height: Double(viewport.height))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (i, f) in activeFloats.enumerated() where !f.host.isHidden {
+            let p = camera.toScreen(x: f.x, y: f.y, viewport: size)
+            let swept = f.path.offsetBy(dx: p.x, dy: p.y)
+            guard p.x.isFinite && p.y.isFinite, canPlaceFloat(swept, camera: camera),
+                  !activeFloats.prefix(i).contains(where: { other in
+                      !other.host.isHidden && other.path.offsetBy(dx: other.host.position.x, dy: other.host.position.y).intersects(swept)
+                  }) else {
+                f.host.isHidden = true
+                continue
+            }
+            f.host.position = CGPoint(x: p.x, y: p.y)
+        }
+    }
+
     func startWaves() {
         guard waveTimer == nil, !isPaused else { return }
         waveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
@@ -1276,10 +1312,11 @@ final class EffectsView: UIView {
     // UIKit can lay out the battle callouts before the map finishes
     // submitting its badges. Only reconsider labels affected by the new grid.
     func reconcileCombatLabels() {
-        guard showCombatStatus, !combatMarkers.isEmpty, let camera else { return }
+        guard showCombatStatus, !combatMarkers.isEmpty || !activeFloats.isEmpty, let camera else { return }
         let frame = badgeSource?.combatObstacles
         guard frame != positionedAgainst else { return }
         if let frame, frame.camera != camera || frame.viewport != viewport { return }
+        defer { positionFloats(camera) }
         if displacedByBadge || (frame != nil && overview.labels.contains(where: { badgeSource?.overlapsTroops($0.rect) == true })) {
             positionCombatMarkers(camera, viewport: viewport)
         } else {
@@ -1318,9 +1355,9 @@ final class EffectsView: UIView {
                 tag = CATextLayer()
                 tag.alignmentMode = .center
                 tag.contentsScale = DisplayScreenMetrics.scale
-                tag.cornerRadius = GiltTokens.Radius.chip
+                tag.cornerRadius = 3
                 tag.cornerCurve = .continuous
-                tag.backgroundColor = UIColor(Theme.commandSurface).cgColor
+                tag.backgroundColor = UIColor(GiltTokens.Folio.sheet).withAlphaComponent(0.91).cgColor
                 layer.addSublayer(tag)
                 combatLabels[mark.key] = tag
                 if animate, let age = mark.arrivalOffset(at: now) {
@@ -1355,7 +1392,7 @@ final class EffectsView: UIView {
                 tag.name = title
                 let font = UIFont(name: "TW-Kai-98_1", size: 13) ?? UIFont.boldSystemFont(ofSize: 13)
                 tag.string = NSAttributedString(string: title, attributes: [
-                    .font: font, .foregroundColor: UIColor(Theme.onAccent), .baselineOffset: -2
+                    .font: font, .foregroundColor: UIColor(GiltTokens.Folio.ink), .baselineOffset: -2
                 ])
             }
             tag.frame = rect
@@ -1650,6 +1687,7 @@ final class EffectsView: UIView {
             return
         }
         positionCombatMarkers(camera, viewport: viewport)
+        positionFloats(camera)
         if !hasActiveLayers {
             pathLayoutCamera = nil
             return
@@ -1679,10 +1717,6 @@ final class EffectsView: UIView {
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
 
-            for f in activeFloats {
-                let p = screen(f.x, f.y)
-                if p.x.isFinite && p.y.isFinite { f.host.position = p }
-            }
             for w in waves {
                 let p = screen(w.x, w.y)
                 if p.x.isFinite && p.y.isFinite { w.layer.position = p }
@@ -1769,10 +1803,6 @@ final class EffectsView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        for f in activeFloats {
-            let p = screen(f.x, f.y)
-            if p.x.isFinite && p.y.isFinite { f.host.position = p }
-        }
         for w in waves {
             let p = screen(w.x, w.y)
             if p.x.isFinite && p.y.isFinite { w.layer.position = p }

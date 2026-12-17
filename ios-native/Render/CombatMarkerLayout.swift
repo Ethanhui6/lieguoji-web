@@ -1,5 +1,19 @@
 import Foundation
 
+/// Entire path swept by a 22 pt caption, including the 1.06× arrival.
+enum BattleFloatLayout {
+    static func path(width: CGFloat, stagger: CGFloat) -> CGRect? {
+        guard width.isFinite, width > 0, width <= 136, stagger.isFinite else { return nil }
+        let half = ceil(width * 0.53) + 2
+        return CGRect(x: -half, y: -58 - stagger, width: 2 * half, height: 54)
+    }
+
+    static func visible(_ path: CGRect, viewport: CGSize, scale: Double) -> Bool {
+        scale >= 1.75 && scale < 6 && viewport.width >= 64 && viewport.height >= 64 &&
+        CGRect(origin: .zero, size: viewport).insetBy(dx: 6, dy: 6).contains(path)
+    }
+}
+
 struct CombatMarkerLayout {
     private struct Placed {
         let rect: CGRect

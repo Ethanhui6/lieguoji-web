@@ -25,7 +25,7 @@ struct CombatOverview {
         labels.removeAll(keepingCapacity: true)
         projected.removeAll(keepingCapacity: true)
         sources.removeAll(keepingCapacity: true)
-        guard enabled, now.isFinite, camera.isValid else { return }
+        guard enabled, now.isFinite, camera.isValid, camera.scale >= 0.88 else { return }
         layout.begin(viewport: viewport, highLoad: highLoad)
         guard !layout.isFull else { return }
         let distant = camera.scale < 1.75
@@ -46,7 +46,7 @@ struct CombatOverview {
         }
         let sites = besieged
         func occupied(_ rect: CGRect) -> Bool {
-            sites.contains { $0.intersects(rect) } || blocked(rect)
+            sites.contains { $0.intersects(rect) } || blocked(rect.insetBy(dx: -2, dy: -1))
         }
         for (i, mark) in marks.enumerated() where mark.expires > now {
             if !distant && layout.isFull { break }
@@ -57,6 +57,13 @@ struct CombatOverview {
             guard p.x.isFinite, p.y.isFinite, p.x >= 0, p.x <= size.width,
                   p.y >= 0, p.y <= size.height else { continue }
             let point = CGPoint(x: p.x, y: p.y)
+            if mark.role == .retreat {
+                // Several units leaving one front should read as one local event.
+                guard !distant, !labels.contains(where: { label in
+                    marks[label.index].role == .retreat &&
+                    abs(label.rect.midX - point.x) < 108 && abs(label.rect.midY - point.y) < 98
+                }) else { continue }
+            }
             if !distant {
                 let title = mark.caption(camera: camera)
                 let lift = sites.contains { $0.contains(point) } ? cityClearance : 0

@@ -128,12 +128,23 @@ final class HistoryBorder661Tests: XCTestCase {
             } else {
                 HistoricalEvents.forceHistoricalPeace(r, a: a, b: b)
                 if variant == "later" { loaded.advance(days: 1) }
+                let relation = try XCTUnwrap(Wars.relation(r, a, b))
+                XCTAssertGreaterThan(try XCTUnwrap(relation.truceUntilDay.safeOptionalInt), r.world.day.asInt)
+                HistoricalEvents.forceHistoricalWar(r, attacker: a, defender: b, callAllies: false, reason: "休战期间")
+                XCTAssertTrue(active(r, a, b).isEmpty, variant)
+                XCTAssertEqual(relation.status.optionalString, "peace", variant)
+                // Exercise the same-day and next-day replacement separately
+                // from the treaty. An active truce now blocks an event war.
+                relation.truceUntilDay = r.world.day.clone()
                 HistoricalEvents.forceHistoricalWar(r, attacker: a, defender: b, callAllies: false, reason: "另起战事")
-                XCTAssertNotEqual(active(r, a, b).first?.id.safeOptionalInt, oldID)
+                XCTAssertNotEqual(try XCTUnwrap(active(r, a, b).first?.id.safeOptionalInt), oldID)
             }
             XCTAssertEqual(Wars.relation(r, a, b)?.sinceDay.safeOptionalInt == since, variant != "later")
+            XCTAssertEqual(Wars.relation(r, a, b)?.status.optionalString, "war", variant)
+            let replacement = try XCTUnwrap(active(r, a, b).first?.id.safeOptionalInt)
             november22(r)
             XCTAssertEqual(Wars.relation(r, a, b)?.status.optionalString, "war", variant)
+            XCTAssertEqual(active(r, a, b).first?.id.safeOptionalInt, replacement, variant)
         }
     }
 

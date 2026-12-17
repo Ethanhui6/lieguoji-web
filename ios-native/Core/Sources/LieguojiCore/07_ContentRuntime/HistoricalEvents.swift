@@ -3457,13 +3457,22 @@ public enum HistoricalEvents {
                 if g > 0 { sp.grain = JS((g * factor).rounded()) }
             }
         }
-        // 当地驻留军队补给暴跌，直接体现「莫斯科空城大火」的惨痛后勤打击！
-        for a in r.world.armies.asArray where a.status.asString != "destroyed" {
-            if let pid = a.provinceId.optionalString, scorchedIds.contains(pid) {
-                let sup = a.supplies.optionalNumber ?? 80
-                a.supplies = JS(max(8.0, sup * factor))
-                let mor = a.morale.optionalNumber ?? 75
-                a.morale = JS(max(20.0, mor - Double(percent) * 0.28))
+        func applyLoss(_ army: JS, in province: String?) {
+            guard let province, scorchedIds.contains(province) else { return }
+            let sup = army.supplies.optionalNumber ?? 80
+            army.supplies = JS(max(8.0, sup * factor))
+            let mor = army.morale.optionalNumber ?? 75
+            army.morale = JS(max(20.0, mor - Double(percent) * 0.28))
+        }
+        // Use the same physical location as the approach condition. A stale
+        // order can still name the previous province after crossing a gate.
+        if ctx.rechecksDelays && Armies.bridge != nil {
+            for spot in Armies.space(r) where !spot.travel.isNull {
+                applyLoss(spot.army, in: spot.province?.id.optionalString)
+            }
+        } else {
+            for army in r.world.armies.asArray where army.status.asString != "destroyed" {
+                applyLoss(army, in: army.provinceId.optionalString)
             }
         }
     }

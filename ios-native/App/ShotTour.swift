@@ -1665,6 +1665,9 @@ enum ShotTour {
         func distribution(_ values: [Double]) -> [String: Any] {
             FramePacingReport.stats(intervals: values, refreshHz: 0)
         }
+        func presentation(_ intervals: [Double]) -> [String: Any] {
+            FramePacingReport.stats(intervals: intervals, refreshHz: probe.screenHz)
+        }
         // Stages overlap. Do not sum their percentiles. Preserve missing device
         // samples as null, including simulators without a presented timestamp.
         return [
@@ -1678,6 +1681,12 @@ enum ShotTour {
             "attachmentFallbacks": probe.attachmentFallbacks,
             "reliefInLand": probe.reliefInLand, "reliefOverlay": probe.reliefOverlay,
             "lightGrainFrames": probe.lightGrainFrames,
+            "seasonalFrames": probe.seasonalFrames, "localWeatherFrames": probe.localWeatherFrames,
+            "presentationMoving": presentation(probe.slices.movingMs),
+            "presentationStill": presentation(probe.slices.stillMs),
+            "presentationTransition": distribution(probe.slices.transitionMs),
+            "presentationInterrupted": distribution(probe.slices.interruptedMs),
+            "suspensions": probe.segment,
             "cpuDrawToEncodeEndMs": distribution(probe.cpuDraw),
             "encodeMs": distribution(probe.encode), "gpuMs": distribution(probe.gpu),
             "encodeEndToPresentMs": distribution(probe.encodeEndToPresent),

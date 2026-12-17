@@ -191,6 +191,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var nextDrawableMs = [Double](), resumeMs = [Double]()
         var combinedRequests = 0, pendingAcquisitions = 0, pendingGPU = 0, pendingPresentation = 0
         var lastPresent: CFTimeInterval = 0
+        var segment = 0
+        var slices = PresentationSlices()
+        var seasonalFrames = 0, localWeatherFrames = 0
         var saturated = 0, interactionDeferrals = 0, unordered = 0, missingDrawable = 0
         var asyncCommitted = 0, syncCommitted = 0, attachmentFallbacks = 0
         var reliefInLand = 0, reliefOverlay = 0, lightGrainFrames = 0
@@ -607,13 +610,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var weatherVisibility: (draw: Bool, animate: Bool) {
         weatherViewport.visibility(camera: camera, size: lastViewportSize)
     }
-    var drawsWeather: Bool {
-        guard gpuWeatherActive, gpuWeatherMode > 0.5, gpuWeatherIntensity > 0.01,
-              display.showRainSnowHeat != false, display.ambientMapFX != false, display.reducedMapFX != true else { return false }
-        // No floating snow in a dry winter. Skip the full-screen pass if
-        // there are no precipitation events or heat zones inside this lens.
-        return gpuWeatherMode != 5 || weatherVisibility.animate
+    // Use the same rule for display-link demand and actual drawing. At fair
+    // temperature, pollen alone should never keep redrawing the entire map.
+    var weatherPassMode: Float {
+        guard gpuWeatherActive, gpuWeatherIntensity > 0.01, simDaysPerSecond > 0.001,
+              display.showRainSnowHeat != false, display.ambientMapFX != false, display.reducedMapFX != true else { return 0 }
+        return MapAtmosphereBudget.mode(season: gpuWeatherMode, thermal: Energy.level,
+            hasLocalWeather: weatherTexture != nil && weatherVisibility.animate, enabled: true)
     }
+    var drawsWeather: Bool { weatherPassMode > 0 }
     /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
     var activeEra: String = ""
     var hasActiveGPUAir: Bool {

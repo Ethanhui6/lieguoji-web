@@ -848,6 +848,7 @@ struct MapView: UIViewRepresentable {
                 stopDrift()
                 return
             }
+            if suspended && !presentationSuspended { MapRenderer.frameProbe?.segment &+= 1 }
             presentationSuspended = suspended
             syncMetrics()
             if suspended {

@@ -716,9 +716,11 @@ extension MapRenderer {
             }
             // Rain and snow coat the physical world. Draw labels, standards
             // and bars afterwards, so even a storm cannot cover them.
-            if stage >= 0.98, drawsWeather, animatedSky {
+            let atmosphere: Float = stage >= 0.98 && animatedSky ? weatherPassMode : 0
+            if atmosphere > 0 {
+                if atmosphere == 5 { probe?.localWeatherFrames += 1 } else { probe?.seasonalFrames += 1 }
                 var wu = GPUWeatherUniforms(
-                    mode: gpuWeatherMode,
+                    mode: atmosphere,
                     intensity: min(1.4, gpuWeatherIntensity * u.fxParams2.y),
                     time: u.weatherState.z,
                     scale: Float(camera.scale),
@@ -921,6 +923,8 @@ extension MapRenderer {
             #if !targetEnvironment(simulator)
             probe.pendingPresentation += 1
             let gestureStart = sampledGesture
+            let moving = lastGrainCamera.map { $0 != camera } ?? (metalLabels?.isInteracting == true)
+            let segment = probe.segment
             drawable.addPresentedHandler { [weak probe] d in
                 let t = d.presentedTime
                 DispatchQueue.main.async { [weak probe] in
@@ -933,6 +937,7 @@ extension MapRenderer {
                         probe.gestureToPresent.append((t - gestureStart) * 1000)
                     }
                     if probe.lastPresent > 0 { probe.presented.append((t - probe.lastPresent) * 1000) }
+                    probe.slices.record(time: t, moving: moving, segment: segment)
                     probe.lastPresent = t
                 }
             }

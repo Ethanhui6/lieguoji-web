@@ -70,12 +70,129 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         return (request, id)
     }
 
+    enum StatusKind: Equatable, Sendable {
+        case ok
+        case retryableTransient
+        case rangeUnsupported
+        case permanentInvalid
+    }
+
+    /// Classify HTTP status + MIME/encoding so transient congestion (408/429/5xx)
+    /// retries cleanly instead of permanently blacklisting a healthy mirror as an
+    /// invalid/range-broken host.
+    static func classify(status: Int, probe: Bool, binary: Bool) -> StatusKind {
+        if status == 408 || status == 429 || (500...599).contains(status) {
+            return .retryableTransient
+        }
+        guard binary else { return .permanentInvalid }
+        if status == 206 { return .ok }
+        if status == 200 { return probe ? .ok : .rangeUnsupported }
+        return .permanentInvalid
+    }
+
+    /// Reusable selection-change and route-stability rules shared across
+    /// `HotPackManager` and `IPATransfer` so editing resource selections keeps
+    /// every verifiable partial/staged asset and steady routes resist brief blips.
+    enum ResumeRetention {
+        struct SelectionDiff: Equatable, Sendable {
+            let kept: Set<String>
+            let retired: Set<String>
+            let added: Set<String>
+            let preserveRoute: Bool
+        }
+
+        static func planSelectionChange(previous: Set<String>, next: Set<String>) -> SelectionDiff {
+            let kept = previous.intersection(next)
+            let retired = previous.subtracting(next)
+            let added = next.subtracting(previous)
+            return SelectionDiff(kept: kept, retired: retired, added: added, preserveRoute: !kept.isEmpty)
+        }
+
+        /// Coalesces simultaneous failures across concurrent requests on the same
+        /// route into one network incident and grants proven-steady routes one
+        /// extra retry before switching hosts. Permanent/corrupt errors still
+        /// switch immediately.
+        struct RouteStability: Equatable, Sendable {
+            static let burstCoalesceSeconds: TimeInterval = 2.0
+            static let steadySuccessThreshold = 4
+
+            private var steadyCounts: [String: Int] = [:]
+            private var failureIncidents: [String: Int] = [:]
+            private var lastIncidentAt: [String: TimeInterval] = [:]
+
+            mutating func recordSuccess(route: String) {
+                let key = route.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { return }
+                steadyCounts[key, default: 0] += 1
+                failureIncidents[key] = 0
+                lastIncidentAt[key] = nil
+            }
+
+            /// Returns `true` when the caller should actually switch away from `route`,
+            /// or `false` when the route should stay pinned and retry.
+            mutating func shouldSwitchRoute(
+                route: String,
+                permanentInvalid: Bool,
+                at now: TimeInterval
+            ) -> Bool {
+                let key = route.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { return true }
+                if permanentInvalid {
+                    steadyCounts[key] = 0
+                    failureIncidents[key] = 0
+                    lastIncidentAt[key] = nil
+                    return true
+                }
+                if let prev = lastIncidentAt[key], now.isFinite, prev.isFinite,
+                   now >= prev, now - prev < Self.burstCoalesceSeconds {
+                    // Concurrent workers failing during the same 2s hiccup count as one incident.
+                    return false
+                }
+                lastIncidentAt[key] = now.isFinite ? now : 0
+                let incidents = (failureIncidents[key] ?? 0) + 1
+                failureIncidents[key] = incidents
+                let threshold = (steadyCounts[key] ?? 0) >= Self.steadySuccessThreshold ? 3 : 2
+                if incidents >= threshold {
+                    steadyCounts[key] = 0
+                    failureIncidents[key] = 0
+                    lastIncidentAt[key] = nil
+                    return true
+                }
+                return false
+            }
+
+            mutating func reset(route: String? = nil) {
+                if let route {
+                    let key = route.trimmingCharacters(in: .whitespacesAndNewlines)
+                    steadyCounts[key] = nil
+                    failureIncidents[key] = nil
+                    lastIncidentAt[key] = nil
+                } else {
+                    steadyCounts.removeAll()
+                    failureIncidents.removeAll()
+                    lastIncidentAt.removeAll()
+                }
+            }
+        }
+    }
+
     #if os(iOS)
     static func pieceReply(_ output: (URL, HTTPURLResponse), piece: IPAPiece,
                            started: TimeInterval) async throws -> Reply {
         try Task.checkCancellation()
         let (file, http) = output
-        guard http.statusCode == 206, IPADownloadJournal.regularSize(file) == piece.length else {
+        let binary = IPARangeResponse.isBinary(type: http.value(forHTTPHeaderField: "Content-Type"),
+                                               encoding: http.value(forHTTPHeaderField: "Content-Encoding"))
+        switch classify(status: http.statusCode, probe: false, binary: binary) {
+        case .ok:
+            guard IPADownloadJournal.regularSize(file) == piece.length else {
+                await BackgroundTransfer.shared.acknowledge(file)
+                throw IPATransferError.incorrectRange
+            }
+        case .retryableTransient:
+            await BackgroundTransfer.shared.acknowledge(file)
+            throw URLError(.badServerResponse)
+        case .rangeUnsupported, .permanentInvalid:
             await BackgroundTransfer.shared.acknowledge(file)
             throw IPATransferError.incorrectRange
         }
@@ -147,17 +264,25 @@ final class IPAHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let entry = current(dataTask), let http = response as? HTTPURLResponse,
-              http.statusCode == 206 || (entry.probe && http.statusCode == 200),
-              IPARangeResponse.isBinary(type: http.value(forHTTPHeaderField: "Content-Type"),
-                                        encoding: http.value(forHTTPHeaderField: "Content-Encoding")) else {
+        guard let entry = current(dataTask), let http = response as? HTTPURLResponse else {
             end(dataTask, error: IPATransferError.incorrectRange)
             completionHandler(.cancel)
             return
         }
-        entry.response = http
-        entry.receivedAt = ProcessInfo.processInfo.systemUptime
-        completionHandler(.allow)
+        let binary = IPARangeResponse.isBinary(type: http.value(forHTTPHeaderField: "Content-Type"),
+                                               encoding: http.value(forHTTPHeaderField: "Content-Encoding"))
+        switch Self.classify(status: http.statusCode, probe: entry.probe, binary: binary) {
+        case .ok:
+            entry.response = http
+            entry.receivedAt = ProcessInfo.processInfo.systemUptime
+            completionHandler(.allow)
+        case .retryableTransient:
+            end(dataTask, error: URLError(.badServerResponse))
+            completionHandler(.cancel)
+        case .rangeUnsupported, .permanentInvalid:
+            end(dataTask, error: IPATransferError.incorrectRange)
+            completionHandler(.cancel)
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

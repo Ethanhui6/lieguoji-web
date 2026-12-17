@@ -140,6 +140,16 @@ public enum Demographics {
             return existing
         }
 
+        let rec = initialRecord(r, province: p, cityByProv: cityByProv, stateCultureOverride: stateCultureOverride)
+        r.regimes.demographics[pid] = rec
+        return rec
+    }
+
+    // The province page may be the first reader on day zero. Derive the same
+    // shares for display without starting a ledger or enabling a game system.
+    private static func initialRecord(_ r: JS, province p: JS, cityByProv: [String: [JS]]? = nil,
+                                      stateCultureOverride: String? = nil) -> JS {
+        let pid = p.fieldString("id")
         let baseCult = provinceBaseCulture(r, province: p, cityByProv: cityByProv)
         let ctrlCult = (stateCultureOverride != nil && !(stateCultureOverride!.isEmpty))
             ? stateCultureOverride!
@@ -207,7 +217,6 @@ public enum Demographics {
         }
         rec.shares = sharesObj
         rec.policy = JS(EthnicPolicy.assimilate.rawValue)
-        r.regimes.demographics[pid] = rec
         return rec
     }
 
@@ -247,7 +256,8 @@ public enum Demographics {
 
     /// 计算州郡实时民族快照、税赋/征兵倍率与民变偏移。
     public static func snapshot(_ r: JS, province p: JS) -> Snapshot {
-        let rec = ensureRecord(r, province: p)
+        let stored = r.regimes.demographics[p.id.asString]
+        let rec = stored.shares.isNull ? initialRecord(r, province: p) : stored
         let pol = policy(r, provinceId: p.id.asString)
         let rulerCult = stateCulture(r, nationId: p.controller.optionalString)
         let entries = rec.shares.objectEntries.compactMap { k, v -> (String, Double)? in

@@ -99,7 +99,15 @@ final class V176OverhaulTests: XCTestCase {
         defer { UnitKinds.enabled = prevEnabled }
 
         // 异族新占州郡应具备显著少数民族比例且影响税赋
+        let untouched = r.json
+        let preview = Demographics.provinceJS(r, province: r.world.provinces[1])
         let snapBefore = Demographics.snapshot(r, province: r.world.provinces[1])
+        XCTAssertEqual(Demographics.provinceJS(r, province: r.world.provinces[1]).json, preview.json)
+        XCTAssertEqual(r.json, untouched, "暂停时反复查看州郡不能新建人口账本")
+        XCTAssertTrue(r.regimes.demographics.isNull)
+        let created = Demographics.ensureRecord(r, province: r.world.provinces[1])
+        XCTAssertFalse(created.shares.isNull)
+        XCTAssertEqual(Demographics.provinceJS(r, province: r.world.provinces[1]).json, preview.json)
         XCTAssertLessThan(snapBefore.rulerSharePct, 50, "新占异文化州郡初始统治民族占比应低于 50%")
         XCTAssertLessThan(snapBefore.taxMultiplier, 1.0, "异民族占主导的州郡默认应有税赋效率折损")
 

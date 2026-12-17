@@ -258,9 +258,21 @@ final class V174OverhaulTests: XCTestCase {
             return
         }
         moscowProv.controller = JS(rus)
-        let parisPid = parisProv.id.asString
+        let bridge = try XCTUnwrap(Armies.bridge)
+        func station(_ army: JS, at province: JS) throws {
+            let index = try XCTUnwrap(r.world.provinces.asArray.firstIndex { $0.id.asString == province.id.asString })
+            let cell = try XCTUnwrap(bridge.graph.targetCell(province: index))
+            let rec = JS.object()
+            rec.version = JS(1)
+            rec.armyId = army.id.clone()
+            bridge.write(.stationed(at: bridge.graph.targets[index], cell: cell), to: rec)
+            r.armyPositions.records[army.id.asString] = rec
+            army.provinceId = province.id.clone()
+            RunWindow.noteTravelRecordMutation()
+            WorldSoA.clearSharedCache()
+        }
         for a in r.world.armies.asArray where a.nationId.optionalString == fra {
-            a.provinceId = JS(parisPid)
+            try station(a, at: parisProv)
         }
         // 把前置已发事件跳过，只测试 1812 年 9 月法军远在巴黎时是否会荒谬触发莫斯科大火
         r.regimes.firedEvents["niemen_crossing_1812"] = JS(5)
@@ -279,25 +291,35 @@ final class V174OverhaulTests: XCTestCase {
         )
 
         // 现在将一支法军主力直接推入莫斯科城下并记录补给
-        guard let frArmy = r.world.armies.asArray.first(where: { $0.nationId.optionalString == fra && $0.status.asString != "destroyed" }) else {
+        guard let frArmy = r.world.armies.asArray.first(where: {
+            $0.nationId.optionalString == fra && $0.status.asString != "destroyed" &&
+                $0.status.asString != "retreating" && $0.troops.asNumber > 100
+        }) else {
             XCTFail("法国应至少拥有一支活跃陆军")
             return
         }
-        let moscowPid = moscowProv.id.asString
-        frArmy.provinceId = JS(moscowPid)
+        // A stale province ID alone must not cause the event. Conversely,
+        // crossing the gate must count even before the old ID is refreshed.
+        frArmy.provinceId = moscowProv.id.clone()
+        r.regimes.pendingEvent = .null
+        HistoricalEvents.tickDay(r)
+        XCTAssertTrue(r.regimes.firedEvents["moscow_fire_1812"].isNull)
+        try station(frArmy, at: moscowProv)
+        frArmy.provinceId = parisProv.id.clone()
         frArmy.supplies = JS(90.0)
         r.regimes.pendingEvent = .null
-
+        XCTAssertEqual(Armies.space(r).first { $0.army === frArmy }?.province?.id.optionalString,
+                       moscowProv.id.optionalString)
         HistoricalEvents.tickDay(r)
         XCTAssertFalse(
             r.regimes.firedEvents["moscow_fire_1812"].isNull,
             "法军兵临莫斯科城下后，应立即触发莫斯科大火事件"
         )
-        if let pending = HistoricalEvents.pendingModal(r), pending.id == "moscow_fire_1812" {
-            let res = HistoricalEvents.resolveChoice(r, eventId: pending.id, choiceIndex: 0)
-            XCTAssertTrue(res.ok)
-            XCTAssertLessThan(frArmy.supplies.asNumber, 85.0, "莫斯科大火焦土算子应真实重创莫斯科城下法军补给")
-        }
+        let pending = try XCTUnwrap(HistoricalEvents.pendingModal(r))
+        XCTAssertEqual(pending.id, "moscow_fire_1812")
+        let res = HistoricalEvents.resolveChoice(r, eventId: pending.id, choiceIndex: 0)
+        XCTAssertTrue(res.ok)
+        XCTAssertLessThan(frArmy.supplies.asNumber, 85.0, "焦土应影响实际驻留的部队")
     }
 
     // MARK: - 4. 史实自由度三档切换 + 风云推演台快照 + 永久中立遇袭解锁（#090 #099 #101）

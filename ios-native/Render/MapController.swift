@@ -507,8 +507,12 @@ import LieguojiCore
     }
     func zoom(_ factor: Double) { zoomRequest = (factor, UUID()) }
     /// 查看都城: the camera glides to the place, zooms in and a vermilion seal ring closes on it.
-    var spotlight: (x: Double, y: Double, id: UUID)? { didSet { scheduleSync() } }
-    func showPlace(x: Double, y: Double) { spotlight = (x, y, UUID()) }
+    var spotlight: (x: Double, y: Double, scale: Double?, id: UUID)? { didSet { scheduleSync() } }
+    func showPlace(x: Double, y: Double) { spotlight = (x, y, nil, UUID()) }
+    func revisitPlace(x: Double, y: Double, scale: Double, world: UUID) {
+        guard world == activeWorldID, x.isFinite, y.isFinite, scale.isFinite, scale > 0 else { return }
+        spotlight = (x, y, scale, UUID())
+    }
     /// 战略核打击冲击波闪光（由 GPU CoreAnimation 呈现朱砂鎏金冲击波，1.1 秒后自动销毁零持续开销）。
     @Published public var nukeFlash: (id: UUID, province: Int)? = nil { didSet { scheduleSync() } }
 }

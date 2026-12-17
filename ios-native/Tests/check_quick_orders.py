@@ -21,6 +21,8 @@ def production_source():
     return '\n'.join([
         'import Foundation',
         symbol(wheel, 'enum WheelCommand:'),
+        symbol((app.parent / 'Render' / 'QuickWheelReach.swift').read_text(encoding='utf8'), 'public enum QuickWheelReach'),
+        symbol((app / 'ObservableStores.swift').read_text(encoding='utf8'), 'final class TheaterBookmarkStore'),
         symbol(wheel, 'struct QuickWheelFrame {'),
         symbol(wheel, 'enum WheelSelection {'),
         symbol(wheel, 'struct WheelPress {'),
@@ -69,6 +71,16 @@ func testGeometry() {
                 tremor.update(point: CGPoint(x: anchor.x + 16, y: anchor.y + 12),
                               anchor: anchor, wheelCenter: f.center, count: 6)
                 precondition(tremor.end(cancelled: false) == .pinForTap)
+                for favorite in 0..<6 {
+                    let order = QuickWheelReach.indices(count: 6, anchor: anchor, center: f.center, favorite: favorite)
+                    precondition(order.sorted() == Array(0..<6))
+                    let slot = order.firstIndex(of: favorite)!
+                    let a = Double(slot) * .pi / 3
+                    let button = CGPoint(x: f.center.x + sin(a) * 79, y: f.center.y - cos(a) * 79)
+                    var reach = WheelPress()
+                    reach.update(point: button, anchor: anchor, wheelCenter: f.center, count: 6)
+                    precondition(reach.end(cancelled: false) == .execute(slot))
+                }
                 for i in 0..<6 {
                     let a = Double(i) * .pi / 3
                     let p = CGPoint(x: anchor.x + sin(a)*58, y: anchor.y - cos(a)*58)
@@ -213,6 +225,15 @@ func testOrders() {
 }
 testGeometry()
 testOrders()
+let store = TheaterBookmarkStore()
+for i in 0...4 { store.save(slot: i, label: "海岸", x: 14, y: 22, scale: 0.81) }
+precondition(store.slots.count == 4 && store.slots[0]?.scale == 0.81)
+store.clear(slot: 1)
+store.save(slot: 1, label: "", x: .nan, y: 2, scale: 1)
+precondition(store.slots[1] == nil)
+store.resetAll()
+precondition(store.slots.isEmpty)
+print("PASS 540 preferred action releases and four world-local bookmarks")
 '''
 
 

@@ -398,6 +398,7 @@ struct MapRadialQuickOverlay: View {
 
     @State private var open = false
     @State private var writingLabel = false
+    @State private var arranging = false
     @StateObject private var tracker = RadialDragTracker()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
@@ -418,7 +419,25 @@ struct MapRadialQuickOverlay: View {
         let unit: NearbyUnits.Member?
         let roster: QuickRoster?
         let port: HarbourAnchor?
-        let commands: [WheelCommand]
+        var commands: [WheelCommand]
+
+        var preferenceKey: String {
+            let kind: String
+            if let unit { kind = unit.fleet ? "fleet" : "army" }
+            else if commands.contains(.units) { kind = "group" }
+            else if target == nil { kind = "sea" }
+            else { kind = nation >= 0 ? "province" : "vacant" }
+            return "map.quick.favorite." + kind
+        }
+
+        func arranged(anchor: CGPoint, center: CGPoint) -> Self {
+            let choice = UserDefaults.standard.string(forKey: preferenceKey)
+            let preferred = commands.firstIndex { $0.rawValue == choice }
+            let order = QuickWheelReach.indices(count: commands.count, anchor: anchor, center: center, favorite: preferred)
+            var copy = self
+            copy.commands = order.map { commands[$0] }
+            return copy
+        }
     }
     @State private var snapshot: Snapshot?
 
@@ -660,7 +679,7 @@ struct MapRadialQuickOverlay: View {
         tracker.begin()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { open = true }
         controller.onLongPressDrag = { phase, raw in
-            guard open, !writingLabel else { return }
+            guard open, !writingLabel, !arranging else { return }
             if phase == .cancelled {
                 _ = tracker.end(cancelled: true)
                 close()
@@ -683,6 +702,12 @@ struct MapRadialQuickOverlay: View {
         controller.flushWheelGesture()
     }
 
+    private func openPreferences(_ snap: Snapshot) {
+        guard open, !writingLabel, !arranging, tracker.pinnedForTap, current(snap) else { return }
+        controller.onLongPressDrag = nil
+        arranging = true
+    }
+
     private func menuList(_ snap: Snapshot, size: CGSize, safe: EdgeInsets) -> some View {
         let width = max(1, min(370, size.width - safe.leading - safe.trailing - 28))
         let height = max(1, min(textSize.isAccessibilitySize ? 600 : 458, size.height - safe.top - safe.bottom - 24))
@@ -699,6 +724,11 @@ struct MapRadialQuickOverlay: View {
             }
             ScrollView {
                 VStack(spacing: 6) {
+                    Button { openPreferences(snap) } label: {
+                        Text("常用指令与地点").font(Theme.body).foregroundStyle(Theme.tealInk)
+                            .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow).accessibilityIdentifier("quick.list.preferences")
                     ForEach(snap.commands.indices, id: \.self) { i in
                         let command = snap.commands[i]
                         Button { select(i, snap) } label: {
@@ -730,19 +760,30 @@ struct MapRadialQuickOverlay: View {
         let selected = tracker.activeIndex.flatMap { snap.commands.indices.contains($0) ? snap.commands[$0] : nil }
         let compact = frame.captionWidth < 182
         let hint = selected.map { compact ? $0.label.full : "\($0.label.full) · \($0.hint)" }
-            ?? (tracker.pinnedForTap ? "轻点指令，点外侧收起" : (compact ? "松手执行，回中取消" : "滑向指令松手，回到中心取消"))
+            ?? (tracker.pinnedForTap ? "常用指令与地点" : (compact ? "松手执行，回中取消" : "滑向指令松手，回到中心取消"))
         return ZStack {
-            VStack(spacing: 1) {
-                Text(snap.name).font(Theme.kai(15)).foregroundStyle(Theme.ink)
-                Text(hint).font(Theme.kai(13)).foregroundStyle(selected == nil ? Theme.ink2 : Theme.tealInk)
+            Button { openPreferences(snap) } label: {
+                VStack(spacing: 1) {
+                    Text(snap.name).font(Theme.kai(15)).foregroundStyle(Theme.ink)
+                    HStack(spacing: 4) {
+                        if tracker.pinnedForTap {
+                            PhosphorIcon(glyph: .star, size: 14).accessibilityHidden(true)
+                        }
+                        Text(hint).font(Theme.kai(13))
+                    }
+                    .foregroundStyle(selected == nil && !tracker.pinnedForTap ? Theme.ink2 : Theme.tealInk)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.giltSubtle).accessibilityIdentifier("quick.wheel.preferences")
             .lineLimit(1).minimumScaleFactor(0.78).dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .padding(.horizontal, 10).frame(width: frame.captionWidth, height: 48)
             .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous)
                 .strokeBorder(selected == nil ? Theme.hairline : Theme.goldRim, lineWidth: 0.9))
             .shadow(color: GiltTokens.Palette.shadowLift, radius: 10, y: 4)
-            .position(frame.caption).allowsHitTesting(false)
+            .position(frame.caption).allowsHitTesting(tracker.pinnedForTap)
             RadialActionWheel(actions: snap.commands, open: $open, activeIndex: tracker.activeIndex,
                               onSelectAction: { select($0, snap) }, onCenterAction: close)
                 .position(frame.center)
@@ -757,20 +798,22 @@ struct MapRadialQuickOverlay: View {
                                     leading: safe.leading, trailing: safe.trailing)
         let list = press.listOnly || voiceOver || textSize.isAccessibilitySize || frame.captionWidth < 116 ||
                    size.width - safe.leading - safe.trailing < 248 || size.height - safe.top - safe.bottom < 244
+        // Freeze both visual order and gesture dispatch on first display.
+        let menu = snapshot ?? snap.arranged(anchor: anchor, center: frame.center)
         return ZStack {
             Rectangle().fill(GiltTokens.Palette.mapScrim.opacity(list ? 0.27 : 0.12))
                 .contentShape(Rectangle()).onTapGesture { close() }.accessibilityHidden(true)
-            if list { menuList(snap, size: size, safe: safe) }
-            else { dial(snap, frame: frame) }
+            if list { menuList(menu, size: size, safe: safe) }
+            else { dial(menu, frame: frame) }
         }
         .opacity(open ? 1 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
-        .onAppear { arm(snap, origin: origin, anchor: anchor, center: frame.center, list: list) }
+        .onAppear { arm(menu, origin: origin, anchor: anchor, center: frame.center, list: list) }
         // 旋转、分屏或辅助功能切换后，旧拖动不应映射到新扇区。
-        .onChange(of: frame.center) { _, _ in if !writingLabel { close() } }
-        .onChange(of: list) { _, _ in if !writingLabel { close() } }
+        .onChange(of: frame.center) { _, _ in if !writingLabel && !arranging { close() } }
+        .onChange(of: list) { _, _ in if !writingLabel && !arranging { close() } }
     }
 
     var body: some View {
@@ -778,6 +821,12 @@ struct MapRadialQuickOverlay: View {
             GeometryReader { outer in
                 GeometryReader { full in content(snap, geometry: full, safe: outer.safeAreaInsets) }
                     .ignoresSafeArea()
+            }
+            .sheet(isPresented: $arranging, onDismiss: close) {
+                QuickWheelPreferences(model: model, press: press, epoch: snap.epoch, name: snap.name,
+                                      commands: snap.commands, preferenceKey: snap.preferenceKey)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $writingLabel, onDismiss: close) {
                 QuickMapLabelEditor(model: model, worldID: press.worldID, epoch: snap.epoch,
@@ -794,6 +843,127 @@ struct MapRadialQuickOverlay: View {
                 onDismiss()
                 if press.worldID == model.worldID { actions.say("长按目标已变化，请重新选择。") }
             }
+        }
+    }
+}
+
+/// Preferences never issue an order. The next long press reads its saved
+/// choice once, after the target has supplied the legal command set.
+private struct QuickWheelPreferences: View {
+    let model: GameModel
+    let press: MapQuickPress
+    let epoch: Int
+    let name: String
+    let commands: [WheelCommand]
+    let preferenceKey: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var favorite: String?
+    @State private var placeName = ""
+    @State private var pendingRemoval: TheaterBookmarkStore.Slot?
+
+    private var current: Bool {
+        model.worldID == press.worldID && model.worldEpoch == epoch &&
+            model.controller.activeWorldID == press.worldID && !model.controller.replayLocked && !model.replayActive
+    }
+
+    private func save(_ slot: Int) {
+        guard current, model.bookmarks.slots[slot] == nil,
+              let scale = model.controller.cameraScale?().scale, scale.isFinite, scale > 0 else { return }
+        let input = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = input.isEmpty ? name : String(input.prefix(24))
+        model.bookmarks.save(slot: slot, label: title, x: press.world.x, y: press.world.y, scale: scale)
+        placeName = ""
+        GameFeel.shared.notify(.success)
+    }
+
+    private func placeRow(_ slot: TheaterBookmarkStore.Slot) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                guard current, model.bookmarks.slots[slot.index] == slot else { return }
+                model.controller.revisitPlace(x: slot.x, y: slot.y, scale: slot.scale, world: press.worldID)
+                dismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    PhosphorIcon(glyph: .flag, size: 18).foregroundStyle(Theme.tealInk).accessibilityHidden(true)
+                    Text(slot.label).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Text(String(format: "%.1f×", slot.scale)).font(Theme.numeral(15)).foregroundStyle(Theme.ink2)
+                }
+                .frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .accessibilityHint("移到收藏地点，恢复收藏时的远近")
+            Button { pendingRemoval = slot } label: {
+                PhosphorIcon(glyph: .trash, size: 18).foregroundStyle(Theme.ink2)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("移除收藏" + slot.label)
+        }
+        .buttonStyle(.giltSubtle)
+    }
+
+    private func commandRow(_ command: WheelCommand) -> some View {
+        let chosen = favorite == command.rawValue
+        return Button {
+            guard current else { dismiss(); return }
+            favorite = chosen ? nil : command.rawValue
+            if let favorite { UserDefaults.standard.set(favorite, forKey: preferenceKey) }
+            else { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+        } label: {
+            HStack(spacing: 10) {
+                PhosphorIcon(glyph: command.label.glyph, size: 19).foregroundStyle(Theme.tealInk).accessibilityHidden(true)
+                Text(command.label.full).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                PhosphorIcon(glyph: .star, size: 19, weight: chosen ? .fill : .light)
+                    .foregroundStyle(chosen ? Theme.goldDeep : Theme.ink2).accessibilityHidden(true)
+            }
+            .frame(minHeight: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .accessibilityValue(chosen ? "已设为常用" : "未设为常用")
+        .accessibilityHint(chosen ? "轻点恢复原顺序" : "轻点设为常用，不会下达指令")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: "常用指令与地点", subtitle: name, seal: "记")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("本局地点").font(Theme.section).foregroundStyle(Theme.ink)
+                    Text("点地点可回到原来的远近。离开本局后清空。")
+                        .font(Theme.body).foregroundStyle(Theme.ink2)
+                    ForEach(model.bookmarks.slots.values.sorted { $0.index < $1.index }) { slot in
+                        placeRow(slot)
+                    }
+                    if let free = (0..<4).first(where: { model.bookmarks.slots[$0] == nil }) {
+                        TextField("地点名称（可选）", text: $placeName)
+                            .paperField().submitLabel(.done).onSubmit { save(free) }
+                        Button { save(free) } label: {
+                            PrimaryLabel(title: "收藏长按地点", symbol: "bookmark")
+                        }
+                        .buttonStyle(.giltStandard).accessibilityIdentifier("quick.place.save")
+                    } else {
+                        Text("已收藏四处。移除一处后可以继续收藏。").font(Theme.body).foregroundStyle(Theme.ink2)
+                    }
+                    Text("常用指令").font(Theme.section).foregroundStyle(Theme.ink).padding(.top, 10)
+                    Text("选一项，下次长按同类目标时放在顺手的位置。再点一次恢复原顺序。")
+                        .font(Theme.body).foregroundStyle(Theme.ink2)
+                    ForEach(commands, id: \.rawValue) { command in commandRow(command) }
+                    Button { dismiss() } label: { SecondaryLabel(title: "完成", symbol: "checkmark") }
+                        .buttonStyle(.giltStandard)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.folioSurface.ignoresSafeArea())
+        .onAppear { favorite = UserDefaults.standard.string(forKey: preferenceKey) }
+        .gameDialog(item: $pendingRemoval, title: { "移除“\($0.label)”？" },
+                    message: { _ in "仅从本局收藏中移除，地图上的标注会保留。" }, seal: "记") { slot in
+            [.destructive("移除收藏", glyph: .trash) {
+                guard current, model.bookmarks.slots[slot.index] == slot else { return }
+                model.bookmarks.clear(slot: slot.index)
+            }]
         }
     }
 }

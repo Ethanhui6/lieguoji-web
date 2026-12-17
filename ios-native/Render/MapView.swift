@@ -2734,7 +2734,8 @@ struct MapView: UIViewRepresentable {
                 spotlightID = s.id
                 if s.x.isFinite && s.y.isFinite && viewport.width > 0 && viewport.height > 0 {
                     let b = MapCamera.scaleBounds(map: mapSize, viewport: viewport)
-                    let scale = max(1e-4, min(b.upperBound, max(camera.scale, b.lowerBound * 10)))
+                    let desired = s.scale.map { max($0, b.lowerBound) } ?? max(camera.scale, b.lowerBound * 10)
+                    let scale = max(1e-4, min(b.upperBound, desired))
                     let spotBottom = effTrailing > 0.05 ? 0.0 : max(effBottom, controller.sheetOpen ? 0.38 : 0.0)
                     animate(to: MapCamera.focused(worldX: s.x, worldY: s.y, scale: scale, viewport: viewport, bottomFraction: spotBottom, trailingFraction: effTrailing, heading: usesTabletop && scale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: scale) : 0), duration: 0.72)
                     showSpot(x: s.x, y: s.y)

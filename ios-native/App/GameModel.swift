@@ -392,7 +392,10 @@ import LieguojiCore
     /// Bumped whenever a different world is opened, so the map view rebuilds.
     @Published private(set) var worldID = UUID() {
         didSet {
-            if oldValue != worldID { entityPanelIdentity.changeWorld() }
+            if oldValue != worldID {
+                entityPanelIdentity.changeWorld()
+                bookmarks.resetAll()
+            }
             resetPanelPublication()
             discardReplaySession()
             battleFronts = BattleFronts()

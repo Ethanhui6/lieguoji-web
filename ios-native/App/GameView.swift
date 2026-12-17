@@ -913,6 +913,7 @@ private struct GameHudCanvas: View {
             }
             .overlay(alignment: .top) {
                 GameTopChrome(
+                    totalWidth: size.width,
                     model: model,
                     controller: controller,
                     landscape: landscape,

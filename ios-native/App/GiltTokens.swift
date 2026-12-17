@@ -45,6 +45,15 @@ enum GiltTokens {
 
     // MARK: - 1. 色彩体系（Brass Fretlight Color Palette & Roles）
 
+    /// Paper stock is part of the map, with a matching dark ink even in night mode.
+    enum Folio {
+        static let sheet = adaptive(light: (0.972, 0.936, 0.851, 1), dark: (0.916, 0.867, 0.756, 1), atlas: (0.938, 0.944, 0.864))
+        static let edge = adaptive(light: (0.835, 0.758, 0.592, 1), dark: (0.768, 0.677, 0.523, 1), atlas: (0.716, 0.766, 0.663))
+        static let ink = adaptive(light: (0.175, 0.133, 0.095, 1), dark: (0.126, 0.092, 0.064, 1), atlas: (0.082, 0.2, 0.186))
+        static let ruling = adaptive(light: (0.482, 0.352, 0.185, 1), dark: (0.409, 0.293, 0.147, 1), atlas: (0.352, 0.411, 0.283))
+        static let vermilion = adaptive(light: (0.594, 0.159, 0.106, 1), dark: (0.542, 0.126, 0.076, 1), atlas: (0.553, 0.175, 0.124))
+    }
+
     enum Palette {
         /// 主画布底面 `canvas`：Dark 烟墨玄石 `#0D0E10` ↔ Light 暖宣古卷 `#F6F1E8`
         static let canvas = adaptive(light: (0.965, 0.945, 0.910, 1.0), dark: (0.051, 0.053, 0.061, 1.0), atlas: (0.9686, 0.9843, 0.9804))

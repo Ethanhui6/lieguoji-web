@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import LieguojiCore
 
 struct GameTopChrome: View {
+    let totalWidth: CGFloat
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let landscape: Bool
@@ -34,6 +35,7 @@ struct GameTopChrome: View {
     var body: some View {
         VStack(spacing: 6) {
             GameTopBar(
+                totalWidth: totalWidth,
                 model: model,
                 controller: controller,
                 landscape: landscape,
@@ -168,6 +170,7 @@ struct GameTopChrome: View {
 
 /// 严苛零碰撞顶部状态栏：竖屏 38pt 紧凑等高，横屏 36pt 等高。
 struct GameTopBar: View {
+    let totalWidth: CGFloat
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let landscape: Bool
@@ -186,18 +189,19 @@ struct GameTopBar: View {
     }
 
     var body: some View {
-        let h = barHeight
-        let hasWars = (model.state?.wars.count ?? 0) > 0
-        let tightPortrait = !landscape && hasWars && compactDateText.count >= 10
-        let toolW: CGFloat = tightPortrait ? 32 : 34
+        let h = max(GiltTokens.Space.minTouch, barHeight)
+        let wars = model.hudClock.warCount
+        let cramped = FolioBarLayout.compactDate(width: totalWidth, wars: wars,
+                                               count: compactDateText.count, landscape: landscape)
+        let toolW = FolioBarLayout.toolWidth(width: totalWidth, landscape: landscape, crowded: wars > 0 || cramped)
         let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
 
-        HStack(spacing: tightPortrait ? 5 : 7) {
+        HStack(spacing: cramped ? 3 : 4) {
             GameTopDateCapsule(
                 model: model,
                 compactDateText: compactDateText,
-                tightLandscape: false,
-                tightPortrait: tightPortrait,
+                tightLandscape: landscape && cramped,
+                tightPortrait: !landscape && cramped,
                 landscape: landscape,
                 height: h,
                 weatherDrawerOpen: $weatherDrawerOpen,
@@ -210,11 +214,11 @@ struct GameTopBar: View {
                     .padding(.leading, 5)
                     .padding(.trailing, 3)
                     .frame(minHeight: max(h, GiltTokens.Space.minTouch))
-                    .glass(Capsule())
+                    .background { FolioPaper() }
                     .layoutPriority(2)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
             HStack(spacing: 0) {
                 GameTopToolButton(glyph: viewsOpen ? .close : .views, active: viewsOpen, landscape: landscape, width: toolW, height: h) {
@@ -247,9 +251,9 @@ struct GameTopBar: View {
                     show(.menu)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .frame(height: h)
-            .glass(Capsule())
+            .background { FolioPaper() }
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(3)
         }
@@ -280,33 +284,29 @@ struct GameTopDateCapsule: View {
                 show(.chronicle)
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
-                    ZStack {
-                        if clock.playing {
-                            Circle()
-                                .fill(GiltTokens.Palette.goldDeep.opacity(0.34))
-                                .frame(width: 11, height: 11)
-                                .giltBreathingGlow(active: clock.playing, minOpacity: 0.2, maxOpacity: 0.9, maxScale: 1.35, duration: 1.6)
-                        }
-                        Circle()
-                            .fill(clock.playing ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.tertiary.opacity(0.65))
-                            .frame(width: 5.5, height: 5.5)
+                    // Small fixed bookbinding mark. Running the clock no longer
+                    // drives a continuous glow on the date or the play seal.
+                    if !cramped {
+                        FolioSlip(cut: 1)
+                            .fill(clock.playing ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ruling)
+                            .frame(width: 3, height: 15)
+                            .accessibilityHidden(true)
                     }
-                    .animation(Motion.panel, value: clock.playing)
                     Text(dateShown)
-                        .font(cramped ? GiltTokens.Typography.numeral(11.8) : GiltTokens.Typography.numeral(12.8))
-                        .foregroundStyle(GiltTokens.Palette.ink)
+                        .font(cramped ? Theme.kai(12) : Theme.kai(13.5))
+                        .foregroundStyle(GiltTokens.Folio.ink)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(GiltMotion.stepperRoll, value: dateShown)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.88)
+                        .minimumScaleFactor(0.78)
                         .layoutPriority(1)
                     if !dateShown.isEmpty {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 4) {
                                 GameSeasonBadge(month: clock.month, tight: cramped)
                                 PhosphorIcon(glyph: .chevronDown, size: 9.5, weight: .light)
-                                    .foregroundStyle(Theme.teal)
+                                    .foregroundStyle(GiltTokens.Folio.ruling)
                             }.fixedSize()
                             GameSeasonBadge(month: clock.month, tight: true).fixedSize()
                             Color.clear.frame(width: 0, height: 1)
@@ -317,16 +317,22 @@ struct GameTopDateCapsule: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
+            .accessibilityLabel(Text(dateShown + "，" + WorldSeason.of(month: clock.month).name))
+            .accessibilityHint("打开纪事")
             .layoutPriority(2)
 
             if clock.warCount > 0 {
-                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
+                Rectangle().fill(GiltTokens.Folio.ruling.opacity(0.45)).frame(width: 0.75, height: 13)
                 Button {
                     GameFeel.shared.tap()
                     MilitarySheet.openOn = "wars"
                     show(.military)
                 } label: {
-                    WarCount(count: clock.warCount, compact: true)
+                    HStack(spacing: 2) {
+                        InkIcon(glyph: .war, size: 13, weight: 1.6)
+                        Text(String(clock.warCount)).monospacedDigit().font(Theme.kai(13))
+                    }
+                        .foregroundStyle(GiltTokens.Folio.vermilion)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(minWidth: GiltTokens.Space.minTouch, minHeight: height)
                         .contentShape(Rectangle())
@@ -338,9 +344,9 @@ struct GameTopDateCapsule: View {
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, cramped ? 10 : 13)
+        .padding(.horizontal, cramped ? 7 : 10)
         .frame(height: height)
-        .glass(Capsule())
+        .background { FolioPaper() }
         .animation(GiltMotion.cardOpen, value: clock.warCount > 0)
     }
 }
@@ -1088,19 +1094,19 @@ struct GameSeasonBadge: View {
     var body: some View {
         let s = WorldSeason.of(month: month)
         Text(s.name)
-            .font(Theme.sans(11))
-            .foregroundStyle(Theme.ink2)
+            .font(Theme.kai(12))
+            .foregroundStyle(GiltTokens.Folio.ink)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, tight ? 6 : 7).padding(.vertical, 2)
-            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .padding(.horizontal, tight ? 3 : 4).padding(.vertical, 2)
+            .background(FolioSlip(cut: 2).fill(GiltTokens.Folio.ruling.opacity(0.08)))
+            .overlay(FolioSlip(cut: 2).strokeBorder(GiltTokens.Folio.ruling.opacity(0.62), lineWidth: 0.55))
             .animation(Motion.fade, value: s.rawValue)
     }
 }
 
 struct GameToolDivider: View {
     var body: some View {
-        Rectangle().fill(Theme.ink.opacity(0.11)).frame(width: 0.65, height: 14)
+        Rectangle().fill(GiltTokens.Folio.ruling.opacity(0.38)).frame(width: 0.65, height: 18)
     }
 }
 
@@ -1118,28 +1124,32 @@ struct GameTopToolButton: View {
         } label: {
             ZStack {
                 if active {
-                    Circle()
-                        .fill(GiltTokens.Palette.mark)
-                        .overlay(Circle().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8))
+                    FolioSelection()
                         .padding(.vertical, 5)
                         .padding(.horizontal, 2)
                         .transition(.scale(scale: 0.72).combined(with: .opacity))
                 }
-                InkIcon(glyph: glyph, size: landscape ? 15.5 : 16.5, weight: active ? 2.0 : 1.55, filled: active && glyph != .close,
-                        accent: active ? GiltTokens.Palette.goldDeep.opacity(0.24) : nil)
-                    .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.ink.opacity(0.92))
+                InkIcon(glyph: glyph, size: landscape ? 16.5 : 17.5, weight: active ? 2.0 : 1.55, filled: active && glyph != .close,
+                        accent: active ? GiltTokens.Folio.vermilion.opacity(0.24) : nil)
+                    .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
                     .rotationEffect(.degrees(active && glyph == .close ? 90 : 0))
             }
             .frame(width: width, height: height)
-            .overlay(alignment: .bottom) {
-                if active {
-                    Capsule().fill(GiltTokens.Palette.goldDeep).frame(width: 10, height: 2).offset(y: -2.5)
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
             .animation(GiltMotion.segmentSlide, value: active)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(accessibleName)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var accessibleName: String {
+        switch glyph {
+        case .views: return "地图视图"
+        case .command: return "框选军队"
+        case .eye: return "进入净图"
+        case .menu: return "菜单"
+        default: return "关闭"
+        }
     }
 }

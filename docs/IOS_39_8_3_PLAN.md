@@ -4,7 +4,7 @@
 
 ## 43.5.4 至 43.6.3 · 全主题彩墨海图、山岭圣地减负、面板提速与战局精修
 
-> 当前状态：`43.5.3 / 752` 首次云端运行 [49983909931](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49983909931) 暴露 3 项问题（`HistoryEligibility701Tests` 外部包跨轮泄漏、`HistoryFronts642Tests` 七七事变 `united_front` 阻断主战、`screenshots` 顶部传报横幅抖动致国名闪烁 5 次），现已在同版主线 `884ea436` 全部修好并补推，云端新运行 [49994884985](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49994884985) 正在构建打包与验证截图（线上可下载最新仍为 [v43.4.3](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.4.3)）。本批 `43.5.4–43.6.3` 全部在**本地逐版实现与提交**，待 `v43.5.3` 发布页出现安装包且本批 10 版全部完成验收后再统一推送发布。
+> 当前状态：`43.5.3 / 752`（`884ea436`）云端运行 [49994884985](https://github.com/Ethanhui6/lieguoji-web/actions/runs/49994884985) 已全部绿灯通过，[v43.5.3](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.5.3) 发布页已上架可下载安装包（`lieguoji-43.5.3-build752-unsigned.ipa`，79.1 MB）。本批 `43.5.4–43.6.3` 全部在**本地逐版实现与提交**，现已完成 9/10，待最后 1 版 `43.6.3` 完成并全批总验收后再统一推送 `main` 发布。
 
 ### 反重力 CLI 核对发现（对照 43.5.3 代码、742 巡览与主计划）
 
@@ -33,7 +33,7 @@
 | **43.5.9 / 758** | 竖屏全图上下留白更克制，小屏、标准屏、大屏与横屏分栏下的顶底圆角栏更舒展协调。 | 反重力管 `PortraitFramePolicy`、`PortraitFrame758Probe` 与顶底栏窄屏防挤断；Codex 管 `ScrollMountLayout` 与 `PortraitMapOverview` 联调。 | **已本地实现，未推送**（反重力 `PortraitFrame758Probe` 97/97、`FolioBarLayoutProbe` 通过并补齐 320/375/960+pt 顶底栏边距与紧凑页签；Codex 接入 `MapRenderer+DrawPass` 纸边收束（24→20pt）与 `MapView` 光学居中（320pt 上移 33pt、375/390/430pt 上移 5pt），`MapAnnotation745` 6041/6041、4 项 Python 回归与严格门禁全过；待真机刘海/灵动岛实景核对）。 |
 | **43.6.0 / 759** | 密集山地战区的相邻军牌自动疏朗归并，连续捏合缩放时多国国名与合计军牌稳住不抖不闪。 | 反重力管 `MountainClusterPolicy` 与 `BattleCluster759Probe`；Codex 管 `TroopSummaryLayout`、`TroopBadgeGroups`、`MetalLabelRenderer` 与多国名稳定测试。 | **已本地实现，未推送**（反重力 `BattleCluster759Probe` 15/15 通过；Codex 接入高程山地占比动态归并半径、双阈值防抖与捏合国名留驻，新增 121 帧 2.0×–3.2× 484/484 次精准合计点选与 4 国连续捏合 0 闪烁 / 0.94pt 最大位移回归，`check_troop_badges`、`736`、`check_map_render` 与严格门禁全过；待合包 `20a` 实图核对）。 |
 | **43.6.1 / 760** | 11× 中景看农田时田块色调与明暗层次更清晰，同时保留窄低土埂、弯曲水渠与冬季枯草裸土质感。 | 反重力管 `MidZoomFarmlandPolicy` 与 `FarmlandMid760Probe`；Codex 管 `MapShaders` 中景耕作与四季地表对比度调优。 | **已本地实现，未推送**（反重力 `FarmlandMid760Probe` 170/170 通过；Codex 调优 `MapShaders` 11× 耕作色阶，四季相邻田块亮度差提升 +42.3%～+83.6%，4×/34× 逐位一致且保留 `0.017` 窄低土埂与 `>12.5×` 弯渠门控，`check_map_render` 与严格门禁全过；待合包 `20h/20i/20j` 新图确认）。 |
-| **43.6.2 / 761** | 跨海运兵、海港受封锁或目标港易主时舰队改道与登岸交接更稳，减少原地反复空转。 | 反重力管 `AmphibiousHandoffPolicy` 与 `Amphibious761Probe`；Codex 管 `CarrierTransit`、`SeaZoneControl` 接入与 Core 确定性单测。 | 待开始 |
+| **43.6.2 / 761** | 跨海运兵、海港受封锁或目标港易主时舰队改道与登岸交接更稳，减少原地反复空转。 | 反重力管 `AmphibiousHandoffPolicy` 与 `Amphibious761Probe`；Codex 管 `CarrierTransit`、`SeaZoneControl` 接入与 Core 确定性单测。 | **已本地实现，未推送**（反重力 `Amphibious761Probe` 18/18 通过，并审校修补战损减容/海运关闭返航友港安全卸载与海上无指派港冷却防空转边界；Codex 接入 `CarrierTransit`/`SeaZoneControl` 并跑通 `V385Phase3JointWarfare`/`V240Overhaul`/`ArmyCommands`/`WarCouncil` 共 44 项既有 XCTest；全量 287 份核心源码编译与 `AmphibiousHandoff761Tests` 8/8 实跑全过，严格门禁通过；待合包云端 Linux/macOS 完整核心套件复验）。 |
 | **43.6.3 / 762** | 停战和约的割地、赔款与附庸结果在纪事与邦交里写得更明白；固化同世界性能巡览对照并完成整批十版总验收。 | 反重力管 `PeaceSummaryFormatter`、`PeaceSummary762Probe` 与 `ChronicleSheets`/`DiplomacyBoard` 展示；Codex 管 `Settlement`、`ShotTour` 同世界对照元数据与整批总回归。 | 待开始 |
 
 <a id="batch752"></a>

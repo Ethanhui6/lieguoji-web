@@ -560,9 +560,10 @@ public enum SeaZoneControl {
 
         case .embarking:
             guard embarkPortFriendlyAndOpen && !op.escortFleetIds.isEmpty else {
-                op.phase = .navalStaging
+                if !embarkPortFriendlyAndOpen { op.waitingDays += 1 }
+                op.phase = op.waitingDays >= min(14, maxStagingWaitDays) ? .aborted : .navalStaging
                 op.progress = 0
-                return AmphibiousStepOutput(phase: .navalStaging, seaAttritionRatio: 0, fortSuppression: 0, seaSupplyIntact: false)
+                return AmphibiousStepOutput(phase: op.phase, seaAttritionRatio: 0, fortSuppression: 0, seaSupplyIntact: false)
             }
             op.progress = min(1.0, op.progress + 0.25) // 4 天完成登船装载
             if op.progress >= 1.0 {
@@ -598,7 +599,10 @@ public enum SeaZoneControl {
             }
             let bombard = intact ? min(0.35, Double(max(0, activeEscortCapitalShips)) * 0.045) : 0.0
             op.bombardmentBonus = bombard
-            return AmphibiousStepOutput(phase: .beachheadAssault, seaAttritionRatio: 0, fortSuppression: bombard, seaSupplyIntact: intact)
+            if op.beachheadSupplyDays == 0 && !embarkPortFriendlyAndOpen && ctrl < 0.15 && op.escortFleetIds.isEmpty {
+                op.phase = .aborted
+            }
+            return AmphibiousStepOutput(phase: op.phase, seaAttritionRatio: 0, fortSuppression: bombard, seaSupplyIntact: intact)
 
         case .completed, .aborted:
             return AmphibiousStepOutput(phase: op.phase, seaAttritionRatio: 0, fortSuppression: 0, seaSupplyIntact: op.phase == .completed && ctrl >= 0.35)

@@ -775,10 +775,35 @@ enum CarrierTransit {
         let target = p.fieldString("targetProvId")
         let controlled = OperationalAI.heldHarbour(r,target,by:nation,soa:soa)
         let amount = r.world.armies.asArray.first { $0.id.optionalString == aid }?.fieldInt("troops") ?? 0
-        let emergency = !controlled || amount > capacity(f) || Regimes.rule(r,"seaTransport") <= 0
-        if emergency || (p.berthBlockedSince.safeOptionalInt.map { r.clock.tick.asInt - $0 >= 360 } ?? false) {
-            p.returning = JS(true)
+        let tick = r.clock.tick.asInt, returning = p.returning.isTruthy
+        let assigned = p.destinationPort.optionalString.flatMap { id in sea.ports.first { $0.id == id } }
+        let wet = p.destinationWet.safeOptionalInt
+        let atDestination = pos.cell == wet
+        let berthFree = assigned.flatMap { port in
+            wet.map { !blocked(r,Pier(port:port,wet:$0,dry:-1,point:port.center),fid,b) }
+        } ?? false
+        func friendly(_ port: Naval.Port) -> Bool {
+            OperationalAI.canEmbark(r,from:port.provinceId,by:nation,component:comp,soa:soa,sea:sea,bridge:b)
         }
+        let blockaded = returning
+            ? assigned.map { r.regimes.blockadedPorts[$0.provinceId].isTruthy } ?? false
+            : r.regimes.blockadedPorts[target].isTruthy
+        if !returning && blockaded && p.berthBlockedSince.isNull {
+            p.berthBlockedSince = r.clock.tick.clone()
+        } else if !blockaded && berthFree {
+            p.delete("berthBlockedSince")
+        }
+        let decision = AmphibiousHandoffPolicy.evaluate(.init(
+            tick: tick, stage: p.fieldString("stage"), returning: returning,
+            targetControlled: returning ? assigned.map(friendly) ?? true : controlled,
+            targetBlockaded: blockaded, troops: amount, carrierCapacity: capacity(f),
+            seaTransportEnabled: Regimes.rule(r,"seaTransport") > 0,
+            movingToAssignedDest: tr.status == .moving && tr.nodes.last == wet,
+            atAssignedDest: atDestination, destBerthFree: berthFree,
+            fleetHeldInCombat: atDestination && Naval.presence(r).held.contains(Naval.fleetKey(fid)),
+            berthBlockedSince: p.berthBlockedSince.safeOptionalInt, retryTick: p.retryTick.safeOptionalInt ?? -1,
+            reviewRevision: p.reviewRevision.safeOptionalInt, portControlRevision: r.portControl.revision.safeOptionalInt))
+        if decision.mustReturn { p.returning = JS(true) }
         let home = p.returning.isTruthy
         func eligible(_ port: Naval.Port) -> Bool {
             if sea.component(port.node) != comp { return false }
@@ -791,20 +816,18 @@ enum CarrierTransit {
                 return tr.status == .moving && p.destinationPort.optionalString == port.id
                     && p.destinationWet.safeOptionalInt == tr.nodes.last && pos.cell != tr.nodes.last
             }
-            return OperationalAI.canEmbark(r,from:port.provinceId,by:nation,component:comp,soa:soa,sea:sea,bridge:b)
+            return friendly(port)
         }
-        if let pid = p.destinationPort.optionalString, let port = sea.ports.first(where: { $0.id == pid }),
-           eligible(port), let cell = p.destinationWet.safeOptionalInt {
-            if tr.status == .moving && tr.nodes.last == cell && !blocked(r,Pier(port:port,wet:cell,dry:-1,point:port.center),fid,b) {
+        if let port = assigned, eligible(port), let cell = wet, returning == home {
+            if decision.canContinueAssignedLeg {
                 if p.stage.optionalString == "paused" || p.stage.optionalString == "missing" {
                     let why = p.stage.optionalString == "missing" ? "已核对乘员与舰队，沿原航线继续接驳。" : "已交还调度，沿现有航线继续接驳。"
                     note(r,p,home ? "returning" : "sailing",why)
                 }
                 return
             }
-            if pos.cell == cell, tr.status != .moving,
-               let pier = piers(port,b,sea,soa).first(where: { $0.wet == cell }),
-               !blocked(r,pier,fid,b), !Naval.presence(r).held.contains(Naval.fleetKey(fid)) {
+            if decision.canUnloadNow, tr.status != .moving,
+               let pier = piers(port,b,sea,soa).first(where: { $0.wet == cell }) {
                 var nodes = [pier.wet,pier.dry]
                 if let pi = soa.provIndex[port.provinceId], let end = b.graph.targetCell(province:pi),
                    let path = b.graph.exactPath(from:pier.dry, to:end, origin:b.graph.centers[pier.dry],
@@ -821,14 +844,17 @@ enum CarrierTransit {
                 return
             }
         }
-        if p.stage.optionalString == "offshore", (p.retryTick.safeOptionalInt ?? -1) > r.clock.tick.asInt,
-           p.reviewRevision.safeOptionalInt == r.portControl.revision.safeOptionalInt { return }
-        let ports = sea.ports.filter(eligible).sorted {
-            let x = jsHypot($0.center.x-pos.point.x,$0.center.y-pos.point.y)
-            let y = jsHypot($1.center.x-pos.point.x,$1.center.y-pos.point.y)
-            return x == y ? $0.id < $1.id : x < y
+        if p.stage.optionalString == "offshore", !decision.bypassOffshoreCooldown { return }
+        var ports = [String: Naval.Port]()
+        let candidates = sea.ports.filter(eligible).map { port in
+            ports[port.id] = port
+            return AmphibiousHandoffPolicy.PortCandidate(portId: port.id, provinceId: port.provinceId,
+                distance: jsHypot(port.center.x-pos.point.x,port.center.y-pos.point.y),
+                blockaded: r.regimes.blockadedPorts[port.provinceId].isTruthy,
+                isOriginalEmbark: port.provinceId == p.embarkProvId.optionalString)
         }
-        for port in ports {
+        for candidate in AmphibiousHandoffPolicy.rankPorts(candidates) where !candidate.blockaded {
+            guard let port = ports[candidate.portId] else { continue }
             for pier in piers(port,b,sea,soa) where dispatch(r,pier,fid,b) {
                 p.delete("berthBlockedSince")
                 p.destinationPort = JS(port.id)
@@ -846,7 +872,7 @@ enum CarrierTransit {
         }
         p.delete("destinationPort")
         p.delete("destinationWet")
-        p.retryTick = JS(r.clock.tick.asInt+120)
+        p.retryTick = JS(tick + AmphibiousHandoffPolicy.berthRetryTicks)
         p.reviewRevision = r.portControl.revision.clone()
         note(r,p,"offshore","没有可通行的空泊位，保持乘员并在海上等待。")
     }

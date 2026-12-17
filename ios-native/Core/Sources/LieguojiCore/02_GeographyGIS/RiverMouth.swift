@@ -44,12 +44,17 @@ public struct RiverMouth: Sendable {
         }
         let index = UniformGrid2D(boxes: boxes, minX: 0, minY: 0, maxX: Double(map.width), maxY: Double(map.height))
         var used = [Int: [Point]]()
-        func outlet(_ start: Point, _ left: Point, _ right: Point) {
+        func center(_ i: Int) -> Point {
+            (Point(raw[i], raw[i+1]) + Point(raw[i+2], raw[i+3])) * 0.5
+        }
+        func outlet(_ i: Int, through last: Int) -> Bool {
+            let start = center(i)
+            let left = Point(raw[i+4], raw[i+5]), right = Point(raw[i+8], raw[i+9])
             let tip = (left + right) * 0.5, delta = tip - start
             let width = hypot(left.x - right.x, left.y - right.y), length = hypot(delta.x, delta.y)
-            guard width > 0.0001, length > 0.0001 else { return }
-            // Only the final non-degenerate section of each connected strip
-            // can lay down a plume. A long strip may cross several shore edges.
+            guard width > 0.0001, length > 0.0001 else { return false }
+            // A single section can cross several shore edges. The last
+            // contact must receive the entire remaining centreline.
             var best: (edge: Int, t: Float, p: Point, n: Point, water: Int)?
             index.forEachInBox(minX: Double(min(start.x, tip.x)) - 0.001, minY: Double(min(start.y, tip.y)) - 0.001,
                                maxX: Double(max(start.x, tip.x)) + 0.001, maxY: Double(max(start.y, tip.y)) + 0.001) { i in
@@ -77,25 +82,40 @@ public struct RiverMouth: Sendable {
                 if let old = best, t < old.t || (t == old.t && i >= old.edge) { return }
                 best = (i, t, a + tangent * u, n, water)
             }
-            guard let hit = best else { return }
-            if used[hit.edge]?.contains(where: { dot($0 - hit.p, $0 - hit.p) < 0.25 }) == true { return }
+            guard let hit = best else { return false }
+            if used[hit.edge]?.contains(where: { dot($0 - hit.p, $0 - hit.p) < 0.25 }) == true { return true }
             // The last section can project past the coast. Follow the
             // incoming jet into the sea, subject to the same cell clearance.
-            let extensionLength = min(1.2,max(0,dot(tip-hit.p,hit.n)))
+            let cap = (Point(raw[last+4], raw[last+5]) + Point(raw[last+8], raw[last+9])) * 0.5
+            var tail = [Point]()
+            if i < last {
+                for j in stride(from: i + 12, through: last, by: 12) { tail.append(center(j)) }
+                tail.append(cap)
+            }
+            let extensionLength = min(1.2,max(0,dot(cap-hit.p,hit.n)))
             let span = min(4.8,0.75 + width*1.9 + extensionLength*0.5)
-            let (reach,opening) = clearance(map,cell:hit.water,origin:hit.p,inward:hit.n,limit:span,halfWidth:width*0.62)
-            guard reach > 0.18 else { return }
+            let (reach,opening) = clearance(map,cell:hit.water,origin:hit.p,inward:hit.n,
+                                            limit:span,halfWidth:width*0.62,tail:tail)
+            guard reach > 0.18 else { return true }
             used[hit.edge, default: []].append(hit.p)
             let lean = dot(delta / length, normal(hit.n))
-            result.tips.insert(tip)
+            result.tips.insert(cap)
             result.outlets.append(Outlet(origin: hit.p, inward: hit.n, reach: reach, lean: lean, opening: opening))
+            return true
         }
 
         var shore = false, previousLeft = Point.zero, previousRight = Point.zero
-        var lastStart: Point?
+        var firstSection: Int?, lastSection: Int?
         func finish() {
-            if !shore, let lastStart { outlet(lastStart, previousLeft, previousRight) }
-            lastStart = nil
+            if !shore, let first = firstSection, let last = lastSection {
+                // A smoothed delta can cross the shore before its last
+                // section. Search at most one ten-sample source span.
+                for slot in stride(from: last, through: max(first, last - 9 * 12), by: -12) {
+                    if outlet(slot, through: last) { break }
+                }
+            }
+            firstSection = nil
+            lastSection = nil
             shore = false
         }
         for slot in 0..<(raw.count / 12) {
@@ -109,13 +129,14 @@ public struct RiverMouth: Sendable {
             }
             // A lake interior repeats [A,B,C] twice instead of sharing a diagonal.
             guard b == d, c == f, valid(a), valid(b), valid(c), valid(e) else { finish(); continue }
-            if lastStart != nil && (a != previousLeft || b != previousRight) { finish() }
+            if lastSection != nil && (a != previousLeft || b != previousRight) { finish() }
             if a + b != c + e {
                 guard abs(dot(normal(c - b), a - b)) > 1e-8 || abs(dot(normal(c - b), e - b)) > 1e-8 else {
                     finish()
                     continue
                 }
-                lastStart = (a + b) * 0.5
+                if firstSection == nil { firstSection = i }
+                lastSection = i
             }
             previousLeft = c
             previousRight = e
@@ -127,7 +148,7 @@ public struct RiverMouth: Sendable {
     /// Fit the whole fan, not just its centre, into the inward half-planes
     /// of the receiving Voronoi cell. Leave space in narrow bays and straits.
     private static func clearance(_ map: WorldMap, cell: Int, origin: Point, inward: Point,
-                                  limit: Float, halfWidth: Float) -> (reach: Float, opening: Float) {
+                                  limit: Float, halfWidth: Float, tail: [Point]) -> (reach: Float, opening: Float) {
         let first = Int(map.offsets[cell]), end = Int(map.offsets[cell + 1])
         guard end - first >= 3, end <= map.vertices.count / 2 else { return (0,0) }
         let site = Point(map.sites[cell*2], map.sites[cell*2+1])
@@ -141,6 +162,9 @@ public struct RiverMouth: Sendable {
             if dot(site - a, n) < 0 { n = -n }
             let margin = dot(origin - a, n)
             guard margin >= -0.001 else { return (0,0) }
+            // Convex receiving cell: testing every remaining endpoint
+            // also excludes crossing a narrow spit and returning offshore.
+            for point in tail where dot(point - a, n) < -0.0002 { return (0,0) }
             // Intersect the opening with the same water half-planes as
             // the outer fan. Its base may not cross either end of an inlet.
             let across = abs(dot(normal(inward),n))
@@ -164,7 +188,9 @@ public struct RiverMouth: Sendable {
         for layer in 0...2 {
             let wash = layer == 0, long = layer == 1
             let side: Float = long ? lee : -lee
-            let start: Float = wash ? 0.004 : (long ? 0.11 + 0.07 * spread : 0.28 + 0.12 * abs(drift))
+            // Keep a subpixel inset even at a wide mouth, while leaving the
+            // first cross-section strictly inside the receiving cell.
+            let start: Float = wash ? min(0.004,0.001/reach) : (long ? 0.11 + 0.07 * spread : 0.28 + 0.12 * abs(drift))
             let end: Float = wash ? 1 : (long ? 0.79 + 0.18 * spread : 0.73 - 0.15 * abs(drift))
             let tint = RGB(hex: wash ? 0x418D8E : (long ? 0xDFE2B6 : 0xC3D4B7))
             var previous = Point.zero, radius = Point.zero, alpha: Float = 0

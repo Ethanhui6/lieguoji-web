@@ -286,8 +286,8 @@ extension MapRenderer {
             float snow = smoothstep(74.0,88.0,snowline) * smoothstep(0.46,0.91,normal.z);
             float wind = saturate((ridge-0.5)*1.5 + debris*0.4 + slope*0.9);
             snow *= 1.0 - 0.81*smoothstep(0.60,0.96,wind);
-            if (u.fxParams2.z > 0.5 && u.scale > 13.0) {
-                float nearRock = smoothstep(13.0, 25.0, u.scale);
+            if (u.fxParams2.z > 0.5 && u.scale > 8.0) {
+                float nearRock = smoothstep(8.0, 18.0, u.scale);
                 float scree = smoothstep(0.55, 0.83, debris) * smoothstep(0.19, 0.59, slope);
                 float shelterLine = smoothstep(0.25, 0.82, normal.z) * (1.0 - wind);
                 float driftEdge = smoothstep(0.06, 0.43, snow) * (1.0 - snow);
@@ -667,14 +667,19 @@ extension MapRenderer {
         float span = 0.35 + 0.63*shelf;
         // Adjacent cells agree at the surveyed edge. Ease each endpoint to
         // zero before the midpoint so two nearby bends never fill a strait.
-        float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(0.94),abs(in.turns));
+        float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(0.89),abs(in.turns));
         float curl = profile.x + profile.y;
         float reach = abs(curl);
         float t = in.uv.x/mix(span,1.0,reach*0.94);
         float wash = 1.0-smoothstep(0.24,1.0,t);
+        float focus = smoothstep(3.8,13.0,in.scale);
+        // Both polygons must be fully covered at the shared centreline.
+        // Exposing even a little of the contrasting political fill here
+        // produces a straight hairline through the curved wet material.
+        float seam = 1.0-smoothstep(0.045,0.32,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
         float across = (2.0*wet-1.0)*t + (tidal ? 0.72 : 0.52)*curl;
-        float channel = ((bay-0.5)*0.27 + (grain-0.5)*0.17)*(1.0-0.76*reach);
+        float channel = ((bay-0.5)*0.31 + (grain-0.5)*0.10)*(1.0-0.76*reach);
         if (tidal) {
             sand = saturate(sand-0.29*curl);
             float tide = smoothstep(-0.27,0.29,across+channel);
@@ -691,8 +696,8 @@ extension MapRenderer {
                 float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-tide)*(1.0-0.68*damp);
                 beach = half3(snowOnBank(float3(beach),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
             }
-            float full = 1.0-0.48*smoothstep(0.0,0.74,t);
-            return float4(float3(inMoonlightHalf(beach,half(u.landTint.w),hTide)),smoothstep(3.8,13.0,in.scale)*wash*full);
+            float full = 1.0-0.48*smoothstep(0.0,0.74,t)*(1.0-seam);
+            return float4(float3(inMoonlightHalf(beach,half(u.landTint.w),hTide)),focus*wash*full);
         }
         half hSand = half(sand);
         // Meet on damp clay instead of snapping from soil to lake bed at
@@ -710,8 +715,7 @@ extension MapRenderer {
             float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-0.68*fringe);
             color = half3(snowOnBank(float3(color),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
         }
-        float focus = smoothstep(3.8,13.0,in.scale);
-        float alpha = focus*wash*mix(0.51+0.24*fringe+0.09*shelf,1.0,reach);
+        float alpha = focus*wash*mix(0.51+0.24*fringe+0.09*shelf,1.0,max(reach,seam));
         return float4(float3(inMoonlightHalf(color,half(u.landTint.w),hWet)),alpha);
     }
     // Negative stationing is exclusive to a surveyed sea outlet. Its
@@ -721,8 +725,8 @@ extension MapRenderer {
         float side = smoothstep(0.0,0.88,across);
         // Only a confirmed outlet gets a negative station. Keep the core
         // wet through station -1, where the offshore current takes over.
-        float threadLength = 0.14 + 0.78*side;
-        float core = 0.56*(1.0-side);
+        float threadLength = 0.26 + 0.66*side;
+        float core = 0.24*(1.0-side);
         float tail = mix(core,1.0,smoothstep(0.0,threadLength,max(0.0,-1.0-along)));
         return mix(1.0,tail,smoothstep(4.0,12.0,scale));
     }
@@ -817,12 +821,10 @@ extension MapRenderer {
         float grain = fleck - 0.5;
         float pocket = earth - 0.5 + 0.102 * sin(dot(p, float2(0.77, -0.41)) + grain * 2.0);
         if (highland > 0.08) {
-            // Stratified mountain bedrock & dry scree ledges visible even on mid-zoom ridges.
-            float strata = sin(dot(p, float2(0.86, 1.32)) + earth * 5.2 + fleck * 1.4);
-            float ledge = 1.0 - smoothstep(0.04, 0.22, abs(strata));
+            // Fine scree stays local. The height atlas supplies the ledges.
             float scree = smoothstep(0.54, 0.84, fleck + pocket * 0.35);
             half rockAmt = half(highland * (1.0 - cover.b * 0.55)) * power;
-            rgb *= 1.0h + half(scree * 0.12 - ledge * 0.14) * rockAmt;
+            rgb *= 1.0h + half(scree * 0.08) * rockAmt;
             rgb = mix(rgb, rgb * half3(0.95h, 0.91h, 0.86h) + half3(0.032h, 0.024h, 0.015h) * half(scree), rockAmt * 0.34h);
         }
         if (cover.r > 0.0) {
@@ -900,6 +902,20 @@ extension MapRenderer {
                 float landform = smoothstep(3.5, 13.0, in.scale) * smoothstep(0.02, 0.48, groundRelief.a);
                 float ridgeShade = clamp((groundRelief.g - mix(0.78, 0.84, landform)) *
                                          (1.15 + 0.82 * landform), -0.14 - 0.10 * landform, 0.14 + 0.05 * landform);
+                // Follow surveyed elevation, even on maps with no biome atlas.
+                // Suppress level plateaus and subpixel terraces. Use the
+                // unwrapped height for derivatives so a crest never flashes.
+                if (in.scale > 6.0) {
+                    float strata = groundRelief.a * 16.0;
+                    float footprint = fwidth(strata);
+                    float incline = smoothstep(0.018,0.17,footprint*in.scale);
+                    float resolve = 1.0-smoothstep(0.11,0.32,footprint);
+                    float phase = fract(strata)-0.5;
+                    float lip = 1.0-smoothstep(0.025,0.14+footprint,abs(phase));
+                    float shoulder = 1.0-smoothstep(0.035,0.19+footprint,abs(fract(strata-0.17)-0.5));
+                    float layers = smoothstep(6.0,13.0,in.scale)*highland*incline*resolve;
+                    ridgeShade += layers*(0.052*shoulder - 0.078*lip);
+                }
                 float landWeight = mix(0.48, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
                 half3 warmth = mix(half3(0.912h, 0.956h, 1.032h), half3(1.078h, 1.036h, 0.958h), half(aspect));
                 rgb *= mix(half3(1.0h), warmth, half(landWeight * (0.48 + 0.52 * highland)));
@@ -932,7 +948,8 @@ extension MapRenderer {
                     if (u.seaTint.w > 0.0 && in.scale > 2.6) {
                         constexpr sampler coverSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
                         float4 cover = coverAtlas.sample(coverSampler, mapUV);
-                        half gain = half(smoothstep(2.6, 13.5, in.scale) * k * mix(0.54, 1.0, u.pad2));
+                        half gain = half(smoothstep(2.6, 13.5, in.scale) * k * mix(0.54, 1.0, u.pad2)
+                                         * (1.0 - 0.46*rockFace));
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
                         rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }

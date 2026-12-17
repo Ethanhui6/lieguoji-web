@@ -34,7 +34,11 @@ import LieguojiCore
         let mouths = RiverMouth.find(map, lakes: lakes)
         var cached = ColoredMesh()
         mouths.append(to: &cached)
-        precondition(cached.vertices == reference && mouths.tips.count == outlets && outlets == 194)
+        precondition(cached.vertices == reference, "Cached and direct plume geometry must match")
+        precondition(mouths.tips.count == outlets, "Unique tips \(mouths.tips.count), plumes \(outlets)")
+        // The bundled world has 194 terminal contacts and two delta arms
+        // that cross the coast before the final section.
+        precondition(outlets == 196, "Expected 196 river mouths, found \(outlets)")
         precondition(mouths.focus != nil)
         let old = MapLayers.stylizedRiverMesh(from: map.rivers)
         let updated = MapLayers.stylizedRiverMesh(from: map.rivers, outlets: mouths.tips)
@@ -46,7 +50,7 @@ import LieguojiCore
             precondition(phase == old[i+3] || phase <= -1)
             if i % 24 == 8 && phase == -1 { ends += 1 }
         }
-        precondition(ends == outlets)
+        precondition(ends == outlets, "Faded runs \(ends), plumes \(outlets)")
         var receivers = Set<Int>()
         for i in stride(from: 0, to: reference.count, by: 18) {
             func p(_ j: Int) -> Point { Point(reference[i+j], reference[i+j+1]) }
@@ -59,12 +63,31 @@ import LieguojiCore
                 receivers.insert(cell)
             }
         }
+        precondition(receivers.count == 161, "Expected 161 receiving cells, found \(receivers.count)")
         print("Outlets", outlets, "fixture half-width",opening, "receiving sea cells", receivers.count, "vertices", reference.count/6,
               "samples", reference.count/18*7, "median ms including classification", times[5])
 
         // Only a strip entering an exterior cell counts.
         precondition(draw(sample, river + river) == fan)
         precondition(draw(sample, river + strip(Point(1,2.5), Point(1,2.5))) == fan)
+        // A delta arm can cross the coast several sections before its cap.
+        // The plume stays at the contact, the taper follows the actual tip.
+        let entry = strip(Point(1.6,2.5), Point(0.89,2.5))
+        let middle = strip(Point(0.89,2.5), Point(0.74,2.5))
+        let end = strip(Point(0.74,2.5), Point(0.63,2.5))
+        var arm = sample
+        arm.rivers = entry + middle + end
+        let delta = RiverMouth.find(arm, lakes: Set(InlandWater.lakeCells(arm)))
+        precondition(delta.tips == [Point(0.63,2.5)] && delta.focus == Point(1,2.5))
+        let ribbon = MapLayers.stylizedRiverMesh(from: arm.rivers, outlets: delta.tips)
+        let plain = MapLayers.stylizedRiverMesh(from: arm.rivers)
+        precondition(ribbon.count == plain.count && ribbon.last == -1)
+        for i in ribbon.indices where i % 4 != 3 { precondition(ribbon[i] == plain[i]) }
+        precondition(draw(sample, entry + strip(Point(0.89,2.5), Point(1.3,2.5))).isEmpty)
+        precondition(draw(sample, entry + strip(Point(0.89,2.5), Point(0.7,3.4))).isEmpty)
+        precondition(draw(sample, [Float](repeating: -99_999, count: 12) + arm.rivers).isEmpty)
+        let lake = strip(Point(1.6,2.5), Point(2.1,2.5)) + strip(Point(2.1,2.5), Point(2.4,2.5))
+        precondition(draw(sample, lake).isEmpty)
         let oblique = draw(sample, strip(Point(1.7,2.1), Point(0.81,2.65)))
         precondition(oblique.count == fan.count && oblique != fan)
         precondition(draw(sample, strip(Point(1.6,2.5), Point(1.01,2.5))).isEmpty)

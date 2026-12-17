@@ -140,7 +140,10 @@ enum LakeShelf {
                 let v = Point(map.sites[2*i],map.sites[2*i+1]) - p
                 return abs(tangent.x*v.y - tangent.y*v.x)
             }
-            let room = min(size*0.42,depth(dry),depth(wet))
+            // Short Voronoi edges can have plenty of room on both sides.
+            // The shader already limits the tip to its half of the edge.
+            // Use the actual two-sided clearance for the cross-shore fade.
+            let room = min(size,depth(dry),depth(wet))
             guard let other = joins[p] else {
                 joins[p] = Join(dry:dry,wet:wet,tangent:tangent,clearance:room)
                 return
@@ -153,7 +156,7 @@ enum LakeShelf {
                 return
             }
             let arc = ease((cosine+0.965)/0.90) * ease((0.83-cosine)/0.35)
-            let strength = arc * ease((width-0.26)/1.06)
+            let strength = arc * ease((width-0.26)/0.78)
             joins[p]?.turn = (other.dry == dry ? 1 : -1) * (0.50+0.50*strength)
         }
         for edge in map.edges {

@@ -38,6 +38,12 @@ struct StatisticsRead: Equatable, Sendable {
         scope.category == "power" && retry == 0 && self == prior && revision == current
     }
 
+    /// Reopening any unchanged ranking category on the same frozen snapshot
+    /// can reuse the previously formatted board without a fresh engine read.
+    func canReuseCachedBoard(from prior: StatisticsRead, revision: UInt64, current: UInt64) -> Bool {
+        retry == 0 && self == prior && revision == current
+    }
+
     /// During a sheet transition present one usable score board. Its detailed
     /// successor can wait for the slide unless a player requests it directly.
     struct Load: Equatable {
@@ -74,5 +80,116 @@ struct StatisticsRead: Equatable, Sendable {
     static func invalidatesBoard(previous: Int?, next: Int?) -> Bool {
         guard let previous, let next else { return previous != next }
         return next <= previous
+    }
+
+    /// Shared opening-frame and return-to-map policy for heavy sheets
+    /// (chronicle, editor, menu, nation, ranking). Keeps interactive controls
+    /// immediately responsive during presentation while deferring below-the-fold
+    /// sections and avoiding concentrated map catch-up redraws on dismissal.
+    enum OpeningBudget {
+        enum PanelKind: String, CaseIterable, Equatable, Sendable {
+            case chronicle
+            case editor
+            case menu
+            case nation
+            case ranking
+        }
+
+        struct SnapshotKey: Equatable, Sendable {
+            let world: UUID
+            let epoch: Int
+            let edit: UInt64
+            let revision: UInt64
+            let day: Int
+            let tab: String
+        }
+
+        struct MapResumePlan: Equatable, Sendable {
+            let needsImmediateDraw: Bool
+            let deferAmbientEffects: Bool
+            let skipLabelRelayout: Bool
+        }
+
+        struct CycleFreshness: Equatable, Sendable {
+            let expectedDay: Int
+            let reportedDay: Int?
+            let worldMatches: Bool
+            let interactiveOnOpeningFrame: Bool
+
+            var isValid: Bool {
+                worldMatches && interactiveOnOpeningFrame && (reportedDay == nil || reportedDay == expectedDay)
+            }
+        }
+
+        /// Any change in world identity, epoch, manual edit, state revision,
+        /// calendar day, or active sub-tab invalidates a cached panel snapshot.
+        static func isFresh(cached: SnapshotKey?, current: SnapshotKey) -> Bool {
+            guard let cached else { return false }
+            return cached == current
+        }
+
+        /// Secondary sections below the initial viewport wait until the sheet
+        /// finishes presenting unless Reduce Motion is enabled or the player
+        /// actively switches/interacts with the panel.
+        static func shouldMountDeferredSection(settled: Bool, reducedMotion: Bool, interacting: Bool = false) -> Bool {
+            settled || reducedMotion || interacting
+        }
+
+        /// Cap initial ranking rows while the drawer is still sliding in so
+        /// the header, category bar, search field, and top ranks appear on the
+        /// first frame without laying out the full table during transition.
+        static func openingRowCap(
+            settled: Bool,
+            reducedMotion: Bool,
+            searching: Bool,
+            total: Int,
+            openingLimit: Int = 12
+        ) -> Int {
+            guard total > 0 else { return 0 }
+            if settled || reducedMotion || searching { return total }
+            return min(total, max(1, openingLimit))
+        }
+
+        /// Cap initial chronicle rows during presentation: if a fresh snapshot
+        /// for the exact world revision is cached, render a bounded first page
+        /// immediately; otherwise present interactive controls first and wait
+        /// for drawer arrival to populate the full batch.
+        static func chronicleEntryLimit(
+            settled: Bool,
+            reducedMotion: Bool,
+            cachedFresh: Bool,
+            requestedLimit: Int,
+            openingLimit: Int = 16
+        ) -> Int {
+            let safeLimit = max(0, requestedLimit)
+            if settled || reducedMotion { return safeLimit }
+            guard cachedFresh else { return 0 }
+            return min(safeLimit, max(1, openingLimit))
+        }
+
+        /// Returning to the map from a covering sheet should never pile ambient
+        /// wave/weather restoration and redundant label relayout onto the
+        /// dismissal frame when nothing changed while the sheet was open.
+        static func mapResume(
+            wasCovered: Bool,
+            worldDirty: Bool,
+            cameraDirty: Bool,
+            surfaceInvalidated: Bool
+        ) -> MapResumePlan {
+            let contentChanged = worldDirty || cameraDirty
+            let needsDraw = contentChanged || surfaceInvalidated
+            if !wasCovered {
+                return MapResumePlan(
+                    needsImmediateDraw: needsDraw,
+                    deferAmbientEffects: false,
+                    skipLabelRelayout: !contentChanged
+                )
+            }
+            return MapResumePlan(
+                needsImmediateDraw: needsDraw,
+                deferAmbientEffects: true,
+                skipLabelRelayout: !contentChanged
+            )
+        }
     }
 }

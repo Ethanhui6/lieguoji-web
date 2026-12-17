@@ -1403,8 +1403,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         } else {
             let queue = pending.filter { plan.paths.contains($0.path) }
             transferBytes = queue.reduce(0) { $0 + $1.size }
-            await BackgroundTransfer.shared.pause(.hotpack)
             let base = OnlinePlatform.apiBase
+            await Self.pauseTransfers(plan, base: base)
             let bytes = await Task.detached(priority: .utility) { await Self.scan(queue, base: base).bytes }.value
             guard !Task.isCancelled, generation == updateGeneration, !updating, transferPlan?.id == plan.id else { return }
             showSaved(bytes)
@@ -1547,6 +1547,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             return
         }
         let targetPaths = Set(targetFiles.map(\.path))
+        let priorPlan = transferPlan
         let reuse = transferPlan?.paths == targetPaths && transferPlan?.tier == targetTier
         let plan = TransferPlan(id: resume?.id ?? UUID(), manifest: m, modules: chosen, paths: targetPaths, tier: targetTier)
         let total = targetFiles.reduce(Int64(0)) { $0 + $1.size }
@@ -1603,7 +1604,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             if !reuse {
                 // Retiring a selection must not leave old system downloads
                 // competing for bandwidth with the newly selected modules.
-                await BackgroundTransfer.shared.pause(.hotpack)
+                await Self.pauseTransfers(priorPlan, base: base)
             }
             await BackgroundTransfer.shared.activate(.hotpack)
             let initial = await Task.detached(priority: .utility) {
@@ -1737,6 +1738,21 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         taskBox.replace(newTask)
     }
 
+    private static func pauseTransfers(_ plan: TransferPlan?, base: String) async {
+        await BackgroundTransfer.shared.pause(.hotpack) { request in
+            guard let plan, let url = request.url else { return [] }
+            let range = request.value(forHTTPHeaderField: "Range")
+            let offset = range.map { String($0.dropFirst(6)) } ?? "full"
+            let nodes = defaultHotCDNs(base: base)
+            for file in plan.manifest.files where file.size >= 1_048_576 && plan.paths.contains(file.path) {
+                let routes = candidateURLs(for: file, nodes: nodes, originBase: base)
+                let ids = routes.filter { $0.url == url }.map { transferID(file, route: $0, offset: offset) }
+                if !ids.isEmpty { return ids }
+            }
+            return []
+        }
+    }
+
     private func finishPause() async {
         await systemPause?.value
         systemPause = nil
@@ -1750,7 +1766,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         isPausing = true
         UserDefaults.standard.removeObject(forKey: Self.runningKey)
         statusMessage = "正在保存进度…"
-        systemPause = Task { await BackgroundTransfer.shared.pause(.hotpack) }
+        let plan = transferPlan
+        systemPause = Task { await Self.pauseTransfers(plan, base: OnlinePlatform.apiBase) }
         taskBox.cancel()
     }
 

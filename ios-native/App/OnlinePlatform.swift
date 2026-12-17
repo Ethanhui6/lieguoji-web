@@ -1410,7 +1410,7 @@ private final class TokenBox: @unchecked Sendable {
         if let saved, saved.singleStream, pinnedURL == nil || pinnedURL == saved.source,
            let node = candidates.first(where: { $0.url == saved.source }), let url = URL(string: node.url) {
             let (request, key) = IPAHTTP.transferRequest(url: url, digest: plan.sha256, cellular: plan.cellular)
-            if await BackgroundTransfer.shared.hasRunningTask(request, id: key) {
+            if await BackgroundTransfer.shared.runningBytes(request, id: key) != nil {
                 try Task.checkCancellation()
                 return [MirrorProbeResult(id: node.id, name: node.name, url: node.url, latencyMs: nil, speedMBs: nil,
                                           ok: true, supportsRange: false, contentLength: saved.target.total,
@@ -1490,8 +1490,12 @@ private final class TokenBox: @unchecked Sendable {
                 guard self.ipaID == id else { return }
                 // The user can pause during disk inspection or probing, before
                 // the new process has attached listeners to the old OS tasks.
-                if self.pausingIPA || Task.isCancelled {
-                    await BackgroundTransfer.shared.pause(.ipa)
+                // Failure also clears activeIPAKey below, so an orphan must
+                // not continue spending data after the UI reports a stop.
+                await BackgroundTransfer.shared.pause(.ipa) { request in
+                    guard let address = request.url?.absoluteString else { return [] }
+                    let id = "ipa|\(plan.sha256)|\(address)"
+                    return [id, id + "|full"]
                 }
                 // No overlapping writer while the latest on-disk bitmap is being rechecked.
                 let restored = await Task.detached(priority: .utility) {

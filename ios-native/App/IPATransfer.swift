@@ -253,9 +253,17 @@ enum IPATransfer {
                 guard let chosen = pin ?? ranged.first ?? compatible.first, let url = URL(string: chosen.url) else {
                     throw IPATransferError.staleSource
                 }
-                let required = total - state.committed
+                var required = total - state.committed
                 #if os(iOS)
                 let (request, key) = IPAHTTP.transferRequest(url: url, digest: plan.sha256, cellular: plan.cellular)
+                if !chosen.supportsRange {
+                    let transfer = BackgroundTransfer.shared
+                    if let received = await transfer.runningBytes(request, id: key) {
+                        required = max(0, total - received)
+                    } else if transfer.hasCompletedFile(request, id: key, bytes: total) {
+                        required = 0
+                    }
+                }
                 #endif
                 guard let free = state.available, free >= required + 1_048_576 else {
                     await notify(state)

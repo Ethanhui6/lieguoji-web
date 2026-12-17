@@ -32,9 +32,9 @@ final class HotPackRoutes: @unchecked Sendable {
         return preferred
     }
 
-    func wholeFileAvailable(_ candidates: [HotPackRoute]) -> Bool {
+    func wholeFileAvailable(_ candidates: [HotPackRoute], now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let available = candidates.filter { !missing.contains($0.url) }
+        let available = candidates.filter { !missing.contains($0.url) && (blocked[$0.nodeId] ?? 0) <= now }
         return !available.isEmpty && available.allSatisfy {
             noRanges.contains($0.nodeId) || !$0.supportsRange || wholeOnly.contains($0.url)
         }

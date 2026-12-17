@@ -182,13 +182,14 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
         }
     }
 
-    func hasRunningTask(_ request: URLRequest, id: String) async -> Bool {
+    func runningBytes(_ request: URLRequest, id: String) async -> Int64? {
         let key = Self.key(id, request)
         return await withCheckedContinuation { done in
             session.getAllTasks { tasks in
-                done.resume(returning: tasks.contains {
+                let task = tasks.first {
                     Self.taskKey($0) == key && ($0.state == .running || $0.state == .suspended)
-                })
+                }
+                done.resume(returning: task.map { max(0, $0.countOfBytesReceived) })
             }
         }
     }
@@ -217,7 +218,17 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
 
     // A relaunched app may still be checking the catalogue, with zero
     // listeners but requests in flight. Wait for both kinds of cancellation.
-    func pause(_ batch: Batch) async {
+    // Upgrade path for an already running job with a v1 bare task digest.
+    // A request belongs to a batch only if the original identity hashes back
+    // to its exact key. Never guess from pathname or CDN hostname alone.
+    typealias LegacyIDs = @Sendable (URLRequest) -> [String]
+    private static func matches(_ task: URLSessionTask, key: String, batch: Batch, ids: LegacyIDs?) -> Bool {
+        if belongs(task, to: batch) { return true }
+        guard task.taskDescription == key, let request = task.originalRequest, let ids else { return false }
+        return ids(request).contains { Self.key($0, request) == key }
+    }
+
+    func pause(_ batch: Batch, legacy: LegacyIDs? = nil) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async {
                 self.paused.insert(batch)
@@ -231,8 +242,9 @@ final class BackgroundTransfer: NSObject, URLSessionDownloadDelegate, @unchecked
                 self.session.getAllTasks { tasks in
                     self.queue.async {
                         for case let task as URLSessionDownloadTask in tasks {
-                            guard Self.belongs(task, to: batch), let key = Self.taskKey(task),
-                                  entries[key] == nil, task.state == .running || task.state == .suspended else { continue }
+                            guard let key = Self.taskKey(task), entries[key] == nil,
+                                  task.state == .running || task.state == .suspended,
+                                  Self.matches(task, key: key, batch: batch, ids: legacy) else { continue }
                             if Self.rangeLength(task) != nil {
                                 task.cancel()
                             } else {

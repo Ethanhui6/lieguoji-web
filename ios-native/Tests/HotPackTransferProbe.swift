@@ -47,6 +47,11 @@ enum HotPackTransferProbe {
         precondition(!partial.interrupted(a, status: 200, ranged: true))
         precondition(partial.wholeFileAvailable([a]) && !partial.wholeFileAvailable([a, b]))
         precondition(partial.next([second, b], excluding: [], range: true)?.nodeId == "one")
+        precondition(partial.interrupted(b, status: 503, ranged: true, now: 1))
+        precondition(!partial.interrupted(b, status: 503, ranged: true, now: 2))
+        precondition(partial.wholeFileAvailable([a, b], now: 3))
+        precondition(!partial.wholeFileAvailable([b], now: 3))
+        precondition(partial.next([a,b], excluding: [], range: false, now: 3)?.nodeId == "one")
         print("PASS isolated file failures, transient retry and per-URL range capability")
 
         let fm = FileManager.default

@@ -799,7 +799,7 @@ struct MapRadialQuickOverlay: View {
         let list = press.listOnly || voiceOver || textSize.isAccessibilitySize || frame.captionWidth < 116 ||
                    size.width - safe.leading - safe.trailing < 248 || size.height - safe.top - safe.bottom < 244
         // Freeze both visual order and gesture dispatch on first display.
-        let menu = snapshot ?? snap.arranged(anchor: anchor, center: frame.center)
+        let menu = snapshot ?? snap.arranged(anchor: anchor, center: list ? anchor : frame.center)
         return ZStack {
             Rectangle().fill(GiltTokens.Palette.mapScrim.opacity(list ? 0.27 : 0.12))
                 .contentShape(Rectangle()).onTapGesture { close() }.accessibilityHidden(true)
@@ -823,7 +823,7 @@ struct MapRadialQuickOverlay: View {
                     .ignoresSafeArea()
             }
             .sheet(isPresented: $arranging, onDismiss: close) {
-                QuickWheelPreferences(model: model, press: press, epoch: snap.epoch, name: snap.name,
+                QuickWheelPreferences(model: model, worldID: press.worldID, point: press.world, epoch: snap.epoch, name: snap.name,
                                       commands: snap.commands, preferenceKey: snap.preferenceKey)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -847,11 +847,41 @@ struct MapRadialQuickOverlay: View {
     }
 }
 
+/// The direct province sheet remains available when the wheel is disabled.
+struct ProvincePlaceButton: View {
+    let model: GameModel
+    let target: QuickTarget
+    let name: String
+    let canDeploy: Bool
+    @State private var showing = false
+
+    var body: some View {
+        EditorialTactileButton(title: "常用与地点", icon: .star, compact: true, fullWidth: true) {
+            if target.matches(model) { showing = true }
+        }
+        .accessibilityLabel("常用指令与地点")
+        .sheet(isPresented: $showing) {
+            if let state = model.state, target.matches(model) {
+                let owner = target.owner
+                let alive = state.nations.indices.contains(owner) && state.nations[owner].alive
+                let choices = WheelCommand.choices(owner: alive ? owner : -1, canDeploy: canDeploy,
+                    hasForces: alive && QuickRoster(state, owner: owner) != nil)
+                QuickWheelPreferences(model: model, worldID: target.worldID, point: target.world,
+                                      epoch: target.epoch, name: name, commands: choices,
+                                      preferenceKey: alive ? "map.quick.favorite.province" : "map.quick.favorite.vacant")
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
 /// Preferences never issue an order. The next long press reads its saved
 /// choice once, after the target has supplied the legal command set.
 private struct QuickWheelPreferences: View {
     let model: GameModel
-    let press: MapQuickPress
+    let worldID: UUID
+    let point: SIMD2<Double>
     let epoch: Int
     let name: String
     let commands: [WheelCommand]
@@ -862,8 +892,8 @@ private struct QuickWheelPreferences: View {
     @State private var pendingRemoval: TheaterBookmarkStore.Slot?
 
     private var current: Bool {
-        model.worldID == press.worldID && model.worldEpoch == epoch &&
-            model.controller.activeWorldID == press.worldID && !model.controller.replayLocked && !model.replayActive
+        model.worldID == worldID && model.worldEpoch == epoch &&
+            model.controller.activeWorldID == worldID && !model.controller.replayLocked && !model.replayActive
     }
 
     private func save(_ slot: Int) {
@@ -871,7 +901,7 @@ private struct QuickWheelPreferences: View {
               let scale = model.controller.cameraScale?().scale, scale.isFinite, scale > 0 else { return }
         let input = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = input.isEmpty ? name : String(input.prefix(24))
-        model.bookmarks.save(slot: slot, label: title, x: press.world.x, y: press.world.y, scale: scale)
+        model.bookmarks.save(slot: slot, label: title, x: point.x, y: point.y, scale: scale)
         placeName = ""
         GameFeel.shared.notify(.success)
     }
@@ -880,7 +910,7 @@ private struct QuickWheelPreferences: View {
         HStack(spacing: 8) {
             Button {
                 guard current, model.bookmarks.slots[slot.index] == slot else { return }
-                model.controller.revisitPlace(x: slot.x, y: slot.y, scale: slot.scale, world: press.worldID)
+                model.controller.revisitPlace(x: slot.x, y: slot.y, scale: slot.scale, world: worldID)
                 dismiss()
             } label: {
                 HStack(spacing: 10) {

@@ -398,6 +398,7 @@ struct ProvinceQuickSheet: View {
                                     EditorialTactileButton(title: "国政朝堂", icon: .nation, accent: true, compact: true, fullWidth: true) { openNation(owner) }
                                 }
                                 EditorialTactileButton(title: "在此标注", icon: .flag, compact: true, fullWidth: true) { marking = true }
+                                ProvincePlaceButton(model: model, target: pressed ?? source, name: p.name, canDeploy: canDeploy)
                             }
                         }
                     }

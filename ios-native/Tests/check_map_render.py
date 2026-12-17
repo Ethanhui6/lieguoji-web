@@ -32,17 +32,25 @@ def source(root, march_only=False):
 
     renderer = read("Render/MapRenderer.swift")
     motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
+    layout = read("Render/SettlementLayout.swift")
     march = [
         read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift"),
         "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(read("Render/PassageManifest.swift"), "struct ShoreTransfer:"),
+        symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
+        "struct SettlementLayout {",
+        next(line for line in layout.splitlines() if line.strip().startswith("enum Shore:")),
+        symbol(layout, "struct Bank:"), symbol(layout, "struct Instance:"), "}",
+        read("Render/MarchGait.swift"),
+        symbol(read("Render/SettlementMarch.swift"), "struct SettlementMarch {"),
         symbol(renderer, "struct PathMotionState {"),
     ]
     if march_only:
         return "\n".join(march + [symbol(TESTS, "func testMarchClock()"),
+                                    symbol(TESTS, "func testMarchCadence()"),
                                     symbol(TESTS, "func testRouteHandoff()"),
-                                    "testMarchClock()\ntestRouteHandoff()"])
+                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()"])
 
     # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
     root_view = read("App/LieguojiApp.swift")
@@ -93,7 +101,6 @@ def source(root, march_only=False):
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
-        symbol(read("Core/Sources/LieguojiCore/01_CoreKernel/GameState.swift"), "public enum CityGate:"),
         read("Render/BattleFronts.swift"),
         read("Render/SiegeFormationLayout.swift"),
         read("Render/SiegeMarker.swift"),
@@ -539,10 +546,10 @@ func testUpdates() {
 }
 func testMarchClock() {
     let frame = 1.0 / 60
-    let faster = PathMotionState.presentationRate(previous: 2, requested: 180, dt: frame)
-    let slower = PathMotionState.presentationRate(previous: 180, requested: 1, dt: frame)
+    let faster = PathMotionState.presentationRate(previous: 2, requested: 180, dt: frame).end
+    let slower = PathMotionState.presentationRate(previous: 180, requested: 1, dt: frame).end
     precondition(faster > 2 && faster < 2.2 && slower >= 1 && slower <= 1.2)
-    precondition(PathMotionState.presentationRate(previous: 180, requested: 0, dt: frame) == 0)
+    precondition(PathMotionState.presentationRate(previous: 180, requested: 0, dt: frame).end == 0)
     var p = PathMotionState(hash: 1, start: .zero, waypoints: [SIMD2(200, 0)],
                             speedPerSimDay: 1, anchor: .zero, now: 0)!
     var stalled = p
@@ -578,6 +585,77 @@ func testMarchClock() {
     print("PASS march clock, pause, slow-down, stalled frame, retreat and contact around bends; first step", first)
 }
 testMarchClock()
+func testMarchCadence() {
+    typealias P = SIMD2<Float>
+    let knots = [P(1.25,0), P(1.25,2.75), P(8,2.75), P(8,20)]
+    let route = PathMotionState(hash: 715, start: .zero, waypoints: knots,
+                                speedPerSimDay: 11, anchor: .zero, now: 0)!
+    let site = SettlementLayout.Instance(city: 5, province: 4, anchor: .zero, center: P(0.3,0.1),
+                                         factor: 0.8, shape: 3, detailed: true)
+    let street = SettlementMarch.Street(gate: .north, palace: true)
+    let arrival = PathMotionState.Arrival(path: route, visible: .zero, target: knots.last!,
+                                          scale: 23, now: 0, manualStep: false)!
+    func onRoad(_ p: P) -> Bool {
+        p.y == 0 || p.x == 1.25 || p.y == 2.75 || p.x == 8
+    }
+    var reference: (rate: Double, travel: Double, coast: Float)?
+    for fps in [120, 60, 30, 24, 15] {
+        let dt = 1.0 / Double(fps)
+        var path = route, phased = route, silent = route, tail = arrival
+        phased.phaseAdjustment = 0.4
+        var gait = MarchGait()
+        gait.advance(position: .zero, speed: 1.5, dt: dt, damping: 1, walking: true, playing: true, slope: 0)
+        var walk = SettlementMarch(site: site, nation: 2, gate: .north, arrived: false, now: 0)
+        var rate = 2.0, travel = 0.0, stopped: Float?
+        for i in 1...fps {
+            let now = Double(i) * dt
+            // The same stream of confirmed movement, regardless of screen refresh.
+            path.lastServerTime = now
+            phased.lastServerTime = now
+            path.advance(to: now, simDaysPerSec: 1)
+            phased.advance(to: now, simDaysPerSec: 1)
+            precondition(abs(path.localDist - Float(11 * now)) < 0.0001)
+            precondition(abs(path.displayedSpeed - 11) < 0.001 && onRoad(path.sample(atDist: path.localDist).pos))
+            let expected = 11 * (now + 0.4 * (1 - exp(-3.8 * now)) / 3.8)
+            precondition(abs(phased.localDist - Float(expected)) < 0.0002)
+            silent.advance(to: now, simDaysPerSec: 1)
+            if let held = stopped { precondition(held == silent.localDist) }
+            if now >= 0.35 { stopped = silent.localDist }
+            let timing = PathMotionState.presentationRate(previous: rate, requested: 180, dt: dt)
+            rate = timing.end
+            travel += timing.mean * dt
+            let interval = tail.advance(to: now, playing: true)
+            precondition(abs(interval - dt) < 1e-8 && abs(tail.elapsed - min(now, tail.duration)) < 1e-8)
+            precondition(onRoad(tail.position))
+            gait.advance(position: P(Float(1.5 * now),0), speed: 1.5, dt: dt, damping: 1,
+                         walking: true, playing: true, slope: 0)
+            walk.enter(site: site, raw: .zero, arrived: true, closingTail: false,
+                       now: now, playing: true, reduced: false)
+            let along = min(1, Float(now) * 13 / street.length)
+            let delta = walk.position - (site.center + street.local(along) * site.factor)
+            precondition(abs(walk.progress - along) < 0.00001 && hypot(delta.x,delta.y) < 0.0001)
+        }
+        precondition(tail.done && tail.position == knots.last! && walk.progress == 1)
+        precondition(abs(gait.phase - 12 * 1.5 / 3.3) < 0.001)
+        if let old = reference {
+            precondition(abs(old.rate - rate) < 1e-8 && abs(old.travel - travel) < 1e-8)
+            precondition(abs(old.coast - silent.localDist) < 0.025)
+        } else { reference = (rate, travel, silent.localDist) }
+    }
+    var held = SettlementMarch(site: site, nation: 2, gate: .north, arrived: false, now: 0)
+    held.enter(site: site, raw: .zero, arrived: true, closingTail: true, now: 0.06, playing: true, reduced: false)
+    held.enter(site: site, raw: .zero, arrived: true, closingTail: false, now: 30, playing: false, reduced: false)
+    precondition(held.progress == 0)
+    held.enter(site: site, raw: .zero, arrived: true, closingTail: false, now: 30.11, playing: true, reduced: false)
+    precondition(abs(held.progress - 13 / (30 * street.length)) < 0.00001)
+    var paused = arrival
+    precondition(paused.advance(to: 20, playing: false) == 0 && paused.position == .zero)
+    precondition(paused.advance(to: 20.11, playing: true) == MarchFrame.step && paused.elapsed == MarchFrame.step)
+    precondition(paused.advance(to: .nan, playing: true) == 0 && paused.advance(to: 19, playing: true) == 0)
+    precondition(MarchFrame.elapsed(.infinity) == 0 && MarchFrame.elapsed(-1) == 0)
+    print("PASS 15/24/30/60/120 Hz route, turns, phase, speed changes, silence, arrival, gate, gait and pause")
+}
+testMarchCadence()
 func testRouteHandoff() {
     let start = SIMD2<Float>(1, 0), anchor = SIMD2<Float>(301, 0)
     let end = SIMD2<Float>(301, 180)

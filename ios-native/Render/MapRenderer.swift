@@ -2232,13 +2232,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
 
         /// 升速过滤推演间隔的尖峰。降档时先收回旧倍速的惯性，避免继续按快进速度向前预测。
-        static func presentationRate(previous: Double, requested: Double, dt: Double) -> Double {
-            guard requested.isFinite, requested > 0.001 else { return 0 }
-            guard previous.isFinite, previous > 0.001 else { return requested }
-            let start = min(previous, requested * 1.2)
-            let target = min(requested, max(1.5, start * 1.55))
-            let interval = dt.isFinite ? max(0, min(1.0 / 30, dt)) : 0
-            return start + (target - start) * (1 - exp(-8 * interval))
+        static func presentationRate(previous: Double, requested: Double, dt: Double) -> (end: Double, mean: Double) {
+            guard requested.isFinite, requested > 0.001 else { return (0, 0) }
+            guard previous.isFinite, previous > 0.001, previous != requested else { return (requested, requested) }
+            var rate = min(previous, requested * 1.2)
+            let interval = MarchFrame.elapsed(dt)
+            // Run the global speed filter once for the whole roster. Its
+            // target changes with the current rate. Use the mean over the
+            // frame so a late display callback doesn't apply the final speed
+            // retroactively to every step leading up to it.
+            let count = max(1, Int(ceil(interval * 120 - 0.000001)))
+            let weight = 1 - exp(-8 * interval / Double(count))
+            var sum = 0.0
+            for _ in 0..<count {
+                let target = min(requested, max(1.5, rate * 1.55))
+                let next = rate + (target - rate) * weight
+                sum += (rate + next) * 0.5
+                rate = next
+            }
+            return (rate, sum / Double(count))
         }
 
         static func landing(_ step: ShoreTransfer, target: SIMD2<Float>, now: CFTimeInterval) -> Self? {
@@ -2347,39 +2359,65 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return join + (target - join) * min(1, max(0, (d - arc) / (length - arc)))
             }
 
-            mutating func advance(to now: Double, playing: Bool) {
-                let dt = now - lastFrame
-                guard dt > 0 && dt.isFinite else { return }
+            @discardableResult
+            mutating func advance(to now: Double, playing: Bool) -> Double {
+                let dt = MarchFrame.elapsed(now - lastFrame)
+                guard dt > 0 else { return 0 }
                 lastFrame = now
-                if playing || manualStep { elapsed = min(duration, elapsed + min(1.0 / 30, dt)) }
+                guard playing || manualStep else { return 0 }
+                elapsed = min(duration, elapsed + dt)
+                return dt
             }
         }
 
         mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double) {
-            let dt = now - lastUpdateTime
-            guard dt.isFinite, dt > 0 else { return }
+            let dt = MarchFrame.elapsed(now - lastUpdateTime)
+            guard dt > 0 else { return }
             guard simDaysPerSec.isFinite, simDaysPerSec > 0.001 else {
                 resetClock(now)
                 return
             }
             lastUpdateTime = now
-            let clampedDt = min(1.0 / 30, dt)
+            let prior = localDist
+            let baseVel = Double(speedPerSimDay) * simDaysPerSec
+            // Re-evaluate silence and phase along a 15/24 Hz frame. A long
+            // pause consumes just the final safe step, never its backlog.
+            let count = dt <= MarchFrame.step ? 1 : (dt <= 2 * MarchFrame.step ? 2 : 3)
+            let interval = dt / Double(count)
+            for i in 0..<count {
+                let end = now - Double(count - 1 - i) * interval
+                advanceStep(dt: interval, baseVel: baseVel, end: end)
+            }
+            displayedSpeed = (localDist - prior) / max(0.001, Float(dt))
+        }
+
+        private mutating func advanceStep(dt: Double, baseVel: Double, end: Double) {
             // v17.8.0（#216 根治弱网走过头）：严禁 6.0s 盲目狂奔！
             // 超过 0.12s 静默即指数减速，超过 0.35s 平滑悬停等待服务端，绝不冲过头再被拉回！
-            let silence = max(0.0, now - lastServerTime)
-            let baseVel = Double(speedPerSimDay) * simDaysPerSec
+            let age = max(0.0, end - lastServerTime)
+            let silence = age >= MotionSmoothingV178.WeakNetMotion.maxExtrapolationSec
+                ? age : max(0.0, age - 0.5 * dt)
+            let step = Float(dt)
+            // Integrate the decaying phase offset over the step. Its initial
+            // value would otherwise bias a slower display toward overshoot.
+            var meanOffset = phaseAdjustment
+            if phaseAdjustment != 0 {
+                let decay = exp(-step * 3.8)
+                if step > 0.0001 { meanOffset *= (1 - decay) / (step * 3.8) }
+                phaseAdjustment *= decay
+                if abs(phaseAdjustment) < 0.0001 { phaseAdjustment = 0 }
+            }
             let nextDist = MotionSmoothingV178.WeakNetMotion.advanceMonotonic(
                 currentDist: Double(localDist),
                 totalDist: Double(totalDist),
                 baseVel: baseVel,
-                phaseRate: 1 + Double(phaseAdjustment),
+                phaseRate: 1 + Double(meanOffset),
                 silenceSec: silence,
-                dt: clampedDt
+                dt: dt
             )
             // 只对已确认的缺口做临界阻尼。补走从当前速度起步，不能越过确认点后继续滑行。
             let prior = localDist
             let gap = confirmedDist - prior
-            let step = Float(clampedDt)
             if gap > 0 {
                 let frequency: Float = 18
                 let decay = exp(-frequency * step)
@@ -2390,9 +2428,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             localDist = min(totalDist, max(Float(nextDist), localDist))
             if localDist >= confirmedDist { catchUpVelocity = 0 }
-            displayedSpeed = (localDist - prior) / max(0.001, step)
-            phaseAdjustment *= exp(-step * 3.8)
-            if abs(phaseAdjustment) < 0.0001 { phaseAdjustment = 0 }
         }
 
         func sample(atDist d: Float) -> (pos: SIMD2<Float>, tangent: SIMD2<Float>, reachedEnd: Bool, leg: Int) {
@@ -3412,16 +3447,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let ghosts = scratchGhosts
         let baseSize: Double = 2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6
         let iconSize = Float(baseSize)
-        let dt = lastEvalFrameTime > 0 ? min(0.05, max(0.001, frameNow - lastEvalFrameTime)) : (1.0 / 120.0)
-        lastEvalFrameTime = frameNow
+        let wall = lastEvalFrameTime > 0 ? frameNow - lastEvalFrameTime : (1.0 / 120.0)
+        let dt = min(0.05, max(0.001, wall))
+        let marchInterval = MarchFrame.elapsed(wall)
+        if frameNow.isFinite && frameNow > lastEvalFrameTime { lastEvalFrameTime = frameNow }
         let dampFactor = Float(1.0 - exp(-dt * 12.0))
+        let gaitDamping = marchInterval == dt ? dampFactor : Float(1.0 - exp(-marchInterval * 12.0))
         let evalT = frameNow - renderDelay
 
         // 双向限斜率流速平滑：单日推演偶发尖刺不再引起全图军队集体急刹再猛冲。
         let rawRate = (simDaysPerSecond.isFinite && simDaysPerSecond > 0) ? simDaysPerSecond : 0.0
-        smoothedSimDaysPerSecond = PathMotionState.presentationRate(previous: smoothedSimDaysPerSecond,
-                                                                  requested: rawRate, dt: dt)
-        let simRate = smoothedSimDaysPerSecond
+        let rate = PathMotionState.presentationRate(previous: smoothedSimDaysPerSecond,
+                                                    requested: rawRate, dt: wall)
+        smoothedSimDaysPerSecond = rate.end
+        let simRate = rate.mean
 
         let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
@@ -3470,12 +3509,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         for a in sprites {
             if hasArriving, var tail = arriving[a.key] {
                 let previous = tail.position
-                let interval = max(0.001, min(1.0 / 30, frameNow - tail.lastFrame))
-                tail.advance(to: frameNow, playing: rawRate > 0.001)
+                let interval = tail.advance(to: frameNow, playing: rawRate > 0.001)
                 let point = tail.position
                 let delta = point - previous
                 scratchEvalPos.append(point)
-                scratchEvalVel.append(delta / Float(interval))
+                scratchEvalVel.append(delta / Float(max(0.001, interval)))
                 scratchEvalMoving.append(delta.x * delta.x + delta.y * delta.y > 1e-8)
                 if tail.done { arriving.removeValue(forKey: a.key) }
                 else { arriving[a.key] = tail }
@@ -3501,7 +3539,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         settlementDependencies.beginArmyFrame()
         if !cityMarches.isEmpty || (settlementDependencies.hasGates && !marchSites.isEmpty) {
-            projectCityMarches(sprites, now: frameNow, dt: dt, playing: rawRate > 0.001)
+            projectCityMarches(sprites, now: frameNow, dt: max(0.001, marchInterval), playing: rawRate > 0.001)
         }
         let evaluatedPos = scratchEvalPos
         let evaluatedVel = scratchEvalVel
@@ -3685,7 +3723,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         return map.elevation[cell]
                     }
                 }
-                gait.advance(position: at, speed: moving ? speed : 0, dt: dt, damping: dampFactor,
+                gait.advance(position: at, speed: moving ? speed : 0, dt: marchInterval, damping: gaitDamping,
                              walking: walking, playing: true, slope: slope)
                 if moving || gait.blend > 0.0001 { marchGaits[a.key] = gait }
                 else { marchGaits.removeValue(forKey: a.key) }

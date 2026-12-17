@@ -1,5 +1,21 @@
 import Foundation
 
+/// One clock for a moving flag, its last few steps, the street and its gait.
+/// Count ordinary low-refresh frames in full. A missed frame or a suspended
+/// surface cannot spend the entire time off screen on one giant stride.
+enum MarchFrame {
+    static let step = 1.0 / 30
+
+    static func elapsed(_ wall: Double) -> Double {
+        guard wall.isFinite, wall > 0 else { return 0 }
+        if wall <= 0.08 { return wall }
+        if wall >= 0.10 { return step }
+        // Taper the extra travel instead of snapping at the stall threshold.
+        let u = (wall - 0.08) / 0.02
+        return 0.08 + (step - 0.08) * u * u * (3 - 2 * u)
+    }
+}
+
 /// Presentation only. ForceMotion already applies terrain to the march speed.
 /// Walk with the rendered column, even when a network correction holds it still.
 struct MarchGait {
@@ -45,7 +61,7 @@ struct MarchGait {
         guard distance.isFinite, distance > 0 else { return }
         // Bound cadence at high simulation speed or on re-entry to the viewport.
         // Accumulating phase avoids jumping to another foot when speed changes.
-        let seconds = Float(min(0.05, dt))
+        let seconds = Float(MarchFrame.elapsed(dt))
         phase += (12 * seconds) * (distance / (distance + 1.8 * seconds))
         if phase >= 2 * Float.pi { phase -= 2 * Float.pi }
     }

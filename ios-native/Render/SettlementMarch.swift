@@ -144,8 +144,8 @@ struct SettlementMarch {
     mutating func enter(site: Site, raw: Point, arrived: Bool, closingTail: Bool,
                         now: Double, playing: Bool, reduced: Bool) {
         let street = Street(gate: gate, palace: site.shape == 3, medium: site.medium)
-        let dt = Float(min(1.0 / 30, max(0, now - lastFrame)))
-        lastFrame = max(lastFrame, now)
+        let dt = Float(MarchFrame.elapsed(now - lastFrame))
+        if now.isFinite && now > lastFrame { lastFrame = now }
         if !arrived {
             progress = 0
         } else if reduced {

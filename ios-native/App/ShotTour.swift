@@ -324,6 +324,36 @@ enum ShotTour {
             inspectionArmy = nil
             receivedOrders = nil
         }
+        // Use a single surveyed holding after the regular pan/zoom measurements.
+        // Only the lighting phase is overridden. Never advance the saved date,
+        // inject a water source or place a fixture onto unsuitable ground.
+        model.mapView = .terrain
+        await wait(0.6)
+        if let renderer = c.renderer?(), renderer.cultivatedGround != nil, renderer.wantsTerrainCover {
+            let plots = renderer.landscapePlots
+            var selected: SIMD2<Float>?
+            var weight: Float = -1
+            for site in plots.fields {
+                let center = SIMD2(site.x,site.y)
+                guard plots.supports[center] == nil else { continue }
+                let irrigated = plots.fieldIntakes[center] != nil
+                let preference: Float = irrigated ? 20 : 0
+                let score = preference + site.z + (interior(site.x,site.y) ? 4 : 0)
+                if score > weight { selected = center; weight = score }
+            }
+            if let center = selected {
+                let previousSeason = c.seasonPhase
+                c.seasonPhase = 0
+                await move(center)
+                report["fieldSite"] = [center.x, center.y]
+                report["fieldIrrigated"] = plots.fieldIntakes[center] != nil
+                await frame("20h-field-far", 4)
+                await frame("20i-field-mid", 11)
+                await frame("20j-field-winter", 34)
+                c.seasonPhase = previousSeason
+                report["cameras"] = positions
+            }
+        }
         report["endDay"] = model.state?.day ?? -1
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
             try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)

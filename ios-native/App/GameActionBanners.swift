@@ -691,12 +691,16 @@ struct GameCleanMapChip: View {
                     onExpand()
                 } label: {
                     HStack(spacing: 5) {
-                        InkIcon(glyph: .eye, size: 13.5, weight: 1.65).foregroundStyle(Theme.tealInk)
-                        Text("展开").font(Theme.kai(12)).foregroundStyle(Theme.ink)
+                        InkIcon(glyph: .eye, size: 14, weight: 1.65)
+                        Text("展开").font(Theme.kai(13))
                     }
-                    .padding(.horizontal, 11).frame(height: 34)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    .foregroundStyle(GiltTokens.Folio.ink)
+                    .frame(width: 74, height: 36)
+                    .background { FolioPaper() }
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("展开地图工具")
                 .buttonStyle(.giltStandard)
                 .padding(.trailing, 12)
                 .padding(.top, landscape ? 4 : 6)

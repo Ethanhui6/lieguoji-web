@@ -235,8 +235,9 @@ final class MetalLabelRenderer {
     private var annotationLayout = MapAnnotationLayout()
     private var annotationFrame: TroopFrame?
     private var projectionDirty = true
-    var labelHUDVisible = true {
-        didSet { if oldValue != labelHUDVisible { annotationFrame = nil } }
+    private(set) var obstacleRevision: UInt64 = 0
+    var labelHUD = MapHUDLayout() {
+        didSet { if oldValue != labelHUD { annotationFrame = nil } }
     }
     var nationPicker: CellPicker?
     private var nationMap: WorldMap?
@@ -1512,7 +1513,7 @@ final class MetalLabelRenderer {
                           markers: Bool, military: Bool, numbers: Bool) -> Bool {
         let frame = TroopFrame(camera: camera, viewport: viewport, iconPixels: icon, reveal: revealAlpha,
                                individuals: markers, totals: military, priorityOnly: numbers,
-                               interacting: labelHUDVisible, revision: revision, glyphGeneration: geoRevision)
+                               interacting: labelHUD.visible, revision: revision, glyphGeneration: geoRevision)
         if annotationFrame == frame { return false }
         if annotationFrame?.camera != camera || annotationFrame?.viewport != viewport {
             projectionDirty = true
@@ -1527,7 +1528,7 @@ final class MetalLabelRenderer {
     }
 
     func endAnnotations(viewport: CGSize) {
-        if annotationLayout.finish(viewport: viewport, hud: labelHUDVisible) {
+        if annotationLayout.finish(viewport: viewport, chrome: labelHUD) {
             projectionDirty = true
             cityFrame = nil
             troopFrame = nil
@@ -2401,6 +2402,7 @@ final class MetalLabelRenderer {
 
     // Even with an unchanged camera, new city placements can displace the pills.
     private func resetCityTextGrid() {
+        obstacleRevision &+= 1
         troopFrame = nil
         siegeMarkerFrame = nil
         cityTextGrid.clear()

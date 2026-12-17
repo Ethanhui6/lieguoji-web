@@ -71,6 +71,7 @@ final class MetalLabelRenderer {
     var troopFrame: TroopFrame?
     var siegeMarkerFrame: TroopFrame?
     var annotationFrame: TroopFrame?
+    var obstacleRevision: UInt64 = 0
     var geoTextGrid = MapLODLayout.SpatialGrid()
     var troopVertexCount = 0
     var scratchVerts = MTLBuffer()

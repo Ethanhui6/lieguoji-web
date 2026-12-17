@@ -1122,9 +1122,12 @@ struct MapView: UIViewRepresentable {
                 controller.display.legendDensity == "detailed" || controller.display.aiDebugOverlay == true ||
                 controller.boxSelecting || controller.marchingFleet != nil || controller.marchingArmy != nil ||
                 controller.pickPrompt != nil || controller.placingArmy
-            let hudChanged = (labels?.labelHUDVisible ?? renderer.metalLabels?.labelHUDVisible ?? controller.labelHUDVisible) != controller.labelHUDVisible
-            labels?.labelHUDVisible = controller.labelHUDVisible
-            renderer.metalLabels?.labelHUDVisible = controller.labelHUDVisible
+            let hud = controller.labelHUD
+            let hudChanged = (labels?.labelHUD ?? hud) != hud || (renderer.metalLabels?.labelHUD ?? hud) != hud
+            if hudChanged {
+                labels?.labelHUD = hud
+                renderer.metalLabels?.labelHUD = hud
+            }
             renderer.groupsOrdinaryUnits = !inspecting
             let next = renderer.portraitOverview.resolved(width: Double(size.width), height: Double(size.height),
                 mapWidth: mapSize.width, mapHeight: mapSize.height, scale: renderer.camera.scale,

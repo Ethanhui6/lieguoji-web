@@ -1,6 +1,20 @@
 import Foundation
 import LieguojiCore
 
+/// Measured in view points. Visibility and control sizes are independent of the
+/// map camera, including while a pinch is waiting for its next drawable.
+struct MapHUDLayout: Equatable {
+    enum Mode { case visible, expandOnly, hidden }
+    var mode: Mode = .visible
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    var visible: Bool { mode == .visible }
+
+    static func measured(_ extent: CGFloat) -> CGFloat {
+        extent.isFinite && extent > 0 ? ceil(extent) : 0
+    }
+}
+
 /// All coordinates are in view points. Avoid snapping an actual map anchor to the
 /// occupancy grid. Only the bounds used to reject a lower-priority label expand.
 struct MapAnnotationLayout {
@@ -11,7 +25,7 @@ struct MapAnnotationLayout {
     private var occupied = MapLODLayout.SpatialGrid(cellSize: 40)
     private var safe = Box(minX: 0, maxX: 0, minY: 0, maxY: 0)
     private var viewport = CGSize.zero
-    private var hudVisible = false
+    private var chrome = MapHUDLayout()
 
     mutating func begin() {
         pending.removeAll(keepingCapacity: true)
@@ -30,22 +44,30 @@ struct MapAnnotationLayout {
         pending.append(.init(minX: px - hw, maxX: px + hw, minY: py - hh, maxY: py + hh))
     }
 
-    mutating func finish(viewport size: CGSize, hud: Bool) -> Bool {
-        guard size != viewport || hud != hudVisible || pending != markers else { return false }
+    mutating func finish(viewport size: CGSize, chrome next: MapHUDLayout) -> Bool {
+        guard size != viewport || next != chrome || pending != markers else { return false }
         viewport = size
-        hudVisible = hud
+        chrome = next
+        let hud = next.visible
         swap(&markers, &pending)
         masks.removeAll(keepingCapacity: true)
         let w = Float(size.width), h = Float(size.height)
         let wide = w > h
         let left: Float = hud && wide ? 62 : 0
-        let top: Float = hud ? (wide ? 47 : 48) : 0
-        let bottom: Float = hud && !wide ? (w < 364 ? 116 : 58) : 0
+        let top: Float = hud ? max(wide ? 47 : 48, Float(next.top)) : 0
+        let standard: Float = hud && !wide ? (w < 364 ? 116 : 58) : 0
+        let bottom = max(standard, Float(next.bottom))
         safe = .init(minX: left, maxX: w, minY: top, maxY: h - bottom)
         if top > 0 { masks.append(.init(minX: 0, maxX: w, minY: 0, maxY: top)) }
         if left > 0 { masks.append(.init(minX: 0, maxX: left, minY: 0, maxY: h)) }
         if bottom > 0 { masks.append(.init(minX: 0, maxX: w, minY: h-bottom, maxY: h)) }
         occupied.clear()
+        if next.mode == .expandOnly {
+            // The rest of the top edge is available in clean-map mode.
+            let expand = Box(minX: max(0, w - 94), maxX: w, minY: 0, maxY: 54)
+            masks.append(expand)
+            occupied.insert(expand)
+        }
         for box in markers { occupied.insert(box) }
         return true
     }

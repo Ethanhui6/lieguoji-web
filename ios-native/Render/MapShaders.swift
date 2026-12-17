@@ -1417,7 +1417,11 @@ extension MapRenderer {
         float aa = clamp(0.48 * length(dfdx(p)),0.14,0.52);
         float rim = folioRim(onLeaf,leaf,float2(0.0));
         float inset = folioRim(p,chart,float2(0.0));
-        float fiber = hash21(floor(in.position.xy)) - 0.5;
+        // Keep the fine grain attached to the leaf when panning. Fade it
+        // as a texel falls below the projected pixel footprint.
+        float2 grain = (p - chart * 0.5) * 1.45;
+        float inkWeight = 1.0 - smoothstep(0.68,1.4,max(length(dfdx(grain)),length(dfdy(grain))));
+        float fiber = (hash21(floor(grain)) - 0.5)*inkWeight;
         // A narrow lacquer reveal and the two page edges below the face.
         // Light falls from the upper left, as it does on the chart.
         if (rim > -aa) {
@@ -1436,9 +1440,8 @@ extension MapRenderer {
         float3 sheet = mix(float3(0.965,0.934,0.862),float3(0.921,0.866,0.757),
                            saturate(unit.y*0.58+unit.x*0.22));
         // Short dry strands in the sheet, kept still relative to the fibre grain.
-        float2 grain = in.position.xy;
         float strands = hash21(floor(float2(grain.x*0.145,grain.y+grain.x*0.057))) - 0.5;
-        sheet += fiber*0.021 + strands*0.012;
+        sheet += fiber*0.021 + inkWeight*strands*0.012;
         sheet -= float3(0.035,0.043,0.057)*(1.0-smoothstep(0.0,8.0,-rim));
         sheet += 0.041 * folioRule(rim+0.72,0.22,aa);
 

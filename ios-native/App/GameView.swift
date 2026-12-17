@@ -901,11 +901,16 @@ private struct GameHudCanvas: View {
     let onEntered: () -> Void
     let onTourShow: (Panel?) -> Void
 
+    private var labelMode: MapHUDLayout.Mode {
+        if hiddenByMode || !chromeIn { return .hidden }
+        return hudVisible ? .visible : .expandOnly
+    }
+
     var body: some View {
         Color.clear
             .statusBarHidden()
-            .onChange(of: hudVisible && !hiddenByMode, initial: true) { _, shown in
-                controller.labelHUDVisible = shown
+            .onChange(of: labelMode, initial: true) { _, mode in
+                controller.labelHUD.mode = mode
             }
             .task {
                 guard ShotTour.on else { return }
@@ -931,6 +936,9 @@ private struct GameHudCanvas: View {
                     show: show,
                     say: say
                 )
+                .onGeometryChange(for: CGFloat.self) { MapHUDLayout.measured($0.size.height) } action: { height in
+                    controller.labelHUD.top = height
+                }
             }
             .overlay {
                 // v14.0.0：钢铁雄心级历史重大抉择弹窗（支持「暂隐看战区」真正收起遮罩并解冻地图镜头自由勘察）
@@ -987,6 +995,9 @@ private struct GameHudCanvas: View {
                     say: say,
                     onEntered: onEntered
                 )
+                .onGeometryChange(for: CGFloat.self) { MapHUDLayout.measured($0.size.height) } action: { height in
+                    controller.labelHUD.bottom = height
+                }
             }
             .overlay(alignment: .leading) {
                 if landscape {

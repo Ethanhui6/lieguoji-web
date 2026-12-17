@@ -398,8 +398,8 @@ final class MapLabelsView: UIView {
     }
 
     var showCities = true
-    var labelHUDVisible = true {
-        didSet { if oldValue != labelHUDVisible { visibleCacheValid = false } }
+    var labelHUD = MapHUDLayout() {
+        didSet { if oldValue != labelHUD { visibleCacheValid = false } }
     }
     var portraitOverview = PortraitMapOverview.normal {
         didSet { if oldValue != portraitOverview { visibleCacheValid = false } }
@@ -765,7 +765,7 @@ final class MapLabelsView: UIView {
             return false
         }
         var labelArea = MapAnnotationLayout()
-        _ = labelArea.finish(viewport: viewport, hud: labelHUDVisible)
+        _ = labelArea.finish(viewport: viewport, chrome: labelHUD)
         var overviewNames = 0
         var overviewTexts = Set<String>()
         func layoutGroup(_ group: [Label], national: Bool = false) {

@@ -146,6 +146,7 @@ final class EffectsView: UIView {
     private var overview = CombatOverview()
     weak var badgeSource: MetalLabelRenderer?
     private var positionedAgainst: MetalLabelRenderer.TroopFrame?
+    private var positionedRevision: UInt64?
     private var displacedByBadge = false
     private var combatLabels = [String: CATextLayer]()
     private var fadingUntil = [String: Double]()
@@ -1314,8 +1315,10 @@ final class EffectsView: UIView {
     func reconcileCombatLabels() {
         guard showCombatStatus, !combatMarkers.isEmpty || !activeFloats.isEmpty, let camera else { return }
         let frame = badgeSource?.combatObstacles
-        guard frame != positionedAgainst else { return }
+        let revision = badgeSource?.obstacleRevision
+        guard frame != positionedAgainst || positionedRevision != revision else { return }
         if let frame, frame.camera != camera || frame.viewport != viewport { return }
+        positionedRevision = revision
         defer { positionFloats(camera) }
         if displacedByBadge || (frame != nil && overview.labels.contains(where: { badgeSource?.overlapsTroops($0.rect) == true })) {
             positionCombatMarkers(camera, viewport: viewport)
@@ -1335,6 +1338,7 @@ final class EffectsView: UIView {
         let frame = badgeSource?.combatObstacles
         let grid = frame?.camera == camera && frame?.viewport == viewport ? badgeSource : nil
         positionedAgainst = grid == nil ? nil : frame
+        positionedRevision = grid?.obstacleRevision
         var displaced = false
         overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
                          highLoad: highLoadCombat, now: now,

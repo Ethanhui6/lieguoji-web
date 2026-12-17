@@ -249,7 +249,16 @@ final class MetalLabelRenderer {
     /// 后台山川水系标注就绪回调（可选供 MapRenderer 在静止画面主动触发一帧刷新）
     var onGeoLabelsReady: (() -> Void)? = nil
     /// 仅在地标批次重建后接收已上传的实例。平移和缩放不回读 Metal 缓冲区。
-    var landmarkInstances: [MapRenderer.GPULandmarkInstance] = [] { didSet { cityFrame = nil } }
+    var landmarkInstances: [MapRenderer.GPULandmarkInstance] = [] {
+        didSet { rebuildLandmarkViewport() }
+    }
+    private var landmarkViewport: LandmarkViewport?
+    private func rebuildLandmarkViewport() {
+        landmarkViewport = LandmarkViewport(landmarkInstances, width: mapWidth, height: mapHeight) {
+            ($0.worldPos, $0.reserved)
+        }
+        cityFrame = nil
+    }
 
     // MARK: - World-Space Label Models
 
@@ -473,6 +482,9 @@ final class MetalLabelRenderer {
         savedProjection = newProjection
         self.mapWidth = map.width
         self.mapHeight = map.height
+        // An editor change may have uploaded its new batch just before setWorld.
+        // Index those same instances against the new dimensions.
+        rebuildLandmarkViewport()
         if let region = newProjection?.region, region != .custom {
             bakedGeoRegionKey = region.rawValue
         }
@@ -1700,12 +1712,13 @@ final class MetalLabelRenderer {
         if showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
             let k = HarbourDetail.landmarkScale(scale)
             let center = SIMD2(cx, cy)
-            for feature in landmarkInstances {
-                let delta = feature.worldPos + feature.reserved * HarbourPin.blend(scale) - center
-                if abs(delta.x) > halfW || abs(delta.y) > halfH { continue }
+            let blend = HarbourPin.blend(scale)
+            func reserve(_ feature: MapRenderer.GPULandmarkInstance) {
+                let delta = feature.worldPos + feature.reserved * blend - center
+                if abs(delta.x) > halfW || abs(delta.y) > halfH { return }
                 let box = HarbourDetail.footprint(anchor: project(delta.x, delta.y), offset: feature.offset,
                                                   radius: feature.radius, magnification: k)
-                if box.maxX < 0 || box.minX > vpW || box.maxY < 0 || box.minY > vpH { continue }
+                if box.maxX < 0 || box.minX > vpW || box.maxY < 0 || box.minY > vpH { return }
                 cityTextGrid.insert(box)
                 if showCities {
                     preoccupied.append(box)
@@ -1713,6 +1726,11 @@ final class MetalLabelRenderer {
                     boundsByCity[feature.worldPos] = .init(minX: min(box.minX, prior.minX), maxX: max(box.maxX, prior.maxX),
                                                           minY: min(box.minY, prior.minY), maxY: max(box.maxY, prior.maxY))
                 }
+            }
+            if let visible = landmarkViewport?.candidates(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH, blend: blend) {
+                for i in visible { reserve(landmarkInstances[i]) }
+            } else {
+                for feature in landmarkInstances { reserve(feature) }
             }
         }
 

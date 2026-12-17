@@ -3426,7 +3426,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let showWake = rawRate > 0.001 && display.reducedMapFX != true && display.ambientMapFX != false &&
             display.mapDetail != false && !Energy.hot && !UIAccessibility.isReduceMotionEnabled && unitTextures["0stern"] != nil
         let hasFleetWakeTex = unitTextures["0fleetwake"] != nil
-        for key in fieldOrder { fieldBatches[key]?.removeAll(keepingCapacity: true) }
+        // Release the dictionary's shared references before resetting the
+        // owner buckets. Mutating both copies would allocate on every frame.
+        fieldBatches.removeAll(keepingCapacity: true)
         fieldOrder.removeAll(keepingCapacity: true)
         for slot in fieldActiveSlots {
             fieldSlotBuckets[slot].removeAll(keepingCapacity: true)

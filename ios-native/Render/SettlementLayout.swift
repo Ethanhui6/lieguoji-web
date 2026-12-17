@@ -1978,28 +1978,3 @@ struct SettlementLayout: Sendable {
         return result
     }
 }
-
-/// Keep the label priority order from setCities. A full view uses the original order directly.
-/// A small viewport only sorts the indices of the intersecting buckets, never the entire map.
-struct CityViewport {
-    private let grid: UniformGrid2D?
-    private let order: [Int]
-    private let area: Double
-    init(points: [(Double,Double)], width: Double, height: Double) {
-        area = width * height
-        order = Array(points.indices)
-        grid = points.count >= 384 && width > 0 && height > 0
-            ? UniformGrid2D(points: points, minX: 0, minY: 0, maxX: width, maxY: height) : nil
-    }
-
-    func candidates(x: Float, y: Float, halfWidth: Float, halfHeight: Float) -> [Int] {
-        guard let grid, Double(halfWidth) * Double(halfHeight) * 4 < area * 0.075 else { return order }
-        var result: [Int] = []
-        result.reserveCapacity(96)
-        // Leave an allowance for Float rounding. The renderer still performs its exact bounds test.
-        grid.forEachInBox(minX: Double(x-halfWidth)-0.01, minY: Double(y-halfHeight)-0.01,
-                          maxX: Double(x+halfWidth)+0.01, maxY: Double(y+halfHeight)+0.01) { result.append($0) }
-        result.sort()
-        return result
-    }
-}

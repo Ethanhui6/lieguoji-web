@@ -2138,63 +2138,28 @@ struct PlaySealButton: View {
     let playing: Bool
     var size: CGFloat = Theme.Control.sealButtonSize
     let action: () -> Void
-    @State private var sealPulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button(action: action) {
             ZStack {
-                if playing {
-                    Circle()
-                        .strokeBorder(GiltTokens.Palette.goldDeep.opacity(0.45), lineWidth: 1.2)
-                        .frame(width: size + 5, height: size + 5)
-                        .giltBreathingGlow(active: playing, minOpacity: 0.25, maxOpacity: 0.85, maxScale: 1.10, duration: 1.7)
-                        .allowsHitTesting(false)
-                }
-                Circle()
-                    .strokeBorder(GiltTokens.Palette.goldDeep.opacity(sealPulse ? 0 : 0.62), lineWidth: 1.4)
-                    .frame(width: size, height: size)
-                    .scaleEffect(sealPulse ? 1.38 : 0.96)
-                    .allowsHitTesting(false)
-                Circle()
-                    .fill(
-                        playing
-                            ? GiltTokens.Palette.goldMetallicGradient
-                            : LinearGradient(
-                                colors: [GiltTokens.Palette.goldDeep.opacity(0.92), GiltTokens.Palette.gold],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                    )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [GiltTokens.Palette.onAccent.opacity(0.48), GiltTokens.Palette.gold.opacity(0.32)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.85
-                            )
-                    )
-                    .shadow(color: GiltTokens.Palette.amber.opacity(playing ? 0.34 : 0.16), radius: playing ? 10 : 5, y: 2)
+                // A carved stamp on paper, stationary between deliberate changes.
+                let stamp = FolioSlip(cut: 3)
+                stamp.fill(GiltTokens.Folio.vermilion)
+                    .overlay(stamp.inset(by: 2.1).strokeBorder(Theme.onAccent.opacity(0.82), lineWidth: 0.9))
+                    .overlay(stamp.strokeBorder(GiltTokens.Folio.ink.opacity(0.32), lineWidth: 0.65))
                     .frame(width: size, height: size)
                 PlayPauseMorphShape(t: playing ? 1 : 0)
-                    .fill(GiltTokens.Palette.amberInk)
+                    .fill(Theme.onAccent)
                     .overlay(
                         PlayPauseMorphShape(t: playing ? 1 : 0)
-                            .stroke(GiltTokens.Palette.amberInk, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                            .stroke(Theme.onAccent, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
                     )
                     .frame(width: size * 0.34, height: size * 0.36)
                     .offset(x: playing ? 0 : 1.3)
             }
-            .frame(minWidth: max(size, 44), minHeight: max(size, 40))
-            .contentShape(Circle())
+            .frame(minWidth: max(size, 44), minHeight: max(size, 44))
+            .contentShape(Rectangle())
             .animation(reduceMotion ? GiltMotion.fade : GiltMotion.transportCrisp, value: playing)
-            .onChange(of: playing) { _, _ in
-                guard !reduceMotion else { return }
-                sealPulse = false
-                withAnimation(.easeOut(duration: 0.42)) { sealPulse = true }
-            }
         }
         .buttonStyle(.giltPrimary)
         .accessibilityLabel(playing ? "暂停推演" : "开始推演")

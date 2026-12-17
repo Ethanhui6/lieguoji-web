@@ -1091,10 +1091,10 @@ struct GamePortraitBottomBar: View {
     let show: (Panel) -> Void
 
     private var stackTransport: Bool {
-        totalWidth > 0 && totalWidth < 364
+        FolioBarLayout.stackedTransport(width: totalWidth)
     }
 
-    private var navCapsule: some View {
+    private var navLeaves: some View {
         HStack(spacing: 0) {
             TabButton(symbol: "building.columns", title: "国家", glyph: .nation, active: activeTab == "nations", marker: tabMarker, flexible: true, compact: false) { show(.nations) }
             TabButton(symbol: "shield", title: "军事", glyph: .military, active: activeTab == "military", marker: tabMarker, flexible: true, compact: false) { show(.military) }
@@ -1106,15 +1106,15 @@ struct GamePortraitBottomBar: View {
         .padding(.horizontal, 5)
         .frame(maxWidth: .infinity)
         .frame(height: Theme.Control.dockHeight)
-        .glass(Capsule())
+        .background { FolioPaper(columns: 5) }
     }
 
-    private var transportCapsule: some View {
+    private var transportSlip: some View {
         GameTransportPill(model: model, landscape: false)
             .padding(.leading, 6)
             .padding(.trailing, 4)
             .frame(height: Theme.Control.dockHeight)
-            .glass(Capsule())
+            .background { FolioPaper() }
     }
 
     var body: some View {
@@ -1122,13 +1122,13 @@ struct GamePortraitBottomBar: View {
             if stackTransport {
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    transportCapsule
+                    transportSlip
                 }
-                navCapsule
+                navLeaves
             } else {
                 HStack(spacing: Theme.Control.gap) {
-                    navCapsule
-                    transportCapsule
+                    navLeaves
+                    transportSlip
                 }
             }
         }
@@ -1172,23 +1172,18 @@ struct GameLandscapeRail: View {
                 } label: {
                     VStack(spacing: 3) {
                         InkIcon(glyph: item.glyph, size: 18, weight: active ? 1.95 : 1.55, filled: active,
-                                accent: active ? GiltTokens.Palette.goldDeep.opacity(0.24) : GiltTokens.Palette.secondary.opacity(0.12))
+                                accent: active ? GiltTokens.Folio.vermilion.opacity(0.24) : GiltTokens.Folio.ink.opacity(0.12))
                             .scaleEffect(active && !reduceMotion ? 1.035 : 1.0)
                             .animation(GiltMotion.primarySpring, value: active)
                         Text(item.title)
-                            .font(Theme.kai(10.5))
+                            .font(Theme.kai(11.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
+                    .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
                     .frame(width: 44, height: 44)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                                .fill(GiltTokens.Palette.mark)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                                        .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9)
-                                )
+                            FolioSelection(vertical: true)
                                 .matchedGeometryEffect(id: "railActive", in: railNS)
                         }
                     }
@@ -1196,10 +1191,11 @@ struct GameLandscapeRail: View {
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(item.title)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(.vertical, 5).padding(.horizontal, 4)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .background { FolioPaper(columns: 5, vertical: true) }
         .padding(.leading, 8)
         .padding(.top, 50)
         .animation(reduceMotion ? nil : GiltMotion.segmentSlide, value: activeTab)

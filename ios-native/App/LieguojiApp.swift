@@ -450,6 +450,7 @@ struct WarCount: View {
 }
 
 struct TabButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let symbol: String; let title: String
     var icon: UIImage? = nil
     var glyph: InkGlyph? = nil
@@ -463,34 +464,29 @@ struct TabButton: View {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
                     InkIcon(glyph: glyph, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active,
-                            accent: active ? GiltTokens.Palette.goldDeep.opacity(0.28) : GiltTokens.Palette.secondary.opacity(0.14))
-                        .scaleEffect(active ? 1.09 : 1.0)
+                            accent: active ? GiltTokens.Folio.vermilion.opacity(0.28) : GiltTokens.Folio.ink.opacity(0.14))
+                        .scaleEffect(active && !reduceMotion ? 1.04 : 1.0)
                         .offset(y: active ? -1.0 : 0)
-                        .animation(GiltMotion.primarySpring, value: active)
+                        .animation(reduceMotion ? nil : GiltMotion.primarySpring, value: active)
                 }
                 else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 16 : 17.5, height: compact ? 16 : 17.5) }
                 else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active) }
-                Text(title).font(Theme.kai(compact ? 9.8 : 10.2)).lineLimit(1)
+                Text(title).font(Theme.kai(compact ? 10.5 : 11.5)).lineLimit(1)
             }
-            .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
-            .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 38 : 42)
+            .foregroundStyle(active ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+            .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 42 : 44)
             .background {
-                // Liquid Glass Floating Tab Bar 选中香槟镜片
                 if active, let marker {
-                    Capsule()
-                        .fill(GiltTokens.Palette.mark)
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9)
-                        )
-                        .padding(.horizontal, compact ? 1 : 2)
-                        .padding(.vertical, 1.5)
+                    FolioSelection()
+                        .padding(.horizontal, 2)
                         .matchedGeometryEffect(id: "tab", in: marker)
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

@@ -729,7 +729,6 @@ struct GameTransportPill: View {
         let clock = model.hudClock
         let sealSize: CGFloat = landscape ? 34 : Theme.Control.sealButtonSize
         let isUltra = clock.speed >= 32
-        let isBoosted = clock.speed > 1 && !isUltra
         let pips = speedPipCount
         HStack(spacing: 4) {
             Button {
@@ -743,7 +742,7 @@ struct GameTransportPill: View {
                 VStack(spacing: 1.5) {
                     Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? Theme.amberInk : (isBoosted ? Theme.tealInk : Theme.ink))
+                        .foregroundStyle(isUltra ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -751,42 +750,21 @@ struct GameTransportPill: View {
                     HStack(spacing: 2.0) {
                         ForEach(0..<5, id: \.self) { i in
                             let lit = i < pips
-                            Capsule()
-                                .fill(
-                                    isUltra
-                                        ? (lit ? Theme.amberInk : Theme.amberInk.opacity(0.28))
-                                        : (lit ? Theme.tealInk : Theme.hairline)
-                                )
+                            Rectangle()
+                                .fill(lit ? (isUltra ? GiltTokens.Folio.vermilion : GiltTokens.Folio.ink)
+                                          : GiltTokens.Folio.ruling.opacity(0.28))
                                 .frame(width: 4.2, height: 2.2)
                         }
                     }
                 }
-                .padding(.horizontal, landscape ? 8 : 10)
-                .padding(.vertical, landscape ? 4.5 : 5.5)
-                .background {
-                    if isUltra {
-                        Capsule().fill(Theme.amber)
-                    } else if isBoosted {
-                        ZStack {
-                            Capsule().fill(Theme.wash)
-                            Capsule().fill(GiltTokens.Palette.mark)
-                        }
-                    } else {
-                        Capsule().fill(Theme.wash)
-                    }
-                }
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            isUltra ? Color.clear : (isBoosted ? GiltTokens.Palette.gold.opacity(0.45) : Theme.hairline),
-                            lineWidth: 0.8
-                        )
-                )
                 .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
                 .contentShape(Rectangle())
                 .animation(GiltMotion.stepperRoll, value: clock.speed)
             }
             .buttonStyle(.giltStandard)
+            .accessibilityLabel("推演倍速")
+            .accessibilityValue(Text("\(clock.speed) 倍"))
+            .accessibilityHint("轻点切换，长按选择倍速")
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.34).onEnded { _ in
                     suppressSpeedTap = true
@@ -797,7 +775,7 @@ struct GameTransportPill: View {
             .gameChoiceDialog(
                 isPresented: $pickingSpeed,
                 title: "选择推演倍速",
-                message: "轻点倍速胶囊可逐级切换，长按可一步直达目标倍速。",
+                message: "轻点倍速逐级切换，长按可直接选择。",
                 seal: "速",
                 actions: {
                     Self.speedSteps.map { step in
@@ -809,7 +787,7 @@ struct GameTransportPill: View {
                 }
             )
             PlaySealButton(playing: clock.playing, size: sealSize) { model.togglePlay() }
-                .sensoryFeedback(.impact(weight: .light), trigger: clock.playing)
+
         }
     }
 }

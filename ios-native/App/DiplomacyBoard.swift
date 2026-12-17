@@ -166,7 +166,10 @@ struct DiplomacyBoard: View {
             let tone: Color = (p.kind == "defense" || p.kind == "trade" || p.kind == "marriage") ? Theme.jade : warmGold
             add(p.nation, lbl, tone, rank: 3, note: "余 \(max(1, p.months)) 月", treaty: true)
         }
-        for t in info.truces { add(t.nation, "停战", Theme.ink2, rank: 4, note: "余 \(max(1, t.days / 30)) 月", treaty: true) }
+        for t in info.truces {
+            let termNote = (t.summary?.isEmpty == false) ? " · \(t.summary!)" : ""
+            add(t.nation, "停战", Theme.ink2, rank: 4, note: "余 \(max(1, t.days / 30)) 月\(termNote)", treaty: true)
+        }
         for op in info.opinions ?? [] {
             guard isAliveOther(op.nation) else { continue }
             var r = rows[op.nation] ?? Relation(id: op.nation)

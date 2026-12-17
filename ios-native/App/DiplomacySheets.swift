@@ -6,7 +6,7 @@ import LieguojiCore
 /// One state's standing (engine diplomacyInfo).
 struct DiplomacyOverview: Decodable {
     struct Pact: Decodable { let nation: Int; let kind: String; let months: Int }
-    struct Truce: Decodable { let nation: Int; let days: Int }
+    struct Truce: Decodable { let nation: Int; let days: Int; let summary: String? }
     struct Neighbor: Decodable { let nation: Int; let troops: Int }
     struct Reason: Decodable, Identifiable { let label: String; let delta: Int; var id: String { "\(label)-\(delta)" } }
     struct TreatyTag: Decodable, Identifiable { let kind: String; let label: String; let months: Int; var id: String { "\(kind)-\(months)" } }

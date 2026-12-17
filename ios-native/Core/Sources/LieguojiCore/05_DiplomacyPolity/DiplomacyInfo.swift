@@ -32,7 +32,11 @@ extension NativeEngine {
             guard let other = at[rel.a.asString == id ? rel.b.asString : rel.a.asString], Vassals.alive(r, nations[other].id.asString) else { continue }
             if rel.status.asString == "war" { enemies.append(other); continue }
             let until = rel.truceUntilDay.safeOptionalInt ?? 0
-            if until > day { let x = JS.object(); x.nation = JS(other); x.days = JS(until - day); truces.append(x) }
+            if until > day {
+                let x = JS.object(); x.nation = JS(other); x.days = JS(until - day)
+                if let summary = rel.lastPeaceSummary.optionalString, !summary.isEmpty { x.summary = JS(summary) }
+                truces.append(x)
+            }
         }
         o.truces = .array(truces)
         o.enemies = ints(enemies)

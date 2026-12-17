@@ -616,6 +616,13 @@ struct ChronicleSheet: View {
         .buttonStyle(PressStyle())
     }
 
+    private static func peaceTagColor(_ tag: String) -> Color {
+        if tag.hasPrefix("全境并吞") || tag.hasPrefix("割地") { return Theme.seal }
+        if tag.hasPrefix("赔款") || tag.hasPrefix("称臣") || tag.hasPrefix("改奉") { return Theme.goldDeep }
+        if tag.hasPrefix("停战") || tag.hasPrefix("白和") { return Theme.jade }
+        return Theme.ink2
+    }
+
     @ViewBuilder
     private func chronicleRow(_ e: ChronicleEntry, isNewest: Bool) -> some View {
         let isOpen = open == e.id
@@ -632,6 +639,19 @@ struct ChronicleSheet: View {
                             .lineSpacing(3.5)
                             .fixedSize(horizontal: false, vertical: true)
                             .multilineTextAlignment(.leading)
+                        if e.kind == "diplomacy" || e.kind == "war" {
+                            let peaceTags = PeaceSummaryFormatter.extractClauseBadges(text: e.text, reason: e.reason)
+                            if !peaceTags.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 5) {
+                                        ForEach(peaceTags, id: \.self) { tag in
+                                            PaperTag(text: tag, color: Self.peaceTagColor(tag), size: 11)
+                                                .fixedSize()
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if isOpen, !e.reason.isEmpty {
                             Text(e.reason)
                                 .font(Theme.sans(13))

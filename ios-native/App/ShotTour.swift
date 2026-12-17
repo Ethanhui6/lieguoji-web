@@ -158,6 +158,12 @@ enum ShotTour {
         var report: [String: Any] = ["version": 1, "seed": map.meta.seed, "day": state.day,
                                      "cells": map.cellCount, "nations": map.meta.nations.count,
                                      "provinces": map.meta.provinces.count]
+        let fingerprint = worldFingerprint(await model.native.save())
+        report["worldSHA256"] = fingerprint.archive
+        report["contentSHA256"] = fingerprint.content
+        report["armies"] = state.armies.count
+        report["wars"] = state.wars.count
+        report["comparableKey"] = fingerprint.content.isEmpty ? "" : "\(map.meta.seed)|\(map.cellCount)|d\(state.day)|\(fingerprint.content.prefix(12))"
         var positions: [[String: Any]] = []
         func interior(_ x: Float, _ y: Float) -> Bool {
             x > 0.13 * map.width && x < 0.87 * map.width && y > 0.18 * map.height && y < 0.82 * map.height
@@ -650,6 +656,9 @@ enum ShotTour {
         let steady = (watch["frames"] ?? 0) >= 300 && (watch["names"] ?? 0) >= 1 && (watch["blinks"] ?? 99) <= 4
         var report = watch.mapValues { $0 as Any }
         report["passed"] = steady
+        report["perNameBlinks"] = names.perNameBlinks
+        report["maxSingleNationBlinks"] = names.perNameBlinks.values.max() ?? 0
+        report["trackedNames"] = names.perNameBlinks.keys.sorted()
         if let data = try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys) {
             try? data.write(to: dir.appendingPathComponent("name-stability.json"), options: .atomic)
         }
@@ -1509,6 +1518,17 @@ enum ShotTour {
         await shoot("09-pause-resume")
     }
 
+    private static func worldFingerprint(_ archive: Data?) -> (archive: String, content: String) {
+        guard let archive else { return ("", "") }
+        let digest = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
+        // The archive digest includes the save time. Compare gameplay content separately.
+        guard SaveFormatV4.isLGC4(archive), let decoded = try? SaveFormatV4.decode(archive) else { return (digest, digest) }
+        var hash = SHA256()
+        hash.update(data: Data(decoded.header.staticsHash.utf8))
+        hash.update(data: decoded.dynamicPayload)
+        return (digest, hash.finalize().map { String(format: "%02x", $0) }.joined())
+    }
+
     /// Keep one world frozen across all panel measurements. Saving is outside the measured window;
     /// the before/after bytes ensure a background tail or an inspection query did not change it.
     @MainActor private static func profilePausedPanels(_ model: GameModel, show: (Panel?) -> Void, phase: String) async {
@@ -1595,15 +1615,7 @@ enum ShotTour {
             return false
         }()
         let frozen = stable >= 3 && !model.playing && day == engineDay && model.state?.day == day && sameWorld
-        let digest = before.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""
-        // The archive digest includes the save time. Compare gameplay content separately.
-        let stateDigest: String = {
-            guard let before, SaveFormatV4.isLGC4(before), let db = try? SaveFormatV4.decode(before) else { return digest }
-            var hash = SHA256()
-            hash.update(data: Data(db.header.staticsHash.utf8))
-            hash.update(data: db.dynamicPayload)
-            return hash.finalize().map { String(format: "%02x", $0) }.joined()
-        }()
+        let (digest, stateDigest) = worldFingerprint(before)
         let report: [String: Any] = ["version": 2, "phase": phase, "frozen": frozen, "day": day, "endDay": engineDay,
                                      "contentSHA256": stateDigest, "armies": model.state?.armies.count ?? 0,
                                      "worldSHA256": digest, "panels": rows]
@@ -1774,6 +1786,7 @@ enum ShotTour {
     @MainActor final class NameWatch: NSObject {
         private let controller: MapController
         private var link: CADisplayLink?, frame = 0, blinks = 0, seen = Set<String>()
+        private(set) var perNameBlinks = [String: Int]()
         /// Per name: whether it was fully drawn in the last frame, and the frame it last dipped at.
         private var full = [String: Bool](), dipped = [String: Int]()
         init(_ controller: MapController) { self.controller = controller }
@@ -1789,13 +1802,17 @@ enum ShotTour {
             for text in seen.union(now.keys) {
                 let was = full[text] ?? false, isFull = now[text] ?? false
                 if was && !isFull { dipped[text] = frame }
-                if !was && isFull, let d = dipped[text], frame - d <= 45 { blinks += 1 }
+                if !was && isFull, let d = dipped[text], frame - d <= 45 {
+                    blinks += 1
+                    perNameBlinks[text, default: 0] += 1
+                }
                 full[text] = isFull
             }
             seen.formUnion(now.keys)
         }
         func stop() -> [String: Int] {
             link?.invalidate(); link = nil
+            for text in seen where perNameBlinks[text] == nil { perNameBlinks[text] = 0 }
             return ["frames": frame, "names": seen.count, "blinks": blinks]
         }
     }

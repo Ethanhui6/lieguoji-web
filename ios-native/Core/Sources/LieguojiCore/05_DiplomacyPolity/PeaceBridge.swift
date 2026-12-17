@@ -8,6 +8,10 @@ func jsNumber(_ d: Double) -> String { d.isFinite && d == d.rounded() && abs(d) 
 /// peace AI and treaty execution are the typed ports (PeaceAI, Settlement) fed from the run; their
 /// transfers and reparations are written back province by province, the opposed pairs make peace with
 /// a ten-day truce, and the war is closed with its chronicle entry.
+private extension Settlement.Effect {
+    var isEffective: Bool { status == 0 || status == 1 }
+}
+
 public enum PeaceBridge {
     static let f = Native.fr
     static let lossThreshold: [String: Double] = ["Kingdom": 0.5, "Empire": Native.fr(0.45), "Federation": Native.fr(0.55), "Republic": 0.5, "Tribal": Native.fr(0.6), "Theocracy": 0.5]
@@ -146,6 +150,7 @@ public enum PeaceBridge {
         return "\(base)，历时\(duration(months))"
     }
     static func historyDetails(_ r: JS, _ c: JS) -> String {
+        let appMode = UnitKinds.enabled && r.regimes.enabled.isTruthy
         func name(_ id: Int) -> String { let key = r.nativeWars.nationIds.asArray.first { $0[0].asInt == id }?[1].asString; return r.world.nations.asArray.first { $0.id.optionalString == key }?.name.asString ?? "未记录国家" }
         let all = c.coalition.isNull ? c.participants.asArray + c.destroyedParticipants.asArray : c.coalition.members.asArray
         let sides = [0, 1].map { side -> [Int] in var ids = [Int](); for m in all where m.side.asInt == side && !ids.contains(m.stateId.asInt) { ids.append(m.stateId.asInt) }; return ids }
@@ -165,7 +170,9 @@ public enum PeaceBridge {
             case 2: return "在\(scope)中控制\(g.scope.isNull ? 0 : (g.scope.requiredCount.optionalNumber.flatMap { $0.isFinite ? Int($0) : nil } ?? 0))处"
             case 3: return "吞并\(name(g.target.asInt))"
             case 6: return "由\(name(g.target.asInt))向\(name(g.beneficiary.asInt))支付战争赔款"
-            default: return "目标\(g.id.optionalNumber.map { jsNumber($0) } ?? "undefined")（类型\(g.type.asInt)）"
+            default:
+                if appMode { return goalText(g.type.asInt, ids.count) }
+                return "目标\(g.id.optionalNumber.map { jsNumber($0) } ?? "undefined")（类型\(g.type.asInt)）"
             }
         }.joined(separator: "；")
         let ended = c.endedTick.optionalNumber ?? r.clock.tick.asNumber
@@ -175,6 +182,9 @@ public enum PeaceBridge {
             return "\(sideName(i)) \(jsNumber((sum * 100 + 0.5).rounded(.down) / 100))"
         }.joined(separator: "、")
         let s = c.settlement
+        if appMode {
+            return "\(complete ? "历时" : "自本局记录起经过")\(jsNumber(elapsed))日。\(groups)。开战目标：\(targets.isEmpty ? "未记录" : targets)。累计军力损失：\(loss.isEmpty ? "0" : loss)（非阵亡人数）。"
+        }
         return "\(complete ? "历时" : "自本局记录起经过")\(jsNumber(elapsed))日。\(groups)。目标：\(targets)。累计军力损失：\(loss.isEmpty ? "0" : loss)（原作战分单位，非阵亡人数）。本次和约执行\(s.isNull ? 0 : s.transfers.length)项转地、确认\(s.isNull ? 0 : s.confirmedOwnership.length)处实控归属。"
     }
 
@@ -214,12 +224,12 @@ public enum PeaceBridge {
     }
 
     @inline(never)
-    private static func executeCompleteSettlement(_ r: JS, _ c: JS, reason: Int, participants: [String], restoreOccupations: Bool) -> (box: SettlementBox?, confirmed: [JS]) {
+    private static func executeCompleteSettlement(_ r: JS, _ c: JS, reason: Int, participants: [String], restoreOccupations: Bool) -> (box: SettlementBox?, confirmed: [JS], reparationsGold: Int) {
         let s = r.nativeWars
         var w = world(r)
         let terms = war(c)
         guard let res = Settlement.settle(war: terms, world: &w, reason: reason) else {
-            return (nil, [])
+            return (nil, [], 0)
         }
         var confirmed = [JS]()
         var provById = [String: JS](minimumCapacity: r.world.provinces.length)
@@ -234,7 +244,16 @@ public enum PeaceBridge {
             stripOffice(r, t.provinceId); Wars.reconcileCore(r); Wars.reconcileParticipants(r)
         }
         // Reparations were paid on the typed world in effect order; its treasuries are written back.
-        for st in w.states { let fin = r.finance.nations[nation(r, st.id)]; if fin.gold.asNumber != st.gold { fin.gold = JS(st.gold) } }
+        let recipients = Set(res.effects.filter { $0.type == 6 && $0.isEffective }.map(\.beneficiary))
+        var reparationsGold = 0
+        for st in w.states {
+            let fin = r.finance.nations[nation(r, st.id)]
+            let previous = fin.gold.asNumber
+            if recipients.contains(st.id), st.gold > previous {
+                reparationsGold += Int(exactly: (st.gold - previous).rounded()) ?? 0
+            }
+            if previous != st.gold { fin.gold = JS(st.gold) }
+        }
         if restoreOccupations {
             confirmed = confirmOccupiedCessions(r, war: terms, result: res)
             // App 模式：任意战败或实控归零的参战方（含盟友与中等国家，≤14 州），若全境沦陷则由占领方正式兼并，
@@ -281,7 +300,33 @@ public enum PeaceBridge {
                 }
             }
         }
-        return (SettlementBox(res), confirmed)
+        return (SettlementBox(res), confirmed, reparationsGold)
+    }
+
+    private static func peaceSummary(_ run: JS, _ campaign: JS, result: Settlement.Result?, confirmed: [JS], reparationsGold: Int, truceDays: Int) -> PeaceSummaryFormatter.FormattedSummary {
+        let registry = run.world.nations.asArray
+        func name(_ id: String) -> String? { registry.first { $0.id.asString == id }?.name.optionalString }
+        func stateName(_ number: Int) -> String? { name(nation(run, number)) }
+        let terms = war(campaign)
+        let attacker = stateName(terms.primaryAttackerId) ?? name(campaign.attacker.asString) ?? "进攻方"
+        let defender = stateName(terms.primaryDefenderId) ?? name(campaign.defender.asString) ?? "防守方"
+        let winner = result?.winnerSide
+        let provinceIDs = run.nativeWars.provinceIds
+        var seen = Set<Int>(), places = [String]()
+        for number in (result?.applied.map(\.provinceId) ?? []) + confirmed.map({ $0[0].asInt }) {
+            guard number > 0, number <= provinceIDs.length, seen.insert(number).inserted else { continue }
+            guard places.count < 2 else { continue }
+            let id = provinceIDs[number - 1].asString
+            if let place = run.world.provinces.asArray.first(where: { $0.id.asString == id })?.name.optionalString, !place.isEmpty { places.append(place) }
+        }
+        func targets(_ type: Int) -> [String] {
+            (result?.effects ?? []).filter { $0.type == type && $0.isEffective }.compactMap { stateName($0.target) }
+        }
+        return PeaceSummaryFormatter.format(.init(
+            victorName: winner.map { $0 == 0 ? attacker : defender }, loserName: winner.map { $0 == 0 ? defender : attacker },
+            primaryAttackerName: attacker, primaryDefenderName: defender, annexation: result?.annexation ?? false,
+            cededProvinceCount: seen.count, cededProvinceNames: places, reparationsGold: reparationsGold,
+            vassalizedNames: targets(4), convertedNames: targets(11), truceDays: truceDays))
     }
 
     @inline(never)
@@ -335,18 +380,26 @@ public enum PeaceBridge {
         let s = r.nativeWars, participants = Wars.participantNations(s, c), complete = c.history.asString == "complete"
         let restoreOccupations = r.regimes.enabled.isTruthy && c.internal.isNull
         var resultBox: SettlementBox?
+        var reparationsGold = 0
         var confirmed = [JS]()
         if complete {
             let done = executeCompleteSettlement(r, c, reason: reason, participants: participants, restoreOccupations: restoreOccupations)
             resultBox = done.box
             confirmed = done.confirmed
+            reparationsGold = done.reparationsGold
         }
         var endedEnemies = [String: Set<String>]()
-        let truceDays: Double = (UnitKinds.enabled && r.regimes.enabled.isTruthy) ? 180 : 10
+        let appMode = UnitKinds.enabled && r.regimes.enabled.isTruthy
+        let truceDays: Double = appMode ? 180 : 10
+        let formatted = appMode && (reason == 11 || resultBox != nil) ? peaceSummary(r, c,
+            result: reason == 11 ? nil : resultBox?.value, confirmed: reason == 11 ? [] : confirmed,
+            reparationsGold: reason == 11 ? 0 : reparationsGold, truceDays: Int(truceDays)) : nil
         for (a, b) in Wars.opposedPairs(s, c) {
             if s.campaigns.asArray.contains(where: { $0 !== c && $0.endedTick.isNull && Wars.coversPair($0, s, a, b) }) { continue }
             guard let rel = Wars.relation(r, a, b) else { continue }
             rel.status = JS("peace"); rel.sinceDay = r.world.day.clone(); rel.truceUntilDay = JS(r.world.day.asNumber + truceDays)
+            if let formatted { rel.lastPeaceSummary = JS(formatted.compactTags) }
+            else if appMode { rel.delete("lastPeaceSummary") }
             if restoreOccupations {
                 endedEnemies[a, default: []].insert(b)
                 endedEnemies[b, default: []].insert(a)
@@ -443,7 +496,12 @@ public enum PeaceBridge {
                                annexed: annexed, reason: reason, goal: goal, ceded: appliedCount, months: warMonths)
         let isModernPeace = UnitKinds.enabled && HistoricalEra.current(r).isModernEra
         let text = isModernPeace ? "【停战协定】\(rawText)" : rawText
-        let prefix = reason == 11 ? "玩家干预停战，不执行割地和赔款。" : resultBox != nil ? (isModernPeace ? "依战后条约划界：\(appliedCount)处领土移交。" : "按原作和约规则执行：\(appliedCount)项转地。") : "开局缺少宣战史，只结束已失去参战条件的战争，不编造条款。"
+        let prefix: String
+        if let formatted {
+            prefix = (reason == 11 ? "玩家干预停战，不执行割地和赔款。" : "") + formatted.chronicleLine
+        } else {
+            prefix = reason == 11 ? "玩家干预停战，不执行割地和赔款。" : resultBox != nil ? (isModernPeace ? "依战后条约划界：\(appliedCount)处领土移交。" : "按原作和约规则执行：\(appliedCount)项转地。") : "开局缺少宣战史，只结束已失去参战条件的战争，不编造条款。"
+        }
         let returned = restored > 0 ? "归还\(restored)处军事占领地。" : ""
         People.announce(r, kind: "diplomacy", text: text, reason: prefix + returned + historyDetails(r, c) + "其他仍在进行的战争保留。", nations: participants, province: nil)
         reconcileForces?(r, Set(participants))

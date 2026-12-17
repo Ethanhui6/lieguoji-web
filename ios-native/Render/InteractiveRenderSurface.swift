@@ -36,6 +36,8 @@ final class InteractiveRenderSurface {
     private let worker = DispatchQueue(label: "lieguoji.map.acquire", qos: .userInteractive)
     private var pacer = InteractiveRenderPacer()
     private weak var blockedGate: FrameSubmissionGate?
+    /// Only a configured async path can sample input immediately before encoding.
+    @MainActor var samplesBeforeEncoding: Bool { enabled && beforeEncoding != nil }
     @MainActor var isAwaitingFrame: Bool {
         pacer.isAcquiring || blockedGate?.awaitingCapacity == true
     }

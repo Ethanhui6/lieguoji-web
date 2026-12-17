@@ -19,7 +19,11 @@ final class FrameFixture {
         var surface: Surface { self }
         var isAcquiring = false
         var isAwaitingFrame: Bool { isAcquiring }
-        var window: Int? = 1, metalLabels: Int? = 1, pinnedFrameTime: Double?
+        final class Labels { var isInteracting = false }
+        var window: Int? = 1, metalLabels: Labels? = Labels(), pinnedFrameTime: Double?
+        var samplesBeforeEncoding = false
+        var gestureReadout: Surface? { nil }
+        func interrupt() {}
         var enableSetNeedsDisplay = true, presentsWithTransaction = false
         var isMotionAnimating = false, hasActiveGPUFx = false
         var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
@@ -36,7 +40,10 @@ final class FrameFixture {
     let bounds = 0.1...40.0, mapSize = (1600.0, 900.0), viewport = (390.0, 844.0), scrollEdgeMargin = 26.0
     var animation: MapCameraFlight?
     var panMotion = MapPanMotion()
-    var pendingCamera: MapCamera?, pendingPurePan = false, firstGestureSample: Double?
+    var pendingCamera: MapCamera? {
+        didSet { if pendingCamera == nil { gestureDrawRequested = false } }
+    }
+    var gestureDrawRequested = false, pendingPurePan = false, firstGestureSample: Double?
     var preparingDrawable = false, layouts = 0
     var link: CADisplayLink?, drift: CADisplayLink?, appliedFrameRange: Int?
     var linkPace = Pace.full, driftFrame = 0, velocity = CGPoint.zero
@@ -123,6 +130,48 @@ final class FrameFixture {
         moving.run(240, legacy: false, drifting: true)
         precondition(moving.draws == 240 && moving.camera.centerX > 800)
         print("edgeDrift ticks=240->1 redraws=240->0 liveDrift=240")
+
+        for async in [false, true] {
+            let batch = FrameFixture()
+            batch.fingerDragging = true
+            batch.renderer?.samplesBeforeEncoding = async
+            let origin = batch.camera
+            for frame in 1...120 {
+                var sample = origin.panned(dx: Double(frame), dy: -4)
+                sample.scale += Double(frame) * 0.02
+                batch.pendingCamera = sample
+                let prior = batch.draws
+                if frame == 1 { batch.wakeForGesture() } else { batch.run(1, legacy: false) }
+                precondition(batch.draws == prior + 1) // first request without a display-link delay
+                if async { precondition(batch.layouts == frame - 1 && batch.renderer?.metalLabels?.isInteracting == true) }
+                batch.renderer?.isAcquiring = true
+                for i in 1...4 {
+                    batch.pendingCamera = sample.panned(dx: Double(i), dy: 1)
+                    batch.wakeForGesture()
+                }
+                batch.renderer?.isAcquiring = false
+                let latest = batch.pendingCamera
+                batch.consumeGestureForDrawable()
+                precondition(batch.camera == latest && batch.pendingCamera == nil && !batch.gestureDrawRequested)
+                precondition(batch.draws == frame)
+            }
+            precondition(batch.layouts == (async ? 120 : 240))
+        }
+        let retry = FrameFixture()
+        retry.renderer?.samplesBeforeEncoding = true
+        retry.fingerDragging = true
+        retry.pendingCamera = retry.camera.panned(dx: 30,dy: 1)
+        retry.wakeForGesture()
+        precondition(retry.layouts == 0 && retry.draws == 1)
+        retry.run(1,legacy:false) // No drawable was acquired and there was no callback.
+        precondition(retry.layouts == 1 && retry.draws == 2 && retry.pendingCamera == nil)
+        retry.consumeGestureForDrawable()
+        precondition(retry.layouts == 1)
+        retry.mtk?.presentsWithTransaction = true
+        retry.pendingCamera = retry.camera.panned(dx: 4, dy: 1)
+        retry.run(1,legacy:false)
+        precondition(retry.layouts == 2 && retry.pendingCamera == nil)
+        print("PASS 120 pan + zoom frames, 600 samples, layouts 240 -> 120, immediate wake, fallback and retry")
 
         let blocked = FrameFixture()
         blocked.fingerDragging = true

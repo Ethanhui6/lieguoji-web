@@ -167,11 +167,12 @@ checks = r"""
             let full = view.bounds
             view.bounds = .zero
             var pendingCamera: Int?
+            precondition(!surface.samplesBeforeEncoding)
             surface.configure(view, beforeEncoding: {
                 if let pendingCamera { renderer.camera = pendingCamera }
                 pendingCamera = nil
             }) { visible }
-            precondition(view.drawableSize == .zero)
+            precondition(surface.samplesBeforeEncoding && view.drawableSize == .zero)
             view.bounds = full
             surface.resizeIfIdle(view)
             precondition(view.drawableSize.width == 620)
@@ -243,7 +244,7 @@ checks = r"""
             surface.invalidate(release: true)
             view.device!.fail = true
             request(); TestQueue.advance()
-            precondition(probe.attachmentFallbacks == 1)
+            precondition(probe.attachmentFallbacks == 1 && !surface.samplesBeforeEncoding)
             precondition(view.autoResizeDrawable && !surface.request(in: view, renderer: renderer, probe: probe))
             precondition(renderer.submissions.begin() && renderer.submissions.begin() && renderer.submissions.begin())
             precondition(!renderer.submissions.begin())

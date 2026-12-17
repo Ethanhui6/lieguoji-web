@@ -115,6 +115,7 @@ struct MapView: UIViewRepresentable {
         private var appliedTroopsRevision: UInt64 = .max
         private var lastOverlayFullBounds: CGRect = .null
         private var lastClipMaskRect: CGRect = .null
+        private var lastClipCanvasBounds: CGRect = .null
         private var overlayMaskAttached = false
         private var needsFullLabelUpdate = false
         /// v10.0.0：O(1) GPU 手势平移/缩放锚点与全量覆盖层延迟提交标记（滑屏期间绝对零 CPU 重排、零双变换闪动）。
@@ -149,7 +150,10 @@ struct MapView: UIViewRepresentable {
         private var sheetSettleWork: DispatchWorkItem?
         private var isDrawingInline = false
         /// VSync 手势合帧缓冲：120Hz 触控事件先累积到 pendingCamera，统一在 CADisplayLink 每帧提交 1 次原子同事务渲染。
-        private var pendingCamera: MapCamera?
+        private var pendingCamera: MapCamera? {
+            didSet { if pendingCamera == nil { gestureDrawRequested = false } }
+        }
+        private var gestureDrawRequested = false
         private var preparingDrawable = false
         private var pendingPurePan = false
         private var gestureCamera: MapCamera { pendingCamera ?? camera }
@@ -954,7 +958,9 @@ struct MapView: UIViewRepresentable {
             guard worldID == controller.activeWorldID, let container, let mtk else { return }
             let b = container.bounds
             guard let renderer, b.width.isFinite, b.height.isFinite, b.width > 0, b.height > 0 else { return }
-            if mtk.frame != b || lastOverlayFullBounds != b {
+            let sizeChanged = mtk.frame != b || lastOverlayFullBounds != b
+            let needsCameraLayout = sizeChanged || !placed || !cameraInteractive
+            if sizeChanged {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 if mtk.frame != b {
@@ -980,10 +986,12 @@ struct MapView: UIViewRepresentable {
                 CATransaction.commit()
             }
             if !placed { renderer.camera = MapCamera.opening(for: map, viewport: viewport); placed = true }
-            if !mapFrozenForSheet {
-                set(renderer.camera, fromLayout: true)
-            } else {
+            // UIKit can lay out a metrics label or another sibling mid-flight.
+            // Only a new viewport should interrupt the moving canvas with a full layout.
+            if mapFrozenForSheet {
                 pendingFlushAfterSheet = true
+            } else if needsCameraLayout {
+                set(renderer.camera, fromLayout: true)
             }
             applyFramingRequests()
             if !mountNotified {
@@ -1047,6 +1055,10 @@ struct MapView: UIViewRepresentable {
         /// v10.0.0：纯硬件矩形裁剪 + 无变换原点抵消容器 `overlayOriginView`，让 `overlayCanvas` 的 bounds/center 恒定不变，
         /// 拖拽缩放施加 `overlayCanvas.transform` 时支点零偏移，彻底消除边缘露出或缩放时的文字整体晃动！
         private func updateOverlayClipMask(clipRect: CGRect, fullBounds: CGRect) {
+            // The map usually fills the same rectangle for the entire flight.
+            // Avoid even querying three UIView geometries unless a clip edge moves.
+            guard overlayMaskAttached || clipRect != lastClipMaskRect || fullBounds != lastClipCanvasBounds else { return }
+            lastClipCanvasBounds = fullBounds
             if overlayMaskAttached || overlayHost.layer.mask != nil {
                 overlayHost.layer.mask = nil
                 overlayMaskAttached = false
@@ -1958,6 +1970,18 @@ struct MapView: UIViewRepresentable {
             if link == nil { submissionClock.reset() }
         }
         private func consumeGesture(_ pending: MapCamera) {
+            // Ask for the first drawable immediately. Keep accumulating deltas
+            // until the worker returns it, then lay out exactly the sampled pose.
+            // A tick with no acquisition in progress is our retry boundary: if
+            // the request failed or UIKit never drew, commit the pose directly.
+            if !preparingDrawable, !gestureDrawRequested, !isDrawingInline,
+               let renderer, renderer.surface.samplesBeforeEncoding,
+               let labels = renderer.metalLabels, mtk?.presentsWithTransaction == false {
+                gestureDrawRequested = true
+                labels.isInteracting = true
+                requestAsyncMetalRedraw(force: true)
+                return
+            }
             let pan = pendingPurePan
             pendingCamera = nil
             pendingPurePan = false
@@ -2328,12 +2352,12 @@ struct MapView: UIViewRepresentable {
                 dirty = true
             }
             if controller.worldRevision != shownRevision, let next = controller.world,
-               next.vertices.count == map.vertices.count, next.cellCount == map.cellCount,
-               Self.worldChanged(next, map) {
+               next.vertices.count == map.vertices.count, next.cellCount == map.cellCount {
                 if overlayTransformActive {
-                    // v10.0.0：拖屏/缩放/惯性滑行期间暂缓重型底图重着色与地名重建，松手刹那一次性提交，零闪动零掉帧！
+                    // Revisions may arrive repeatedly during a gesture. Compare
+                    // the latest snapshot once when the canvas is ready to land.
                     deferredWorldUpdate = true
-                } else {
+                } else if Self.worldChanged(next, map) {
                     shownRevision = controller.worldRevision
                     map = next
                     renderer?.setMap(next, skipStatic: controller.replayLocked, skipOutlines: controller.replayScrubbing, animateColors: !controller.replayLocked || controller.replayAnimate)

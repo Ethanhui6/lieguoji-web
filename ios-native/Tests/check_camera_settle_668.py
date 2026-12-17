@@ -43,6 +43,12 @@ source = [
     let screen = CGRect(x:0, y:0, width:390, height:844)
     let initial = MapCamera(centerX:200, centerY:450, scale:13)
     class Sink {
+        final class Layer {
+            var checks = 0
+            var mask: Int? { get { checks += 1; return nil } set {} }
+        }
+        let layer = Layer()
+        var center = CGPoint(x:screen.midX,y:screen.midY)
         var bounds = screen, frame = screen, transform = CGAffineTransform.identity
         var alpha = 1.0, isInteracting = false, full = 0, moved = 0
         func setInteracting(_ value: Bool) { isInteracting = value }
@@ -54,6 +60,7 @@ source = [
     }
     final class EffectsView: Sink {
         static let useMetalCoreFX = true
+        var showCombatStatus = true
         var selection = [MapCamera](), latest = initial
         func update(camera: MapCamera, viewport: CGSize) { latest = camera }
         func set(_ frame: Frame) { selection.append(latest) }
@@ -91,7 +98,9 @@ source = [
         var focusPointID: UUID?, flights = 0, syncs = 0, sharp = 0
         var deferredWorldUpdate = false, deferredEffectsUpdate = false
         var deferredViewLabelsUpdate = false, deferredTroopsUpdate = false
-        func updateOverlayClipMask(clipRect: CGRect, fullBounds: CGRect) {}
+        let overlayHost = Sink(), overlayOriginView = Sink()
+        var overlayMaskAttached = false
+        var lastClipMaskRect = CGRect.null, lastClipCanvasBounds = CGRect.null
         func syncWeather(purePan: Bool = false) {}
         func updateTroops(fastPan: Bool) {}
         func syncTroopVisibility(reveal: Double) {}
@@ -142,6 +151,7 @@ source = [
     """,
     symbol(view, "private var overlayTransformActive:"),
     symbol(view, "private func yieldDirectorToTouch("),
+    symbol(view, "private func updateOverlayClipMask("),
     symbol(view, "private func canReuseOverlay("),
     symbol(view, "private func needsBattleSelection("),
     symbol(view, "private func layoutBattleEffects("),
@@ -152,6 +162,18 @@ source = [
     symbol(view, "private func wakeForGesture("),
     """
         func test() {
+            for _ in 1...120 { updateOverlayClipMask(clipRect:screen,fullBounds:screen) }
+            precondition(overlayHost.layer.checks == 1)
+            let clip = screen.insetBy(dx:14,dy:28)
+            updateOverlayClipMask(clipRect:clip,fullBounds:screen)
+            precondition(overlayHost.frame == clip && overlayOriginView.frame.minY == -28)
+            let resized = CGRect(x:0,y:0,width:768,height:1024)
+            updateOverlayClipMask(clipRect:clip,fullBounds:resized)
+            precondition(overlayCanvas.bounds == resized && overlayOriginView.frame.width == 768)
+            lastClipMaskRect = .null
+            updateOverlayClipMask(clipRect:clip,fullBounds:resized)
+            precondition(overlayHost.layer.checks == 4)
+            print("PASS 120 equal flight clips -> 1 UIKit geometry pass, moving edge, resize and invalidation")
             let goal = MapCamera(centerX:1400,centerY:450,scale:13)
             draw(initial.panned(dx: 70, dy: 0))
             precondition(overlayCanvas.transform != .identity && labels!.full == 0)

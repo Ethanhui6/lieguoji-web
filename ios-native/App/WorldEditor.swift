@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// 世界编辑 (the original's edit panel): brushes over the map, free labels, cultures and faiths, exports.
 struct WorldEditorSheet: View {
-    @ObservedObject var model: GameModel
+    let model: GameModel
     var close: () -> Void = {}
     var takeShot: () -> Void = {}
 
@@ -37,12 +37,6 @@ struct WorldEditorSheet: View {
         activeModal = .choice(Choice(title: title, items: items))
     }
     @State private var target = -1
-    // 标注
-    @State private var labelId = -1
-    @State private var labelText = ""
-    @State private var labelSize = 28.0
-    @State private var labelAngle = 0.0
-    @State private var labelColor = Color(red: 0.2, green: 0.12, blue: 0.08)
     // 文化宗教
     @State private var isFaith = false
     @State private var key = ""
@@ -93,7 +87,7 @@ struct WorldEditorSheet: View {
                 case .pact: EditorAllianceTab(model: model, say: { report($0, $1) })
                 case .map: EditorMapTab(model: model, say: { report($0, $1) }, close: close)
                 case .brush: brushes
-                case .labels: labels
+                case .labels: EditorLabelsTab(model: model, say: { report($0, $1) }, close: close)
                 case .culture: cultures
                 case .output: output
                 }
@@ -253,64 +247,6 @@ struct WorldEditorSheet: View {
         return await model.editProvince(p, population: Double(info.population) * k, fortress: nil)
     }
 
-    // MARK: 标注
-    private var labels: some View {
-        VStack(spacing: 12) {
-            quickSection(labelId >= 0 ? "修改标注" : "新建标注") {
-                TextField("写在地图上的文字", text: $labelText).paperField()
-                quickSlider("字号", value: $labelSize, 6...160, text: "\(Int(labelSize))")
-                quickSlider("倾斜", value: $labelAngle, -60...60, text: "\(Int(labelAngle))°")
-                ColorPicker("颜色", selection: $labelColor, supportsOpacity: false).font(Theme.body).foregroundStyle(Theme.ink2)
-                quickGrid {
-                    quickTile(labelId >= 0 ? "移到新位置" : "点地图放置", "mappin.and.ellipse") { place() }
-                    if labelId >= 0 {
-                        quickTile("保存修改", "checkmark.seal") {
-                            guard let l = model.customLabels.first(where: { $0.id == labelId }) else { return }
-                            save(x: l.x, y: l.y)
-                        }
-                        quickTile("删除", "trash", destructive: true) {
-                            let id = labelId
-                            Task { report(await model.removeMapLabel(id), "标注已删除"); labelId = -1; labelText = "" }
-                        }
-                    }
-                }
-            }
-            if !model.customLabels.isEmpty {
-                SectionLabel("已有标注（点选修改）")
-                Group2 {
-                    ForEach(Array(model.customLabels.enumerated()), id: \.element.id) { idx, l in
-                        AlignedMetaRow(
-                            label: l.text,
-                            value: "\(Int(l.size))pt",
-                            icon: .brush,
-                            valueColor: labelId == l.id ? Theme.seal : Theme.ink2,
-                            trailingGlyph: .chevronRight
-                        ) {
-                            labelId = l.id; labelText = l.text; labelSize = l.size; labelAngle = l.angle * 180 / .pi; labelColor = Names.color(l.color)
-                        }
-                        if idx < model.customLabels.count - 1 { Divider2() }
-                    }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-            }
-        }
-    }
-    private func place() {
-        guard !labelText.trimmingCharacters(in: .whitespaces).isEmpty else { report("先写下文字", ""); return }
-        let c = model.controller
-        c.pickPrompt = "点选标注的位置"
-        c.onPick = { p in
-            c.pickPrompt = nil; c.onPick = nil
-            guard let m = model.map, m.meta.provinces.indices.contains(p) else { return }
-            save(x: Double(m.meta.provinces[p].x), y: Double(m.meta.provinces[p].y))
-        }
-        close()
-    }
-    private func save(x: Double, y: Double) {
-        let id = labelId, t = labelText, s = labelSize, a = labelAngle * .pi / 180, color = NationSheet.hex(labelColor)
-        Task { report(await model.setMapLabel(id: id, text: t, x: x, y: y, size: s, color: color, angle: a), "标注已保存"); labelId = -1; labelText = "" }
-    }
-
     // MARK: 文化宗教
     private func load(_ faith: Bool, _ k: String) {
         isFaith = faith; key = k
@@ -363,6 +299,78 @@ struct WorldEditorSheet: View {
                 quickTile("导入文化宗教", "square.and.arrow.down") { importing = true }
             }
         }
+    }
+}
+
+/// 隔离标注页对 `GameModel.customLabels` 的观察：打开默认「笔刷」页签时不订阅整座世界状态。
+private struct EditorLabelsTab: View {
+    @ObservedObject var model: GameModel
+    let say: (String?, String) -> Void
+    let close: () -> Void
+
+    @State private var labelId = -1
+    @State private var labelText = ""
+    @State private var labelSize = 28.0
+    @State private var labelAngle = 0.0
+    @State private var labelColor = Color(red: 0.2, green: 0.12, blue: 0.08)
+
+    var body: some View {
+        VStack(spacing: 12) {
+            quickSection(labelId >= 0 ? "修改标注" : "新建标注") {
+                TextField("写在地图上的文字", text: $labelText).paperField()
+                quickSlider("字号", value: $labelSize, 6...160, text: "\(Int(labelSize))")
+                quickSlider("倾斜", value: $labelAngle, -60...60, text: "\(Int(labelAngle))°")
+                ColorPicker("颜色", selection: $labelColor, supportsOpacity: false).font(Theme.body).foregroundStyle(Theme.ink2)
+                quickGrid {
+                    quickTile(labelId >= 0 ? "移到新位置" : "点地图放置", "mappin.and.ellipse") { place() }
+                    if labelId >= 0 {
+                        quickTile("保存修改", "checkmark.seal") {
+                            guard let l = model.customLabels.first(where: { $0.id == labelId }) else { return }
+                            save(x: l.x, y: l.y)
+                        }
+                        quickTile("删除", "trash", destructive: true) {
+                            let id = labelId
+                            Task { say(await model.removeMapLabel(id), "标注已删除"); labelId = -1; labelText = "" }
+                        }
+                    }
+                }
+            }
+            if !model.customLabels.isEmpty {
+                SectionLabel("已有标注（点选修改）")
+                Group2 {
+                    ForEach(Array(model.customLabels.enumerated()), id: \.element.id) { idx, l in
+                        AlignedMetaRow(
+                            label: l.text,
+                            value: "\(Int(l.size))pt",
+                            icon: .brush,
+                            valueColor: labelId == l.id ? Theme.seal : Theme.ink2,
+                            trailingGlyph: .chevronRight
+                        ) {
+                            labelId = l.id; labelText = l.text; labelSize = l.size; labelAngle = l.angle * 180 / .pi; labelColor = Names.color(l.color)
+                        }
+                        if idx < model.customLabels.count - 1 { Divider2() }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+        }
+    }
+
+    private func place() {
+        guard !labelText.trimmingCharacters(in: .whitespaces).isEmpty else { say("先写下文字", ""); return }
+        let c = model.controller
+        c.pickPrompt = "点选标注的位置"
+        c.onPick = { p in
+            c.pickPrompt = nil; c.onPick = nil
+            guard let m = model.map, m.meta.provinces.indices.contains(p) else { return }
+            save(x: Double(m.meta.provinces[p].x), y: Double(m.meta.provinces[p].y))
+        }
+        close()
+    }
+
+    private func save(x: Double, y: Double) {
+        let id = labelId, t = labelText, s = labelSize, a = labelAngle * .pi / 180, color = NationSheet.hex(labelColor)
+        Task { say(await model.setMapLabel(id: id, text: t, x: x, y: y, size: s, color: color, angle: a), "标注已保存"); labelId = -1; labelText = "" }
     }
 }
 

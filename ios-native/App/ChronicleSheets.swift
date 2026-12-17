@@ -71,6 +71,7 @@ struct ChronicleSheet: View {
     @State private var freedomGeneration: UInt64 = 0
     @State private var exportBusyWorld: WorldSessionKey? = nil
     @State private var exportGeneration: UInt64 = 0
+    @State private var derivedCache = PanelOpenPolicy.ChronicleDerivedCache<ChronicleEntry>()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private struct WorldSessionKey: Equatable {
@@ -227,6 +228,7 @@ struct ChronicleSheet: View {
     }
 
     private func resetForWorldChange() {
+        derivedCache.invalidate()
         entries = []
         entriesSource = nil
         open = nil
@@ -258,21 +260,58 @@ struct ChronicleSheet: View {
     /// The year of a day (the calendar runs 365¼ days a year from the state's current date).
     private func yearOf(_ day: Int) -> Int {
         guard let s = model.state else { return 1 }
-        let dayOfYear = Double(s.date.month - 1) * 30.44 + Double(s.date.day - 1)
-        return s.displayYear + Int(((dayOfYear - Double(s.day - day)) / 365.25).rounded(.down))
+        return PanelOpenPolicy.yearOf(
+            day: day,
+            stateDay: s.day,
+            displayYear: s.displayYear,
+            month: s.date.month,
+            dayOfMonth: s.date.day
+        )
     }
 
-    private func grouped(_ list: [ChronicleEntry]) -> [YearGroup] {
-        var out: [YearGroup] = []
-        for e in list {
-            let y = yearOf(e.day)
-            if out.last?.id == y {
-                out[out.count - 1].items.append(e)
-            } else {
-                out.append(YearGroup(id: y, items: [e]))
-            }
+    private func resolveAnnalsDerived(cap: Int) -> PanelOpenPolicy.ChronicleDerived<ChronicleEntry> {
+        guard annalsReady else {
+            return PanelOpenPolicy.ChronicleDerived(shownCount: 0, newestID: nil, groups: [])
         }
-        return out
+        let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let state = model.state
+        let key = PanelOpenPolicy.ChronicleCacheKey(
+            worldID: worldKey.id,
+            worldEpoch: worldKey.epoch,
+            revision: entriesSource?.revision ?? 0,
+            category: category,
+            query: query,
+            filterYear: filterYear,
+            nationFilter: nationFilter,
+            cap: cap,
+            stateDay: state?.day ?? 0,
+            displayYear: state?.displayYear ?? 1,
+            dateMonth: state?.date.month ?? 1,
+            dateDay: state?.date.day ?? 1,
+            entryCount: entries.count
+        )
+        let unfiltered = nationFilter == nil && filterYear == nil && query.isEmpty
+        var matched = [Int: Bool]()
+        return derivedCache.resolve(
+            key: key,
+            entries: entries,
+            idOf: \.id,
+            yearOf: { yearOf($0.day) },
+            matches: { entry in
+                if unfiltered { return true }
+                if let year = filterYear, yearOf(entry.day) != year { return false }
+                if let nation = nationFilter, !entry.nations.contains(nation) { return false }
+                return query.isEmpty
+                    || entry.text.localizedCaseInsensitiveContains(query)
+                    || entry.reason.localizedCaseInsensitiveContains(query)
+                    || entry.nations.contains { nid in
+                        if let found = matched[nid] { return found }
+                        let found = matchesNationQuery(nid, query: query)
+                        matched[nid] = found
+                        return found
+                    }
+            }
+        )
     }
 
     var body: some View {
@@ -323,12 +362,13 @@ struct ChronicleSheet: View {
 
     @ViewBuilder
     private func annalsBody(onJumpYear: @escaping (Int) -> Void) -> some View {
-        let allShown = shown
         let cap = StatisticsRead.OpeningBudget.chronicleEntryLimit(
             settled: drawerSettled, reducedMotion: annalsReduceMotion,
             cachedFresh: annalsReady && entriesSource?.revision == model.stateRevision, requestedLimit: limit)
-        let groups = cap == 0 ? [] : grouped(Array(allShown.prefix(cap)))
-        let newestId = allShown.first?.id
+        let derived = resolveAnnalsDerived(cap: cap)
+        let groups = derived.groups
+        let newestId = derived.newestID
+        let shownTotal = derived.shownCount
 
         // Gilt Frontispiece 史册顶部唯一 1pt 淡金空心重点卡（零填充零投影 + 迷你金线盾徽 + 交互青回放入口）
         GiltOutlinedCard(padding: 13) {
@@ -366,7 +406,7 @@ struct ChronicleSheet: View {
 
         ChronicleFilterBar(keyword: $keyword, nation: filterName, clearNation: { nationFilter = nil },
                            year: filterYear.map { yearLabel($0) + "年" }, clearYear: { filterYear = nil },
-                           count: allShown.count)
+                           count: shownTotal)
             .padding(.horizontal, Theme.Layout.pageInset)
         ChipPicker(items: Self.categories, selection: $category)
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -423,12 +463,12 @@ struct ChronicleSheet: View {
                 .id("chronicle-year-\(y)")
             }
 
-            if mountDetails && allShown.count > limit {
+            if mountDetails && shownTotal > limit {
                 Button {
                     GameFeel.shared.tap()
                     withAnimation(Motion.panel) { limit += 80 }
                 } label: {
-                    SecondaryLabel(title: "加载更早史册（余 \(allShown.count - limit) 条）", symbol: "book.pages")
+                    SecondaryLabel(title: "加载更早史册（余 \(shownTotal - limit) 条）", symbol: "book.pages")
                 }
                 .buttonStyle(PressStyle())
                 .padding(.horizontal, Theme.Layout.pageInset)

@@ -109,6 +109,53 @@ extension GameModel {
     }
 }
 
+@MainActor final class PanelReturnWork {
+    @TaskLocal private static var closing: PanelReturnWork?
+    private weak var controller: MapController?
+    private var ambient: DispatchWorkItem?
+    private var resume: (() -> Void)?
+    private var task: Task<Void, Never>?
+
+    static func capture(_ work: DispatchWorkItem, for controller: MapController) -> PanelReturnWork? {
+        guard let closing, closing.controller === controller else { return nil }
+        closing.ambient = work
+        return closing
+    }
+
+    func close(controller: MapController, panelID: String, reducedMotion: Bool,
+               clear: () -> Void, resume: @escaping () -> Void) {
+        guard task == nil else { return }
+        let covered = controller.sheetCoversMap
+        self.controller = controller
+        Self.$closing.withValue(self) { clear() }
+        self.controller = nil
+        guard ambient != nil else { resume(); return }
+        let delay = PanelOpenPolicy.dismissResumeDelayMs(panelID: panelID, wasCovered: covered,
+            cameraDirty: false, reducedMotion: reducedMotion)
+        self.resume = resume
+        guard delay > 0 else { finish(); return }
+        task = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.finish()
+        }
+    }
+
+    func finish() {
+        guard let completion = resume else { return }
+        cancel()
+        completion()
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        if let ambient { DispatchQueue.main.async(execute: ambient) }
+        ambient = nil
+        resume = nil
+    }
+}
+
 struct GameView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceBattleMotion
     @ObservedObject var model: GameModel
@@ -149,6 +196,7 @@ struct GameView: View {
     @State private var sheetDetent: PresentationDetent = GameView.midDetent
     /// The world was paused by a big panel and resumes when it closes.
     @State private var resumePolicy = DrawerResumePolicy()
+    @State private var returnWork = PanelReturnWork()
     // A requested presentation may be cancelled before it mounts. Only
     // wait for onDismiss if the native drawer actually entered the tree.
     @State private var nativeSheetMounted = false
@@ -375,6 +423,10 @@ struct GameView: View {
             handlePanelChange: handlePanelChange,
             syncSheetFocusInsets: syncSheetFocusInsets
         ))
+        .onChange(of: reduceBattleMotion) { _, reduced in if reduced { returnWork.finish() } }
+        .onChange(of: model.worldEpoch) { _, _ in returnWork.finish() }
+        .onChange(of: model.playing) { _, playing in if playing { returnWork.finish() } }
+        .onDisappear { returnWork.cancel() }
         .task(id: toastSerial) {
             let currentSerial = toastSerial
             guard currentSerial > 0, toast != nil else { return }
@@ -414,6 +466,7 @@ struct GameView: View {
             if !nativeSheetMounted { finishPanelClose() }
             return
         }
+        returnWork.cancel()
         exitCleanMap()
         lastPanel = next
         if !model.pageOpen { model.pageOpen = true }
@@ -429,12 +482,17 @@ struct GameView: View {
     private func finishPanelClose() {
         guard panel == nil else { return }
         if model.pageOpen { model.pageOpen = false }
-        let resume = resumePolicy.consume(world: model.worldID, epoch: model.worldEpoch,
-                                          pauseOnSheet: controller.play.pauseOnSheet,
-                                          replaying: model.replayActive || pendingReplayID != nil,
-                                          playing: model.playing)
-        clearSheetPresentation()
-        if resume { model.play() }
+        let panelID: String
+        if case .nation? = lastPanel { panelID = "nation" } else { panelID = lastPanel?.id ?? "" }
+        let replaying = pendingReplayID != nil || model.replayActive
+        returnWork.close(controller: controller, panelID: panelID, reducedMotion: reduceBattleMotion || replaying,
+                         clear: clearSheetPresentation) {
+            guard panel == nil, !controller.sheetOpen else { return }
+            if resumePolicy.consume(world: model.worldID, epoch: model.worldEpoch,
+                                    pauseOnSheet: controller.play.pauseOnSheet,
+                                    replaying: replaying || model.replayActive || pendingReplayID != nil,
+                                    playing: model.playing) { model.play() }
+        }
     }
 
     private func handlePortraitSheetDismiss() {
@@ -450,10 +508,10 @@ struct GameView: View {
             return
         }
         if !trail.isEmpty { trail = [] }
-        lastPanel = nil
         if sheetDetent != Self.midDetent { sheetDetent = Self.midDetent }
         retireSelection(departure ?? currentDeparture)
         finishPanelClose()
+        lastPanel = nil
         if let id = pendingReplayID {
             pendingReplayID = nil
             Task { await model.presentPreparedReplay(id) }
@@ -487,7 +545,7 @@ struct GameView: View {
     private func syncSheetFocusInsets(for p: Panel?) {
         guard let p else {
             // Rotation and detent notifications can arrive during a drag down.
-            guard !nativeSheetMounted else { return }
+            guard !nativeSheetMounted, !model.pageOpen else { return }
             clearSheetPresentation()
             return
         }
@@ -558,6 +616,7 @@ struct GameView: View {
     /// A map pick or a bottom tab starts a fresh docket (no trail); an open sheet slides to it.
     private func show(_ next: Panel) {
         guard next != panel else { return }
+        returnWork.cancel()
         if model.pendingHistoricalModal != nil && !model.eventModalMinimized {
             model.minimizeHistoricalEventModal(focusProvince: nil)
         }

@@ -153,6 +153,7 @@ struct MapView: UIViewRepresentable {
         private var sheetGeneration: UInt64 = 0
         private var sheetMapRefresh = SheetMapRefresh()
         private var sheetSettleWork: DispatchWorkItem?
+        private weak var panelReturn: PanelReturnWork?
         private var isDrawingInline = false
         /// VSync 手势合帧缓冲：120Hz 触控事件先累积到 pendingCamera，统一在 CADisplayLink 每帧提交 1 次原子同事务渲染。
         private var pendingCamera: MapCamera? {
@@ -765,6 +766,7 @@ struct MapView: UIViewRepresentable {
             sheetGeneration &+= 1
             sheetSettleWork?.cancel()
             sheetSettleWork = nil
+            panelReturn = nil
             appliedFrameRange = nil
 
             let sheetOrModal = controller.sheetOpen || controller.modalOpen
@@ -809,6 +811,7 @@ struct MapView: UIViewRepresentable {
                         pace(l, to: cameraInteractive ? .full : .sheetHalf)
                     }
                     if wasFrozen {
+                        recordSheetChanges()
                         let plan = consumeSheetChanges(wasFrozen: wasFrozen)
                         coveredSyncRequested = false
                         if plan.needsImmediateDraw {
@@ -824,6 +827,10 @@ struct MapView: UIViewRepresentable {
                 }
             } else {
                 let wasFrozen = mapFrozenForSheet
+                if wasFrozen { recordSheetChanges() }
+                let canWait = PanelOpenPolicy.shouldDeferReturnWork(
+                    wasCovered: wasFrozen, worldDirty: sheetCoveredWorldDirty,
+                    cameraDirty: sheetCoveredCameraDirty, reducedMotion: UIAccessibility.isReduceMotionEnabled)
                 let plan = consumeSheetChanges(wasFrozen: wasFrozen)
                 mapFrozenForSheet = false
                 sheetThrottled = false
@@ -833,7 +840,7 @@ struct MapView: UIViewRepresentable {
                 mtk?.preferredFramesPerSecond = restoredFPS
                 effects.setPaused(false)
                 if plan.deferAmbientEffects {
-                    deferSheetEffects(checkSync: !plan.needsImmediateDraw && coveredSyncRequested)
+                    deferSheetEffects(checkSync: !plan.needsImmediateDraw && coveredSyncRequested, canWait: canWait)
                 }
                 coveredSyncRequested = false
                 if plan.needsImmediateDraw {
@@ -869,21 +876,23 @@ struct MapView: UIViewRepresentable {
                                                            snap: controller.snapArmies) == .deferred {
                 sheetCoveredWorldDirty = true
             }
+            if pendingSheetCameraChange { sheetCoveredCameraDirty = true }
+        }
+
+        private var pendingSheetCameraChange: Bool {
             if controller.unrollRequest != unrollID || controller.resetRequest != resetID ||
-                controller.replayCameraReturn != nil || animation != nil {
-                sheetCoveredCameraDirty = true
-            }
-            if let focus = controller.focus, focus.id != focusID { sheetCoveredCameraDirty = true }
-            if let focus = controller.focusNation, focus.id != focusNationID { sheetCoveredCameraDirty = true }
-            if let focus = controller.focusPoint, focus.id != focusPointID { sheetCoveredCameraDirty = true }
-            if let pan = controller.panAboveSheet, pan.id != panAboveSheetID { sheetCoveredCameraDirty = true }
-            if let spot = controller.spotlight, spot.id != spotlightID { sheetCoveredCameraDirty = true }
-            if let zoom = controller.zoomRequest, zoom.id != zoomID { sheetCoveredCameraDirty = true }
-            if let orientation = controller.orientationRequest, orientation.id != orientationID { sheetCoveredCameraDirty = true }
+                controller.replayCameraReturn != nil || animation != nil { return true }
+            if let focus = controller.focus, focus.id != focusID { return true }
+            if let focus = controller.focusNation, focus.id != focusNationID { return true }
+            if let focus = controller.focusPoint, focus.id != focusPointID { return true }
+            if let pan = controller.panAboveSheet, pan.id != panAboveSheetID { return true }
+            if let spot = controller.spotlight, spot.id != spotlightID { return true }
+            if let zoom = controller.zoomRequest, zoom.id != zoomID { return true }
+            if let orientation = controller.orientationRequest, orientation.id != orientationID { return true }
+            return false
         }
 
         private func consumeSheetChanges(wasFrozen: Bool) -> StatisticsRead.OpeningBudget.MapResumePlan {
-            if wasFrozen { recordSheetChanges() }
             let plan = StatisticsRead.OpeningBudget.mapResume(
                 wasCovered: wasFrozen, worldDirty: sheetCoveredWorldDirty,
                 cameraDirty: sheetCoveredCameraDirty, surfaceInvalidated: sheetSurfaceInvalidated)
@@ -893,12 +902,13 @@ struct MapView: UIViewRepresentable {
             return plan
         }
 
-        private func deferSheetEffects(checkSync: Bool) {
+        private func deferSheetEffects(checkSync: Bool, canWait: Bool) {
             let generation = sheetGeneration
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.sheetGeneration == generation, !self.mapFrozenForSheet,
                       !self.presentationSuspended, !self.controller.sheetOpen, !self.controller.modalOpen,
                       self.controller.isSyncOwner(self, worldID: self.worldID) else { return }
+                self.panelReturn = nil
                 if checkSync { self.sync() }
                 guard self.sheetGeneration == generation, !self.mapFrozenForSheet, !self.presentationSuspended else { return }
                 self.sheetSettleWork = nil
@@ -906,6 +916,10 @@ struct MapView: UIViewRepresentable {
                 self.syncWeather(restoring: true)
             }
             sheetSettleWork = work
+            if canWait, let pending = PanelReturnWork.capture(work, for: controller) {
+                panelReturn = pending
+                return
+            }
             DispatchQueue.main.async(execute: work)
         }
 
@@ -1489,6 +1503,7 @@ struct MapView: UIViewRepresentable {
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
             let clamped = framedCamera(c, viewport: vpSize, fitScale: b.lowerBound)
             renderer.camera = clamped
+            if panelReturn != nil, prevCam != clamped { panelReturn?.finish() }
             updateLens(for: renderer, viewport: vp)
             if mapFrozenForSheet {
                 if prevCam != clamped { sheetCoveredCameraDirty = true }
@@ -2407,6 +2422,9 @@ struct MapView: UIViewRepresentable {
         func sync() {
             // 严格代次隔离：已过期旧世界视图绝不消费新世界的任何状态、军队、墨晕或地图更新。
             guard worldID == controller.activeWorldID, renderer != nil else { return }
+            if let panelReturn, controller.worldRevision != shownRevision || controller.editorRevision != shownEditorRevision || pendingSheetCameraChange {
+                panelReturn.finish()
+            }
             syncMetrics()
             guard !presentationSuspended else { sheetSurfaceInvalidated = true; return }
             if mapFrozenForSheet != controller.sheetCoversMap || (controller.sheetOpen || controller.modalOpen) != sheetThrottled {

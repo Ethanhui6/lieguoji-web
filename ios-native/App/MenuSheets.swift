@@ -6,9 +6,8 @@ import LieguojiCore
 struct MenuSheet: View {
     @MainActor static var tourWarRules = false
 
-    @ObservedObject var model: GameModel
-    @ObservedObject var controller: MapController
-    @ObservedObject private var platform = OnlinePlatform.shared
+    let model: GameModel
+    let controller: MapController
     var openEdicts: () -> Void = {}
     var openEditor: () -> Void = {}
     var wallpaper: () -> Void = {}
@@ -72,103 +71,15 @@ struct MenuSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             case "play":
-                SectionLabel("战场与推演")
-                Group2 {
-                    PaperSwitch(title: "战场刀兵与攻城动画（刀刃交叉、烽火、海战）", on: Binding(
-                        get: { !(controller.display.reducedMapFX ?? false) && (controller.display.battleAnimations ?? true) },
-                        set: { on in
-                            controller.display.battleAnimations = on
-                            if on { controller.display.reducedMapFX = false }
-                        }
-                    ))
-                    Divider2()
-                    PaperSwitch(title: "显示战争箭头", on: $controller.play.warArrows)
-                    Divider2()
-                    PaperSwitch(title: "战况伤亡飘字", on: $controller.play.showBattleFloats)
-                    Divider2()
-                    PaperSwitch(title: "自动合编同州小军团", on: Binding(
-                        get: { UserDefaults.standard.object(forKey: "world.autoConsolidate") as? Bool ?? true },
-                        set: { on in
-                            UserDefaults.standard.set(on, forKey: "world.autoConsolidate")
-                            Task { _ = await model.setWorldRule("autoConsolidate", on ? 100 : 0) }
-                        }
-                    ))
-                    Divider2()
-                    PaperSwitch(title: "海面动态波浪", on: $controller.play.seaWaves)
-                    Divider2()
-                    PaperSwitch(title: "观战巡弋导演镜头", on: $controller.play.directorCruise)
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-
-                SectionLabel("节律与存档")
-                Group2 {
-                    PaperSwitch(title: "打开面板时自动暂停", on: $controller.play.pauseOnSheet)
-                    Divider2()
-                    PaperSwitch(title: "大事自动暂停（宣战、起义、亡国）", on: $controller.play.pauseOnNews)
-                    Divider2()
-                    PaperSwitch(title: "入场镜头缓动", on: $controller.play.introCamera)
-                    Divider2()
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("自动存档间隔").font(Theme.body).foregroundStyle(Theme.ink)
-                        ChipPicker(items: [(60, "1分钟"), (120, "2分钟"), (300, "5分钟"), (0, "关闭")], selection: $controller.play.autosave)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-
-                SectionLabel("声音与触感")
-                FeelSettings()
-
-                SectionLabel("远程计算与云端存档")
-                RemoteSettings(model: model)
-
-                SectionLabel("调试与复位")
-                Group2 {
-                    PaperSwitch(title: "显示帧率与推演耗时", on: $controller.showMetrics)
-                    Divider2()
-                    Button {
-                        if !PerfLog.isEmpty, let url = PerfLog.export() { activeModal = .exported(url) } else { say("还没有记录：先打开「显示帧率与推演耗时」玩一会儿") }
-                    } label: { MenuRow(symbol: "waveform.path.ecg", title: "导出性能日志") }
-                    .buttonStyle(PressStyle())
-                    Divider2()
-                    ResetSettingsRow(controller: controller, say: say)
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                MenuPlayTabView(
+                    model: model,
+                    controller: controller,
+                    say: say,
+                    onExport: { activeModal = .exported($0) }
+                )
             default:
-                Group2 {
-                    Button {
-                        GameFeel.shared.tap()
-                        if platform.isLoggedIn { activeModal = .hubOpen } else { activeModal = .authOpen }
-                    } label: {
-                        HStack(spacing: 12) {
-                            if let u = platform.user, platform.isLoggedIn {
-                                PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 38, filled: false)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
-                                        Text(u.isAdminAccount ? "司礼监" : "\(u.rank.grade)·\(u.rank.title)")
-                                            .font(Theme.caption).foregroundStyle(Theme.goldDeep).lineLimit(1).fixedSize()
-                                    }
-                                    Text(u.checkedInToday ? "史官行宫 · 热更新 / 史榜 / 驿报" : "今日尚未签到 · 点此落印领功勋")
-                                        .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
-                                }
-                            } else {
-                                FrontispieceShieldEmblem(width: 28, height: 38, mini: true)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("登临云端行宫").font(Theme.serif(16)).foregroundStyle(Theme.ink)
-                                    Text("登录账号 · 云存档同步与游戏内热更新").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            if platform.hasPendingBadge {
-                                Circle().fill(Theme.teal).frame(width: 6, height: 6)
-                            }
-                            PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light).foregroundStyle(Theme.ink2)
-                        }
-                        .padding(.horizontal, 4).padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.giltRow)
+                MenuCloudAccountCard { loggedIn in
+                    activeModal = loggedIn ? .hubOpen : .authOpen
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -319,10 +230,10 @@ struct MenuSheet: View {
         case .notes:
             ReleaseNotesSheet().presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         case .authOpen:
-            AuthPortalSheet(platform: platform, onAuthenticated: { activeModal = .hubOpen })
+            AuthPortalSheet(platform: OnlinePlatform.shared, onAuthenticated: { activeModal = .hubOpen })
                 .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         case .hubOpen:
-            OnlineHubSheet(platform: platform, model: model, initialTab: "profile", onOpenArchive: {
+            OnlineHubSheet(platform: OnlinePlatform.shared, model: model, initialTab: "profile", onOpenArchive: {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 240_000_000)
                     activeModal = .archive
@@ -361,6 +272,125 @@ struct MenuSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         }
         .buttonStyle(PressStyle())
+    }
+}
+
+/// 隔离云端账号观察：仅此卡片订阅 `OnlinePlatform.shared`，避免菜单根视图反复重绘。
+private struct MenuCloudAccountCard: View {
+    @ObservedObject private var platform = OnlinePlatform.shared
+    let onTap: (Bool) -> Void
+
+    var body: some View {
+        Group2 {
+            Button {
+                GameFeel.shared.tap()
+                onTap(platform.isLoggedIn)
+            } label: {
+                HStack(spacing: 12) {
+                    if let u = platform.user, platform.isLoggedIn {
+                        PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 38, filled: false)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
+                                Text(u.isAdminAccount ? "司礼监" : "\(u.rank.grade)·\(u.rank.title)")
+                                    .font(Theme.caption).foregroundStyle(Theme.goldDeep).lineLimit(1).fixedSize()
+                            }
+                            Text(u.checkedInToday ? "史官行宫 · 热更新 / 史榜 / 驿报" : "今日尚未签到 · 点此落印领功勋")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                        }
+                    } else {
+                        FrontispieceShieldEmblem(width: 28, height: 38, mini: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("登临云端行宫").font(Theme.serif(16)).foregroundStyle(Theme.ink)
+                            Text("登录账号 · 云存档同步与游戏内热更新").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if platform.hasPendingBadge {
+                        Circle().fill(Theme.teal).frame(width: 6, height: 6)
+                    }
+                    PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light).foregroundStyle(Theme.ink2)
+                }
+                .padding(.horizontal, 4).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+        }
+    }
+}
+
+/// 隔离推演页对 `MapController` 的观察：打开默认「游戏」页签时零地图控制器订阅开销。
+private struct MenuPlayTabView: View {
+    let model: GameModel
+    @ObservedObject var controller: MapController
+    let say: (String) -> Void
+    let onExport: (URL) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionLabel("战场与推演")
+            Group2 {
+                PaperSwitch(title: "战场刀兵与攻城动画（刀刃交叉、烽火、海战）", on: Binding(
+                    get: { !(controller.display.reducedMapFX ?? false) && (controller.display.battleAnimations ?? true) },
+                    set: { on in
+                        controller.display.battleAnimations = on
+                        if on { controller.display.reducedMapFX = false }
+                    }
+                ))
+                Divider2()
+                PaperSwitch(title: "显示战争箭头", on: $controller.play.warArrows)
+                Divider2()
+                PaperSwitch(title: "战况伤亡飘字", on: $controller.play.showBattleFloats)
+                Divider2()
+                PaperSwitch(title: "自动合编同州小军团", on: Binding(
+                    get: { UserDefaults.standard.object(forKey: "world.autoConsolidate") as? Bool ?? true },
+                    set: { on in
+                        UserDefaults.standard.set(on, forKey: "world.autoConsolidate")
+                        Task { _ = await model.setWorldRule("autoConsolidate", on ? 100 : 0) }
+                    }
+                ))
+                Divider2()
+                PaperSwitch(title: "海面动态波浪", on: $controller.play.seaWaves)
+                Divider2()
+                PaperSwitch(title: "观战巡弋导演镜头", on: $controller.play.directorCruise)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            SectionLabel("节律与存档")
+            Group2 {
+                PaperSwitch(title: "打开面板时自动暂停", on: $controller.play.pauseOnSheet)
+                Divider2()
+                PaperSwitch(title: "大事自动暂停（宣战、起义、亡国）", on: $controller.play.pauseOnNews)
+                Divider2()
+                PaperSwitch(title: "入场镜头缓动", on: $controller.play.introCamera)
+                Divider2()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("自动存档间隔").font(Theme.body).foregroundStyle(Theme.ink)
+                    ChipPicker(items: [(60, "1分钟"), (120, "2分钟"), (300, "5分钟"), (0, "关闭")], selection: $controller.play.autosave)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            SectionLabel("声音与触感")
+            FeelSettings()
+
+            SectionLabel("远程计算与云端存档")
+            RemoteSettings(model: model)
+
+            SectionLabel("调试与复位")
+            Group2 {
+                PaperSwitch(title: "显示帧率与推演耗时", on: $controller.showMetrics)
+                Divider2()
+                Button {
+                    if !PerfLog.isEmpty, let url = PerfLog.export() { onExport(url) } else { say("还没有记录：先打开「显示帧率与推演耗时」玩一会儿") }
+                } label: { MenuRow(symbol: "waveform.path.ecg", title: "导出性能日志") }
+                .buttonStyle(PressStyle())
+                Divider2()
+                ResetSettingsRow(controller: controller, say: say)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
     }
 }
 

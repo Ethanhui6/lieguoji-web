@@ -70,6 +70,8 @@ final class MetalLabelRenderer {
     var hasTroopBadges = false, isInteracting = false, accepted = true
     var troopFrame: TroopFrame?
     var siegeMarkerFrame: TroopFrame?
+    var annotationFrame: TroopFrame?
+    var geoTextGrid = MapLODLayout.SpatialGrid()
     var troopVertexCount = 0
     var scratchVerts = MTLBuffer()
     var troopGlyphCache = TroopGlyphCache<(entries: [GlyphEntry], widthEm: Float)>()
@@ -130,6 +132,7 @@ final class MapRenderer {
         var nation = 1
     }
     let metalLabels: MetalLabelRenderer? = MetalLabelRenderer()
+    var viewKey = "military"
     var showArmies = true, showTroopBadges = true, compactArmies = false
     var camera = MapCamera(centerX: 0, centerY: 0, scale: 1.4)
     var lastViewportSize = CGSize(width: 400, height: 500)
@@ -170,6 +173,35 @@ START_FRAME = r"""
         ml.log.removeAll()
 """
 TESTS = r"""
+var clusters = MapMarkerGroups()
+clusters.begin(enabled: true, zoom: 1.4)
+clusters.add(0, nation: 2, naval: false, position: .zero)
+clusters.add(1, nation: 2, naval: false, position: SIMD2(10,0))
+clusters.add(2, nation: 2, naval: true, position: SIMD2(10,0))
+clusters.add(3, nation: 1, naval: false, position: SIMD2(10,0))
+clusters.add(4, nation: 2, naval: false, position: SIMD2(16,0))
+clusters.finish(icon: 18) { String($0) }
+precondition(clusters.hidden == [1] && clusters.leaders == [0] && clusters.followers["0"] == ["1"])
+precondition(!clusters.needsUpdate(enabled: true, zoom: 1.42))
+precondition(clusters.needsUpdate(enabled: true, zoom: 1.7))
+clusters.begin(enabled: false, zoom: 1.4)
+precondition(clusters.scale == 0 && clusters.followers.isEmpty && clusters.hidden.isEmpty)
+let atlas = MapRenderer()
+atlas.viewKey = ""
+atlas.add(.init(army: 0, key: "ordinary"), x: 0)
+atlas.add(.init(army: 1, key: "retreat", retreating: true), x: 15)
+atlas.add(.init(army: 2, key: "focus", selected: true), x: -65)
+atlas.add(.init(army: 3, key: "fight", fighting: true), x: 65)
+atlas.frame()
+precondition(atlas.metalLabels!.log == [-65, 65])
+atlas.viewKey = "military"
+atlas.compactArmies = true
+atlas.lastViewportSize = CGSize(width: 844, height: 390)
+atlas.frame()
+precondition(atlas.metalLabels!.log.count == 4)
+atlas.viewKey = ""
+atlas.frame()
+precondition(atlas.metalLabels!.log == [-65, 65])
 let r = MapRenderer(), ml = r.metalLabels!
 r.add(.init(army: 0, key: "a"), x: 0)
 r.add(.init(army: 1, key: "b"), x: 15)
@@ -304,9 +336,8 @@ r.troopBadgeTexts["d"] = "Y"
 r.frame()
 precondition(!ml.rollover && r.encoder.drawn.isEmpty && !ml.hasTroopBadges && ml.troopLayout.members.isEmpty)
 changed {}
-for hidden in 0..<4 {
+for hidden in 1..<4 {
     switch hidden {
-    case 0: r.compactArmies = true; r.lastViewportSize = CGSize(width: 844, height: 390)
     case 1: r.showArmies = false
     case 2: r.showTroopBadges = false
     default: r.stage = 0.6

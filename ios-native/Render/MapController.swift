@@ -280,6 +280,7 @@ import LieguojiCore
     /// CI 巡览演示占领晕染时为真：推演不覆盖演示输入。
     var washDemo = false
     /// 当前着色视图的标识（同一视图里填色随推演刷新时渐变，换视图时瞬切）。
+    var labelHUDVisible = true { didSet { if oldValue != labelHUDVisible { scheduleSync() } } }
     var viewKey = "" { didSet { if oldValue != viewKey { scheduleSync() } } }
     /// 四时节气光影相位（0..1，由模拟日期驱动）。
     var seasonPhase: Float = -1 { didSet { scheduleSync() } }

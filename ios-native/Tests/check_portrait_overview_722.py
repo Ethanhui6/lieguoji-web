@@ -23,8 +23,8 @@ let fit = MapCamera.fit(map: world, viewport: phone).scale
 let far = mode(fit)
 precondition(far.active && far.nameLimit == 6 && mode(fit, minimal: true).nameLimit == 3)
 precondition(mode(fit, width: 320, height: 568).nameLimit < mode(fit, width: 430, height: 932).nameLimit)
-precondition(mode(fit, previous: far, width: 844, height: 390) == normal)
-precondition(mode(fit, previous: far, width: 768, height: 1024) == normal)
+precondition(mode(fit, previous: far, width: 844, height: 390).active)
+precondition(mode(fit, previous: far, width: 768, height: 1024).active)
 precondition(mode(fit, previous: far, inspecting: true) == normal)
 precondition(mode(.nan) == normal && mode(.infinity) == normal && mode(0) == normal)
 precondition(mode(fit, width: 0) == normal && mode(fit, height: .infinity) == normal)
@@ -73,8 +73,8 @@ assert "guard portraitOverview.showsHarbours" in effects.split("func renderedHar
 assert "display.seaRoutes && portraitOverview.showsSeaRoutes" in draw
 assert 'watched: a.watched == true' in (base / "App/GameModel.swift").read_text(encoding="utf-8-sig")
 assert 'watched: f.watched == true' in (base / "App/GameModel.swift").read_text(encoding="utf-8-sig")
-assert labels.count("finishOverviewName(idx,") == 2
-assert "tierIndex.visible(scale: portraitOverview.cityScale(scale)" in labels
+assert "projectNationRuns(camera: camera, viewport: viewport)" in labels and "acceptedNations.append(" in labels
+assert "tierIndex.visible(scale: showFew ? 1 : portraitOverview.cityScale(scale)" in labels
 assert "labels?.portraitOverview = next" in view and "layoutGroup(nations, national: true)" in read("MapOverlayLabels.swift")
 assert "controller.boxSelecting" in view.split("private func syncOverview(", 1)[1].split("let next =", 1)[0]
 assert "effects.showCombatStatus = !next.active" in view and "let permitSnap = renderer?.portraitOverview.active != true" in view

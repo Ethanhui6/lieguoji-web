@@ -359,3 +359,45 @@ struct TroopBadgeGroups {
         return overflow ? Int.max : sum
     }
 }
+
+/// 军事视图的同州兵力合计与普通舆图的军标合并是两件事。后者只按营垒间距、
+/// 阵营和陆海类型收拢，锚点始终是实际的首支部队，绝不取移动的平均坐标。
+struct MapMarkerGroups {
+    private var index = TroopBadgeGroups()
+    private var members: [TroopBadgeGroups.Member] = []
+    private(set) var hidden: Set<Int> = []
+    private(set) var leaders: Set<Int> = []
+    private(set) var followers: [String: [String]] = [:]
+    private(set) var scale = 0.0
+
+    func needsUpdate(enabled: Bool, zoom: Double) -> Bool {
+        let allowed = enabled && zoom.isFinite && zoom > 0 && zoom < (scale > 0 ? 2.95 : 2.55)
+        if !allowed { return scale > 0 }
+        // 比例在小范围内来回变化时保留既有分组。平移不参与分组。
+        return scale == 0 || zoom < scale * 0.90 || zoom > scale * 1.11
+    }
+
+    mutating func begin(enabled: Bool, zoom: Double) {
+        if needsUpdate(enabled: enabled, zoom: zoom) {
+            scale = enabled && zoom.isFinite && zoom > 0 && zoom < (scale > 0 ? 2.95 : 2.55) ? zoom : 0
+        }
+        members.removeAll(keepingCapacity: true)
+        hidden.removeAll(keepingCapacity: true)
+        leaders.removeAll(keepingCapacity: true)
+        followers.removeAll(keepingCapacity: true)
+    }
+
+    mutating func add(_ i: Int, nation: Int, naval: Bool, position: SIMD2<Float>) {
+        // 此级别为正俯视，旋转不改变点间距离。
+        members.append(.init(index: i, nation: nation, province: naval ? 1 : 0,
+                             x: position.x * Float(scale), y: position.y * Float(scale), count: 1, capacity: 1))
+    }
+
+    mutating func finish(icon: Float, key: (Int) -> String) {
+        for group in index.collect(members, radius: max(16, min(26, icon * 1.12))) {
+            leaders.insert(group.anchor)
+            hidden.formUnion(group.members.dropFirst())
+            followers[key(group.anchor)] = group.members.dropFirst().map(key)
+        }
+    }
+}

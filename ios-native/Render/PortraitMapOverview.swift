@@ -22,7 +22,7 @@ struct PortraitMapOverview: Equatable {
 
     func resolved(width: Double, height: Double, mapWidth: Double, mapHeight: Double,
                   scale: Double, inspecting: Bool, minimal: Bool) -> Self {
-        guard !inspecting, width.isFinite, height.isFinite, width > 1, width < 600, height > width,
+        guard !inspecting, width.isFinite, height.isFinite, width > 1, height > 1,
               mapWidth.isFinite, mapHeight.isFinite, mapWidth > 1, mapHeight > 1,
               scale.isFinite, scale > 0 else { return .normal }
         // 全图约占一屏宽。看清局部后再展开军标，来回捏合时留一段迟滞。

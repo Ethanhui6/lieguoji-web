@@ -904,6 +904,9 @@ private struct GameHudCanvas: View {
     var body: some View {
         Color.clear
             .statusBarHidden()
+            .onChange(of: hudVisible && !hiddenByMode, initial: true) { _, shown in
+                controller.labelHUDVisible = shown
+            }
             .overlay {
                 GameInkVignette(landscape: landscape, hidden: wallpaper || !hudVisible)
             }

@@ -289,7 +289,7 @@ extension MapRenderer {
             }()
             // advanceChase 已按当前帧统一计算路径是否仍在推进，无需再次扫描 pathMotions。
             if armyFramePending || chasing || !dying.isEmpty || needsFrustumRefill ||
-                usesCompactArmies != compactArmies || siegeLayoutChanged() {
+                usesCompactArmies != compactArmies || markerGroupingChanged || siegeLayoutChanged() {
                 // 手势帧的时间可能早于刚收到的数据。即使动画已经结束，仍须提交最后一次变更。
                 rebuildArmies(at: armyFramePending ? max(legStart, frameTime) : frameTime)
             }
@@ -837,7 +837,8 @@ extension MapRenderer {
                 if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(mapIconPoints)
                     let policy = TroopBadgePolicy(width: Double(size.width), height: Double(size.height),
-                                                  scale: camera.scale, compact: compactArmies, iconPixels: iconPx)
+                                                  scale: camera.scale, compact: compactArmies, iconPixels: iconPx,
+                                                  military: viewKey == "military")
                     let totals = ml.troopLayout.begin(scale: camera.scale) && policy.allowGroups && !garrisons.isEmpty
                     if policy.showPriority || policy.showSingles || totals { rebuildBadgeCacheIfNeeded() }
                     let priorityOnly = !policy.showSingles && policy.showPriority && hasPriorityBadge
@@ -851,6 +852,7 @@ extension MapRenderer {
                         let bvMinY = Float(badgeVis.minY), bvMaxY = Float(badgeVis.maxY)
                         let cx = Float(camera.centerX), cy = Float(camera.centerY)
                         let w = Float(size.width), h = Float(size.height)
+                        var combatSlots = policy.combatLimit
                         for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
                             if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
                                 continue
@@ -867,6 +869,10 @@ extension MapRenderer {
                                                            retreating: item.sprite.retreating)
                             guard policy.accepts(priority: priority, grouped: totals && b.garrison != nil) else { continue }
                             guard sx >= 15.5, sx + 15.5 <= w, sy >= 0, sy <= h else { continue }
+                            if priority == 1 {
+                                guard combatSlots > 0 else { continue }
+                                combatSlots -= 1
+                            }
                             if totals, let g = b.garrison, let province = item.sprite.cityProvince {
                                 ml.troopLayout.add(.init(index: scratchTroopBadges.count, nation: item.sprite.nation,
                                                          province: province, x: sx, y: sy, count: g.count, capacity: g.capacity))

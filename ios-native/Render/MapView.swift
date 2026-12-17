@@ -1083,11 +1083,13 @@ struct MapView: UIViewRepresentable {
         }
         // 只在换档时清理旧命中和动画。专题、编辑、框选或指定目标时仍须看见完整布局。
         private func syncOverview(_ renderer: MapRenderer, size: CGSize) -> Bool {
-            let inspecting = controller.editorMap != nil || controller.replayLocked || controller.mode != .political ||
+            let inspecting = controller.editorMap != nil || controller.replayLocked ||
+                (controller.mode != .political && controller.mode != .terrain) ||
                 !controller.viewKey.isEmpty || controller.viewFills != nil || controller.viewLabels != nil ||
                 controller.display.legendDensity == "detailed" || controller.display.aiDebugOverlay == true ||
                 controller.boxSelecting || controller.marchingFleet != nil || controller.marchingArmy != nil ||
                 controller.pickPrompt != nil || controller.placingArmy
+            renderer.groupsOrdinaryUnits = !inspecting
             let next = renderer.portraitOverview.resolved(width: Double(size.width), height: Double(size.height),
                 mapWidth: mapSize.width, mapHeight: mapSize.height, scale: renderer.camera.scale,
                 inspecting: inspecting, minimal: controller.display.legendDensity == "minimal")
@@ -1361,7 +1363,9 @@ struct MapView: UIViewRepresentable {
             if troops.isHidden { troops.isHidden = false }
             _ = fastPan
             let placed = renderer.placedSprites()
-            let visible = renderer.portraitOverview.compactUnits ? placed.filter { renderer.showsMarker($0.sprite) } : placed
+            let visible = placed.filter {
+                renderer.showsMarker($0.sprite) && (controller.viewKey == "military" || $0.sprite.selected || $0.sprite.fighting)
+            }
             troops.update(visible, camera: renderer.camera, viewport: mtk.bounds.size, spread: renderer.spread)
         }
         private var camera: MapCamera { renderer?.camera ?? MapCamera(centerX: 0, centerY: 0, scale: 1) }
@@ -1676,7 +1680,7 @@ struct MapView: UIViewRepresentable {
             let harbour = renderer?.renderedHarbour(at: point, overLand: land != nil)
             var nearby: NearbyUnits?
             if controller.armies != nil, let renderer {
-                let hits = renderer.renderedTroopGroup(at: point) ?? renderer.renderedArmies(at: point)
+                let hits = renderer.renderedTroopGroup(at: point) ?? renderer.inspectedMarkers(at: point)
                 if !hits.isEmpty { nearby = NearbyUnits(world: worldID, sprites: hits, harbour: harbour) }
             }
             return Press(origin: origin, inspection: inspection, land: land, nearby: nearby, harbour: harbour)
@@ -1743,7 +1747,7 @@ struct MapView: UIViewRepresentable {
             let harbour = canInspect ? renderer?.renderedHarbour(at: p, overLand: province != nil || tappedWasteland) : nil
             // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
             if canInspect, controller.armies != nil, controller.marchingFleet == nil, let renderer {
-                let hits = renderer.renderedTroopGroup(at: p) ?? renderer.renderedArmies(at: p)
+                let hits = renderer.renderedTroopGroup(at: p) ?? renderer.inspectedMarkers(at: p)
                 if let hit = hits.first {
                     selection.selectionChanged()
                     showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)

@@ -2557,6 +2557,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var fieldSlotStudyCounts: [Int] = []
     private var fieldActiveSlots: [Int] = []
     var compactArmies = false
+    private var markerGroups = MapMarkerGroups()
+    var groupsOrdinaryUnits = false {
+        didSet {
+            if oldValue != groupsOrdinaryUnits {
+                armyFramePending = true
+                submittedTroops = nil
+            }
+        }
+    }
+    private var canGroupMarkers: Bool {
+        groupsOrdinaryUnits && portraitOverview.stage.rawValue >= PortraitMapOverview.Stage.units.rawValue
+    }
+    var markerGroupingChanged: Bool {
+        markerGroups.needsUpdate(enabled: canGroupMarkers, zoom: camera.scale)
+    }
     // 保留完整名册供镜头追踪。仅在换档或换编制时重新判定是否有需要绘制的军标。
     var portraitOverview = PortraitMapOverview.normal {
         didSet {
@@ -2759,6 +2774,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         hits.sort { $0.distance == $1.distance ? $0.sprite.key < $1.sprite.key : $0.distance < $1.distance }
         return hits.map(\.sprite)
+    }
+
+    /// 只展开已绘出的锚，沿用附近部队面板。按稳定标识找回成员，
+    /// 不会把前一帧的下标套在增援或阵亡后的新名册上。
+    func inspectedMarkers(at point: CGPoint) -> [ArmySprite] {
+        let hits = renderedArmies(at: point)
+        guard !hits.isEmpty, !markerGroups.followers.isEmpty else { return hits }
+        var ids: Set<String> = []
+        for hit in hits {
+            if let others = markerGroups.followers[hit.key] { ids.formUnion(others) }
+        }
+        guard !ids.isEmpty else { return hits }
+        return hits + armySprites.filter { ids.contains($0.key) }
     }
 
     private var legFrom: [String: SIMD2<Float>] = [:]
@@ -3469,6 +3497,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         submittedTroops = nil
         troopBadgeRevision &+= 1
         armyFramePending = false
+        markerGroups.begin(enabled: canGroupMarkers, zoom: camera.scale)
         if !needsArmyPresentation {
             // 整幅山海没有选中或关注的单位时，不更新每军朝向、聚类、队列或上传精灵。
             compactArmies = usesCompactArmies
@@ -3608,6 +3637,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
         compactArmies = usesCompactArmies
+        if markerGroups.scale > 0 {
+            for i in armySprites.indices {
+                let a = sprites[i]
+                guard a.army > -100_000, a.nation >= 0, !a.key.isEmpty, !metaList[i].isGhost,
+                      !a.selected, !a.manual, !a.watched, !a.fighting, !a.retreating,
+                      !a.crossing, !a.reorganizing, a.siege == nil, a.army < 0 || a.banner == 0 else { continue }
+                let e = evaluatedPos[i]
+                if !cullRect.isNull && (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
+                markerGroups.add(i, nation: a.nation, naval: a.army < 0, position: e)
+            }
+            let icon = Self.iconPoints(markerGroups.scale, iconScale: Double(iconScale)) * regionalIconFactor
+            markerGroups.finish(icon: Float(icon)) { sprites[$0].key }
+        }
 
         siegeProjections.removeAll(keepingCapacity: true)
         siegeView = nil
@@ -3633,7 +3675,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             for i in 0..<sprites.count {
                 let a = sprites[i]
-                if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) { continue }
+                if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) || markerGroups.hidden.contains(i) { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
@@ -3729,6 +3771,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let m = metaList[idx]
             let isGhost = m.isGhost
             if portraitOverview.compactUnits && (isGhost || !showsMarker(a)) { continue }
+            if markerGroups.hidden.contains(idx) { continue }
             let prior = hasCombatOpp ? combatOpponent[a.key] : nil
             let ready = a.facing?.ready(preferred: prior) { hasArriving && arriving[$0] != nil }
             let engaged = a.fighting && !isGhost && (!hasArriving || arriving[a.key] == nil) && (a.facing == nil || ready != nil)
@@ -3834,11 +3877,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if isNavalPiece && hasFleetWakeTex {
                 quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed)
             }
+            if markerGroups.leaders.contains(idx) {
+                // 双底托提示这里有多支部队，保留现有军种轮廓，不叠加数字。
+                quad("0plate", at, c, fade, size * 0.92, dir, (o.x + 0.22) / 0.92, (o.y - 0.06) / 0.92, moveBlend, seed)
+            }
             if m.tokenEligible {
                 quad("0plate", at, c, fade, size * 0.98, dir, o.x / 0.98, (0.14 + o.y) / 0.98, moveBlend, seed)
             }
             let piece = m.pieceColor
-            let n = m.isPort || a.army <= -100_000 || (compactArmies && !a.selected) ? 1 : m.baseTier
+            let n = m.isPort || a.army <= -100_000 || ((compactArmies || markerGroups.scale > 0) && !a.selected) ? 1 : m.baseTier
             let layout: [(Float, Float, Float)] = {
                 if hasCityMarches, let walk = cityMarches[a.key], walk.progress < 1, let site = marchSites[walk.province] {
                     let d = walk.trailingDirection(site: site, camera: camera)

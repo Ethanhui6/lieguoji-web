@@ -1,42 +1,30 @@
 import Foundation
 
-/// Policy governing single, priority, and grouped troop badges on the map.
-/// Enables real same-country, same-state grouped summaries in compact portrait views
-/// while preserving legacy compact landscape behavior.
+/// 普通舆图只标选中的单位和交战重点。军事图可查看每支部队，
+/// 远景同驻守军仍共用可展开的总数牌。设置关闭兵牌时两种图都服从。
 struct TroopBadgePolicy: Equatable, Sendable {
     let valid: Bool
     let showSingles: Bool
     let showPriority: Bool
     let allowGroups: Bool
+    let combatLimit: Int
 
-    init(width: Double, height: Double, scale: Double, compact: Bool, iconPixels: Float) {
-        let isValid = width.isFinite && width > 0
-            && height.isFinite && height > 0
-            && scale.isFinite && scale > 0
-            && iconPixels.isFinite && iconPixels > 0
-        let isPortrait = height > width
-        let allowSummary = isValid && (!compact || isPortrait)
-
-        self.valid = isValid
-        self.showSingles = isValid && !compact && iconPixels >= 15.8 && scale >= 1.15
-        self.showPriority = allowSummary
-        self.allowGroups = allowSummary
+    init(width: Double, height: Double, scale: Double, compact: Bool, iconPixels: Float,
+         military: Bool = false) {
+        valid = width.isFinite && width > 0 && height.isFinite && height > 0
+            && scale.isFinite && scale > 0 && iconPixels.isFinite && iconPixels > 0
+        showSingles = valid && military
+        showPriority = valid
+        allowGroups = showSingles
+        combatLimit = military ? .max : (compact ? 3 : 6)
     }
 
     func priority(selected: Bool, fighting: Bool, retreating: Bool) -> Int {
-        if selected {
-            return 2
-        }
-        if fighting || retreating {
-            return 1
-        }
-        return 0
+        if selected { return 2 }
+        return fighting || (showSingles && retreating) ? 1 : 0
     }
 
     func accepts(priority: Int, grouped: Bool) -> Bool {
-        guard valid, priority >= 0 else {
-            return false
-        }
-        return showSingles || (priority > 0 && showPriority) || (grouped && allowGroups)
+        valid && priority >= 0 && (showSingles || priority > 0 || (grouped && allowGroups))
     }
 }

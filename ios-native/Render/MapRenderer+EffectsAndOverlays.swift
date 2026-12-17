@@ -4,10 +4,16 @@ import LieguojiCore
 
 extension MapRenderer {
 
-    /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波与被合围断补给警示圈打包进 GPU Instance Buffer，
-    /// 同时将进攻箭线直接编织进三缓冲 `gpuArrowsPool`（彻底消灭大战期 CoreAnimation `CAShapeLayer` 卡顿）。
-    func setGPUEffects(_ effects: MapEffects, encircledPoints: [SIMD2<Float>] = [], showArrows: Bool = true) {
+    /// 箭线只随战况快照更新，移动镜头时单独替换超额的战场点，保留箭线及其可见范围。
+    func setGPUWarFrame(_ frame: CombatLens.Frame, arrows: [MapEffects.Arrow]) {
         battleViewport.reset()
+        setGPUArrows(arrows)
+        setGPUEffects(frame.effects, encircledPoints: frame.encircled)
+    }
+
+    /// CombatLens 已按视口挑好各类实例。这里保留原始顺序，避免随镜头位移改变叠放关系。
+    func setGPUEffects(_ effects: MapEffects, encircledPoints: [SIMD2<Float>] = []) {
+        battleViewport.resetEffects()
         var instances: [GPUFxInstance] = []
         let cap = min(240, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + encircledPoints.count)
         instances.reserveCapacity(cap)
@@ -19,7 +25,7 @@ extension MapRenderer {
         }
 
         if display.showWarSmoke ?? true {
-            for b in effects.battles.prefix(48) {
+            for b in effects.battles {
                 guard b.x.isFinite, b.y.isFinite else { continue }
                 let c: SIMD4<Float> = b.left.map { SIMD4(Float($0.r), Float($0.g), Float($0.b), 1.0) } ?? SIMD4(0.92, 0.34, 0.16, 1.0)
                 let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
@@ -32,7 +38,7 @@ extension MapRenderer {
             }
         }
         if display.showSiegeBurn ?? true {
-            for s in effects.sieges.prefix(48) {
+            for s in effects.sieges {
                 guard s.x.isFinite, s.y.isFinite else { continue }
                 let prog = Float(max(0.05, min(1.0, s.progress.isFinite ? s.progress : 0.25)))
                 instances.append(GPUFxInstance(
@@ -44,7 +50,7 @@ extension MapRenderer {
             }
         }
         if display.showPortBlockadeFX ?? true {
-            for bk in effects.blockades.prefix(32) {
+            for bk in effects.blockades {
                 guard bk.x.isFinite, bk.y.isFinite else { continue }
                 instances.append(GPUFxInstance(
                     worldPos: SIMD2(Float(bk.x), Float(bk.y)),
@@ -54,7 +60,7 @@ extension MapRenderer {
                 ))
             }
         }
-        for ld in effects.landings.prefix(24) {
+        for ld in effects.landings {
             guard ld.x.isFinite, ld.y.isFinite else { continue }
             instances.append(GPUFxInstance(
                 worldPos: SIMD2(Float(ld.x), Float(ld.y)),
@@ -65,7 +71,7 @@ extension MapRenderer {
         }
         // 易主旗帜与回放涟漪由 EffectsView 限时显示，不能注册为持续请求下一帧的战况。
         // v38.5.8：被合围断供军团专属精致脉冲虚线合围口袋框（kind == 5，取代旧版刺眼粗红实圈）
-        for (idx, pt) in encircledPoints.prefix(32).enumerated() {
+        for (idx, pt) in encircledPoints.enumerated() {
             guard pt.x.isFinite, pt.y.isFinite else { continue }
             instances.append(GPUFxInstance(
                 worldPos: pt,
@@ -75,11 +81,26 @@ extension MapRenderer {
             ))
         }
 
+        for instance in instances { battleViewport.include(instance.worldPos) }
+        gpuFxCount = instances.count
+        guard !instances.isEmpty else {
+            gpuFxBuffer = nil
+            return
+        }
+        let bytes = instances.count * MemoryLayout<GPUFxInstance>.stride
+        gpuFxBuffer = gpuFxPool.write(device: device, length: bytes, capacity: max(bytes, 48 * 64)) { buf in
+            instances.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { memcpy(buf.contents(), base, bytes) }
+            }
+        }
+    }
+
+    private func setGPUArrows(_ arrows: [MapEffects.Arrow]) {
         // v38.5.5：屏幕空间自适应精工行军箭（18 点三次/二次平滑贝塞尔 + 首尾退让留白 + 屏幕像素恒宽绝不挡视角 + 实心锐利三角箭簇 + 象牙白晕流动光纹）
-        if showArrows && !effects.arrows.isEmpty {
+        if !arrows.isEmpty {
             var arrowVerts = [GPUArrowVertex]()
             let segs = 16
-            let cappedArrows = Array(effects.arrows.prefix(14))
+            let cappedArrows = Array(arrows.prefix(14))
             arrowVerts.reserveCapacity(cappedArrows.count * (segs * 6 + 6))
             for ar in cappedArrows {
                 guard ar.sx.isFinite, ar.sy.isFinite, ar.cx.isFinite, ar.cy.isFinite, ar.ex.isFinite, ar.ey.isFinite else { continue }
@@ -148,25 +169,14 @@ extension MapRenderer {
                     arrowVerts.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bLen) } }
                 } {
                     gpuArrows = (buf, arrowVerts.count)
+                } else {
+                    gpuArrows = nil
                 }
             } else {
                 gpuArrows = nil
             }
         } else {
             gpuArrows = nil
-        }
-
-        for instance in instances { battleViewport.include(instance.worldPos) }
-        gpuFxCount = instances.count
-        guard !instances.isEmpty else {
-            gpuFxBuffer = nil
-            return
-        }
-        let bytes = instances.count * MemoryLayout<GPUFxInstance>.stride
-        gpuFxBuffer = gpuFxPool.write(device: device, length: bytes, capacity: max(bytes, 48 * 64)) { buf in
-            instances.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { memcpy(buf.contents(), base, bytes) }
-            }
         }
     }
 

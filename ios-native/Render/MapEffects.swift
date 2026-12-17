@@ -35,6 +35,17 @@ struct MapEffects: Equatable {
         var modern: Bool = false
         /// 主战文明标识（自动匹配东亚画戟/楼船、西欧长剑/盖伦舰、北欧维京长船）。
         var culture = ""
+
+        /// 没拿到动画名额的交战点仍是当前战况，远景也要能读到。胜负只由事件层报告。
+        func contactMarker(animated: Bool) -> BattleFeedback.Marker? {
+            guard x.isFinite, y.isFinite, !animated || closeTitle != nil || pressure != nil else { return nil }
+            let title = pressure ?? (key.hasPrefix("s") ? "海战" : "交锋")
+            var detail = closeTitle
+            if let pressure, let reading = detail { detail = pressure + " · " + reading }
+            let minimum = animated && pressure == nil ? BattleFeedback.Marker.contactDetailScale : 0
+            return .init(key: "front-" + key, x: x, y: y, title: title,
+                         minimumScale: minimum, role: .contact, closeTitle: detail)
+        }
     }
     struct Burst: Equatable {
         enum Kind { case destroyed, encircled, merged, founded, shock, harvest, disaster, drought, snow, flood, talent, plague, trade, regime, coup }
@@ -1239,16 +1250,16 @@ final class EffectsView: UIView {
                                    role: .siege))
             }
             marks.append(contentsOf: incoming.retreats)
-            // Reuse the collision-aware status layer, including when combat
-            // animation is off. A live reading survives a pause without a timer.
-            for b in incoming.battles where policy.staticContacts || b.closeTitle != nil || b.pressure != nil {
-                let title = b.pressure ?? (b.key.hasPrefix("s") ? "海战" : "交锋")
-                var detail = b.closeTitle
-                if let alert = b.pressure, let reading = detail { detail = alert + " · " + reading }
-                let minimum = policy.staticContacts || b.pressure != nil ? 0 : BattleFeedback.Marker.contactDetailScale
-                marks.append(.init(key: "front-" + b.key, x: b.x, y: b.y, title: title,
-                                   minimumScale: minimum, role: .contact, closeTitle: detail))
+            // Keep static contacts ahead of additional readings for animated fronts.
+            // Otherwise eight strength captions can consume the whole label budget.
+            var readings = [BattleFeedback.Marker]()
+            for battle in incoming.battles {
+                let animated = !policy.staticContacts && battleLayers[battle.key] != nil
+                guard let marker = battle.contactMarker(animated: animated) else { continue }
+                if animated && battle.pressure == nil { readings.append(marker) }
+                else { marks.append(marker) }
             }
+            marks.append(contentsOf: readings)
         }
         combatMarkers = marks
         if let next = marks.lazy.map(\.expires).filter(\.isFinite).min(), expiryDeadline != next {
@@ -1361,6 +1372,7 @@ final class EffectsView: UIView {
         let cullVP = (width: Double(viewport.width), height: Double(viewport.height))
         let cullRect = CGRect(origin: .zero, size: viewport).insetBy(dx: -120, dy: -120)
         func inView(_ x: Double, _ y: Double) -> Bool {
+            guard x.isFinite, y.isFinite else { return false }
             guard let cam = cullCam, cullVP.width > 0, cullVP.height > 0 else { return true }
             let p = cam.toScreen(x: x, y: y, viewport: cullVP)
             return p.x.isFinite && p.y.isFinite && cullRect.contains(CGPoint(x: p.x, y: p.y))
@@ -1369,7 +1381,6 @@ final class EffectsView: UIView {
         defer { PerfLog.stages.record(.caCommit, ms: (CACurrentMediaTime() - tCA) * 1000) }
         latestEffects = incoming
         let policy = combatPresentation
-        prepareCombatMarkers(incoming, policy: policy)
         var effects = incoming
         if !policy.animate {
             for burst in incoming.bursts where !seen.contains(burst.id) { markSeenImmediately(burst.id) }
@@ -1394,8 +1405,10 @@ final class EffectsView: UIView {
             let battleCap = highLoadCombat ? 8 : 14
             let siegeCap = highLoadCombat ? 8 : 12
             let flashCap = highLoadCombat ? 5 : 10
-            effects.battles = showWarSmoke ? Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(battleCap)) : []
-            effects.sieges = showSiegeBurn ? Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(siegeCap)) : []
+            effects.battles = showWarSmoke ? CombatLens.layers(incoming.battles, limit: battleCap,
+                camera: cullCam, viewport: viewport) { ($0.x, $0.y) } : []
+            effects.sieges = showSiegeBurn ? CombatLens.layers(incoming.sieges, limit: siegeCap,
+                camera: cullCam, viewport: viewport) { ($0.x, $0.y) } : []
             // 被抽屉或手势延后的旧记录不得重新插旗；已播过的记录也不占本批名额。
             effects.flashes = []
             for flash in incoming.flashes {
@@ -1404,8 +1417,10 @@ final class EffectsView: UIView {
                 effects.flashes.append(flash)
                 if effects.flashes.count == flashCap { break }
             }
-            effects.blockades = showPortBlockadeFX ? Array(incoming.blockades.filter { inView($0.x, $0.y) }.prefix(6)) : []
-            effects.landings = Array(incoming.landings.filter { inView($0.x, $0.y) }.prefix(4))
+            effects.blockades = showPortBlockadeFX ? CombatLens.layers(incoming.blockades, limit: 6,
+                camera: cullCam, viewport: viewport) { ($0.x, $0.y) } : []
+            effects.landings = CombatLens.layers(incoming.landings, limit: 4,
+                camera: cullCam, viewport: viewport) { ($0.x, $0.y) }
             if Self.useMetalCoreFX {
                 effects.arrows = []
             } else {
@@ -1563,10 +1578,9 @@ final class EffectsView: UIView {
                 geoArcLayers[arc.key] = (l, arc)
             }
         }
-        let visibleBlockades = Array(effects.blockades.filter { inView($0.x, $0.y) }.prefix(6))
-        let liveBlockades = Set(visibleBlockades.map(\.key))
+        let liveBlockades = Set(effects.blockades.map(\.key))
         for (key, v) in blockadeLayers where !liveBlockades.contains(key) { Self.retire(v.layer); blockadeLayers[key] = nil }
-        for blk in visibleBlockades {
+        for blk in effects.blockades {
             if let old = blockadeLayers[blk.key] {
                 blockadeLayers[blk.key] = (old.layer, blk.x, blk.y)
             } else {
@@ -1576,14 +1590,13 @@ final class EffectsView: UIView {
                 blockadeLayers[blk.key] = (l, blk.x, blk.y)
             }
         }
-        let visibleLandings = Array(effects.landings.filter { inView($0.x, $0.y) }.prefix(4))
-        let liveLandings = Set(visibleLandings.map(\.key))
+        let liveLandings = Set(effects.landings.map(\.key))
         for (key, v) in landingLayers where !liveLandings.contains(key) {
             Self.retire(v.layer)
             v.arc?.removeFromSuperlayer()
             landingLayers[key] = nil
         }
-        for lnd in visibleLandings {
+        for lnd in effects.landings {
             if let old = landingLayers[lnd.key] {
                 landingLayers[lnd.key] = (old.layer, old.arc, lnd)
             } else {
@@ -1595,7 +1608,8 @@ final class EffectsView: UIView {
             }
         }
         CATransaction.commit()
-        battleOrder = battleLayers.keys.sorted()
+        battleOrder = effects.battles.map(\.key)
+        prepareCombatMarkers(incoming, policy: policy)
         if let camera { update(camera: camera, viewport: viewport, effectsChanged: true) }
     }
 

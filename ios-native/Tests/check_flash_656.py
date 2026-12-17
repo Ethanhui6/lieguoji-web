@@ -61,6 +61,10 @@ def source(ref):
                 step(l)
             }
         }}""",
+        """extension FrameFixture.Surface {
+            var gestureReadout: FrameFixture.Surface? { nil }
+            func interrupt() {}
+        }""" if "renderer?.gestureReadout?.interrupt()" in view and "gestureReadout" not in fixture else "",
         "enum BattleFeedback {", block(status, "struct Marker:"), block(status, "struct Presentation {"), "}",
         block(effects, "struct MapEffects:"),
         """final class Controller { var effects = MapEffects() }
@@ -83,6 +87,7 @@ def source(ref):
             var camera = MapCamera(centerX: 800, centerY: 450, scale: 10)
             let lastViewportSize = CGSize(width: 390, height: 844)
             var hasActiveGPUAir = false, drawsWeather = false
+            var gpuFxBuffer: Int? = 1
             struct Display {
                 var reducedMapFX: Bool?, battleAnimations: Bool?, showWarSmoke: Bool?
                 var showSiegeBurn: Bool?, showPortBlockadeFX: Bool?
@@ -90,8 +95,10 @@ def source(ref):
             var display = Display()""",
         block(renderer, "struct GPUFxInstance {"),
         block(renderer, "var battleVisibility:"),
+        block(renderer, "var hasActiveCombatFX:") if "var hasActiveCombatFX:" in renderer else "",
         block(renderer, "var hasActiveGPUFx:"),
-        section(gpu, "func setGPUEffects(", "if showArrows &&"),
+        section(gpu, "func setGPUEffects(", "for instance in instances { battleViewport"
+                if "func setGPUWarFrame(" in gpu else "if showArrows &&"),
         section(gpu, "for instance in instances { battleViewport", "guard !instances.isEmpty"),
         "}}",
         """let r = Renderer(), f = FrameFixture()
@@ -139,8 +146,10 @@ def source(ref):
         let manual = startCamera.panned(dx: 12, dy: 0)
         held.pendingCamera = manual
         held.run(1)
-        precondition(held.camera == manual && held.draws == 1)
+        precondition(held.camera == startCamera && held.pendingCamera == manual && held.draws == 0)
         held.renderer?.isAcquiring = false
+        held.run(1)
+        precondition(held.camera == manual && held.pendingCamera == nil && held.draws == 1)
         held.run(1)
         precondition(held.draws == 2)
         print("PASS 160 ms wait, one bounded step, exact landing, direct touch priority and live motion")

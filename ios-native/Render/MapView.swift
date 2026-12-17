@@ -96,6 +96,7 @@ struct MapView: UIViewRepresentable {
         private let troops = TroopLabelsView()
         private var shownEffects = MapEffects()
         private var battleViewport: (camera: MapCamera, size: CGSize)?
+        private var combatLens = CombatLens()
         private var shownRevision = -1
         private var shownTerritoryDeltaRevision: UInt64 = 0
         private var shownMaritimeOverlayKey: String = ""
@@ -193,6 +194,8 @@ struct MapView: UIViewRepresentable {
                     self.appliedFrameRange = nil
                     self.syncWaves()
                     self.syncWeather()
+                    // Refresh combat layers and Metal while paused, including a change to Reduce Motion.
+                    self.controller.scheduleSync()
                     if let l = self.link {
                         self.pace(l, to: self.linkPace)
                     }
@@ -1021,6 +1024,15 @@ struct MapView: UIViewRepresentable {
         private func needsBattleSelection(camera: MapCamera, viewport: CGSize) -> Bool {
             guard let old = battleViewport else { return true }
             if camera == old.camera && viewport == old.size { return false }
+            guard old.camera.isValid, old.size.width > 0, old.size.height > 0 else { return true }
+            // A short pan can move a previously unselected contact into the centre.
+            // Re-rank crowded layers once at rest, not on each pinch sample.
+            if !controller.isInteracting && !controller.drifting && !panning && !pinching &&
+                !rotating && !isFlinging && animation == nil &&
+                (shownEffects.battles.count > 8 || shownEffects.sieges.count > 8 ||
+                 shownEffects.blockades.count > 6 || shownEffects.landings.count > 4) {
+                return true
+            }
             let now = (width: Double(viewport.width), height: Double(viewport.height))
             let then = (width: Double(old.size.width), height: Double(old.size.height))
             // EffectsView.set keeps a 120-point margin. Project the four new
@@ -1034,6 +1046,16 @@ struct MapView: UIViewRepresentable {
                 }
             }
             return false
+        }
+        private func installGPUCombat(_ renderer: MapRenderer) {
+            var source = shownEffects
+            if !effects.showWarSmoke { source.battles = [] }
+            if !effects.showSiegeBurn { source.sieges = [] }
+            if !effects.showPortBlockadeFX { source.blockades = [] }
+            let frame = combatLens.install(source, encircled: controller.encircledPoints,
+                camera: renderer.camera, viewport: mtk?.bounds.size ?? .zero,
+                enabled: shownBattleFX && effects.showCombatStatus)
+            renderer.setGPUWarFrame(frame, arrows: shownWarArrows ? shownEffects.arrows : [])
         }
         private func layoutBattleEffects(camera: MapCamera, viewport: CGSize, changed: Bool = false) {
             // Reposition before selection so a deferred update uses the camera
@@ -1110,6 +1132,10 @@ struct MapView: UIViewRepresentable {
             let vpSize = mtk.bounds.size
             guard vpSize.width.isFinite, vpSize.height.isFinite, vpSize.width > 0, vpSize.height > 0 else { return }
             let clamped = renderer.camera
+            // The overlay canvas may be moving as a single layer. Metal still follows this frame's camera.
+            if !mapFrozenForSheet, let next = combatLens.move(camera: clamped, viewport: vpSize) {
+                renderer.setGPUEffects(next.effects, encircledPoints: next.encircled)
+            }
             let clipRect = mapScreenRect(camera: clamped, viewport: vpSize)
             let fullBounds = CGRect(origin: .zero, size: vpSize)
             let activelyMoving = panning || pinching || rotating || isFlinging || animation != nil
@@ -2365,10 +2391,11 @@ struct MapView: UIViewRepresentable {
                 }
             }
             let reducedFX = controller.display.reducedMapFX ?? false
-            let wantCombatStatus = controller.play.showArmies && (!controller.replayLocked || controller.replayShowFX)
-            let wantBattleFX = !reducedFX && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
+            let reduceMotion = UIAccessibility.isReduceMotionEnabled
+            let wantCombatStatus = controller.replayLocked ? controller.replayShowFX : controller.play.showArmies
+            let wantBattleFX = !reduceMotion && !reducedFX && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
             let wantAmbientFX = !reducedFX && (controller.display.ambientMapFX ?? true)
-            let wantWarArrows = (!reducedFX && controller.play.warArrows && !controller.replayLocked) || (controller.replayLocked && controller.replayShowFX)
+            let wantWarArrows = !reduceMotion && !reducedFX && (controller.replayLocked ? controller.replayShowFX : controller.play.warArrows)
             EffectsView.battleAnimations = wantBattleFX
             EffectsView.ambientFX = wantAmbientFX
             if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows || wantBattleFX != shownBattleFX || effects.showCombatStatus != wantCombatStatus) {
@@ -2383,8 +2410,11 @@ struct MapView: UIViewRepresentable {
                     effects.showCombatStatus = wantCombatStatus
                     effects.showArrows = wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
-                    renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
-                    layoutBattleEffects(camera: camera, viewport: mtk?.bounds.size ?? .zero, changed: true)
+                    // A display change below installs the same frame after applying its visibility switches.
+                    if let renderer, renderer.display == controller.display {
+                        installGPUCombat(renderer)
+                        layoutBattleEffects(camera: camera, viewport: mtk?.bounds.size ?? .zero, changed: true)
+                    }
                     effects.alpha = controller.reveal >= 1 ? 1 : 0
                     dirty = true
                 }
@@ -2474,16 +2504,13 @@ struct MapView: UIViewRepresentable {
                 updateLens(for: renderer, viewport: viewport)
                 renderer.metalLabels?.showIcons = controller.display.cityIcons
                 renderer.metalLabels?.legendDensity = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
-                let red = controller.display.reducedMapFX ?? false
-                EffectsView.battleAnimations = !red && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
-                EffectsView.ambientFX = !red && (controller.display.ambientMapFX ?? true)
                 if !mapFrozenForSheet {
                     effects.showCombatStatus = wantCombatStatus
                     effects.showWarSmoke = controller.display.showWarSmoke ?? true
                     effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
                     effects.showPortBlockadeFX = controller.display.showPortBlockadeFX ?? true
                     effects.showDeathFX = controller.display.showDeathFX ?? true
-                    renderer.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: shownWarArrows)
+                    installGPUCombat(renderer)
                     let airMode = controller.display.airRouteMode ?? "contrail"
                     let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air") || airMode == "full"
                     renderer.setAirOverlay(bases: controller.airbases, sorties: controller.airSorties, selectedProvince: controller.selectedProvince, emphasizeAir: emphasizeAir, mode: airMode)

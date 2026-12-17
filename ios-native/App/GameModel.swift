@@ -2403,7 +2403,21 @@ import LieguojiCore
     private var armyRoutes = VisibleRouteCache()
     private var fleetRoutes = VisibleRouteCache()
 
+    // Army, fleet, group and sailing callbacks can describe one selection.
+    // Read their final values once. A synchronous state update supersedes it.
+    private var selectionRefresh = SelectionRefreshGate()
+
+    func requestSelectionRefresh() {
+        guard !replayActive, let ticket = selectionRefresh.request(world: worldID, epoch: worldEpoch) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.selectionRefresh.consume(ticket, world: self.worldID, epoch: self.worldEpoch),
+                  !self.replayActive else { return }
+            self.refreshArmies()
+        }
+    }
+
     func refreshArmies() {
+        selectionRefresh.invalidate()
         guard !replayActive else { return }
         guard let state else {
             controller.armies = []

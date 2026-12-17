@@ -1086,6 +1086,30 @@ struct WorldSettings: Decodable {
 struct EdictSheet: View {
     @ObservedObject var model: GameModel
     let say: (String) -> Void
+
+    var body: some View {
+        EdictContents(model: model, world: model.worldID, epoch: model.worldEpoch, say: say)
+            .equatable()
+            .id(model.worldEpoch)
+            .id(model.worldID)
+    }
+}
+
+/// Ordinary simulation ticks cannot edit the controls. Read a whole set
+/// after the drawer settles and keep subsequent edits within that world.
+private struct EdictContents: View, Equatable {
+    let model: GameModel
+    let world: UUID
+    let epoch: Int
+    let say: (String) -> Void
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var readSerial: UInt64 = 0
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.world == rhs.world && lhs.epoch == rhs.epoch
+    }
+
+    private var current: Bool { model.worldID == world && model.worldEpoch == epoch }
     @State private var s: WorldSettings?
     /// 天下规则: world rates in percent of normal.
     @State private var rules: [String: Int] = [:]
@@ -1145,13 +1169,23 @@ struct EdictSheet: View {
                 }
                 .padding(.bottom, 28)
             }
-        .task { await reload() }
+        .task(id: drawerSettled) {
+            guard drawerSettled, s == nil, !loadFailed else { return }
+            await reload()
+        }
     }
     private func reload() async {
+        guard current, !Task.isCancelled else { return }
+        readSerial &+= 1
+        let serial = readSerial
         loadFailed = false
-        s = await model.worldSettings()
-        rules = await model.worldRules()
-        if s == nil { loadFailed = true }
+        async let nextSettings = model.worldSettings()
+        async let nextRules = model.worldRules()
+        let (settings, rates) = await (nextSettings, nextRules)
+        guard current, !Task.isCancelled, serial == readSerial else { return }
+        s = settings
+        rules = rates
+        loadFailed = settings == nil
     }
     @State private var confirming: (title: String, key: String)?
     /// A one-off world order (the original's world editor), confirmed first.
@@ -1186,11 +1220,14 @@ struct EdictSheet: View {
         )
     }
     private func setRule(_ key: String, _ value: Int) {
-        guard !writingRule else { return }
+        guard current, !writingRule else { return }
         writingRule = true
         Task {
             defer { writingRule = false }
-            if let error = await model.setWorldRule(key, Double(value)) {
+            guard current else { return }
+            let error = await model.setWorldRule(key, Double(value))
+            guard current else { return }
+            if let error {
                 say(error)
             } else {
                 rules[key] = value
@@ -1199,7 +1236,13 @@ struct EdictSheet: View {
         }
     }
     private func apply(_ key: String, _ value: Int) {
-        Task { if let e = await model.setWorld(key, value) { say(e) } else { say("诏令已颁行") }; await reload() }
+        Task {
+            guard current else { return }
+            let error = await model.setWorld(key, value)
+            guard current else { return }
+            say(error ?? "诏令已颁行")
+            await reload()
+        }
     }
     @ViewBuilder private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         SectionLabel(title)

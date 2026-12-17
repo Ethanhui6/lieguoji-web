@@ -147,7 +147,10 @@ struct GameView: View {
     static let highDetent = PresentationDetent.fraction(0.89)
     @State private var sheetDetent: PresentationDetent = GameView.midDetent
     /// The world was paused by a big panel and resumes when it closes.
-    @State private var pausedByPanel = false
+    @State private var resumePolicy = DrawerResumePolicy()
+    // A requested presentation may be cancelled before it mounts. Only
+    // wait for onDismiss if the native drawer actually entered the tree.
+    @State private var nativeSheetMounted = false
     /// 等待竖屏原生 `.sheet` 完全收起后再进入山河回放，彻底消除 UIKit 转场竞态与残余遮罩。
     @State private var pendingReplayID: UUID?
     @Namespace private var tabMarker
@@ -307,7 +310,7 @@ struct GameView: View {
                 onEntered: { entered = true },
                 onTourShow: { p in
                     if case .people = p { sheetDetent = Self.highDetent }
-                    if let p { show(p) } else { panel = nil }
+                    if let p { show(p) } else { closePage() }
                 },
                 customSideWidth: $customSideWidth
             )
@@ -353,6 +356,7 @@ struct GameView: View {
                     sheetDetent: $sheetDetent,
                     actions: panelActions
                 )
+                .onAppear { nativeSheetMounted = true }
             }
         }
         .modifier(GameLifecycleModifier(
@@ -360,11 +364,9 @@ struct GameView: View {
             controller: controller,
             landscape: landscape,
             panel: $panel,
-            lastPanel: $lastPanel,
             viewsOpen: $viewsOpen,
             weatherDrawerOpen: $weatherDrawerOpen,
             sheetDetent: $sheetDetent,
-            pausedByPanel: $pausedByPanel,
             ripple: $ripple,
             radialWheel: $radialWheel,
             radialWheelFirst: radialWheelFirst,
@@ -372,7 +374,7 @@ struct GameView: View {
             rtsDefend: $rtsDefend,
             show: show,
             say: say,
-            exitCleanMap: exitCleanMap,
+            handlePanelChange: handlePanelChange,
             syncSheetFocusInsets: syncSheetFocusInsets
         ))
         .task(id: toastSerial) {
@@ -408,7 +410,37 @@ struct GameView: View {
         ))
     }
 
+    private func handlePanelChange(_ next: Panel?) {
+        guard let next else {
+            GameFeel.shared.cancelScrollSound()
+            if !nativeSheetMounted { finishPanelClose() }
+            return
+        }
+        exitCleanMap()
+        lastPanel = next
+        if !model.pageOpen { model.pageOpen = true }
+        syncSheetFocusInsets(for: next)
+        if controller.play.pauseOnSheet && model.playing {
+            resumePolicy.hold(world: model.worldID, epoch: model.worldEpoch)
+            model.pause(saving: false)
+        }
+    }
+
+    /// Keep the live map and the simulation in the same state throughout
+    /// dismissal. Sidebars and cancelled presentations have no native exit.
+    private func finishPanelClose() {
+        guard panel == nil else { return }
+        if model.pageOpen { model.pageOpen = false }
+        let resume = resumePolicy.consume(world: model.worldID, epoch: model.worldEpoch,
+                                          pauseOnSheet: controller.play.pauseOnSheet,
+                                          replaying: model.replayActive || pendingReplayID != nil,
+                                          playing: model.playing)
+        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+        if resume { model.play() }
+    }
+
     private func handlePortraitSheetDismiss() {
+        nativeSheetMounted = false
         // A rotation or drill-down may already have opened the next page.
         let departure = departingSheet
         departingSheet = nil
@@ -423,7 +455,7 @@ struct GameView: View {
         lastPanel = nil
         if sheetDetent != Self.midDetent { sheetDetent = Self.midDetent }
         retireSelection(departure ?? currentDeparture)
-        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+        finishPanelClose()
         if let id = pendingReplayID {
             pendingReplayID = nil
             Task { await model.presentPreparedReplay(id) }
@@ -451,6 +483,8 @@ struct GameView: View {
 
     private func syncSheetFocusInsets(for p: Panel?) {
         guard let p else {
+            // Rotation and detent notifications can arrive during a drag down.
+            guard !nativeSheetMounted else { return }
             controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
             return
         }
@@ -614,8 +648,9 @@ struct GameView: View {
     /// 统一进入山河回放：竖屏有原生 sheet 时挂起待 onDismiss 彻底完成后再开回放；横屏或无 sheet 时直接进入。
     private func requestReplay(atDay targetDay: Int?) {
         // closePage clears selection. Save the live view and pre-sheet pause intent first.
-        guard let id = model.prepareReplay(atDay: targetDay, resume: model.playing || pausedByPanel) else { return }
-        pausedByPanel = false
+        let shouldResume = model.playing || resumePolicy.owns(world: model.worldID, epoch: model.worldEpoch)
+        guard let id = model.prepareReplay(atDay: targetDay, resume: shouldResume) else { return }
+        resumePolicy.clear()
         marchRetreat = false
         if usesBottomSheet && panel != nil {
             pendingReplayID = id
@@ -1749,11 +1784,9 @@ private struct GameLifecycleModifier: ViewModifier {
     @ObservedObject var controller: MapController
     let landscape: Bool
     @Binding var panel: Panel?
-    @Binding var lastPanel: Panel?
     @Binding var viewsOpen: Bool
     @Binding var weatherDrawerOpen: Bool
     @Binding var sheetDetent: PresentationDetent
-    @Binding var pausedByPanel: Bool
     @Binding var ripple: CGPoint?
     @Binding var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
     let radialWheelFirst: Bool
@@ -1761,7 +1794,7 @@ private struct GameLifecycleModifier: ViewModifier {
     @Binding var rtsDefend: Bool
     let show: (Panel) -> Void
     let say: (String) -> Void
-    let exitCleanMap: () -> Void
+    let handlePanelChange: (Panel?) -> Void
     let syncSheetFocusInsets: (Panel?) -> Void
 
     @State private var rippleTask: Task<Void, Never>?
@@ -1800,23 +1833,6 @@ private struct GameLifecycleModifier: ViewModifier {
         controller.onMarchTarget = nil
         pendingMarch = nil
         pendingSailing = nil
-    }
-
-    private func handlePanelChange(_ p: Panel?) {
-        if p != nil { exitCleanMap() }
-        if let p { lastPanel = p } else { GameFeel.shared.cancelScrollSound() }
-        // 打开任意页面立即同步标记 pageOpen（即时止停后台传报与视频解码），不再等下一轮视图刷新。
-        if model.pageOpen != (p != nil) { model.pageOpen = (p != nil) }
-        syncSheetFocusInsets(p)
-        if controller.play.pauseOnSheet {
-            if p != nil, model.playing { pausedByPanel = true; model.pause(saving: false) }
-            if p == nil, pausedByPanel {
-                pausedByPanel = false
-                if !model.replayActive { model.play() }
-            }
-        } else if p == nil {
-            pausedByPanel = false
-        }
     }
 
     private func installMapHandlers() {
@@ -1991,9 +2007,9 @@ private struct GameSelectionModifier: ViewModifier {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: model.worldID) { _, _ in pendingHarbour = nil; controller.nearbyUnits = nil }
-            .onChange(of: controller.groupArmies) { _, _ in model.refreshArmies() }
+            .onChange(of: controller.groupArmies) { _, _ in model.requestSelectionRefresh() }
             .onChange(of: model.notice) { _, n in if let n { say(n); model.notice = nil } }
-            .onChange(of: controller.marchingFleet) { _, _ in model.refreshArmies() }
+            .onChange(of: controller.marchingFleet) { _, _ in model.requestSelectionRefresh() }
             .onChange(of: model.mapView) { _, _ in
                 closeViewsTask?.cancel()
                 closeViewsTask = Task { @MainActor in
@@ -2022,14 +2038,14 @@ private struct GameSelectionModifier: ViewModifier {
                     } else {
                         show(.army(army))
                     }
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 } else if case .army = panel {
                     panel = nil
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 } else {
                     controller.marchingArmy = nil
                     marchRetreat = false
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 }
             }
             .onChange(of: controller.selectedFleet) { _, fleet in
@@ -2049,13 +2065,13 @@ private struct GameSelectionModifier: ViewModifier {
                     } else {
                         show(.fleet(fleet))
                     }
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 } else if case .fleet = panel {
                     panel = nil
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 } else {
                     controller.marchingFleet = nil
-                    Task { @MainActor in model.refreshArmies() }
+                    model.requestSelectionRefresh()
                 }
             }
             .onChange(of: controller.selectedProvince) { _, province in

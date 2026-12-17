@@ -165,7 +165,7 @@ extension GameModel {
     }
     /// 天下规则：百分比。
     func worldRules() async -> [String: Int] {
-        guard let data = await native.worldRules(), let v = await Self.decode([String: Double].self, from: data) else { return [:] }
+        guard let v = await panelQuery([String: Double].self, { await native.worldRules() }) else { return [:] }
         return v.compactMapValues { Int(exactly: $0.rounded()) }
     }
     func setWorldRule(_ key: String, _ value: Double?) async -> String? {
@@ -192,8 +192,7 @@ extension GameModel {
         return await finish(result)
     }
     func worldSettings() async -> WorldSettings? {
-        guard let data = await native.worldSettings() else { return nil }
-        return await Self.decode(WorldSettings.self, from: data)
+        await panelQuery(WorldSettings.self) { await native.worldSettings() }
     }
     func setWorld(_ key: String, _ value: Int) async -> String? { await finish(native.setWorld(key, value)) }
     func triggerCivilWar(_ n: Int) async -> String? { await finish(native.triggerCivilWar(n)) }
@@ -242,19 +241,22 @@ extension GameModel {
     struct MapExtras: Decodable { var rivers: [[Double]]? = nil; var images: [MapImage]? = nil; var abandon: Bool? = nil; var noAssist: Bool? = nil }
     struct PlaceNames: Decodable { let cities: [String]; let provinces: [String] }
     func list<T: Decodable>(_ type: T.Type, _ name: String, _ args: [String: Any] = [:]) async -> T? {
-        guard let d = await native.query(name, args) else { return nil }
-        return await Self.decode(type, from: d)
+        let id = worldID, epoch = worldEpoch
+        guard !Task.isCancelled, let d = await native.query(name, args),
+              !Task.isCancelled, id == worldID, epoch == worldEpoch else { return nil }
+        let result = await Self.decode(type, from: d)
+        return !Task.isCancelled && id == worldID && epoch == worldEpoch ? result : nil
     }
     func districtList() async -> [DistrictRow] { await list([DistrictRow].self, "districtList") ?? [] }
     func familyList() async -> [FamilyRow] { await list([FamilyRow].self, "familyList") ?? [] }
-    func allianceList() async -> [AllianceRow] { await list([AllianceRow].self, "allianceList") ?? [] }
+    func allianceList() async -> [AllianceRow] { await panelQuery([AllianceRow].self) { await native.query("allianceList", [:]) } ?? [] }
     func mapExtras() async -> MapExtras { await list(MapExtras.self, "mapExtras") ?? MapExtras() }
     func extraUnits(_ n: Int) async -> [ExtraUnit] { await list([ExtraUnit].self, "extraUnits", ["n": n]) ?? [] }
-    func addRiver(_ points: [Double]) async -> String? { let e = await finish(native.edit("addMapRiver", ["points": points])); await refreshCustom(); return e }
+    func addRiver(_ points: [Double]) async -> String? { let e = await finish(native.edit("addMapRiver", ["points": points])); await refreshEditorPart(.artwork); return e }
     func setMapImage(id: Int, name: String, data: String?, x: Double, y: Double, width: Double, angle: Double, alpha: Double, front: Bool, visible: Bool) async -> String? {
         let safeI: (Double) -> Int = { v in v.isFinite ? Int(max(-1_000_000, min(1_000_000, v.rounded()))) : 0 }
         let body: [String: Any] = ["id": id, "name": name, "data": data.map { $0 as Any } ?? NSNull(), "x": safeI(x), "y": safeI(y), "width": max(1, safeI(width)), "angle": safeI(angle * 1000), "alpha": safeI(alpha * 1000), "front": front ? 1 : 0, "visible": visible ? 1 : 0]
-        let e = await finish(native.edit("setMapImage", body)); await refreshCustom(); return e
+        let e = await finish(native.edit("setMapImage", body)); await refreshEditorPart(.artwork); return e
     }
     /// 档案包 to a file for sharing.
     func exportPackage(_ n: Int, name: String) async -> URL? {
@@ -284,18 +286,64 @@ extension GameModel {
     struct CultureEdit: Decodable { var base: String? = nil; var name: String? = nil; var text: String? = nil; var male: [String]? = nil; var female: [String]? = nil }
     struct FaithEdit: Decodable { var name: String? = nil; var text: String? = nil }
     struct Catalog: Decodable { var cultures: [String: CultureEdit] = [:]; var faiths: [String: FaithEdit] = [:] }
-    /// The world's labels and reworded cultures and faiths.
+    func resetEditorContent() {
+        editorReads.reset()
+        editorLoaded.removeAll()
+        editorPending.removeAll()
+        if !customLabels.isEmpty { customLabels = [] }
+        if !customImages.isEmpty { customImages = [] }
+        if !controller.customLabels.isEmpty { controller.customLabels = [] }
+        if !controller.customImages.isEmpty { controller.customImages = [] }
+        if !controller.customRivers.isEmpty { controller.customRivers = [] }
+        catalog = Catalog()
+        Names.culture = baseCulture
+        Names.religion = baseReligion
+        Names.cultureIds = baseCultureIds
+    }
+
+    /// Full import and world changes also carry place names. Ordinary edits only
+    /// invalidate the part they changed, including when an older read is pending.
     func refreshCustom() async {
-        if let d = await native.mapLabels(), let list = await Self.decode([MapLabel].self, from: d) { customLabels = list; controller.customLabels = list }
-        let extras = await mapExtras()
-        customImages = extras.images ?? []; controller.customImages = customImages; controller.customRivers = (extras.rivers ?? []).map { $0.map { Float($0) } }
+        let id = worldID, epoch = worldEpoch
+        for part in [EditorReadPolicy.Part.labels, .artwork, .catalog] {
+            guard !Task.isCancelled, id == worldID, epoch == worldEpoch else { return }
+            await refreshEditorPart(part)
+        }
+        guard !Task.isCancelled, id == worldID, epoch == worldEpoch else { return }
         await refreshPlaceNames()
-        if let d = await native.catalogEdits(), let c = await Self.decode(Catalog.self, from: d) {
+    }
+
+    func refreshEditorPart(_ part: EditorReadPolicy.Part, ifNeeded: Bool = false) async {
+        guard !Task.isCancelled, !ifNeeded || (!editorLoaded.contains(part) && editorPending[part] == nil) else { return }
+        let ticket = editorReads.begin(part, world: worldID, epoch: worldEpoch)
+        editorPending[part] = ticket
+        defer { if editorPending[part] == ticket { editorPending[part] = nil } }
+        editorLoaded.remove(part)
+        func current() -> Bool {
+            !Task.isCancelled && editorReads.accepts(ticket, world: worldID, epoch: worldEpoch)
+        }
+        switch part {
+        case .labels:
+            guard let d = await native.mapLabels(), current(),
+                  let rows = await Self.decode([MapLabel].self, from: d), current() else { return }
+            if customLabels != rows { customLabels = rows }
+            if controller.customLabels != rows { controller.customLabels = rows }
+        case .artwork:
+            guard let extras = await list(MapExtras.self, "mapExtras"), current() else { return }
+            let images = extras.images ?? []
+            let rivers = (extras.rivers ?? []).map { $0.map { Float($0) } }
+            if customImages != images { customImages = images }
+            if controller.customImages != images { controller.customImages = images }
+            if controller.customRivers != rivers { controller.customRivers = rivers }
+        case .catalog:
+            guard let d = await native.catalogEdits(), current(),
+                  let c = await Self.decode(Catalog.self, from: d), current() else { return }
             catalog = c
             Names.culture = baseCulture; Names.religion = baseReligion; Names.cultureIds = baseCultureIds + c.cultures.filter { $0.value.base != nil }.keys.sorted()
             for (k, e) in c.cultures { if let n = e.name { Names.culture[k] = n } }
             for (k, e) in c.faiths { if let n = e.name { Names.religion[k] = n } }
         }
+        editorLoaded.insert(part)
     }
     func setStateTrait(_ n: Int, trait: String?, on: Bool) async -> String? { await finish(native.setStateTrait(n, trait: trait, on: on)) }
     func setOfficeTitle(_ n: Int, office: String, title: String?) async -> String? { await finish(native.setOfficeTitle(n, office: office, title: title)) }
@@ -305,13 +353,13 @@ extension GameModel {
     }
     func setUnitProfile(_ n: Int, unit: String, name: String?, power: Double?, speed: Double?, weight: Double?) async -> String? { await finish(native.setUnitProfile(n, unit: unit, name: name, power: power.map { Int($0) }, speed: speed.map { Int($0) }, weight: weight.map { Int($0) })) }
     func leaveAlliance(_ n: Int) async -> String? { await finish(native.leaveAlliance(n)) }
-    func setCultureEdit(_ k: String, name: String?, text: String?, male: [String], female: [String]) async -> String? { let e = await finish(native.setCultureEdit(k, name: name, text: text, male: male, female: female)); await refreshCustom(); return e }
-    func setFaithEdit(_ k: String, name: String?, text: String?) async -> String? { let e = await finish(native.setFaithEdit(k, name: name, text: text)); await refreshCustom(); return e }
+    func setCultureEdit(_ k: String, name: String?, text: String?, male: [String], female: [String]) async -> String? { let e = await finish(native.setCultureEdit(k, name: name, text: text, male: male, female: female)); await refreshEditorPart(.catalog); return e }
+    func setFaithEdit(_ k: String, name: String?, text: String?) async -> String? { let e = await finish(native.setFaithEdit(k, name: name, text: text)); await refreshEditorPart(.catalog); return e }
     func setMapLabel(id: Int, text: String, x: Double, y: Double, size: Double, color: String, angle: Double) async -> String? {
         let e = await finish(native.setMapLabel(id: id, text: text, x: Int(x), y: Int(y), size: Int(size), color: color, angle: Int(angle * 1000)))
-        await refreshCustom(); return e
+        await refreshEditorPart(.labels); return e
     }
-    func removeMapLabel(_ id: Int) async -> String? { let e = await finish(native.removeMapLabel(id: id)); await refreshCustom(); return e }
+    func removeMapLabel(_ id: Int) async -> String? { let e = await finish(native.removeMapLabel(id: id)); await refreshEditorPart(.labels); return e }
     /// 导出大事记: the whole chronicle as a text file.
     func exportChronicle() async -> URL? {
         let all = await chronicle("all"), land = await chronicle("territory")
@@ -595,10 +643,10 @@ extension GameModel {
     /// 大事记 by category, newest first.
     /// 名将谱: the commanders who earned a rank, the most merit first.
     func generals() async -> [GeneralEntry] {
-        await query([GeneralEntry].self) { await native.generals() } ?? []
+        await panelQuery([GeneralEntry].self) { await native.generals() } ?? []
     }
     func chronicle(_ category: String) async -> [ChronicleEntry] {
-        let rows = await query([ChronicleEntry].self) { await native.chronicle(category) } ?? []
+        let rows = await panelQuery([ChronicleEntry].self) { await native.chronicle(category) } ?? []
         return ChronicleEntry.identified(rows)
     }
     func setCalendar(era: String, year: Int?) async -> String? { await finish(native.setCalendar(era: era, year: year)) }
@@ -615,7 +663,7 @@ extension GameModel {
         await panelQuery(ArmyService.self) { await native.armyRecord(id) }
     }
     func diplomacyInfo(_ index: Int) async -> DiplomacyOverview? {
-        await query(DiplomacyOverview.self) { await native.diplomacyInfo(index) }
+        await panelQuery(DiplomacyOverview.self) { await native.diplomacyInfo(index) }
     }
     /// 国家详情与十二维国家精神内存预取缓存（按世界版本 + 国家编号缓存，点击州郡时即刻预热所属国家，切入国家详情零闪烁、零二次重排卡顿）。
 

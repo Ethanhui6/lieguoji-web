@@ -3,36 +3,77 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
+/// 名册既读推演中的国名，也读地图里的备用名。两份原数组随面板保留，
+/// 即使同日改名或换入同规模地图，也不会复用上一次排序里的国家下标。
+struct NationRosterSource: Equatable {
+    let nations: [GameState.Nation]
+    let metadata: [WorldMeta.Nation]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.metadata.count == rhs.metadata.count, lhs.nations == rhs.nations else { return false }
+        return lhs.metadata.withUnsafeBufferPointer { previous in
+            rhs.metadata.withUnsafeBufferPointer { $0.baseAddress == previous.baseAddress }
+        }
+    }
+}
+
 struct NationsSheet: View {
+    private struct RankingKey: Equatable {
+        let source: NationRosterSource
+        let query: String
+        let sortBy: String
+        let livingOnly: Bool
+    }
+    private struct RankedNation: Identifiable {
+        let id: Int
+        let metric: Double
+    }
+    private struct Ranking {
+        let rows: [RankedNation]
+        let aliveCount: Int
+    }
+    @State private var rankings = PanelReading<RankingKey, Ranking>()
     @State private var search = ""
     @State private var livingOnly = true
     @State private var sortBy = "power"
     @ObservedObject var model: GameModel
     let select: (Int) -> Void
+
+    private func ranking(_ state: GameState, map: WorldMap) -> Ranking {
+        let key = RankingKey(source: NationRosterSource(nations: state.nations, metadata: map.meta.nations),
+                             query: search.trimmingCharacters(in: .whitespacesAndNewlines),
+                             sortBy: sortBy, livingOnly: livingOnly)
+        return rankings.read(key) {
+            var rows = [RankedNation]()
+            rows.reserveCapacity(state.nations.count)
+            var aliveCount = 0
+            for (i, nation) in state.nations.enumerated() {
+                if nation.alive { aliveCount += 1 }
+                guard !key.livingOnly || nation.alive,
+                      let name = MilitaryOverview.resolvedNationName(i, state: state, map: map),
+                      key.query.isEmpty || name.localizedCaseInsensitiveContains(key.query) else { continue }
+                let value: Double
+                switch key.sortBy {
+                case "provinces": value = Double(nation.provinces)
+                case "troops": value = Double(nation.troops)
+                default: value = nation.compositePower ?? Double(nation.provinces * 120 + nation.troops / 25)
+                }
+                rows.append(RankedNation(id: i, metric: value))
+            }
+            rows.sort { $0.metric == $1.metric ? $0.id < $1.id : $0.metric > $1.metric }
+            return Ranking(rows: rows, aliveCount: aliveCount)
+        }
+    }
+
     var body: some View {
         if let map = model.map, let state = model.state {
-            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-            let order = state.nations.indices.filter { i in
-                guard !livingOnly || state.nations[i].alive,
-                      let name = MilitaryOverview.resolvedNationName(i, state: state, map: map) else { return false }
-                return query.isEmpty || name.localizedCaseInsensitiveContains(query)
-            }.sorted { a, b in
-                let na = state.nations[a], nb = state.nations[b]
-                switch sortBy {
-                case "provinces":
-                    return na.provinces != nb.provinces ? na.provinces > nb.provinces : a < b
-                case "troops":
-                    return na.troops != nb.troops ? na.troops > nb.troops : a < b
-                default:
-                    let pa = na.compositePower ?? Double(na.provinces * 120 + na.troops / 25)
-                    let pb = nb.compositePower ?? Double(nb.provinces * 120 + nb.troops / 25)
-                    return pa != pb ? pa > pb : a < b
-                }
-            }
+            let result = ranking(state, map: map)
+            let order = result.rows
+            let world = model.worldID, epoch = model.worldEpoch
             ScrollView {
                 LazyVStack(spacing: 16) {
                     let worldEra = HistoricalEra(rawValue: state.historicalEra ?? "") ?? .medieval
-                    let aliveCount = state.nations.reduce(0) { $0 + ($1.alive ? 1 : 0) }
+                    let aliveCount = result.aliveCount
                     SheetHeader(title: "列国", subtitle: "\(aliveCount) 国并立 · \(worldEra.isColdWeaponEra ? "含军备代阶与综合国力" : "含军备代阶与工业国力")", seal: "龙")
                     VStack(spacing: 10) {
                         HStack(spacing: 8) {
@@ -47,22 +88,13 @@ struct NationsSheet: View {
                         ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly, style: .pill)
                         if order.isEmpty { Text("没有符合条件的国家").font(Theme.label).foregroundStyle(Theme.ink2) }
                     }.padding(.horizontal, Theme.Layout.pageInset)
-                    // v42.0.7：以真懒加载 LazyVStack 替代全量 eager Group2，200+ 国家榜单开屏零 200ms 主线程掉帧。
+                    // 每个国家固定一个行视图，分隔线不再额外决定列表子项数量。
                     let cardShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
                     LazyVStack(spacing: 0) {
-                        let maxMetric: Double = {
-                            guard let first = order.first else { return 1 }
-                            let ns = state.nations[first]
-                            let top: Double
-                            switch sortBy {
-                            case "provinces": top = Double(ns.provinces)
-                            case "troops": top = Double(ns.troops)
-                            default: top = ns.compositePower ?? Double(ns.provinces * 120 + ns.troops / 25)
-                            }
-                            return max(1, top)
-                        }()
-                        let lastOrderId = order.last
-                        ForEach(order, id: \.self) { i in
+                        let maxMetric = max(1, order.first?.metric ?? 1)
+                        let lastOrderId = order.last?.id
+                        ForEach(order) { row in
+                            let i = row.id
                             let s = state.nations[i]
                             let meta = map.meta.nations.indices.contains(i) ? map.meta.nations[i] : nil
                             let culture = s.culture ?? meta?.culture ?? ""
@@ -70,14 +102,11 @@ struct NationsSheet: View {
                             let nLex = LocalizationEngine.lexicon(culture: culture, polity: polity, style: nil)
                             let nColor = MilitaryOverview.resolvedNationColor(i, state: state, map: map)
                             let name = MilitaryOverview.resolvedNationName(i, state: state, map: map) ?? "未明"
-                            let metricVal: Double = {
-                                switch sortBy {
-                                case "provinces": return Double(s.provinces)
-                                case "troops": return Double(s.troops)
-                                default: return s.compositePower ?? Double(s.provinces * 120 + s.troops / 25)
-                                }
-                            }()
+                            let metricVal = row.metric
                             Button {
+                                guard model.worldID == world, model.worldEpoch == epoch,
+                                      let live = model.state, live.nations.indices.contains(i),
+                                      live.nations[i].id == s.id else { return }
                                 GameFeel.shared.tap()
                                 select(i)
                             } label: {
@@ -124,7 +153,9 @@ struct NationsSheet: View {
                                 .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
                             }
                             .buttonStyle(.giltRow)
-                            if i != lastOrderId { Divider2() }
+                            .overlay(alignment: .bottom) {
+                                if i != lastOrderId { Divider2().allowsHitTesting(false) }
+                            }
                         }
                     }
                     .background(GiltTokens.Palette.surfaceRaised, in: cardShape)

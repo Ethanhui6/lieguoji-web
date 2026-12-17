@@ -3,6 +3,22 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
+/// 共用索引的冷建只进一次。后来的词条排队时若已切页，不再做下一次检索。
+private actor ChronicleIndexReader {
+    static let shared = ChronicleIndexReader()
+
+    func search(_ query: String, kind: String) -> (EncyclopediaIndex.IndexStats, [EncyclopediaIndex.Entry])? {
+        guard !Task.isCancelled else { return nil }
+        let index = EncyclopediaIndex.shared
+        var stats = index.stats
+        if stats.totalEntries == 0 {
+            stats = index.rebuild(hotPackRoot: HotPackManager.rootURL)
+        }
+        guard !Task.isCancelled else { return nil }
+        return (stats, index.search(query: query, kind: EncyclopediaIndex.EntryKind(rawValue: kind), limit: 40))
+    }
+}
+
 struct ChronicleSheet: View {
     @ObservedObject var model: GameModel
     var fly: (Int) -> Void = { _ in }
@@ -10,12 +26,14 @@ struct ChronicleSheet: View {
     @State private var page = "annals"
     @State private var category = "all"
     @State private var entries: [ChronicleEntry] = []
-    @State private var annalsReady = false
+    @State private var entriesSource: (world: WorldSessionKey, category: String, revision: UInt64)?
+    @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.accessibilityReduceMotion) private var annalsReduceMotion
     @State private var open: String?
     @State private var limit = 80
     /// 岁纪 counts every kind of record, whatever category is listed below.
     @State private var digest: [ChronicleEntry] = []
+    @State private var digestSource: (world: WorldSessionKey, revision: UInt64)?
     @State private var timeline: ReplayTimelineData?
     /// 只看一国 and 搜寻: the list narrowed to one state's records or to a word.
     @State private var nationFilter: Int?
@@ -30,8 +48,7 @@ struct ChronicleSheet: View {
     @State private var encQuery: String = ""
     @State private var encKind: String = "all"
     @State private var encResults: [EncyclopediaIndex.Entry] = []
-    @State private var encStats: EncyclopediaIndex.IndexStats = EncyclopediaIndex.shared.stats
-    @State private var encReady: Bool = false
+    @State private var encStats: EncyclopediaIndex.IndexStats?
     @State private var sailingYear: Int? = nil
     @State private var filterYear: Int?
     @State private var exportedChronicle: ExportFile? = nil
@@ -52,6 +69,68 @@ struct ChronicleSheet: View {
 
     private var isFreedomBusy: Bool { freedomBusyWorld == worldKey }
     private var isExportBusy: Bool { exportBusyWorld == worldKey }
+    private var annalsReady: Bool {
+        entriesSource?.world == worldKey && entriesSource?.category == category
+    }
+
+    private enum Reading: Equatable {
+        case annals(WorldSessionKey, String, Int)
+        case era(WorldSessionKey, Int)
+        case tracker(WorldSessionKey, Int, String)
+        case encyclopedia(WorldSessionKey, String, String)
+    }
+
+    private var activeReading: Reading? {
+        guard drawerSettled, page == "encyclopedia" || model.state != nil else { return nil }
+        switch page {
+        case "annals": return .annals(worldKey, category, model.panelReadDay / 30)
+        case "era": return .era(worldKey, model.panelReadDay / 10)
+        case "tracker" where !isFreedomBusy:
+            return .tracker(worldKey, model.panelReadDay / 10, model.activeHistoricalFreedom)
+        case "encyclopedia": return .encyclopedia(worldKey, encKind, encQuery)
+        default: return nil
+        }
+    }
+
+    private func load(_ reading: Reading) async {
+        guard !Task.isCancelled, reading == activeReading else { return }
+        let revision = model.stateRevision
+        switch reading {
+        case let .annals(_, requested, _):
+            if annalsReady && entriesSource?.revision == revision { return }
+            let result = await model.chronicle(requested)
+            guard !Task.isCancelled, reading == activeReading else { return }
+            entries = result
+            entriesSource = (worldKey, requested, revision)
+        case .era:
+            // 长卷与要闻用同一份纪事。仅在推演快照完全相同时共用，勿按天数猜测。
+            let history: [ChronicleEntry]
+            if entriesSource?.world == worldKey, entriesSource?.category == "all",
+               entriesSource?.revision == revision {
+                history = entries
+            } else {
+                history = await model.chronicle("all")
+            }
+            guard !Task.isCancelled, reading == activeReading else { return }
+            let replay = await model.replayTimeline()
+            guard !Task.isCancelled, reading == activeReading else { return }
+            digest = history
+            digestSource = (worldKey, revision)
+            timeline = replay
+        case .tracker:
+            let res = await model.historicalEventStatuses()
+            guard !Task.isCancelled, reading == activeReading else { return }
+            trackerItems = res.items
+            trackerLoaded = true
+        case let .encyclopedia(_, kind, query):
+            if !query.isEmpty { try? await Task.sleep(nanoseconds: 135_000_000) }
+            guard !Task.isCancelled, reading == activeReading,
+                  let result = await ChronicleIndexReader.shared.search(query, kind: kind),
+                  !Task.isCancelled, reading == activeReading else { return }
+            encStats = result.0
+            encResults = result.1
+        }
+    }
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
         case strict
@@ -91,34 +170,30 @@ struct ChronicleSheet: View {
         return MapLayers.stateLabel(fallback, full: full)
     }
 
-    private func matchesNationQuery(_ entry: ChronicleEntry, query: String) -> Bool {
-        for nid in entry.nations {
-            if let liveFull = liveNationName(nid, full: true),
-               liveFull.localizedCaseInsensitiveContains(query) {
-                return true
-            }
-            if let liveShort = liveNationName(nid, full: false),
-               liveShort.localizedCaseInsensitiveContains(query) {
-                return true
-            }
-            if let map = model.map, map.meta.nations.indices.contains(nid),
-               map.meta.nations[nid].name.localizedCaseInsensitiveContains(query) {
-                return true
-            }
-        }
-        return false
+    private func matchesNationQuery(_ nid: Int, query: String) -> Bool {
+        if liveNationName(nid, full: true)?.localizedCaseInsensitiveContains(query) == true { return true }
+        if liveNationName(nid, full: false)?.localizedCaseInsensitiveContains(query) == true { return true }
+        guard let map = model.map, map.meta.nations.indices.contains(nid) else { return false }
+        return map.meta.nations[nid].name.localizedCaseInsensitiveContains(query)
     }
 
     private var shown: [ChronicleEntry] {
+        guard annalsReady else { return [] }
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if nationFilter == nil && filterYear == nil && query.isEmpty { return entries }
+        var matched = [Int: Bool]()
         return entries.filter { entry in
             if let year = filterYear, yearOf(entry.day) != year { return false }
             if let nation = nationFilter, !entry.nations.contains(nation) { return false }
             return query.isEmpty
                 || entry.text.localizedCaseInsensitiveContains(query)
                 || entry.reason.localizedCaseInsensitiveContains(query)
-                || matchesNationQuery(entry, query: query)
+                || entry.nations.contains { nid in
+                    if let found = matched[nid] { return found }
+                    let found = matchesNationQuery(nid, query: query)
+                    matched[nid] = found
+                    return found
+                }
         }
     }
     private func yearLabel(_ year: Int) -> String { year > 0 ? "\(year)" : "前\(year < 0 ? -year : 1)" }
@@ -129,10 +204,11 @@ struct ChronicleSheet: View {
 
     private func resetForWorldChange() {
         entries = []
-        annalsReady = false
+        entriesSource = nil
         open = nil
         limit = 80
         digest = []
+        digestSource = nil
         timeline = nil
         nationFilter = nil
         filterYear = nil
@@ -141,6 +217,8 @@ struct ChronicleSheet: View {
         trackerItems = []
         trackerLoaded = false
         trackerKindFilter = "all"
+        encStats = nil
+        encResults = []
         exportedChronicle = nil
         freedomGeneration &+= 1
         freedomBusyWorld = nil
@@ -174,6 +252,7 @@ struct ChronicleSheet: View {
     }
 
     var body: some View {
+        let reading = activeReading
         ScrollViewReader { scrollProxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
@@ -213,40 +292,8 @@ struct ChronicleSheet: View {
         .onChange(of: keyword) { _, _ in limit = 80; open = nil }
         .onChange(of: filterYear) { _, _ in limit = 80; open = nil }
         .onChange(of: nationFilter) { _, _ in limit = 80; open = nil }
-        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(category)-\((model.state?.day ?? 0) / 30)") {
-            let reqWorld = model.worldID
-            let reqEpoch = model.worldEpoch
-            let requested = category
-            let result = await model.chronicle(requested)
-            guard !Task.isCancelled,
-                  reqWorld == model.worldID,
-                  reqEpoch == model.worldEpoch,
-                  requested == category else { return }
-            entries = result
-            annalsReady = true
-        }
-        .task(id: "\(model.worldID)-\(model.worldEpoch)-\(page)-\((model.state?.day ?? 0) / 10)-\(model.activeHistoricalFreedom)") {
-            let reqWorld = model.worldID
-            let reqEpoch = model.worldEpoch
-            if page == "era" {
-                let history = await model.chronicle("all")
-                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "era" else { return }
-                let replay = await model.replayTimeline()
-                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "era" else { return }
-                digest = history
-                timeline = replay
-            } else if page == "tracker" {
-                let res = await model.historicalEventStatuses()
-                guard !Task.isCancelled, reqWorld == model.worldID, reqEpoch == model.worldEpoch, page == "tracker" else { return }
-                trackerItems = res.items
-                trackerLoaded = true
-            }
-        }
-        .task(id: "\(page)|\(encKind)|\(encQuery)") {
-            guard page == "encyclopedia" else { return }
-            if !encQuery.isEmpty { try? await Task.sleep(nanoseconds: 135_000_000) }
-            guard !Task.isCancelled else { return }
-            await refreshEncyclopedia()
+        .task(id: reading) {
+            if let reading { await load(reading) }
         }
     }
 
@@ -576,7 +623,7 @@ struct ChronicleSheet: View {
         WorldSummary(model: model)
             .padding(.horizontal, Theme.Layout.pageInset)
 
-        if let tl = timeline, tl.frames.count >= 2 {
+        if digestSource?.world == worldKey, let tl = timeline, tl.frames.count >= 2 {
             ChronicleDynastyScroll(timeline: tl) { day in
                 GameFeel.shared.tap()
                 openReplay(day)
@@ -587,7 +634,7 @@ struct ChronicleSheet: View {
                 ChronicleEraCompareCard(timeline: tl, opening: opening, latest: latest)
                     .padding(.horizontal, Theme.Layout.pageInset)
             }
-        } else {
+        } else if digestSource?.world == worldKey {
             Group2 {
                 Row(label: "兴衰长卷", value: "推演满 30 天并留存历史帧后自动生成")
             }
@@ -595,6 +642,7 @@ struct ChronicleSheet: View {
         }
 
         ChronicleDigest(entries: digest, yearOf: yearOf, yearText: yearLabel) { year in
+            guard let digestSource, digestSource.world == worldKey else { return }
             filterYear = year
             keyword = ""
             nationFilter = nil
@@ -602,7 +650,7 @@ struct ChronicleSheet: View {
             entries = digest
             open = nil
             limit = 80
-            annalsReady = true
+            entriesSource = (worldKey, "all", digestSource.revision)
             page = "annals"
         }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -636,11 +684,7 @@ struct ChronicleSheet: View {
             }
             guard worldKey == reqKey, freedomGeneration == token else { return }
             await model.setHistoricalFreedom(freedomRaw)
-            guard worldKey == reqKey, freedomGeneration == token else { return }
-            let refreshed = await model.historicalEventStatuses()
-            guard worldKey == reqKey, freedomGeneration == token else { return }
-            trackerItems = refreshed.items
-            trackerLoaded = true
+            // 仅在推演台仍可见时，由 busy 解除后的页面任务刷新一次。
         }
     }
 
@@ -843,25 +887,6 @@ struct ChronicleSheet: View {
         }
     }
 
-    private func refreshEncyclopedia() async {
-        let q = encQuery
-        let kindRaw = encKind
-        let hotRoot = HotPackManager.rootURL
-        let out = await Task.detached(priority: .userInitiated) { () -> (EncyclopediaIndex.IndexStats, [EncyclopediaIndex.Entry]) in
-            var st = EncyclopediaIndex.shared.stats
-            if st.totalEntries == 0 {
-                st = EncyclopediaIndex.shared.rebuild(hotPackRoot: hotRoot)
-            }
-            let k = EncyclopediaIndex.EntryKind(rawValue: kindRaw)
-            let hits = EncyclopediaIndex.shared.search(query: q, kind: k, limit: 40)
-            return (st, hits)
-        }.value
-        guard !Task.isCancelled, page == "encyclopedia", encQuery == q, encKind == kindRaw else { return }
-        encStats = out.0
-        encResults = out.1
-        encReady = true
-    }
-
     private func encKindBadge(_ kind: EncyclopediaIndex.EntryKind) -> (String, Color) {
         switch kind {
         case .scenario: return ("剧本", Theme.seal)
@@ -879,7 +904,7 @@ struct ChronicleSheet: View {
                 EditorialSectionHeader(
                     title: "五千年古今史典",
                     icon: .chronicle,
-                    trailing: encReady ? "已录 \(encStats.totalEntries) 条" : "索引中"
+                    trailing: encStats.map { "已录 \($0.totalEntries) 条" } ?? "索引中"
                 )
                 HStack(spacing: 10) {
                     InkIcon(glyph: .search, size: 15)
@@ -908,9 +933,9 @@ struct ChronicleSheet: View {
                 ChipPicker(
                     items: [
                         ("all", "全典"),
-                        ("scenario", "剧本(\(encStats.scenarioCount))"),
+                        ("scenario", encStats.map { "剧本(\($0.scenarioCount))" } ?? "剧本"),
                         ("city", "城池古今名"),
-                        ("event", "大事(\(encStats.eventCount))"),
+                        ("event", encStats.map { "大事(\($0.eventCount))" } ?? "大事"),
                         ("spirit", "国家精神"),
                         ("figure", "人物"),
                     ],
@@ -920,7 +945,7 @@ struct ChronicleSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
 
             VStack(alignment: .leading, spacing: 10) {
-                if !encReady {
+                if encStats == nil {
                     Text("正在构建跨时代城名与史典索引…")
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink2)

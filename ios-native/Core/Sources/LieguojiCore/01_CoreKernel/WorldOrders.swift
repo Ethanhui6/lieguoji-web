@@ -20,6 +20,9 @@ extension NativeEngine {
         o.vassals = r.vassalManager.isNull ? .null : JS(r.vassalManager.enabled.isTruthy)
         o.globalAutoGovern = JS(Regimes.globalAutoGovern(r))
         o.rebelMode = JS(Rebellion.rebelMode(r))
+        // Editor switches do not need the potentially large map image payload.
+        o.abandon = JS(!r.regimes.isNull && r.regimes.world.abandon.isTruthy)
+        o.noAssist = JS(!r.regimes.isNull && r.regimes.world.noAssist.isTruthy)
         return Data(o.json.utf8)
     }
 

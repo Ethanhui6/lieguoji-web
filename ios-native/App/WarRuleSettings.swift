@@ -18,6 +18,8 @@ enum NewWorldWarRules {
 }
 
 struct WarRuleSettings: View {
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var readGeneration = 0
     var model: GameModel? = nil
     @State private var rates: [String: Int]?
     @State private var writing = false
@@ -79,13 +81,21 @@ struct WarRuleSettings: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
             }
         }
-        .task { await load() }
+        .task(id: model == nil || drawerSettled) {
+            if model == nil || drawerSettled { await load() }
+        }
     }
 
     private func load() async {
+        guard !writing, !Task.isCancelled else { return }
+        readGeneration &+= 1
+        let request = readGeneration
         issue = nil
         if let model {
+            let world = model.worldID, epoch = model.worldEpoch
             let current = await model.worldRules()
+            guard !Task.isCancelled, request == readGeneration,
+                  world == model.worldID, epoch == model.worldEpoch else { return }
             guard !current.isEmpty else { issue = "暂时无法读取当前世界的战争规则。"; return }
             rates = current
         } else {
@@ -99,18 +109,19 @@ struct WarRuleSettings: View {
         let dmgPct = Int((preset.damageRate * 100.0).rounded())
         if let model {
             writing = true
+            readGeneration &+= 1
             issue = nil
+            let world = model.worldID, epoch = model.worldEpoch
             Task {
                 defer { writing = false }
-                if let err = await model.setWorldRule("war", Double(warPct)) {
-                    issue = err
-                    return
-                }
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                let warIssue = await model.setWorldRule("war", Double(warPct))
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                if let warIssue { issue = warIssue; return }
                 rates?["war"] = warPct
-                if let err = await model.setWorldRule("damage", Double(dmgPct)) {
-                    issue = err
-                    return
-                }
+                let damageIssue = await model.setWorldRule("damage", Double(dmgPct))
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                if let damageIssue { issue = damageIssue; return }
                 rates?["damage"] = dmgPct
                 await model.setHistoricalFreedom(preset.historicalFreedom)
             }
@@ -126,9 +137,14 @@ struct WarRuleSettings: View {
         guard !writing else { return }
         if let model {
             writing = true
+            readGeneration &+= 1
+            let world = model.worldID, epoch = model.worldEpoch
             Task {
                 defer { writing = false }
-                issue = await model.setWorldRule(key, Double(value))
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                let result = await model.setWorldRule(key, Double(value))
+                guard world == model.worldID, epoch == model.worldEpoch else { return }
+                issue = result
                 if issue == nil { rates?[key] = value }
             }
         } else {

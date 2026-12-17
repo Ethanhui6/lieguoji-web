@@ -8,6 +8,9 @@ struct WorldEditorSheet: View {
     var close: () -> Void = {}
     var takeShot: () -> Void = {}
 
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var rebelReady = false
+    @State private var rebelRevision = 0
     static var tourTab: Tab?
     enum Tab: String, CaseIterable { case brush = "笔刷", land = "疆土", pact = "同盟", map = "山河图", labels = "标注", culture = "文化宗教", output = "导出" }
     private struct Choice: Identifiable { let id = UUID(); let title: String; let items: [(String, () -> Void)] }
@@ -72,14 +75,28 @@ struct WorldEditorSheet: View {
             .padding(.bottom, 28)
         }
         .paperToast($flash)
-        .task {
-            await model.refreshCustom()
-            if let ws = await model.worldSettings() {
-                if let m = ws.rebelMode, ["off", "historical", "classic"].contains(m) {
-                    rebelMode = m
-                } else if ws.rebellion == false {
-                    rebelMode = "off"
+        .task(id: drawerSettled ? tab : nil) {
+            guard drawerSettled, !Task.isCancelled else { return }
+            switch tab {
+            case .brush:
+                guard !rebelBusy else { return }
+                let revision = rebelRevision
+                let settings = await model.worldSettings()
+                guard !Task.isCancelled, !rebelBusy, revision == rebelRevision else { return }
+                if let ws = settings {
+                    if let m = ws.rebelMode, ["off", "historical", "classic"].contains(m) {
+                        rebelMode = m
+                    } else {
+                        rebelMode = ws.rebellion == false ? "off" : "historical"
+                    }
+                    rebelReady = true
+                } else {
+                    flash = "叛乱规则暂时无法读取，请切回笔刷重试。"
                 }
+            case .labels: await model.refreshEditorPart(.labels, ifNeeded: true)
+            case .map: await model.refreshEditorPart(.artwork, ifNeeded: true)
+            case .culture: await model.refreshEditorPart(.catalog, ifNeeded: true)
+            case .pact, .land, .output: break
             }
         }
         .onAppear { if let t = Self.tourTab { tab = t } }
@@ -133,10 +150,13 @@ struct WorldEditorSheet: View {
     private var brushes: some View {
         LazyVStack(spacing: 14) {
             quickSection("叛乱规则") {
-                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
-                    guard !rebelBusy else { return }
+                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy || !rebelReady) { nextMode in
+                    guard rebelReady, !rebelBusy else { return }
+                    rebelRevision &+= 1
                     rebelBusy = true
+                    let world = model.worldID, epoch = model.worldEpoch
                     Task {
+                        guard world == model.worldID, epoch == model.worldEpoch else { return }
                         let err = await model.setRebelMode(nextMode)
                         rebelBusy = false
                         if err == nil { rebelMode = nextMode }

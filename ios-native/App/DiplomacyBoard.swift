@@ -40,12 +40,27 @@ struct DiplomacyBoard: View {
     private struct LoadKey: Equatable {
         let scope: BoardScope
         let alive: Bool
-        let period: Int
-        let attempt: Int
+        let refresh: AllianceRead
     }
 
+    private struct AllianceRead: Equatable {
+        let world: WorldKey
+        let period: Int
+        let attempt: Int
+        let edit: UInt64
+    }
+
+    private struct RelationKey: Equatable {
+        let scope: BoardScope
+        let report: UInt64
+        let nations: [GameState.Nation]
+    }
+
+    @Environment(\.drawerSettled) private var drawerSettled
     @State private var info: DiplomacyOverview?
     @State private var infoScope: BoardScope?
+    @State private var infoRevision: UInt64 = 0
+    @State private var relationRows = PanelReading<RelationKey, [Relation]>()
     @State private var failed = false
     @State private var attempt = 0
     @State private var alliances: [GameModel.AllianceRow] = []
@@ -116,11 +131,11 @@ struct DiplomacyBoard: View {
         }
     }
 
-    private func posturePill(label: String, count: Int, tint: Color) -> some View {
-        let isUrgent = (tint == Theme.seal || tint == Theme.danger) && count > 0
+    private func posturePill(label: String, count: Int?, tint: Color) -> some View {
+        let isUrgent = (tint == Theme.seal || tint == Theme.danger) && (count ?? 0) > 0
         return HStack(spacing: 5) {
             Text(label).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.85)
-            EditorialValueText("\(count)", size: 15, color: isUrgent ? Theme.seal : Theme.ink)
+            EditorialValueText(count.map { String($0) } ?? "—", size: 15, color: isUrgent ? Theme.seal : Theme.ink)
         }
         .frame(maxWidth: .infinity).frame(minHeight: 36)
         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -186,18 +201,29 @@ struct DiplomacyBoard: View {
         }
     }
 
+    private func canPublish(_ request: AllianceRead) -> Bool {
+        !Task.isCancelled && request.world == WorldKey(world: model.worldID, epoch: model.worldEpoch)
+            && request.period == model.panelReadDay / 30 && request.attempt == attempt
+            && request.edit == model.panelEditRevision
+    }
+
     var body: some View {
         let warmGold = Theme.gold
         let scope = BoardScope(world: model.worldID, epoch: model.worldEpoch, nation: nation)
         let observedAlive = state.nations.indices.contains(nation) && state.nations[nation].alive
         let busy = isBusy(for: scope)
+        let refresh = AllianceRead(world: scope.worldKey, period: model.panelReadDay / 30,
+                                   attempt: attempt, edit: model.panelEditRevision)
+        let load = drawerSettled && !busy ? LoadKey(scope: scope, alive: observedAlive, refresh: refresh) : nil
+        let allianceRead = drawerSettled && !busy && observedAlive ? refresh : nil
         let currentInfo = infoScope == scope ? info : nil
         let currentAlliances = alliancesWorld == scope.worldKey ? alliances : []
-        let livingNeighbors = currentInfo?.neighbors.filter { isAliveOther($0.nation) }.count ?? 0
-        let livingEnemies = currentInfo?.enemies.filter(isAliveOther).count ?? 0
-        let livingAllies = currentInfo?.allies.filter(isAliveOther).count ?? 0
-        let livingPacts = currentInfo?.pacts.filter { isAliveOther($0.nation) }.count ?? 0
-        let livingVassals = currentInfo?.vassals.filter(isAliveOther).count ?? 0
+        let livingNeighbors = currentInfo?.neighbors.lazy.filter { isAliveOther($0.nation) }.count
+        let livingEnemies = currentInfo?.enemies.lazy.filter(isAliveOther).count
+        let livingAllies = currentInfo?.allies.lazy.filter(isAliveOther).count
+        let livingPacts = currentInfo?.pacts.lazy.filter { isAliveOther($0.nation) }.count
+        let livingVassals = currentInfo?.vassals.lazy.filter(isAliveOther).count
+        let warText = state.wars.isEmpty ? "四海承平" : "天下 \(state.wars.count) 场战事"
         LazyVStack(alignment: .leading, spacing: 14) {
             // 1. 集成「切换观察国」的鸿胪邦交态势卡（统一 Group2 卡片语言与手绘图标）
             Group2 {
@@ -218,7 +244,7 @@ struct DiplomacyBoard: View {
                                     if let onSwitchNation { switchNationButton(onSwitchNation) }
                                 }
                             }
-                            Text(state.wars.isEmpty ? "四海承平 · 接壤 \(livingNeighbors) 邦" : "天下 \(state.wars.count) 场战事 · 接壤 \(livingNeighbors) 邦")
+                            Text(warText + (livingNeighbors.map { " · 接壤 \($0) 邦" } ?? ""))
                                 .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 4)
@@ -252,7 +278,7 @@ struct DiplomacyBoard: View {
             // 3. 同盟一览
             if !currentAlliances.isEmpty {
                 SectionLabel("同盟一览（\(currentAlliances.count)）")
-                VStack(spacing: 8) {
+                LazyVStack(spacing: 8) {
                     ForEach(currentAlliances) { a in AllianceCard(alliance: a, name: name, color: color, fly: fly) }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -290,7 +316,8 @@ struct DiplomacyBoard: View {
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
         }
-        .task(id: LoadKey(scope: scope, alive: observedAlive, period: state.day / 30, attempt: attempt)) {
+        .task(id: load) {
+            guard let load, canPublish(load.refresh) else { return }
             guard observedAlive else {
                 if isScopeCurrent(scope) {
                     info = nil
@@ -300,14 +327,19 @@ struct DiplomacyBoard: View {
                 return
             }
             let fetchedInfo = await model.diplomacyInfo(scope.nation)
-            guard !Task.isCancelled, isScopeCurrent(scope) else { return }
-            let fetchedAlliances = await model.allianceList()
-            guard !Task.isCancelled, isScopeCurrent(scope) else { return }
+            guard canPublish(load.refresh), targetsAlive([], in: scope), !isBusy(for: scope) else { return }
             info = fetchedInfo
             infoScope = fetchedInfo == nil ? nil : scope
+            infoRevision &+= 1
             failed = fetchedInfo == nil
+        }
+        // 同盟名单属于整个世界。切换观察国只换该国报告，不重启尚在途的同盟读取。
+        .task(id: allianceRead) {
+            guard let allianceRead, canPublish(allianceRead) else { return }
+            let fetchedAlliances = await model.allianceList()
+            guard canPublish(allianceRead) else { return }
             alliances = fetchedAlliances
-            alliancesWorld = scope.worldKey
+            alliancesWorld = allianceRead.world
         }
     }
 
@@ -426,52 +458,58 @@ struct DiplomacyBoard: View {
 
         Group2 {
             if let currentInfo {
-                let rows = filteredRelations(relations(currentInfo))
+                let key = RelationKey(scope: scope, report: infoRevision, nations: state.nations)
+                let all = relationRows.read(key) { relations(currentInfo) }
+                let rows = filteredRelations(all)
                 if rows.isEmpty {
                     Text(filter == .all ? "与各国素无往来" : "此分类下暂无相关国家")
                         .font(Theme.body).foregroundStyle(Theme.ink2)
                         .frame(maxWidth: .infinity).padding(.vertical, 18)
                 }
-                ForEach(rows) { r in
-                    RelationRow(
-                        relation: r,
-                        name: name(r.id),
-                        color: color(r.id),
-                        expanded: expandedNation == r.id,
-                        busy: busy,
-                        toggleExpand: {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.panel) { expandedNation = expandedNation == r.id ? nil : r.id }
-                        },
-                        fly: { fly(r.id) },
-                        openNation: { openNation(r.id) },
-                        openWars: openWars,
-                        openChronicle: { openChronicle(r.id) },
-                        onAction: { actionKind in
-                            switch actionKind {
-                            case "peace": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))议和停战") { await model.makePeace(scope.nation, r.id) }
-                            case "war":
-                                guard !busy else { return }
-                                guard targetsAlive([r.id], in: scope) else {
-                                    if isScopeCurrent(scope) {
-                                        flash = "所选国家状态已变动，请核对最新邦交"
-                                        GameFeel.shared.notify(.error)
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { r in
+                        RelationRow(
+                            relation: r,
+                            name: name(r.id),
+                            color: color(r.id),
+                            expanded: expandedNation == r.id,
+                            busy: busy,
+                            toggleExpand: {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.panel) { expandedNation = expandedNation == r.id ? nil : r.id }
+                            },
+                            fly: { fly(r.id) },
+                            openNation: { openNation(r.id) },
+                            openWars: openWars,
+                            openChronicle: { openChronicle(r.id) },
+                            onAction: { actionKind in
+                                switch actionKind {
+                                case "peace": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))议和停战") { await model.makePeace(scope.nation, r.id) }
+                                case "war":
+                                    guard !busy else { return }
+                                    guard targetsAlive([r.id], in: scope) else {
+                                        if isScopeCurrent(scope) {
+                                            flash = "所选国家状态已变动，请核对最新邦交"
+                                            GameFeel.shared.notify(.error)
+                                        }
+                                        return
                                     }
-                                    return
+                                    warConfirmTarget = r.id
+                                case "alliance": runQuick(scope: scope, targets: [r.id], fallback: "已邀\(name(r.id))缔结同盟") { await model.alliance(scope.nation, with: r.id) }
+                                case "marriage": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结王室联姻") { await model.treaty(scope.nation, r.id, years: 10, kind: "marriage") }
+                                case "gift": runQuick(scope: scope, targets: [r.id], fallback: "已遣使赠予\(name(r.id)) 200 金") { await model.gift(scope.nation, to: r.id, gold: 200) }
+                                case "trade": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))签署通商协定") { await model.treaty(scope.nation, r.id, years: 10, kind: "trade") }
+                                case "defense": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结共同防御条约") { await model.treaty(scope.nation, r.id, years: 10, kind: "defense") }
+                                case "ultimatum": runQuick(scope: scope, targets: [r.id], fallback: "已向\(name(r.id))发出最后通牒") { await model.sendUltimatum(scope.nation, to: r.id, demand: "tribute") }
+                                case "covert": runQuick(scope: scope, targets: [r.id], fallback: "已派密使资助\(name(r.id))反对派") { await model.covertAction(scope.nation, target: r.id, kind: "fundRebels") }
+                                default: break
                                 }
-                                warConfirmTarget = r.id
-                            case "alliance": runQuick(scope: scope, targets: [r.id], fallback: "已邀\(name(r.id))缔结同盟") { await model.alliance(scope.nation, with: r.id) }
-                            case "marriage": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结王室联姻") { await model.treaty(scope.nation, r.id, years: 10, kind: "marriage") }
-                            case "gift": runQuick(scope: scope, targets: [r.id], fallback: "已遣使赠予\(name(r.id)) 200 金") { await model.gift(scope.nation, to: r.id, gold: 200) }
-                            case "trade": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))签署通商协定") { await model.treaty(scope.nation, r.id, years: 10, kind: "trade") }
-                            case "defense": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结共同防御条约") { await model.treaty(scope.nation, r.id, years: 10, kind: "defense") }
-                            case "ultimatum": runQuick(scope: scope, targets: [r.id], fallback: "已向\(name(r.id))发出最后通牒") { await model.sendUltimatum(scope.nation, to: r.id, demand: "tribute") }
-                            case "covert": runQuick(scope: scope, targets: [r.id], fallback: "已派密使资助\(name(r.id))反对派") { await model.covertAction(scope.nation, target: r.id, kind: "fundRebels") }
-                            default: break
                             }
+                        )
+                        .overlay(alignment: .bottom) {
+                            if r.id != rows.last?.id { Divider2().allowsHitTesting(false) }
                         }
-                    )
-                    if r.id != rows.last?.id { Divider2() }
+                    }
                 }
             } else {
                 PanelPending(failed: failed) { attempt &+= 1 }

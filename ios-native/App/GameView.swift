@@ -1713,6 +1713,7 @@ private struct GameWorldPanelRouter: View {
         switch panel {
         case .editor:
             WorldEditorSheet(model: model, close: actions.closePage, takeShot: actions.mapShot)
+                .id(model.worldID)
         case .edicts:
             EdictSheet(model: model, say: actions.say)
         case .statistics:
@@ -1770,6 +1771,7 @@ private struct GameWorldPanelRouter: View {
                 say: actions.say,
                 close: actions.closePage
             )
+            .id(model.worldID)
         default:
             EmptyView()
         }

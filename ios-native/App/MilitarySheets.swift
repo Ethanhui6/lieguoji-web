@@ -14,15 +14,49 @@ struct MilitarySheet: View {
         var total: Int { armies + fleets }
     }
 
-    /// 统计全局仍在役的亲控陆军与亲控舰队，不受搜索或页签筛选影响，与 Core 的 releaseToAI(armyIds: []) 范围一致。
+    private struct Forces: Equatable {
+        let armies: [GameState.Army]
+        let fleets: [GameState.Fleet]
+    }
+    private struct Totals {
+        let land: Int
+        let activeFleets: [GameState.Fleet]
+        let manual: ManualCounts
+
+        /// 在役与亲控同时清点，范围始终与全军交还一致，不随页签与搜索缩小。
+        init(_ forces: Forces) {
+            var count = 0, controlled = 0
+            for army in forces.armies where army.troops > 0 && army.status != "destroyed" {
+                count += 1
+                if army.manual { controlled += 1 }
+            }
+            land = count
+            var fleetCount = 0
+            activeFleets = forces.fleets.filter { fleet in
+                guard fleet.status != "lost", fleet.ships > 0 else { return false }
+                if fleet.manual { fleetCount += 1 }
+                return true
+            }
+            manual = ManualCounts(armies: controlled, fleets: fleetCount)
+        }
+    }
+    private struct GeneralsRead: Equatable {
+        let world: UUID
+        let epoch: Int
+        let month: Int
+        let edit: UInt64
+    }
+
+    private static var entry: (tab: String, scope: String) {
+        let target = tourFilter ?? openOn ?? "overview"
+        switch target {
+        case "all", "battle", "manual": return ("land", target)
+        default: return (target, "all")
+        }
+    }
+
     static func manualCounts(in state: GameState) -> ManualCounts {
-        let armies = state.armies.reduce(into: 0) { count, army in
-            if army.manual, army.troops > 0, army.status != "destroyed" { count += 1 }
-        }
-        let fleets = (state.fleets ?? []).reduce(into: 0) { count, fleet in
-            if fleet.manual, fleet.ships > 0, fleet.status != "lost" { count += 1 }
-        }
-        return ManualCounts(armies: armies, fleets: fleets)
+        Totals(Forces(armies: state.armies, fleets: state.fleets ?? [])).manual
     }
 
     static func manualSummary(_ counts: ManualCounts) -> String {
@@ -47,12 +81,15 @@ struct MilitarySheet: View {
     }
 
     /// The page opens on 军情, the war room at a glance (MilitaryOverview).
-    @State private var filter = "overview"
-    @State private var landScope = "all"
+    @State private var filter = MilitarySheet.entry.tab
+    @State private var landScope = MilitarySheet.entry.scope
+    @State private var forceTotals = PanelReading<Forces, Totals>()
+    @Environment(\.drawerSettled) private var drawerSettled
     @Environment(\.dynamicTypeSize) private var rosterTypeSize
     @State private var landSearch = ""
     /// 名将谱, reread each month of the game.
     @State private var generals: [GeneralEntry] = []
+    @State private var generalsSource: GeneralsRead?
     @State private var released: String?
     @State private var navyDoctrineNotice: NavalDoctrineNotice?
     @State private var navyDoctrineNation: Int = -1
@@ -71,6 +108,7 @@ struct MilitarySheet: View {
 
     private func resetForWorldChange() {
         generals = []
+        generalsSource = nil
         released = nil
         navyDoctrineNotice = nil
         handBackToken = nil
@@ -186,8 +224,7 @@ struct MilitarySheet: View {
         .accessibilityHint(front.canWatch ? "在地图查看这场海战的最新位置" : "暂时无法确认位置")
     }
 
-    @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState) -> some View {
-        let active = NavalDoctrineCard.liveActiveFleets(in: state)
+    @ViewBuilder private func fleetRoster(_ map: WorldMap, _ state: GameState, active: [GameState.Fleet]) -> some View {
         if active.isEmpty {
             Text("天下尚无现役水师舰队").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
         } else {
@@ -352,12 +389,17 @@ struct MilitarySheet: View {
     }
     var body: some View {
         if let map = model.map, let state = model.state {
+            let forces = Forces(armies: state.armies, fleets: state.fleets ?? [])
+            let totals = forceTotals.read(forces) { Totals(forces) }
+            let generalsRead = drawerSettled && filter == "overview"
+                ? GeneralsRead(world: model.worldID, epoch: model.worldEpoch, month: model.panelReadDay / 30,
+                               edit: model.panelEditRevision) : nil
             let roster = Self.roster(map, state, includeLand: filter == "land", scope: landScope, search: landSearch)
             let byNation = roster.nations
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    let landCount = state.armies.reduce(0) { $0 + ($1.troops > 0 && $1.status != "destroyed" ? 1 : 0) }
-                    let seaCount = NavalDoctrineCard.liveActiveFleets(in: state).count
+                    let landCount = totals.land
+                    let seaCount = totals.activeFleets.count
                     SheetHeader(title: "军事", subtitle: "\(landCount) 支陆军" + (seaCount == 0 ? "" : " · \(seaCount) 支水师舰队"), seal: "军")
                     ChipPicker(items: [("overview", "军情"), ("wars", "战局"), ("land", "陆军"), ("navy", "水师")], selection: $filter)
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -367,13 +409,10 @@ struct MilitarySheet: View {
                         LedgerSearch(prompt: "搜军名、将领、国家或驻地", query: $landSearch, count: roster.hits)
                     }
                     // 全军交 AI: every army and fleet the player commands goes back to the war council.
-                    let manual = Self.manualCounts(in: state)
+                    let manual = totals.manual
                     if manual.total > 0 {
                         manualControlBar(manual)
                     }
-                    let currentNavyNation = filter == "navy"
-                        ? NavalDoctrineCard.effectiveNation(in: state, selected: navyDoctrineNation)
-                        : nil
                     if let released {
                         Text(released)
                             .font(Theme.label)
@@ -385,7 +424,7 @@ struct MilitarySheet: View {
                               filter == "navy",
                               notice.world == model.worldID,
                               notice.epoch == model.worldEpoch,
-                              notice.nation == currentNavyNation {
+                              notice.nation == NavalDoctrineCard.effectiveNation(in: state, selected: navyDoctrineNation) {
                         Text(notice.text)
                             .font(Theme.label)
                             .foregroundStyle(notice.isError ? Theme.seal : Theme.jade)
@@ -399,7 +438,7 @@ struct MilitarySheet: View {
                             state: state,
                             select: select,
                             flyTo: flyTo,
-                            generals: generals,
+                            generals: generalsSource?.world == model.worldID && generalsSource?.epoch == model.worldEpoch ? generals : [],
                             model: model,
                             onToast: { released = $0 },
                             onFocusProvince: { pIdx in
@@ -466,7 +505,7 @@ struct MilitarySheet: View {
                         }
                     }
                     if filter == "navy" {
-                        let activeFleets = NavalDoctrineCard.liveActiveFleets(in: state)
+                        let activeFleets = totals.activeFleets
                         let totalShips = activeFleets.reduce(0) { $0 + $1.ships }
                         let seaFronts = GameState.NavalFront.read(in: state)
                         let seaFights = seaFronts.count
@@ -519,7 +558,7 @@ struct MilitarySheet: View {
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
                     }
-                    if filter == "navy" { fleetRoster(map, state) }
+                    if filter == "navy" { fleetRoster(map, state, active: totals.activeFleets) }
                     if filter == "navy", let yards = state.yards, !yards.isEmpty {
                         SectionLabel("船坞建造队列")
                         Group2 {
@@ -541,14 +580,10 @@ struct MilitarySheet: View {
                 .padding(.bottom, 24)
             }
             .onAppear {
-                if let t = Self.tourFilter ?? Self.openOn {
-                    switch t {
-                    case "all", "battle", "manual":
-                        filter = "land"
-                        landScope = t
-                    default:
-                        filter = t
-                    }
+                if Self.tourFilter != nil || Self.openOn != nil {
+                    let target = Self.entry
+                    filter = target.tab
+                    landScope = target.scope
                     Self.openOn = nil
                 }
             }
@@ -565,12 +600,15 @@ struct MilitarySheet: View {
             .onChange(of: model.worldID) { _, _ in
                 resetForWorldChange()
             }
-            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(state.day / 30)") {
-                let world = model.worldID
-                let epoch = model.worldEpoch
+            .task(id: generalsRead) {
+                guard let request = generalsRead, request != generalsSource, !Task.isCancelled, filter == "overview",
+                      request.world == model.worldID, request.epoch == model.worldEpoch else { return }
                 let next = await model.generals()
-                guard !Task.isCancelled, world == model.worldID, epoch == model.worldEpoch else { return }
+                guard !Task.isCancelled, filter == "overview", request.month == model.panelReadDay / 30,
+                      request.edit == model.panelEditRevision,
+                      request.world == model.worldID, request.epoch == model.worldEpoch else { return }
                 generals = next
+                generalsSource = request
             }
         }
     }

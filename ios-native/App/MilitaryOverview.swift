@@ -28,8 +28,35 @@ struct MilitaryOverview: View {
     @State private var blockedNation: Int? = nil
     @State private var clashNation: Int? = nil
 
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var openedDetails = false
     @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
     @State private var groupsByArmy = PanelReading<[GameState.Army], [ArmyGroupRow]>()
+    @State private var powerRanking = PanelReading<NationRosterSource, [Int]>()
+    @State private var clashReport = PanelReading<ClashKey, ClashSummary>()
+    @State private var blockedReport = PanelReading<BlockedKey, BlockedSummary>()
+    @State private var siegeReport = PanelReading<SiegeKey, SiegeSummary>()
+
+    private struct ClashKey: Equatable {
+        let armies: [GameState.Army]
+        let contacts: [[Int]]?
+        let nationCount: Int
+        let nation: Int?
+    }
+    private struct BlockedKey: Equatable {
+        let armies: [GameState.Army]
+        let nationCount: Int
+        let nation: Int?
+        let scope: BlockedScope
+    }
+    private struct SiegeKey: Equatable {
+        let sieges: [GameState.Siege]
+        let owners: [Int]
+        let provinceCount: Int
+        let nationCount: Int
+        let nation: Int?
+    }
+
     struct Clash: Identifiable, Equatable {
         let id: String
         let first: Int
@@ -419,15 +446,36 @@ struct MilitaryOverview: View {
             .map { $0 }
     }
 
+    private func readClashes() -> ClashSummary {
+        let key = ClashKey(armies: state.armies, contacts: state.contacts,
+                           nationCount: state.nations.count, nation: clashNation)
+        return clashReport.read(key) { Self.summarizeClashes(in: state, nation: clashNation) }
+    }
+
+    private func readBlockedArmies() -> BlockedSummary {
+        let key = BlockedKey(armies: state.armies, nationCount: state.nations.count,
+                             nation: blockedNation, scope: blockedScope)
+        return blockedReport.read(key) { Self.summarizeBlockedArmies(in: state, nation: blockedNation, scope: blockedScope) }
+    }
+
+    private func readSieges() -> SiegeSummary {
+        let key = SiegeKey(sieges: state.sieges, owners: state.owners, provinceCount: map.meta.provinces.count,
+                           nationCount: state.nations.count, nation: siegeNation)
+        return siegeReport.read(key) { Self.sieges(in: state, provinceCount: key.provinceCount, nation: siegeNation) }
+    }
+
     var body: some View {
+        // 首屏的围城计数和方略控制直接可用。下方明细只延后首次入场，退场时保留原布局。
+        let showDetails = drawerSettled || openedDetails
         let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
         let powers = board.powers, kinds = board.kinds
-        let clashSummary = Self.summarizeClashes(in: state, nation: clashNation)
-        let blockedSummary = Self.summarizeBlockedArmies(in: state, nation: blockedNation, scope: blockedScope)
-        let siegeSummary = Self.sieges(in: state, provinceCount: map.meta.provinces.count, nation: siegeNation)
+        let clashSummary = showDetails ? readClashes() : nil
+        let blockedSummary = showDetails ? readBlockedArmies() : nil
+        let siegeSummary = readSieges()
         let strongest = board.strongest, troubled = board.troubled
         let counts = board.counts(besieged: siegeSummary.allCount)
-        let stratList = strategicPowers
+        let roster = NationRosterSource(nations: state.nations, metadata: map.meta.nations)
+        let stratList = powerRanking.read(roster) { strategicPowers }
         LazyVStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 ForEach(counts, id: \.0) { c in CountTile(title: c.title, value: c.value, hot: c.hot) }
@@ -541,7 +589,7 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            let groups = groupsByArmy.read(state.armies) { activeGroups }
+            let groups = showDetails ? groupsByArmy.read(state.armies) { activeGroups } : []
             if !groups.isEmpty {
                 SectionLabel("天下集团军群（同战区协同作战）")
                 Group2 {
@@ -568,7 +616,7 @@ struct MilitaryOverview: View {
 
             if siegeSummary.allCount > 0 { siegeSection(siegeSummary) }
 
-            if !clashSummary.clashes.isEmpty {
+            if let clashSummary, !clashSummary.clashes.isEmpty {
                 SectionLabel("两军交锋")
                 Group2 {
                     clashControls(clashSummary)
@@ -589,7 +637,7 @@ struct MilitaryOverview: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            if blockedSummary.total > 0 {
+            if let blockedSummary, blockedSummary.total > 0 {
                 SectionLabel("行程受阻 · \(blockedSummary.armies.count) 支 · \(Names.wan(blockedSummary.troops)) 人")
                 Group2 {
                     blockedControls(blockedSummary)
@@ -731,7 +779,10 @@ struct MilitaryOverview: View {
                 Text("天下无兵").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 22)
             }
         }
-        .onChange(of: clashSummary.activeNation) { _, live in
+        .onChange(of: drawerSettled, initial: true) { _, ready in
+            if ready { openedDetails = true }
+        }
+        .onChange(of: clashSummary?.activeNation) { _, live in
             if live == nil, clashNation != nil {
                 clashNation = nil
                 visibleContacts = 5
@@ -746,18 +797,18 @@ struct MilitaryOverview: View {
         .onChange(of: siegeSummary.items.count <= 6) { _, small in
             if small { visibleSieges = 6 }
         }
-        .onChange(of: blockedSummary.activeNation) { _, live in
+        .onChange(of: blockedSummary?.activeNation) { _, live in
             if live == nil { blockedNation = nil }
             visibleBlocked = 5
         }
-        .onChange(of: blockedSummary.total == 0) { _, empty in
+        .onChange(of: blockedSummary?.total == 0) { _, empty in
             if empty {
                 blockedNation = nil
                 blockedScope = .all
                 visibleBlocked = 5
             }
         }
-        .onChange(of: blockedSummary.armies.count <= 5) { _, compact in
+        .onChange(of: (blockedSummary?.armies.count ?? 0) <= 5) { _, compact in
             if compact && visibleBlocked != 5 {
                 visibleBlocked = 5
             }

@@ -1080,6 +1080,8 @@ struct WorldSettings: Decodable {
     let vassals: Bool?
     var globalAutoGovern: Bool? = nil
     var rebelMode: String? = nil
+    var abandon: Bool? = nil
+    var noAssist: Bool? = nil
 }
 
 /// The original's world AI and rule settings as an imperial edict: each change is proclaimed.

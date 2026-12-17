@@ -430,9 +430,12 @@ import LieguojiCore
             selectionRTS.reset()
             bannerToast.reset()
             mapOverlay.reset()
+            resetEditorContent()
+            let id = worldID, epoch = worldEpoch
             Task { [weak self] in
-                guard let self else { return }
+                guard let self, self.worldID == id, self.worldEpoch == epoch else { return }
                 await self.refreshCustom()
+                guard self.worldID == id, self.worldEpoch == epoch else { return }
                 self.loadCheckpoints()
             }
         }
@@ -2905,6 +2908,9 @@ import LieguojiCore
     var lastStrategicFlowRefreshAt: TimeInterval = 0
 
     // MARK: - 隔离状态代理（由 GameModel+MapOverlayAndActions.swift 扩展方法读写，迁入 @Observable MapOverlayStore）
+    var editorReads = EditorReadPolicy()
+    var editorPending: [EditorReadPolicy.Part: EditorReadPolicy.Ticket] = [:]
+    var editorLoaded: Set<EditorReadPolicy.Part> = []
     var customImages: [MapImage] {
         get { mapOverlay.customImages }
         set { mapOverlay.customImages = newValue }

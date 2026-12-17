@@ -1440,7 +1440,10 @@ enum ShotTour {
         let before = await model.native.save()
         if let before { try? before.write(to: dir.appendingPathComponent("ci-panel-world.lgj"), options: .atomic) }
         let scenes: [(String, Panel)] = [("nation", .nation(0)), ("province", .province(0)),
-                                         ("army", .army(0)), ("ranking", .statistics)]
+                                         ("army", .army(0)), ("ranking", .statistics),
+                                         ("nations", .nations), ("military", .military),
+                                         ("diplomacy", .diplomacy), ("chronicle", .chronicle),
+                                         ("menu", .menu), ("edicts", .edicts), ("editor", .editor)]
         var rows = [[String: Any]]()
         let meter = HitchMeter()
         for (name, panel) in scenes {

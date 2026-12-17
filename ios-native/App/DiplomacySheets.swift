@@ -127,6 +127,8 @@ struct DiplomacyOverviewView: View {
 
 struct DiplomacySheet: View {
     @ObservedObject var model: GameModel
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var livingRoster = PanelReading<NationRosterSource, [Int]>()
     let say: (String) -> Void
     /// 联动: the camera to a state's capital, its page, the wars (军事 › 战局) and its records (纪事).
     var fly: (Int) -> Void = { _ in }
@@ -153,6 +155,13 @@ struct DiplomacySheet: View {
         let nation: Int
     }
 
+    private struct PairRead: Equatable {
+        let key: PairInfoKey
+        let month: Int
+        let attempt: Int
+        let edit: UInt64
+    }
+
     private struct EnvoyPair: Equatable {
         let source: Int
         let target: Int
@@ -170,13 +179,16 @@ struct DiplomacySheet: View {
         }
     }
 
-    private static func aliveNations(in state: GameState, map: WorldMap) -> [Int] {
-        state.nations.indices
-            .filter {
-                state.nations[$0].alive
-                    && MilitaryOverview.resolvedNationName($0, state: state, map: map) != nil
-            }
-            .sorted { state.nations[$0].provinces != state.nations[$1].provinces ? state.nations[$0].provinces > state.nations[$1].provinces : $0 < $1 }
+    private func aliveNations(in state: GameState, map: WorldMap) -> [Int] {
+        let source = NationRosterSource(nations: state.nations, metadata: map.meta.nations)
+        return livingRoster.read(source) {
+            state.nations.indices
+                .filter {
+                    state.nations[$0].alive
+                        && MilitaryOverview.resolvedNationName($0, state: state, map: map) != nil
+                }
+                .sorted { state.nations[$0].provinces != state.nations[$1].provinces ? state.nations[$0].provinces > state.nations[$1].provinces : $0 < $1 }
+        }
     }
 
     private static func areOpposed(_ a: Int, _ b: Int, in state: GameState) -> Bool {
@@ -226,7 +238,7 @@ struct DiplomacySheet: View {
                 guard pendingAction == token, model.worldID == world.id, model.worldEpoch == world.epoch,
                       let live = model.state, let map = model.map else { return false }
                 if war != nil { return tab == "wars" }
-                return tab == "actions" && resolvedPair(in: Self.aliveNations(in: live, map: map)) == pair
+                return tab == "actions" && resolvedPair(in: aliveNations(in: live, map: map)) == pair
             }
             guard stillSelected(), let state = model.state else { return }
             let source = pair.source, target = pair.target
@@ -259,9 +271,13 @@ struct DiplomacySheet: View {
 
     var body: some View {
         if let map = model.map, let state = model.state {
-            let alive = Self.aliveNations(in: state, map: map)
+            let alive = aliveNations(in: state, map: map)
             let pair = resolvedPair(in: alive)
             let worldKey = WorldKey(id: model.worldID, epoch: model.worldEpoch)
+            let read = drawerSettled && tab == "actions" && pair.source >= 0 && pair.target >= 0 && pendingAction == nil
+                ? PairRead(key: PairInfoKey(world: worldKey.id, epoch: worldKey.epoch, nation: pair.source),
+                           month: model.panelReadDay / 30, attempt: pairRefreshNonce, edit: model.panelEditRevision)
+                : nil
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     SheetHeader(title: "外交", subtitle: state.wars.isEmpty ? "四海承平 · 邦交纵横" : "\(state.wars.count) 场战争进行中 · \(alive.count) 国存世", seal: "盟")
@@ -307,17 +323,19 @@ struct DiplomacySheet: View {
                     resetForWorldChange(alive: alive)
                 }
             }
-            .task(id: "\(model.worldID)-\(model.worldEpoch)-\(tab)-\(pair.source)-\(state.day / 30)-\(pairRefreshNonce)") {
-                guard tab == "actions", alive.contains(pair.source) else { return }
-                let key = PairInfoKey(world: model.worldID, epoch: model.worldEpoch, nation: pair.source)
-                let fetched = await model.diplomacyInfo(pair.source)
+            .task(id: read) {
+                guard let read, !Task.isCancelled, tab == "actions", pendingAction == nil,
+                      model.worldID == read.key.world, model.worldEpoch == read.key.epoch else { return }
+                let key = read.key
+                let fetched = await model.diplomacyInfo(key.nation)
                 guard !Task.isCancelled,
                       model.worldID == key.world,
                       model.worldEpoch == key.epoch,
-                      tab == "actions",
+                      tab == "actions", pendingAction == nil, pairRefreshNonce == read.attempt,
+                      model.panelReadDay / 30 == read.month, model.panelEditRevision == read.edit,
                       let liveState = model.state,
                       let liveMap = model.map else { return }
-                let livePair = resolvedPair(in: Self.aliveNations(in: liveState, map: liveMap))
+                let livePair = resolvedPair(in: aliveNations(in: liveState, map: liveMap))
                 guard livePair.source == key.nation else { return }
                 pairInfo = fetched
                 pairInfoKey = fetched == nil ? nil : key

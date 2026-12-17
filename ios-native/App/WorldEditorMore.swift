@@ -4,6 +4,8 @@ import LieguojiCore
 
 /// 无主之地、行政区、家族封地、世界开关 — the rest of the world editor's land tools.
 struct EditorLandTab: View {
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var generation = 0
     @ObservedObject var model: GameModel
     let begin: (String, @escaping (Int) async -> String?) -> Void
     let say: (String?, String) -> Void
@@ -19,7 +21,28 @@ struct EditorLandTab: View {
     @State private var extras = GameModel.MapExtras()
 
     private func reload() async {
-        districts = await model.districtList(); families = await model.familyList(); extras = await model.mapExtras()
+        generation &+= 1
+        let request = generation, world = model.worldID, epoch = model.worldEpoch
+        func current() -> Bool {
+            !Task.isCancelled && request == generation && world == model.worldID && epoch == model.worldEpoch
+        }
+        guard current() else { return }
+        let rules = await model.worldSettings()
+        guard current() else { return }
+        if let abandon = rules?.abandon, let noAssist = rules?.noAssist {
+            extras = GameModel.MapExtras(abandon: abandon, noAssist: noAssist)
+        } else {
+            // Older remote hosts only return the two switches with the map artwork.
+            let legacy = await model.mapExtras()
+            guard current() else { return }
+            extras = GameModel.MapExtras(abandon: legacy.abandon, noAssist: legacy.noAssist)
+        }
+        let regions = await model.districtList()
+        guard current() else { return }
+        districts = regions
+        let houses = await model.familyList()
+        guard current() else { return }
+        families = houses
     }
     var body: some View {
         let provinceCount = model.map?.meta.provinces.count ?? 0
@@ -114,9 +137,10 @@ struct EditorLandTab: View {
                 Divider2()
                 PaperSwitch(title: "协助盟友占领土地", on: Binding(get: { !(extras.noAssist ?? false) }, set: { v in extras.noAssist = !v; Task { say(await model.setWorld("noAssist", v ? 0 : 1), v ? "已开启" : "已关闭") } }))
             }
+            .disabled(extras.abandon == nil || extras.noAssist == nil)
             .padding(.horizontal, Theme.Layout.pageInset)
         }
-        .task { await reload() }
+        .task(id: drawerSettled) { if drawerSettled { await reload() } }
         .sheet(item: $choice) { c in EditorChoiceList(title: c.title, items: c.items) { choice = nil } }
     }
 }
@@ -149,6 +173,8 @@ struct EditorChoiceList: View {
 
 /// 同盟编辑: name, colour, members, unbreakable.
 struct EditorAllianceTab: View {
+    @Environment(\.drawerSettled) private var drawerSettled
+    @State private var generation = 0
     @ObservedObject var model: GameModel
     let say: (String?, String) -> Void
     @State private var list: [GameModel.AllianceRow] = []
@@ -157,7 +183,13 @@ struct EditorAllianceTab: View {
     @State private var color = Theme.ink2
     @State private var picking = false
     @State private var target = -1
-    private func reload() async { list = await model.allianceList() }
+    private func reload() async {
+        generation &+= 1
+        let request = generation, world = model.worldID, epoch = model.worldEpoch
+        let rows = await model.allianceList()
+        guard !Task.isCancelled, generation == request, world == model.worldID, epoch == model.worldEpoch else { return }
+        list = rows
+    }
     var body: some View {
         LazyVStack(spacing: 14) {
             if list.isEmpty { Text("天下暂无同盟").font(Theme.body).foregroundStyle(Theme.ink2).padding(30) }
@@ -201,7 +233,7 @@ struct EditorAllianceTab: View {
                 }
             }
         }
-        .task { await reload() }
+        .task(id: drawerSettled) { if drawerSettled { await reload() } }
         .sheet(isPresented: $picking) {
             if let map = model.map, let state = model.state, let id = open, let a = list.first(where: { $0.id == id }) {
                 ScrollView {
@@ -289,18 +321,18 @@ struct EditorMapTab: View {
             quickSection("河流") {
                 editorToolGrid(columns: 2) {
                     editorToolButton("手绘河流", glyph: .lake) { drawRiver() }
-                    editorToolButton("清除手绘", glyph: .trash, destructive: true) { Task { let e = await model.edit("clearMapRivers", [:]); await model.refreshCustom(); say(e, "手绘河流已清除") } }
+                    editorToolButton("清除手绘", glyph: .trash, destructive: true) { Task { let e = await model.edit("clearMapRivers", [:]); await model.refreshEditorPart(.artwork); say(e, "手绘河流已清除") } }
                 }
             }
             quickSection("地名") {
                 editorToolGrid(columns: 2) {
-                    editorToolButton("按文化重命名", glyph: .culture) { Task { let e = await model.edit("renameAllByCulture", [:]); await model.refreshCustom(); say(e, "全部城市已按文化重命名") } }
+                    editorToolButton("按文化重命名", glyph: .culture) { Task { let e = await model.edit("renameAllByCulture", [:]); await model.refreshPlaceNames(); say(e, "全部城市已按文化重命名") } }
                     editorToolButton("随机一州改名", glyph: .refresh) {
                         let c = model.controller
                         c.pickPrompt = "点选要随机改名的州郡"
                         c.onPick = { p in
                             c.pickPrompt = nil; c.onPick = nil
-                            Task { let e = await model.edit("randomProvinceName", ["province": p]); await model.refreshCustom(); say(e, "地名已更改") }
+                            Task { let e = await model.edit("randomProvinceName", ["province": p]); await model.refreshPlaceNames(); say(e, "地名已更改") }
                         }
                         close()
                     }
@@ -320,7 +352,7 @@ struct EditorMapTab: View {
                     quickTile(imageId >= 0 ? "移到新位置" : "点地图放置", "mappin.and.ellipse") { place() }
                     if imageId >= 0 {
                         quickTile("保存修改", "checkmark.seal") { save(x: imageX, y: imageY) }
-                        quickTile("删除", "trash", destructive: true) { let id = imageId; Task { let e = await model.edit("removeMapImage", ["id": id]); await model.refreshCustom(); say(e, "图片已删除"); imageId = -1 } }
+                        quickTile("删除", "trash", destructive: true) { let id = imageId; Task { let e = await model.edit("removeMapImage", ["id": id]); await model.refreshEditorPart(.artwork); say(e, "图片已删除"); imageId = -1 } }
                     }
                 }
             }

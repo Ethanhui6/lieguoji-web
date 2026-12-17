@@ -31,7 +31,7 @@ struct MenuSheet: View {
     @State private var uploadingCloud = false
     var body: some View {
         ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 14) {
             SheetHeader(title: "菜单", subtitle: AppVersion.text, seal: "典")
             AtlasSegmentBar(
                 items: [

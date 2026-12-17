@@ -3335,6 +3335,12 @@ public enum HistoricalEvents {
             if ArmyOrders.issue(r, aid, .move(province: destIdx, retreat: false), space: space, here: current[aid],
                                 coordinatedReason: revised ? reason : nil, assignment: revised ? "guarding" : nil) {
                 registerCampaignOrder(r, armyId: aid, targetProvinceId: destPid, untilDay: day + lockDays, amphibious: false, role: "reinforce")
+                // Mobilization may also intend a counterattack on an already hostile city.
+                let order = r.regimes.campaignOrders[aid]
+                if order.targetId.optionalString == destPid, order.role.optionalString == "reinforce",
+                   RunWindow.access(r, nid, destProv.fieldString("controller")) {
+                    order.reliefWasFriendly = JS(true)
+                }
                 if !revised && !r.armyAutonomy.isNull {
                     if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
                     r.armyAutonomy.armies[aid].targetId = JS(destPid)

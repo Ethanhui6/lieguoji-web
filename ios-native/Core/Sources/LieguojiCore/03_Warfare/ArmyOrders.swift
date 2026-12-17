@@ -229,17 +229,37 @@ public enum ArmyOrders {
     }
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
-    struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
+    struct Geography {
+        let cellFeature: [Int]
+        let coasts: Set<Int>
+        let provinceFeature: [String: Int]
+        var landNeighbors: [[Int]]? = nil
+    }
     static var cache: (weakBridge: WeakBridge, value: Geography)?
     static func geography(_ r: JS, _ bridge: ForceBridge) -> Geography {
         let g = bridge.graph
         if let c = cache, c.weakBridge.ref === bridge { return c.value }
         var feature = [Int](repeating: -1, count: g.count), next = 0
+        // Province edges predate the optional inland-water mask. Reuse this
+        // one-time walk to keep only borders with at least one dry crossing.
+        let filterLakes = g.lakeSource != nil
+        var dry = [Set<Int>](repeating: [], count: filterLakes ? g.provinceNeighbors.count : 0)
         for start in 0..<g.count where feature[start] < 0 {
             feature[start] = next; var queue = [start], k = 0
             while k < queue.count {
                 let a = queue[k]; k += 1
-                for l in g.linkStart[a]..<g.linkStart[a + 1] { let b = g.linkTo[l]; if feature[b] < 0 && g.isSea(b) == g.isSea(start) && g.landLinkIsDry(l) { feature[b] = next; queue.append(b) } }
+                let p = Int(g.provinces[a])
+                for l in g.linkStart[a]..<g.linkStart[a + 1] {
+                    let b = g.linkTo[l]
+                    if filterLakes, dry.indices.contains(p) {
+                        let q = Int(g.provinces[b])
+                        if q != p, dry.indices.contains(q), g.landLinkIsDry(l) { dry[p].insert(q) }
+                    }
+                    if feature[b] < 0 && g.isSea(b) == g.isSea(start) && g.landLinkIsDry(l) {
+                        feature[b] = next
+                        queue.append(b)
+                    }
+                }
             }
             next += 1
         }
@@ -248,7 +268,8 @@ public enum ArmyOrders {
             if let cell = Armies.homeCells[p.id.asString].flatMap({ g.cell(id: $0) }), cell >= 0 && cell < feature.count { provinceFeature[p.id.asString] = feature[cell] }
             if g.byProvince.indices.contains(i), g.byProvince[i].contains(where: { c in (g.linkStart[c]..<g.linkStart[c + 1]).contains { g.isSea(g.linkTo[$0]) && g.mayBoard($0) } }) { coasts.insert(i) }
         }
-        let value = Geography(cellFeature: feature, coasts: coasts, provinceFeature: provinceFeature)
+        let value = Geography(cellFeature: feature, coasts: coasts, provinceFeature: provinceFeature,
+                              landNeighbors: filterLakes ? dry.map { $0.sorted() } : g.provinceNeighbors)
         cache = (WeakBridge(bridge), value)
         return value
     }
@@ -1561,9 +1582,44 @@ public enum ArmyOrders {
     static func index(_ r: JS, _ id: String) -> Int? { RunWindow.provinceIndexById(r)[id] }
 
     // MARK: The batch (army-batch47 consumeArmyBatch47, issueArmySelection47)
-    private static func landAssault(_ order: JS) -> Bool {
-        !order.isNull && !order.amphibious.isTruthy && !order.capturedHarbour.isTruthy
-            && order.passage.isNull && (order.role.optionalString ?? "assault") == "assault"
+    private static func landCampaign(_ order: JS) -> Bool {
+        guard !order.isNull, !order.amphibious.isTruthy, !order.capturedHarbour.isTruthy,
+              order.passage.isNull else { return false }
+        let role = order.role.optionalString ?? "assault"
+        return role == "assault" || role == "reinforce"
+    }
+
+    enum LandCampaignReview { case keep, markFriendly, lostRelief, neutral }
+
+    /// Old saves can call a deliberate counterattack "reinforce". A hostile
+    /// target alone is not evidence of a change since the order was issued.
+    static func reviewLandCampaign(role: String, wasFriendly: Bool, friendly: Bool, hostile: Bool) -> LandCampaignReview {
+        if friendly { return role == "reinforce" && !wasFriendly ? .markFriendly : .keep }
+        if role == "reinforce" && wasFriendly { return .lostRelief }
+        return hostile ? .keep : .neutral
+    }
+
+    /// The latest accepted receipt, rather than the display label alone, proves
+    /// that this exact march was a friendly relief. A new order replaces it.
+    private static func lostCouncilPost(_ r: JS, id: String, soa: WorldSoA) -> Int? {
+        let row = r.armyAutonomy.armies[id]
+        let decision = row.optFieldString("decision")
+        guard decision == "supporting" || decision == "guarding", r.regimes.campaignOrders[id].isNull,
+              let receipt = row.orderReceipts.asArray.last, let nation = receipt.reliefNation.optionalString,
+              let pid = receipt.targetId.optionalString, row.targetId.optionalString == pid,
+              let issued = row.issuedTick.safeOptionalInt, issued == receipt.tick.safeOptionalInt,
+              let p = soa.provIndex[pid], let ni = soa.nationIndex[nation] else { return nil }
+        let owner = Int(soa.provController[p])
+        if soa.hasAccess(ni, owner) || (soa.nationIds.indices.contains(owner) && RunWindow.access(r, nation, soa.nationIds[owner])) { return nil }
+        let lock = r.regimes.cmdLock[id]
+        if (lock.u.safeOptionalInt ?? 0) > r.world.day.asInt {
+            let rank = lock.a.safeOptionalInt
+            guard lock.t.safeOptionalInt == p,
+                  rank == UnifiedMilitaryDirector.OrderAuthority.tactical.rawValue ||
+                  (rank == UnifiedMilitaryDirector.OrderAuthority.emergency.rawValue && receipt.source.optionalString == "coordination")
+            else { return nil }
+        }
+        return p
     }
 
     /// Only protect the part already inside the destination cell, including
@@ -1662,9 +1718,13 @@ public enum ArmyOrders {
                         // Revisit only the matching campaign. A stale campaign must
                         // not supersede a newer destination or emergency order.
                         let lock = r.regimes.cmdLock[aid], order = r.regimes.campaignOrders[aid]
-                        guard lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue,
-                              landAssault(order), let target = order.targetId.optionalString,
-                              let index = fastSoA.provIndex[target], lock.t.safeOptionalInt == index else { continue }
+                        if lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.emergency.rawValue {
+                            guard lostCouncilPost(r, id: aid, soa: fastSoA) != nil else { continue }
+                        } else {
+                            guard lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue,
+                                  landCampaign(order), let target = order.targetId.optionalString,
+                                  let index = fastSoA.provIndex[target], lock.t.safeOptionalInt == index else { continue }
+                        }
                     }
                     if picked.insert(aid).inserted { selected.append(aid) }
                 }
@@ -1870,8 +1930,18 @@ public enum ArmyOrders {
         // three-day plan when a front opens, closes, or crosses the urgent siege threshold.
         func planSignature(_ n: String, _ foes: Set<String>, _ count: Int, _ troops: Double) -> String {
             let front = threats[n]?.sorted().map { (urgentSieges.contains($0) ? "!" : "") + String($0) }.joined(separator: ",") ?? ""
-            return [n, foes.sorted().joined(separator: ","), String(count), String(Self.warPlanTroopBand(troops)),
-                    String(nationCapProvIdx[n] ?? -1), front].joined(separator: "|")
+            var signature = [n, foes.sorted().joined(separator: ","), String(count), String(Self.warPlanTroopBand(troops)),
+                             String(nationCapProvIdx[n] ?? -1), front].joined(separator: "|")
+            // An ally can close the only approach without changing the number
+            // of provinces held. Only active relief plans need this input.
+            if !front.isEmpty, let ni = soaNationIdx[n] {
+                signature += "|r720:\(batchSoA.provControllerHash)"
+                let base = ni * batchSoA.wordStride
+                for offset in 0..<batchSoA.wordStride {
+                    signature += ":\(batchSoA.accessBits[base + offset])"
+                }
+            }
+            return signature
         }
         // v16.7.0 军机调度（多核确定性并行）：一次性批量筛出未命中 3 日缓存的交战国，单次构建纯值只读 CouncilContext 后通过 ParallelEngine 跨核并发解算！
         var plans = [String: [String: WarCouncil.Duty]]()
@@ -2108,6 +2178,14 @@ public enum ArmyOrders {
                 }
                 row.decision = JS(d); row.reason = JS(reason); row.nextTick = JS(tick + nationRetry)
                 if !clear { annotateOrder(row, tick: tick, reason: reason) }
+                if appRegimesEnabled, !clear, d == "supporting" || d == "guarding",
+                   row.issuedTick.safeOptionalInt == tick, let pid = row.targetId.optionalString,
+                   let p = provinceAt[pid], batchSoA.hasAccess(nationIdx, Int(soaProvCtrl[p])),
+                   let receipt = row.orderReceipts.asArray.last, receipt.action.optionalString == "move",
+                   receipt.targetId.optionalString == pid, receipt.tick.safeOptionalInt == tick,
+                   receipt.source.optionalString == "auto" || receipt.source.optionalString == "coordination" {
+                    receipt.reliefNation = JS(nation)
+                }
                 if let last = row.orderReceipts.asArray.last, last.tick.safeOptionalInt == tick,
                    last.action.optionalString == "hold", last.reason.isNull,
                    r.armyPositions.records[id].fieldString("status") == "halted" {
@@ -2183,17 +2261,25 @@ public enum ArmyOrders {
                         !OperationalAI.heldHarbour(r, cTargetPid, by: nation, soa: batchSoA)
                     // A separate war does not keep this front open. Only a land
                     // column free to manoeuvre can abandon the order here.
-                    let review = landAssault(camp) && aStatNow == "idle" && !isHeldNow
+                    let review = landCampaign(camp) && aStatNow == "idle" && !isHeldNow
                         && hereProvIdx >= 0 && hereProvIdx < pCount
                         && r.reorganization.active[id].isNull && r.regimes.manualOrders[id].isNull
                         && r.regimes.manualArmies[id].isNull && r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false
-                    let neutral = review && cTargetIdx.map {
-                        let owner = Int(soaProvCtrl[$0])
-                        return !batchSoA.hasAccess(nationIdx, owner) && !batchSoA.isAtWar(nationIdx, owner)
-                    } == true
+                    let outcome: LandCampaignReview
+                    if review, let index = cTargetIdx {
+                        let owner = Int(soaProvCtrl[index])
+                        let friendly = batchSoA.hasAccess(nationIdx, owner) ||
+                            (soaNationIds.indices.contains(owner) && RunWindow.access(r, nation, soaNationIds[owner]))
+                        outcome = reviewLandCampaign(role: cRole, wasFriendly: camp.reliefWasFriendly.isTruthy,
+                                                     friendly: friendly,
+                                                     hostile: batchSoA.isAtWar(nationIdx, owner))
+                        if outcome == .markFriendly { camp.reliefWasFriendly = JS(true) }
+                    } else { outcome = .keep }
+                    let lostRelief = outcome == .lostRelief
+                    let neutral = outcome == .neutral
                     let outOfSupply = review && (a.optFieldNumber("supplies") ?? 100) <= 0
                         && batchSoA.isAtWar(nationIdx, Int(soaProvCtrl[hereProvIdx]))
-                    if (neutral || outOfSupply), let cIdx = cTargetIdx {
+                    if (neutral || lostRelief || outOfSupply), let cIdx = cTargetIdx {
                         r.regimes.campaignOrders.delete(id)
                         let lock = r.regimes.cmdLock[id]
                         if lock.t.safeOptionalInt == cIdx,
@@ -2205,10 +2291,10 @@ public enum ArmyOrders {
                             row.nextTick = JS(tick)
                             row.stateLockUntilTick = JS(tick)
                         }
-                        if neutral && !outOfSupply, here.travel.fieldString("status") == "moving",
+                        if (neutral || lostRelief) && !outOfSupply, here.travel.fieldString("status") == "moving",
                            let city = g.targetCell(province: cIdx), bridge.travel(here.travel).nodes.last == city,
                            halt() {
-                            note("waiting", "原目标已不再交战，原地停军，重新核对通行权。", clear: true)
+                            note("waiting", lostRelief ? "受援城池已失守或不再准入，停军重议去向。" : "原目标已不再交战，原地停军，重新核对通行权。", clear: true)
                             continue
                         }
                         // A depleted column reaches the regular retreat check below.
@@ -2394,6 +2480,25 @@ public enum ArmyOrders {
                 note("busy", "正在实际交锋或整编，保留当前任务。"); continue
             }
             let ongoing = here.travel.fieldString("status") == "moving"
+            if originalTargets, ongoing, aStatus == "idle", hereProvIdx >= 0, hereProvIdx < pCount,
+               batchSoA.hasAccess(nationIdx, Int(soaProvCtrl[hereProvIdx])),
+               let lost = lostCouncilPost(r, id: id, soa: batchSoA),
+               row.orderReceipts.asArray.last?.reliefNation.optionalString == nation,
+               r.regimes.manualOrders[id].isNull, r.regimes.manualArmies[id].isNull,
+               r.regimes.armyWaypoints[id].optionalArray?.isEmpty != false,
+               let city = g.targetCell(province: lost), bridge.travel(here.travel).nodes.last == city {
+                // Keep the actual point on the road. The next review may authorize
+                // a counterattack, but a relief is not itself permission to attack.
+                let why = "受援城池已经失守或不再准入，停军重议去向。"
+                if issue(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx,
+                         bypassLock: true, coordinatedReason: why) {
+                    UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
+                    MarchProgress.forgetOrders(row)
+                    row.stateLockUntilTick = JS(tick)
+                    note("waiting", why, clear: true)
+                } else { row.nextTick = JS(tick + nationRetry) }
+                continue
+            }
             if originalTargets, ongoing, aStatus == "retreating" {
                 // A legal exit from a blocked province does not guarantee the old
                 // destination is still friendly. Require the same access as at rest.
@@ -2736,7 +2841,14 @@ public enum ArmyOrders {
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，留守都城。"); continue
                     }
-                    if !mineHere && !mineComing, hereProvIdx >= 0 && hereProvIdx < pCount && Int(soaProvCtrl[hereProvIdx]) == nationIdx,
+                    // Do not let the first army visited by the batch preempt the
+                    // council's nearer relief. A neighbouring threat with no
+                    // actual attack still uses the standing capital guard.
+                    let reliefAssigned = !mineHere && !mineComing && enemyAtIdx(ci) != nil &&
+                        plan(nation, enemySet).contains { aid, job in
+                            job == .defend(ci) && stateArmiesObj[aid].optFieldString("decision") != "no-route"
+                        }
+                    if !mineHere && !mineComing && !reliefAssigned, hereProvIdx >= 0 && hereProvIdx < pCount && Int(soaProvCtrl[hereProvIdx]) == nationIdx,
                        reason(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
                         guard issue(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                         row.targetId = JS(cap); row.campaignId = .null; row.issuedTick = JS(tick)

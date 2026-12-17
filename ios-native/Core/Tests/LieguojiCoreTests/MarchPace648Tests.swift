@@ -169,6 +169,40 @@ final class MarchPace648Tests: XCTestCase {
         XCTAssertTrue(r.armyAutonomy.armies[id].targetId.isNull)
     }
 
+    func testRelief720RechecksFriendlyOriginOfOrderBeforeStoppingAtLoss() throws {
+        let engine = try load(), r = engine.run
+        let (unit, id, goal, position) = try campaign(engine, neutral: false)
+        let bridge = try XCTUnwrap(Armies.bridge)
+        let start = try XCTUnwrap(r.world.provinces.asArray.first { $0.id.asString == unit.provinceId.asString })
+        start.controller = unit.nationId.clone()
+        unit.supplies = JS(100)
+        let city = r.world.provinces[goal], enemy = city.controller.clone()
+        let order = r.regimes.campaignOrders[id]
+        order.role = JS("reinforce")
+        let before = r.armyPositions.records[id].json
+        // An old, unmarked counterattack may intentionally head for an enemy city.
+        WorldSoA.clearSharedCache()
+        ArmyOrders.selection(r, [id])
+        XCTAssertEqual(r.armyPositions.records[id].json, before)
+        XCTAssertFalse(order.reliefWasFriendly.isTruthy)
+        city.controller = unit.nationId.clone()
+        WorldSoA.clearSharedCache()
+        ArmyOrders.selection(r, [id])
+        XCTAssertTrue(order.reliefWasFriendly.isTruthy)
+        XCTAssertEqual(r.armyPositions.records[id].json, before)
+        city.controller = enemy
+        WorldSoA.clearSharedCache()
+        r.armyBatch.lastTick = JS(r.clock.tick.asInt - 120)
+        XCTAssertTrue(ArmyOrders.issueBatch(r))
+        XCTAssertTrue(r.regimes.campaignOrders[id].isNull)
+        XCTAssertTrue(r.regimes.cmdLock[id].isNull)
+        let stopped = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(stopped.status, .halted)
+        XCTAssertEqual(bridge.graph.location(stopped).point, position)
+        XCTAssertTrue(r.armyAutonomy.armies[id].reason.asString.contains("失守"))
+        XCTAssertTrue(r.armyAutonomy.armies[id].targetId.isNull)
+    }
+
     func testEmptySupplyAllowsWithdrawalWithoutInterruptingManualOrders() throws {
         let engine = try load(), r = engine.run
         let (unit, id, _, position) = try campaign(engine, neutral: false)
@@ -187,6 +221,36 @@ final class MarchPace648Tests: XCTestCase {
         XCTAssertEqual(trip.status, .moving)
         let q = Int(bridge.graph.provinces[try XCTUnwrap(trip.nodes.last)])
         XCTAssertEqual(r.world.provinces[q].controller.asString, unit.nationId.asString)
+    }
+
+    func testRelief720OnlyItsOwnUrgentReceiptCanReleaseTheLock() throws {
+        let engine = try load(), r = engine.run
+        let (unit, id, goal, position) = try campaign(engine, neutral: false)
+        let bridge = try XCTUnwrap(Armies.bridge)
+        let start = try XCTUnwrap(r.world.provinces.asArray.first { $0.id.asString == unit.provinceId.asString })
+        start.controller = unit.nationId.clone()
+        unit.supplies = JS(100)
+        r.regimes.campaignOrders.delete(id)
+        WorldSoA.clearSharedCache()
+        let row = r.armyAutonomy.armies[id]
+        ArmyOrders.recordOrder(r, id, .move(province: goal, retreat: false), player: false, coordinated: true)
+        let receipt = try XCTUnwrap(row.orderReceipts.asArray.last)
+        row.decision = JS("supporting")
+        row.issuedTick = r.clock.tick.clone()
+        UnifiedMilitaryDirector.recordCommitment(r, armyId: id, targetProvinceIdx: goal, authority: .emergency,
+                                                 score: 88, commitDays: 3, day: r.world.day.asInt)
+        let before = r.armyPositions.records[id].json
+        r.armyBatch.lastTick = JS(r.clock.tick.asInt - 120)
+        XCTAssertFalse(ArmyOrders.issueBatch(r))
+        XCTAssertEqual(r.armyPositions.records[id].json, before)
+        receipt.reliefNation = unit.nationId.clone()
+        r.armyBatch.lastTick = JS(r.clock.tick.asInt - 120)
+        XCTAssertTrue(ArmyOrders.issueBatch(r))
+        XCTAssertTrue(r.regimes.cmdLock[id].isNull)
+        let stopped = bridge.travel(r.armyPositions.records[id])
+        XCTAssertEqual(stopped.status, .halted)
+        XCTAssertEqual(bridge.graph.location(stopped).point, position)
+        XCTAssertTrue(row.targetId.isNull)
     }
 
     func testStaleCampaignDoesNotReplaceEmergencyOrDifferentDestination() throws {

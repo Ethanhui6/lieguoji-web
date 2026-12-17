@@ -137,18 +137,27 @@ public enum WarCouncil {
     /// Fills the posts in order: the armies already bound for a post count first (up to what it needs),
     /// then the nearest free armies. Whatever is left joins the nearest attack.
     public static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post]) -> [String: Duty] {
+        assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack, reliefCosts: nil)
+    }
+
+    static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post],
+                       reliefCosts: ((Post, [Force]) -> [String: Double])?) -> [String: Duty] {
         var duties = [String: Duty]()
         // Do not spend a free reserve before a formation already in contact is counted.
         var free = forces.sorted { $0.movable != $1.movable ? !$0.movable : $0.id < $1.id }
         let contested = Set(defend.map(\.province))
 
-        func fill(_ post: Post, budget: inout Double, make: (Int) -> Duty) {
+        func fill(_ post: Post, budget: inout Double, routes: [String: Double]? = nil, make: (Int) -> Duty) {
             // Decide whether this post can be relieved before committing any marching armies.
             // Counting them first left an outmatched column assigned even when this check refused
             // the relief. Armies already engaged at the post keep their orders; they cannot leave.
             let committed = free.filter { !$0.movable && $0.target == post.province }
+            func available(_ f: Force) -> Bool {
+                if !f.movable { return f.target == post.province }
+                return routes == nil || routes?[f.id] != nil
+            }
             let reachable = free.reduce(0.0) { sum, f in
-                sum + (f.movable || f.target == post.province ? f.troops : 0)
+                sum + (available(f) ? f.troops : 0)
             }
             if !post.mustHold && reachable < post.need * 0.5 {
                 for f in committed { duties[f.id] = make(post.province) }
@@ -159,14 +168,14 @@ public enum WarCouncil {
             var have = 0.0
             var rest = [Force]()
             for f in free {
-                if f.target == post.province && have < post.need { have += f.troops; duties[f.id] = make(post.province) }
+                if f.target == post.province && have < post.need && available(f) { have += f.troops; duties[f.id] = make(post.province) }
                 else { rest.append(f) }
             }
             free = rest
             while have < post.need && budget > 0 {
                 var best = -1, bestDistance = Double.infinity
-                for (i, f) in free.enumerated() where f.movable {
-                    let d = distance(f, post)
+                for (i, f) in free.enumerated() where f.movable && available(f) {
+                    let d = routes?[f.id] ?? distance(f, post)
                     // A nearby unassigned reserve can fill a gap without exposing a second front.
                     let committedElsewhere = !post.mustHold && f.target.map { $0 != post.province && contested.contains($0) } == true
                     let cost = d * (committedElsewhere ? UnifiedMilitaryDirector.hysteresisRatio : 1)
@@ -190,7 +199,10 @@ public enum WarCouncil {
                 assignedTroops[post.province] = sum
             }
         }
-        for post in defend { fill(post, budget: &open) { .defend($0) } }
+        for post in defend where !free.isEmpty {
+            let routes = reliefCosts?(post, free)
+            fill(post, budget: &open, routes: routes) { .defend($0) }
+        }
         var reserve = holdBudget
         for post in hold { fill(post, budget: &reserve) { .hold($0) } }
         for post in attack { track(post, budget: &open) { .attack($0) } }
@@ -588,6 +600,74 @@ extension ArmyOrders {
                 theaterSuperForts: theaterSuperForts
             )
         }
+    }
+
+    /// One reverse search per threatened post, shared by all reserves. These are
+    /// province-level estimates. The actual order still needs a cell route and
+    /// eligible port, transport and escort if it crosses water.
+    static func reliefCosts(nation: String, enemies: Set<String>, context c: CouncilContext,
+                            post: WarCouncil.Post, forces: [WarCouncil.Force]) -> [String: Double] {
+        let edges = c.geo.landNeighbors ?? c.provNeighbors
+        let count = c.provIds.count
+        let goal = post.province
+        guard (0..<count).contains(goal), edges.indices.contains(goal) else { return [:] }
+        var result = [String: Double](minimumCapacity: forces.count)
+        var origins = Set<Int>()
+        var candidates = [WarCouncil.Force]()
+        for f in forces where f.movable {
+            // A verified journey ending at this city can already be at sea.
+            // A reserve across the strait without a route cannot fill a land gap.
+            if f.province == nil || (f.feature >= 0 && post.feature >= 0 && f.feature != post.feature) {
+                if f.target == goal, !f.still, !f.pledged { result[f.id] = WarCouncil.distance(f, post) }
+                continue
+            }
+            guard let p = f.province, (0..<count).contains(p), edges.indices.contains(p) else { continue }
+            if p == goal {
+                result[f.id] = WarCouncil.distance(f, post)
+            } else {
+                origins.insert(p)
+                candidates.append(f)
+            }
+        }
+        guard !origins.isEmpty else { return result }
+        var costs = [Double](repeating: .infinity, count: count)
+        var next = [Int](repeating: -1, count: count)
+        var heap = MinHeap()
+        costs[goal] = 0
+        heap.push(0, goal)
+        func penalty(_ p: Int) -> Double {
+            let terrain = c.provMountain[p] ? 1.85 : 1
+            guard p != goal, enemies.contains(c.provControllers[p]), c.provDefense[p] >= 4 else { return terrain }
+            return terrain * (1 + (c.provDefense[p].rounded() - 3) * 1.35)
+        }
+        while let (cost, p) = heap.pop() {
+            guard cost == costs[p] else { continue }
+            // Count a province once even when many armies start there. The last
+            // settled origin needs no outgoing edges. Closed corridors simply
+            // exhaust this component, never restart the search for each unit.
+            if origins.remove(p) != nil && origins.isEmpty { break }
+            // As in the travel graph, a column can exit a newly closed province.
+            // The same province cannot serve as a shortcut for another column.
+            let owner = c.provControllers[p]
+            guard c.hasAccess(nation, owner) || enemies.contains(owner) else { continue }
+            let to = c.provCenters[p], multiplier = penalty(p)
+            for q in edges[p] where (0..<count).contains(q) && edges.indices.contains(q) {
+                let from = c.provCenters[q]
+                let candidate = cost + jsHypot(to.x - from.x, to.y - from.y) * multiplier
+                if candidate < costs[q] {
+                    costs[q] = candidate
+                    next[q] = p
+                    heap.push(candidate, q)
+                }
+            }
+        }
+        for f in candidates {
+            guard let p = f.province, next[p] >= 0 else { continue }
+            let q = next[p], via = c.provCenters[q]
+            let approach = jsHypot(via.x - f.x, via.y - f.y) * penalty(q)
+            result[f.id] = max(WarCouncil.distance(f, post), approach + costs[q])
+        }
+        return result
     }
 
     /// v16.7.0 纯值只读战区军机规划（支持跨核并行）：含钳形合围突出部截断评分、多轴协调与跨海登陆统筹。
@@ -1043,7 +1123,11 @@ extension ArmyOrders {
         }
         let allHoldMode = attack.isEmpty && !holdOnlyEnemies.isEmpty
         let holdBudget = allHoldMode ? mine : (hasLandFront ? (mine * ((iq?.tier ?? 0) >= 1 ? 0.28 : 0.34)) : (mine * 0.14))
-        var duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack)
+        let routes: ((WarCouncil.Post, [WarCouncil.Force]) -> [String: Double])? = c.unitKindsEnabled ? { post, free in
+            reliefCosts(nation: nation, enemies: enemySet, context: c, post: post, forces: free)
+        } : nil
+        var duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget,
+                                       attack: attack, reliefCosts: routes)
         // v17.1.0 补给与士气休整意识：断粮（<26）或士气崩低（<26）的非交战主力暂停无脑冲锋，主动退回最近己方安全州休整补给！
         if c.unitKindsEnabled && !capitalInvaded && !owned.isEmpty {
             let safeFriendly = owned.filter { foes($0) <= 0 }

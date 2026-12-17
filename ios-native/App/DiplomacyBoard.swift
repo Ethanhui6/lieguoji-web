@@ -781,7 +781,7 @@ private struct RelationRow: View {
             Text(title).font(Theme.label)
                 .foregroundStyle(busy ? Theme.ink2 : filled ? Theme.onSemanticFill : color)
                 .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(height: 34)
+                .padding(.vertical, 8).frame(maxWidth: .infinity)
                 .background(busy ? Theme.wash : filled ? color : color.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(busy ? Theme.hairline : filled ? Color.clear : color.opacity(0.34), lineWidth: 0.8))
                 .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
@@ -823,7 +823,7 @@ struct LinkSeal: View {
             action()
         } label: {
             ArtEmblem(image: emblem, size: 20, fallback: fallback)
-                .frame(width: 28, height: 28)
+                .padding(4)
                 .background(color.opacity(0.09), in: Circle())
                 .overlay(Circle().stroke(color.opacity(0.26), lineWidth: 0.7))
                 .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)

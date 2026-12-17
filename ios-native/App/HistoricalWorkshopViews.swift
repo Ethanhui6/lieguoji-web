@@ -969,7 +969,7 @@ private struct HistoricalScenarioCard: View {
                         Text(frameToggleTitle)
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 9).frame(height: 28)
+                            .padding(.horizontal, 9).padding(.vertical, 6)
                             .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
                             .frame(minWidth: 44, minHeight: 44)

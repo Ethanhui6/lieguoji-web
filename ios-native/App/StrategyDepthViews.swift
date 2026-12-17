@@ -584,9 +584,9 @@ struct FleetShipyardPanel: View {
                 HStack {
                     Text("在本港自订新水师编成（1–8 艘）").font(Theme.caption).foregroundStyle(Theme.ink2)
                     Spacer()
-                    Text("共 \(newTotal) 艘 · \(newCost)金").font(Theme.caption).foregroundStyle(Theme.seal).monospacedDigit()
+                    Text("共 \(newTotal) 艘 · \(newCost)金").font(Theme.caption).foregroundStyle(Theme.seal).monospacedDigit().fixedSize()
                 }
-                HStack(spacing: 6) {
+                VStack(spacing: 4) {
                     miniShipCounter(label: "主力", count: $newHeavy, others: newLight + newGun)
                     miniShipCounter(label: "快舰", count: $newLight, others: newHeavy + newGun)
                     miniShipCounter(label: "炮舰", count: $newGun, others: newHeavy + newLight)
@@ -604,10 +604,10 @@ struct FleetShipyardPanel: View {
                 } label: {
                     HStack(spacing: 6) {
                         PhosphorIcon(glyph: .anchor, size: 14, weight: .light)
-                        Text("立项另建新舰队（主\(newHeavy)/快\(newLight)/炮\(newGun) · \(newCost)金）").font(Theme.label)
+                        Text("另建舰队（主\(newHeavy)/快\(newLight)/炮\(newGun) · \(newCost)金）").font(Theme.label).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(Theme.onAccent)
-                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                     .background(Theme.commandSurface, in: Capsule(style: .continuous))
                 }
                 .buttonStyle(PressStyle()).disabled(busy || portProvince < 0)
@@ -647,30 +647,34 @@ struct FleetShipyardPanel: View {
     }
 
     private func miniShipCounter(label: String, count: Binding<Int>, others: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(Theme.caption).foregroundStyle(Theme.ink2)
-            Spacer(minLength: 2)
+        HStack(spacing: 6) {
+            Text(label).font(Theme.label).foregroundStyle(Theme.ink)
+            Spacer(minLength: 4)
             Button {
                 GameFeel.shared.tap()
                 if count.wrappedValue > 0 && count.wrappedValue + others > 1 { count.wrappedValue -= 1 }
             } label: {
-                Text("−").font(Theme.label).foregroundStyle(Theme.ink)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.paperLight, in: Circle())
-                    .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                Text("−").font(Theme.section).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 11).padding(.vertical, 4)
+                    .background(Theme.paperLight, in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                    .contentShape(Rectangle())
             }.buttonStyle(.giltStandard)
-            Text("\(count.wrappedValue)").font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit().frame(minWidth: 14)
+            Text("\(count.wrappedValue)艘").font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit().frame(minWidth: 32)
             Button {
                 GameFeel.shared.tap()
                 if count.wrappedValue + others < 8 { count.wrappedValue += 1 }
             } label: {
-                Text("+").font(Theme.label).foregroundStyle(Theme.ink)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.paperLight, in: Circle())
-                    .overlay(Circle().stroke(Theme.hairline, lineWidth: 0.7))
+                Text("+").font(Theme.section).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 11).padding(.vertical, 4)
+                    .background(Theme.paperLight, in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                    .contentShape(Rectangle())
             }.buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 7).padding(.vertical, 6)
+        .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
         .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))

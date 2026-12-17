@@ -1584,6 +1584,7 @@ struct PaperSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
+    var minimumTrackWidth: CGFloat = 96
     var step: Double? = nil
     var onEditingChanged: ((Bool) -> Void)? = nil
     let format: (Double) -> String
@@ -1612,7 +1613,7 @@ struct PaperSlider: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 caption.fixedSize(horizontal: true, vertical: false)
-                track.frame(minWidth: 96)
+                track.frame(minWidth: minimumTrackWidth)
                 readout
             }
             VStack(spacing: 0) {
@@ -2033,27 +2034,27 @@ struct FloatingTacticalPill: View {
     @State private var dragOffset: CGSize = .zero
     @State private var dragging = false
 
-    private func anchor(in size: CGSize, safe: EdgeInsets) -> CGPoint {
+    private func anchor(in size: CGSize, safe: EdgeInsets) -> (CGPoint, Int) {
         let padX: CGFloat = landscape ? max(safe.leading + 76, 86) : Theme.Control.screenInset
         let trailPad: CGFloat = landscape ? max(safe.trailing + 16, 20) : Theme.Control.screenInset
         let topY: CGFloat = safe.top + (landscape ? 64 : 68)
         let botY: CGFloat = max(topY + 64, size.height - safe.bottom - (landscape ? 54 : 134))
-        let pillW: CGFloat = expanded ? 256 : Theme.Control.topHeight
+        let available = size.width - padX - trailPad
+        let columns = expanded ? (available >= 8 * GiltTokens.Space.minTouch + 12 ? 8 : 4) : 1
+        let pillW = CGFloat(columns) * GiltTokens.Space.minTouch + 12
         let leftX = padX + pillW / 2
         let rightX = max(leftX, size.width - trailPad - pillW / 2)
-        switch corner {
-        case .topLeading: return CGPoint(x: leftX, y: topY)
-        case .topTrailing: return CGPoint(x: rightX, y: topY)
-        case .bottomLeading: return CGPoint(x: leftX, y: botY)
-        case .bottomTrailing: return CGPoint(x: rightX, y: botY)
-        }
+        let leading = corner == .topLeading || corner == .bottomLeading
+        let top = corner == .topLeading || corner == .topTrailing
+        let extra = columns == 4 ? GiltTokens.Space.minTouch / 2 : 0
+        return (CGPoint(x: leading ? leftX : rightX, y: top ? topY + extra : botY - extra), columns)
     }
 
     var body: some View {
         GeometryReader { g in
             let wars = model.state?.wars.count ?? 0
-            let pos = anchor(in: g.size, safe: g.safeAreaInsets)
-            pillContent(wars: wars)
+            let (pos, columns) = anchor(in: g.size, safe: g.safeAreaInsets)
+            pillContent(wars: wars, columns: columns)
                 .gesture(dragGesture(pos: pos, size: g.size))
                 .position(x: pos.x + dragOffset.width, y: pos.y + dragOffset.height)
                 .animation(Motion.panel, value: expanded)
@@ -2062,22 +2063,24 @@ struct FloatingTacticalPill: View {
         .ignoresSafeArea()
     }
 
-    private func pillContent(wars: Int) -> some View {
+    private func pillContent(wars: Int, columns: Int) -> some View {
         let strokeColor = wars > 0 ? Theme.seal.opacity(0.4) : Theme.ink.opacity(0.16)
         let shadowColor = GiltTokens.Palette.mapScrim.opacity(dragging ? 0.30 : 0.18)
-        return HStack(spacing: 4) {
+        let shape = RoundedRectangle(cornerRadius: columns == 4 ? GiltTokens.Radius.hud : 28, style: .continuous)
+        let cell = GridItem(.fixed(GiltTokens.Space.minTouch), spacing: 0)
+        return LazyVGrid(columns: Array(repeating: cell, count: columns), spacing: 0) {
             toggleSealButton(wars: wars)
             if expanded {
                 expandedTools(wars: wars)
             }
         }
-        .padding(.horizontal, expanded ? 8 : 6).padding(.vertical, 6)
-        .background(Theme.paper2.opacity(0.96), in: Capsule())
-        .overlay(Capsule().strokeBorder(strokeColor, lineWidth: 0.9))
-        .overlay(Capsule().inset(by: 2.5).strokeBorder(Theme.seal.opacity(0.13), lineWidth: 0.5))
+        .frame(width: CGFloat(columns) * GiltTokens.Space.minTouch)
+        .padding(6)
+        .background(Theme.paper2.opacity(0.96), in: shape)
+        .overlay(shape.strokeBorder(strokeColor, lineWidth: 0.9))
         .shadow(color: shadowColor, radius: dragging ? 12 : 7, y: dragging ? 5 : 2.5)
         .scaleEffect(dragging ? 1.05 : 1.0)
-        .contentShape(Capsule())
+        .contentShape(Rectangle())
     }
 
     private func toggleSealButton(wars: Int) -> some View {
@@ -2098,14 +2101,15 @@ struct FloatingTacticalPill: View {
                         .offset(x: 5, y: -4)
                 }
             }
-            .frame(width: 30, height: 30)
+            .padding(6)
+            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)
     }
 
     @ViewBuilder
     private func expandedTools(wars: Int) -> some View {
-        Rectangle().fill(Theme.ink.opacity(0.14)).frame(width: 0.8, height: 18).padding(.horizontal, 2)
         pillButton(tint: Theme.seal) {
             if model.playing { model.pause() } else { model.play() }
         } content: {
@@ -2141,7 +2145,6 @@ struct FloatingTacticalPill: View {
             InkIcon(glyph: .locate, size: 14, weight: 1.75)
         }
         .accessibilityLabel("观战巡弋导演镜头")
-        Rectangle().fill(Theme.ink.opacity(0.14)).frame(width: 0.8, height: 18).padding(.horizontal, 1)
         pillButton(tint: Theme.ink2) {
             withAnimation(Motion.tap) { expanded = false }
             onHide()
@@ -2177,7 +2180,10 @@ struct FloatingTacticalPill: View {
             GameFeel.shared.tap()
             action()
         } label: {
-            content().foregroundStyle(tint).frame(width: 26, height: 28).contentShape(Rectangle())
+            content().foregroundStyle(tint)
+                .padding(.horizontal, 6).padding(.vertical, 6)
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }

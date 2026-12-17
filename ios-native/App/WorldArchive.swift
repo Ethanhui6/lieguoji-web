@@ -963,6 +963,15 @@ struct WorldArchiveSheet: View {
         }
     }
 
+    private func archiveTrashIcon(size: CGFloat) -> some View {
+        PhosphorIcon(glyph: .trash, size: size, weight: .light)
+            .foregroundStyle(Theme.ink2)
+            .padding((36 - size) / 2)
+            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+            .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
+    }
+
     private func localGridCard(_ w: ArchivedWorld) -> some View {
         Group2 {
             VStack(alignment: .leading, spacing: 10) {
@@ -994,10 +1003,7 @@ struct WorldArchiveSheet: View {
                 Spacer(minLength: 2)
                 HStack(spacing: 8) {
                     Button { burning = w } label: {
-                        PhosphorIcon(glyph: .trash, size: 14, weight: .light)
-                            .foregroundStyle(Theme.ink2)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        archiveTrashIcon(size: 14)
                     }
                     .buttonStyle(PressStyle())
                     EditorialTactileButton(title: "展卷", solid: true, compact: true, fullWidth: true) { open(w) }
@@ -1065,10 +1071,7 @@ struct WorldArchiveSheet: View {
                 Spacer(minLength: 2)
                 HStack(spacing: 8) {
                     Button { deletingCloud = c } label: {
-                        PhosphorIcon(glyph: .trash, size: 14, weight: .light)
-                            .foregroundStyle(Theme.ink2)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        archiveTrashIcon(size: 14)
                     }
                     .buttonStyle(PressStyle())
                     .disabled(cloudBusy)
@@ -1135,10 +1138,7 @@ struct WorldArchiveSheet: View {
                 }
                 Spacer(minLength: 8)
                 Button { burning = w } label: {
-                    PhosphorIcon(glyph: .trash, size: 15, weight: .light)
-                        .foregroundStyle(Theme.ink2)
-                        .frame(width: 36, height: 36)
-                        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    archiveTrashIcon(size: 15)
                 }
                 .buttonStyle(.giltSubtle)
                 EditorialTactileButton(title: "展卷", solid: true, compact: true) { open(w) }
@@ -1165,10 +1165,7 @@ struct WorldArchiveSheet: View {
                 }
                 Spacer(minLength: 6)
                 Button { deletingCloud = c } label: {
-                    PhosphorIcon(glyph: .trash, size: 15, weight: .light)
-                        .foregroundStyle(Theme.ink2)
-                        .frame(width: 36, height: 36)
-                        .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    archiveTrashIcon(size: 15)
                 }
                 .buttonStyle(.giltSubtle)
                 .disabled(cloudBusy)

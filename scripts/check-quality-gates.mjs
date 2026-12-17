@@ -30,7 +30,7 @@ const MAX_RAW_COLORS = args.has('--strict-colors')
 // v39.3.6 棘轮上限（只许降不许升：standaloneSysColors/overDetents/plainButtons 全部清零，inlineRgb 110→56）
 const MAX_INLINE_RGB_COLORS = 56;
 const MAX_STANDALONE_SYS_COLORS = 0;
-const MAX_SMALL_INTERACTIVE_FRAMES = 312;
+const MAX_SMALL_INTERACTIVE_FRAMES = 240;
 const MAX_OVER_DETENTS = 0;
 
 const errors = [];

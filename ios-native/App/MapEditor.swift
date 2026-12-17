@@ -2172,7 +2172,7 @@ private struct EditorTerrainDeck: View {
                         ForEach(MapEditor.Tool.allCases) { t in brushTile(t, width: 52, height: 42) }
                     }
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 0) {
                     ForEach(Self.brushPresets) { preset in sizePresetButton(preset) }
                     Spacer(minLength: 4)
                     Button { editor.toProvinces() } label: {
@@ -2180,8 +2180,9 @@ private struct EditorTerrainDeck: View {
                             InkIcon(glyph: .region, size: 13.5).foregroundStyle(Theme.onAccent)
                             Text("分州郡").font(Theme.label).foregroundStyle(Theme.onAccent)
                         }
-                        .padding(.horizontal, 14).frame(height: 32)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
                         .background(Theme.commandSurface, in: Capsule())
+                        .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                     .disabled(editor.landShare < 0.03).opacity(editor.landShare < 0.03 ? 0.5 : 1)
@@ -2207,20 +2208,24 @@ private struct EditorTerrainDeck: View {
                                     Text(ft.title)
                                         .font(Theme.caption)
                                         .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                        .padding(.horizontal, 10).frame(height: 28)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
                                         .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: Capsule())
                                         .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                        .frame(minHeight: GiltTokens.Space.minTouch)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
                             }
                         }
                     }
                 } else {
-                    HStack(spacing: 8) {
-                        PaperSlider(title: "笔刷", value: $editor.radius, range: 4...110) { "\(Int($0))" }
-                        HStack(spacing: 4) {
-                            ForEach(Self.brushPresets) { preset in sizePresetButton(preset) }
-                        }
+                    let slider = PaperSlider(title: "笔刷", value: $editor.radius, range: 4...110, minimumTrackWidth: 155) { "\(Int($0))" }
+                    let presets = HStack(spacing: 0) {
+                        ForEach(Self.brushPresets) { preset in sizePresetButton(preset) }
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { slider.frame(minWidth: 155); presets }
+                        VStack(spacing: 0) { slider; presets }
                     }
                 }
 
@@ -2261,7 +2266,7 @@ private struct EditorTerrainDeck: View {
                                     .foregroundStyle(Theme.ink2)
                                     .rotationEffect(.degrees(showBrushDetail ? 180 : 0))
                             }
-                            .frame(height: 28).contentShape(Rectangle())
+                            .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                         }
                         .buttonStyle(.giltStandard)
 
@@ -2291,15 +2296,18 @@ private struct EditorTerrainDeck: View {
 
     private func sizePresetButton(_ preset: BrushPreset) -> some View {
         let near = abs(editor.radius - preset.radius) <= 6
-        return Button(preset.label) {
+        return Button {
             GameFeel.shared.tap()
             withAnimation(Motion.tap) { editor.radius = preset.radius }
+        } label: {
+            Text(preset.label).font(Theme.caption)
+                .foregroundStyle(near ? Theme.tealInk : Theme.ink)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(near ? Theme.mark : Theme.paperLight, in: Circle())
+                .overlay(Circle().stroke(near ? Theme.goldRim : Theme.line))
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
-        .font(Theme.caption)
-        .foregroundStyle(near ? Theme.tealInk : Theme.ink)
-        .frame(width: 28, height: 28)
-        .background(near ? Theme.mark : Theme.paperLight, in: Circle())
-        .overlay(Circle().stroke(near ? Theme.goldRim : Theme.line))
         .buttonStyle(PressStyle())
     }
 
@@ -2331,6 +2339,7 @@ private struct EditorTerrainDeck: View {
                 }
             }
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+            .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }
@@ -2342,9 +2351,11 @@ private struct EditorTerrainDeck: View {
                 InkIcon(glyph: glyph, size: 13).foregroundStyle(solid ? Theme.tealInk : Theme.ink2)
                 Text(title).font(Theme.caption).foregroundStyle(solid ? Theme.tealInk : Theme.ink).lineLimit(1)
             }
-            .padding(.horizontal, 10).frame(height: 30)
+            .padding(.horizontal, 10).padding(.vertical, 6)
             .background(solid ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(solid ? Theme.gold.opacity(0.45) : Theme.hairline, lineWidth: solid ? 0.9 : 0.65))
+            .frame(minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }
@@ -2364,35 +2375,37 @@ private struct EditorProvinceDeck: View {
     var body: some View {
         VStack(spacing: 10) {
             // 顶部模式切换 + 快捷开局（零拥挤、绝不与底部操作重叠）
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                HStack(spacing: 0) {
                     ForEach(MapEditor.ProvinceMode.allCases) { m in
                         let on = editor.provinceMode == m
                         Button { editor.setProvinceMode(m) } label: {
-                            Text(m.rawValue)
+                            Text(m.rawValue).lineLimit(1).minimumScaleFactor(0.85)
                                 .font(Theme.label)
                                 .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                .padding(.horizontal, 12).frame(height: 30)
+                                .padding(.horizontal, 6).padding(.vertical, 6)
                                 .background(on ? Theme.mark : Color.clear, in: Capsule())
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.giltStandard)
                     }
                 }
-                .padding(3)
-                .background(Theme.wash.opacity(0.6), in: Capsule())
-                .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
+                .background { Capsule().fill(Theme.wash.opacity(0.6)).frame(height: 34) }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 0)
 
                 Text("\(editor.map.meta.provinces.count) 州")
-                    .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                    .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
 
                 Button(action: onFound) {
                     Text("直接开局")
                         .font(Theme.caption).foregroundStyle(Theme.seal)
-                        .padding(.horizontal, 10).frame(height: 28)
+                        .padding(.horizontal, 6).padding(.vertical, 6)
                         .background(Theme.seal.opacity(0.10), in: Capsule())
                         .overlay(Capsule().stroke(Theme.seal.opacity(0.35), lineWidth: 0.7))
+                        .frame(minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .disabled(editor.busy || editor.map.meta.provinces.isEmpty)

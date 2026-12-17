@@ -1368,7 +1368,9 @@ struct NationSheet: View {
                                     fly(p)
                                 } label: {
                                     InkIcon(glyph: .locate, size: 13, weight: 1.7).foregroundStyle(Theme.seal)
-                                        .frame(width: 26, height: 26).background(Theme.seal.opacity(0.08), in: Circle())
+                                        .padding(7).background(Theme.seal.opacity(0.08), in: Circle())
+                                        .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
                             }
@@ -2072,17 +2074,15 @@ struct NationSheet: View {
                         HStack(spacing: 6) {
                             InkIcon(glyph: .anchor, size: 15, weight: 1.85).foregroundStyle(Theme.jade)
                             Text("海运运力与制海权").font(Theme.section).foregroundStyle(Theme.ink)
+                        }
+                        WrapLayout(spacing: 6) {
                             if let sc = st.controlScore {
                                 PaperTag(text: "制海 \(sc)% · \(st.controlLabel ?? "")", color: sc >= 65 ? Theme.jade : sc < 40 ? Theme.seal : Theme.gold, size: 10)
                             }
-                            Spacer()
                             PaperTag(text: "运力 \(st.used)/\(st.capacity) 船队", color: st.capacity == 0 ? Theme.seal : (st.used >= st.capacity ? Theme.goldDeep : Theme.jade), size: 11)
                         }
                         HStack(spacing: 8) {
                             Text("可用海港 \(st.unblockedPorts)/\(st.totalPorts)").font(Theme.caption).foregroundStyle(st.blockadedPorts > 0 ? Theme.seal : Theme.ink2).monospacedDigit()
-                            if st.blockadedPorts > 0 { PaperTag(text: "\(st.blockadedPorts)港遭封锁", color: Theme.seal, size: 10) }
-                            if escortCnt > 0 { PaperTag(text: "\(escortCnt)舰护航", color: Theme.jade, size: 10) }
-                            if blockCnt > 0 { PaperTag(text: "\(blockCnt)舰封锁敌港", color: Theme.ink, size: 10) }
                             Spacer()
                             if info.alive {
                                 Button {
@@ -2090,11 +2090,20 @@ struct NationSheet: View {
                                     Task { await run { await model.nationDecree(nation, kind: "navalDockyard") } }
                                 } label: {
                                     Text("扩建船坞 +2").font(Theme.caption).foregroundStyle(Theme.jade)
-                                        .padding(.horizontal, 9).frame(height: 26)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
                                         .background(Theme.jade.opacity(0.09), in: Capsule())
                                         .overlay(Capsule().stroke(Theme.jade.opacity(0.28), lineWidth: 0.7))
+                                        .frame(minHeight: GiltTokens.Space.minTouch)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
+                            }
+                        }
+                        if st.blockadedPorts > 0 || escortCnt > 0 || blockCnt > 0 {
+                            WrapLayout(spacing: 6) {
+                                if st.blockadedPorts > 0 { PaperTag(text: "\(st.blockadedPorts)港遭封锁", color: Theme.seal, size: 10) }
+                                if escortCnt > 0 { PaperTag(text: "\(escortCnt)舰护航", color: Theme.jade, size: 10) }
+                                if blockCnt > 0 { PaperTag(text: "\(blockCnt)舰封锁敌港", color: Theme.ink, size: 10) }
                             }
                         }
                         Text("陆军须自未封锁海港登船渡海；无战舰护航的运兵船队易遭敌水师海上截杀，近海友军舰队可提供两栖抢滩舰炮火力支援。")
@@ -2687,9 +2696,11 @@ struct NationSheet: View {
                             Task { await run { await model.regimeTransition(nation, action: "snapElection") } }
                         } label: {
                             Text("提前大选").font(Theme.caption).foregroundStyle(Theme.seal)
-                                .padding(.horizontal, 10).frame(height: 28)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Theme.seal.opacity(0.08), in: Capsule())
                                 .overlay(Capsule().stroke(Theme.seal.opacity(0.28), lineWidth: 0.8))
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                         Button {
@@ -2697,13 +2708,16 @@ struct NationSheet: View {
                             Task { await run { await model.partyAction(nation, party: -1, action: "found") } }
                         } label: {
                             Text("扶立新党").font(Theme.caption).foregroundStyle(Theme.jade)
-                                .padding(.horizontal, 10).frame(height: 28)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Theme.jade.opacity(0.08), in: Capsule())
                                 .overlay(Capsule().stroke(Theme.jade.opacity(0.28), lineWidth: 0.8))
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                         Spacer()
                         Text("点按操控政党").font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .padding(.horizontal, 16).padding(.top, 8)
                 }
@@ -3177,10 +3191,10 @@ struct NationSheet: View {
                         ForEach(CustomPane.allCases) { p in
                             Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = p } } label: {
                                 Text(p.rawValue).font(Theme.label).foregroundStyle(p == pane ? Theme.onAccent : Theme.ink)
-                                    .padding(.horizontal, 10).frame(height: 30)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(p == pane ? Theme.commandSurface : Theme.paper2.opacity(0.75), in: Capsule())
                                     .overlay(Capsule().stroke(p == pane ? Theme.commandSurface : Theme.line))
-                                    .frame(minHeight: 44).contentShape(Rectangle())
+                                    .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle()).id(p)
                         }

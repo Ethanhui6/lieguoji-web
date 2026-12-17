@@ -1270,16 +1270,17 @@ struct ArmySheet: View {
         SectionLabel("兵力编制")
         Group2 {
             VStack(spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     Text("兵力").font(Theme.body).foregroundStyle(Theme.ink2)
-                    Spacer()
-                    ForEach([-5000, -1000], id: \.self) { d in stepButton(d, a.troops) }
                     TextField("", text: $troopsText, prompt: Text("\(a.troops)").foregroundColor(Theme.ink2.opacity(0.6)))
-                        .font(Theme.section).keyboardType(.numberPad).multilineTextAlignment(.center).frame(width: 82)
-                        .padding(.vertical, 6)
+                        .font(Theme.section).keyboardType(.numberPad).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                         .background(Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.ink.opacity(0.16), lineWidth: 0.85))
-                    ForEach([1000, 5000], id: \.self) { d in stepButton(d, a.troops) }
+                }
+                HStack(spacing: 7) {
+                    ForEach([-5000, -1000, 1000, 5000], id: \.self) { delta in
+                        stepButton(delta, a.troops)
+                    }
                 }
                 // 一键常用规模快选
                 HStack(spacing: 7) {
@@ -1291,9 +1292,12 @@ struct ArmySheet: View {
                         } label: {
                             Text(title).font(Theme.caption)
                                 .foregroundStyle(active ? Theme.tealInk : Theme.ink)
-                                .frame(maxWidth: .infinity).frame(height: 28)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity)
                                 .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
+                                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.giltStandard)
                     }
@@ -1604,9 +1608,11 @@ struct ArmySheet: View {
         } label: {
             Text(delta > 0 ? "+\(delta / 1000)k" : "\(delta / 1000)k")
                 .font(Theme.label).foregroundStyle(Theme.ink)
-                .frame(width: 38, height: 32)
+                .lineLimit(1).padding(.vertical, 6).frame(maxWidth: .infinity)
                 .background(Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.85))
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }
@@ -2619,42 +2625,47 @@ struct FleetSheet: View {
 
     @ViewBuilder
     private func shipClassStepper(title: String, note: String, color: Color, count: Binding<Int>, otherSum: Int) -> some View {
-        HStack(spacing: 10) {
-            Capsule(style: .continuous).fill(color).frame(width: 6, height: 32)
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Capsule(style: .continuous).fill(color).frame(width: 6, height: 32)
                 Text(title).font(Theme.section).foregroundStyle(Theme.ink)
-                Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
-            HStack(spacing: 8) {
-                Button {
-                    GameFeel.shared.tap()
-                    if count.wrappedValue > 0 && (count.wrappedValue + otherSum) > 1 {
-                        count.wrappedValue -= 1
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                HStack(spacing: 2) {
+                    Button {
+                        GameFeel.shared.tap()
+                        if count.wrappedValue > 0 && (count.wrappedValue + otherSum) > 1 {
+                            count.wrappedValue -= 1
+                        }
+                    } label: {
+                        Text("−").font(Theme.section).foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 11).padding(.vertical, 4)
+                            .background(Theme.paper2, in: Capsule(style: .continuous))
+                            .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Text("−").font(Theme.section).foregroundStyle(Theme.ink)
-                        .frame(width: 30, height: 28)
-                        .background(Theme.paper2, in: Capsule(style: .continuous))
-                        .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
-                }
-                .buttonStyle(PressStyle())
+                    .buttonStyle(PressStyle())
 
-                Text("\(count.wrappedValue)艘").font(Theme.section).foregroundStyle(Theme.ink).monospacedDigit().frame(width: 38)
+                    Text("\(count.wrappedValue)艘").font(Theme.section).foregroundStyle(Theme.ink).monospacedDigit().fixedSize().frame(minWidth: 38)
 
-                Button {
-                    GameFeel.shared.tap()
-                    if (count.wrappedValue + otherSum) < 12 {
-                        count.wrappedValue += 1
+                    Button {
+                        GameFeel.shared.tap()
+                        if (count.wrappedValue + otherSum) < 12 {
+                            count.wrappedValue += 1
+                        }
+                    } label: {
+                        Text("+").font(Theme.section).foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 11).padding(.vertical, 4)
+                            .background(Theme.paper2, in: Capsule(style: .continuous))
+                            .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Text("+").font(Theme.section).foregroundStyle(Theme.ink)
-                        .frame(width: 30, height: 28)
-                        .background(Theme.paper2, in: Capsule(style: .continuous))
-                        .overlay(Capsule(style: .continuous).stroke(Theme.ink.opacity(0.15), lineWidth: 0.8))
+                    .buttonStyle(PressStyle())
                 }
-                .buttonStyle(PressStyle())
             }
+            Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -2788,9 +2799,11 @@ struct UnitGrid: View {
                         withAnimation(Motion.tap) { selection = k.key }
                     } label: {
                         Text(k.name).font(Theme.label).foregroundStyle(on ? Theme.tealInk : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity).frame(height: 36)
+                            .padding(.vertical, 9).frame(maxWidth: .infinity)
                             .background(on ? Theme.mark : Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.ink.opacity(0.15), lineWidth: 0.85))
+                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }

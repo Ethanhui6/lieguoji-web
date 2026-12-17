@@ -1854,7 +1854,7 @@ struct NewWorldSheet: View {
                     } label: {
                         Text(tab.rawValue).font(Theme.kai(14)).lineLimit(1)
                             .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                            .frame(width: 46, height: 32)
+                            .padding(.horizontal, 8).padding(.vertical, 6)
                             .background {
                                 if on {
                                     RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
@@ -1862,7 +1862,7 @@ struct NewWorldSheet: View {
                                         .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
                                 }
                             }
-                            .frame(height: 44).contentShape(Rectangle())
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                     }
                     .buttonStyle(.giltStandard)
                     .accessibilityAddTraits(on ? .isSelected : [])
@@ -2078,7 +2078,7 @@ private struct InlineAtlasViewport: View {
                         withAnimation(Motion.tap) { reset() }
                     } label: {
                         Text(String(format: "%.1f× 复原", scale)).font(Theme.kai(13)).foregroundStyle(Theme.tealInk)
-                            .padding(.horizontal, 10).frame(height: 32)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
                             .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .frame(height: 44).contentShape(Rectangle())
                     }

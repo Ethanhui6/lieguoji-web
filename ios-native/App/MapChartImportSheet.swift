@@ -97,8 +97,10 @@ struct MapChartImportSheet: View {
                     } label: {
                         InkIcon(glyph: .close, size: 14, weight: 1.8)
                             .foregroundStyle(Theme.ink2)
-                            .frame(width: 34, height: 34)
+                            .padding(10)
                             .background(Theme.wash.opacity(0.85), in: Circle())
+                            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                     .padding(.trailing, Theme.Layout.pageInset)
@@ -469,9 +471,11 @@ struct MapChartImportSheet: View {
                                 Text(previewFrameTitle)
                                     .font(Theme.caption)
                                     .foregroundStyle(Theme.ink)
-                                    .padding(.horizontal, 10).frame(height: 30)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
 
@@ -484,8 +488,10 @@ struct MapChartImportSheet: View {
                                     Text("全屏").font(Theme.caption)
                                 }
                                 .foregroundStyle(Theme.onSemanticFill)
-                                .padding(.horizontal, 10).frame(height: 30)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Theme.seal.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .frame(minHeight: GiltTokens.Space.minTouch)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -503,8 +509,10 @@ struct MapChartImportSheet: View {
                             } label: {
                                 InkIcon(glyph: .minus, size: 13, weight: 1.8)
                                     .foregroundStyle(Theme.ink)
-                                    .frame(width: 32, height: 32)
+                                    .padding(9)
                                     .background(Theme.paperLight.opacity(0.94), in: Circle())
+                                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
 
@@ -517,8 +525,10 @@ struct MapChartImportSheet: View {
                             } label: {
                                 InkIcon(glyph: .plus, size: 13, weight: 1.8)
                                     .foregroundStyle(Theme.ink)
-                                    .frame(width: 32, height: 32)
+                                    .padding(9)
                                     .background(Theme.paperLight.opacity(0.94), in: Circle())
+                                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }

@@ -112,9 +112,11 @@ struct PersonEditor: View {
                                 }
                             } label: {
                                 Text(t).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
-                                    .frame(maxWidth: .infinity).frame(height: 32)
+                                    .padding(.vertical, 7).frame(maxWidth: .infinity)
                                     .background(on ? Theme.commandSurface : Theme.paper2, in: Capsule(style: .continuous))
                                     .overlay(Capsule(style: .continuous).stroke(on ? Color.clear : Theme.line))
+                                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }

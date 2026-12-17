@@ -380,7 +380,7 @@ struct DiplomacySheet: View {
                     } label: {
                         InkIcon(glyph: .swap, size: 15, weight: 1.85)
                             .foregroundStyle(Theme.seal)
-                            .frame(width: 34, height: 34)
+                            .padding(9.5)
                             .background(Theme.seal.opacity(0.10), in: Circle())
                             .overlay(Circle().strokeBorder(Theme.seal.opacity(0.28), lineWidth: 0.8))
                             .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
@@ -511,7 +511,7 @@ struct DiplomacySheet: View {
                                     runWarAction(EnvoyPair(source: war.attacker, target: war.defender), in: world, declareWar: false, war: war)
                                 } label: {
                                     Text("议和").font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.jade)
-                                        .padding(.horizontal, 12).frame(height: 30)
+                                        .padding(.horizontal, 12).padding(.vertical, 6)
                                         .background(busy ? Theme.wash : Theme.jadeWash, in: Capsule(style: .continuous))
                                         .overlay(Capsule(style: .continuous).strokeBorder(busy ? Theme.hairline : Theme.jade.opacity(0.38), lineWidth: 0.8))
                                         .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())

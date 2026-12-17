@@ -448,6 +448,7 @@ extension MapRenderer {
         layoutGeneration &+= 1
         ridges = nil
         landscapePlots = LandscapePlots()
+        cultivatedGround = nil
         drewSummit = false
         pierPinsDirty = true
         settlementLayout = nil

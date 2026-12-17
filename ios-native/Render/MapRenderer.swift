@@ -255,8 +255,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     static let groveMesh = ForestEdge.mesh()
     static let groundMeshes = GroundPatch.allCases.map { $0.mesh() }
     static let bankMesh = BankReeds.mesh()
-    static let fieldMesh = FieldBanks.mesh()
-    static let townFieldMesh = FieldBanks.mesh(overview:true)
+    var cultivatedGround: CultivatedGround?
     var tourTarget: SIMD2<Float>?
 
     var architectureEra = ""
@@ -1430,6 +1429,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         studies.invalidate()
         groveAttempt = nil
         landscapePlots = LandscapePlots()
+        cultivatedGround = nil
         groveBatch = []
         deferredTerrainCover = false
         terrainCover = nil

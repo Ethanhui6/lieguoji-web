@@ -125,6 +125,24 @@ extension MapRenderer {
         }
     }
 
+    struct CultivatedGround {
+        let vertices: MTLBuffer
+        let visibility: ViewportBackingCachePlanner
+
+        init?(_ sites: LandscapePlots, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil,
+              indices: UnsafeBufferPointer<UInt32>? = nil, device: MTLDevice) {
+            let mesh = FieldBanks.surface(sites, relief:relief, indices:indices)
+            guard !mesh.vertices.isEmpty else { return nil }
+            let buffer = mesh.vertices.withUnsafeBytes { data -> MTLBuffer? in
+                guard let start = data.baseAddress else { return nil }
+                return device.makeBuffer(bytes:start,length:data.count,options:.storageModeShared)
+            }
+            guard let buffer else { return nil }
+            vertices = buffer
+            visibility = ViewportBackingCachePlanner(tiles:mesh.tiles.map { ($0.bounds,$0.range) })
+        }
+    }
+
     // The player can turn vegetation back on after the ridges have loaded.
     private func prepareLandscapePlots() {
         // A loaded map can receive its region after its first frame.
@@ -134,11 +152,13 @@ extension MapRenderer {
             groveRegion = region
             groveAttempt = nil
             landscapePlots = LandscapePlots()
+            cultivatedGround = nil
         }
         guard !released, !ridgeBusy, groveAttempt != layoutGeneration else { return }
         guard settlementLayout != nil || map.meta.cities.isEmpty else { prepareSettlementLayout(); return }
         let generation = layoutGeneration, source = map, relief = ridges?.vertices
-        let towns = settlementLayout
+        let indices = ridges?.indices, gpu = device
+        let towns = settlementLayout, hasSupport = relief != nil
         groveAttempt = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
             // One snapshot per layout, never a scan as the player pans.
@@ -147,38 +167,70 @@ extension MapRenderer {
                 if lots.indices.contains(city) { lots[city] = SIMD3(center.x,center.y,radius) }
             }
             let sites: LandscapePlots
-            if let relief {
-                sites = withExtendedLifetime(relief) {
+            let fields: CultivatedGround?
+            if let relief, let indices {
+                (sites,fields) = withExtendedLifetime((relief,indices)) {
                     let bytes = UnsafeRawBufferPointer(start:relief.contents(),count:relief.length)
-                    return LandscapePlots.prepare(source,relief:bytes.bindMemory(to:PalaceMesh.Vertex.self),
-                                                  lots:lots,historical:!region.isEmpty && region != "custom")
+                    let raw = UnsafeRawBufferPointer(start:indices.contents(),count:indices.length)
+                    let slopes = bytes.bindMemory(to:PalaceMesh.Vertex.self)
+                    let layout = LandscapePlots.prepare(source,relief:slopes,
+                                                        lots:lots,historical:!region.isEmpty && region != "custom")
+                    let ground = CultivatedGround(layout, relief:slopes, indices:raw.bindMemory(to:UInt32.self), device:gpu)
+                    return (layout,ground)
                 }
             } else {
                 sites = LandscapePlots.prepare(source,lots:lots)
+                fields = CultivatedGround(sites,device:gpu)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.layoutGeneration == generation,
-                      self.groveAttempt == generation, self.activeHistoricalRegion == region else { return }
+                      self.groveAttempt == generation, self.activeHistoricalRegion == region,
+                      (self.ridges != nil) == hasSupport else { return }
                 self.landscapePlots = sites
+                self.cultivatedGround = fields
                 self.onOutlines?()
             }
         }
     }
 
-    func drawLandscapePlots(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms) {
-        let fieldGrowth = FieldBanks.growth(at:u.scale)
-        // The beds already have surveyed sites and materials. They need
-        // no biome texture, even when that optional atlas is unavailable.
-        guard fieldGrowth > 0, wantsTerrainCover, u.fxParams2.z > 0.5, extraRivers == nil,
+    func drawLandscapePlots(_ encoder: MTLRenderCommandEncoder, uniforms u: inout Uniforms, raised: Bool) {
+        guard wantsTerrainCover, extraRivers == nil,
               mode == .terrain || (mode == .political && viewKey.isEmpty) else { return }
-        prepareLandscapePlots()
         guard let assets = palaceAssets, let restore = noDepthState else { return }
+        // Don't prepare any world geometry for an overview or while a
+        // far camera is moving. Once ready, keep the same surface on screen
+        // across thermal changes, with the fine material tier disabled.
+        if groveAttempt != layoutGeneration || groveRegion != activeHistoricalRegion {
+            if u.scale <= 8 && (Energy.hot || metalLabels?.isInteracting == true) { return }
+            if display.tabletop != false { prepareRidges() }
+            prepareLandscapePlots()
+        }
         let half = camera.halfExtents(width:Double(u.viewport.x), height:Double(u.viewport.y))
         let x = Float(camera.centerX), y = Float(camera.centerY)
         let w = Float(half.x) + 1.7, h = Float(half.y) + 1.7
         let close = max(0,min(1,(u.scale - 10.5)/5.5))
         let growth = close * close * (3 - 2*close)
         var bound = false
+        if let fields = cultivatedGround {
+            // Include maximum ridge projection, both banks and the feeder.
+            let bounds = CGRect(x:camera.centerX-half.x, y:camera.centerY-half.y,
+                                width:half.x*2,height:half.y*2).insetBy(dx:-18,dy:-18)
+            let spans = fields.visibility.visibleRanges(in:bounds)
+            if !spans.isEmpty {
+                var piece = PalaceAssets.Placement(scene:.zero, basis:.zero,
+                                                   offset:SIMD4(0,0,raised ? 1 : 0,0.75))
+                encoder.setDepthStencilState(assets.depth)
+                encoder.setRenderPipelineState(assets.pipeline)
+                encoder.setVertexBuffer(fields.vertices,offset:0,index:0)
+                encoder.setVertexBytes(&piece,length:MemoryLayout<PalaceAssets.Placement>.stride,index:3)
+                encoder.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+                encoder.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:2)
+                for span in spans {
+                    encoder.drawPrimitives(type:.triangle,vertexStart:span.lowerBound,vertexCount:span.count)
+                }
+                bound = true
+            }
+        }
         @discardableResult
         func draw(_ sites: [LandscapePlots.PackedSite], mesh: [PalaceMesh.Vertex], limit: Int, scaleMult: Float) -> Int {
             guard limit > 0, !sites.isEmpty, !mesh.isEmpty else { return 0 }
@@ -221,7 +273,7 @@ extension MapRenderer {
             return groveBatch.count
         }
         let denseLimit = (Energy.hot || map.cellCount >= 90_000) ? 72 : 144
-        if growth > 0 && u.seaTint.w > 0 {
+        if raised && growth > 0 && u.seaTint.w > 0 && u.fxParams2.z > 0.5 {
             var remaining = denseLimit - draw(landscapePlots.packedTrees, mesh:Self.groveMesh, limit:denseLimit, scaleMult:growth)
             for i in Self.groundMeshes.indices where remaining > 0 {
                 let used = draw(landscapePlots.packedGround[i], mesh:Self.groundMeshes[i], limit:remaining, scaleMult:growth)
@@ -229,8 +281,6 @@ extension MapRenderer {
             }
             draw(landscapePlots.packedBanks, mesh:Self.bankMesh, limit:(Energy.hot || map.cellCount >= 90_000) ? 40 : 64, scaleMult:growth)
         }
-        let beds = u.scale < 11.5 ? Self.townFieldMesh : Self.fieldMesh
-        draw(landscapePlots.packedFields, mesh:beds, limit:(Energy.hot || map.cellCount >= 90_000) ? 32 : 56, scaleMult:fieldGrowth)
         if bound { encoder.setDepthStencilState(restore) }
     }
 
@@ -246,6 +296,10 @@ extension MapRenderer {
                 self.ridgeBusy = false
                 if self.layoutGeneration == generation {
                     self.ridges = scene
+                    // Relief can first become available after flat-map play.
+                    // Rebuild the support once, keeping the old plain until
+                    // the new buffers arrive. Late flat jobs cannot replace it.
+                    if scene != nil { self.groveAttempt = nil }
                 }
                 self.onOutlines?()
             }

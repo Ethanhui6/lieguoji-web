@@ -2,24 +2,54 @@ import Foundation
 import LieguojiCore
 
 @main enum FieldBanksProbe {
+    typealias P = SIMD2<Float>
+    typealias Patch = FieldBanks.Patch
+    typealias Vertex = PalaceMesh.Vertex
+
+    static func geometry() {
+        let dry = Patch(site:SIMD4(50,60,1,0), intake:nil, onRidge:false)
+        let wet = Patch(site:SIMD4(150,60,1,-Float.pi/2), intake:P(153,60), onRidge:false)
+        let plains = FieldBanks.surface([wet,dry])
+        precondition(plains.tiles.map(\.range) == [0..<6,6..<18])
+        precondition(plains.vertices.prefix(6).allSatisfy { $0.paint.w == 0 && $0.site.z == 0 })
+        precondition(plains.vertices.suffix(12).allSatisfy { $0.paint.w == 3 && $0.site.z == 0 })
+        let tip = plains.vertices.filter { $0.paint.y == 3 }
+        let ends = Set(tip.map { P($0.site.x,$0.site.y) })
+        precondition(ends.count == 2 && ends.reduce(P.zero,+)/2 == wet.intake!)
+        let visible = ViewportBackingCachePlanner(tiles:plains.tiles.map { ($0.bounds,$0.range) })
+        let left = CGRect(x:30,y:30,width:50,height:50)
+        precondition(visible.visibleRanges(in:left) == [0..<6])
+        precondition(visible.visibleRanges(in:left.offsetBy(dx:97,dy:0)) == [6..<18])
+        precondition(visible.visibleRanges(in:left) == [0..<6])
+
+        let bench = Patch(site:dry.site, intake:nil, onRidge:true)
+        let corners: [SIMD4<Float>] = [SIMD4(50,60,1,49), SIMD4(48,58,0.94,47),
+            SIMD4(52,58,1.06,51), SIMD4(52,62,0.93,48), SIMD4(48,62,1.09,52)]
+        let rocks = corners.map { Vertex(site:$0,paint:.zero) }
+        let ring: [UInt32] = [0,1,2,0,2,3,0,3,4,0,4,1]
+        func terrace(_ indices: [UInt32]) -> [Vertex] {
+            rocks.withUnsafeBufferPointer { v in
+                indices.withUnsafeBufferPointer { FieldBanks.surface([bench],relief:v,indices:$0).vertices }
+            }
+        }
+        precondition(FieldBanks.surface([bench]).vertices.isEmpty && terrace(Array(ring.dropLast(3))).isEmpty)
+        let terraced = terrace(ring)
+        precondition(terraced.count == ring.count)
+        for (i,v) in terraced.enumerated() {
+            // If even one height or raw elevation differs, the two projections
+            // can separate during a continuous pitch/relief transition.
+            precondition(v.site == corners[Int(ring[i])] && v.paint.w == 0)
+        }
+        print("FIELD734 plain, intake, tile visibility, open and closed ridge fans PASS")
+    }
+
     static func main() throws {
+        geometry()
+        if CommandLine.arguments.count == 1 { return }
         let root = URL(fileURLWithPath:CommandLine.arguments[1])
         func read(_ p: String) throws -> Data { try Data(contentsOf:root.appendingPathComponent(p)) }
         try NativeEngine.loadCatalogs(traits:read("Catalog/traits.json"),
             nobleCultures:read("Catalog/noble-cultures.json"),cultures:read("World/cultures.json"))
-        let mesh = FieldBanks.mesh(), town = FieldBanks.mesh(overview:true)
-        precondition(town.count == 60 && town.allSatisfy { hypot($0.site.x,$0.site.y) < 1.51 })
-        precondition(FieldBanks.growth(at:9) == 0 && FieldBanks.growth(at:12) > 0.50 && FieldBanks.growth(at:14) == 1)
-        precondition(FieldBanks.growth(at:12) == 1 && FieldBanks.growth(at:10.5) == 0.5)
-        precondition(town.contains { $0.site.z > 0.10 } && town.contains { $0.paint.w == 1 })
-        let canal = town.filter { $0.paint.w == 0 }
-        precondition(canal.count == 36 && canal.allSatisfy { sample in
-            mesh.contains { $0.site == sample.site && $0.paint == sample.paint }
-        })
-        precondition(town.allSatisfy { v in mesh.contains { $0.site == v.site } })
-        precondition(mesh.count == 120 && mesh.count * MemoryLayout<PalaceMesh.Vertex>.stride <= 4096)
-        precondition(mesh.allSatisfy { hypot($0.site.x,$0.site.y) < 1.51 && $0.site.z >= 0 })
-        precondition(mesh.contains { $0.site.z > 0.07 } && mesh.contains { $0.paint.w == 1 })
         var count = 0
         for file in CommandLine.arguments.dropFirst(2) {
             let game = try NativeEngine(world:Data(contentsOf:URL(fileURLWithPath:file)),requirePlayableMap:true)
@@ -35,8 +65,16 @@ import LieguojiCore
             func build() -> LandscapePlots {
                 relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots,historical:historical) }
             }
-            let plots = build()
-            precondition(plots.fields == build().fields && plots.fields.count <= 1024 && plots.supports.count <= 2048)
+            let plots = build(), replay = build()
+            precondition(plots.fields == replay.fields && plots.fieldIntakes == replay.fieldIntakes)
+            precondition(plots.fields.count <= 1024 && plots.supports.count <= 2048)
+            let ground = relief.vertices.withUnsafeBufferPointer { v in
+                relief.indices.withUnsafeBufferPointer { FieldBanks.surface(plots,relief:v,indices:$0) }
+            }
+            precondition(ground.tiles.flatMap { $0.range } == Array(ground.vertices.indices))
+            precondition(ground.vertices.allSatisfy { $0.site.x.isFinite && $0.site.y.isFinite &&
+                $0.site.z.isFinite && $0.paint.x.isFinite && $0.paint.y.isFinite && $0.paint.w.isFinite })
+            precondition(ground.vertices.filter { $0.paint.w > 0 }.count == plots.fieldIntakes.count*12)
             var benches = 0
             if let nation = map.meta.nations.first(where: { $0.culture == "chinese" && map.meta.cities.indices.contains($0.capital) }) {
                 let city = map.meta.cities[nation.capital]
@@ -84,9 +122,19 @@ import LieguojiCore
                 }
                 let dx = SIMD2(cos(site.w),sin(site.w))*site.z
                 let dy = SIMD2(-dx.y,dx.x)
-                for vertex in mesh {
-                    let q = p + dx*vertex.site.x + dy*vertex.site.y
-                    precondition(picker.cell(atX:q.x,y:q.y) == cell)
+                for u: Float in [-1.14,1.14] {
+                    for v: Float in [-0.94,0.94] {
+                        let q = p + dx*u + dy*v
+                        precondition(picker.cell(atX:q.x,y:q.y) == cell)
+                    }
+                }
+                if let intake = plots.fieldIntakes[p] {
+                    let direction = intake-p, reach = hypot(direction.x,direction.y)
+                    precondition(!onBench && reach <= site.z*3.6 && reach > site.z*1.51)
+                    precondition(water.nearest(to:p,within:8) == intake)
+                    let tip = p + dy*(reach/site.z)
+                    precondition(hypot(tip.x-intake.x,tip.y-intake.y) < 0.001)
+                    precondition(picker.cell(atX:intake.x,y:intake.y) == cell)
                 }
                 for road in map.cityRoads {
                     var links = [(road.start,road.crossing),(road.crossing,road.end)]
@@ -99,7 +147,11 @@ import LieguojiCore
                     }
                 }
             }
-            print(file,"groves",plots.trees.count,"banks",plots.banks.count,"fields",plots.fields.count,"terraces",benches)
+            let plains = plots.fields.count - benches
+            let countOnSlope = ground.vertices.filter { $0.site.w > 0 }.count
+            precondition(ground.vertices.count == 6*(plains+plots.fieldIntakes.count) + countOnSlope)
+            print(file,"fields",plots.fields.count,"irrigated",plots.fieldIntakes.count,"bench candidates",benches,
+                  "supported triangles",countOnSlope/3,"tiles",ground.tiles.count,"vertices",ground.vertices.count)
             count += plots.fields.count
         }
         precondition(count > 0)

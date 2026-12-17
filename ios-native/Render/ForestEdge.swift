@@ -200,30 +200,26 @@ struct LandscapePlots {
     var supports = [P:SIMD4<Float>]()
     var banks = [Site]()
     var fields = [Site]()
+    // The gate is a point on the saved water triangle, never a notional
+    // irrigation source. All unlisted plots receive rain only.
+    var fieldIntakes = [P:P]()
     var packedTrees = [PackedSite]()
     var packedGround = [[PackedSite]](repeating:[],count:GroundPatch.allCases.count)
     var packedBanks = [PackedSite]()
-    var packedFields = [PackedSite]()
 
-    private static func pack(_ sites: [Site], supports: [P:SIMD4<Float>], field: Bool, terrain: Bool) -> [PackedSite] {
+    private static func pack(_ sites: [Site], supports: [P:SIMD4<Float>], terrain: Bool) -> [PackedSite] {
         var out: [PackedSite] = []
         out.reserveCapacity(sites.count)
         for site in sites {
-            let width: Float = field ? 0.84 + 0.16 * abs(sin(site.x * 0.17 + site.y * 0.32)) : 1
-            let foot = (terrain || field) ? supports[P(site.x, site.y)] : nil
-            let offset: SIMD4<Float>
-            if let foot {
-                offset = SIMD4(foot.x, foot.y, foot.z, field ? -0.4375 : -0.375)
-            } else {
-                offset = SIMD4(0, 0, width, field ? -0.25 : 0)
-            }
+            let foot = terrain ? supports[P(site.x,site.y)] : nil
+            let offset = foot.map { SIMD4($0.x,$0.y,$0.z,-0.375) } ?? SIMD4(0,0,1,0)
             out.append(PackedSite(
                 x: site.x,
                 y: site.y,
                 scale: site.z,
                 cosW: cos(site.w),
                 sinW: sin(site.w),
-                basisZ: field && foot != nil ? width : 1,
+                basisZ: 1,
                 basisW: foot?.w ?? 1,
                 offset: offset
             ))
@@ -237,7 +233,7 @@ struct LandscapePlots {
                         lots: [SIMD3<Float>] = [], historical: Bool = false) -> Self {
         let n = map.cellCount
         // 史诗档实际有 120,120 格。沿用同一批地面候选和每层限额，拒绝超出已支持网格的输入。
-        guard n > 0, n <= MapResolutionTier.ultra120K.expectedCells,
+        guard n > 0, n <= MapResolutionTier.ultra120K.expectedCells, map.elevation.count == n,
               map.sites.count == 2*n, map.biome.count == n,
               map.province.count == n, map.offsets.count == n+1,
               map.rivers.count <= 1_200_000, map.width.isFinite, map.height.isFinite,
@@ -399,9 +395,8 @@ struct LandscapePlots {
                       !(woods?.contains(p) ?? blocked.contains(p)),
                       inside(p,i,radius:radius), let bank = water.nearest(to:p,within:9.5),
                       hypot(bank.x-p.x,bank.y-p.y) > radius+0.16 else { return false }
-                let jitter = Float((h >> 16) & 255)/255 - 0.5
-                let turn = inclination > 0.035 ? atan2(-g.x,g.y) : atan2(bank.x-p.x,p.y-bank.y)
-                terraces[i] = Site(p.x,p.y,scale,turn+jitter*0.12)
+                let turn = inclination > 0.035 ? atan2(-g.x,g.y) : atan2(p.x-bank.x,bank.y-p.y)
+                terraces[i] = Site(p.x,p.y,scale,turn)
                 high.insert(p)
                 return true
             }
@@ -626,9 +621,13 @@ struct LandscapePlots {
         cells.take(1024) { i in
             if let terrace = terraces[i] {
                 let p = P(terrace.x,terrace.y)
-                guard let base = result.supports[p], base.z > 0,
+                guard let base = result.supports[p], base.z > 0, base.w <= 68,
                       base.x*base.x + base.y*base.y < 0.0225, spaceForField(p) else { return false }
-                result.fields.append(terrace)
+                // The visible mesh is the final authority on slope. A
+                // contour running along a valley avoids the uphill stripe.
+                var plot = terrace
+                if hypot(base.x,base.y) > 0.015 { plot.w = atan2(-base.x,base.y) }
+                result.fields.append(plot)
                 terraces.removeValue(forKey:i)
                 claim(p)
                 return true
@@ -637,16 +636,44 @@ struct LandscapePlots {
             let h = hash(i)
             guard h & 3 != 0 else { return false }
             let p = P(map.sites[2*i],map.sites[2*i+1])
-            let scale = 0.76 + 0.004*Float((h >> 8) & 63)
-            let radius = 1.51 * scale
+            let base = 0.76 + 0.004*Float((h >> 8) & 63)
+            let radius = 1.51 * base
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
                   !(woods?.contains(p) ?? blocked.contains(p)), spaceForField(p),
                   inside(p,i,radius:radius), water.nearest(to:p,within:radius+0.12) == nil else { return false }
             let g = grades[i]
             let inclination = hypot(g.x,g.y)
             guard inclination < 2.9 else { return false }
-            let jitter = Float((h >> 16) & 255)/255 - 0.5
-            let turn = inclination > 0.035 ? atan2(-g.x,g.y) + jitter*0.16 : jitter*Float.pi
+            let bank = water.nearest(to:p,within:8)
+            let flow = bank.map { $0 - p }
+            let reach = flow.map { hypot($0.x,$0.y) } ?? 9
+            // Expand only into measured dry clearance. Never scale the
+            // patch with the camera. The 2-unit exclusion bins still apply.
+            let reserve = woods ?? blocked
+            let broad = min(1.23, base * (1.35 - 0.08*inclination))
+            let edge = 1.51*broad
+            let room = edge < reach-0.12 && inside(p,i,radius:edge)
+                && reserve.openness(at:p,within:edge) >= 0.999
+            let scale = room ? broad : base
+            // A reach provides orientation on a level plain. Dry flat
+            // plains use one continuous regional trend, never random spins.
+            var turn = inclination > 0.035 ? atan2(-g.x,g.y)
+                : (flow.map { atan2(-$0.x,$0.y) } ?? (phase + 0.34*sin(p.x*0.031 + p.y*0.017)))
+            if let bank, let flow, reach <= scale*3.6, inclination < 1.35,
+               abs(flow.x*g.x + flow.y*g.y) >= 0.65*reach*inclination,
+               inside(bank,i,radius:0.08) {
+                // Reject feeds crossing a road, a town, a grove or a cell
+                // boundary. Nothing is inferred from terrain colour alone.
+                let clear = (1...8).allSatisfy { j in
+                    let q = p + flow * (Float(j)/8)
+                    return !reserve.contains(q) && !claimed.contains(block(q)) && inside(q,i,radius:0.08)
+                }
+                if clear {
+                    turn = atan2(-flow.x,flow.y)
+                    result.fieldIntakes[p] = bank
+                    claim(bank)
+                }
+            }
             result.fields.append(Site(p.x,p.y,scale,turn))
             claim(p)
             return true
@@ -657,10 +684,9 @@ struct LandscapePlots {
             result.supports.removeValue(forKey:P(unused.x,unused.y))
         }
         result.fields.sort(by:ordered)
-        result.packedTrees = pack(result.trees, supports: result.supports, field: false, terrain: false)
-        result.packedGround = result.ground.map { pack($0, supports: result.supports, field: false, terrain: true) }
-        result.packedBanks = pack(result.banks, supports: result.supports, field: false, terrain: false)
-        result.packedFields = pack(result.fields, supports: result.supports, field: true, terrain: false)
+        result.packedTrees = pack(result.trees, supports: result.supports, terrain: false)
+        result.packedGround = result.ground.map { pack($0, supports: result.supports, terrain: true) }
+        result.packedBanks = pack(result.banks, supports: result.supports, terrain: false)
         return result
     }
 }

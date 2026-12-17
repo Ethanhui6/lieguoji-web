@@ -79,15 +79,15 @@ import Foundation
         say("SITES \(name) ground=\(green) banks=\(banks) fields=\(fields) slopes=\(slope) supports=\(plots.supports.count) firstUs=\(first / 1000)")
         precondition(green > 0 && green <= 2048 && banks <= 1024 && fields <= 1024 && plots.supports.count <= 2048)
         precondition(plots.packedTrees.count + plots.packedGround.reduce(0) { $0 + $1.count } == green)
-        precondition(plots.packedBanks.count == banks && plots.packedFields.count == fields)
+        precondition(plots.packedBanks.count == banks && plots.fieldIntakes.count <= fields)
         #if LANDSCAPE_655_COMPARE
         let old = relief.vertices.withUnsafeBufferPointer { OriginalPlots.prepare(map, relief: $0, lots: lots, historical: true) }
         if tier == .ultra120K {
             precondition(old.trees.isEmpty && old.ground.allSatisfy(\.isEmpty) && old.banks.isEmpty && old.fields.isEmpty)
         } else {
             precondition(plots.trees == old.trees && plots.ground == old.ground && plots.banks == old.banks &&
-                         plots.fields == old.fields && plots.supports == old.supports)
-            let original = ([old.packedTrees] + old.packedGround + [old.packedBanks, old.packedFields]).map { group in
+                         plots.supports == old.supports)
+            let original = ([old.packedTrees] + old.packedGround + [old.packedBanks]).map { group in
                 group.map { p in [p.x, p.y, p.scale, p.cosW, p.sinW, p.basisZ, p.basisW, p.offset.x, p.offset.y, p.offset.z, p.offset.w].map(\.bitPattern) }
             }
             precondition(original == packed)
@@ -99,7 +99,8 @@ import Foundation
             let t = DispatchTime.now().uptimeNanoseconds
             let repeatPlots = build()
             times.append(DispatchTime.now().uptimeNanoseconds - t)
-            precondition(outputs(repeatPlots) == packed && repeatPlots.supports == plots.supports)
+            precondition(outputs(repeatPlots) == packed && repeatPlots.supports == plots.supports &&
+                         repeatPlots.fields == plots.fields && repeatPlots.fieldIntakes == plots.fieldIntakes)
         }
         let water = RiverBankIndex(map.rivers)
         let settled = Set(map.meta.cities.map(\.province))
@@ -153,7 +154,7 @@ import Foundation
     }
 
     static func outputs(_ plots: LandscapePlots) -> [[[UInt32]]] {
-        let groups = [plots.packedTrees] + plots.packedGround + [plots.packedBanks, plots.packedFields]
+        let groups = [plots.packedTrees] + plots.packedGround + [plots.packedBanks]
         return groups.map { group in
             group.map { p in
                 [p.x, p.y, p.scale, p.cosW, p.sinW, p.basisZ, p.basisW, p.offset.x, p.offset.y, p.offset.z, p.offset.w].map(\.bitPattern)

@@ -134,6 +134,17 @@ extension MapRenderer {
         float4 offset = placements[instance].offset;
         WeatherPalaceOut o;
         float4 a = v[id].site;
+        if (offset.w == 0.75) {
+            // Each terrace uses the three original ridge vertices. The tiny
+            // depth bias breaks ties only, it never moves a point on screen.
+            float z = offset.z > 0.5 ? ridgeHeight(a,smoothstep(8.0,20.0,u.scale),u) : 0.0;
+            o.position = clip(a.xy,u,float2(0.0,-z*u.cameraBasis.w*u.scale));
+            o.position.z = 0.07505 + z*0.041;
+            o.place = float3(a.xy,z);
+            o.color = v[id].paint;
+            o.finish = float3(0.0,0.0,-2.0);
+            return o;
+        }
         if (offset.w == 0.5) {
             float close = smoothstep(8.0,20.0,u.scale);
             float z = ridgeHeight(a,close,u);
@@ -179,16 +190,14 @@ extension MapRenderer {
         float4 b = u.cameraBasis;
         float3 point = a.xyz * scene.w;
         point.x *= turn.z;
-        bool terrace = offset.w == -0.4375;
-        bool onRidge = offset.w == -0.375 || terrace;
+        bool onRidge = offset.w == -0.375;
         point.y *= onRidge ? 1.0 : offset.z;
         point.xy = float2(point.x * turn.x - point.y * turn.y, point.x * turn.y + point.y * turn.x);
         if (onRidge) {
             // Attach to the same world vertex at every zoom and relief setting.
             // Sink the lower rim just below the tangent to bury the base seam.
             float lift = ridgeHeight(float4(scene.xy,offset.z,turn.w),smoothstep(8.0,20.0,u.scale),u);
-            float footing = terrace ? 0.012 : -0.025;
-            point.z += lift + dot(offset.xy,point.xy)*(lift/max(0.001,offset.z)) + footing*scene.w;
+            point.z += lift + dot(offset.xy,point.xy)*(lift/max(0.001,offset.z)) - 0.025*scene.w;
         } else {
             point.z *= turn.w;
         }
@@ -210,29 +219,12 @@ extension MapRenderer {
         float shift = clamp(0.11 + district * 0.12 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y), 0.08, 0.79);
         float lights = smoothstep(shift, shift + 0.17, dusk);
         float3 day = v[id].paint.xyz;
-        // Only the crop beds follow the growing season. The clay banks
-        // and the channel keep their materials along the whole bend.
-        bool planted = (offset.w == -0.25 || terrace) && v[id].paint.w > 0.5;
-        if (planted) {
-            day *= mix(float3(0.89,0.95,0.84),float3(1.10,1.03,1.02),district);
-            day *= mix(float3(1.0), float3(0.81,1.05,0.84), u.seasonWeights.z);
-            day = mix(day, float3(0.82,0.66,0.31), u.seasonWeights.w * (0.44 + 0.31 * district));
-            day = mix(day, float3(0.55,0.49,0.37), u.seasonWeights.x * 0.74);
-            // Above the ordinary crop belt, show earthwork and drainage
-            // beside the settlement, never a green crop across the summit.
-            if (terrace && turn.w > 60.0) {
-                day = mix(float3(0.49,0.38,0.24),float3(0.70,0.59,0.38),district);
-                day = mix(day,float3(0.78,0.77,0.68),u.seasonWeights.x*0.68);
-            }
-        }
         float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);
         float3 glow = lights * a.w * float3(1.02,0.61,0.22);
         float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);
         o.color = float4(mix(day, evening, dusk) + glow + bounce, 1.0);
         o.place = float3(scene.xy + point.xy, point.z);
-        // The two bent panels meet along a common furrow phase.
-        o.finish = planted ? float3(a.y+0.09-0.159*abs(a.x),-2.0,dusk)
-                           : float3(a.z,a.w,dusk);
+        o.finish = float3(a.z,a.w,dusk);
         return o;
     }
     static float vnoise(float2 p);
@@ -244,6 +236,85 @@ extension MapRenderer {
     }
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
+        if (in.finish.z < -1.5) {
+            // Contour-space coordinates stay continuous across every triangle
+            // of the support. The screen footprint controls detail, never size.
+            float2 uv = in.color.xy;
+            float soil = in.color.z, reach = in.color.w;
+            float2 pixel = max(fwidth(uv),float2(0.0001));
+            // Most of a large supporting triangle may be uncultivated.
+            // Reject it before the parcel math or the weather texture fetch.
+            if (abs(uv.x) > 1.14 || uv.y < -0.94 || uv.y > max(0.94,reach)) discard_fragment();
+            float aa = 0.55 * max(pixel.x,pixel.y);
+            float farInk = smoothstep(1.8,4.6,u.scale);
+            float middle = smoothstep(4.5,12.5,u.scale);
+            float nearInk = smoothstep(12.5,25.0,u.scale);
+            float bend = soil - 0.5;
+            float x = uv.x + (0.09 + 0.16*bend)*uv.y + 0.04*uv.y*uv.y;
+            float y = uv.y - (0.06 + 0.22*bend)*uv.x*uv.x + 0.08*bend*uv.x;
+            // Neighbouring strips share a curved bank. Their ends and cross
+            // banks fall at different places so the land reads as one holding.
+            float lower = y + 0.23 - 0.18*bend - 0.032*x;
+            float upper = y - 0.26 - 0.12*bend + 0.058*x;
+            float feather = max(aa,0.013);
+            float lo = 1.0-smoothstep(-feather,feather,lower);
+            float hi = smoothstep(-feather,feather,upper);
+            float left = 0.98 - lo*(0.21+0.18*bend) - hi*(0.06-0.10*bend);
+            float right = 0.93 - hi*(0.28-0.20*bend) + lo*0.04;
+            float side = min(x+left,right-x) - 0.10*y*y;
+            float rim = min(side,min(y+0.70+0.065*x,0.69-y-0.06*x*x));
+            float margin = min(0.17,aa+mix(0.11,0.030,middle));
+            float bed = smoothstep(-margin,margin,rim);
+            // Only verified river intakes have a reach. The feeder narrows
+            // towards the wet bank and ends precisely on its saved triangle.
+            float ditch = 0.0, silt = 0.0;
+            if (reach > 0.0 && nearInk > 0.0) {
+                float t = saturate(uv.y/reach);
+                float channel = abs(uv.x - bend*0.21*t*(1.0-t));
+                float width = mix(0.020,0.012,t);
+                float flow = nearInk*smoothstep(0.02,0.18,uv.y);
+                float soft = max(0.003,0.55*pixel.x);
+                ditch = flow*saturate((width+soft-channel)/(2.0*soft))*min(1.0,width/soft);
+                silt = flow*saturate((0.036+soft-channel)/(2.0*soft))*min(1.0,0.036/soft);
+            }
+            float coverage = max(bed,silt);
+            if (coverage*farInk < 0.003) discard_fragment();
+            float crossBank = x - 0.32*bend + 0.13*y + lo*(0.33+0.28*bend) - hi*(0.28-0.23*bend);
+            // Some strips are worked whole, others are subdivided. Keep
+            // this choice per strip and independent of the viewer's zoom.
+            float3 breaks = smoothstep(float3(0.21),float3(0.32),fract(soil*float3(3.79,7.31,5.47)));
+            float division = dot(breaks,float3(lo,1.0-lo-hi,hi));
+            float across = division*(smoothstep(-feather,feather,crossBank)-0.5);
+            float tone = saturate(soil*0.62 + 0.18 + middle*(across*0.22 + (lo-hi)*0.11));
+            float3 clay = float3(0.49,0.379,0.254);
+            float3 crop = float3(0.70,0.602,0.384);
+            crop = mix(crop,float3(0.58,0.587,0.361),u.seasonWeights.y);
+            crop = mix(crop,float3(0.491,0.531,0.311),u.seasonWeights.z);
+            crop = mix(crop,float3(0.751,0.603,0.314),u.seasonWeights.w);
+            crop = mix(crop,float3(0.738,0.647,0.468),u.seasonWeights.x);
+            float3 land = mix(clay,crop,tone);
+            if (middle > 0.0) {
+                float cut = abs(crossBank) + 1.0-division;
+                float edge = min(min(abs(lower),abs(upper)),min(cut,abs(rim-0.025)));
+                float strip = middle*saturate((0.026+feather-edge)/(2.0*feather))*min(1.0,0.026/feather);
+                float3 bank = mix(float3(0.45,0.366,0.241),float3(0.635,0.563,0.364),soil);
+                float grain = nearInk*(1.0-smoothstep(0.23,0.50,8.0*pixel.y));
+                if (grain > 0.001) {
+                    float rows = y*(6.4+2.2*soil) + x*(0.42*bend+0.23*across) + 0.36*hi;
+                    land *= 1.0 + grain*0.068*cos(6.2831853*rows);
+                    if (u.lightGrain < 0.5 && u.fxParams2.z > 0.5)
+                        land *= 1.0 + grain*0.019*sin(39.0*x+14.0*y);
+                }
+                land = mix(land,bank,strip);
+                land = mix(land,clay,silt);
+                land = mix(land,float3(0.268,0.305,0.243),ditch);
+            }
+            float4 weather = localWeather(in.place.xy,u,field);
+            land = mix(land,float3(0.90,0.90,0.85),weather.r*0.55);
+            land *= u.landTint.rgb*(1.0-weatherShadow(in.place.xy,weather,u));
+            float ink = farInk*(0.19 + middle*0.32 + nearInk*0.23)*mix(0.78,1.0,u.pad2);
+            return float4(inMoonlight(land,u.landTint.w,0.0),ink*coverage);
+        }
         if (in.finish.z < -0.5) {
             // Continuous normals carry the main ridge. Broken bedding follows
             // its elevation, and snow holds on shelves rather than cliff walls.
@@ -302,14 +373,6 @@ extension MapRenderer {
         }
         float4 weather = localWeather(in.place.xy, u, field);
         float shelter = weatherShadow(in.place.xy, weather, u);
-        if (in.finish.y < -1.5) {
-            float row = in.finish.x*5.65;
-            float detail = 1.0-smoothstep(0.20,0.48,fwidth(row));
-            float furrow = cos(6.2831853*row);
-            float3 soil = in.color.rgb*(1.0+detail*(0.18*furrow-0.105*max(0.0,-furrow)));
-            soil = mix(soil,float3(0.90,0.93,0.94),weather.r*0.48*(1.0-in.finish.z));
-            return float4(soil*(1.0-shelter),in.color.a);
-        }
         half lit = half(saturate(in.finish.y * in.finish.z));
         half night = half(saturate(in.finish.z));
         float3 rawNormal = cross(dfdx(in.place), dfdy(in.place));

@@ -1,54 +1,155 @@
-/// A shallow, bent drainage cut between two raised earth shoulders. The
-/// beds meet at shared vertices so tilting the camera cannot open cracks.
+import Foundation
+
+/// A single immutable ground layer. The vertex stream supplies world positions
+/// and coordinates along/across the local contour. Parcel boundaries and
+/// furrows are evaluated over this same support at every camera scale.
 enum FieldBanks {
-    typealias V = SIMD3<Float>
-    static func growth(at scale: Float) -> Float {
-        let f = min(1,max(0,(scale-9)/3))
-        return f*f*(3-2*f)
+    typealias P = SIMD2<Float>
+    typealias Site = SIMD4<Float>
+    typealias Vertex = PalaceMesh.Vertex
+
+    struct Patch {
+        let site: Site
+        let intake: P?
+        let onRidge: Bool
+        var center: P { P(site.x, site.y) }
     }
 
-    static func mesh(overview: Bool = false) -> [PalaceMesh.Vertex] {
-        var mesh = [PalaceMesh.Vertex]()
-        // min x, max x, cross-field position, elevation above the plain.
-        let sections: [SIMD4<Float>] = [
-            SIMD4(-0.83, 0.96,-0.83,0.000), SIMD4(-0.88, 1.04,-0.75,0.076),
-            SIMD4(-0.93, 1.07,-0.66,0.043), SIMD4(-1.14, 1.16,-0.25,0.048),
-            SIMD4(-1.17, 1.19,-0.16,0.134), SIMD4(-1.18, 1.20,-0.094,0.018),
-            SIMD4(-1.19, 1.20,0.082,0.018), SIMD4(-1.18, 1.19,0.154,0.116),
-            SIMD4(-1.15, 1.16,0.23,0.033), SIMD4(-1.03, 0.94,0.69,0.029),
-            SIMD4(-0.95, 0.91,0.78,0.000)
-        ]
-        let soil = V(0.49,0.37,0.23), rim = V(0.81,0.69,0.43)
-        let damp = V(0.29,0.30,0.21), channel = V(0.24,0.48,0.48)
-        let grain = V(0.65,0.69,0.34), shoots = V(0.46,0.59,0.30)
-        let near = [soil,rim,grain*1.05,soil*1.17,soil*0.60+rim*0.40,channel*0.86,damp,rim,shoots*0.86,soil*1.08]
-        let far = [rim,soil,grain*0.88,rim,damp,channel+V(0.17,0.16,0.12),rim*0.85,soil,shoots*1.11,soil*0.75]
-        func point(_ i: Int, _ column: Int) -> V {
-            let s = sections[i]
-            let shoulder = i == 4 || i == 7
-            let fall: Float = s.w == 0 ? 0 : (shoulder ? 0.014 : 0.006)
-            if column == 0 { return V(s.x,s.z+0.10,s.w+fall) }
-            if column == 1 { return V(0.08-s.z*0.24,s.z-0.09,s.w+(shoulder ? 0.017 : 0)) }
-            return V(s.y,s.z*0.94+0.07,s.w-fall)
+    struct Tile {
+        let bounds: CGRect
+        let range: Range<Int>
+    }
+
+    struct Surface {
+        var vertices = [Vertex]()
+        var tiles = [Tile]()
+    }
+
+    private static func seed(_ p: P) -> Float {
+        var h = p.x.bitPattern &* 0x9e3779b9 ^ p.y.bitPattern
+        h = (h ^ (h >> 16)) &* 0x85ebca6b
+        return Float((h ^ (h >> 13)) & 65535) / 65536
+    }
+
+    /// The flatland envelope is inside the surveyed radius of 1.51.
+    /// No visible rectangle is drawn. Its transparent margin accommodates
+    /// staggered end parcels. The feeder is a narrow extension of the same
+    /// surface which terminates exactly on a verified bank.
+    static func plain(_ patch: Patch, into vertices: inout [Vertex]) {
+        let p = patch.center, s = patch.site
+        let along = P(cos(s.w), sin(s.w))*s.z
+        let across = P(-along.y, along.x)
+        let tone = seed(p)
+        let end = patch.intake.map { hypot($0.x-p.x,$0.y-p.y) / s.z } ?? 0
+        func point(_ u: Float, _ v: Float) -> Vertex {
+            let q = p + along*u + across*v
+            return Vertex(site: SIMD4(q.x,q.y,0,0), paint: SIMD4(u,v,tone,end))
         }
-        // From town height the narrow shoulders share their neighbouring
-        // bed colour. The outside corners and channel never change position.
-        let rows = overview ? [0,4,5,6,7,10] : Array(sections.indices)
-        mesh.reserveCapacity((rows.count-1)*12)
-        for (start,end) in zip(rows,rows.dropFirst()) {
-            let material = overview && start == 0 ? 2 : (overview && start == 7 ? 8 : start)
-            let crop = material == 2 || material == 8
-            let light: [Float] = crop ? [0.94,1.04,0.87] : [0.95,1.03,0.92]
-            func vertex(_ row: Int, _ column: Int) -> PalaceMesh.Vertex {
-                let dye = row == start ? near[material] : far[material]
-                return PalaceMesh.Vertex(site:SIMD4(point(row,column),0),paint:SIMD4(dye*light[column],crop ? 1 : 0))
-            }
-            for column in 0..<2 {
-                let left = vertex(start,column), right = vertex(start,column+1)
-                let upper = vertex(end,column+1), lower = vertex(end,column)
-                mesh.append(contentsOf:[left,right,upper,left,upper,lower])
+        func strip(_ half: Float, _ start: Float, _ stop: Float) {
+            let a = point(-half,start), b = point(half,start)
+            let c = point(half,stop), d = point(-half,stop)
+            vertices.append(contentsOf:[a,b,c,a,c,d])
+        }
+        strip(1.14,-0.94,0.94)
+        if end > 0.94 { strip(0.074,0.94,end) }
+    }
+
+    /// Reuse complete triangles adjoining each surveyed terrace vertex.
+    /// Reprojecting the *original* three ridge heights in Metal matches
+    /// even the moving high-zoom relief. A tangent plane would float above
+    /// one side and disappear behind the other as the pitch changes.
+    private static func slopes(_ patches: [Patch], _ vertices: UnsafeBufferPointer<Vertex>,
+                               _ indices: UnsafeBufferPointer<UInt32>) -> [Int:[Vertex]] {
+        var surveyed = [P:Int]()
+        for i in patches.indices where patches[i].onRidge { surveyed[patches[i].center] = i }
+        guard !surveyed.isEmpty, !vertices.isEmpty else { return [:] }
+        var anchors = [Int:Int]()
+        var marks = [Int32](repeating:-1,count:vertices.count)
+        for (i,v) in vertices.enumerated() where v.site.w >= 44 {
+            if let id = surveyed.removeValue(forKey:P(v.site.x,v.site.y)) {
+                marks[i] = Int32(id)
+                anchors[id] = i
+                if surveyed.isEmpty { break }
             }
         }
-        return mesh
+        var rings = [Int:[Int]]()
+        for i in stride(from:0,to:indices.count - indices.count%3,by:3) {
+            let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
+            guard a < marks.count, b < marks.count, c < marks.count else { continue }
+            if marks[a] >= 0 { rings[Int(marks[a]),default:[]].append(contentsOf:[b,c]) }
+            if marks[b] >= 0 { rings[Int(marks[b]),default:[]].append(contentsOf:[c,a]) }
+            if marks[c] >= 0 { rings[Int(marks[c]),default:[]].append(contentsOf:[a,b]) }
+        }
+        var result = [Int:[Vertex]]()
+        for (id,ring) in rings where (6...32).contains(ring.count) {
+            let patch = patches[id], p = patch.center
+            func delta(_ i: Int) -> P { P(vertices[i].site.x,vertices[i].site.y) - p }
+            // An open fan at the margin or a steep, narrow sliver has no
+            // credible terrace. Do not force a model onto it.
+            var spacious = 1.51 * patch.site.z
+            var parity = Set<Int>()
+            for i in stride(from:0,to:ring.count,by:2) {
+                let a = delta(ring[i]), b = delta(ring[i+1])
+                let d = b-a
+                let height = abs(a.x*d.y - a.y*d.x) / max(0.0001,hypot(d.x,d.y))
+                spacious = min(spacious,height)
+                for index in [ring[i],ring[i+1]] {
+                    if !parity.insert(index).inserted { parity.remove(index) }
+                }
+            }
+            guard parity.isEmpty, spacious > 0.65 else { continue }
+            let tangent = P(cos(patch.site.w),sin(patch.site.w)) * (1.51 / spacious)
+            let tone = seed(p)
+            func drape(_ index: Int) -> Vertex {
+                let d = delta(index)
+                let u = d.x*tangent.x + d.y*tangent.y
+                let v = d.y*tangent.x - d.x*tangent.y
+                return Vertex(site:vertices[index].site, paint:SIMD4(u,v,tone,0))
+            }
+            var stream = [Vertex]()
+            guard let anchor = anchors[id] else { continue }
+            let middle = drape(anchor)
+            for i in stride(from:0,to:ring.count,by:2) {
+                stream.append(contentsOf:[middle,drape(ring[i]),drape(ring[i+1])])
+            }
+            result[id] = stream
+        }
+        return result
+    }
+
+    static func surface(_ sites: LandscapePlots, relief: UnsafeBufferPointer<Vertex>? = nil,
+                        indices: UnsafeBufferPointer<UInt32>? = nil) -> Surface {
+        let patches = sites.fields.map { site -> Patch in
+            let p = P(site.x,site.y)
+            return Patch(site:site, intake:sites.fieldIntakes[p], onRidge:sites.supports[p] != nil)
+        }
+        return surface(patches,relief:relief,indices:indices)
+    }
+
+    static func surface(_ patches: [Patch], relief: UnsafeBufferPointer<Vertex>? = nil,
+                        indices: UnsafeBufferPointer<UInt32>? = nil) -> Surface {
+        var terraces = [Int:[Vertex]]()
+        if let relief, let indices { terraces = slopes(patches,relief,indices) }
+        var groups = [Int:[Int]]()
+        for (i,item) in patches.enumerated() {
+            guard !item.onRidge || terraces[i] != nil else { continue }
+            let p = item.center, size = item.site.z
+            guard (0...65536).contains(p.x), (0...65536).contains(p.y),
+                  size.isFinite, size > 0, size < 2, item.site.w.isFinite else { continue }
+            groups[Int(p.y/96)*1024 + Int(p.x/96),default:[]].append(i)
+        }
+        var out = Surface()
+        out.vertices.reserveCapacity(patches.count*8)
+        for key in groups.keys.sorted() {
+            guard let group = groups[key] else { continue }
+            let start = out.vertices.count
+            for i in group {
+                if let hill = terraces[i] { out.vertices.append(contentsOf:hill) }
+                else { plain(patches[i], into:&out.vertices) }
+            }
+            let bounds = CGRect(x:key%1024*96, y:key/1024*96, width:96, height:96)
+            out.tiles.append(Tile(bounds:bounds, range:start..<out.vertices.count))
+        }
+        return out
     }
 }

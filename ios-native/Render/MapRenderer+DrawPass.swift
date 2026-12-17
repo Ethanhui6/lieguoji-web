@@ -593,9 +593,10 @@ extension MapRenderer {
             if display.vegetation { coloredChunked(relief, alpha:ramp(0.44)*0.94) }
             // Relief precedes roads, rivers, borders and flags so even at a steep
             // pass their domain coordinates and the corresponding taps stay legible.
-            if showRidges && stage >= 1 && camera.pitch > 0.02 && u.fxParams.x > 0.05 && fills == nil {
-                drawRidges(encoder, uniforms:&u)
-                drawLandscapePlots(encoder, uniforms:&u)
+            if stage >= 1 && canDrawLand && fills == nil && u.scale > 1.8 {
+                let raised = showRidges && camera.pitch > 0.02 && u.fxParams.x > 0.05
+                if raised { drawRidges(encoder, uniforms:&u) }
+                drawLandscapePlots(encoder, uniforms:&u, raised:raised)
             }
 
             // 3. 接战留淡墨，停战收墨。只有易主才铺国色。

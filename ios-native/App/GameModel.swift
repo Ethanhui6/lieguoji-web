@@ -2609,23 +2609,20 @@ import LieguojiCore
         func nationRGB(_ n: Int) -> RGB {
             (n >= 0 && n < nationPalette.count) ? nationPalette[n] : fallbackRGB
         }
-        // 兵力前加一字军情：战（交战）、退（撤退）、集（集结待发）、守（驻防）、援（回援本土）、征（出征）、行（行军）；驻扎不标。
         let showAIDebug = (controller.display.aiDebugOverlay == true)
         var debugSegs = [MapRenderer.AIDebugSegment]()
         if showAIDebug { debugSegs.reserveCapacity(state.armies.count + (state.fleets?.count ?? 0)) }
         for a in state.armies where a.troops > 0 && a.status != "destroyed" {
             guard manifest.carrier(for: a.id) == nil else { continue }
-            let n = a.troops >= 10000 ? String(format: "%.1f万", Double(a.troops) / 10000) : "\(a.troops)"
-            let baseText = (manifest.mark(for: a.id) ?? Self.stateMark(a)).map { $0 + " " + n } ?? n
             if showAIDebug {
                 let stTag = a.aiStateLabel ?? (a.embarked == true ? "跨海航渡" : (a.status == "fighting" ? "交战中" : (a.status == "retreating" ? "撤退修整" : "待命")))
                 let tPart = a.aiTalent.map { "·T\($0)" } ?? ""
-                counts[a.id] = "\(baseText) [\(stTag)\(tPart)]"
+                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops, debugSuffix: "[\(stTag)\(tPart)]")
                 if let tx = a.aiTargetX, let ty = a.aiTargetY, tx.isFinite && ty.isFinite {
                     debugSegs.append(MapRenderer.AIDebugSegment(x0: a.x, y0: a.y, x1: tx, y1: ty, kind: a.aiLineKind ?? 1))
                 }
             } else {
-                counts[a.id] = baseText
+                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops)
             }
             let denom = max(a.troops, a.full ?? a.troops, 1)
             if !showAIDebug, a.status == "idle", a.travel == "arrived" || a.travel == "halted",
@@ -2639,19 +2636,18 @@ import LieguojiCore
             barColors[a.id] = nationRGB(a.nation)
         }
         for f in state.fleets ?? [] where f.ships > 0 && f.status != "lost" {
-            let voyage = manifest.mark(on: f.id)
-            let mark: String? = f.decision == "busy" ? "海战" : voyage ?? (f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil)
-            let baseText = (mark.map { $0 + " " } ?? "") + "\(f.ships)艘"
             if showAIDebug {
+                let voyage = manifest.mark(on: f.id)
+                let mark: String? = f.decision == "busy" ? "海战" : voyage ?? (f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil)
                 let rolePrefix = f.aiRoleTag.map { "\($0)·" } ?? ""
                 let stTag = f.aiStateLabel ?? (mark ?? "外环警戒")
                 let tPart = f.aiTalent.map { "·T\($0)" } ?? ""
-                counts[f.id] = "\(baseText) [\(rolePrefix)\(stTag)\(tPart)]"
+                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships, debugSuffix: "[\(rolePrefix)\(stTag)\(tPart)]")
                 if let tx = f.aiTargetX, let ty = f.aiTargetY, tx.isFinite && ty.isFinite {
                     debugSegs.append(MapRenderer.AIDebugSegment(x0: f.x, y0: f.y, x1: tx, y1: ty, kind: f.aiLineKind ?? 2))
                 }
             } else {
-                counts[f.id] = baseText
+                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships)
             }
             ratios[f.id] = Float(min(1, max(0.05, f.hull)))
             barColors[f.id] = nationRGB(f.nation)

@@ -907,6 +907,11 @@ extension MapRenderer {
         // Cover the four exterior regions once, after all map detail. An opaque
         // leaf prevents tilted or oversized marks from bleeding into its margin.
         if deskVisible {
+            let mountTraits = view.traitCollection
+            let mountAppearance = mountTraits[GameAppearanceTrait.self]
+            let mountDark: Float = mountAppearance.resolvesDark(systemIsDark: mountTraits.userInterfaceStyle == .dark) ? 1 : 0
+            let mountAtlas: Float = mountAppearance == .atlas ? 1 : 0
+            var mountStyle = SIMD4<Float>(mountDark, mountAtlas, 12.0, 1.0)
             let rawBands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
                 viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)
             var bands = MapAnnotationLayout.portraitFraming(rawBands: rawBands, mapWidth: u.mapWidth,
@@ -917,6 +922,7 @@ extension MapRenderer {
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
             encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+            encoder.setFragmentBytes(&mountStyle, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
         }
 

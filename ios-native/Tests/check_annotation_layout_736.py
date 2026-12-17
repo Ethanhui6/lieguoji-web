@@ -11,7 +11,7 @@ geo = root / "Core/Sources/LieguojiCore/02_GeographyGIS"
 metal = (render / "MetalLabelRenderer.swift").read_text(encoding="utf-8-sig")
 draw = (render / "MapRenderer+DrawPass.swift").read_text(encoding="utf-8-sig")
 assert draw.index("ml.beginAnnotations(") < draw.index("ml.drawNations(") < draw.index("ml.drawCities(")
-assert "cityTextGrid.insert(run.box)" in metal and "guard annotationLayout.allows(box," in metal
+assert "cityTextGrid.insert(run.box)" in metal and "guard annotationLayout.allowsNation(box," in metal
 assert "MapLayers.stateLabel(n.name, full: false)" in metal and "extraPerGap" not in metal
 assert "if projectionDirty { projectNationRuns(" in metal
 assert "geoTextGrid.overlaps(box)" in symbol(metal, "func overlapsTroops(")
@@ -23,7 +23,7 @@ def read(path):
 source = "\n".join([
     read(geo / "MapCamera.swift"), read(geo / "MapLODLayout.swift"),
     read(render / "MapAnnotationLayout.swift"), read(render / "PortraitMapOverview.swift"),
-    read(render / "CityLabelIndex.swift"),
+    read(render / "CityLabelIndex.swift"), read(render / "MapClutterPolicy.swift"),
     """
 struct Picker {
     func cell(atX x: Float, y: Float) -> Int? { x < 0 ? nil : (x <= 12 ? 0 : 1) }
@@ -107,6 +107,10 @@ ink.nationInk = [.init(box: rect(7, 3), em: 10, minPx: 6)]
 precondition(ink.fitsTerritory(7, from: 0) && !ink.fitsTerritory(8, from: 0))
 ink.nationInk.append(.init(box: rect(11, 3), em: 10, minPx: 6))
 precondition(!ink.fitsTerritory(7, from: 0))
+precondition(ink.fitsTerritory(7, from: 0, relaxed: true))
+ink.nationInk.append(.init(box: rect(17, 3), em: 10, minPx: 6))
+precondition(ink.fitsTerritory(7, from: 0, relaxed: true))
+ink.nationInk.removeLast()
 ink.nationInk.removeLast()
 ink.nationMap?.elevation[0] = 0
 precondition(!ink.fitsTerritory(7, from: 0))
@@ -127,11 +131,17 @@ for i in 0..<120 {
     let changed = ink.annotationLayout.finish(viewport: portrait, chrome: MapHUDLayout())
     precondition(changed == (i == 0))
     ink.projectNationRuns(camera: cam, viewport: portrait)
-    precondition(ink.overviewNationIndices == [0])
+    precondition(ink.overviewNationIndices == [0, 2])
+    precondition(!ink.annotationLayout.allows(rect(198, 450)))
 }
 reset(portrait, hud: false)
 ink.projectNationRuns(camera: cam, viewport: portrait)
 precondition(ink.overviewNationIndices == [0,2,5])
+let originalRuns = ink.nationRuns
+ink.nationRuns = [run(6, "edge", 42, rect(-180, 0, 30), 150)]
+ink.projectNationRuns(camera: cam, viewport: portrait)
+precondition(ink.overviewNationIndices == [6])
+ink.nationRuns = originalRuns
 ink.portraitOverview = .init(stage: .overview, nameLimit: 1)
 ink.projectNationRuns(camera: cam, viewport: portrait)
 precondition(ink.overviewNationIndices == [0])

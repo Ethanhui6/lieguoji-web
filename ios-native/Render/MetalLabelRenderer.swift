@@ -1555,7 +1555,7 @@ final class MetalLabelRenderer {
 
     /// Test glyph interiors only when the political geometry changes. The
     /// picker is shared with the map, but ownership comes from the latest map.
-    private func fitsTerritory(_ owner: Int, from start: Int) -> Bool {
+    private func fitsTerritory(_ owner: Int, from start: Int, relaxed: Bool = false) -> Bool {
         guard let map = nationMap, let picker = nationPicker else { return true }
         func owns(_ x: Float, _ y: Float) -> Bool {
             guard let i = picker.cell(atX: x, y: y), map.province.indices.contains(i),
@@ -1563,42 +1563,54 @@ final class MetalLabelRenderer {
             let province = Int(map.province[i])
             return map.meta.provinces.indices.contains(province) && map.meta.provinces[province].nation == owner
         }
+        var insideCount = 0, totalCount = 0
         for i in start..<nationInk.count {
             let glyph = nationInk[i], box = glyph.box
             let x = (box.minX + box.maxX) * 0.5, y = (box.minY + box.maxY) * 0.5
+            if relaxed {
+                totalCount += 1
+                if owns(x, y) { insideCount += 1 }
+                continue
+            }
             let d = glyph.em * 0.28
             if !owns(x, y) || !owns(x-d, y) || !owns(x+d, y) || !owns(x, y-d) || !owns(x, y+d) { return false }
+        }
+        if relaxed {
+            return MapClutterPolicy.nationTerritoryAccepts(insideCount: insideCount, totalCount: totalCount, relaxed: true)
         }
         return true
     }
 
     private func bakeNationRuns(now: CFTimeInterval) {
+        enum FitMode { case strict, relaxed, fallback }
         nationRuns.removeAll(keepingCapacity: true)
         scratchVerts.removeAll(keepingCapacity: true)
         nationInk.removeAll(keepingCapacity: true)
         for (idx, item) in nationItems.enumerated() {
             let st = currentNationState(item, now: now)
-            func emit(_ text: String, em: Float) -> Bool {
+            func emit(_ text: String, em: Float, mode: FitMode) -> Bool {
                 let vertexStart = scratchVerts.count
+                let halfSpan = em * Float(text.count + 1) * 0.6
                 let lines = MapLODLayout.buildNationLabelLines(
                     text: text, centerX: st.x, centerY: st.y, angle: st.angle, worldEm: em,
-                    spineX0: st.spine.x0, spineY0: st.spine.y0,
+                    spineX0: mode == .fallback ? st.x - halfSpan : st.spine.x0, spineY0: st.spine.y0,
                     spineX1: st.spine.x1, spineY1: st.spine.y1,
-                    spineX2: st.spine.x2, spineY2: st.spine.y2, layout: labelLayout)
+                    spineX2: mode == .fallback ? st.x + halfSpan : st.spine.x2, spineY2: st.spine.y2,
+                    layout: mode == .fallback ? .horizontal : labelLayout)
                 nationInk.removeAll(keepingCapacity: true)
                 for ln in lines {
                     let before = scratchVerts.count
                     emitCurvedWorldText(ln.text,
                         spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
                         worldEm: em * ln.emScale, minPx: item.minPoints,
-                        fillR: 0.105, fillG: 0.076, fillB: 0.052, alpha: item.alpha, haloStrength: 0.72)
+                        fillR: 0.105, fillG: 0.076, fillB: 0.052, alpha: item.alpha, haloStrength: 0.82)
                     guard scratchVerts.count > before else {
                         scratchVerts.removeSubrange(vertexStart...)
                         return false
                     }
                 }
                 guard let first = nationInk.first else { return false }
-                if let fit = item.fit, !fitsTerritory(fit.owner, from: 0) {
+                if mode != .fallback, let fit = item.fit, !fitsTerritory(fit.owner, from: 0, relaxed: mode == .relaxed) {
                     scratchVerts.removeSubrange(vertexStart...)
                     return false
                 }
@@ -1611,15 +1623,22 @@ final class MetalLabelRenderer {
                                         ink: .init(box: box, em: smallest, minPx: first.minPx)))
                 return true
             }
-            let base = st.em * nameScale
-            if !emit(item.text, em: base) && !emit(item.text, em: base * 0.87) {
-                _ = emit(item.text, em: base * 0.72)
+            func trySizes(_ text: String, base: Float) {
+                if emit(text, em: base, mode: .strict) || emit(text, em: base * 0.87, mode: .strict)
+                    || emit(text, em: base * 0.72, mode: .strict) || emit(text, em: base * 0.87, mode: .relaxed) { return }
+                _ = emit(text, em: base * 0.72, mode: .relaxed)
             }
+            let runStart = nationRuns.count
+            let base = st.em * nameScale
+            trySizes(item.text, base: base)
             if let fit = item.fit, !fit.brief.isEmpty {
                 let brief = fit.briefEm * nameScale
-                if !emit(fit.brief, em: brief) && !emit(fit.brief, em: brief * 0.87) {
-                    _ = emit(fit.brief, em: brief * 0.72)
+                trySizes(fit.brief, base: brief)
+                if nationRuns.count == runStart {
+                    _ = emit(fit.brief, em: brief * 0.68, mode: .fallback)
                 }
+            } else if nationRuns.count == runStart {
+                _ = emit(item.text, em: base * 0.68, mode: .fallback)
             }
         }
         nationInk.removeAll(keepingCapacity: true)
@@ -1649,14 +1668,14 @@ final class MetalLabelRenderer {
         var seen = Set<String>()
         let safe = annotationLayout.safeRect
         let portraitFit = portraitOverview.active && viewport.height > viewport.width
-        func place(_ run: NationRun) -> Bool {
+        func place(_ run: NationRun, edgeBleed: Bool) -> Bool {
             let raw = run.ink.em * scale
-            guard raw > run.ink.minPx, raw < 112 else { return false }
+            guard raw > run.ink.minPx, raw < 176 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
-            if portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
+            if !edgeBleed && portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
             // A few points of entry hysteresis protect a complete name on a
             // moving edge. Its position stays fixed to the territorial spine.
-            guard annotationLayout.allows(box, padding: previous.contains(run.index) ? 1 : 4),
+            guard annotationLayout.allowsNation(box, padding: previous.contains(run.index) ? 1 : 4, allowEdgeBleed: edgeBleed),
                   !nationGrid.overlaps(box), seen.insert(run.text).inserted else { return false }
             nationGrid.insert(box)
             acceptedNations.append(.init(vertices: run.vertices, box: box))
@@ -1671,14 +1690,17 @@ final class MetalLabelRenderer {
             let title = nationRuns[i]
             i += 1
             guard i < nationRuns.count, nationRuns[i].index == title.index else {
-                _ = place(title)
+                if !place(title, edgeBleed: false) { _ = place(title, edgeBleed: true) }
                 continue
             }
             let brief = nationRuns[i]
             i += 1
             let preferBrief = MapAnnotationLayout.prefersBrief(title: title.ink.em * scale,
                 brief: brief.ink.em * scale, hadBrief: priorRuns.contains(brief.vertices.lowerBound))
-            if !place(preferBrief ? brief : title) { _ = place(preferBrief ? title : brief) }
+            for edgeBleed in [false, true] {
+                if place(preferBrief ? brief : title, edgeBleed: edgeBleed)
+                    || place(preferBrief ? title : brief, edgeBleed: edgeBleed) { break }
+            }
         }
         cityFrame = nil
         projectionDirty = false

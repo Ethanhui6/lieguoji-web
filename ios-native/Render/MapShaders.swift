@@ -1432,69 +1432,50 @@ extension MapRenderer {
     static float folioRule(float d, float radius, float aa) {
         return 1.0 - smoothstep(max(0.0,radius-aa), radius+aa, abs(d));
     }
+    static float roundedRim(float2 p, float2 size, float r) {
+        float2 halfSize = size * 0.5;
+        float rr = min(r, min(halfSize.x, halfSize.y));
+        float2 q = abs(p - halfSize) - (halfSize - float2(rr));
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rr;
+    }
     fragment float4 mountFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
-                                   constant float4& b [[buffer(3)]]) {
-        // Work in projected points. No sheet overdraw, texture decode, clock
-        // or secondary scene pass. The same distance field turns every corner.
+                                   constant float4& b [[buffer(3)]], constant float4& style [[buffer(4)]]) {
         float2 p = in.world * u.scale;
         float2 chart = float2(u.mapWidth,u.mapHeight) * u.scale;
         float2 leaf = chart + 2.0*b.xy;
         float2 onLeaf = p + b.xy;
         float aa = clamp(0.48 * length(dfdx(p)),0.14,0.52);
-        float rim = folioRim(onLeaf,leaf,float2(0.0));
+        float outerR = clamp(min(b.x, b.y) * 0.85, 5.0, style.z) * max(b.w, 0.35);
+        float rim = roundedRim(onLeaf, leaf, outerR);
         float inset = folioRim(p,chart,float2(0.0));
-        // Keep the fine grain attached to the leaf when panning. Fade it
-        // as a texel falls below the projected pixel footprint.
+        bool isDark = style.x > 0.5;
+        bool isAtlas = style.y > 0.5;
+        float3 deskLow = isDark ? float3(12,13,16) : isAtlas ? float3(200,221,215) : float3(223,215,200);
+        float3 deskHigh = isDark ? float3(18,20,25) : isAtlas ? float3(220,236,231) : float3(234,227,213);
+        float3 matLow = isDark ? float3(23,26,33) : isAtlas ? float3(231,243,239) : float3(244,239,228);
+        float3 matHigh = isDark ? float3(30,34,43) : isAtlas ? float3(241,249,246) : float3(250,246,238);
+        float3 metalInk = (isDark ? float3(221,188,125) : isAtlas ? float3(74,133,121) : float3(163,123,66)) / 255.0;
+        float light = saturate(1.0 - dot(onLeaf / max(leaf,float2(1.0)), float2(0.32,0.68)));
         float2 grain = (p - chart * 0.5) * 1.45;
         float inkWeight = 1.0 - smoothstep(0.68,1.4,max(length(dfdx(grain)),length(dfdy(grain))));
         float fiber = (hash21(floor(grain)) - 0.5)*inkWeight;
-        // A narrow lacquer reveal and the two page edges below the face.
-        // Light falls from the upper left, as it does on the chart.
-        if (rim > -aa) {
-            float under = folioRim(onLeaf,leaf,float2(1.2,1.85)*b.w);
-            float edge = folioRim(onLeaf,leaf,float2(0.54,0.82)*b.w);
-            float3 wood = mix(float3(0.133,0.095,0.074),float3(0.248,0.175,0.119),
-                              smoothstep(0.0,4.0,under));
-            wood += fiber*0.016;
-            float3 back = mix(wood,float3(0.64,0.53,0.38),1.0-smoothstep(-aa,aa,under));
-            back = mix(back,float3(0.83,0.76,0.63),1.0-smoothstep(-aa,aa,edge));
-            back = mix(back,float3(0.938,0.895,0.807),1.0-smoothstep(-aa,aa,rim));
-            return float4(back,1.0);
-        }
-
-        float2 unit = onLeaf / max(leaf,float2(1.0));
-        float3 sheet = mix(float3(0.965,0.934,0.862),float3(0.921,0.866,0.757),
-                           saturate(unit.y*0.58+unit.x*0.22));
-        // Short dry strands in the sheet, kept still relative to the fibre grain.
         float strands = hash21(floor(float2(grain.x*0.145,grain.y+grain.x*0.057))) - 0.5;
-        sheet += fiber*0.021 + inkWeight*strands*0.012;
-        sheet -= float3(0.035,0.043,0.057)*(1.0-smoothstep(0.0,8.0,-rim));
-        sheet += 0.041 * folioRule(rim+0.72,0.22,aa);
-
-        // Fold pitch is tied to the chart, with alternating valley and ridge.
-        // Creases fade before the ruling and exist only in the paper margins.
-        float foldArea = smoothstep(6.2,22.0,inset)*b.z;
-        if (foldArea > 0.0) {
-            float pitch = max(42.0,chart.x / clamp(round(u.mapWidth/u.mapHeight*3.0),4.0,9.0));
-            float leafX = (p.x-chart.x*0.5)/pitch;
-            float dx = (fract(leafX+0.5)-0.5)*pitch;
-            float polarity = 1.0-2.0*step(0.5,fract((leafX+0.5)*0.5));
-            float flank = (1.0-smoothstep(0.0,7.5,abs(dx)))*(smoothstep(-0.9,0.9,dx)-0.5);
-            float fold = 0.073*flank*polarity - 0.024*folioRule(dx,0.25,aa);
-            float flankLight = (0.5-abs(dx)/pitch)*polarity*0.021;
-            sheet += foldArea*(fold+flankLight);
+        float3 sheet = mix(matLow, matHigh, light) / 255.0 + fiber*0.011 + inkWeight*strands*0.006;
+        sheet += 0.036 * folioRule(rim+0.72,0.22,aa);
+        if (inset < 8.5 && b.z > 0.0) {
+            float distanceToChart = roundedRim(p, chart, 0.0);
+            float2 corner = min(p,chart-p);
+            float accent = 1.0-smoothstep(2.0,7.0,max(corner.x,corner.y));
+            float inner = folioRule(distanceToChart-1.25,0.27,aa);
+            float outer = folioRule(distanceToChart-3.18,0.17+0.08*accent,aa);
+            float elbow = accent*folioRule(distanceToChart-5.1,0.26,aa);
+            sheet *= 1.0 - 0.10*b.z*exp(-max(0.0,distanceToChart)*0.85);
+            sheet = mix(sheet,metalInk,max(inner*0.80,max(outer*0.58,elbow*0.74))*b.z);
         }
-        // One ink hairline and a much quieter bronze companion. Extend only
-        // the outer rule a few points into a mitred corner accent.
-        if (inset < 9.0 && b.z > 0.0) {
-            float2 e = min(p,chart-p);
-            float atCorner = 1.0-smoothstep(3.5,7.8,max(e.x,e.y));
-            float ink = folioRule(inset-1.25,0.27,aa);
-            float bronze = folioRule(inset-3.18,0.18+0.08*atCorner,aa);
-            float elbow = atCorner*folioRule(inset-5.1,0.30,aa);
-            sheet = mix(sheet,float3(0.29,0.225,0.155),ink*0.81*b.z);
-            sheet = mix(sheet,float3(0.54,0.374,0.17),max(bronze*0.64,elbow*0.80)*b.z);
-            sheet *= 1.0 - 0.11*b.z*(1.0-smoothstep(0.0,0.92,inset));
+        if (rim > -aa) {
+            float3 desk = mix(deskLow, deskHigh, light) / 255.0 + fiber*0.009;
+            desk *= 1.0 - (isDark ? 0.32 : 0.14)*exp(-max(0.0, rim) * 0.16);
+            sheet = mix(sheet, desk, smoothstep(-aa,aa,rim));
         }
         return float4(sheet,1.0);
     }

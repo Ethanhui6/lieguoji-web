@@ -287,7 +287,7 @@ final class EffectsView: UIView {
     private var waveTimer: Timer?
     /// 战况飘字: a loss rises, swells and fades over the fight (vermilion on land, blue at sea).
     /// 锚定在地图世界坐标 (worldX, worldY) 的容器层上，随镜头拖拽、缩放、惯性滑行逐帧贴地跟随，绝不滞留屏幕原地！
-    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String, path: CGRect)] = []
+    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String, path: CGRect, critical: Bool)] = []
     /// 飘字放在地名之上的一层（特效本身在地名之下）。
     weak var floatHost: CALayer? {
         didSet { floatHost?.zPosition = LayerZ.floatText }
@@ -295,9 +295,10 @@ final class EffectsView: UIView {
     /// v38.0.2：高倍速或大规模混战期间压制高频 CoreAnimation 飘字与多重墨团图层爆发，把帧预算留给 GPU 战场。
     var highLoadCombat = false
     func float(_ text: String, worldX: Double, worldY: Double, naval: Bool) {
-        // At very close range the contact caption already includes the change.
-        let maxFloats = highLoadCombat ? 2 : 4
-        guard showCombatStatus, !isPaused, !Energy.hot, let camera, camera.scale >= 1.75, camera.scale < 6, activeFloats.count < maxFloats, window != nil,
+        let critical = text.contains("沉") || text.contains("歼") || (text.contains("溃") && !text.contains("断粮")) || text.contains("陷")
+        guard showCombatStatus, !isPaused, !Energy.hot, let camera, window != nil,
+              !highLoadCombat || activeFloats.count < 2,
+              MapClutterPolicy.shouldShowBattleFloat(scale: camera.scale, activeCount: activeFloats.count, critical: critical),
               viewport.width > 0, viewport.height > 0 else { return }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
         let s = camera.toScreen(x: worldX, y: worldY, viewport: vp)
@@ -346,7 +347,7 @@ final class EffectsView: UIView {
             l.add(Self.calm(g), forKey: "float")
         }
         let id = UUID()
-        activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text, path: path))
+        activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text, path: path, critical: critical))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.48) { [weak self, weak host] in
             host?.removeFromSuperlayer()
             self?.activeFloats.removeAll { $0.id == id }
@@ -359,8 +360,10 @@ final class EffectsView: UIView {
 
     private func canPlaceFloat(_ rect: CGRect, camera: MapCamera) -> Bool {
         if let source = badgeSource, !source.allowsFloat(rect) { return false }
-        guard showCombatStatus, BattleFloatLayout.visible(rect, viewport: viewport, scale: camera.scale),
-              !overview.labels.contains(where: { $0.rect.intersects(rect) }) else { return false }
+        let cap = MapClutterPolicy.maxCallouts(scale: camera.scale, highLoad: highLoadCombat)
+        guard showCombatStatus, viewport.width >= 64, viewport.height >= 64,
+              CGRect(origin: .zero, size: viewport).insetBy(dx: 6, dy: 6).contains(rect),
+              !overview.labels.prefix(cap).contains(where: { $0.rect.intersects(rect) }) else { return false }
         guard let frame = badgeSource?.combatObstacles, frame.camera == camera,
               frame.viewport == viewport else { return true }
         return badgeSource?.overlapsTroops(rect) != true
@@ -377,7 +380,9 @@ final class EffectsView: UIView {
         for (i, f) in activeFloats.enumerated() where !f.host.isHidden {
             let p = camera.toScreen(x: f.x, y: f.y, viewport: size)
             let swept = f.path.offsetBy(dx: p.x, dy: p.y)
-            guard p.x.isFinite && p.y.isFinite, canPlaceFloat(swept, camera: camera),
+            guard p.x.isFinite && p.y.isFinite,
+                  MapClutterPolicy.shouldShowBattleFloat(scale: camera.scale, activeCount: i, critical: f.critical),
+                  canPlaceFloat(swept, camera: camera),
                   !activeFloats.prefix(i).contains(where: { other in
                       !other.host.isHidden && other.path.offsetBy(dx: other.host.position.x, dy: other.host.position.y).intersects(swept)
                   }) else {
@@ -538,7 +543,7 @@ final class EffectsView: UIView {
         }
         if let badge = root.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
             let shortText = b.gapShort ?? b.gapBadge
-            let zoomAllow = mode == "zoom" && (camera?.scale ?? 1.0) >= 2.4
+            let zoomAllow = mode == "zoom" && (camera?.scale ?? 1.0) >= 7.5
             if let text = shortText, !text.isEmpty, mode != "off" {
                 badge.isHidden = !zoomAllow
                 let prev = (badge.string as? NSAttributedString)?.string
@@ -583,7 +588,6 @@ final class EffectsView: UIView {
         chev.isHidden = true
         root.addSublayer(chev)
 
-        // v38.9.7：透明底宣纸描边近景小字（仅高倍放大 >=2.4× 且未关闭时柔和显示）
         let badge = CATextLayer(); badge.name = "gapBadge"
         badge.alignmentMode = .center; badge.contentsScale = DisplayScreenMetrics.scale
         badge.backgroundColor = UIColor.clear.cgColor
@@ -1351,7 +1355,18 @@ final class EffectsView: UIView {
         positionedAgainst = grid == nil ? nil : frame
         positionedRevision = grid?.obstacleRevision
         var displaced = false
-        overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
+        func calloutKind(_ mark: BattleFeedback.Marker) -> MapClutterPolicy.CalloutKind {
+            switch mark.role {
+            case .outcome: return mark.breakthrough ? .breakthrough : .outcome
+            case .siege: return .siege
+            case .retreat: return .retreat
+            case .contact: return (mark.title.contains("断粮") || mark.title.contains("受围")) ? .pressure : .contact
+            }
+        }
+        let eligibleMarks = combatMarkers.filter {
+            MapClutterPolicy.shouldShowCallout(kind: calloutKind($0), scale: camera.scale)
+        }
+        overview.arrange(eligibleMarks, camera: camera, viewport: viewport, enabled: showCombatStatus,
                          highLoad: highLoadCombat, now: now,
                          cityClearance: CombatReadability.cityClearance(scale: camera.scale),
                          battleCrests: scratchMarks) { rect in
@@ -1360,8 +1375,12 @@ final class EffectsView: UIView {
             return true
         }
         displacedByBadge = displaced
-        for label in overview.labels {
-            let mark = combatMarkers[label.index]
+        let cap = MapClutterPolicy.maxCallouts(scale: camera.scale, highLoad: highLoadCombat)
+        let appearance = traitCollection[GameAppearanceTrait.self]
+        let dark = appearance.resolvesDark(systemIsDark: traitCollection.userInterfaceStyle == .dark)
+        let themeKey = appearance == .atlas ? "atlas" : (dark ? "dark" : "light")
+        for label in overview.labels.prefix(cap) {
+            let mark = eligibleMarks[label.index]
             let title = label.title, rect = label.rect
             keep.insert(mark.key)
             let tag: CATextLayer
@@ -1371,9 +1390,10 @@ final class EffectsView: UIView {
                 tag = CATextLayer()
                 tag.alignmentMode = .center
                 tag.contentsScale = DisplayScreenMetrics.scale
-                tag.cornerRadius = 3
+                tag.cornerRadius = 7
                 tag.cornerCurve = .continuous
-                tag.backgroundColor = UIColor(GiltTokens.Folio.sheet).withAlphaComponent(0.91).cgColor
+                tag.borderWidth = 0.75
+                tag.masksToBounds = true
                 tag.zPosition = LayerZ.combatCallout
                 layer.addSublayer(tag)
                 combatLabels[mark.key] = tag
@@ -1405,11 +1425,14 @@ final class EffectsView: UIView {
                 tag.removeAnimation(forKey: "battleExit")
                 tag.removeAnimation(forKey: "breakthrough")
             }
-            if tag.name != title {
-                tag.name = title
+            tag.backgroundColor = UIColor(GiltTokens.Palette.hudSurface).resolvedColor(with: traitCollection).cgColor
+            tag.borderColor = UIColor(GiltTokens.Palette.hudBorder).resolvedColor(with: traitCollection).cgColor
+            let cacheKey = "\(themeKey):\(title)"
+            if tag.name != cacheKey {
+                tag.name = cacheKey
                 let font = UIFont(name: "TW-Kai-98_1", size: 13) ?? UIFont.boldSystemFont(ofSize: 13)
                 tag.string = NSAttributedString(string: title, attributes: [
-                    .font: font, .foregroundColor: UIColor(GiltTokens.Folio.ink), .baselineOffset: -2
+                    .font: font, .foregroundColor: GiltTokens.Palette.inkUIColor.resolvedColor(with: traitCollection), .baselineOffset: -2
                 ])
             }
             tag.frame = rect
@@ -1771,7 +1794,7 @@ final class EffectsView: UIView {
                 v.layer.position = slot
                 if !panOnly, let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
                     let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
-                    badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 2.4)
+                    badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 7.5)
                 }
             }
             for v in siegeLayers.values {

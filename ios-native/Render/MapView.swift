@@ -1089,11 +1089,14 @@ struct MapView: UIViewRepresentable {
                 controller.display.legendDensity == "detailed" || controller.display.aiDebugOverlay == true ||
                 controller.boxSelecting || controller.marchingFleet != nil || controller.marchingArmy != nil ||
                 controller.pickPrompt != nil || controller.placingArmy
+            let hudChanged = (labels?.labelHUDVisible ?? renderer.metalLabels?.labelHUDVisible ?? controller.labelHUDVisible) != controller.labelHUDVisible
+            labels?.labelHUDVisible = controller.labelHUDVisible
+            renderer.metalLabels?.labelHUDVisible = controller.labelHUDVisible
             renderer.groupsOrdinaryUnits = !inspecting
             let next = renderer.portraitOverview.resolved(width: Double(size.width), height: Double(size.height),
                 mapWidth: mapSize.width, mapHeight: mapSize.height, scale: renderer.camera.scale,
                 inspecting: inspecting, minimal: controller.display.legendDensity == "minimal")
-            guard next != renderer.portraitOverview else { return false }
+            guard next != renderer.portraitOverview || hudChanged else { return false }
             let combatChanged = next.active != renderer.portraitOverview.active
             renderer.portraitOverview = next
             labels?.portraitOverview = next

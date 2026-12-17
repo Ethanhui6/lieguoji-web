@@ -1290,6 +1290,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             sampleCount: view.sampleCount,
             prebuiltPipeline: assets.labelPipeline
         )
+        metalLabels?.nationPicker = picker
         metalLabels?.setWorld(map: map, fullNames: true, animated: false)
         metalLabels?.setHistoricalRegion(activeHistoricalRegion)
         sweepPipeline = assets.sweepPipeline

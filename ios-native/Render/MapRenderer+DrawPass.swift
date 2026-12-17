@@ -809,10 +809,29 @@ extension MapRenderer {
                 gpuAirPool.recordRead(in: buffer)
             }
 
-            // 5.5. v15.0.0 HOI4/AoH3 纯 Metal 世界空间曲线国名（位于羊皮纸之前，随展卷渐隐绽放，0.00ms 滑屏 CPU！）
+            // 5.5. 国名与地名预留本帧可见军标、选中兵力和工具栏位置。
             if let ml = metalLabels {
                 let lblRaw = Float(max(0, min(1, (Double(stage) - 0.72) / 0.26)))
                 ml.revealAlpha = lblRaw * lblRaw * (3.0 - 2.0 * lblRaw)
+                let icon = Float(mapIconPoints)
+                let markers = encodedMarkers && showArmies && !lastEvaluatedSprites.isEmpty
+                let numbers = showTroopBadges && stage >= 0.99
+                let military = viewKey == "military"
+                if ml.beginAnnotations(camera: camera, viewport: size, icon: icon, revision: troopBadgeRevision,
+                                       markers: markers, military: military, numbers: numbers) {
+                    if markers {
+                        let cx = Float(camera.centerX), cy = Float(camera.centerY)
+                        let halfW = Float(size.width) * 0.5, halfH = Float(size.height) * 0.5
+                        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
+                            let s = item.sprite.selected ? icon * 1.3 : icon
+                            let offset = camera.screenDelta(Double(item.pos.x-cx), Double(item.pos.y-cy))
+                            ml.markUnit(x: halfW + Float(offset.x) + item.spread.x*s,
+                                        y: halfH + Float(offset.y) + item.spread.y*s,
+                                        size: s, viewport: size, badge: numbers && (item.sprite.selected || military))
+                        }
+                    }
+                    ml.endAnnotations(viewport: size)
+                }
                 ml.drawNations(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, now: frameTime)
             }
 

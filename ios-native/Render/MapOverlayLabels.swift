@@ -299,7 +299,7 @@ final class MapLabelsView: UIView {
             let shown = MapLayers.stateLabel(n.name, full: full)
             let measured = measureEm(shown)
             let size = MapLayers.labelFontSize(box: box, emWidth: Float(measured.width), emHeight: Float(measured.height))
-            let l = Label(text: shown, x: Double(box.x), y: Double(box.y), mapEm: Double(size) * unit, fill: .black, stroke: UIColor(red: 0xF3 / 255.0, green: 0xE7 / 255.0, blue: 0xCA / 255.0, alpha: 0.75), strokeWidth: 6.0 / 64, minPoints: 3.2, province: nil)
+            let l = Label(text: shown, x: Double(box.x), y: Double(box.y), mapEm: Double(size) * unit, fill: .black, stroke: UIColor(red: 0xF3 / 255.0, green: 0xE7 / 255.0, blue: 0xCA / 255.0, alpha: 0.75), strokeWidth: 4.0 / 64, minPoints: 5.8, province: nil)
             l.angle = Double(box.angle ?? 0)
             return l
         }.sorted { $0.mapEm != $1.mapEm ? $0.mapEm > $1.mapEm : $0.text < $1.text }
@@ -398,6 +398,9 @@ final class MapLabelsView: UIView {
     }
 
     var showCities = true
+    var labelHUDVisible = true {
+        didSet { if oldValue != labelHUDVisible { visibleCacheValid = false } }
+    }
     var portraitOverview = PortraitMapOverview.normal {
         didSet { if oldValue != portraitOverview { visibleCacheValid = false } }
     }
@@ -761,6 +764,8 @@ final class MapLabelsView: UIView {
             }
             return false
         }
+        var labelArea = MapAnnotationLayout()
+        _ = labelArea.finish(viewport: viewport, hud: labelHUDVisible)
         var overviewNames = 0
         var overviewTexts = Set<String>()
         func layoutGroup(_ group: [Label], national: Bool = false) {
@@ -873,6 +878,16 @@ final class MapLabelsView: UIView {
                     if !placedFallback { l.view.isHidden = true; continue }
                 } else {
                     l.view.isHidden = true; continue
+                }
+            }
+            if national || l.province != nil || l.isGeoFeature {
+                let w = abs(box.cosine)*box.halfW + abs(box.sine)*box.halfH
+                let h = abs(box.sine)*box.halfW + abs(box.cosine)*box.halfH
+                let bounds = MapLODLayout.ScreenRect(minX: Float(box.x-w), maxX: Float(box.x+w),
+                                                     minY: Float(box.y-h), maxY: Float(box.y+h))
+                guard labelArea.allows(bounds, padding: l.view.isHidden ? 4 : 1) else {
+                    l.view.isHidden = true
+                    continue
                 }
             }
             if isNationLike { placedNationTexts.insert(l.text) }

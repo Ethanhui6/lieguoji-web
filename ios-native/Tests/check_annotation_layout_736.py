@@ -1,0 +1,133 @@
+"""Run the production HUD, marker, full-name projection and land ownership checks."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from check_map_render import symbol
+
+root = Path(__file__).resolve().parents[1]
+render = root / "Render"
+geo = root / "Core/Sources/LieguojiCore/02_GeographyGIS"
+metal = (render / "MetalLabelRenderer.swift").read_text(encoding="utf-8-sig")
+draw = (render / "MapRenderer+DrawPass.swift").read_text(encoding="utf-8-sig")
+assert draw.index("ml.beginAnnotations(") < draw.index("ml.drawNations(") < draw.index("ml.drawCities(")
+assert "cityTextGrid.insert(run.box)" in metal and "guard annotationLayout.allows(box," in metal
+assert "MapLayers.stateLabel(n.name, full: false)" in metal and "extraPerGap" not in metal
+assert "if projectionDirty { projectNationRuns(" in metal
+assert "geoTextGrid.overlaps(box)" in symbol(metal, "func overlapsTroops(")
+assert "ml.markUnit(" in draw and "item.sprite.selected || military" in draw
+
+def read(path):
+    return path.read_text(encoding="utf-8-sig").replace("import LieguojiCore", "")
+
+source = "\n".join([
+    read(geo / "MapCamera.swift"), read(geo / "MapLODLayout.swift"),
+    read(render / "MapAnnotationLayout.swift"), read(render / "PortraitMapOverview.swift"),
+    read(render / "CityLabelIndex.swift"),
+    """
+struct Picker {
+    func cell(atX x: Float, y: Float) -> Int? { x < 0 ? nil : (x <= 12 ? 0 : 1) }
+}
+struct Map {
+    struct Province { var nation: Int }
+    struct Meta { var provinces = [Province(nation: 7), Province(nation: 8)] }
+    var meta = Meta()
+    var elevation = [10, 10], province = [0, 1]
+    func isLand(_ i: Int) -> Bool { elevation[i] > 0 }
+}
+final class TestInk {
+    struct City { var x, y: Float }
+    struct Model { var center: SIMD2<Float> }
+    var models = [Model](), modelLabels = [SIMD2<Float>: Int](), lakeCenters = [SIMD2<Float>: SIMD2<Float>]()
+    var nationMap: Map? = Map(), nationPicker: Picker? = Picker()
+    var selectedProvince: Int?, lensBounds: CGRect?
+    var cityItems = [City](), tierIndex = CityLabelIndex()
+    var cityFrame: Int?, projectionDirty = true
+    var annotationLayout = MapAnnotationLayout()
+    var portraitOverview = PortraitMapOverview.normal
+    var overviewNationIndices = [Int]()
+    var nationGrid = MapLODLayout.SpatialGrid()
+    var nationRuns = [NationRun](), nationInk = [WorldInk](), acceptedNations = [RegionalRun]()
+    """,
+    *[symbol(metal, prefix).replace("private ", "") for prefix in [
+        "private struct WorldInk {", "private struct NationRun {", "private struct RegionalRun {",
+        "private func fitsTerritory(", "private func projectNationRuns("]],
+    """
+}
+typealias Box = MapLODLayout.ScreenRect
+let ink = TestInk()
+let portrait = CGSize(width: 390, height: 844)
+let small = CGSize(width: 360, height: 700)
+let wide = CGSize(width: 844, height: 390)
+let cam = MapCamera(centerX: 0, centerY: 0, scale: 1)
+func rect(_ x: Float, _ y: Float, _ half: Float = 4) -> Box {
+    .init(minX: x-half, maxX: x+half, minY: y-half, maxY: y+half)
+}
+func reset(_ size: CGSize, hud: Bool = true) {
+    ink.annotationLayout.begin()
+    _ = ink.annotationLayout.finish(viewport: size, hud: hud)
+}
+reset(small)
+precondition(ink.annotationLayout.allows(rect(40, 579)))
+precondition(!ink.annotationLayout.allows(rect(40, 581)))
+reset(wide)
+precondition(!ink.annotationLayout.allows(rect(64, 120)))
+precondition(ink.annotationLayout.allows(rect(66, 51)))
+precondition(!ink.annotationLayout.allows(rect(100, 50)))
+reset(portrait)
+precondition(!ink.annotationLayout.allows(rect(90, 51)))
+precondition(!ink.annotationLayout.allows(rect(90, 783)))
+precondition(ink.annotationLayout.allows(rect(90, 782)))
+reset(portrait, hud: false)
+precondition(ink.annotationLayout.allows(rect(90, 8)))
+precondition(!ink.annotationLayout.allows(rect(3, 8)))
+let rotated = cam.oriented(heading: 0.71, pitch: 0.24)
+let input = Box(minX: -15, maxX: 21, minY: -2, maxY: 5)
+let projected = MapAnnotationLayout.screenBounds(input, camera: rotated, viewport: portrait)
+for x in [-15.0,21.0] {
+    for y in [-2.0,5.0] {
+        let p = rotated.toScreen(x: x, y: y, viewport: (390,844))
+        precondition(projected.minX < Float(p.x) && projected.maxX > Float(p.x))
+        precondition(projected.minY < Float(p.y) && projected.maxY > Float(p.y))
+    }
+}
+ink.nationInk = [.init(box: rect(7, 3), em: 10, minPx: 6)]
+precondition(ink.fitsTerritory(7, from: 0) && !ink.fitsTerritory(8, from: 0))
+ink.nationInk.append(.init(box: rect(11, 3), em: 10, minPx: 6))
+precondition(!ink.fitsTerritory(7, from: 0))
+ink.nationInk.removeLast()
+ink.nationMap?.elevation[0] = 0
+precondition(!ink.fitsTerritory(7, from: 0))
+func run(_ i: Int, _ text: String, _ start: Int, _ box: Box, _ em: Float = 10) -> TestInk.NationRun {
+    .init(index: i, text: text, vertices: start..<(start+6), ink: .init(box: box, em: em, minPx: 6))
+}
+ink.nationRuns = [
+    run(0, "long", 0, rect(-180, 0, 20)), run(0, "short", 6, rect(-180, 0, 7)),
+    run(1, "no alias", 12, rect(192, 0)), run(2, "center", 18, rect(0, 0)),
+    run(3, "overlap", 24, rect(1, 0)), run(4, "tiny", 30, rect(45, 0), 4),
+    run(5, "top", 36, rect(45, -400))]
+reset(portrait)
+ink.projectNationRuns(camera: cam, viewport: portrait)
+precondition(ink.overviewNationIndices == [0,2] && ink.acceptedNations[0].vertices == 6..<12)
+for i in 0..<120 {
+    ink.annotationLayout.begin()
+    ink.annotationLayout.marker(x: i % 2 == 0 ? 197.8 : 198.1, y: 450, size: 20, viewport: portrait, badge: true)
+    let changed = ink.annotationLayout.finish(viewport: portrait, hud: true)
+    precondition(changed == (i == 0))
+    ink.projectNationRuns(camera: cam, viewport: portrait)
+    precondition(ink.overviewNationIndices == [0])
+}
+reset(portrait, hud: false)
+ink.projectNationRuns(camera: cam, viewport: portrait)
+precondition(ink.overviewNationIndices == [0,2,5])
+ink.portraitOverview = .init(stage: .overview, nameLimit: 1)
+ink.projectNationRuns(camera: cam, viewport: portrait)
+precondition(ink.overviewNationIndices == [0])
+print("PASS HUD/clean map, rotated envelopes, national ownership, alias, clipping, priority and marker jitter")
+"""])
+with tempfile.TemporaryDirectory() as tmp:
+    main = Path(tmp) / "main.swift"
+    main.write_text(source, encoding="utf-8")
+    binary = Path(tmp) / ("layout.exe" if os.name == "nt" else "layout")
+    subprocess.run(["swiftc", str(main), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)

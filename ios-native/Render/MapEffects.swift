@@ -1390,9 +1390,8 @@ final class EffectsView: UIView {
                 tag = CATextLayer()
                 tag.alignmentMode = .center
                 tag.contentsScale = DisplayScreenMetrics.scale
-                tag.cornerRadius = 7
                 tag.cornerCurve = .continuous
-                tag.borderWidth = 0.75
+                tag.borderWidth = 0.65
                 tag.masksToBounds = true
                 tag.zPosition = LayerZ.combatCallout
                 layer.addSublayer(tag)
@@ -1436,6 +1435,7 @@ final class EffectsView: UIView {
                 ])
             }
             tag.frame = rect
+            tag.cornerRadius = min(rect.height * 0.5, 10.5)
         }
         for (key, item) in combatLabels where !keep.contains(key) {
             item.removeFromSuperlayer()

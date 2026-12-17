@@ -1445,7 +1445,7 @@ extension MapRenderer {
         float2 leaf = chart + 2.0*b.xy;
         float2 onLeaf = p + b.xy;
         float aa = clamp(0.48 * length(dfdx(p)),0.14,0.52);
-        float outerR = clamp(min(b.x, b.y) * 0.85, 5.0, style.z) * max(b.w, 0.35);
+        float outerR = clamp(min(b.x, b.y) * 1.10, 8.0, style.z) * max(b.w, 0.45);
         float rim = roundedRim(onLeaf, leaf, outerR);
         float inset = folioRim(p,chart,float2(0.0));
         bool isDark = style.x > 0.5;
@@ -1461,7 +1461,8 @@ extension MapRenderer {
         float fiber = (hash21(floor(grain)) - 0.5)*inkWeight;
         float strands = hash21(floor(float2(grain.x*0.145,grain.y+grain.x*0.057))) - 0.5;
         float3 sheet = mix(matLow, matHigh, light) / 255.0 + fiber*0.011 + inkWeight*strands*0.006;
-        sheet += 0.036 * folioRule(rim+0.72,0.22,aa);
+        sheet += (isDark ? 0.055 : 0.042) * mix(0.45, 1.0, light) * folioRule(rim + 0.80, 0.28, aa);
+        sheet *= 1.0 - 0.024 * folioRule(rim + 1.55, 0.22, aa);
         if (inset < 8.5 && b.z > 0.0) {
             float distanceToChart = roundedRim(p, chart, 0.0);
             float2 corner = min(p,chart-p);
@@ -1474,7 +1475,9 @@ extension MapRenderer {
         }
         if (rim > -aa) {
             float3 desk = mix(deskLow, deskHigh, light) / 255.0 + fiber*0.009;
-            desk *= 1.0 - (isDark ? 0.32 : 0.14)*exp(-max(0.0, rim) * 0.16);
+            float dOut = max(0.0, rim);
+            float shadow = 0.62 * exp(-dOut * 0.28) + 0.38 * exp(-dOut * 0.075);
+            desk *= 1.0 - (isDark ? 0.36 : 0.16) * shadow;
             sheet = mix(sheet, desk, smoothstep(-aa,aa,rim));
         }
         return float4(sheet,1.0);

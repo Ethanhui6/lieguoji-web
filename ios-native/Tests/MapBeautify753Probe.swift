@@ -111,6 +111,33 @@ struct MapBeautify753Probe {
             expect(framing.bands.y <= 36, "sleek rounded map edge trims oversized top/bottom slabs (got \(framing.bands.y))")
         }
 
+        do {
+            func concentric(_ label: String, outer: Double, inset: Double, inner: Double) {
+                expect(inner <= outer - inset + 1e-4, "Apple concentric rounded corners: \(label)")
+            }
+            concentric("top selection", outer: 44 / 2, inset: 4, inner: 18)
+            concentric("portrait navigation", outer: 52 / 2, inset: 4, inner: 22)
+            concentric("portrait playback", outer: 52 / 2, inset: 7, inner: 38 / 2)
+            concentric("landscape rail", outer: 52 / 2, inset: 4, inner: 44 / 2)
+            concentric("popup row", outer: 20, inset: 8, inner: 12)
+            concentric("legend row", outer: 20, inset: 11, inner: 9)
+
+            let pillHeight = 16.0
+            let radius = pillHeight * 0.5 * 0.78
+            let trackHeight = 1.8
+            expect(abs(radius - 6.24) < 1e-4, "badge radius is 6.24pt")
+            for textWidth in [8.0, 20.0, 37.5, 72.0] {
+                let pillWidth = max(30, textWidth + 10)
+                let trackWidth = max(12, pillWidth - 10)
+                let inset = (pillWidth - trackWidth) * 0.5
+                expect(inset >= 5, "badge track keeps 5pt on both sides")
+                concentric("badge track", outer: radius, inset: inset, inner: trackHeight * 0.5 * 0.92)
+                let bottomInset = pillHeight * 0.5 - 5.5 - trackHeight * 0.5
+                expect(hypot(radius - inset, radius - bottomInset) <= radius + 1e-4,
+                       "track bottom corners stay inside the badge arc")
+            }
+        }
+
         print("PASS MapBeautify753Probe (\(checks) assertions: clean-badges, callout-declutter, nation-visibility, sleek-edges)")
     }
 }

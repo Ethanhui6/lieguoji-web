@@ -1034,7 +1034,7 @@ final class TroopLabelsView: UIView {
                 var te = layers[key] ?? make(key)
                 if (te.layer.string as? String) != text {
                     te.layer.string = text
-                    let w = ceil((text as NSString).size(withAttributes: Self.textAttrs).width) + 6
+                    let w = ceil((text as NSString).size(withAttributes: Self.textAttrs).width) + 10
                     te.layer.bounds = CGRect(x: 0, y: 0, width: w, height: 14)
                 }
                 let textPos = CGPoint(x: (bx * pxScale).rounded() / pxScale, y: ((by + 8.5) * pxScale).rounded() / pxScale)
@@ -1058,8 +1058,10 @@ final class TroopLabelsView: UIView {
         let track = CALayer()
         track.backgroundColor = UIColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 0.62).cgColor
         track.cornerRadius = 1.3; track.masksToBounds = true
+        track.cornerCurve = .continuous
         track.borderWidth = 0.45; track.borderColor = UIColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 0.68).cgColor
         let fill = CALayer()
+        fill.cornerRadius = 1.3; fill.cornerCurve = .continuous
         track.addSublayer(fill)
         layer.addSublayer(track)
         let entry = (track, fill, UInt32(0), UInt64(0))
@@ -1072,7 +1074,8 @@ final class TroopLabelsView: UIView {
         // 纯色描底标签：去阴影离屏栅格化，零 CoreAnimation 离屏重绘开销
         l.foregroundColor = UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1).cgColor
         l.backgroundColor = UIColor(red: 0.11, green: 0.08, blue: 0.06, alpha: 0.52).cgColor
-        l.cornerRadius = 3
+        l.cornerRadius = 7
+        l.cornerCurve = .continuous
         l.masksToBounds = true
         layer.addSublayer(l)
         let entry = (l, UInt64(0))

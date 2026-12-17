@@ -155,13 +155,15 @@ final class MetalLabelRenderer {
             float aspect = abs(in.extra.x);
             bool plate = in.extra.x > 0.0;
             float2 extent = float2(aspect, 1.0);
-            float radius = min(plate ? 0.30 : 0.85, aspect);
+            float radius = min(plate ? 0.78 : 0.92, aspect);
             float2 d = abs(in.uv * 2.0 - 1.0) * extent - extent + radius;
             float sd = length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
             float aa = max(0.012, 0.65 * fwidth(sd));
             float a = (1.0 - smoothstep(-aa, aa, sd)) * aMaster;
-            float rim = plate ? smoothstep(-0.105, -0.018, sd) * 0.43 : 0.0;
-            return float4(mix(in.fill.rgb, float3(0.49, 0.36, 0.19), rim), a);
+            float rim = plate ? smoothstep(-0.145, -0.020, sd) * 0.28 : 0.0;
+            float sheen = plate ? smoothstep(0.0, 1.0, 1.0 - in.uv.y) * 0.036 : 0.0;
+            float3 baseRgb = min(float3(1.0), in.fill.rgb + sheen);
+            return float4(mix(baseRgb, float3(0.54, 0.44, 0.30), rim), a);
         }
         float4 smp = atlas.sample(s, in.uv);
         // v15.0.0：屏幕空间导数自适应抗锯齿（fwidth），任意缩放倍率下皆锐利通透、零糊块！
@@ -2630,7 +2632,7 @@ final class MetalLabelRenderer {
                     cached = (entries, max(0.5, wEm))
                 }
                 let textW = cached.widthEm * fontPx
-                let pillW = max(28, textW + 7)
+                let pillW = max(30, textW + 10)
                 let pillH: Float = 16
                 let markerSize = it.priority == 2 ? iconPixels * 1.3 : iconPixels
                 // A selected neighbour occupies 1.3 times the icon height.
@@ -2659,15 +2661,15 @@ final class MetalLabelRenderer {
                 let pxY = it.spreadPxY + dy
 
                 // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
-                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.969, g: 0.923, b: 0.820, a: 0.94 * revealAlpha)
+                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.978, g: 0.964, b: 0.935, a: 0.93 * revealAlpha)
                 do {
-                    let trackW = pillW - 6
+                    let trackW = max(12, pillW - 10)
                     let trackY = pxY + 5.5
                     let barW = max(0.6, trackW * min(1, it.ratio))
                     let barX = pxX - (trackW - barW) * 0.5
                     let bar = it.barColor
-                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.5, r: 0.67, g: 0.59, b: 0.45, a: 0.52 * revealAlpha)
-                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.5, r: bar.r * 0.79, g: bar.g * 0.76, b: bar.b * 0.72, a: revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.67, g: 0.59, b: 0.45, a: 0.52 * revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: bar.r * 0.79, g: bar.g * 0.76, b: bar.b * 0.72, a: revealAlpha)
                 }
                 // 保持与战况批注一致的暖纸底、松烟字，国色只用于纸签下沿的细刻度。
                 if !cached.entries.isEmpty {

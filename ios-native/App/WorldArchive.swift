@@ -16,9 +16,34 @@ struct ArchivedWorld: Codable, Identifiable, Equatable {
     var sourceDay: Int? = nil
     var sourceBranch: UUID? = nil
     var visit: PalaceVisit? = nil
+    var bookmarks: [QuickWheelReach.SavedBookmark]? = nil
+
+    var bookmarkKey: String? {
+        QuickWheelReach.bookmarkArchiveKey(archiveID: id, branchID: branchID)
+    }
+
+    var savedBookmarks: [QuickWheelReach.SavedBookmark] {
+        if let bookmarks { return QuickWheelReach.sanitizeBookmarks(bookmarks) }
+        return QuickWheelReach.decodeBookmarks(from: bookmarkKey.flatMap { UserDefaults.standard.data(forKey: $0) })
+    }
 }
 
 enum LocalWorldArchive {
+    private static let bookmarkQueue = DispatchQueue(label: "lieguoji.current.bookmarks", qos: .utility)
+
+    static func updateBookmarks(_ records: [QuickWheelReach.SavedBookmark], at index: URL, branch: UUID) {
+        bookmarkQueue.async {
+            WorldSaveStore.serialized {
+                guard let raw = try? WorldSaveStore.data(index),
+                      var card = try? JSONDecoder().decode(ArchivedWorld.self, from: raw),
+                      card.branchID == branch, card.payloadID != nil, card.bookmarks != records else { return }
+                card.bookmarks = records
+                guard let data = try? JSONEncoder().encode(card) else { return }
+                try? WorldSaveStore.write(data, to: index)
+            }
+        }
+    }
+
     static func readCard(at url: URL, matching bytes: Data) -> ArchivedWorld? {
         guard let raw = try? WorldSaveStore.data(url), var card = try? JSONDecoder().decode(ArchivedWorld.self, from: raw)
         else { return nil }
@@ -378,6 +403,11 @@ extension GameModel {
     }
 
     static var currentCardURL: URL { saveURL.deletingPathExtension().appendingPathExtension("json") }
+
+    func syncBookmarks() {
+        guard phase == .playing, !replayActive else { return }
+        LocalWorldArchive.updateBookmarks(bookmarks.exportRecords(), at: Self.currentCardURL, branch: checkpointBranch)
+    }
     static var archiveFolder: URL {
         let dir = saveURL.deletingLastPathComponent().appendingPathComponent("卷宗", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -391,7 +421,8 @@ extension GameModel {
         for o in s.owners where o >= 0 { held[o, default: 0] += 1 }
         let top = held.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
         let name = top.flatMap { meta.nations.indices.contains($0) ? meta.nations[$0].name : nil } ?? ""
-        return ArchivedWorld(id: UUID().uuidString, title: name.isEmpty ? "无名之世" : "\(name)之世", date: s.dateText, nations: held.count, day: s.day, saved: Date(), branchID: checkpointBranch, sourceDay: branchSourceDay, sourceBranch: branchParent)
+        return ArchivedWorld(id: UUID().uuidString, title: name.isEmpty ? "无名之世" : "\(name)之世", date: s.dateText, nations: held.count, day: s.day, saved: Date(), branchID: checkpointBranch, sourceDay: branchSourceDay, sourceBranch: branchParent,
+                             bookmarks: bookmarks.exportRecords())
     }
 
     /// 上传当前世界（或磁盘最新主存档）至云端卷宗。
@@ -498,9 +529,13 @@ extension GameModel {
                     let bytes = try WorldSaveStore.data(save)
                     let fingerprint = WorldSaveStore.fingerprint(bytes)
                     var info = LocalWorldArchive.readCard(at: card, matching: bytes) ?? LocalWorldArchive.recoveredCard(at: save)
-                    if let prior = LocalWorldArchive.cards(folder).first(where: { $0.payloadID == fingerprint && $0.visit == info.visit }),
+                    let records = info.savedBookmarks
+                    if let prior = LocalWorldArchive.cards(folder).first(where: {
+                        $0.payloadID == fingerprint && $0.visit == info.visit && $0.savedBookmarks == records
+                    }),
                        let duplicate = try? WorldSaveStore.data(folder.appendingPathComponent(prior.id + ".lgj")),
                        duplicate == bytes { return }
+                    info.bookmarks = records
                     info.id = UUID().uuidString
                     if info.recovered == true { info.title = "旧日世界 · " + info.date }
                     _ = try LocalWorldArchive.write(bytes, to: folder.appendingPathComponent(info.id + ".lgj"), card: info)
@@ -563,6 +598,7 @@ extension GameModel {
             guard fingerprint == expected else { failure = "卷宗主体与索引不一致，已保留原件。"; return }
         }
         var copy = world
+        copy.bookmarks = world.savedBookmarks
         if copy.payloadID == nil { copy.visit = nil }
         copy.id = UUID().uuidString
         copy.sourceBranch = world.branchID
@@ -586,7 +622,8 @@ extension GameModel {
             // 删卷绝不回收共享静态块或导入前备份，其他世界仍可能引用。
             do {
                 try FileManager.default.removeItem(at: body)
-                try? FileManager.default.removeItem(at: index)
+                try FileManager.default.removeItem(at: index)
+                if let key = saved.bookmarkKey { UserDefaults.standard.removeObject(forKey: key) }
                 return true
             } catch { notice = "删除卷宗失败，请重新扫描。"; return false }
         }

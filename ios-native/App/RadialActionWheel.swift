@@ -725,7 +725,7 @@ struct MapRadialQuickOverlay: View {
             ScrollView {
                 VStack(spacing: 6) {
                     Button { openPreferences(snap) } label: {
-                        Text("常用指令与地点").font(Theme.body).foregroundStyle(Theme.tealInk)
+                        Text("常用指令与收藏").font(Theme.body).foregroundStyle(Theme.tealInk)
                             .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                     }
                     .buttonStyle(.giltRow).accessibilityIdentifier("quick.list.preferences")
@@ -760,7 +760,7 @@ struct MapRadialQuickOverlay: View {
         let selected = tracker.activeIndex.flatMap { snap.commands.indices.contains($0) ? snap.commands[$0] : nil }
         let compact = frame.captionWidth < 182
         let hint = selected.map { compact ? $0.label.full : "\($0.label.full) · \($0.hint)" }
-            ?? (tracker.pinnedForTap ? "常用指令与地点" : (compact ? "松手执行，回中取消" : "滑向指令松手，回到中心取消"))
+            ?? (tracker.pinnedForTap ? "常用指令与收藏" : (compact ? "松手执行，回中取消" : "滑向指令松手，回到中心取消"))
         return ZStack {
             Button { openPreferences(snap) } label: {
                 VStack(spacing: 1) {
@@ -824,6 +824,7 @@ struct MapRadialQuickOverlay: View {
             }
             .sheet(isPresented: $arranging, onDismiss: close) {
                 QuickWheelPreferences(model: model, worldID: press.worldID, point: press.world, epoch: snap.epoch, name: snap.name,
+                                      province: press.province, water: press.water, unit: snap.unit,
                                       commands: snap.commands, preferenceKey: snap.preferenceKey)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -856,10 +857,10 @@ struct ProvincePlaceButton: View {
     @State private var showing = false
 
     var body: some View {
-        EditorialTactileButton(title: "常用与地点", icon: .star, compact: true, fullWidth: true) {
+        EditorialTactileButton(title: "常用与收藏", icon: .star, compact: true, fullWidth: true) {
             if target.matches(model) { showing = true }
         }
-        .accessibilityLabel("常用指令与地点")
+        .accessibilityLabel("常用指令与收藏")
         .sheet(isPresented: $showing) {
             if let state = model.state, target.matches(model) {
                 let owner = target.owner
@@ -867,7 +868,8 @@ struct ProvincePlaceButton: View {
                 let choices = WheelCommand.choices(owner: alive ? owner : -1, canDeploy: canDeploy,
                     hasForces: alive && QuickRoster(state, owner: owner) != nil)
                 QuickWheelPreferences(model: model, worldID: target.worldID, point: target.world,
-                                      epoch: target.epoch, name: name, commands: choices,
+                                      epoch: target.epoch, name: name, province: target.province,
+                                      water: false, unit: nil, commands: choices,
                                       preferenceKey: alive ? "map.quick.favorite.province" : "map.quick.favorite.vacant")
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -879,17 +881,34 @@ struct ProvincePlaceButton: View {
 /// Preferences never issue an order. The next long press reads its saved
 /// choice once, after the target has supplied the legal command set.
 private struct QuickWheelPreferences: View {
-    let model: GameModel
+    @ObservedObject var model: GameModel
     let worldID: UUID
     let point: SIMD2<Double>
     let epoch: Int
     let name: String
+    let province: Int?
+    let water: Bool
+    let unit: NearbyUnits.Member?
     let commands: [WheelCommand]
     let preferenceKey: String
     @Environment(\.dismiss) private var dismiss
     @State private var favorite: String?
     @State private var placeName = ""
-    @State private var pendingRemoval: TheaterBookmarkStore.Slot?
+    @State private var warning: String?
+
+    private var kind: QuickWheelReach.BookmarkKind {
+        if let unit { return unit.fleet ? .fleet : .army }
+        return water ? .waterPlace : .landPlace
+    }
+
+    private var saveTitle: String {
+        switch kind {
+        case .army: return "收藏此军团"
+        case .fleet: return "收藏此舰队"
+        case .landPlace: return "收藏长按地点"
+        case .waterPlace: return "收藏此水域"
+        }
+    }
 
     private var current: Bool {
         model.worldID == worldID && model.worldEpoch == epoch &&
@@ -900,29 +919,108 @@ private struct QuickWheelPreferences: View {
         guard current, model.bookmarks.slots[slot] == nil,
               let scale = model.controller.cameraScale?().scale, scale.isFinite, scale > 0 else { return }
         let input = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = input.isEmpty ? name : String(input.prefix(24))
-        model.bookmarks.save(slot: slot, label: title, x: point.x, y: point.y, scale: scale)
+        let title = input.isEmpty ? name : input
+        let entry = TheaterBookmarkStore.Slot(index: slot, label: String(title.prefix(24)), x: point.x, y: point.y,
+                                             scale: scale, kind: kind, unitID: unit?.key,
+                                             province: kind == .landPlace ? province : nil)
+        if case let .unavailable(reason) = resolve(entry) { warning = reason; return }
+        model.bookmarks.save(slot: slot, kind: kind, label: entry.label, x: point.x, y: point.y,
+                             scale: scale, unitID: entry.unitID, province: entry.province)
+        model.syncBookmarks()
+        warning = nil
         placeName = ""
         GameFeel.shared.notify(.success)
     }
 
+    private func resolve(_ slot: TheaterBookmarkStore.Slot) -> QuickWheelReach.BookmarkResolution {
+        guard current, let map = model.map, let state = model.state else {
+            return .unavailable(reason: "对局已变化，请重新长按。")
+        }
+        let army = slot.kind == .army ? model.resolveArmy(id: slot.unitID, fallback: nil)?.army : nil
+        let fleet = slot.kind == .fleet ? model.resolveFleet(id: slot.unitID, fallback: nil)?.fleet : nil
+        let result = QuickWheelReach.resolveBookmark(slot.record, mapWidth: Double(map.width), mapHeight: Double(map.height),
+            provinceCount: min(map.meta.provinces.count, state.owners.count),
+            liveArmyIDs: army.map { [$0.id] } ?? [], liveFleetIDs: fleet.map { [$0.id] } ?? [])
+        if let longitude = army?.x ?? fleet?.x, let latitude = army?.y ?? fleet?.y,
+           !longitude.isFinite || !latitude.isFinite || longitude < 0 || latitude < 0 || longitude > map.width || latitude > map.height {
+            return .unavailable(reason: "该部队当前位置超出地图范围，无法定位。")
+        }
+        return result
+    }
+
+    private func focusUnit(at position: (Double, Double)) -> Bool {
+        guard let map = model.map, position.0.isFinite, position.1.isFinite,
+              position.0 >= 0, position.0 <= Double(map.width), position.1 >= 0, position.1 <= Double(map.height) else {
+            warning = "该部队当前位置超出地图范围，无法定位。"
+            return false
+        }
+        let controller = model.controller
+        controller.clearGroupSelection()
+        controller.marchingArmy = nil
+        controller.marchingFleet = nil
+        controller.selectedProvince = nil
+        controller.fly(x: position.0, y: position.1)
+        return true
+    }
+
+    private func revisit(_ slot: TheaterBookmarkStore.Slot) {
+        guard model.bookmarks.slots[slot.index] == slot else { return }
+        let controller = model.controller
+        switch resolve(slot) {
+        case let .unavailable(reason):
+            warning = reason
+            GameFeel.shared.notify(.error)
+            return
+        case let .place(x, y, scale):
+            controller.revisitPlace(x: x, y: y, scale: scale, world: worldID)
+        case let .army(id):
+            guard let live = model.resolveArmy(id: id, fallback: nil) else { return }
+            let carrier = model.state.flatMap { PassageManifest($0).carrier(for: id) }
+            let drawn = carrier.flatMap { model.visibleFleetPoint(id: $0) } ?? controller.placed?(id)
+            guard focusUnit(at: drawn ?? (Double(live.army.x), Double(live.army.y))) else { return }
+            controller.selectedFleetId = nil; controller.selectedFleet = nil
+            controller.selectedArmyId = id; controller.selectedArmy = live.index
+            model.refreshArmies()
+        case let .fleet(id):
+            guard let live = model.resolveFleet(id: id, fallback: nil),
+                  let position = model.visibleFleetPoint(id: id), focusUnit(at: position) else { return }
+            controller.selectedArmyId = nil; controller.selectedArmy = nil
+            controller.selectedFleetId = id; controller.selectedFleet = live.index
+            model.refreshArmies()
+        }
+        dismiss()
+    }
+
     private func placeRow(_ slot: TheaterBookmarkStore.Slot) -> some View {
-        HStack(spacing: 8) {
+        let result = resolve(slot)
+        return HStack(spacing: 8) {
             Button {
-                guard current, model.bookmarks.slots[slot.index] == slot else { return }
-                model.controller.revisitPlace(x: slot.x, y: slot.y, scale: slot.scale, world: worldID)
-                dismiss()
+                revisit(slot)
             } label: {
                 HStack(spacing: 10) {
                     PhosphorIcon(glyph: .flag, size: 18).foregroundStyle(Theme.tealInk).accessibilityHidden(true)
-                    Text(slot.label).font(Theme.body).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(slot.label).font(Theme.body).foregroundStyle(Theme.ink)
+                        if case let .unavailable(reason) = result {
+                            Text("已失效 · " + reason).font(Theme.body).foregroundStyle(Theme.seal)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(String(format: "%.1f×", slot.scale)).font(Theme.numeral(15)).foregroundStyle(Theme.ink2)
+                    if slot.kind == .army || slot.kind == .fleet {
+                        Text(slot.kind == .army ? "军团" : "舰队").font(Theme.body).foregroundStyle(Theme.ink2)
+                    } else {
+                        Text(String(format: "%.1f×", slot.scale)).font(Theme.numeral(15)).foregroundStyle(Theme.ink2)
+                    }
                 }
                 .frame(minHeight: 48).contentShape(Rectangle())
             }
-            .accessibilityHint("移到收藏地点，恢复收藏时的远近")
-            Button { pendingRemoval = slot } label: {
+            Button {
+                guard current, model.bookmarks.slots[slot.index] == slot else { return }
+                model.bookmarks.clear(slot: slot.index)
+                model.syncBookmarks()
+                warning = nil
+            } label: {
                 PhosphorIcon(glyph: .trash, size: 18).foregroundStyle(Theme.ink2)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -956,23 +1054,23 @@ private struct QuickWheelPreferences: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SheetHeader(title: "常用指令与地点", subtitle: name, seal: "记")
+                SheetHeader(title: "常用指令与收藏", subtitle: name, seal: "记")
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("本局地点").font(Theme.section).foregroundStyle(Theme.ink)
-                    Text("点地点可回到原来的远近。离开本局后清空。")
+                    Text("本档收藏").font(Theme.section).foregroundStyle(Theme.ink)
+                    Text("随本存档保留，重开此档可找回；切换世界自动隔离。")
                         .font(Theme.body).foregroundStyle(Theme.ink2)
                     ForEach(model.bookmarks.slots.values.sorted { $0.index < $1.index }) { slot in
                         placeRow(slot)
                     }
-                    if let free = (0..<4).first(where: { model.bookmarks.slots[$0] == nil }) {
-                        TextField("地点名称（可选）", text: $placeName)
+                    if let free = (0..<QuickWheelReach.maxBookmarkSlots).first(where: { model.bookmarks.slots[$0] == nil }) {
+                        TextField("收藏名称（可选）", text: $placeName)
                             .paperField().submitLabel(.done).onSubmit { save(free) }
                         Button { save(free) } label: {
-                            PrimaryLabel(title: "收藏长按地点", symbol: "bookmark")
+                            PrimaryLabel(title: saveTitle, symbol: "bookmark")
                         }
                         .buttonStyle(.giltStandard).accessibilityIdentifier("quick.place.save")
                     } else {
-                        Text("已收藏四处。移除一处后可以继续收藏。").font(Theme.body).foregroundStyle(Theme.ink2)
+                        Text("已有四项收藏。移除一项后可以继续收藏。").font(Theme.body).foregroundStyle(Theme.ink2)
                     }
                     Text("常用指令").font(Theme.section).foregroundStyle(Theme.ink).padding(.top, 10)
                     Text("选一项，下次长按同类目标时放在顺手的位置。再点一次恢复原顺序。")
@@ -988,13 +1086,8 @@ private struct QuickWheelPreferences: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.folioSurface.ignoresSafeArea())
         .onAppear { favorite = UserDefaults.standard.string(forKey: preferenceKey) }
-        .gameDialog(item: $pendingRemoval, title: { "移除“\($0.label)”？" },
-                    message: { _ in "仅从本局收藏中移除，地图上的标注会保留。" }, seal: "记") { slot in
-            [.destructive("移除收藏", glyph: .trash) {
-                guard current, model.bookmarks.slots[slot.index] == slot else { return }
-                model.bookmarks.clear(slot: slot.index)
-            }]
-        }
+        .gameDialog(isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
+                    title: "无法定位", message: warning, seal: "记", cancelTitle: "知道了") { [] }
     }
 }
 

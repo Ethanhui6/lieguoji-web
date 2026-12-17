@@ -195,14 +195,51 @@ final class TheaterBookmarkStore {
         var x: Double
         var y: Double
         var scale: Double
+        var kind: QuickWheelReach.BookmarkKind = .landPlace
+        var unitID: String? = nil
+        var province: Int? = nil
         var id: Int { index }
+
+        var record: QuickWheelReach.SavedBookmark {
+            .init(slot: index, kind: kind, label: label, x: x, y: y, scale: scale, unitID: unitID, province: province)
+        }
+
+        init(index: Int, label: String, x: Double, y: Double, scale: Double,
+             kind: QuickWheelReach.BookmarkKind = .landPlace, unitID: String? = nil, province: Int? = nil) {
+            self.index = index; self.label = label; self.x = x; self.y = y; self.scale = scale
+            self.kind = kind; self.unitID = unitID; self.province = province
+        }
+
+        init(from decoder: Decoder) throws {
+            let saved = try QuickWheelReach.SavedBookmark(from: decoder)
+            self.init(index: saved.slot, label: saved.label, x: saved.x, y: saved.y, scale: saved.scale,
+                      kind: saved.kind, unitID: saved.unitID, province: saved.province)
+        }
     }
 
     var slots: [Int: Slot] = [:]
 
     func save(slot index: Int, label: String, x: Double, y: Double, scale: Double) {
-        guard (0..<4).contains(index), x.isFinite, y.isFinite, scale.isFinite, scale > 0 else { return }
-        slots[index] = Slot(index: index, label: label, x: x, y: y, scale: scale)
+        save(slot: index, kind: .landPlace, label: label, x: x, y: y, scale: scale)
+    }
+
+    func save(slot index: Int, kind: QuickWheelReach.BookmarkKind, label: String, x: Double, y: Double,
+              scale: Double, unitID: String? = nil, province: Int? = nil) {
+        guard (0..<QuickWheelReach.maxBookmarkSlots).contains(index), x.isFinite, y.isFinite, scale.isFinite, scale > 0 else { return }
+        slots[index] = Slot(index: index, label: label, x: x, y: y, scale: scale,
+                            kind: kind, unitID: unitID, province: province)
+    }
+
+    func apply(_ records: [QuickWheelReach.SavedBookmark]) {
+        resetAll()
+        for record in QuickWheelReach.sanitizeBookmarks(records) {
+            save(slot: record.slot, kind: record.kind, label: record.label, x: record.x, y: record.y,
+                 scale: record.scale, unitID: record.unitID, province: record.province)
+        }
+    }
+
+    func exportRecords() -> [QuickWheelReach.SavedBookmark] {
+        QuickWheelReach.sanitizeBookmarks(slots.values.map(\.record))
     }
 
     func clear(slot index: Int) {

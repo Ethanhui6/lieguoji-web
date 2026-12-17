@@ -8,7 +8,14 @@ import LieguojiCore
 /// the device keeps up, 2 / 4 倍速 proportionally faster.
 @MainActor final class GameModel: ObservableObject {
     enum Phase: Equatable { case splash, title, generating, founding, playing, editing }
-    @Published var phase: Phase = .splash { didSet { if phase == .title { unitOrderLedger.reset() } } }
+    @Published var phase: Phase = .splash {
+        didSet {
+            if phase == .title {
+                unitOrderLedger.reset()
+                bookmarks.resetAll()
+            }
+        }
+    }
     /// CI tour only. "settings" or "new-world" holds that title sheet open.
     @Published var tourTitle: String?
     /// CI tour only. Forces `.compact` verticalSizeClass in headless simctl mode so landscape layout (`landscapeRail` + `sidePage`) is rendered and verified.
@@ -1937,6 +1944,7 @@ import LieguojiCore
             }.value
             try checkWorld(epoch)
             let data = loadedSlot.0
+            var bookmarkCard = loadedSlot.1
             var visit = loadedSlot.1?.visit ?? PalaceVisit.embedded(in: data)
             let world: WorldMap
             if Self.isNativeSwiftSave(data) {
@@ -1959,6 +1967,7 @@ import LieguojiCore
                     guard let backup = fallback, Self.isNativeSwiftSave(backup) else { throw firstError }
                     opened = try await native.open(backup, world: epoch)
                     fromBackup = true
+                    bookmarkCard = nil
                     visit = PalaceVisit.embedded(in: backup)
                 }
                 try checkWorld(epoch)
@@ -2011,6 +2020,7 @@ import LieguojiCore
                 try await handOver()
             }
             try checkWorld(epoch)
+            bookmarks.apply(bookmarkCard?.savedBookmarks ?? [])
             try await reveal(world, mountBefore: mountBefore, visit: visit)
             try checkWorld(epoch)
             generationNote = ""
@@ -2282,17 +2292,18 @@ import LieguojiCore
     var battleFronts = BattleFronts()
 
     func save() {
-        guard state != nil else { return }
+        guard state != nil, phase != .title else { return }
         // Leaving the map clears the controls synchronously. Freeze the
         // inspection before yielding, and never pair it with a later world.
-        let pose = captureVisit(), epoch = worldEpoch
+        let pose = captureVisit(), epoch = worldEpoch, records = bookmarks.exportRecords()
         Task { [weak self] in
             guard let self, self.worldEpoch == epoch else { return }
-            await self.saveNow(isAutosave: true, embedStatics: false, visit: pose)
+            await self.saveNow(isAutosave: true, embedStatics: false, visit: pose, bookmarkSnapshot: records)
         }
     }
     /// Saves and waits for the file (export needs a self-contained single-file archive on disk).
-    @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false, visit: PalaceVisit? = nil) async -> Bool {
+    @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false, visit: PalaceVisit? = nil,
+                                    bookmarkSnapshot: [QuickWheelReach.SavedBookmark]? = nil) async -> Bool {
         guard let st = state, var info = currentCard(), !replayActive else { return false }
         info.visit = visit ?? captureVisit()
         let epoch = worldEpoch, ticket = WorldSaveStore.nextTicket()
@@ -2302,6 +2313,7 @@ import LieguojiCore
             if epoch == worldEpoch { notice = "世界未能保存，已保留上一份存档。" }
             return false
         }
+        info.bookmarks = phase == .title ? (bookmarkSnapshot ?? info.bookmarks) : bookmarks.exportRecords()
         return await commitCurrent(data, card: info, ticket: ticket)
     }
 
@@ -2311,6 +2323,7 @@ import LieguojiCore
             try await Task.detached(priority: .utility) {
                 _ = try LocalWorldArchive.write(data, to: url, card: card, backup: backup, ticket: ticket)
             }.value
+            if card.branchID == checkpointBranch, card.bookmarks != bookmarks.exportRecords() { syncBookmarks() }
             return true
         } catch WorldSaveStore.Failure.outdated { return false }
         catch { notice = "存档写入失败，保留了旧档。\(error.localizedDescription)"; return false }
@@ -2318,7 +2331,7 @@ import LieguojiCore
     /// 导出存档: a dated copy of the current save for the share sheet (Files, AirDrop…), a backup
     /// against the 7-day expiry of a self-signed install.
     func exportCopy() async -> URL? {
-        if state != nil { guard await saveNow(isAutosave: false, embedStatics: true) else { return nil } }
+        if state != nil, phase != .title { guard await saveNow(isAutosave: false, embedStatics: true) else { return nil } }
         guard hasSave else { return nil }
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪存档-\(f.string(from: Date())).lgj")

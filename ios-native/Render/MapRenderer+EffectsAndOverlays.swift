@@ -27,12 +27,13 @@ extension MapRenderer {
         if display.showWarSmoke ?? true {
             for b in effects.battles {
                 guard b.x.isFinite, b.y.isFinite else { continue }
-                let c: SIMD4<Float> = b.left.map { SIMD4(Float($0.r), Float($0.g), Float($0.b), 1.0) } ?? SIMD4(0.92, 0.34, 0.16, 1.0)
+                // Battle ink has its own palette. Carry the world heading in its unused tint.
+                let axis = CombatReadability.attackAxis(ax: b.ax, ay: b.ay, bx: b.bx, by: b.by)
                 let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
                 instances.append(GPUFxInstance(
                     worldPos: SIMD2(Float(b.x), Float(b.y)),
                     extra: SIMD2(isNaval, Float(min(1.0, max(0.35, (Double(b.leftTroops) + Double(b.rightTroops)) / 30_000.0)))),
-                    color: c,
+                    color: SIMD4(axis.x, axis.y, 0, 1),
                     params: SIMD4(0, 26.0, stablePhase(b.key), 1.0)
                 ))
             }
@@ -40,7 +41,9 @@ extension MapRenderer {
         if display.showSiegeBurn ?? true {
             for s in effects.sieges {
                 guard s.x.isFinite, s.y.isFinite else { continue }
-                let prog = Float(max(0.05, min(1.0, s.progress.isFinite ? s.progress : 0.25)))
+                // City snapshots store remaining defence. Port snapshots already store damage.
+                let damage = s.key.hasPrefix("port-") ? s.progress : 1 - s.progress
+                let prog = Float(max(0.05, min(1.0, damage.isFinite ? damage : 0.25)))
                 instances.append(GPUFxInstance(
                     worldPos: SIMD2(Float(s.x), Float(s.y)),
                     extra: SIMD2(prog, 0),

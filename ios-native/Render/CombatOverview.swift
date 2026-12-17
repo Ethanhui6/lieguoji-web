@@ -16,10 +16,11 @@ struct CombatOverview {
     private var layout = CombatMarkerLayout()
     private var projected = [Budget.Candidate]()
     private var sources = [Int]()
+    private var besieged = [CGRect]()
     private(set) var labels = [Label]()
 
     mutating func arrange(_ marks: [Marker], camera: MapCamera, viewport: CGSize,
-                          enabled: Bool, highLoad: Bool, now: Double,
+                          enabled: Bool, highLoad: Bool, now: Double, cityClearance: CGFloat = 0,
                           blocked: (CGRect) -> Bool = { _ in false }) {
         labels.removeAll(keepingCapacity: true)
         projected.removeAll(keepingCapacity: true)
@@ -29,6 +30,24 @@ struct CombatOverview {
         guard !layout.isFull else { return }
         let distant = camera.scale < 1.75
         let size = (width: Double(viewport.width), height: Double(viewport.height))
+        // Protect the city even when a breakthrough has higher priority than its siege.
+        // Only the already selected, visible fronts are visited at close range.
+        besieged.removeAll(keepingCapacity: true)
+        if !distant, cityClearance.isFinite, cityClearance > 18 {
+            let radius = min(100, cityClearance)
+            let screen = CGRect(origin: .zero, size: viewport)
+            for mark in marks where mark.role == .siege && mark.expires > now {
+                guard mark.x.isFinite, mark.y.isFinite, camera.scale >= mark.minimumScale else { continue }
+                let p = camera.toScreen(x: mark.x, y: mark.y, viewport: size)
+                let area = CGRect(x: CGFloat(p.x) - radius, y: CGFloat(p.y) - radius,
+                                  width: 2 * radius, height: 2 * radius)
+                if screen.intersects(area) { besieged.append(area) }
+            }
+        }
+        let sites = besieged
+        func occupied(_ rect: CGRect) -> Bool {
+            sites.contains { $0.intersects(rect) } || blocked(rect)
+        }
         for (i, mark) in marks.enumerated() where mark.expires > now {
             if !distant && layout.isFull { break }
             // MapCamera falls back to the centre on invalid input. Such a
@@ -40,15 +59,16 @@ struct CombatOverview {
             let point = CGPoint(x: p.x, y: p.y)
             if !distant {
                 let title = mark.caption(camera: camera)
-                if let rect = layout.place(anchor: point, title: title, blocked: blocked) {
+                let lift = sites.contains { $0.contains(point) } ? cityClearance : 0
+                if let rect = layout.place(anchor: point, title: title, clearance: lift, blocked: occupied) {
                     labels.append(Label(index: i, title: title, rect: rect))
                 } else if mark.role == .siege, title != "围城",
-                          let rect = layout.place(anchor: point, title: "围城", blocked: blocked) {
+                          let rect = layout.place(anchor: point, title: "围城", clearance: lift, blocked: occupied) {
                     // Preserve the actual incident when city badges leave
                     // room for two characters but not the full percentage.
                     labels.append(Label(index: i, title: "围城", rect: rect))
                 } else if mark.role == .contact, title != mark.title,
-                          let rect = layout.place(anchor: point, title: mark.title, blocked: blocked) {
+                          let rect = layout.place(anchor: point, title: mark.title, clearance: lift, blocked: occupied) {
                     // At a crowded screen edge keep the short contact cue.
                     labels.append(Label(index: i, title: mark.title, rect: rect))
                 }

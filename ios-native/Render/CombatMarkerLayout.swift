@@ -33,7 +33,7 @@ struct CombatMarkerLayout {
         self.maxCount = valid ? (highLoad ? 8 : 14) : 0
     }
 
-    mutating func place(anchor: CGPoint, title: String, blocked: (CGRect) -> Bool = { _ in false }) -> CGRect? {
+    mutating func place(anchor: CGPoint, title: String, clearance: CGFloat = 0, blocked: (CGRect) -> Bool = { _ in false }) -> CGRect? {
         guard !isFull, anchor.x.isFinite, anchor.y.isFinite,
               anchor.x >= 0, anchor.x <= viewport.width,
               anchor.y >= 0, anchor.y <= viewport.height else { return nil }
@@ -58,8 +58,9 @@ struct CombatMarkerLayout {
         let maxOriginY = viewport.height - Self.margin - Self.labelHeight
         let maxCenterDX = max(48.5, min(halfW + Self.margin + 0.5, 84))
 
+        let lift = clearance.isFinite ? max(0, min(100, clearance) - 18) : 0
         for (dx, dy) in Self.offsets {
-            let y = anchor.y + dy
+            let y = anchor.y + dy + (dy < 0 ? -lift : lift)
             if y < Self.margin || y > maxOriginY { continue }
             let x = min(max(anchor.x + dx - halfW, Self.margin), maxOriginX)
             if abs(x + halfW - anchor.x) > maxCenterDX { continue }

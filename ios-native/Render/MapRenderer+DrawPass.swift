@@ -753,6 +753,20 @@ extension MapRenderer {
                 }
             }
 
+            // 5.2. v16.3.0 / v38.9.6 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（受战场动画与精简动效开关控制）
+            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0, battleVisibility.effects {
+                encoder.setRenderPipelineState(gpuFxPipeline)
+                encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
+                // 同一批烟火先于军牌绘制。仅改变本次特效用的缩放与时钟。
+                var fx = u
+                fx.iconZoom *= CombatReadability.effectScale(scale: camera.scale, hot: Energy.hot)
+                fx.time = Float(combatClock.phase.truncatingRemainder(dividingBy: 3600))
+                encoder.setVertexBytes(&fx, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&fx, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuFxCount)
+                gpuFxPool.recordRead(in: buffer)
+            }
+
             // 5. 军队、舰队与行军线（v4.1 雕漆军牌 + 航向踏步倾身冲锋微韵，单 Pass 零重复阴影绘制）
             if stage >= 1 {
                 if showArmies && display.tabletop != false && display.mapDetail != false && camera.scale > 6 {
@@ -781,15 +795,6 @@ extension MapRenderer {
                 }
             }
 
-            // 5.2. v16.3.0 / v38.9.6 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（受战场动画与精简动效开关控制）
-            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0, battleVisibility.effects {
-                encoder.setRenderPipelineState(gpuFxPipeline)
-                encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
-                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuFxCount)
-                gpuFxPool.recordRead(in: buffer)
-            }
 
             // 5.3. v38.5.5 / v38.9.8 纯 Metal GPU Instanced 立体空军（受 airRouteMode 开关控制）
             if stage >= 0.96, let airBuf = gpuAirBuffer, airVisibility.draw {

@@ -1587,12 +1587,18 @@ extension MapRenderer {
         };
         GPUFxInstance fx = inst[iid];
         float2 corner = kQuad[vid % 6];
-        float radiusPx = fx.params.y * max(0.70, min(1.45, u.iconZoom));
+        float radiusPx = fx.params.y * clamp(u.iconZoom, 0.48, 1.52);
         GPUFxOut o;
         o.position = clip(float2(fx.worldPos), u, corner * radiusPx);
         o.uv = corner;
         o.extra = float2(fx.extra);
         o.color = float4(fx.color);
+        if (fx.params.x < 0.5) {
+            // 镜头旋转和俯角也会改变交锋轴。只在顶点投影，烟柱保持竖直。
+            float2 heading = groundDelta(o.color.xy, u);
+            float len2 = dot(heading, heading);
+            o.color.xy = len2 > 1e-8 ? heading * rsqrt(len2) : float2(1.0, 0.0);
+        }
         o.params = float4(fx.params);
         return o;
     }
@@ -1610,7 +1616,10 @@ extension MapRenderer {
             // v39.0.0 卷曲域扭曲水墨战争硝烟 + 克制暖琥珀火光/飞溅火星；v42.0.7 包络早退跳过羽流外 fbm2 与 pow(,2)
             float isNaval = in.extra.x;
             float scaleW = clamp(in.extra.y, 0.35, 1.0);
+            float2 axis = in.color.xy;
+            float2 front = float2(dot(p, axis), dot(p, float2(-axis.y, axis.x)));
             if (isNaval > 0.5) {
+                p = front;
                 float arc1Y = -0.30 * (1.0 - p.x * p.x * 1.9);
                 float arc2Y = 0.24 * (1.0 - p.x * p.x * 1.9);
                 float xMask = smoothstep(0.74, 0.50, abs(p.x));
@@ -1652,6 +1661,12 @@ extension MapRenderer {
             float baseD2 = dot(bd, bd);
             float scorch = exp(-baseD2 * 8.5) * 0.22;
             float muzzle = exp(-baseD2 * 22.0) * (0.48 + 0.36 * sin(tm * 7.8 + phase) * cos(tm * 4.3 + phase * 0.5)) * scaleW;
+            // 两翼沿实际接战轴向中间压进。每轮留出收势间隔。
+            float beat = fract(tm * 0.74 + phase);
+            float reach = mix(0.69, 0.08, smoothstep(0.04, 0.54, beat));
+            float2 strike = float2((abs(front.x) - reach) * 9.5, front.y * 24.0);
+            float impact = max(0.0, 1.0 - dot(strike, strike));
+            muzzle += impact * smoothstep(0.0, 0.16, beat) * (1.0 - smoothstep(0.55, 0.78, beat));
             float embers = 0.0;
             for (int ei = 0; ei < 3; ei++) {
                 float fe = float(ei);
@@ -1671,7 +1686,7 @@ extension MapRenderer {
         if (kind == 1) {
             // v39.0.0 攻城烧城水墨烽烟；v42.0.7 包络早退跳过烟柱外 fbm2 与 pow(,2)
             float progress = clamp(in.extra.x, 0.06, 1.0);
-            float blaze = 0.35 + 0.65 * progress;
+            float blaze = (0.35 + 0.65 * progress) * (0.88 + 0.12 * sin(2.4 * tm + phase));
             float2 groundP = (p - float2(0.0, 0.28)) * float2(0.95, 1.45);
             float scorch = exp(-dot(groundP, groundP) * 5.2) * (0.16 + 0.22 * progress);
             float rise = clamp((-p.y + 0.36) * (1.0 / 1.28), 0.0, 1.0);

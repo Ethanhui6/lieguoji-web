@@ -1300,7 +1300,8 @@ final class EffectsView: UIView {
         positionedAgainst = grid == nil ? nil : frame
         var displaced = false
         overview.arrange(combatMarkers, camera: camera, viewport: viewport, enabled: showCombatStatus,
-                         highLoad: highLoadCombat, now: now) { rect in
+                         highLoad: highLoadCombat, now: now,
+                         cityClearance: CombatReadability.cityClearance(scale: camera.scale)) { rect in
             guard grid?.overlapsTroops(rect) == true else { return false }
             displaced = true
             return true

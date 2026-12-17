@@ -128,6 +128,20 @@ source = [
         overview.arrange(marks, camera:camera, viewport:viewport, enabled:true, highLoad:true, now:51)
         precondition(overview.labels.contains { $0.title == "海战" })
     }
+    let city = BattleFeedback.Marker(key:"c", x:100, y:200, title:"城防余 57%", role:.siege)
+    let melee = BattleFeedback.Marker(key:"m", x:100, y:200, title:"士气", role:.contact)
+    let detail = MapCamera(centerX:100, centerY:200, scale:34)
+    let radius = CombatReadability.cityClearance(scale:detail.scale)
+    for hot in [true, false] {
+        for size in [CGSize(width:390, height:844), CGSize(width:844, height:390)] {
+            let walls = CGRect(x:size.width/2-radius, y:size.height/2-radius, width:radius*2, height:radius*2)
+            overview.arrange([melee,city], camera:detail, viewport:size, enabled:true, highLoad:hot,
+                             now:51, cityClearance:radius)
+            precondition(overview.labels.count == 2)
+            precondition(overview.labels.allSatisfy { !walls.intersects($0.rect) })
+            precondition(!overview.labels[0].rect.intersects(overview.labels[1].rect))
+        }
+    }
     let reduced = BattleFeedback.Presentation(visible:true, animations:true, reduceMotion:true,
                                              smoke:true, fire:true, paused:true)
     precondition(markers(crowded, animated:chosen, policy:reduced).allSatisfy { $0.minimumScale == 0 })
@@ -144,6 +158,6 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "viewport716.exe"
     subprocess.run(["swiftc", "-swift-version", "5",
                     base / "Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift",
-                    render / "CombatViewportPriority.swift", render / "CombatMarkerLayout.swift",
+                    render / "CombatReadability.swift", render / "CombatViewportPriority.swift", render / "CombatMarkerLayout.swift",
                     render / "ScaleAdaptiveCombatBudget.swift", main, "-o", exe], cwd=tmp, check=True)
     subprocess.run([exe], cwd=tmp, check=True)

@@ -43,6 +43,7 @@ def source(ref):
     # These are the actual production branches. Only the camera, clock, state input,
     # GPU allocation and frame sinks are fixtures. No generated files enter the tree.
     parts = [
+        read("Render/CombatReadability") if "CombatReadability." in gpu else "",
         read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera"),
         read("Render/BattleViewport").replace("import LieguojiCore", ""),
         read("Render/MapFrameDemand"),
@@ -86,6 +87,8 @@ def source(ref):
             var battleViewport = BattleViewport(), gpuFxCount = 0
             var camera = MapCamera(centerX: 800, centerY: 450, scale: 10)
             let lastViewportSize = CGSize(width: 390, height: 844)
+            struct Overview { var active = false }
+            var portraitOverview = Overview()
             var hasActiveGPUAir = false, drawsWeather = false
             var gpuFxBuffer: Int? = 1
             struct Display {

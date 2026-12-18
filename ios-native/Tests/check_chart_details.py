@@ -17,6 +17,23 @@ forest = terrain[terrain.index("enum ForestEdge {"):]
 ground += "\nenum ForestEdge { typealias V = SIMD3<Float>\n" + forest[forest.index("    static func mesh()"):forest.index("\n}")+2]
 shader = render("MapShaders.swift")
 assert "a.w == -7.0" in shader and "in.finish.y == -7.0" in shader
+# The original 1:4 roller's metal collar is 7.4% down from each end.
+# Check symmetric endpoints, continuous joins and a fixed physical width.
+assert "min(0.72*r,0.40*total)" in shader and "0.64*(dist-endSpan)" in shader
+assert "mix(ground,pigment,wet)" in shader and "smoothstep(0.46,0.915,t)" in shader
+for r in (3.0, 7.7, 14, 18, 26):
+    for h in (r/0.054, r*25, r*50, r*175):
+        total = h + 1.9*r
+        end = min(0.72*r, 0.40*total)
+        def shaft(y):
+            d = min(y,total-y)
+            u = 0.18*d/end if d < end else 0.18 + 0.64*(d-end)/(total-2*end)
+            return 1-u if y > total/2 else u
+        assert abs(shaft(0.296*r)-0.074) < 1e-6 and abs(shaft(total-0.296*r)-0.926) < 1e-6
+        assert abs(shaft(end)-0.18) < 1e-6 and abs(shaft(total-end)-0.82) < 1e-6
+        samples = [shaft(total*i/1000) for i in range(1001)]
+        assert all(x < y for x,y in zip(samples,samples[1:]))
+print("PASS 20 roller aspect ratios, collar positions and symmetric cap joins")
 swift = """
 import Foundation
 enum PalaceMesh { struct Vertex { var site: SIMD4<Float>; var paint: SIMD4<Float> } }

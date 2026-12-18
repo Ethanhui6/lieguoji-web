@@ -442,6 +442,7 @@ extension MapRenderer {
                     encoder.setVertexBuffer(rb.fields, offset: 0, index: 4)
                     encoder.setFragmentBytes(&r, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
                     encoder.setFragmentBytes(&radius, length: MemoryLayout<Float>.stride, index: 1)
+                    encoder.setFragmentBytes(&landInk, length: uniformLength, index: 2)
                 } else if fading, let previous = previousColors, previous.length >= minColorBytes {
                     var t = SIMD2<Float>(clock(frameTime), LandFade.duration)
                     encoder.setRenderPipelineState(fadePipeline)

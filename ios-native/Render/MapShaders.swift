@@ -1211,10 +1211,20 @@ extension MapRenderer {
         return o;
     }
     fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]],
-                                   constant float& radius [[buffer(1)]]) {
+                                   constant float& radius [[buffer(1)]], constant Uniforms& u [[buffer(2)]]) {
         // Fixed in world space. Ink picks up the paper grain without swimming as the camera settles.
         float t = clamp(r.w, 0.0, 1.0);
-        if (t >= 0.935) return float4(in.color.rgb, 1.0);
+        float3 pigment = in.color.rgb;
+        if (t > 0.46) {
+            // Ease the dried wash into the same mineral, studio and night
+            // lighting as the world. Do not flash raw RGB on the last frame.
+            float2 mapUV = in.world / max(float2(u.mapWidth,u.mapHeight),float2(1.0));
+            half3 dry = mapMineralDye(pigment,u);
+            if (u.lighting > 0.01) dry *= half3(studioLight(mapUV,u.lighting*0.90));
+            dry = inMoonlightHalf(dry,half(u.landTint.w),0.0h);
+            pigment = mix(pigment,float3(saturate(dry)),smoothstep(0.46,0.915,t));
+        }
+        if (t >= 0.935) return float4(pigment, 1.0);
         float heightRank = saturate(in.field.x);
         float reach = saturate(in.field.y);
         float fibre = fbm2(in.world * float2(0.078,0.111)) - 0.5;
@@ -1230,7 +1240,7 @@ extension MapRenderer {
         float wet = smoothstep(-0.047,0.039,edge);
         float wick = smoothstep(-0.076,-0.044,edge)*(1.0-wet);
         float pool = wet*(1.0-wet);
-        float3 rgb = mix(ground,in.color.rgb,wet)*(1.0-0.48*pool-0.068*wick);
+        float3 rgb = mix(ground,pigment,wet)*(1.0-0.48*pool-0.068*wick);
         rgb += float3(0.023,0.019,0.012)*wick;
         return float4(rgb, 1.0);
     }
@@ -1609,16 +1619,30 @@ extension MapRenderer {
                 float pin = saturate((-q.y-trim)/cap);
                 float eased = shaft+0.049*sin(shaft*6.2831853);
                 float uRoll = f < 0.438 ? eased*0.438 : f;
-                float along = (p.y+trim+cap)/(chart.y+2.0*(trim+cap));
-                float3 wood = roller.sample(rollSampler,float2(uRoll,along),level(detail)).rgb;
+                // The 256 x 1024 original already contains engraved brass caps.
+                // Reserve the first/last 18% at natural aspect; stretch only
+                // the plain shaft. The adjacent brocade has its own repeat.
+                float total = chart.y + 2.0*(trim+cap);
+                float y = p.y+trim+cap;
+                float endSpan = min(0.72*r,0.40*total);
+                float dist = min(y,total-y);
+                float source = dist < endSpan ? 0.18*dist/endSpan
+                    : 0.18 + 0.64*(dist-endSpan)/(total-2.0*endSpan);
+                float along = y > 0.5*total ? 1.0-source : source;
+                float3 wood;
+                if (f <= 0.438) {
+                    wood = roller.sample(rollSampler,float2(uRoll,along),level(detail)).rgb;
+                } else {
+                    float woven = (p.y-0.5*chart.y)/(4.0*r)+0.5;
+                    wood = roller.sample(silkSampler,float2(uRoll,woven),level(detail)).rgb;
+                }
                 float roundness = sqrt(saturate(1.0-pow(abs(shaft*2.0-1.0),2.0)));
                 float gloss = exp(-pow(abs(across-0.31)*8.0,2.0));
                 float lip = smoothstep(0.416,0.463,f);
                 float contact = exp(-abs(f-0.44)*29.0);
                 wood *= mix(0.75+0.29*roundness+0.22*gloss,1.0-0.22*contact,lip);
-                float collar = 1.0-smoothstep(0.03,0.12,abs(pin-0.33));
-                float3 brass = float3(0.72,0.49,0.24)*(0.69+0.43*roundness+0.36*gloss);
-                wood = mix(wood,brass,0.88*collar*(1.0-lip));
+                float collar = 1.0-smoothstep(0.006,0.018,abs(source-0.074));
+                wood *= 1.0 + collar * (1.0-lip) * (0.12+0.30*gloss);
                 wood *= 1.0-0.28*pin*pin;
                 float woodRim = min(f,0.438-f)*r - pin*pin*0.046*r;
                 float pinRim = min(woodRim,q.y+trim+cap-(1.0-roundness)*0.09*r);

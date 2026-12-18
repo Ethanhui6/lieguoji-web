@@ -200,9 +200,11 @@ source = [
             let outside = MapCamera(centerX:-999, centerY:-999, scale:13)
             settleLabels(cameraOverride: outside)
             let corner = camera.toScreen(x:0, y:0, viewport:viewport)
-            precondition(abs(corner.x - 156) < 1e-7 && abs(corner.y - 156) < 1e-7)
+            precondition(abs(corner.x - 156) < 1e-7 && abs(corner.y - 312) < 1e-7)
+            // Even with an 84pt roller cap, its upper edge clears the live treaty message.
+            precondition(corner.y - 84 > 222)
             precondition(sharp == 2 && CATransaction.depth == 0)
-            print("PASS portrait landing centers between measured bars, close-up keeps the corner 156pt inside")
+            print("PASS portrait landing centers between measured bars, corner at (156, 312) clears the banner")
         }
         func test() {
             for _ in 1...120 { updateOverlayClipMask(clipRect:screen,fullBounds:screen) }

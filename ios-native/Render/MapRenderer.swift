@@ -176,7 +176,10 @@ struct ScrollMountLayout {
         guard width.isFinite, height.isFinite, scale.isFinite, viewport.width.isFinite,
               viewport.height.isFinite, min(width, height) > 0, min(viewport.width, viewport.height, scale) > 0 else { return 0 }
         let framed = min((decorated ? 26.0 : 12.0) * scale, decorated ? 15.5 : 8.0)
-        let room = min(176, min(viewport.width, viewport.height) * 0.40)
+        // At a corner the join and finial sit above the map, underneath the
+        // event banner on a portrait phone. Allow the player to pull them clear.
+        let room = decorated ? min(312, viewport.height * 0.40)
+                             : min(176, min(viewport.width, viewport.height) * 0.40)
         return (framed * Double(show) + room * (1 - Double(show))) / scale
     }
 

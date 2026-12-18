@@ -150,13 +150,23 @@ final class PanelSubPageStore: Equatable {
     private(set) var gestureID = ""
     var isActive: Bool { onBack != nil }
 
+    /// 根页没有返回手势时，只观察返回动作。登记页码和更新手势标识无需重建抽屉。
+    func portraitSubpage(for page: String, hasBack: Bool) -> PanelSubPageStore? {
+        guard hasBack || isActive, panelID == page else { return nil }
+        return self
+    }
+
+    private func resetBackAction() {
+        if onBack != nil { onBack = nil }
+    }
+
     func attach(owner: UUID, panelID: String) {
         self.owner = owner
         self.panelID = panelID
         gestureID = ""
         parentTitle = ""
         title = ""
-        onBack = nil
+        resetBackAction()
     }
 
     func set(owner: UUID, parentTitle: String = "", title: String = "", onBack: (() -> Void)? = nil) {
@@ -166,7 +176,7 @@ final class PanelSubPageStore: Equatable {
         self.parentTitle = parentTitle
         self.title = title
         returning = false
-        guard let onBack else { self.onBack = nil; return }
+        guard let onBack else { resetBackAction(); return }
         self.onBack = { [weak self] in
             guard let self, self.owner == owner, self.gestureID == token, !self.returning else { return }
             self.returning = true
@@ -181,7 +191,7 @@ final class PanelSubPageStore: Equatable {
         gestureID = ""
         parentTitle = ""
         title = ""
-        onBack = nil
+        resetBackAction()
     }
 }
 

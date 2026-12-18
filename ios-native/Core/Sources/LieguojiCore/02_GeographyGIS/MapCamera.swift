@@ -137,9 +137,11 @@ public struct MapCamera: Equatable, Sendable {
             // screen. Inscribe the allowed corner offsets in the usable screen
             // instead, so pulling to any map corner leaves it clear of the HUD.
             // Zero-margin cameras continue to cover the entire viewport.
-            let room = min(margin, 0.40 * min(vw, vh) / safeScale)
-            let w = vw / (2 * safeScale) - room
-            let h = vh / (2 * safeScale * c.basis.z) - room
+            // Keep the clearance in screen points on each axis. On a tall
+            // phone the top of the scroll can be pulled below a news banner.
+            let room = margin * safeScale
+            let w = (vw * 0.5 - min(room, 0.40 * vw)) / safeScale
+            let h = (vh * 0.5 - min(room, 0.40 * vh)) / (safeScale * c.basis.z)
             let a = abs(c.basis.x), b = abs(c.basis.y)
             let x = a * w + b * h, y = b * w + a * h
             let fit = min(1, w / (a * x + b * y), h / (b * x + a * y))

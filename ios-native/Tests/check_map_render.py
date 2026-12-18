@@ -1484,7 +1484,7 @@ func testFolio() {
                 let leaf = paper(pose)
                 let margin = Paper.margin(width: w, height: h, scale: pose.scale, viewport: vp, decorated: true)
                 precondition(leaf.x >= 0 && leaf.y >= 0 && leaf.z >= 0 && leaf.z <= last && last - leaf.z < 0.01)
-                let room = min(176, min(vp.width, vp.height) * 0.4)
+                let room = min(312, vp.height * 0.4)
                 precondition(margin >= 0 && margin * pose.scale <= room + 0.001)
                 if i >= 345 { precondition(leaf == .zero && abs(margin * pose.scale - room) < 0.001) }
                 last = leaf.z
@@ -1501,6 +1501,11 @@ func testFolio() {
                             let corner = request.clamped(map:shape, viewport:vp, margin:margin)
                             let p = corner.toScreen(x:x, y:y, viewport:vp)
                             precondition(min(p.x, vp.width-p.x, p.y, vp.height-p.y) >= 96)
+                            if decorated && vp.height >= 800 && vp.width < vp.height &&
+                               zoom >= 1.72 * max(vp.width / shape.width, vp.height / shape.height) {
+                                // 792: a live treaty banner covered the joint at y = 172.
+                                precondition(min(p.y, vp.height - p.y) >= 311.99)
+                            }
                             precondition(corner == corner.clamped(map:shape, viewport:vp, margin:margin))
                             let w0 = corner.toWorld(x:p.x, y:p.y, viewport:vp)
                             precondition(hypot(w0.x-x,w0.y-y) < 1e-6)

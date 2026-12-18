@@ -1577,7 +1577,7 @@ private struct GamePortraitSheetHost: View {
 
     var body: some View {
         let hasBack = lastTrail != nil
-        let subpage = subPageStore.panelID == active.id ? subPageStore : nil
+        let subpage = subPageStore.portraitSubpage(for: active.id, hasBack: hasBack)
         let subBack = subpage?.onBack
         VStack(spacing: 0) {
             SheetTopSafeClearance()

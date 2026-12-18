@@ -585,8 +585,11 @@ struct ArmySheet: View {
     }
 
     @State private var tab: Tab = .orders
-    @State private var merging = false
-    @State private var renaming = false
+    private enum ArmyEditor: String, Identifiable {
+        case merge, rename
+        var id: String { rawValue }
+    }
+    @State private var armyEditor: ArmyEditor?
     @State private var disbanding = false
     @State private var newName = ""
     @State private var troopsText = ""
@@ -812,7 +815,9 @@ struct ArmySheet: View {
                         ], showBottomRule: false)
 
                         if a.troops > 0 {
-                            PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
+                            if state.passages?.isEmpty == false {
+                                PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
+                            }
                             UnitWatchControl(name: a.name, watched: a.watched == true) { selected in
                                 guard resolveLiveArmy(for: a, in: scope) != nil else {
                                     return (false, "该军团状态已变动，未能更新关注。")
@@ -821,7 +826,9 @@ struct ArmySheet: View {
                             }
                             .id(scope)
                             .accessibilityIdentifier("army.watch")
-                            UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
+                            if state.mergeHistory?.isEmpty == false {
+                                UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
+                            }
                         }
 
                         // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
@@ -867,54 +874,10 @@ struct ArmySheet: View {
                         ]
                     }
                 )
-                .sheet(isPresented: $merging) {
-                    let peers = armies.filter { Self.canMerge($0, into: a) }
-                    VStack(alignment: .leading, spacing: 12) {
-                        SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
-                        Group2 {
-                            if peers.isEmpty {
-                                Text("当前同州郡无可合编的本国军队")
-                                    .font(Theme.body).foregroundStyle(Theme.ink2)
-                                    .frame(maxWidth: .infinity).padding(.vertical, 16)
-                            } else {
-                                ForEach(peers, id: \.id) { p in
-                                    Button {
-                                        guard !sending else { return }
-                                        merging = false
-                                        act("mergeArmy", scope: scope, army: a, text: p.id, mergeTargetId: p.id)
-                                    } label: {
-                                        HStack {
-                                            Text(p.name).font(Theme.section).foregroundStyle(Theme.ink)
-                                            Spacer()
-                                            Text("\(Names.wan(p.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
-                                        }
-                                        .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.giltRow)
-                                    .disabled(sending)
-                                    if p.id != peers.last?.id { Divider2() }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                        Spacer(minLength: 0)
+                .sheet(item: $armyEditor) { choice in
+                    ViewBoundary {
+                        editorContent(choice, scope: scope, army: a, armies: armies, sending: sending)
                     }
-                    .presentationDetents([.medium]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
-                }
-                .sheet(isPresented: $renaming) {
-                    let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    VStack(alignment: .leading, spacing: 14) {
-                        SheetHeader(title: "军队更名", subtitle: "现名 \(a.name)", seal: "改")
-                        TextField("", text: $newName).paperField().padding(.horizontal, Theme.Layout.pageInset)
-                        SealButton(title: "颁行", disabled: sending || trimmed.isEmpty || trimmed == a.name) {
-                            guard !sending, !trimmed.isEmpty, trimmed != a.name else { return }
-                            renaming = false
-                            act("renameArmy", scope: scope, army: a, text: trimmed)
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-                    .padding(.bottom, 16)
-                    .presentationDetents([.height(280)]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
                 }
             } else {
                 UnitTransferNotice(model: model, source: armyId ?? "", fleet: false, compact: false, close: onClose)
@@ -925,6 +888,59 @@ struct ArmySheet: View {
         }
         .onChange(of: currentScope) { _, next in
             syncScope(next, army: resolved?.army)
+        }
+    }
+
+    @ViewBuilder private func editorContent(_ choice: ArmyEditor, scope: ArmyScope, army a: GameState.Army,
+                                            armies: [GameState.Army], sending: Bool) -> some View {
+        switch choice {
+        case .merge:
+            let peers = armies.filter { Self.canMerge($0, into: a) }
+            VStack(alignment: .leading, spacing: 12) {
+                SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
+                Group2 {
+                    if peers.isEmpty {
+                        Text("当前同州郡无可合编的本国军队")
+                            .font(Theme.body).foregroundStyle(Theme.ink2)
+                            .frame(maxWidth: .infinity).padding(.vertical, 16)
+                    } else {
+                        ForEach(peers, id: \.id) { p in
+                            Button {
+                                guard !sending else { return }
+                                armyEditor = nil
+                                act("mergeArmy", scope: scope, army: a, text: p.id, mergeTargetId: p.id)
+                            } label: {
+                                HStack {
+                                    Text(p.name).font(Theme.section).foregroundStyle(Theme.ink)
+                                    Spacer()
+                                    Text("\(Names.wan(p.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.giltRow)
+                            .disabled(sending)
+                            if p.id != peers.last?.id { Divider2() }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+                Spacer(minLength: 0)
+            }
+            .presentationDetents([.medium]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
+        case .rename:
+            let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: "军队更名", subtitle: "现名 \(a.name)", seal: "改")
+                TextField("", text: $newName).paperField().padding(.horizontal, Theme.Layout.pageInset)
+                SealButton(title: "颁行", disabled: sending || trimmed.isEmpty || trimmed == a.name) {
+                    guard !sending, !trimmed.isEmpty, trimmed != a.name else { return }
+                    armyEditor = nil
+                    act("renameArmy", scope: scope, army: a, text: trimmed)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 16)
+            .presentationDetents([.height(280)]).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet)
         }
     }
 
@@ -1191,8 +1207,8 @@ struct ArmySheet: View {
             ArmyChip(title: "急补粮", symbol: "shippingbox.fill", disabled: sending) { act("fieldResupply", scope: scope, army: a) }
             ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting || sending) { act("fieldDrill", scope: scope, army: a) }
             ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: fighting || a.troops < 400 || sending) { act("splitArmy", scope: scope, army: a) }
-            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge || sending) { merging = true }
-            ArmyChip(title: "改名", symbol: "pencil", disabled: sending) { newName = a.name; renaming = true }
+            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge || sending) { armyEditor = .merge }
+            ArmyChip(title: "改名", symbol: "pencil", disabled: sending) { newName = a.name; armyEditor = .rename }
             ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting || sending, danger: true) { disbanding = true }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
@@ -1487,8 +1503,7 @@ struct ArmySheet: View {
         if !removingPrevious {
             latestToken = nil
         }
-        merging = false
-        renaming = false
+        armyEditor = nil
         disbanding = false
         newName = ""
         troopsText = ""
@@ -1570,8 +1585,7 @@ struct ArmySheet: View {
                 latestToken = nil
             }
             if out.ok && pending.removesArmy {
-                merging = false
-                renaming = false
+                armyEditor = nil
                 disbanding = false
             }
             if let message = out.message, !message.isEmpty {

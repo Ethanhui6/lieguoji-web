@@ -825,8 +825,9 @@ enum ShotTour {
             guard c.replayCameraReturn == nil, renderer.frameTime > before, abs(camera.scale - pose.scale) < 0.01,
                   min(vp.width, vp.height) > 0 else { continue }
             let corner = camera.toScreen(x: 0, y: 0, viewport: vp)
-            let room = min(176, min(vp.width, vp.height) * 0.40)
-            guard abs(corner.x - room) < 1, abs(corner.y - room) < 1 else { continue }
+            let y = min(312, vp.height * 0.40)
+            let x = min(y, vp.width * 0.40)
+            guard abs(corner.x - x) < 1, abs(corner.y - y) < 1 else { continue }
             _ = await requestShot("04g-scroll-corner", optional: true)
             return
         }

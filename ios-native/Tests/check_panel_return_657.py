@@ -24,6 +24,8 @@ def program():
     # keep the existing inline controls wherever the outer back row is absent.
     assert views.count(r".environment(\.panelSubPage, subPageStore)") == 2
     assert "subPageStore.clear()" not in views
+    host = block(views, "private struct GamePortraitSheetHost: View")
+    assert "subPageStore.portraitSubpage(for: active.id, hasBack: hasBack)" in host
     assert nation.count("if !(hasBackBar && panelSubPage != nil)") == 2
     assert ".onChange(of: section)" in nation
     disappear = block(nation, ".onDisappear {")
@@ -68,7 +70,59 @@ def program():
         """}
         extension Sheet.OverviewSub: CaseIterable {}
         @main enum Probe {
+            @MainActor final class Hits { var count = 0 }
+
+            // Observation invalidates a subscription once. Re-arm after each real change.
+            @MainActor static func watch(_ store: PanelSubPageStore, hasBack: Bool = false,
+                                         eager: Bool = false) -> Hits {
+                let hits = Hits()
+                let page = Panel.nation(1).id
+                withObservationTracking {
+                    let shown = eager
+                        ? (store.panelID == page ? store : nil)
+                        : store.portraitSubpage(for: page, hasBack: hasBack)
+                    _ = shown?.onBack
+                    _ = shown?.gestureID
+                } onChange: {
+                    MainActor.assumeIsolated { hits.count += 1 }
+                }
+                return hits
+            }
+
+            @MainActor static func testPortraitObservation() {
+                let bar = PanelSubPageStore()
+                let a = Sheet(1, bar)
+                let eager = watch(bar, eager: true)
+                let root = watch(bar)
+                let stacked = watch(bar, hasBack: true)
+                a.appear()
+                precondition(eager.count == 1 && root.count == 0 && stacked.count == 1)
+                print("PASS root registration notifications", eager.count, "->", root.count)
+                let token = bar.gestureID
+                let nextTab = watch(bar, hasBack: true)
+                a.tab = .military; a.change()
+                precondition(nextTab.count == 1 && token != bar.gestureID && root.count == 0)
+                a.leave()
+                precondition(root.count == 0 && bar.panelID == nil && bar.gestureID.isEmpty)
+                a.tab = .overview; a.appear()
+                a.overviewSub = .profile; a.change()
+                precondition(root.count == 1)
+                let page = Panel.nation(1).id
+                precondition(bar.portraitSubpage(for: page, hasBack: false) === bar)
+                precondition(bar.portraitSubpage(for: Panel.nation(2).id, hasBack: true) == nil)
+                let returning = watch(bar)
+                bar.onBack!(); a.change()
+                precondition(returning.count == 1 && !bar.isActive && a.overviewSub == nil)
+                let reenter = watch(bar)
+                a.overviewSub = .profile; a.change()
+                precondition(reenter.count == 1)
+                let detach = watch(bar)
+                a.leave()
+                precondition(detach.count == 1 && !bar.isActive && bar.panelID == nil)
+            }
+
             @MainActor static func main() {
+                testPortraitObservation()
                 let bar = PanelSubPageStore()
                 let a = Sheet(1, bar)
                 a.appear()

@@ -15,18 +15,28 @@ CORE = ROOT / "Core/Sources/LieguojiCore"
 def program():
     world = (APP / "WorldSheets.swift").read_text(encoding="utf-8")
     nation = (APP / "NationSheet.swift").read_text(encoding="utf-8")
+    army = symbol((APP / "ArmySheets.swift").read_text(encoding="utf-8"), "struct ArmySheet: View {")
     military = (APP / "MilitaryOverview.swift").read_text(encoding="utf-8")
     readings = (APP / "PanelReadings.swift").read_text(encoding="utf-8")
     state = (CORE / "01_CoreKernel/GameState.swift").read_text(encoding="utf-8")
     meta = (CORE / "02_GeographyGIS/WorldMap.swift").read_text(encoding="utf-8")
 
-    # 首帧只挂编辑页与族谱。族谱关闭后刷新，其他操作不触发这次额外读取。
+    # 两页各保留一个弹窗入口。族谱关闭后刷新，其他操作不触发这次额外读取。
     body = nation[nation.index("    var body: some View {"):nation.index("    @ViewBuilder private func editorContent")]
-    assert body.count(".sheet(") == 2 and ".sheet(item: $editor)" in body
-    assert ".sheet(item: $tree, onDismiss: { Task { await reload() } })" in body
+    assert body.count(".sheet(") == 1 and ".sheet(item: $editor, onDismiss:" in body
+    dismiss = body.split(".sheet(item: $editor, onDismiss:", 1)[1].split("}) { choice", 1)[0]
+    assert dismiss.index("guard treeWasPresented") < dismiss.index("treeWasPresented = false") < dismiss.index("await reload()")
+    assert army.count(".sheet(") == 1 and ".sheet(item: $armyEditor)" in army
+    assert "armyEditor = .merge" in army and "armyEditor = .rename" in army
+    assert "if state.passages?.isEmpty == false" in army and "if state.mergeHistory?.isEmpty == false" in army
+    operations = symbol(army, "@ViewBuilder private func editorContent(")
+    merge, rename = operations.split("case .rename:")
+    assert 'act("mergeArmy"' in merge and "Self.canMerge" in merge and "mergeTargetId: p.id" in merge
+    assert 'act("renameArmy"' in rename and "!trimmed.isEmpty" in rename and "trimmed != a.name" in rename
     assert "if showBody {" in body and "item: $confirmNukeProvince" in body
     content = symbol(nation, "@ViewBuilder private func editorContent(")
-    for case, view in [("appoint", "AppointSheet"), ("person", "PersonEditor"),
+    assert ".onAppear { treeWasPresented = true }" in content
+    for case, view in [("family", "FamilyTreeSheet"), ("appoint", "AppointSheet"), ("person", "PersonEditor"),
                        ("diplomacy", "pickSheet"), ("number", "NumberEditSheet"),
                        ("party", "PartyEditSheet"), ("house", "createHouse"),
                        ("enthrone", "EnthroneSheet"), ("breakdown", "NationBreakdownSheet")]:
@@ -54,7 +64,8 @@ def program():
         "extension NationRosterRanking { var orderCount: Int { orders.count } }",
         "enum GameModel { struct PostInfo {} }",
         "enum NationInfo { struct Person { let key: Int } }",
-        "enum Detail {", line("struct AppointTarget:"), line("struct NumberEdit:"),
+        "enum Detail {", line("struct TreePick:"), line("struct AppointTarget:"), line("struct NumberEdit:"),
+        symbol(army, "private enum ArmyEditor: String, Identifiable {"),
         line("struct PartyEdit:"), symbol(nation, "enum Pick: String, Identifiable {"),
         symbol(nation, "private enum Editor: Identifiable {"), PROBE,
     ])
@@ -67,7 +78,9 @@ PROBE = r"""
         let editors: [Editor] = [.appoint(AppointTarget(office: "Governor:2")),
             .appoint(AppointTarget(office: "Governor:3")), .person(.init(key: 2)),
             .diplomacy(.gift), .diplomacy(.war), .number(first), .number(second),
-            .party(.init(id: 2, name: "甲", seats: 4)), .house, .enthrone, .breakdown]
+            .party(.init(id: 2, name: "甲", seats: 4)), .house, .enthrone, .breakdown,
+            .family(TreePick(id: "2", name: "甲")), .family(TreePick(id: "3", name: "甲"))]
+        precondition(ArmyEditor.merge.id != ArmyEditor.rename.id)
         precondition(Set(editors.map(\.id)).count == editors.count)
         precondition(editors[5].id == Editor.number(first).id)
     }

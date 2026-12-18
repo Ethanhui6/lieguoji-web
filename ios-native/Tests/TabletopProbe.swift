@@ -34,15 +34,15 @@ struct TabletopProbe {
                     precondition(out.pitch == 0 && out.heading == 0)
                     let clamped = MapCamera(centerX: 1,centerY: 1,scale: scale).oriented(heading: angle,pitch: cam.pitch).clamped(map:map, viewport:vp)
                     precondition(clamped.centerX >= e.x - 1e-6 && clamped.centerY >= e.y - 1e-6)
-                    let room = min(176, min(vp.0, vp.1) * 0.40)
+                    let room = min(312, vp.1 * 0.40)
                     for x in [0.0, map.width] {
                         for y in [0.0, map.height] {
                             let ask = MapCamera(centerX: x, centerY: y, scale: scale)
                                 .oriented(heading: angle, pitch: cam.pitch)
                             let landed = ask.clamped(map: map, viewport: vp, margin: room / scale)
                             let p = landed.toScreen(x: x, y: y, viewport: vp)
-                            precondition(min(p.x, vp.0 - p.x) >= room - 1e-6)
-                            precondition(min(p.y, vp.1 - p.y) >= room * cam.basis.z - 1e-6)
+                            precondition(min(p.x, vp.0 - p.x) >= min(room, vp.0 * 0.40) - 1e-6)
+                            precondition(min(p.y, vp.1 - p.y) >= room - 1e-6)
                             precondition(landed.clamped(map: map, viewport: vp, margin: room / scale) == landed)
                             let picked = landed.toWorld(x: p.x, y: p.y, viewport: vp)
                             precondition(hypot(picked.x - x, picked.y - y) < 1e-6)

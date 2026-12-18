@@ -38,7 +38,7 @@ struct NationSheet: View {
     @Environment(\.panelSubPage) private var panelSubPage
     @State private var subPageOwner = UUID()
     @State private var pickingLivelihood = false
-    @State private var tree: TreePick?
+    @State private var treeWasPresented = false
     struct TreePick: Identifiable { let id: String; let name: String }
     @State private var goldText = ""
     @State private var destinyValue = 0.0
@@ -153,9 +153,10 @@ struct NationSheet: View {
     @State private var styleConfirm: String?
     /// CI 巡游：自定义页直接打开某一类。
     static var tourPane: CustomPane?
-    // 首屏只挂一个编辑入口，按本次点击构建内容。族谱单独保留关闭后重读的行为。
+    // 首屏只挂一个弹窗入口。仅在实际展示过族谱后重读。
     @State private var editor: Editor?
     private enum Editor: Identifiable {
+        case family(TreePick)
         case appoint(AppointTarget)
         case person(NationInfo.Person)
         case diplomacy(Pick)
@@ -165,6 +166,7 @@ struct NationSheet: View {
 
         var id: String {
             switch self {
+            case .family(let tree): return "family-\(tree.id)"
             case .appoint(let target): return "appoint-\(target.id)"
             case .person(let person): return "person-\(person.key)"
             case .diplomacy(let pick): return "diplomacy-\(pick.id)"
@@ -272,7 +274,7 @@ struct NationSheet: View {
                 let request = readKey
                 if shownReading?.key != request && failedRead != request { await loadReading(request) }
                 guard !Task.isCancelled, request == readKey else { return }
-                if Self.tourFamily, tree == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { tree = TreePick(id: id, name: h.name) }
+                if Self.tourFamily, editor == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { editor = .family(TreePick(id: id, name: h.name)) }
             }
             .task(id: extra) {
                 if let extra { await loadSupplement(extra) }
@@ -316,12 +318,12 @@ struct NationSheet: View {
                 panelSubPage?.clear(owner: subPageOwner)
                 leaveMapEntry()
             }
-            .sheet(item: $editor) { choice in
+            .sheet(item: $editor, onDismiss: {
+                guard treeWasPresented else { return }
+                treeWasPresented = false
+                Task { await reload() }
+            }) { choice in
                 ViewBoundary { editorContent(choice, map: map, state: state, s: s, meta: meta) }
-            }
-            .sheet(item: $tree, onDismiss: { Task { await reload() } }) { t in
-                FamilyTreeSheet(model: model, family: t.id, name: t.name)
-                    .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
             }
             .gameDialog(
                 item: $confirmNukeProvince,
@@ -361,6 +363,10 @@ struct NationSheet: View {
     @ViewBuilder private func editorContent(_ choice: Editor, map: WorldMap, state: GameState,
                                             s: GameState.Nation, meta: WorldMeta.Nation?) -> some View {
         switch choice {
+        case .family(let tree):
+            FamilyTreeSheet(model: model, family: tree.id, name: tree.name)
+                .onAppear { treeWasPresented = true }
+                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         case .appoint(let target):
             AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in
                 editor = nil
@@ -1518,7 +1524,7 @@ struct NationSheet: View {
                                 Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 52)
                                 Button {
                                     if let hid = h.premierHouseId, !hid.isEmpty {
-                                        tree = TreePick(id: hid, name: info.court?.actualRuler?.houseName ?? lex.houseUnitLabel)
+                                        editor = .family(TreePick(id: hid, name: info.court?.actualRuler?.houseName ?? lex.houseUnitLabel))
                                     } else {
                                         editor = .appoint(AppointTarget(office: "Chancellor"))
                                     }
@@ -2596,7 +2602,7 @@ struct NationSheet: View {
                 Group2 {
                     ForEach(Array(c.houses.enumerated()), id: \.offset) { i, h in
                         Button {
-                            if !PressGuard.consume(), let id = h.id { tree = TreePick(id: id, name: h.name) }
+                            if !PressGuard.consume(), let id = h.id { editor = .family(TreePick(id: id, name: h.name)) }
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 7) {
@@ -2637,7 +2643,7 @@ struct NationSheet: View {
                         .buttonStyle(.giltRow)
                         .pressMenu({
                             guard let id = h.id else { return nil }
-                            var items = [PressMenuItem(title: "查看谱系、往来与改名", symbol: "person.3") { tree = TreePick(id: id, name: h.name) }]
+                            var items = [PressMenuItem(title: "查看谱系、往来与改名", symbol: "person.3") { editor = .family(TreePick(id: id, name: h.name)) }]
                             if fiefAllowed {
                                 let cd = h.fiefCooldown ?? 0
                                 items.append(PressMenuItem(title: cd > 0 ? "封赏一\(lex.adminUnit)（冷却余 \(cd) 月）" : "封赏一\(lex.adminUnit)领地（势力 +25，关系 +15）", symbol: "map") {

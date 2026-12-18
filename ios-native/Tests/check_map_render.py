@@ -552,6 +552,29 @@ func testMarchClock() {
     precondition(PathMotionState.presentationRate(previous: 180, requested: 0, dt: frame).end == 0)
     var p = PathMotionState(hash: 1, start: .zero, waypoints: [SIMD2(200, 0)],
                             speedPerSimDay: 1, anchor: .zero, now: 0)!
+    var stale = p, duplicates = p, unfiltered = p
+    for i in 1...240 {
+        let t = Double(i) / 60
+        let same = SIMD2<Float>.zero
+        if duplicates.anchorChanged(same, at: t) {
+            duplicates.confirmAnchor(same, distance: 0, at: t)
+        }
+        unfiltered.lastServerTime = t
+        duplicates.advance(to: t, simDaysPerSec: 2)
+        stale.advance(to: t, simDaysPerSec: 2)
+        unfiltered.advance(to: t, simDaysPerSec: 2)
+        precondition(duplicates.localDist == stale.localDist)
+    }
+    let held = duplicates.localDist
+    precondition(held < 0.7 && unfiltered.localDist > 7.9 && duplicates.displayedSpeed == 0)
+    duplicates.confirmAnchor(SIMD2(0,1), distance: 0, at: 4.01)
+    precondition(duplicates.lastServerTime == 0)
+    precondition(duplicates.anchorChanged(SIMD2(0.002,1), at: 4.02))
+    duplicates.confirmAnchor(SIMD2(1,0), distance: 1, at: 4.02)
+    duplicates.advance(to: 4.04, simDaysPerSec: 2)
+    precondition(duplicates.localDist > held && duplicates.lastServerTime == 4.02)
+    precondition(!duplicates.anchorChanged(.zero, at: 3.99))
+    print("PASS 240 duplicate anchors at 2x, prior drift", unfiltered.localDist, "bounded drift", held, "resume", duplicates.localDist)
     var stalled = p
     stalled.advance(to: 0.11, simDaysPerSec: 180)
     precondition(stalled.localDist > 0 && stalled.localDist <= 6.001)

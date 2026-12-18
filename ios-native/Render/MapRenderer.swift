@@ -2279,6 +2279,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
 
         /// 同一路线上落后的里程可以补走，但不能从屏幕位置直接跳到新的进度。
+        // Re-sending a moving order without positional progress is not a
+        // fresh motion sample. Do not keep extending the prediction horizon.
+        func anchorChanged(_ point: SIMD2<Float>, at now: Double) -> Bool {
+            guard now.isFinite, now >= lastServerTime else { return false }
+            let d = point - lastAnchor
+            let tolerance: Float = now - lastServerTime >= 0.10 ? 0.0001 : 0.025
+            return d.x * d.x + d.y * d.y > tolerance * tolerance
+        }
+
+        mutating func confirmAnchor(_ point: SIMD2<Float>, distance: Float, at now: Double) {
+            guard now.isFinite, now >= lastServerTime, distance.isFinite,
+                  point.x.isFinite, point.y.isFinite else { return }
+            let before = confirmedDist
+            acknowledge(distance)
+            if confirmedDist > before { lastServerTime = now }
+            lastAnchor = point
+        }
+
         mutating func acknowledge(_ distance: Float) {
             guard distance.isFinite else { return }
             confirmedDist = min(totalDist, max(confirmedDist, distance))
@@ -3224,13 +3242,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     if var existing = pathMotions[s.key], existing.hash == s.pathHash {
                         // 同一绘制帧可能收到多份战况。这里只更新路线与确认里程，
                         // 进度统一在 rebuildArmies 中按画面时钟推进一次。
-                        let anchorMoved = hypot(target.x - existing.lastAnchor.x, target.y - existing.lastAnchor.y) > 0.025
+                        let anchorMoved = existing.anchorChanged(target, at: now)
                         let tailExtended: Bool = {
                             guard let newTail = s.pathPoints.last, let oldTail = existing.points.last else { return false }
                             return hypot(newTail.x - oldTail.x, newTail.y - oldTail.y) > 4.0
                         }()
                         existing.speedPerSimDay = clampedSpeed
-                        existing.lastServerTime = now
                         if tailExtended {
                             let curPos = existing.sample(atDist: existing.localDist).pos
                             if let rebuilt = PathMotionState.joined(hash: s.pathHash, visible: curPos, anchor: target,
@@ -3250,11 +3267,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                     existing = rebuilt
                                 }
                             } else {
-                                existing.acknowledge(proj.dist)
+                                existing.confirmAnchor(target, distance: proj.dist, at: now)
                                 let baseVel = Double(existing.speedPerSimDay) * max(0.5, simDaysPerSecond)
                                 let mult = MotionSmoothingV178.WeakNetMotion.phaseRateMultiplier(phaseErr: Double(phaseErr), baseVel: baseVel)
                                 existing.phaseAdjustment = Float(mult - 1.0)
-                                existing.lastAnchor = target
                             }
                         }
                         nextPaths[s.key] = existing

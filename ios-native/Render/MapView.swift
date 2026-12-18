@@ -510,6 +510,7 @@ struct MapView: UIViewRepresentable {
         private var lensControlSize = CGSize(width: 44, height: 96)
         private var mountNotified = false
         private var appliedRevealSerial = -1
+        private var openingFlight: OpeningCameraFlight?
 
         init(map: WorldMap, controller: MapController, worldID: UUID) {
             self.map = map; self.controller = controller; self.worldID = worldID
@@ -667,7 +668,8 @@ struct MapView: UIViewRepresentable {
             }
             controller.onSkipReveal = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID, let renderer = self.renderer else { return }
-                let target = self.animation?.to ?? renderer.camera
+                let target = self.openingFlight?.target ?? self.animation?.to ?? renderer.camera
+                self.openingFlight = nil
                 self.animation = nil
                 renderer.setReveal(1)
                 self.labels?.alpha = 1
@@ -1081,7 +1083,30 @@ struct MapView: UIViewRepresentable {
             let p = camera.toScreen(x: anchor.x, y: anchor.y, viewport: viewport)
             return CGPoint(x: p.x, y: p.y)
         }
+        // Only a live reveal of this already-presented world accepts browsing.
+        // The cover, generation, archive checks and the screenshot tour stay locked.
+        private var canBrowseOpening: Bool {
+            controller.revealClock != nil && controller.openingFrame?.id == worldID
+                && worldID == controller.activeWorldID && !ShotTour.on && !controller.drifting
+                && !specialDragMode && !controller.replayLocked && canPresent
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            if controller.interactive { return true }
+            guard canBrowseOpening, g is UIPanGestureRecognizer || g is UIPinchGestureRecognizer else { return false }
+            // A recognised drag keeps the visible pose. Only the top Skip button
+            // goes to the planned landing. Drop the route before the skip callback.
+            openingFlight = nil
+            stopMotion()
+            controller.skipReveal()
+            controller.interactive = true
+            return true
+        }
+
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if !controller.interactive {
+                return canBrowseOpening && (g is UIPanGestureRecognizer || g is UIPinchGestureRecognizer)
+            }
             // Continuous camera gestures can span the two blank leaves on a
             // portrait phone. Editing and picking must start on the actual map.
             let editing = g is UIPanGestureRecognizer &&
@@ -2238,7 +2263,7 @@ struct MapView: UIViewRepresentable {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil && !interactiveGestureActive {
                 return Self.halfSheetRange
             }
-            let active = cameraInteractive
+            let active = cameraInteractive || openingFlight != nil
             let fps = Energy.mapFPS(preferred: controller.play.mapFPS, interactive: active)
             let maximum = mtk?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60
             return Self.range(controller.pacedMapFPS(fps, interactive: active, maximum: maximum), interactive: active)
@@ -2291,19 +2316,48 @@ struct MapView: UIViewRepresentable {
                 }
             }
         }
-        /// 首帧已在加载图下，轻推镜头只动地图，避免缩放整个界面。
+        private func prepareOpeningFlight() {
+            guard placed, !controller.interactive, !interactiveGestureActive, animation == nil,
+                  controller.play.introCamera, !UIAccessibility.isReduceMotionEnabled,
+                  viewport.width > 1, viewport.height > 1 else { return }
+            let capitals = map.meta.nations.compactMap { nation -> SIMD2<Double>? in
+                guard map.meta.cities.indices.contains(nation.capital) else { return nil }
+                let city = map.meta.cities[nation.capital]
+                return SIMD2(Double(city.x), Double(city.y))
+            }
+            openingFlight = OpeningCameraFlight(target: openingFlight?.target ?? camera,
+                map: mapSize, viewport: viewport, capitals: capitals)
+        }
+
+        /// Use the actual map pose, including a restored visit, as the landing.
+        /// A gesture or a new camera command owns the map immediately.
+        @discardableResult private func presentOpeningCamera(at stage: Float) -> Bool {
+            guard let flight = openingFlight else { return false }
+            if interactiveGestureActive || animation != nil {
+                openingFlight = nil
+                return false
+            }
+            let finish = stage >= OpeningCameraFlight.settled || UIAccessibility.isReduceMotionEnabled
+                || !controller.play.introCamera
+            let next = finish ? flight.target : flight.sample(stage)
+            if finish { openingFlight = nil }
+            guard next != camera else { return false }
+            set(next, skipLabels: stage < 0.80)
+            return true
+        }
+
+        /// Drive the camera and the terrain on the same display-link clock.
         private func revealStarted() {
             guard placed else { return }
             appliedRevealSerial = controller.revealClockSerial
+            mtk?.isUserInteractionEnabled = controller.interactive || canBrowseOpening
             if let c = controller.revealClock, let renderer {
                 let startReveal = controller.revealNow ?? c.from
                 renderer.setReveal(startReveal)
                 syncTroopVisibility(reveal: startReveal)
                 if c.push {
-                    let target = camera
-                    var from = target; from.scale = target.scale * 1.024
-                    set(from)
-                    animate(to: target, duration: c.duration)
+                    prepareOpeningFlight()
+                    presentOpeningCamera(at: startReveal)
                 }
             }
             startLink()
@@ -2319,7 +2373,7 @@ struct MapView: UIViewRepresentable {
             labels?.alpha = CGFloat(labelEase)
             effects.alpha = CGFloat(effectEase)
             syncTroopVisibility(reveal: t)
-            requestAsyncMetalRedraw(force: true)
+            if !presentOpeningCamera(at: t) { requestAsyncMetalRedraw(force: true) }
             // The owner (GameModel) clears the clock once the published value has caught up.
             if controller.revealDone {
                 let finalT = controller.revealClock?.to ?? t
@@ -2470,7 +2524,7 @@ struct MapView: UIViewRepresentable {
                 applySheetState()
                 if consumesOnThaw { return }
             }
-            mtk?.isUserInteractionEnabled = controller.interactive
+            mtk?.isUserInteractionEnabled = controller.interactive || canBrowseOpening
             let maxPanTouches = specialDragMode ? 1 : 2
             if mapPan?.maximumNumberOfTouches != maxPanTouches { mapPan?.maximumNumberOfTouches = maxPanTouches }
             if !controller.interactive {
@@ -2620,6 +2674,13 @@ struct MapView: UIViewRepresentable {
                 labels?.alpha = CGFloat(max(0, min(1, (controller.reveal - 0.85) / 0.15)))
                 effects.alpha = CGFloat(max(0, min(1, (controller.reveal - 0.9) / 0.1)))
                 if !mapFrozenForSheet { syncTroopVisibility(reveal: controller.reveal) }
+                // The simulator tour pins each stage without starting a clock.
+                // A normal entry can also finish before its last display callback.
+                if ShotTour.on && !ShotTour.capturingScenario && controller.reveal > 0
+                    && controller.reveal < OpeningCameraFlight.settled && openingFlight == nil {
+                    prepareOpeningFlight()
+                }
+                if openingFlight != nil { presentOpeningCamera(at: controller.reveal) }
             }
             effects.gapBadgeStyle = controller.display.gapBadgeStyle ?? "zoom"
             effects.showWarSmoke = controller.display.showWarSmoke ?? true

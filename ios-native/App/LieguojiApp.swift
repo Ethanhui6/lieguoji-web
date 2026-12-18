@@ -72,7 +72,8 @@ struct RootView: View {
                 IsolatedMapHostView(map: map, controller: model.controller, worldID: model.worldID)
                     .equatable()
                     .id(model.worldID)
-                    .allowsHitTesting(model.phase == .playing || model.phase == .editing)
+                    .allowsHitTesting(model.phase == .playing || model.phase == .editing
+                        || (!ShotTour.on && model.launchStore.mode == .revealing))
                     .ignoresSafeArea()
             }
             // v39.3.9：将所有 UI 覆盖层独立于 Metal MTKView 之外做 GPU 显影转场，并插入 ViewBoundary 切断深层泛型栈防真机 1MB 栈溢出。

@@ -17,7 +17,9 @@
                 precondition(entry.begin(reduceMotion: false) == .unfold)
             }
         }
-        precondition(LaunchCeremony.duration == 3.6)
+        precondition(LaunchCeremony.Entrance.newWorld.duration == 6.8)
+        precondition(LaunchCeremony.Entrance.savedWorld.duration == 3.2)
+        precondition(LaunchCeremony.reducedFade == 0.16)
         let radii = (0...360).map { LaunchCeremony.pigmentFront(Float($0)/360) }
         precondition(zip(radii,radii.dropFirst()).allSatisfy { $0 <= $1 })
         precondition(LaunchCeremony.pigmentFront(0.19) < 0)
@@ -42,6 +44,6 @@
         for _ in 0..<11 { _ = timeout.poll(delta: 0.1, active: true, submitted: true, visible: false) }
         precondition(timeout.poll(delta: 0, active: true, submitted: true, visible: false) == .timedOut)
         precondition(gate.poll(delta: 0, active: true, submitted: true, visible: true) == .ready)
-        print("PASS 3.6s intro, reduce motion, skip before and during reveal, one-shot handoff, next world, foreground gate and timeout")
+        print("PASS 6.8s founding, 3.2s restore, reduce motion, skip before and during reveal, one-shot handoff, next world, foreground gate and timeout")
     }
 }

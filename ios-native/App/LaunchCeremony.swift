@@ -1,7 +1,20 @@
 /// One value per entrance. A queued skip bypasses only the presentation, never
 /// generation, save validation or the first displayed frame of the new world.
 struct LaunchCeremony {
-    static let duration = 3.6
+    /// Select at the entry point. A cached scenario is still a new world,
+    /// and a legacy save without a stored camera is still a continuation.
+    enum Entrance {
+        case newWorld
+        case savedWorld
+
+        var duration: Double {
+            switch self {
+            case .newWorld: return 6.8
+            case .savedWorld: return 3.2
+            }
+        }
+    }
+
     static let reducedFade = 0.16
 
     // Radius in capital-to-border units. Advance over most of the existing

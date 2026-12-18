@@ -887,7 +887,7 @@ import LieguojiCore
             guard epoch == worldEpoch else { return }
             try await waitForMapMount(after: mountBefore)
             try checkWorld(epoch)
-            await rise(epoch)
+            await rise(epoch, entrance: .newWorld)
             try checkWorld(epoch)
             try Task.checkCancellation()
             activeCancelFlag = nil
@@ -1762,7 +1762,7 @@ import LieguojiCore
                 }
                 guard epoch == worldEpoch else { return }
             }
-            await rise(epoch)
+            await rise(epoch, entrance: .newWorld)
             guard epoch == worldEpoch else { return }
             try Task.checkCancellation()
             if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
@@ -1828,19 +1828,22 @@ import LieguojiCore
     }
 
     /// 预览退场和地图着色并行，截图仍采集同一条时间线。
-    private func rise(_ epoch: Int) async {
+    private func rise(_ epoch: Int, entrance: LaunchCeremony.Entrance) async {
         guard epoch == worldEpoch, !Task.isCancelled,
               let presentation = launchStore.ceremony.begin(reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return }
         launchStore.mode = .revealing
         controller.interactive = false
         if !ShotTour.on {
             switch presentation {
-            case .skipped, .dissolve:
+            case .skipped:
+                // Generation and the visible-frame check already completed.
+                controller.reveal = 1
+            case .dissolve:
                 // 同步显出真实地图。宿主只淡出一层底纸，不移动相机。
                 controller.reveal = 1
                 try? await Task.sleep(nanoseconds: UInt64(LaunchCeremony.reducedFade * 1_000_000_000))
             case .unfold:
-                await playReveal(duration: LaunchCeremony.duration, push: controller.play.introCamera,
+                await playReveal(duration: entrance.duration, push: controller.play.introCamera,
                                  while: { self.worldEpoch == epoch })
             }
             return
@@ -2176,7 +2179,7 @@ import LieguojiCore
         try checkWorld(epoch)
         try Task.checkCancellation()
         restoreVisit(visit, in: world)
-        await rise(epoch)
+        await rise(epoch, entrance: .savedWorld)
         try checkWorld(epoch)
         try Task.checkCancellation()
         launchStore.mode = .idle

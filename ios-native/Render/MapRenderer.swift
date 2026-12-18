@@ -123,6 +123,13 @@ struct ScrollMountLayout {
         return 1 - t * t * (3 - 2 * t)
     }
 
+    // The fitted camera already leaves 5.5 percent on each side. Measure
+    // the rollers against that reserve, never against an expanding desk.
+    static func rollerWidth(chart: SIMD2<Float>) -> Float {
+        guard chart.x.isFinite, chart.y.isFinite, min(chart.x,chart.y) > 0 else { return 0 }
+        return min(26, chart.x * 0.049, chart.y * 0.054)
+    }
+
     /// xy = paper extending past each map edge. z = ruling. w = overall reveal.
     /// Any surplus height on a portrait phone belongs to the unfolded leaf.
     static func bands(width: Float, height: Float, camera: MapCamera, viewport: SIMD2<Float>, decorated: Bool) -> SIMD4<Float> {
@@ -849,6 +856,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var sea: MTLTexture?
     let parchment: MTLTexture?
     let paperDetail: MTLTexture?
+    let scrollArt: ScrollArt?
     let sampler: MTLSamplerState?
     let repeatSampler: MTLSamplerState?
     private let mirrorSampler: MTLSamplerState?
@@ -898,6 +906,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
+    struct ScrollArt {
+        let silk, roller, corner: MTLTexture
+        init?(loader: MTKTextureLoader) {
+            func load(_ name: String) -> MTLTexture? {
+                guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art")
+                        ?? Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
+                return try? loader.newTexture(URL: url, options: [.SRGB: false, .generateMipmaps: true])
+            }
+            guard let silk = load("scroll-border-h"), let roller = load("scroll-roller-v"),
+                  let corner = load("scroll-corner") else { return nil }
+            self.silk = silk
+            self.roller = roller
+            self.corner = corner
+        }
+    }
     private struct SharedMetalAssets {
         let deviceID: ObjectIdentifier
         let pixelFormat: MTLPixelFormat
@@ -935,6 +958,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let noDepthState: MTLDepthStencilState?
         let parchment: MTLTexture?
         let paperDetail: MTLTexture?
+        let scrollArt: ScrollArt?
         let sampler: MTLSamplerState?
         let repeatSampler: MTLSamplerState?
         let mirrorSampler: MTLSamplerState?
@@ -1225,6 +1249,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     noDepthState: noDS,
                     parchment: pTex,
                     paperDetail: dTex,
+                    scrollArt: ScrollArt(loader: loader),
                     sampler: smp,
                     repeatSampler: rsmp,
                     mirrorSampler: msmp,
@@ -1293,6 +1318,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         noDepthState = assets.noDepthState
         parchment = assets.parchment
         paperDetail = assets.paperDetail
+        scrollArt = assets.scrollArt
         sampler = assets.sampler
         repeatSampler = assets.repeatSampler
         mirrorSampler = assets.mirrorSampler

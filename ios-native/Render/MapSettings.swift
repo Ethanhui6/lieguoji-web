@@ -22,7 +22,7 @@ struct DisplaySettings: Codable, Equatable {
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
     var darkEdges = true
-    /// 舆图细边。保留旧偏好字段，未设置时沿用 darkEdges。
+    /// 舆图卷轴。保留旧偏好字段，未设置时沿用 darkEdges。
     var scrollMount: Bool? = nil
     /// 舆图细节 (nil in older settings: on).
     var mapDetail: Bool? = nil

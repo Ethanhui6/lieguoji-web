@@ -1493,7 +1493,9 @@ extension MapRenderer {
         return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rr;
     }
     fragment float4 mountFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
-                                   constant float4& b [[buffer(3)]], constant float4& style [[buffer(4)]]) {
+                                   constant float4& b [[buffer(3)]], constant float4& style [[buffer(4)]],
+                                   texture2d<float> silk [[texture(0)]], texture2d<float> roller [[texture(1)]],
+                                   texture2d<float> corner [[texture(2)]]) {
         float2 p = in.world * u.scale;
         float2 chart = float2(u.mapWidth,u.mapHeight) * u.scale;
         float2 leaf = chart + 2.0*b.xy;
@@ -1517,7 +1519,7 @@ extension MapRenderer {
         float3 sheet = mix(matLow, matHigh, light) / 255.0 + fiber*0.011 + inkWeight*strands*0.006;
         sheet += (isDark ? 0.055 : 0.042) * mix(0.45, 1.0, light) * folioRule(rim + 0.80, 0.28, aa);
         sheet *= 1.0 - 0.024 * folioRule(rim + 1.55, 0.22, aa);
-        if (inset < 8.5 && b.z > 0.0) {
+        if (inset < 8.5 && b.z > 0.0 && style.w <= 0.0) {
             float distanceToChart = roundedRim(p, chart, 0.0);
             float2 corner = min(p,chart-p);
             float accent = 1.0-smoothstep(2.0,7.0,max(corner.x,corner.y));
@@ -1533,6 +1535,60 @@ extension MapRenderer {
             float shadow = 0.62 * exp(-dOut * 0.28) + 0.38 * exp(-dOut * 0.075);
             desk *= 1.0 - (isDark ? 0.36 : 0.16) * shadow;
             sheet = mix(sheet, desk, smoothstep(-aa,aa,rim));
+        }
+        // Old rosewood scroll, mounted outside the same four clip edges.
+        // Keep the silk's weave at its native aspect and use explicit gradients
+        // on the collars so zooming never switches levels at a mirrored join.
+        float r = style.w, trim = r * 0.58, cap = r * 0.37;
+        float2 q = min(p, chart-p);
+        if (b.z > 0.001 && r > 0.0 && q.x > -1.65*r && q.y > -1.48*r) {
+            constexpr sampler rollSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            constexpr sampler silkSampler(coord::normalized, address::mirrored_repeat, filter::linear, mip_filter::linear);
+            float2 edge = -q - float2(r,trim);
+            float distanceOut = length(max(edge - float2(0.06,0.13)*r,0.0));
+            float shadow = exp(-distanceOut/(r*0.14));
+            float3 mat = sheet*(1.0 - shadow*0.30);
+            float f = 1.0 + q.x/r;
+            float v = 1.0 + q.y/trim;
+            float detail = max(0.0,log2(256.0 * (aa/0.48) / r));
+            if (q.x < 0.0 && f >= -aa/r && q.y > -trim-cap-aa) {
+                // Match the old roller's 43.8% wood strip. One continuous light
+                // direction for both sides, circular section and inset ferrules.
+                float shaft = saturate(f/0.438);
+                float across = p.x < 0.0 ? shaft : (1.0-shaft);
+                float pin = saturate((-q.y-trim)/cap);
+                float eased = shaft+0.049*sin(shaft*6.2831853);
+                float uRoll = f < 0.438 ? eased*0.438 : f;
+                float along = (p.y+trim+cap)/(chart.y+2.0*(trim+cap));
+                float3 wood = roller.sample(rollSampler,float2(uRoll,along),level(detail)).rgb;
+                float roundness = sqrt(saturate(1.0-pow(abs(shaft*2.0-1.0),2.0)));
+                float gloss = exp(-pow(abs(across-0.31)*8.0,2.0));
+                float lip = smoothstep(0.416,0.463,f);
+                float contact = exp(-abs(f-0.44)*29.0);
+                wood *= mix(0.75+0.29*roundness+0.22*gloss,1.0-0.22*contact,lip);
+                float collar = 1.0-smoothstep(0.03,0.12,abs(pin-0.33));
+                float3 brass = float3(0.72,0.49,0.24)*(0.69+0.43*roundness+0.36*gloss);
+                wood = mix(wood,brass,0.88*collar*(1.0-lip));
+                wood *= 1.0-0.28*pin*pin;
+                float woodRim = min(f,0.438-f)*r - pin*pin*0.046*r;
+                float pinRim = min(woodRim,q.y+trim+cap-(1.0-roundness)*0.09*r);
+                float edgeMask = max(min(f*r,q.y+trim),pinRim);
+                mat = mix(mat,wood,smoothstep(-aa,aa,edgeMask));
+            } else if (q.x >= 0.0 && q.y < 0.0 && v >= -aa/trim) {
+                float2 uv = float2(p.x/(trim*5.333333),v+0.019*sin(v*6.2831853));
+                float3 cloth = silk.sample(silkSampler,uv,level(detail+0.37)).rgb;
+                float edgeLight = 0.87+0.13*sin(v*3.14159)+0.105*exp(-abs(v-0.16)*10.0);
+                cloth *= edgeLight * (p.y < 0.0 ? 1.02 : 0.93);
+                cloth = mix(cloth,float3(0.91,0.84,0.70),0.71*smoothstep(0.82,0.94,v));
+                cloth *= 1.0-0.17*exp(-q.x/(r*0.30))-0.34*smoothstep(0.93,1.0,v);
+                mat = mix(mat,cloth,smoothstep(-aa,aa,v*trim));
+            }
+            float2 joinUV = (q+float2(0.56*r,trim))/(r*1.14);
+            if (all(joinUV >= 0.0) && all(joinUV <= 1.0)) {
+                float4 ornament = corner.sample(rollSampler,joinUV,level(detail+0.81));
+                mat = mix(mat,clamp(ornament.rgb/max(0.001,ornament.a),0.0,1.0),ornament.a*0.85);
+            }
+            sheet = mix(sheet,mat,b.z);
         }
         return float4(sheet,1.0);
     }

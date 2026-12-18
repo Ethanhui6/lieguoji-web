@@ -926,7 +926,8 @@ extension MapRenderer {
             let mountAppearance = mountTraits[GameAppearanceTrait.self]
             let mountDark: Float = mountAppearance.resolvesDark(systemIsDark: mountTraits.userInterfaceStyle == .dark) ? 1 : 0
             let mountAtlas: Float = mountAppearance == .atlas ? 1 : 0
-            var mountStyle = SIMD4<Float>(mountDark, mountAtlas, 20.0, 1.0)
+            let width = ScrollMountLayout.rollerWidth(chart: SIMD2(u.mapWidth,u.mapHeight) * u.scale)
+            var mountStyle = SIMD4<Float>(mountDark, mountAtlas, 20.0, scrollArt == nil ? 0 : width)
             let rawBands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
                 viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)
             let hud = metalLabels?.labelHUD ?? MapHUDLayout()
@@ -950,6 +951,10 @@ extension MapRenderer {
             encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             encoder.setFragmentBytes(&bands, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
             encoder.setFragmentBytes(&mountStyle, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
+            let blank = parchment ?? sea ?? paperDetail
+            encoder.setFragmentTexture(scrollArt?.silk ?? blank, index: 0)
+            encoder.setFragmentTexture(scrollArt?.roller ?? blank, index: 1)
+            encoder.setFragmentTexture(scrollArt?.corner ?? blank, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
         }
 

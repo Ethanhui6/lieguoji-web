@@ -1107,6 +1107,10 @@ func testFolio() {
                 Paper.bands(width: w, height: h, camera: pose, viewport: screen, decorated: decorated)
             }
             let full = paper(fit)
+            let chart = SIMD2(w,h)*Float(fit.scale)
+            let roll = Paper.rollerWidth(chart:chart)
+            precondition(roll > 0 && roll <= 26)
+            precondition(chart.x + roll*2 <= screen.x && chart.y + 1.9*roll <= screen.y)
             let outside = (screen - SIMD2(w,h) * Float(fit.scale)) * 0.5 - SIMD2(full.x,full.y)
             precondition(abs(outside.x - 5.5) < 0.001 && abs(outside.y - 5.5) < 0.001)
             precondition(full.z == 1 && full.w == 1 && paper(fit,false).z == 0)

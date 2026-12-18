@@ -547,7 +547,7 @@ struct MapDisplaySettings: View {
                     Divider2()
                     PaperSwitch(title: "羊皮纸底纹", on: $controller.display.parchment)
                     Divider2()
-                    PaperSwitch(title: "舆图细边", on: Binding(
+                    PaperSwitch(title: "舆图卷轴", on: Binding(
                         get: { controller.display.scrollMount ?? controller.display.darkEdges },
                         set: { controller.display.scrollMount = $0; controller.display.darkEdges = $0 }
                     ))

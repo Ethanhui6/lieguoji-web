@@ -52,7 +52,7 @@ enum SiegeContinuity786Probe {
                             return marker.offset(at: position, selected: selected, view: view, fallback: base) ?? base
                         }
                         let slot = SiegeFormationLayout.slot(attacking: attacking, rank: rank,
-                            icon: icon, clearance: 61 + (size - icon) * 0.6)
+                            icon: icon, clearance: 61)
                         let initial = offset(lens, city) * size
                         precondition(hypot(initial.x - slot.x, initial.y - slot.y) < 0.001)
                         for axis in [Point(sign, 0), Point(-sign, 0), Point(0, -1), Point(0, 1)] {

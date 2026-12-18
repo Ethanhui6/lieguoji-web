@@ -328,6 +328,68 @@ func testLOD() {
     print("PASS independent markers, bounded offsets and detail hysteresis")
 }
 
+func testSiegeFlanks() {
+    typealias P = SIMD2<Float>
+    // Geometry replay of 802's 20e (seed 20261101, day 619). The report
+    // recorded the camera and eight contacts, not a copy of their save.
+    let lens = MapCamera(centerX: 1207.836669921875, centerY: 608.1533203125, scale: 5.5)
+    let city = P(Float(lens.centerX), Float(lens.centerY))
+    let probe = HitFixture()
+    probe.lastViewportSize = CGSize(width: 402, height: 874)
+    var reads = 0, worst: Float = 0
+    for (home, away) in [(7, 1), (1, 7), (12, 12), (216, 0)] {
+        let count = home + away
+        var reference = [P]()
+        for step in 0...(count > 24 ? 1 : count) {
+            probe.camera = lens.oriented(heading: Double(step) * 0.83, pitch: 0.47)
+            let icon = Float(probe.mapIconPoints)
+            let view = SiegeMarker.View(camera: probe.camera, viewport: probe.lastViewportSize, icon: icon)
+            var centers = [P]()
+            probe.lastEvaluatedSprites.removeAll(keepingCapacity: true)
+            for i in 0..<count {
+                let side = i >= home, selected = i == step - 1
+                let rank = side ? i - home : i
+                let marker = SiegeMarker(city: city, attacking: side, rank: rank)
+                let at = city + P(Float(i % 3) - 1, Float(i % 2))
+                let shift = marker.offset(at: at, selected: selected, view: view)!
+                let d = probe.camera.screenDelta(Double(at.x - city.x), Double(at.y - city.y))
+                let center = P(Float(d.x), Float(d.y)) + shift * (selected ? 1.3 * icon : icon)
+                precondition((side ? center.x : -center.x) >= 61 + 0.75 * icon)
+                let unit = ArmySprite(army: i, x: at.x, y: at.y, unit: "Cavalry", nation: side ? 1 : 0,
+                                      selected: selected, key: "flank-\(i)", siege: marker)
+                probe.lastEvaluatedSprites.append((i, unit, at, shift))
+                if !reference.isEmpty {
+                    let move = center - reference[i]
+                    worst = max(worst, hypot(move.x, move.y))
+                }
+                if count <= 24 {
+                    for j in centers.indices {
+                        let delta = center - centers[j]
+                        let spacing = selected || j == step - 1 ? 1.15 * icon : icon
+                        precondition(hypot(delta.x, delta.y) >= spacing - 0.0001)
+                    }
+                }
+                centers.append(center)
+            }
+            if reference.isEmpty { reference = centers }
+            probe.recordTroopProjection(viewport: view.viewport, markers: true, badges: false)
+            // A later turn cannot change the targets of the last submitted frame.
+            probe.camera = lens.panned(dx: 80, dy: 60)
+            for (i, center) in centers.enumerated() {
+                let p = CGPoint(x: 201 + CGFloat(center.x), y: 437 + CGFloat(center.y))
+                let id = "flank-\(i)"
+                precondition(probe.renderedArmies(at: p).first?.key == id)
+                let box = CGRect(x: p.x - 0.75, y: p.y - 0.75, width: 1.5, height: 1.5)
+                precondition(probe.renderedArmies(in: box) == [id])
+                reads += 1
+            }
+            precondition(probe.renderedArmies(at: CGPoint(x: 201, y: 437)).isEmpty)
+        }
+    }
+    precondition(worst < 0.001)
+    print("PASS 20e flank geometry, rotation and selection, 216 stacked,", reads, "taps and boxes, max drift pt", worst)
+}
+
 func testHit() {
     let probe = HitFixture()
     let a = ArmySprite(army: 10, x: 0, y: 0, unit: "Infantry", nation: 1, selected: false, key: "A")
@@ -1571,6 +1633,7 @@ testBlend()
 testCamera()
 testProfiler()
 testLOD()
+testSiegeFlanks()
 testHit()
 testPath()
 '''

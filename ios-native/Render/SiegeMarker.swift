@@ -134,10 +134,11 @@ struct SiegeMarker: Equatable {
         // row reaches the label. A small overview icon stays closer to town.
         let size = selected ? icon * 1.3 : icon
         let clearance = min(61, max(23, icon * 2.75))
-        let slot = SiegeFormationLayout.slot(attacking: attacking, rank: rank, icon: icon,
-                                             clearance: clearance + (size - icon) * 0.6)
+        let slot = SiegeFormationLayout.slot(attacking: attacking, rank: rank, icon: icon, clearance: clearance)
         let target = center + slot
-        let margin = size * 0.6
+        // Reserve the selected outline even before the tap. Switching the
+        // highlighted regiment must not shift the slot or its edge fade.
+        let margin = icon * 0.78
         let room = min(visible, edgeDistance(target) - margin)
         guard slot != .zero, room > 0 else { return nil }
 
@@ -145,7 +146,7 @@ struct SiegeMarker: Equatable {
         // Approach the ordinary stack position before either limit. Derive
         // both directions from the current camera, even when play is paused.
         let radial = (reach - distanceSquared.squareRoot()) / (reach * 0.6)
-        let t = min(1, min(radial, room / (size * 1.5)))
+        let t = min(1, min(radial, room / (icon * 1.4)))
         let targetShift = (slot - fromCity) / size
         if t >= 1 { return targetShift }
         return fallback + (targetShift - fallback) * (t * t * (3 - 2 * t))

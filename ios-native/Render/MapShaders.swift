@@ -1736,7 +1736,9 @@ extension MapRenderer {
         float2 walk = s.centerShift.xy;
         float2 shift = s.centerShift.zw;
         float2 dir = s.dirAnim.xy;
-        float moveBlend = clamp(s.dirAnim.z, 0.0, 1.0);
+        // Settle onto the shared 3D anchor during the 11–17x crossfade.
+        float spriteWeight = 1.0 - s.sizePad.z * smoothstep(11.0, 17.0, u.scale);
+        float moveBlend = clamp(s.dirAnim.z, 0.0, 1.0) * spriteWeight;
         float seed = s.dirAnim.w; // 军团全寿命恒定相位种子（不再随 center 乱跳！）
         float2 corner = baseCorner;
         float2 extraPx = float2(0.0, sinkY);
@@ -1746,24 +1748,20 @@ extension MapRenderer {
             float2 right = float2(aft.y, -aft.x);
             corner = right * baseCorner.x + aft * (baseCorner.y + 0.64);
             tint.a *= moveBlend;
-        } else if (fighting) {
+        } else if (fighting && s.sizePad.y > -9.0) {
             float beat = sin(time * 5.2 + seed);
             float lunge = pow(max(0.0, beat), 3.0) - 0.25 * max(0.0, -beat);
             float2 projected = groundDelta(dir, u);
             float2 thrustDir = projected / max(0.001, length(projected));
-            extraPx += thrustDir * (lunge * pixels * 0.055) + float2(0.0, -abs(lunge) * pixels * 0.022);
-            float squash = 1.0 + lunge * 0.055;
-            corner = float2(corner.x * squash, corner.y / squash);
-            float ang = clamp(thrustDir.x * lunge * 0.11, -0.16, 0.16);
-            float ca = cos(ang), sa = sin(ang);
-            corner = float2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca);
+            // Lean into contact around the planted lower edge. The banner
+            // and base stay registered with the selection and troop count.
+            float reach = (0.5 - baseCorner.y) * spriteWeight;
+            corner += reach * (thrustDir * (lunge * 0.055) + float2(0.0, -abs(lunge) * 0.022));
         } else if (s.dirAnim.z < -0.5) {
             // 港口是静态图钉，不参与军团呼吸、踏步或倾斜动效。
             tint.a *= 1.0 - clamp(u.halfWidth, 0.0, 1.0);
             shift = float2(0.0);
         } else if (!dying && s.sizePad.y > -9.0) {
-            float breath = sin(time * 2.4 + seed) * 0.014 * (1.0 - moveBlend);
-            corner *= float2(1.0 - breath * 0.5, 1.0 + breath);
             if (moveBlend > 0.01 && s.sizePad.y < -0.5) {
                 // Use the same projected heading as the trail under a rotated
                 // or tilted map. Footfall is driven by travel, not wall time.
@@ -1782,7 +1780,7 @@ extension MapRenderer {
         SpriteOut o;
         o.position = clip(walk, u, (corner + shift) * pixels + extraPx);
         o.uv = baseCorner + 0.5;
-        tint.a *= 1.0 - s.sizePad.z * smoothstep(11.0, 17.0, u.scale);
+        tint.a *= spriteWeight;
         o.tint = tint;
         o.outline = s.sizePad.w;
         return o;

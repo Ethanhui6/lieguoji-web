@@ -1662,6 +1662,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         smoothSpread.removeAll(keepingCapacity: false)
         nextSmoothSpread.removeAll(keepingCapacity: false)
         arrowMeshScratch.removeAll(keepingCapacity: false)
+        scratchSiegeIndices.removeAll(keepingCapacity: false)
         siegeProjections.removeAll(keepingCapacity: false)
         siegeView = nil
         stationarySince.removeAll(keepingCapacity: false)
@@ -2836,6 +2837,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var smoothSpread: [String: SIMD2<Float>] = [:]
     private var nextSmoothSpread: [String: SIMD2<Float>] = [:]
     var arrowMeshScratch: [GPUArrowVertex] = []
+    private var scratchSiegeIndices = [Int]()
     private(set) var siegeProjections = [SiegeMarker.Projection]()
     private var siegeView: SiegeMarker.View?
 
@@ -3768,12 +3770,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var gaitMode: Float = 0
         var terrainBudget = 8
         armyRoleBuffers.begin()
-        func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
+        func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float, anchored: Bool = false) {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
-                sizePad: SIMD4(size, role == "0stern" ? 1 : gaitMode, modelWeight, (role == "0stern" || role == "0fleetwake") ? 0 : 1)
+                sizePad: SIMD4(size, anchored ? -10 : (role == "0stern" ? 1 : gaitMode), modelWeight, (role == "0stern" || role == "0fleetwake") ? 0 : 1)
             )
             armyRoleBuffers.append(inst, role: role)
         }
@@ -3861,6 +3863,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             markerGroups.finish(icon: Float(icon)) { sprites[$0].key }
         }
 
+        scratchSiegeIndices.removeAll(keepingCapacity: true)
         siegeProjections.removeAll(keepingCapacity: true)
         siegeView = nil
 
@@ -3890,19 +3893,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
                     (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
-                if let siege = a.siege, !evaluatedMoving[i], (!hasArriving || arriving[a.key] == nil),
+                if a.siege != nil, !evaluatedMoving[i], (!hasArriving || arriving[a.key] == nil),
                    (cityMarches[a.key]?.progress ?? 1) >= 1 {
-                    let view = siegeView ?? SiegeMarker.View(camera: camera, viewport: lastViewportSize,
-                                                             icon: Float(mapIconPoints))
-                    siegeView = view
-                    let projected = SiegeMarker.Projection(marker: siege, position: e, selected: a.selected, view: view)
-                    siegeProjections.append(projected)
-                    if let offset = projected.offset {
-                        scratchTargetSpreadVec[i] = offset
-                        continue
-                    }
-                }
-                if evaluatedMoving[i] {
+                    // Keep a stable ordinary stack slot while the city formation
+                    // expands or contracts. Never reshuffle its neighbours on pan.
+                    scratchSiegeIndices.append(i)
+                } else if evaluatedMoving[i] {
                     if !stationarySince.isEmpty { stationarySince.removeValue(forKey: a.key) }
                 } else {
                     let since = stationarySince[a.key] ?? frameNow
@@ -3927,6 +3923,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 for (index, i) in scratchClusterScratch.enumerated() where index > 0 {
                     scratchTargetSpreadVec[i] = ArmyMapLOD.offset(index)
                 }
+            }
+        }
+        if !scratchSiegeIndices.isEmpty {
+            let view = SiegeMarker.View(camera: camera, viewport: lastViewportSize, icon: Float(mapIconPoints))
+            siegeView = view
+            for i in scratchSiegeIndices {
+                let a = sprites[i]
+                guard let siege = a.siege else { continue }
+                let projected = SiegeMarker.Projection(marker: siege, position: evaluatedPos[i],
+                    selected: a.selected, view: view, fallback: scratchTargetSpreadVec[i])
+                siegeProjections.append(projected)
+                if let offset = projected.offset { scratchTargetSpreadVec[i] = offset }
             }
         }
         // Leave the hull at its true berth. The gangway follows the projected
@@ -4063,7 +4071,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             modelWeight = 0
             if a.banner > 0 && (a.army >= 0 || !portraitOverview.compactUnits || a.selected || engaged) {
                 let k: Float = 0.62
-                quad("banner", at, a.banner == 2 ? RGB(0.95, 0.76, 0.24) : RGB(0.78, 0.20, 0.14), fade, size * k, dir, (0.52 + o.x) / k, (-0.42 + o.y) / k, moveBlend, seed)
+                quad("banner", at, a.banner == 2 ? RGB(0.95, 0.76, 0.24) : RGB(0.78, 0.20, 0.14), fade, size * k, dir, (0.52 + o.x) / k, (-0.42 + o.y) / k, moveBlend, seed, anchored: true)
             }
             if isNavalPiece && showWake && !isGhost && a.travel == "moving" && evaluatedMoving[idx] &&
                 speed > 0.05 && moveBlend > 0.015 {
@@ -4089,14 +4097,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
             if isNavalPiece && hasFleetWakeTex {
-                quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed)
+                quad("0fleetwake", at, RGB(0.95, 0.98, 1.0), fade, size * 1.24, dir, o.x / 1.24, (0.22 + o.y) / 1.24, moveBlend, seed, anchored: true)
             }
             if markerGroups.leaders.contains(idx) {
                 // 双底托提示这里有多支部队，保留现有军种轮廓，不叠加数字。
-                quad("0plate", at, c, fade, size * 0.92, dir, (o.x + 0.22) / 0.92, (o.y - 0.06) / 0.92, moveBlend, seed)
+                quad("0plate", at, c, fade, size * 0.92, dir, (o.x + 0.22) / 0.92, (o.y - 0.06) / 0.92, moveBlend, seed, anchored: true)
             }
             if m.tokenEligible {
-                quad("0plate", at, c, fade, size * 0.98, dir, o.x / 0.98, (0.14 + o.y) / 0.98, moveBlend, seed)
+                quad("0plate", at, c, fade, size * 0.98, dir, o.x / 0.98, (0.14 + o.y) / 0.98, moveBlend, seed, anchored: true)
             }
             let piece = m.pieceColor
             let n = m.isPort || a.army <= -100_000 || ((compactArmies || markerGroups.scale > 0) && !a.selected) ? 1 : m.baseTier

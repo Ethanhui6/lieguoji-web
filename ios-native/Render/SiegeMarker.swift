@@ -87,26 +87,30 @@ struct SiegeMarker: Equatable {
         let position: SIMD2<Float>
         let selected: Bool
         let offset: SIMD2<Float>?
+        private let fallback: SIMD2<Float>
 
-        init(marker: SiegeMarker, position: SIMD2<Float>, selected: Bool, view: View) {
+        init(marker: SiegeMarker, position: SIMD2<Float>, selected: Bool, view: View,
+             fallback: SIMD2<Float> = .zero) {
             self.marker = marker
             self.position = position
             self.selected = selected
-            self.offset = marker.offset(at: position, selected: selected, view: view)
+            self.fallback = fallback
+            self.offset = marker.offset(at: position, selected: selected, view: view, fallback: fallback)
         }
 
         func needsLayout(in view: View) -> Bool {
-            let next = marker.offset(at: position, selected: selected, view: view)
-            guard let next, let offset else { return next != offset }
-            // Do not rebuild all army geometry for sub-point camera jitter.
-            let error = (next - offset) * (selected ? view.icon * 1.3 : view.icon)
+            let next = marker.offset(at: position, selected: selected, view: view, fallback: fallback)
+            // Crossing the visibility boundary alone no longer moves a unit.
+            // Compare rendered locations so tiny pinches do not rebuild every army.
+            let error = ((next ?? fallback) - (offset ?? fallback)) * (selected ? view.icon * 1.3 : view.icon)
             return abs(error.x) > 1 || abs(error.y) > 1
         }
     }
 
     /// Return a screen-space displacement in the very same units used by the
     /// Metal quad, its badge, box selection and tap target. No map snapping.
-    func offset(at position: SIMD2<Float>, selected: Bool, view: View) -> SIMD2<Float>? {
+    func offset(at position: SIMD2<Float>, selected: Bool, view: View,
+                fallback: SIMD2<Float> = .zero) -> SIMD2<Float>? {
         let icon = view.icon
         let width = Float(view.viewport.width), height = Float(view.viewport.height)
         guard icon.isFinite, icon > 0, width.isFinite, height.isFinite, width > 1, height > 1,
@@ -115,13 +119,17 @@ struct SiegeMarker: Equatable {
         let fromCity = SIMD2(Float(delta.x), Float(delta.y))
         // Do not pull a distant garrison across the province at close zoom.
         let reach = max(24, icon * 1.8)
-        guard fromCity.x * fromCity.x + fromCity.y * fromCity.y <= reach * reach else { return nil }
+        let distanceSquared = fromCity.x * fromCity.x + fromCity.y * fromCity.y
+        guard distanceSquared < reach * reach else { return nil }
         let screen = view.camera.toScreen(x: Double(city.x), y: Double(city.y),
                                          viewport: (Double(width), Double(height)))
         let center = SIMD2(Float(screen.x), Float(screen.y))
         let origin = center + fromCity
-        guard center.x >= 0, center.x <= width, center.y >= 0, center.y <= height,
-              origin.x >= 0, origin.x <= width, origin.y >= 0, origin.y <= height else { return nil }
+        func edgeDistance(_ p: SIMD2<Float>) -> Float {
+            min(min(p.x, width - p.x), min(p.y, height - p.y))
+        }
+        let visible = min(edgeDistance(center), edgeDistance(origin))
+        guard visible > 0 else { return nil }
         // 城防余 100% is 116 pt wide. Reserve its central lane once a second
         // row reaches the label. A small overview icon stays closer to town.
         let size = selected ? icon * 1.3 : icon
@@ -130,10 +138,16 @@ struct SiegeMarker: Equatable {
                                              clearance: clearance + (size - icon) * 0.6)
         let target = center + slot
         let margin = size * 0.6
-        // Fall back to normal separation near a clipped coast or screen edge.
-        // Never pin an off-screen unit to an unrelated point inside the view.
-        guard slot != .zero, target.x >= margin, target.x <= width - margin,
-              target.y >= margin, target.y <= height - margin else { return nil }
-        return (slot - fromCity) / size
+        let room = min(visible, edgeDistance(target) - margin)
+        guard slot != .zero, room > 0 else { return nil }
+
+        // A one-pixel pinch used to switch the entire city offset on and off.
+        // Approach the ordinary stack position before either limit. Derive
+        // both directions from the current camera, even when play is paused.
+        let radial = (reach - distanceSquared.squareRoot()) / (reach * 0.6)
+        let t = min(1, min(radial, room / (size * 1.5)))
+        let targetShift = (slot - fromCity) / size
+        if t >= 1 { return targetShift }
+        return fallback + (targetShift - fallback) * (t * t * (3 - 2 * t))
     }
 }

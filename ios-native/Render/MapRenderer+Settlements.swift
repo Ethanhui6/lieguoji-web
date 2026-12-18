@@ -366,6 +366,33 @@ extension MapRenderer {
             $0.scene.x == item.center.x && $0.scene.y == item.center.y
         }
     }
+
+    // The dry lot and its landing come from the paused world's layout. Shanghai
+    // can face the river in the delta. Hong Kong still needs an open sea quay.
+    // A landmark elsewhere or a queued, coarse waterfront cannot certify either.
+    func submittedLandmarkQuay(_ site: SettlementLayout.Instance, expected: SettlementLayout.Instance,
+                               place: SettlementArchitecture.Place) -> Bool {
+        guard site == expected, site.shape == 2, site.detailed, site.medium,
+              architecture.sites.indices.contains(site.city), architecture.sites[site.city].place == place,
+              let bank = site.bank, !bank.lake, site.frontageKind == bank.shore,
+              site.frontageDirection == bank.outward, submittedTown(site.city) else { return false }
+        switch (place, bank.shore) {
+        case (.shanghai, .river), (.shanghai, .sea), (.hongKong, .sea): break
+        default: return false
+        }
+        let model = SettlementArt.quay(site.shape, sea: bank.sea, lake: bank.lake, alternate: site.alternateQuay)
+        let slot = model * 2 + 1
+        guard activeCityBatches.contains(slot), settlementBatches.indices.contains(slot),
+              !pendingCityDetails.contains(.city(slot)), palaceAssets?.hasMesh(slot) == true else { return false }
+        let delta = bank.point - site.center
+        let scale = site.factor * bank.quayScale
+        return settlementBatches[slot].contains { row in
+            row.scene == SIMD4(site.center.x, site.center.y, 0, scale) &&
+                row.offset == SIMD4(delta.x, delta.y, 1, 0) &&
+                row.basis.x == bank.outward.y && row.basis.y == -bank.outward.x
+        }
+    }
+
     func fieldFocus(water: Bool) -> SIMD2<Float>? {
         tourTarget = nil
         for item in placedSprites() where item.sprite.army > -100_000 {

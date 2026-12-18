@@ -1337,8 +1337,8 @@ enum ShotTour {
                         }
                     }
                 }
-                return current.submittedTown(site.city) && site.shape == 2 && site.medium &&
-                    site.bank?.sea == true && site.bank?.lake == false
+                guard let expected = targets.towns[site.city] else { return false }
+                return current.submittedLandmarkQuay(site, expected: expected, place: place)
             }
         }
         guard visit.stopReason == nil else { return }

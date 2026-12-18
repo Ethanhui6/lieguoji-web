@@ -187,6 +187,42 @@ public struct CellPicker: Sendable {
         return nil
     }
 
+    /// Both shoulders and the centre must be on land. A narrow road
+    /// usually puts all three queries in a single bucket. Walk its edges
+    /// once, retaining the first containing polygon for each point just
+    /// as three independent picks would, even on a shared boundary.
+    public func isDryCrossSection(at p: SIMD2<Float>, normal n: SIMD2<Float>) -> Bool {
+        let a = p-n, b = p+n
+        guard a.x >= 0, a.y >= 0, a.x <= map.width, a.y <= map.height,
+              b.x >= 0, b.y >= 0, b.x <= map.width, b.y <= map.height else { return false }
+        let x = Int(a.x/size), y = Int(a.y/size)
+        guard Int(b.x/size) == x, Int(b.y/size) == y else {
+            func land(_ q: SIMD2<Float>) -> Bool {
+                guard let i = cell(atX:q.x,y:q.y) else { return false }
+                return map.isLand(i)
+            }
+            return land(a) && land(p) && land(b)
+        }
+        var found: UInt8 = 0
+        for id in buckets[y*columns+x] {
+            let c = Int(id), end = Int(map.offsets[c+1])
+            var j = end-1, hits: UInt8 = 0
+            for i in Int(map.offsets[c])..<end {
+                let xi = map.vertices[2*i], yi = map.vertices[2*i+1]
+                let dx = map.vertices[2*j]-xi, yj = map.vertices[2*j+1]
+                if (yi > a.y) != (yj > a.y), a.x < dx*(a.y-yi)/(yj-yi)+xi { hits ^= 1 }
+                if (yi > p.y) != (yj > p.y), p.x < dx*(p.y-yi)/(yj-yi)+xi { hits ^= 2 }
+                if (yi > b.y) != (yj > b.y), b.x < dx*(b.y-yi)/(yj-yi)+xi { hits ^= 4 }
+                j = i
+            }
+            guard hits & ~found != 0 else { continue }
+            guard map.isLand(c) else { return false }
+            found |= hits
+            if found == 7 { return true }
+        }
+        return false
+    }
+
     private func contains(cell: Int, x: Float, y: Float) -> Bool {
         let start = Int(map.offsets[cell]), end = Int(map.offsets[cell + 1])
         var inside = false

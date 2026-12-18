@@ -404,7 +404,11 @@ extension MapRenderer {
             float wind = saturate((ridge-0.5)*1.5 + debris*0.4 + slope*0.9);
             snow *= 1.0 - 0.81*smoothstep(0.60,0.96,wind);
             if (u.fxParams2.z > 0.5 && u.scale > 8.0) {
-                float nearRock = smoothstep(8.0, 18.0, u.scale);
+                // At tabletop distance a steep face should already read as
+                // rock. The original height ramp still carries its geometry.
+                float nearRock = smoothstep(8.0, 15.0, u.scale);
+                float exposure = nearRock*rise*0.54;
+                cover = mix(cover,smoothstep(41.0,57.0,alt),exposure);
                 float scree = smoothstep(0.55, 0.83, debris) * smoothstep(0.19, 0.59, slope);
                 float shelterLine = smoothstep(0.25, 0.82, normal.z) * (1.0 - wind);
                 float driftEdge = smoothstep(0.06, 0.43, snow) * (1.0 - snow);
@@ -414,15 +418,15 @@ extension MapRenderer {
                     // Broad beds follow the elevation, with only a little
                     // erosion along their edge. Pair a sunlit broken rim
                     // with a wider undercut, then lose both in the scree.
-                    float bed = alt*0.235 + (ridge-0.5)*0.46;
+                    float bed = alt*0.235 + (ridge-0.5)*0.30;
                     float px = fwidth(bed);
                     float shelf = fract(bed)-0.5;
-                    float wall = smoothstep(0.21,0.64,slope);
+                    float wall = smoothstep(0.16,0.59,slope);
                     float bedding = nearRock*wall*(1.0-smoothstep(0.115,0.34,px))
-                                  * smoothstep(0.17,0.57,ridge*0.65+debris*0.35);
+                                  * smoothstep(0.14,0.52,ridge*0.65+debris*0.35);
                     float lip = 1.0-smoothstep(0.022,0.105+px,abs(shelf-0.096));
                     float recess = 1.0-smoothstep(0.038,0.205+px,abs(shelf+0.079));
-                    rock *= 1.0+bedding*((0.16+litFace*0.19)*lip-0.31*recess);
+                    rock *= 1.0+bedding*((0.17+litFace*0.19)*lip-0.32*recess);
                     float foot = nearRock*(1.0-wall)*smoothstep(0.08,0.28,slope)
                                * (1.0-smoothstep(52.0,68.0,alt));
                     rock = mix(rock,mix(woodland,slate,0.77)*1.14,foot*(0.34+0.51*scree));
@@ -812,17 +816,32 @@ extension MapRenderer {
         bool tidal = abs(in.uv.y) > 2.5;
         float steep = saturate(abs(in.uv.y)-(tidal ? 3.0 : 1.0));
         float bay = vnoise(in.world*float2(0.79,0.93));
-        float grain = vnoise(in.world*float2(4.1,5.3)+bay*1.9);
+        // Keep the shingle off the map axes, especially at long north-south inlets.
+        float2 shingleUV = float2(0.8*in.world.x+0.6*in.world.y,0.8*in.world.y-0.6*in.world.x);
+        float grain = vnoise(shingleUV*float2(3.7,4.9)+bay*1.5);
         float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
         float span = 0.35 + 0.63*shelf;
         float bankDetail = smoothstep(8.0,18.0,in.scale);
         // Adjacent cells agree at the surveyed edge. Ease each endpoint to
         // zero before the midpoint so two nearby bends never fill a strait.
-        float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(0.89),abs(in.turns));
+        float2 ends = abs(in.turns);
+        float2 profile = smoothstep(float2(0.50),float2(0.89),ends);
+        if (bankDetail > 0.0) {
+            // Both endpoint weights lose the inward barycentric fraction.
+            // Recover their along-shore distance near the join, then let
+            // the curve fall off before the far edge of this narrow fan.
+            // The midpoint, harbour and river masks stay exactly zero.
+            float fade = max(0.0,in.uv.x-0.38);
+            float width = 1.0-in.uv.x+1.2*fade*fade;
+            float2 arc = saturate(ends*(2.0/width)-1.0);
+            float2 bevel = arc*arc*(1.46-0.46*arc);
+            profile = mix(profile,bevel,bankDetail);
+        }
+        profile *= sign(in.turns);
         float curl = profile.x + profile.y;
         float reach = abs(curl);
         float t = in.uv.x/mix(span,1.0,reach*0.94);
-        float wash = 1.0-smoothstep(0.24,1.0,t);
+        float wash = 1.0-smoothstep(0.24+0.22*reach*bankDetail,1.0,t);
         float focus = tidal ? smoothstep(3.8,13.0,in.scale) : lakeStrandCoverage(in.scale);
         // Both polygons must be fully covered at the shared centreline.
         // Exposing even a little of the contrasting political fill here
@@ -840,15 +859,17 @@ extension MapRenderer {
             half3 shallows = mix(half3(0.27h,0.44h,0.42h),half3(0.68h,0.77h,0.58h),hSand);
             half3 beach = mix(stones*half3(u.landTint.xyz),shallows*half3(u.seaTint.xyz),hTide);
             float damp = 1.0-smoothstep(0.025,0.28,abs(across+channel));
+            float pixel = min(0.24,fwidth(across+channel));
             float lace = smoothstep(0.53,0.80,grain+bay*0.15)
-                       * (1.0-smoothstep(0.02,0.10,abs(across+channel-0.24)));
+                       * (1.0-smoothstep(0.02,0.10+0.55*pixel,abs(across+channel-0.24)))
+                       * (1.0-0.52*smoothstep(0.09,0.24,pixel));
             beach = beach*(1.0h-0.19h*half(damp)) + half((grain-0.50)*0.18 + lace*0.16);
             if (bankDetail > 0.0 && u.lightGrain < 0.5) {
                 // A sand spit projects into the shallows on low banks.
                 // High headlands retain a darker, narrow submerged shelf.
                 float contour = across+channel - (0.24+0.19*sand+0.22*(bay-0.5));
-                float bar = 1.0-smoothstep(0.03,0.17,abs(contour));
-                float toe = 1.0-smoothstep(0.025,0.145,abs(contour-0.17));
+                float bar = 1.0-smoothstep(0.03,0.17+0.41*pixel,abs(contour));
+                float toe = 1.0-smoothstep(0.025,0.145+0.41*pixel,abs(contour-0.17));
                 float shingle = smoothstep(0.28,0.76,grain+0.14*bay);
                 beach *= 1.0h + half(bankDetail*(bar*sand*shingle*0.32-toe*(0.12+0.14*steep)));
             }
@@ -1160,20 +1181,25 @@ extension MapRenderer {
                 if (in.scale > 6.0) {
                     float strata = groundRelief.a * 16.0;
                     float footprint = fwidth(strata);
-                    float incline = smoothstep(0.018,0.17,footprint*in.scale);
+                    float incline = smoothstep(0.012,0.12,footprint*in.scale);
                     float resolve = 1.0-smoothstep(0.11,0.32,footprint);
                     float phase = fract(strata)-0.5;
                     float lip = 1.0-smoothstep(0.025,0.14+footprint,abs(phase));
                     float shoulder = 1.0-smoothstep(0.035,0.19+footprint,abs(fract(strata-0.17)-0.5));
-                    float layers = smoothstep(6.0,13.0,in.scale)*highland*incline*resolve;
+                    float focus = smoothstep(6.0,13.0,in.scale)*highland;
+                    float layers = focus*incline*resolve;
                     // Feather bedding into NW-facing shoulders and SE-facing hollows.
                     // Relief follows the existing survey; plateaus stay free of symbols.
                     float exposed = smoothstep(0.18,0.82,aspect);
                     float broken = smoothstep(0.025,0.20,abs(groundRelief.g-0.81));
                     ridgeShade += layers * (0.49+0.51*broken) *
                         ((0.032+0.060*exposed)*shoulder - (0.106-0.070*exposed)*lip);
-                    ridgeShade += highland * landform * incline * (exposed-0.5)*0.085;
-                    ledgeWeight = layers * smoothstep(0.42,0.82,highland) * (0.52+0.48*broken);
+                    // The baked slope still identifies the two sides of a
+                    // ridge where the integer elevation is locally flat.
+                    // Keep the rock strata tied to changes in real height.
+                    float face = focus*landform;
+                    ridgeShade += face * (exposed-0.5) * (0.11*incline+0.09*broken);
+                    ledgeWeight = layers * smoothstep(0.42,0.82,highland) * (0.64+0.36*broken);
                     ledgeFootprint = footprint;
                 }
                 float landWeight = mix(0.82, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
@@ -1225,8 +1251,8 @@ extension MapRenderer {
                         // both with the existing world-space grain, so they stay
                         // registered while the camera turns or crosses a tile.
                         if (ledgeWeight > 0.001) {
-                            float layer = fract(groundRelief.a*16.0 + (earth-0.5)*0.40) - 0.5;
-                            float band = smoothstep(0.26,0.64,earth*0.82 + fleck*0.18);
+                            float layer = fract(groundRelief.a*16.0 + (earth-0.5)*0.24) - 0.5;
+                            float band = smoothstep(0.20,0.59,earth*0.82 + fleck*0.18);
                             float cap = 1.0-smoothstep(0.02,0.12+ledgeFootprint,abs(layer-0.085));
                             float foot = 1.0-smoothstep(0.045,0.18+ledgeFootprint,abs(layer+0.068));
                             float weight = ledgeWeight * band * k * saturate(u.fxParams.x) * mix(0.61,1.0,u.pad2);

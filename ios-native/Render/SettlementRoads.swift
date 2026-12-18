@@ -27,6 +27,7 @@ struct SettlementRoads: Sendable {
     private let water: RiverCrossings
     private let junctions: Set<Int32>
     private var towns: [(city: Int, center: P, radius: Float)] = []
+    private var townGrid: UniformGrid2D?
     private var townRadius: Float = 0
 
     /// Immutable flat-field exits sorted by x. zw points out of the parcel.
@@ -51,48 +52,48 @@ struct SettlementRoads: Sendable {
     // Include off-screen towns as well. Panning the camera must never
     // open or close an approach through a previously culled neighbourhood.
     mutating func reserveTowns(_ lots: [(city: Int, center: P, radius: Float)]) {
-        towns = lots.sorted { $0.center.x < $1.center.x }
+        towns = lots
         townRadius = lots.reduce(0) { max($0,$1.radius) }
+        townGrid = lots.isEmpty ? nil : UniformGrid2D(
+            points:lots.map { (Double($0.center.x),Double($0.center.y)) },
+            minX:0,minY:0,maxX:Double(map.width),maxY:Double(map.height))
+    }
+
+    private func onLand(_ a: P, _ b: P, normal n: P) -> Bool {
+        dry.isDryCrossSection(at:a,normal:n) && dry.isDryCrossSection(at:b,normal:n)
+            && !coast.crosses(a-n,b-n) && !coast.crosses(a,b) && !coast.crosses(a+n,b+n)
     }
 
     private func clearGround(_ a: P, _ b: P, width: Float, at site: SettlementLayout.Instance) -> Bool {
         let d = b-a, length = hypot(d.x,d.y)
-        guard length > 0.01, length <= 32,
-              water.roadway(from:a,to:b,halfWidth:width)?.isEmpty == true else { return false }
-        let n = P(-d.y,d.x)*(width/length)
-        for shift in [-n,P.zero,n] {
-            let p = a+shift, q = b+shift
-            guard let start = dry.cell(atX:p.x,y:p.y), map.isLand(start),
-                  let end = dry.cell(atX:q.x,y:q.y), map.isLand(end),
-                  !coast.crosses(p,q) else { return false }
-        }
-        let left = min(a.x,b.x)-townRadius-width, right = max(a.x,b.x)+townRadius+width
-        var lo = 0, hi = towns.count
-        while lo < hi {
-            let mid = (lo+hi)/2
-            if towns[mid].center.x < left { lo = mid+1 } else { hi = mid }
-        }
+        guard length > 0.01, length <= 32, let townGrid else { return false }
         func touches(_ point: P, _ radius: Float) -> Bool {
             let v = point-a
             let t = min(1,max(0,(v.x*d.x+v.y*d.y)/(length*length)))
             let s = v-d*t, r = radius+width
             return s.x*s.x+s.y*s.y <= r*r
         }
-        for lot in towns[lo...] {
-            if lot.center.x > right { break }
-            if lot.city == site.city {
-                // A hypothetical future palace is wider than this town.
-                // Check the actual ward, pier and dry link to the quay.
-                if touches(site.center,hypot(site.half.x,site.half.y)) { return false }
-                if let edge = site.bank {
-                    let lane = site.quayLane(to:edge), u = lane.start-lane.end
-                    let quay = site.factor*edge.quayScale
-                    if touches(edge.point,2.15*quay) ||
-                       touches((lane.start+lane.end)*0.5,hypot(u.x,u.y)*0.5+0.23*quay) { return false }
-                }
-            } else if touches(lot.center,lot.radius) { return false }
+        // Always test this city's actual ward and quay. A long landing can
+        // extend past the town's centre bin even when neither endpoint does.
+        if touches(site.center,hypot(site.half.x,site.half.y)) { return false }
+        if let edge = site.bank {
+            let lane = site.quayLane(to:edge), u = lane.start-lane.end
+            let quay = site.factor*edge.quayScale
+            if touches(edge.point,2.15*quay) ||
+               touches((lane.start+lane.end)*0.5,hypot(u.x,u.y)*0.5+0.23*quay) { return false }
         }
-        return true
+        // Reject streets through neighbouring lots before surveying water.
+        // Query in two dimensions, including every off-screen reservation.
+        let margin = townRadius+width
+        var obstructed = false
+        townGrid.forEachInBox(minX:Double(min(a.x,b.x)-margin),minY:Double(min(a.y,b.y)-margin),
+                              maxX:Double(max(a.x,b.x)+margin),maxY:Double(max(a.y,b.y)+margin)) { i in
+            if !obstructed && towns[i].city != site.city {
+                obstructed = touches(towns[i].center,towns[i].radius)
+            }
+        }
+        guard !obstructed, water.roadway(from:a,to:b,halfWidth:width)?.isEmpty == true else { return false }
+        return onLand(a,b,normal:P(-d.y,d.x)*(width/length))
     }
 
     struct CountryEnd {
@@ -384,11 +385,7 @@ struct SettlementRoads: Sendable {
             let d = b-a, length = hypot(d.x,d.y)
             guard length.isFinite, length > 1e-5, length <= 40 else { return nil }
             let n = P(-d.y,d.x) * (halfWidth/length)
-            for offset in [-n,P.zero,n] {
-                guard let start = dry.cell(atX:a.x+offset.x,y:a.y+offset.y), map.isLand(start),
-                      let end = dry.cell(atX:b.x+offset.x,y:b.y+offset.y), map.isLand(end),
-                      !coast.crosses(a+offset,b+offset) else { return nil }
-            }
+            guard onLand(a,b,normal:n) else { return nil }
         }
         guard let spans = Self.spans(points:points,water:water,halfWidth:halfWidth) else { return nil }
         // Shape 2 is the active modern settlement kit. Keep the landing's

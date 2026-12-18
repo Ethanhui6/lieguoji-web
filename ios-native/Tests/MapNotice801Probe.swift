@@ -55,6 +55,15 @@ import Foundation
         precondition(pill.maxY + 8 <= moved.minY)
         precondition(placed(news, .news, flat, [icon(2, 160, 140)]).minY > news.maxY)
         precondition(placed(news, .news, flat, previous: CGSize(width: 0, height: 82)).minY == news.minY + 82)
+        let down = CGSize(width: 0, height: 82)
+        for x in stride(from: Float(136), through: 260, by: 1) {
+            let held = placed(news, .news, flat, [icon(2, x, 230)], previous: down)
+            precondition(held.minY == news.minY + down.height)
+            let selected = placed(news, .news, flat, [icon(1, x, 230)], previous: down)
+            precondition(selected.minY != held.minY)
+        }
+        let stale = placed(news, .news, flat, previous: CGSize(width: 320, height: 82))
+        precondition(stale == news)
         let route: [SIMD2<Float>] = [SIMD2(620, 354), SIMD2(990, 354)]
         precondition(placed(news, .news, flat, [], route).minY > news.maxY)
         precondition(!MapNoticePlacement.crosses(CGPoint(x: 0, y: 100), CGPoint(x: 25, y: 500), news))

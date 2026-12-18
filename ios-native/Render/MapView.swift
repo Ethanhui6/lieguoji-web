@@ -130,6 +130,9 @@ struct MapView: UIViewRepresentable {
         private var shownViewLabels: [GroupLabel]?
         private var appliedTroopsRevision: UInt64 = .max
         private var lastOverlayFullBounds: CGRect = .null
+        // The overlay can be resized before UIKit finishes a rotation. It is
+        // not evidence that Metal has submitted a frame at the new size.
+        private var pendingViewport: CGSize?
         private var lastClipMaskRect: CGRect = .null
         private var lastClipCanvasBounds: CGRect = .null
         private var overlayMaskAttached = false
@@ -599,7 +602,12 @@ struct MapView: UIViewRepresentable {
             labelsView.alpha = CGFloat(max(0, min(1, (initialReveal - 0.85) / 0.15)))
             effects.alpha = CGFloat(max(0, min(1, (initialReveal - 0.9) / 0.1)))
             syncTroopVisibility(reveal: initialReveal)
-            mtkView.frame = containerView.bounds; mtkView.autoresizingMask = [.flexibleWidth, .flexibleHeight]; containerView.addSubview(mtkView)
+            mtkView.frame = containerView.bounds
+            // layoutChanged owns both the view and its drawable. Autoresizing
+            // the view first could bypass surface invalidation while paused.
+            mtkView.autoresizingMask = []
+            mtkView.layer.contentsGravity = .resizeAspectFill
+            containerView.addSubview(mtkView)
             // v10.0.0：统一覆盖层三层架构 `overlayHost(硬裁剪) -> overlayOriginView(无变换原点抵消) -> overlayCanvas(固定全屏中心支点 + GPU 仿射矩阵)`
             overlayHost.frame = containerView.bounds
             overlayHost.isUserInteractionEnabled = false; overlayHost.clipsToBounds = true
@@ -1141,6 +1149,16 @@ struct MapView: UIViewRepresentable {
                     renderer.invalidateSurface()
                     if mapFrozenForSheet { sheetSurfaceInvalidated = true }
                     mtk.frame = b
+                    pendingViewport = b.size
+                    // A draw requested during layout can be consumed by the
+                    // outgoing transaction. Wake once after layout, even when
+                    // the paused map has no display link or moving units.
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.pendingViewport == b.size, self.canPresent,
+                              self.mtk?.bounds.size == b.size,
+                              self.controller.isSyncOwner(self, worldID: self.worldID) else { return }
+                        self.requestAsyncMetalRedraw(force: true)
+                    }
                 }
                 renderer.surface.resizeIfIdle(mtk)
                 lastOverlayFullBounds = b
@@ -3135,6 +3153,11 @@ struct MapView: UIViewRepresentable {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
             redrawOutstanding = false
+            if let pendingViewport, renderer?.lastViewportSize == pendingViewport,
+               mtk?.bounds.size == pendingViewport {
+                self.pendingViewport = nil
+                GameMapNotice.refresh(controller)
+            }
             refreshOutlineControls()
             effects.reconcileCombatLabels()
             let gpu = renderer?.submissions.takeGPUCost(at: t) ?? 0

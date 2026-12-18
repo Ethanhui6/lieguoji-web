@@ -404,6 +404,7 @@ extension GameModel {
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
             guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
             apply(next)
+            if pageOpen { forcePublishForAction() }
         }
         return (out.ok, out.reason)
     }

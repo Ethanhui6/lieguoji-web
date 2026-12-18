@@ -388,7 +388,15 @@ struct ArmyTacticsPanel: View {
     private var activeFormation: String { army.formation ?? "standard" }
     private var activeOrder: String { army.fieldOrder ?? "normal" }
 
+    private func applies(to world: UUID, epoch: Int) -> Bool {
+        guard world == model.worldID, epoch == model.worldEpoch,
+              !army.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let live = model.resolveArmy(id: army.id, fallback: nil) else { return false }
+        return live.army.nation == army.nation
+    }
+
     var body: some View {
+        let world = model.worldID, epoch = model.worldEpoch
         let counter = ArmyTactics.counterReport(for: army.unit)
         let strongText = counter.strong.isEmpty ? "均衡交锋" : counter.strong.joined(separator: " · ")
         let weakText = counter.weak.isEmpty ? "无明显短板" : counter.weak.joined(separator: " · ")
@@ -440,10 +448,12 @@ struct ArmyTacticsPanel: View {
                         Button {
                             guard !busy, !on else { return }
                             busy = true
-                            Task {
+                            Task { @MainActor in
+                                defer { busy = false }
+                                guard applies(to: world, epoch: epoch) else { return }
                                 let out = await model.setArmyFormation(armyId: army.id, formation: f.rawValue)
+                                guard applies(to: world, epoch: epoch) else { return }
                                 onMessage(out.message)
-                                busy = false
                             }
                         } label: {
                             VStack(spacing: 2) {
@@ -474,10 +484,12 @@ struct ArmyTacticsPanel: View {
                     Button {
                         guard !busy, !on else { return }
                         busy = true
-                        Task {
+                        Task { @MainActor in
+                            defer { busy = false }
+                            guard applies(to: world, epoch: epoch) else { return }
                             let out = await model.setArmyFieldOrder(armyId: army.id, order: ord.rawValue)
+                            guard applies(to: world, epoch: epoch) else { return }
                             onMessage(out.message)
-                            busy = false
                         }
                     } label: {
                         HStack(spacing: 6) {

@@ -1729,6 +1729,10 @@ actor NativeHost {
         guard remote == nil else { return nil }
         return service.currentGameState(slim: false)
     }
+    func selectedMarchNote(for army: GameState.Army, day: Int, revision: UInt64) -> String? {
+        guard !Task.isCancelled, remote == nil, advances.revision == revision else { return nil }
+        return service.engine?.selectedMarchNote(for: army, day: day)
+    }
     func state() async -> Data? {
         if remote != nil && serverSupportsLZ4 {
             return await call("state", ["binary": true]).data

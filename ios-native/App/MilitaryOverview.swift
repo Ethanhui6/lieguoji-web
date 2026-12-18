@@ -1278,9 +1278,11 @@ struct MilitaryOverview: View {
     }
     private func armyList(_ rows: [Int]) -> some View {
         let items = Self.resolveArmyItems(indices: rows, in: state.armies)
+        let world = model?.worldID, epoch = model?.worldEpoch
         return Group2 {
             ForEach(items) { item in
                 Button {
+                    guard model?.worldID == world, model?.worldEpoch == epoch else { return }
                     selectArmy(id: item.armyID, nation: item.nation, fallbackIndex: item.index)
                 } label: {
                     ArmyRow(map: map, army: state.armies[item.index], liveTint: color(item.nation))

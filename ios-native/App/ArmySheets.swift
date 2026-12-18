@@ -225,6 +225,7 @@ struct ArmyRecordScope: Hashable {
     private let receiveDay: Int
     private let receiveDate: String
     private let summaryTitle: String?
+    private let currentTarget: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var rows: [UnitOrderLedger.Change] = []
@@ -237,9 +238,10 @@ struct ArmyRecordScope: Hashable {
         let attempt: Int
     }
 
-    init(model: GameModel, reading: UnitOrderReading, summaryTitle: String? = nil) {
+    init(model: GameModel, reading: UnitOrderReading, summaryTitle: String? = nil, currentTarget: String? = nil) {
         self.model = model
         self.summaryTitle = summaryTitle
+        self.currentTarget = currentTarget
         receiveDay = model.state?.day ?? 0
         receiveDate = model.state?.pureDateText ?? ""
         observed = Observation(
@@ -309,7 +311,7 @@ struct ArmyRecordScope: Hashable {
     private var details: some View {
         let reading = observed.reading
         return VStack(alignment: .leading, spacing: 8) {
-            Text(reading.targetTitle + "　" + reading.targetName(province))
+            Text(reading.targetTitle + "　" + (currentTarget ?? reading.targetName(province)))
                 .font(Theme.body).foregroundStyle(Theme.ink)
             if !observed.active {
                 Text("只读回看，不计入本局调度变化。")
@@ -541,7 +543,7 @@ private enum LiveNationLookup {
     }
 }
 
-/// 军团详情（重做版）：军牌 + 四格核心指标 + 三页签（军令调度 / 整编队伍 / 履历战绩），整编队伍一触即达不再深埋底部。
+/// 军团详情。军号、实员、当前军令和目标置顶，三页签共用同一份当日资料。
 struct ArmySheet: View {
     @ObservedObject var model: GameModel
     let army: Int
@@ -551,7 +553,7 @@ struct ArmySheet: View {
     var say: (String) -> Void = { _ in }
     var locate: () -> Void = {}
     let onMarch: () -> Void
-    let onHalt: () -> Void
+    let onHalt: @MainActor () async -> String?
     var onRetreat: () -> Void = {}
     var onClose: () -> Void = {}
     @Environment(\.drawerSettled) private var drawerSettled
@@ -623,11 +625,14 @@ struct ArmySheet: View {
         return armies.indices.contains(army) ? army : nil
     }
 
-    private static func canMerge(_ other: GameState.Army, into army: GameState.Army) -> Bool {
+    private static func canMerge(_ other: GameState.Army, into army: GameState.Army,
+                                 passages: [GameState.Passage]?) -> Bool {
         army.troops > 0 && army.status != "fighting" && army.status != "destroyed"
             && other.troops > 0 && other.status != "destroyed" && !other.id.isEmpty
             && other.province == army.province && other.province >= 0 && other.nation == army.nation
             && other.id != army.id && other.status != "fighting"
+            && !ArmyDispatch.isTransferring(other.id, in: passages)
+            && !ArmyDispatch.isTransferring(army.id, in: passages)
     }
 
     /// 按将领姓名从 HotPack v7 `GeneralPortraits/` 加载高清名将肖像徽章（无则自然回落至兵徽）。
@@ -739,14 +744,15 @@ struct ArmySheet: View {
                 let nationCulture = LiveNationLookup.culture(a.nation, state: state, map: map)
                 let tint = LiveNationLookup.color(a.nation, state: state, map: map)
                 let fighting = a.status == "fighting"
+                let report = ArmyDispatch(a, state: state, map: map)
                 // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
                 let roster = RosterKey(scope: scope, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
-                let unitNumber = drawerSettled ? designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) } : ""
-                let canMerge = drawerSettled && tab == .orders && !fighting && a.province >= 0
-                    && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
+                let unitNumber = drawerSettled ? designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) } : Echelon.name(troops: a.troops, culture: nationCulture ?? "")
+                let canMerge = drawerSettled && tab == .orders && !report.hasPassage && !fighting && a.province >= 0
+                    && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a, passages: state.passages) } }
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 11) {
                         SheetGrabber()
 
                         // 1. 军牌抬头：国色兵徽 + 史实名将肖像徽章（HotPack v7）+ 军号编制 + 主将徽记 + 定位圆钮
@@ -754,7 +760,8 @@ struct ArmySheet: View {
                             CommanderBadge(commander: a.commander, unit: a.unit, tint: tint)
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text(a.name).font(Theme.kai(24)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
+                                    Text(a.name).font(Theme.kai(22)).foregroundStyle(Theme.ink)
+                                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                                     if a.banner == "ruler" {
                                         let lexArmy = LocalizationEngine.lexicon(culture: nationCulture, polity: livePolity ?? openingNation?.polity, style: nil)
                                         PaperTag(text: lexArmy.isRepublican ? "元首亲征" : "御驾亲征", color: Theme.goldDeep, size: 11)
@@ -763,7 +770,7 @@ struct ArmySheet: View {
                                 HStack(spacing: 6) {
                                     RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
                                     Text(LiveNationLookup.detail(nationName, unitNumber, Names.unit[a.unit] ?? a.unit))
-                                        .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
+                                        .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let c = a.commander {
                                     let role = a.banner == "ruler" ? "亲征主帅" : (a.commanderRole ?? "主将")
@@ -776,12 +783,12 @@ struct ArmySheet: View {
                                     Text("\(role)：\(c)\(milStr)\(bonusStr)\(tacStr)")
                                         .font(Theme.caption)
                                         .foregroundStyle((a.commanderBonusPct ?? 0) < 0 ? Theme.seal : (a.banner == "ruler" ? Theme.goldDeep : Theme.ink2))
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 } else if let tactic = a.tacticTag, !tactic.isEmpty {
                                     Text("战法学说：\(tactic)")
                                         .font(Theme.caption)
                                         .foregroundStyle(Theme.jade)
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             Spacer(minLength: 4)
@@ -796,39 +803,22 @@ struct ArmySheet: View {
                                     .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.9))
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.giltStandard).accessibilityLabel("定位")
+                            .buttonStyle(.giltStandard).accessibilityLabel("在地图上定位本队").accessibilityIdentifier("army.locate")
                             if inSidePanel, !hasBackBar, let close = sidePanelClose {
                                 CardCloseButton(action: close)
                             }
                         }
                         .padding(.horizontal, Theme.Layout.sectionInset).padding(.top, inSidePanel && !hasBackBar ? 12 : 2)
 
-                        // 2. 四格核心指标（严格截断至 0...1，且现代剧本称「补给」而非古代「粮草」）
-                        let isModernEra = ["ww1", "ww2", "modern"].contains(model.state?.historicalEra ?? "")
-                        let moraleClamped = max(0, min(100, a.morale))
-                        let supplyClamped = max(0, min(100, a.supplies))
-                        StatStrip(tiles: [
-                            StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nationCulture ?? "")),
-                            StatTile(label: "兵力", value: Names.wan(a.troops)),
-                            StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
-                            StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
-                        ], showBottomRule: false)
-
-                        if a.troops > 0 {
-                            if state.passages?.isEmpty == false {
-                                PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
-                            }
-                            UnitWatchControl(name: a.name, watched: a.watched == true) { selected in
-                                guard resolveLiveArmy(for: a, in: scope) != nil else {
-                                    return (false, "该军团状态已变动，未能更新关注。")
-                                }
-                                return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
-                            }
-                            .id(scope)
-                            .accessibilityIdentifier("army.watch")
-                            if state.mergeHistory?.isEmpty == false {
-                                UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
-                            }
+                        ArmyStrengthLine(army: a, modern: ["ww1", "ww2", "modern"].contains(state.historicalEra ?? ""))
+                            .padding(.horizontal, Theme.Layout.sectionInset)
+                        ArmyDispatchHeader(model: model, army: a, report: report, day: state.day,
+                                           settled: drawerSettled, paused: !model.playing,
+                                           stateRevision: roster.stateRevision)
+                            .padding(.horizontal, Theme.Layout.sectionInset)
+                        if tab == .orders {
+                            ViewBoundary { primaryOrders(scope: scope, army: a, report: report) }
+                                .padding(.horizontal, Theme.Layout.pageInset)
                         }
 
                         // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
@@ -844,7 +834,7 @@ struct ArmySheet: View {
 
                         switch tab {
                         case .orders:
-                            ViewBoundary { ordersSection(scope: scope, map: map, state: state, a: a, fighting: fighting, canMerge: canMerge) }
+                            ViewBoundary { ordersSection(scope: scope, map: map, state: state, a: a, report: report, canMerge: canMerge) }
                                 .id("army-dispatch")
                             // Keep the offscreen battle report out of the order card's layout pass.
                             if (drawerSettled || fighting), a.province >= 0, a.embarked != true, a.status != "embarked" {
@@ -853,6 +843,17 @@ struct ArmySheet: View {
                         case .reorganize:
                             ViewBoundary { reorganizeSection(scope: scope, a: a) }
                         case .service:
+                            UnitWatchControl(name: a.name, watched: a.watched == true) { selected in
+                                guard resolveLiveArmy(for: a, in: scope) != nil else {
+                                    return (false, "该军团状态已变动，未能更新关注。")
+                                }
+                                return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
+                            }
+                            .id(scope)
+                            .accessibilityIdentifier("army.watch")
+                            if state.mergeHistory?.isEmpty == false {
+                                UnitTransferReceipts(state: state, id: a.id, nation: a.nation, fleet: false)
+                            }
                             ViewBoundary { serviceSection(a: a) }
                         }
                     }
@@ -895,7 +896,7 @@ struct ArmySheet: View {
                                             armies: [GameState.Army], sending: Bool) -> some View {
         switch choice {
         case .merge:
-            let peers = armies.filter { Self.canMerge($0, into: a) }
+            let peers = armies.filter { Self.canMerge($0, into: a, passages: model.state?.passages) }
             VStack(alignment: .leading, spacing: 12) {
                 SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
                 Group2 {
@@ -946,10 +947,123 @@ struct ArmySheet: View {
 
     // MARK: - 页签一：军令调度
 
+    // 军令栏始终在调度页的第一屏。按实际载运状态决定陆军或承运舰入口。
     @ViewBuilder
-    private func ordersSection(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
+    private func primaryOrders(scope: ArmyScope, army a: GameState.Army, report: ArmyDispatch) -> some View {
         let sending = isSending(for: scope)
-        // 状态、行军路线、补给粮道与当令节气综合战备卡
+        let moving = a.travel == "moving"
+        if report.needsLanding {
+            if let ship = report.carrier, let openCarrier {
+                Button {
+                    guard let live = resolveLiveArmy(for: a, in: scope), let state = model.state,
+                          PassageManifest(state).carrier(for: live.id) == ship.id else {
+                        say("航次已变化，请核对承运舰队。")
+                        return
+                    }
+                    openCarrier(ship.id)
+                } label: {
+                    SecondaryLabel(title: "查看承运舰队", symbol: "ferry")
+                }
+                .buttonStyle(.giltStandard)
+                .accessibilityIdentifier("army.carrier")
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    orderButtons(scope: scope, army: a, report: report, moving: moving, sending: sending)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 6) {
+                    orderButtons(scope: scope, army: a, report: report, moving: moving, sending: sending)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func orderButtons(scope: ArmyScope, army a: GameState.Army, report: ArmyDispatch,
+                              moving: Bool, sending: Bool) -> some View {
+        let fighting = a.status == "fighting"
+        let redirect = moving || report.blocked
+        if !fighting {
+            ArmyOrderButton(title: redirect ? "改令" : "调兵", glyph: .march, primary: true, disabled: sending) {
+                guard !sending, let live = resolveLiveArmy(for: a, in: scope), live.status != "fighting" else { return }
+                onMarch()
+            }
+            .accessibilityIdentifier("army.march")
+        }
+        ArmyOrderButton(title: "撤退", glyph: .retreat, primary: fighting, disabled: sending) {
+            guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
+            onRetreat()
+        }
+        .accessibilityIdentifier("army.retreat")
+        if !fighting && redirect {
+            ArmyOrderButton(title: "止步", glyph: .pause, primary: false, disabled: sending) {
+                runArmyCommand(scope: scope, army: a) { live in
+                    guard live.status != "fighting", live.travel == a.travel,
+                          live.destination == a.destination else {
+                        return CommandResult(ok: false, message: "军令已变化，请核对当前目标。")
+                    }
+                    let error = await onHalt()
+                    return CommandResult(ok: error == nil, message: error ?? "已下令止步。")
+                }
+            }
+            .accessibilityIdentifier("army.halt")
+        } else if !fighting && !report.hasPassage {
+            ArmyOrderButton(title: "驻守", glyph: .fortress, primary: false, disabled: sending) {
+                act("holdArmy", scope: scope, army: a)
+            }
+            .accessibilityIdentifier("army.hold")
+        }
+    }
+
+    @ViewBuilder
+    private func ordersSection(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army,
+                               report: ArmyDispatch, canMerge: Bool) -> some View {
+        let sending = isSending(for: scope)
+        let fighting = a.status == "fighting"
+        let transit = report.hasPassage
+        Group2 {
+            OrderExplanation(model: model, reading: report.reading,
+                             summaryTitle: report.blocked || report.atSea ? "调度说明与军令记录" : nil,
+                             currentTarget: report.destination ?? (report.localMove ? report.origin : "未标明"))
+                .id(ArmyRecordScope(model, a.id))
+                .padding(.horizontal, 14).padding(.vertical, 9)
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+
+        if state.passages?.isEmpty == false {
+            PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
+        }
+        if transit {
+            Text("接驳期间保留原编制。靠岸或取消候船后可补员、分兵、合兵和解散。")
+                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                .padding(.horizontal, Theme.Layout.pageInset)
+        }
+
+        // 2×5 军机令格（含急补粮饷与军中演武精锐养成）
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 8) {
+            ArmyChip(title: a.manual ? "交AI" : "亲掌", symbol: a.manual ? "cpu" : "person.fill", disabled: sending) { act("armyManual", scope: scope, army: a, flag: !a.manual) }
+            if a.travel == "moving" || report.blocked || fighting || transit {
+                ArmyChip(title: "驻守", symbol: "flag.fill", disabled: report.needsLanding || sending) { act("holdArmy", scope: scope, army: a) }
+            } else {
+                ArmyChip(title: a.watched == true ? "取关" : "关注", symbol: "eye", disabled: sending) {
+                    act("watchArmy", scope: scope, army: a, flag: a.watched != true)
+                }
+                .accessibilityHint("关注后保留建制，不参与自动整编")
+            }
+            ArmyChip(title: "回师", symbol: "house.fill", disabled: report.needsLanding || sending) { act("returnHome", scope: scope, army: a) }
+            ArmyChip(title: "补员", symbol: "person.3.fill", disabled: transit || fighting || sending) { act("reinforceArmy", scope: scope, army: a) }
+            ArmyChip(title: "急补粮", symbol: "shippingbox.fill", disabled: sending) { act("fieldResupply", scope: scope, army: a) }
+            ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting || sending) { act("fieldDrill", scope: scope, army: a) }
+            ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: transit || fighting || a.troops < 400 || sending) { act("splitArmy", scope: scope, army: a) }
+            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: transit || !canMerge || sending) { armyEditor = .merge }
+            ArmyChip(title: "改名", symbol: "pencil", disabled: sending) { newName = a.name; armyEditor = .rename }
+            ArmyChip(title: "解散", symbol: "xmark.circle", disabled: transit || fighting || sending, danger: true) { disbanding = true }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+
         let curSeason = WorldSeason.of(month: state.date.month)
         let supplyState: (text: String, color: Color) = {
             let text = ArmyOrderExplanationModel.supplyLabel(a.supplies, encircled: a.encircled == true)
@@ -964,132 +1078,8 @@ struct ArmySheet: View {
             if a.morale < 35 || a.supplies < 25 { return ("疲惫低迷", Theme.seal) }
             return ("战备齐整", Theme.ink)
         }()
-        let reading = UnitOrderReading(army: a)
-        let aboard = a.embarked == true || a.status == "embarked"
-        let liveCarrier = (aboard || a.province < 0) ? verifiedCarrier(for: a, in: state) : nil
-        let atSea = aboard || liveCarrier != nil
-        let blocked = !fighting && !atSea && (a.travel == "blocked" || UnitOrderReading.withdrawalIssue(a) != nil)
-        let blockedReason: String? = blocked ? reading.note.flatMap {
-            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        } : nil
-        let directDestName: String? = a.destination.flatMap { d in
-            guard map.meta.provinces.indices.contains(d) else { return nil }
-            let trimmed = map.meta.provinces[d].name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        // A return passage no longer follows the original march order.
-        let returning = liveCarrier?.trip?.stage == "returning"
-        let paused = liveCarrier?.trip?.stage == "paused"
-        let landing = activePassageDestination(for: liveCarrier?.trip, in: state, map: map)
-        let seaDestName = paused ? nil : (returning ? landing : (directDestName ?? landing))
         Group2 {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    let statusText: String = {
-                        if fighting { return "交战中" }
-                        if blocked { return a.status == "retreating" ? "撤退受阻" : "行程受阻" }
-                        if atSea {
-                            if a.status == "retreating" { return "海上撤退" }
-                            if paused { return "海上停航" }
-                            if returning { return "随舰返航" }
-                            if liveCarrier != nil { return "随舰渡海" }
-                            if a.embarked == true || a.status == "embarked" { return "渡海中" }
-                            return a.travel == "moving" ? "海上航行" : "海上待命"
-                        }
-                        if a.status == "retreating" { return a.travel == "moving" ? "撤退中" : "回撤停驻" }
-                        return a.travel == "moving" ? "行军中" : Names.status(a.status)
-                    }()
-                    let statusColor: Color = {
-                        if fighting || blocked || (atSea && a.status == "retreating") { return Theme.seal }
-                        if atSea {
-                            if liveCarrier != nil { return Theme.tealInk }
-                            return (a.travel == "moving" || a.embarked == true || a.status == "embarked") ? Theme.jade : Theme.ink2
-                        }
-                        return a.travel == "moving" ? Theme.jade : Theme.ink2
-                    }()
-                    let locationText: String = atSea ? "海上" : (map.meta.provinces.indices.contains(a.province)
-                        ? map.meta.provinces[a.province].name : "途中")
-                    let headerDestination: String? = {
-                        if atSea { return seaDestName }
-                        if let d = a.destination, d != a.province, let directDestName { return directDestName }
-                        return nil
-                    }()
-                    PaperTag(text: statusText, color: statusColor, size: 12)
-                    Text(locationText)
-                        .font(Theme.body).foregroundStyle(Theme.ink)
-                    if let headerDestination {
-                        InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
-                        Text(headerDestination).font(Theme.body).foregroundStyle(Theme.tealInk)
-                    } else if let d = a.destination, d == a.province, map.meta.provinces.indices.contains(d),
-                              a.travel == "moving", !fighting, !atSea {
-                        Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
-                    }
-                    Spacer(minLength: 4)
-                    Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
-                }
-                if blocked {
-                    Text(blockedReason ?? (a.status == "retreating" ? "当前撤退受阻，可另选目的地或先停止。" : "当前行程受阻，可另选目的地或先停止。"))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                                .strokeBorder(Theme.seal.opacity(0.35), lineWidth: 0.75)
-                        )
-                        .accessibilityIdentifier("army.blockedReason")
-                }
-                OrderExplanation(model: model, reading: reading, summaryTitle: blocked ? "调度说明与军令记录" : nil)
-                    .id(ArmyRecordScope(model, a.id))
-                if !fighting, atSea {
-                    let seaSummary: String = {
-                        var parts: [String] = []
-                        if let carrier = liveCarrier {
-                            let vessel = carrier.fleet.name.isEmpty ? "舰队" : "「\(carrier.fleet.name)」"
-                            parts.append("随" + vessel + (paused ? "停航" : (returning ? "返航" : "渡海")))
-                        } else if a.embarked == true || a.status == "embarked" {
-                            parts.append("已登船渡海")
-                        } else {
-                            parts.append(a.travel == "moving" ? "正在海上航行" : "当前位于海上")
-                        }
-                        if let dest = seaDestName {
-                            parts.append((a.status == "retreating" ? "撤往" : "前往") + dest)
-                        } else {
-                            parts.append("暂未标明去向")
-                        }
-                        if a.seaSupplyCut == true {
-                            parts.append("海上补给受阻")
-                        }
-                        return parts.joined(separator: " · ")
-                    }()
-                    HStack(alignment: .top, spacing: 5) {
-                        InkIcon(glyph: .anchor, size: 12, weight: 1.7)
-                            .foregroundStyle(a.seaSupplyCut == true ? Theme.seal : Theme.tealInk)
-                            .padding(.top, 2)
-                        Text(seaSummary)
-                            .font(Theme.caption)
-                            .foregroundStyle(a.seaSupplyCut == true ? Theme.seal : Theme.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityIdentifier("army.seaStatus")
-                } else if let line = MarchLine.text(moving: a.travel == "moving", fighting: fighting,
-                                                    atSea: atSea, retreating: a.status == "retreating",
-                                                    destination: directDestName, estimate: a.routeNote,
-                                                    headline: reading.headline) {
-                    HStack(alignment: .top, spacing: 5) {
-                        InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
-                            .padding(.top, 2).accessibilityHidden(true)
-                        Text(line).font(Theme.caption).foregroundStyle(Theme.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityIdentifier("army.marchRoute")
-                }
-                Divider2()
                 HStack(spacing: 8) {
                     PaperTag(text: readiness.text, color: readiness.color, size: 11)
                     Text(supplyState.text).font(Theme.caption).foregroundStyle(supplyState.color)
@@ -1172,46 +1162,6 @@ struct ArmySheet: View {
             say(msg)
         }
         .id(scope)
-
-        // 主行军指令排：调兵 / 撤退 / 停止
-        HStack(spacing: 10) {
-            Button {
-                guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
-                onMarch()
-            } label: { PrimaryLabel(title: "调兵", symbol: "arrow.triangle.turn.up.right.diamond") }
-                .disabled(fighting || sending)
-            Button {
-                guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
-                onRetreat()
-            } label: { SecondaryLabel(title: "撤退", symbol: "arrow.uturn.backward") }
-                .disabled(sending)
-            if a.travel == "moving" || a.travel == "blocked" {
-                Button {
-                    guard !sending, resolveLiveArmy(for: a, in: scope) != nil else { return }
-                    onHalt()
-                } label: { SecondaryLabel(title: "停止", symbol: "stop.fill") }
-                    .disabled(sending)
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .buttonStyle(.giltStandard)
-        .padding(.horizontal, Theme.Layout.pageInset)
-        .animation(Motion.tap, value: a.travel)
-
-        // 2×5 军机令格（含急补粮饷与军中演武精锐养成）
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 8) {
-            ArmyChip(title: a.manual ? "交AI" : "亲掌", symbol: a.manual ? "cpu" : "person.fill", disabled: sending) { act("armyManual", scope: scope, army: a, flag: !a.manual) }
-            ArmyChip(title: "驻守", symbol: "flag.fill", disabled: sending) { act("holdArmy", scope: scope, army: a) }
-            ArmyChip(title: "回师", symbol: "house.fill", disabled: sending) { act("returnHome", scope: scope, army: a) }
-            ArmyChip(title: "补员", symbol: "person.3.fill", disabled: fighting || sending) { act("reinforceArmy", scope: scope, army: a) }
-            ArmyChip(title: "急补粮", symbol: "shippingbox.fill", disabled: sending) { act("fieldResupply", scope: scope, army: a) }
-            ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting || sending) { act("fieldDrill", scope: scope, army: a) }
-            ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: fighting || a.troops < 400 || sending) { act("splitArmy", scope: scope, army: a) }
-            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge || sending) { armyEditor = .merge }
-            ArmyChip(title: "改名", symbol: "pencil", disabled: sending) { newName = a.name; armyEditor = .rename }
-            ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting || sending, danger: true) { disbanding = true }
-        }
-        .padding(.horizontal, Theme.Layout.pageInset)
     }
 
     private func localBattle(roster: RosterKey, map: WorldMap, state: GameState, a: GameState.Army) -> some View {
@@ -1406,37 +1356,6 @@ struct ArmySheet: View {
             && pendingCommand == pending
     }
 
-    private func verifiedCarrier(for army: GameState.Army, in state: GameState) -> (fleet: GameState.Fleet, trip: GameState.Passage?)? {
-        guard !army.id.isEmpty else { return nil }
-        let manifest = PassageManifest(state)
-        guard let carrierID = manifest.carrier(for: army.id),
-              !carrierID.isEmpty,
-              manifest.passenger(on: carrierID) == army.id,
-              let fleet = state.fleets?.first(where: {
-                  $0.id == carrierID && $0.nation == army.nation && $0.ships > 0 && $0.status != "lost"
-              }) else {
-            return nil
-        }
-        let trip = manifest.trip(for: army.id).flatMap { $0.stage != "closed" ? $0 : nil }
-        return (fleet, trip)
-    }
-
-    private func activePassageDestination(for trip: GameState.Passage?, in state: GameState, map: WorldMap) -> String? {
-        guard let trip, trip.stage != "closed", trip.stage != "paused", trip.stage != "missing" else { return nil }
-        if let portID = trip.destinationPortId, !portID.isEmpty {
-            let ports = state.ports?.filter { $0.id == portID } ?? []
-            if ports.count == 1, let prov = ports.first?.province, map.meta.provinces.indices.contains(prov) {
-                let name = map.meta.provinces[prov].name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { return name.hasSuffix("港") ? name : name + "港" }
-            }
-        }
-        if trip.stage != "returning", let planned = trip.plannedProvince, map.meta.provinces.indices.contains(planned) {
-            let name = map.meta.provinces[planned].name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty { return name }
-        }
-        return nil
-    }
-
     private func openBattleTarget(
         _ target: GameState.Army,
         from current: GameState.Army,
@@ -1563,7 +1482,7 @@ struct ArmySheet: View {
             }
             if let mergeTargetId {
                 let validPeer = model.state?.armies.contains {
-                    $0.id == mergeTargetId && $0.troops > 0 && $0.status != "destroyed" && Self.canMerge($0, into: live)
+                    $0.id == mergeTargetId && Self.canMerge($0, into: live, passages: model.state?.passages)
                 } ?? false
                 guard validPeer else {
                     say("合兵目标已变动，请重新选择。")
@@ -2789,14 +2708,14 @@ struct ArmyChip: View {
                 .frame(height: 19)
                 Text(title).font(Theme.label).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .foregroundStyle(danger ? Theme.seal : Theme.ink)
+            .foregroundStyle(disabled ? Theme.ink2 : danger ? Theme.seal : Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(danger ? Theme.seal.opacity(0.055) : Theme.paperLight.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(danger ? Theme.seal.opacity(0.36) : Theme.hairline, lineWidth: 0.75))
+            .background(disabled ? Theme.wash : danger ? Theme.seal.opacity(0.055) : Theme.paperLight.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(!disabled && danger ? Theme.seal.opacity(0.36) : Theme.hairline, lineWidth: 0.75))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         }
         .buttonStyle(PressStyle())
-        .disabled(disabled).opacity(disabled ? 0.45 : 1)
+        .disabled(disabled)
     }
 }
 

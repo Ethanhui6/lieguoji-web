@@ -305,7 +305,11 @@ struct GameView: View {
                 }
                 panel = nil
             },
-            lowerSheet: { withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = Self.lowDetent } },
+            lowerSheet: {
+                guard let panel, panel.usesDrawer || !landscape else { return }
+                withAnimation(reduceBattleMotion ? nil : Motion.sheetSwap) { sheetDetent = Self.lowDetent }
+                syncSheetFocusInsets(for: panel)
+            },
             provinceDetent: { province, requested in
                 guard case let .province(open, _)? = panel, open == province else { return nil }
                 if let requested, !landscape, requested != sheetDetent {
@@ -583,7 +587,17 @@ struct GameView: View {
 
     /// Opens a page from inside the sheet: the current page goes on the trail.
     private func open(_ next: Panel) {
-        guard next != panel else { return }
+        // 部队重排后，下一支部队可能正好占用旧页的下标。保存旧 ID 后才能切换地图选择。
+        switch (panel, next) {
+        case (.army(let old)?, .army(let i)):
+            let current = PanelDeparture.Unit(index: old, id: controller.selectedArmyId)
+            guard !current.owns(.init(index: i, id: model.army(i)?.id)) else { return }
+        case (.fleet(let old)?, .fleet(let i)):
+            let current = PanelDeparture.Unit(index: old, id: controller.selectedFleetId)
+            guard !current.owns(.init(index: i, id: model.fleet(i)?.id)) else { return }
+        default:
+            guard next != panel else { return }
+        }
         defer { GameFeel.shared.scrollOpen() }
         backward = false
         switchPage(to: next) {
@@ -1723,17 +1737,15 @@ private struct GameEntityPanelRouter: View {
                 openCarrier: revealFleet,
                 openBattleArmy: revealArmy,
                 say: actions.say,
-                locate: { if let index = currentIndex() { actions.locateArmy(index) } },
+                locate: {
+                    guard let index = currentIndex() else { return }
+                    actions.lowerSheet()
+                    actions.locateArmy(index)
+                },
                 onMarch: { if let index = currentIndex() { actions.orderMarch(index, false) } },
                 onHalt: {
-                    Task { @MainActor in
-                        guard let index = currentIndex() else {
-                            actions.say("军团已变动，请核对去向。")
-                            return
-                        }
-                        if let e = await model.order(army: index, to: nil),
-                           revision == model.entityPanelIdentity.worldRevision { actions.say(e) }
-                    }
+                    guard let index = currentIndex() else { return "军团已变动，请核对去向。" }
+                    return await model.order(army: index, to: nil)
                 },
                 onRetreat: { if let index = currentIndex() { actions.orderMarch(index, true) } },
                 onClose: actions.closePage
@@ -1810,17 +1822,13 @@ private struct GameWorldPanelRouter: View {
         case .military:
             MilitarySheet(
                 model: model,
-                select: { army in
-                    controller.selectedArmyId = model.army(army)?.id
-                    actions.open(.army(army))
-                    controller.selectedArmy = army
-                    actions.locateArmy(army)
-                },
+                select: revealArmy,
                 selectFleet: { fleet in
-                    controller.selectedFleetId = model.fleet(fleet)?.id
-                    actions.open(.fleet(fleet))
-                    controller.selectedFleet = fleet
-                    if let id = controller.selectedFleetId { model.locateFleet(id: id) }
+                    guard let live = model.resolveFleet(id: nil, fallback: fleet) else { return }
+                    actions.open(.fleet(live.index))
+                    controller.selectedFleetId = live.fleet.id
+                    controller.selectedFleet = live.index
+                    model.locateFleet(id: live.fleet.id)
                 },
                 flyTo: { x, y in if x.isFinite && y.isFinite { controller.fly(x: x, y: y) } },
                 openNation: { n in actions.open(.nation(n)) },

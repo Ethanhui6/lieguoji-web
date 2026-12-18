@@ -15,6 +15,11 @@ struct BattleViewport {
         arrows.removeAll(keepingCapacity: true)
     }
 
+    mutating func resetArrows() {
+        arrows.removeAll(keepingCapacity: true)
+        lastCamera = nil
+    }
+
     mutating func resetEffects() {
         effects.removeAll(keepingCapacity: true)
         lastCamera = nil

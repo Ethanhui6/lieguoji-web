@@ -112,6 +112,7 @@ struct MapView: UIViewRepresentable {
         private var shownEffects = MapEffects()
         private var battleViewport: (camera: MapCamera, size: CGSize)?
         private var combatLens = CombatLens()
+        private var battleArrows = BattleArrowSelection()
         private var shownRevision = -1
         private var shownTerritoryDeltaRevision: UInt64 = 0
         private var shownMaritimeOverlayKey: String = ""
@@ -1302,7 +1303,10 @@ struct MapView: UIViewRepresentable {
             let frame = combatLens.install(source, encircled: controller.encircledPoints,
                 camera: renderer.camera, viewport: mtk?.bounds.size ?? .zero,
                 enabled: shownBattleFX && effects.showCombatStatus)
-            renderer.setGPUWarFrame(frame, arrows: shownWarArrows && !renderer.portraitOverview.active ? shownEffects.arrows : [])
+            let arrows = battleArrows.update(shownWarArrows && !renderer.portraitOverview.active ? shownEffects.arrows : [],
+                camera: renderer.camera, viewport: mtk?.bounds.size ?? .zero,
+                military: controller.viewKey == "military", changed: true, settled: true)
+            renderer.setGPUWarFrame(frame, arrows: arrows ?? [])
         }
         private func layoutBattleEffects(camera: MapCamera, viewport: CGSize, changed: Bool = false) {
             // Reposition before selection so a deferred update uses the camera
@@ -1388,6 +1392,12 @@ struct MapView: UIViewRepresentable {
             let fullBounds = CGRect(origin: .zero, size: vpSize)
             let activelyMoving = panning || pinching || rotating || isFlinging || animation != nil
             let fastGesture = activelyMoving && !fromLayout && !forceSync
+            if !mapFrozenForSheet, shownWarArrows, !renderer.portraitOverview.active,
+               !shownEffects.arrows.isEmpty,
+               let selected = battleArrows.update(shownEffects.arrows, camera: clamped, viewport: vpSize,
+                   military: controller.viewKey == "military", changed: false, settled: !activelyMoving) {
+                renderer.setGPUArrows(selected)
+            }
             let pureMetalLabels = (renderer.metalLabels != nil)
             let wantsAtomicDraw = !pureMetalLabels && !mapFrozenForSheet && (activelyMoving || forceSync) && !fromLayout && mtk.window != nil && !isDrawingInline
 

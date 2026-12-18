@@ -78,7 +78,7 @@ struct MapEffects: Equatable {
     struct Arrow: Equatable {
         let key: String; let sx: Double; let sy: Double; let cx: Double; let cy: Double; let ex: Double; let ey: Double
         let shallow: (Double, Double, Double); let deep: (Double, Double, Double)
-        static func == (a: Arrow, b: Arrow) -> Bool { a.key == b.key && a.sx == b.sx && a.sy == b.sy && a.ex == b.ex && a.ey == b.ey && a.cx == b.cx && a.cy == b.cy && a.deep == b.deep }
+        static func == (a: Arrow, b: Arrow) -> Bool { a.key == b.key && a.sx == b.sx && a.sy == b.sy && a.ex == b.ex && a.ey == b.ey && a.cx == b.cx && a.cy == b.cy && a.shallow == b.shallow && a.deep == b.deep }
     }
     /// 外交地缘视线弧线与军团海陆补给/护航脉络（war: 朱红敌对线；ally: 青玉同盟线；vassal: 鎏金宗藩线；supply: 军团后勤补给虚线；escort: 舰队护航虚线）。
     struct GeoArc: Equatable {

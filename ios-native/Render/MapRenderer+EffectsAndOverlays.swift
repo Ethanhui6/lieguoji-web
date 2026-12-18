@@ -98,7 +98,8 @@ extension MapRenderer {
         }
     }
 
-    private func setGPUArrows(_ arrows: [MapEffects.Arrow]) {
+    func setGPUArrows(_ arrows: [MapEffects.Arrow]) {
+        battleViewport.resetArrows()
         // v38.5.5：屏幕空间自适应精工行军箭（18 点三次/二次平滑贝塞尔 + 首尾退让留白 + 屏幕像素恒宽绝不挡视角 + 实心锐利三角箭簇 + 象牙白晕流动光纹）
         if !arrows.isEmpty {
             var arrowVerts = [GPUArrowVertex]()
@@ -139,12 +140,12 @@ extension MapRenderer {
                     dirs.append(SIMD2(tx / tLen, ty / tLen))
                 }
 
-                // 渐细箭杆（屏幕半宽从 3.10pt 优雅收细到 1.65pt，含白晕护边，清爽绝不挡图）
+                // 渐细箭杆（屏幕半宽从 2.56pt 收细到 1.48pt，含白晕护边，清爽绝不挡图）
                 for s in 0..<segs {
                     let k0 = Float(s) / Float(segs)
                     let k1 = Float(s + 1) / Float(segs)
-                    let w0: Float = 3.10 - 1.45 * k0 * k0 * (3.0 - 2.0 * k0)
-                    let w1: Float = 3.10 - 1.45 * k1 * k1 * (3.0 - 2.0 * k1)
+                    let w0: Float = 2.56 - 1.08 * k0 * k0 * (3.0 - 2.0 * k0)
+                    let w1: Float = 2.56 - 1.08 * k1 * k1 * (3.0 - 2.0 * k1)
                     let rgb0 = shallowCol * (1.0 - k0) + deepCol * k0
                     let rgb1 = shallowCol * (1.0 - k1) + deepCol * k1
                     let c0 = SIMD4<Float>(rgb0.x, rgb0.y, rgb0.z, 0.90)
@@ -164,10 +165,10 @@ extension MapRenderer {
                     arrowVerts.append(r1)
                 }
 
-                // 实心锐利燕尾三角箭簇（1:1 等比屏幕空间 SDF 四边形：1.0 单位 = 8.0pt，四边均带均匀象牙白晕与细墨轮廓）
+                // 实心锐利燕尾三角箭簇（1:1 等比屏幕空间 SDF 四边形：1.0 单位 = 6.8pt，四边均带均匀象牙白晕与细墨轮廓）
                 let tipP = pts[segs], tipD = dirs[segs]
                 let headCol = SIMD4<Float>(deepCol.x, deepCol.y, deepCol.z, 0.96)
-                let hUnit: Float = 8.0
+                let hUnit: Float = 6.8
                 let lxMin: Float = -0.60, lxMax: Float = 1.30
                 let lyMax: Float = 0.85
                 let hBL = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMin * hUnit, -lyMax * hUnit), uv: SIMD2(2.0 + lxMin, -lyMax), color: headCol)

@@ -24,7 +24,7 @@ source = [
     "import Foundation\nfunc CACurrentMediaTime() -> Double { 50 }",
     "enum BattleFeedback {", block(feedback, "struct Presentation {"), block(feedback, "struct Marker:"), "}",
     block(effects, "struct MapEffects:"),
-    read("CombatLens"), read("BattleViewport"), read("CombatOverview"),
+    read("CombatLens"), read("BattleViewport"), read("BattleArrowSelection"), read("CombatOverview"),
     """final class Renderer {
         struct Display {
             var showWarSmoke: Bool?, showSiegeBurn: Bool?, showPortBlockadeFX: Bool?
@@ -48,6 +48,23 @@ source = [
     let origin = MapCamera(centerX: 100, centerY: 200, scale: 1)
     let remote = MapCamera(centerX: 1100, centerY: 200, scale: 1)
     let empty = MapCamera(centerX: 800, centerY: 200, scale: 1)
+    func arrow(_ i: Int, _ x: Double, _ y: Double) -> MapEffects.Arrow {
+        MapEffects.Arrow(key:String(i), sx:x-90, sy:y, cx:x-45, cy:y, ex:x, ey:y,
+                         shallow:(0.1,0.2,0.3), deep:(0.2,0.3,0.4))
+    }
+    let farLines = (0..<40).map { arrow($0,1100,Double($0*10)) }
+    let localLines = (0..<36).map { arrow($0+50,120,Double($0*10+20)) }
+    var arrows = BattleArrowSelection()
+    let routes = farLines+localLines
+    let here = arrows.update(routes,camera:origin,viewport:viewport,military:false,changed:true,settled:true)!
+    precondition(here.count == 5 && here.allSatisfy { $0.ex == 120 })
+    precondition(arrows.update(routes,camera:origin,viewport:viewport,military:false,changed:false,settled:true) == nil)
+    let there = arrows.update(routes,camera:remote,viewport:viewport,military:false,changed:false,settled:true)!
+    precondition(there.count == 5 && there.allSatisfy { $0.ex == 1100 })
+    let detailRoutes = arrows.update(routes,camera:origin,viewport:viewport,military:true,changed:false,settled:true)!
+    precondition(detailRoutes.count == 14)
+    precondition(arrows.update([],camera:origin,viewport:viewport,military:true,changed:true,settled:true) == [])
+    print("PASS 76 front arrows, crowded targets, pan and military view")
     var world = MapEffects()
     var rings = [SIMD2<Float>]()
     func add(_ key: String, _ x: Double, _ y: Double) {

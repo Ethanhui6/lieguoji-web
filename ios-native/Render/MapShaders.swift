@@ -2485,7 +2485,10 @@ extension MapRenderer {
         constant Uniforms& u [[buffer(2)]]
     ) {
         GPUArrowVertex av = v[id];
-        float2 dir = float2(av.screenDir);
+        // Input tangents are in map space. Rotate and foreshorten them with
+        // the same projection as the route before expanding the arrowhead.
+        float2 tangent = groundDelta(float2(av.screenDir),u);
+        float2 dir = tangent * rsqrt(max(1e-10,dot(tangent,tangent)));
         float2 perp = float2(-dir.y, dir.x);
         float2 off = float2(av.offsetPx);
         // 屏幕像素恒宽钳制：远近任意倍率都纤细锐利，绝不随缩放暴涨挡视角！

@@ -963,7 +963,10 @@ extension NativeEngine {
             let finA = r.finance.nations[x]
             if !finA.isNull, let g = finA.gold.optionalNumber, g >= 150 { finA.gold = JS(g - 150) }
             let ra = People.rulingFamilyId(r, x), rb = People.rulingFamilyId(r, y)
-            if ra > 0 && rb > 0 && ra != rb { _ = marryHouses(String(ra), with: String(rb)) }
+            if ra > 0 && rb > 0 && ra != rb {
+                // The treaty has already settled the one royal wedding fee.
+                _ = marryHouses(String(ra), with: String(rb), chargeFee: false)
+            }
             DiplomacyDeep.recordThroneClaim(r, claimant: x, target: y, years: 25)
             DiplomacyDeep.recordThroneClaim(r, claimant: y, target: x, years: 25)
             DiplomacyDeep.adjustOpinionMod(r, x, y, delta: 15)

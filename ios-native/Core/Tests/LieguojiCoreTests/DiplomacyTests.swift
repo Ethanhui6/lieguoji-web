@@ -17,6 +17,30 @@ private struct DiplomacyGolden: Decodable {
 }
 
 final class DiplomacyTests: XCTestCase {
+    func testRoyalMarriageSettlesOneFeeAndStandaloneHousesStillPay() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = dir.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources")
+        try NativeEngine.loadCatalogs(traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
+                                      nobleCultures: Data(contentsOf: resources.appendingPathComponent("Catalog/noble-cultures.json")),
+                                      cultures: Data(contentsOf: resources.appendingPathComponent("World/cultures.json")))
+        let world = try Data(contentsOf: dir.appendingPathComponent("Golden/bridge-world.json"))
+        for (before, after, standalone) in [(1000, 850, false), (150, 0, false), (149, 149, false), (1000, 850, true)] {
+            let engine = try NativeEngine(world: world)
+            engine.enableAppRules()
+            let r = engine.run, a = r.world.nations[0].id.asString, b = r.world.nations[1].id.asString
+            let source = People.rulingFamilyId(r, a), target = People.rulingFamilyId(r, b)
+            XCTAssertTrue(source > 0 && target > 0 && source != target)
+            let treasury = r.finance.nations[a]
+            treasury.gold = JS(before)
+            let result = standalone ? engine.marryHouses(String(source), with: String(target))
+                                    : engine.treaty(0, 1, years: 10, kind: "marriage")
+            XCTAssertTrue(result.ok, result.reason)
+            XCTAssertEqual(treasury.gold.asNumber, Double(after))
+            XCTAssertEqual(engine.gameState(includeLabels: false).nations[0].gold, Double(after))
+        }
+    }
+
     func testDeclarationsMatchTheWebEngine() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Golden/diplomacy.json")
         let golden = try JSONDecoder().decode(DiplomacyGolden.self, from: Data(contentsOf: url))

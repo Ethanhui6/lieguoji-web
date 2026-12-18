@@ -350,6 +350,10 @@ public enum FamilyPolitics {
 extension NativeEngine {
     /// 撮合两支世家联姻：在两家挑选最合适的未婚成年男女真实结亲，保留本姓，双方家族关系 +25。
     public func marryHouses(_ familyA: String, with familyB: String) -> (ok: Bool, reason: String) {
+        marryHouses(familyA, with: familyB, chargeFee: true)
+    }
+
+    func marryHouses(_ familyA: String, with familyB: String, chargeFee: Bool) -> (ok: Bool, reason: String) {
         let r = run
         guard familyA != familyB, !r.nobility.isNull, !r.kin.families[familyA].isNull, !r.kin.families[familyB].isNull else {
             return (false, "所选的两个家族无效。")
@@ -401,7 +405,7 @@ extension NativeEngine {
         let natB = r.kin.families[familyB].nationId.optionalString ?? ""
         let crossBorder = !natA.isEmpty && !natB.isEmpty && natA != natB
         // 联姻礼聘开销（本国 50 金 / 跨国 150 金，国库充裕时自动扣减）
-        if !natA.isEmpty, !r.finance.nations[natA].isNull {
+        if chargeFee, !natA.isEmpty, !r.finance.nations[natA].isNull {
             let fee = crossBorder ? 150.0 : 50.0
             let cur = r.finance.nations[natA].gold.optionalNumber ?? 0
             if cur >= fee { r.finance.nations[natA].gold = JS(cur - fee) }

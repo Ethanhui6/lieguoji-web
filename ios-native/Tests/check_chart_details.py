@@ -19,21 +19,34 @@ shader = render("MapShaders.swift")
 assert "a.w == -7.0" in shader and "in.finish.y == -7.0" in shader
 # The original 1:4 roller's metal collar is 7.4% down from each end.
 # Check symmetric endpoints, continuous joins and a fixed physical width.
-assert "min(0.72*r,0.40*total)" in shader and "0.64*(dist-endSpan)" in shader
+assert "min(0.72*r,0.40*total)" in shader and "dist-endSpan) / (2.56*r)" in shader
+assert "0.18 + 0.64*mirrorY" in shader and "1.0-along : along, center" in shader
 assert "mix(ground,pigment,wet)" in shader and "smoothstep(0.46,0.915,t)" in shader
-for r in (3.0, 7.7, 14, 18, 26):
+for r in (3.0, 7.7, 14, 18, 26, 67.2, 84):
     for h in (r/0.054, r*25, r*50, r*175):
         total = h + 1.9*r
         end = min(0.72*r, 0.40*total)
         def shaft(y):
             d = min(y,total-y)
-            u = 0.18*d/end if d < end else 0.18 + 0.64*(d-end)/(total-2*end)
+            if d < end:
+                u = 0.18*d/end
+            else:
+                section = (d-end)/(2.56*r)
+                grain = 0.18 + 0.64*(1-abs(section % 2-1))
+                t = min(1, abs(y-total/2)/r)
+                u = 0.5 + (grain-0.5)*t*t*(3-2*t)
             return 1-u if y > total/2 else u
         assert abs(shaft(0.296*r)-0.074) < 1e-6 and abs(shaft(total-0.296*r)-0.926) < 1e-6
         assert abs(shaft(end)-0.18) < 1e-6 and abs(shaft(total-end)-0.82) < 1e-6
-        samples = [shaft(total*i/1000) for i in range(1001)]
-        assert all(x < y for x,y in zip(samples,samples[1:]))
-print("PASS 20 roller aspect ratios, collar positions and symmetric cap joins")
+        # Mirroring reverses the grain at the ends of the plain wooden section.
+        # No interior sample may repeat a brass collar or jump at a tile join.
+        assert abs(shaft(end+1.28*r)-0.50) < 1e-6
+        assert abs(shaft(end+2.56*r)-0.82) < 1e-6
+        samples = [shaft(end + (total-2*end)*i/4096) for i in range(4097)]
+        assert min(samples) >= 0.179999 and max(samples) <= 0.820001
+        assert all(abs(x+y-1) < 1e-6 for x,y in zip(samples,reversed(samples)))
+        assert max(abs(x-y) for x,y in zip(samples,samples[1:])) < 0.75*total/(4096*r)
+print("PASS 28 roller aspect ratios, grain scale, collar positions and symmetric cap joins")
 swift = """
 import Foundation
 enum PalaceMesh { struct Vertex { var site: SIMD4<Float>; var paint: SIMD4<Float> } }

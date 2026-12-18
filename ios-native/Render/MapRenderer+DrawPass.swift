@@ -927,7 +927,7 @@ extension MapRenderer {
             let mountAppearance = mountTraits[GameAppearanceTrait.self]
             let mountDark: Float = mountAppearance.resolvesDark(systemIsDark: mountTraits.userInterfaceStyle == .dark) ? 1 : 0
             let mountAtlas: Float = mountAppearance == .atlas ? 1 : 0
-            let width = ScrollMountLayout.rollerWidth(chart: SIMD2(u.mapWidth,u.mapHeight) * u.scale)
+            let width = ScrollMountLayout.rollerWidth(chart: SIMD2(u.mapWidth,u.mapHeight) * u.scale, viewport: u.viewport)
             var mountStyle = SIMD4<Float>(mountDark, mountAtlas, 20.0, scrollArt == nil ? 0 : width)
             let rawBands = ScrollMountLayout.bands(width: u.mapWidth, height: u.mapHeight, camera: camera,
                 viewport: u.viewport, decorated: display.scrollMount ?? display.darkEdges)

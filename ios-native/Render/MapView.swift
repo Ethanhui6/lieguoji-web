@@ -1077,7 +1077,7 @@ struct MapView: UIViewRepresentable {
             guard let press = MapPressAnchor(screen: point, camera: camera, viewport: viewport),
                   let anchor = ScrollMountLayout.zoomAnchor(x: press.world.x, y: press.world.y,
                       width: map.width, height: map.height, scale: camera.scale,
-                      decorated: controller.display.scrollMount ?? controller.display.darkEdges) else { return nil }
+                      viewport: SIMD2(Float(viewport.width), Float(viewport.height)), decorated: controller.display.scrollMount ?? controller.display.darkEdges) else { return nil }
             let p = camera.toScreen(x: anchor.x, y: anchor.y, viewport: viewport)
             return CGPoint(x: p.x, y: p.y)
         }

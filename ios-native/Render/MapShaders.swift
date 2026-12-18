@@ -1641,15 +1641,26 @@ extension MapRenderer {
                 float eased = shaft+0.049*sin(shaft*6.2831853);
                 float uRoll = f < 0.438 ? eased*0.438 : f;
                 // The 256 x 1024 original already contains engraved brass caps.
-                // Reserve the first/last 18% at natural aspect; stretch only
-                // the plain shaft. The adjacent brocade has its own repeat.
+                // The collar and engraving keep their natural aspect. Tile
+                // just the plain rosewood between them, mirrored at both ends
+                // of each section so the grain never stretches across a realm.
                 float total = chart.y + 2.0*(trim+cap);
                 float y = p.y+trim+cap;
                 float endSpan = min(0.72*r,0.40*total);
                 float dist = min(y,total-y);
-                float source = dist < endSpan ? 0.18*dist/endSpan
-                    : 0.18 + 0.64*(dist-endSpan)/(total-2.0*endSpan);
-                float along = y > 0.5*total ? 1.0-source : source;
+                float shaftSpan = max(0.01, total - 2.0*endSpan);
+                float section = max(0.0, dist-endSpan) / (2.56*r);
+                float mirrorY = 1.0 - abs(fract(section*0.5)*2.0 - 1.0);
+                float source = 0.18 * saturate(dist/endSpan);
+                float along = 0.18 + 0.64*mirrorY;
+                if (dist < endSpan) {
+                    along = y > 0.5*total ? 1.0-source : source;
+                } else {
+                    // The two mirrored runs meet at mid-shaft. Ease the last
+                    // fraction into the center grain without changing tile count.
+                    float center = smoothstep(0.0,min(r,0.5*shaftSpan),abs(y-total*0.5));
+                    along = mix(0.5, y > 0.5*total ? 1.0-along : along, center);
+                }
                 float3 wood;
                 if (f <= 0.438) {
                     wood = roller.sample(rollSampler,float2(uRoll,along),level(detail)).rgb;
@@ -1664,6 +1675,15 @@ extension MapRenderer {
                 wood *= mix(0.75+0.29*roundness+0.22*gloss,1.0-0.22*contact,lip);
                 float collar = 1.0-smoothstep(0.006,0.018,abs(source-0.074));
                 wood *= 1.0 + collar * (1.0-lip) * (0.12+0.30*gloss);
+                // Recessed binding and twin raised brass fillets. Widths
+                // stay antialiased even as the panorama collapses to a thumbnail.
+                float nearMount = smoothstep(22.0,52.0,r);
+                if (nearMount > 0.0) {
+                    float seam = folioRule((f-0.473)*r,0.48,aa);
+                    float wire = max(folioRule((f-0.499)*r,0.42,aa),folioRule((f-0.934)*r,0.57,aa));
+                    wood *= 1.0 - seam*0.40*nearMount;
+                    wood = mix(wood,metalInk*1.18,wire*nearMount*0.72);
+                }
                 wood *= 1.0-0.28*pin*pin;
                 float woodRim = min(f,0.438-f)*r - pin*pin*0.046*r;
                 float pinRim = min(woodRim,q.y+trim+cap-(1.0-roundness)*0.09*r);
@@ -1676,12 +1696,20 @@ extension MapRenderer {
                 cloth *= edgeLight * (p.y < 0.0 ? 1.02 : 0.93);
                 cloth = mix(cloth,float3(0.91,0.84,0.70),0.71*smoothstep(0.82,0.94,v));
                 cloth *= 1.0-0.17*exp(-q.x/(r*0.30))-0.34*smoothstep(0.93,1.0,v);
+                float selvedge = folioRule((v-0.12)*trim,0.55,aa);
+                float hem = folioRule((v-0.82)*trim,0.38,aa);
+                float insetGold = smoothstep(20.0,46.0,r) * max(selvedge,hem);
+                cloth = mix(cloth,metalInk*(p.y < 0.0 ? 1.23 : 0.94),insetGold*0.75);
                 mat = mix(mat,cloth,smoothstep(-aa,aa,v*trim));
             }
-            float2 joinUV = (q+float2(0.56*r,trim))/(r*1.14);
+            // The jade boss and pierced arms meet on the fabric, clear of
+            // the shaft. The four exterior strips never cover playable land.
+            float2 joinUV = (q+float2(0.557*r,trim))/(r*1.24);
             if (all(joinUV >= 0.0) && all(joinUV <= 1.0)) {
-                float4 ornament = corner.sample(rollSampler,joinUV,level(detail+0.81));
-                mat = mix(mat,clamp(ornament.rgb/max(0.001,ornament.a),0.0,1.0),ornament.a*0.85);
+                float4 ornament = corner.sample(rollSampler,joinUV,level(detail+0.69));
+                float relief = corner.sample(rollSampler,joinUV-float2(0.009,0.016),level(detail+1.4)).a;
+                mat *= 1.0 - relief*0.29;
+                mat = mix(mat,clamp(ornament.rgb/max(0.001,ornament.a),0.0,1.0),ornament.a*0.96);
             }
             sheet = mix(sheet,mat,b.z);
         }

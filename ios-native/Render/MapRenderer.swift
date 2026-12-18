@@ -132,11 +132,16 @@ struct ScrollMountLayout {
         return SIMD2(min(1,ratio),min(1,1/ratio))
     }
 
-    // The fitted camera already leaves 5.5 percent on each side. Measure
-    // the rollers against that reserve, never against an expanding desk.
-    static func rollerWidth(chart: SIMD2<Float>) -> Float {
-        guard chart.x.isFinite, chart.y.isFinite, min(chart.x,chart.y) > 0 else { return 0 }
-        return min(26, chart.x * 0.049, chart.y * 0.054)
+    // At fit, both end caps must clear the viewport. At close range grow
+    // the mount in points, not world units. Hit testing uses this exact width.
+    static func rollerWidth(chart: SIMD2<Float>, viewport: SIMD2<Float>) -> Float {
+        guard chart.x.isFinite, chart.y.isFinite, viewport.x.isFinite, viewport.y.isFinite,
+              min(chart.x, chart.y, viewport.x, viewport.y) > 0 else { return 0 }
+        let fitted = min(26, chart.x * 0.051, chart.y * 0.057)
+        let cover = min(chart.x / viewport.x, chart.y / viewport.y)
+        let t = min(1, max(0, (cover - 1) / 5))
+        let enlarged = min(84, min(viewport.x, viewport.y) * 0.21)
+        return fitted + (enlarged - fitted) * t * t * (3 - 2 * t)
     }
 
     /// xy = paper extending past each map edge. z = ruling. w = overall reveal.
@@ -154,7 +159,12 @@ struct ScrollMountLayout {
         let space = (span - SIMD2(width, height) * scale) * 0.5 + drift * scale
         let inset = 5.5 * show
         let rim = 10 * show
-        return SIMD4(max(rim, space.x - inset), max(rim, space.y - inset), decorated ? show : 0, show)
+        // Reveal the actual mount again whenever the player pulls an edge
+        // into view. Keep the wide paper and its HUD rules at overview only.
+        let displaced = max(drift.x, drift.y) * scale
+        let edge = min(1, displaced / 32, max(0, max(space.x, space.y) / 5))
+        let trim = max(show, edge * edge * (3 - 2 * edge))
+        return SIMD4(max(rim, space.x - inset), max(rim, space.y - inset), decorated ? trim : 0, show)
     }
 
     /// Leave room to examine the edges past the HUD. Keep the allowance in
@@ -173,13 +183,13 @@ struct ScrollMountLayout {
     /// A double tap on a roller targets the nearest edge. Blank backing
     /// remains inert, and single taps/commands always require real map land or water.
     static func zoomAnchor(x: Double, y: Double, width: Float, height: Float,
-                           scale: Double, decorated: Bool) -> SIMD2<Double>? {
+                           scale: Double, viewport: SIMD2<Float>, decorated: Bool) -> SIMD2<Double>? {
         guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, scale.isFinite,
               min(width, height) > 0, scale > 0 else { return nil }
         let edge = SIMD2(min(Double(width), max(0, x)), min(Double(height), max(0, y)))
         if contains(x: x, y: y, width: width, height: height) { return edge }
         guard decorated else { return nil }
-        let r = Double(rollerWidth(chart: SIMD2(width, height) * Float(scale)))
+        let r = Double(rollerWidth(chart: SIMD2(width, height) * Float(scale), viewport: viewport))
         guard abs(x - edge.x) * scale <= r + 6, abs(y - edge.y) * scale <= r * 0.95 + 6 else { return nil }
         return edge
     }

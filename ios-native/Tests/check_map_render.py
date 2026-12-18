@@ -1312,7 +1312,7 @@ func testFolio() {
             }
             let full = paper(fit)
             let chart = SIMD2(w,h)*Float(fit.scale)
-            let roll = Paper.rollerWidth(chart:chart)
+            let roll = Paper.rollerWidth(chart:chart, viewport:screen)
             precondition(roll > 0 && roll <= 26)
             precondition(chart.x + roll*2 <= screen.x && chart.y + 1.9*roll <= screen.y)
             let outside = (screen - SIMD2(w,h) * Float(fit.scale)) * 0.5 - SIMD2(full.x,full.y)
@@ -1347,10 +1347,16 @@ func testFolio() {
                             precondition(hypot(w0.x-x,w0.y-y) < 1e-6)
                         }
                     }
-                    let r = Double(Paper.rollerWidth(chart:SIMD2(w,h)*Float(zoom)))
-                    let anchor = Paper.zoomAnchor(x:-r/zoom, y:0, width:w, height:h, scale:zoom, decorated:decorated)
+                    let r = Double(Paper.rollerWidth(chart:SIMD2(w,h)*Float(zoom), viewport:screen))
+                    let edge = MapCamera(centerX:0,centerY:0,scale:zoom).clamped(map:shape,viewport:vp,margin:margin)
+                    let mount = paper(edge,decorated)
+                    precondition(mount.z == (decorated ? 1 : 0) && r <= 84.001 && r > 0)
+                    if zoom >= 6 * max(vp.width/shape.width,vp.height/shape.height) {
+                        precondition(r >= 67 && r < margin * zoom)
+                    }
+                    let anchor = Paper.zoomAnchor(x:-r/zoom, y:0, width:w, height:h, scale:zoom, viewport:screen, decorated:decorated)
                     precondition(decorated ? anchor == .zero : anchor == nil)
-                    precondition(Paper.zoomAnchor(x:-(r+12)/zoom, y:0, width:w, height:h, scale:zoom, decorated:decorated) == nil)
+                    precondition(Paper.zoomAnchor(x:-(r+12)/zoom, y:0, width:w, height:h, scale:zoom, viewport:screen, decorated:decorated) == nil)
                 }
             }
             for pose in [fit, fit.oriented(heading: 0.63, pitch: 0.55).panned(dx: 11, dy: -9)] {

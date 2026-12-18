@@ -781,6 +781,11 @@ extension MapRenderer {
         float dust = bankDusting(dry,grain,weather.r,old,max(weather.g,weather.b),gain);
         return mix(rgb,float3(0.95,0.97,0.99)-shade*0.09,dust);
     }
+    // Water and its ink share one zoom ramp. Leave the fallback line alone
+    // until both faces of the surveyed lake shelf are actually available.
+    static float lakeStrandCoverage(float scale) {
+        return smoothstep(3.8, 8.4, scale);
+    }
     fragment float4 lakeShelfFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                       texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
                                       texture2d<float> drifts [[texture(10)]]) {
@@ -800,7 +805,7 @@ extension MapRenderer {
         float reach = abs(curl);
         float t = in.uv.x/mix(span,1.0,reach*0.94);
         float wash = 1.0-smoothstep(0.24,1.0,t);
-        float focus = smoothstep(3.8,13.0,in.scale);
+        float focus = tidal ? smoothstep(3.8,13.0,in.scale) : lakeStrandCoverage(in.scale);
         // Both polygons must be fully covered at the shared centreline.
         // Exposing even a little of the contrasting political fill here
         // produces a straight hairline through the curved wet material.
@@ -838,6 +843,18 @@ extension MapRenderer {
         float fringe = 1.0-smoothstep(0.0,0.34,abs(strand));
         color = mix(color,half3(0.39h,0.40h,0.28h)+hSand*0.17h,half(fringe*0.76));
         color += half((grain-0.50)*0.21);
+        // Pale, broken sand tongues end in a deeper submerged lip. The two
+        // banks agree at t == 0, even at a curled inlet or a steep headland.
+        if (in.scale > 4.0 && wash > 0.0) {
+            float line = strand - (0.21 + 0.19*sand + 0.25*(bay-0.5));
+            float width = 0.105 + 0.41/in.scale;
+            float shoal = smoothstep(0.26,0.78,0.62*grain + 0.38*bay);
+            float bar = (1.0-smoothstep(0.025,width,abs(line))) * shoal;
+            float toe = (1.0-smoothstep(0.04,width+0.08,abs(line-0.18))) * (0.42+0.58*steep);
+            half gain = half(smoothstep(4.0,11.0,in.scale));
+            color *= 1.0h - half(toe*0.28)*gain;
+            color += half3(0.17h,0.16h,0.11h) * half(bar) * gain;
+        }
         color *= mix(half3(u.landTint.xyz),half3(u.seaTint.xyz),hWet);
         if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
             float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-0.68*fringe);
@@ -1100,6 +1117,7 @@ extension MapRenderer {
         if (u.lighting > 0.01) {
             float k = u.lighting;
             float highland = smoothstep(0.10, 0.68, groundRelief.a);
+            float ledgeWeight = 0.0, ledgeFootprint = 0.0;
             if (drawRelief) {
                 // Red/blue encode warm NW exposed slopes and cool SE sheltered valleys.
                 // Trilinear mipmaps keep mountain ranges crisp far-out and smooth close-up.
@@ -1128,6 +1146,8 @@ extension MapRenderer {
                     ridgeShade += layers * (0.49+0.51*broken) *
                         ((0.032+0.060*exposed)*shoulder - (0.106-0.070*exposed)*lip);
                     ridgeShade += highland * landform * incline * (exposed-0.5)*0.085;
+                    ledgeWeight = layers * smoothstep(0.42,0.82,highland) * (0.52+0.48*broken);
+                    ledgeFootprint = footprint;
                 }
                 float landWeight = mix(0.82, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
                 half3 warmth = mix(half3(0.870h, 0.932h, 1.045h), half3(1.105h, 1.050h, 0.942h), half(aspect));
@@ -1173,9 +1193,22 @@ extension MapRenderer {
                         float2 seeded = ground + u.seaTint.w * float2(0.73, -1.21);
                         rgb = groundMaterial(rgb, seeded, cover, earth, fleck, highland, weather, seasonal, gain);
                     }
-                    if (in.scale > 10.0 && u.lightGrain < 0.5) {
-                        // High-zoom tactile ground grain & subtle lowland field contours so capital surroundings stay sharp.
-                        float nearZoom = smoothstep(10.0, 26.0, in.scale) * k * (1.0 - 0.65 * rockFace);
+                    if (drawRelief && highland > 0.42) {
+                        // The crest and its cast shadow share a contour. Break
+                        // both with the existing world-space grain, so they stay
+                        // registered while the camera turns or crosses a tile.
+                        if (ledgeWeight > 0.001) {
+                            float layer = fract(groundRelief.a*16.0 + (earth-0.5)*0.40) - 0.5;
+                            float band = smoothstep(0.26,0.64,earth*0.82 + fleck*0.18);
+                            float cap = 1.0-smoothstep(0.02,0.12+ledgeFootprint,abs(layer-0.085));
+                            float foot = 1.0-smoothstep(0.045,0.18+ledgeFootprint,abs(layer+0.068));
+                            float weight = ledgeWeight * band * k * saturate(u.fxParams.x) * mix(0.61,1.0,u.pad2);
+                            rgb *= half(1.0 + weight*(0.145*cap - 0.19*foot));
+                        }
+                    } else if (in.scale > 10.0 && u.lightGrain < 0.5) {
+                        // Keep the high-frequency tooth and furrows on low ground only.
+                        float lowland = drawRelief ? 1.0 - smoothstep(0.20, 0.42, highland) : 1.0;
+                        float nearZoom = smoothstep(10.0, 26.0, in.scale) * k * (1.0 - 0.65 * rockFace) * lowland;
                         float pebble = vnoise(ground * float2(13.5, 16.2) + fleck * 2.4) - 0.5;
                         float furrow = sin(dot(ground, float2(7.8, -5.4)) + earth * 5.2) * 0.5;
                         float micro = (pebble * 0.095 + furrow * 0.022 * (1.0 - highland)) * nearZoom;
@@ -2378,7 +2411,7 @@ extension MapRenderer {
             float across = in.param.x * (0.92 / 0.52);
             float fw = max(fwidth(across), 0.025);
             float nib = wScale;
-            if (in.param.y > 1.5 && u.fxParams2.z > 2.5 && u.scale > 5.0) {
+            if (in.param.y > 1.5 && u.fxParams2.z > 2.5 && u.scale > 3.8) {
                 // Round only the ink peak, never the coastline. Ease back
                 // to the surveyed edge within a few screen pixels. Even a
                 // minimum-width stroke keeps the original join under its core.
@@ -2393,7 +2426,7 @@ extension MapRenderer {
                 // Let the actual two-sided wet strand carry the near view.
                 // With the extra layer off, keep the existing coast weight.
                 bool hasLakeBand = u.pad3 == 1.0 || u.pad3 == 3.0;
-                alpha *= 1.0 - (hasLakeBand ? 0.79 : 0.25)*focus;
+                alpha *= 1.0 - (hasLakeBand ? 0.79*lakeStrandCoverage(u.scale) : 0.25*focus);
             } else if (in.param.y < 0.5 && u.pad3 > 1.5) {
                 // Only the coast draw carries the sea bit. Province lines,
                 // frontiers and the old distant chart keep their full ink.

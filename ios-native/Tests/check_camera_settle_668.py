@@ -26,6 +26,11 @@ simulation = read("App/GameModel+SimulationAndEffects")
 source = [
     read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera"),
     read("Render/MapOverlayProjection").replace("import LieguojiCore", ""),
+    read("Render/PortraitFramePolicy"),
+    symbol(read("Render/MapAnnotationLayout"), "struct MapHUDLayout:"),
+    symbol(read("Render/MapRenderer"), "struct ScrollMountLayout {"),
+    symbol(view, "extension MapHUDLayout {"),
+    symbol(view, "extension MapCamera {"),
     """
     typealias CFTimeInterval = Double
     var clock = 100.0
@@ -67,6 +72,8 @@ source = [
     }
     final class Controller {
         var isInteracting = false, highSpeed = false, drifting = false, lastUserTouchTime = 0.0
+        var display = (scrollMount: Bool?.none, darkEdges: true)
+        var labelHUD = MapHUDLayout()
         var onInteractionEnded: (() -> Void)?
         func scheduleSync() {}
     """,
@@ -93,7 +100,8 @@ source = [
         var panMotion = Pan(), animation: Int?, canPresent = true
         var pendingCamera: MapCamera?, pendingPurePan = false, firstGestureSample: Double?
         var link: Int?, linkPace = Pace.other, isDrawingInline = false
-        let mapSize = (width:1600.0, height:900.0), viewport = (width:390.0,height:844.0), scrollEdgeMargin = 12.0
+        let mapSize = (width:1600.0, height:900.0), viewport = (width:390.0,height:844.0)
+        var map: (width:Float, height:Float) { (Float(mapSize.width), Float(mapSize.height)) }
         let effBottom = 0.0, effTrailing = 0.0, usesTabletop = false, bounds = 0.18...40.0
         var focusPointID: UUID?, flights = 0, syncs = 0, sharp = 0
         var deferredWorldUpdate = false, deferredEffectsUpdate = false
@@ -156,11 +164,26 @@ source = [
     symbol(view, "private func needsBattleSelection("),
     symbol(view, "private func layoutBattleEffects("),
     symbol(view, "private func applyOverlays("),
+    symbol(view, "private func pageMargin("),
+    symbol(view, "private func framedCamera("),
     symbol(view, "private func settleLabels("),
     symbol(view, "private func refreshOutlineControls("),
     section(view, "private func stopMotion()", "private var canPresent:"),
     symbol(view, "private func wakeForGesture("),
     """
+        func testFraming() {
+            controller.labelHUD = MapHUDLayout(top:64, bottom:130)
+            let overview = MapCamera.fit(map:mapSize, viewport:viewport)
+            settleLabels(cameraOverride: overview)
+            let middle = camera.toScreen(x:800, y:450, viewport:viewport)
+            precondition(abs(middle.y - 389) < 1e-4 && camera.scale == overview.scale)
+            let outside = MapCamera(centerX:-999, centerY:-999, scale:13)
+            settleLabels(cameraOverride: outside)
+            let corner = camera.toScreen(x:0, y:0, viewport:viewport)
+            precondition(abs(corner.x - 156) < 1e-7 && abs(corner.y - 156) < 1e-7)
+            precondition(sharp == 2 && CATransaction.depth == 0)
+            print("PASS portrait landing centers between measured bars, close-up keeps the corner 156pt inside")
+        }
         func test() {
             for _ in 1...120 { updateOverlayClipMask(clipRect:screen,fullBounds:screen) }
             precondition(overlayHost.layer.checks == 1)
@@ -250,6 +273,7 @@ source = [
             print("PASS paused landing, four deferred flags, translated/rotated/zoomed overlays, freeze, long drag, queued director, interruption and explicit focus")
         }
     }
+    Fixture().testFraming()
     Fixture().test()
     """
 ]

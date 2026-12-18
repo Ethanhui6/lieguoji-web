@@ -1,6 +1,7 @@
 """Run the native map detail policies without an iOS view or a Metal device."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
@@ -47,6 +48,30 @@ for r in (3.0, 7.7, 14, 18, 26, 67.2, 84):
         assert all(abs(x+y-1) < 1e-6 for x,y in zip(samples,reversed(samples)))
         assert max(abs(x-y) for x,y in zip(samples,samples[1:])) < 0.75*total/(4096*r)
 print("PASS 28 roller aspect ratios, grain scale, collar positions and symmetric cap joins")
+
+# Read the actual zoom endpoints and ink weight. The paired lake material must
+# come in as its heavy outline fades. Bare edges and sea shallows keep their ramps.
+strand = re.search(r"float lakeStrandCoverage\(float scale\)\s*\{\s*return smoothstep\(([\d.]+),\s*([\d.]+), scale\);", shader)
+line = re.search(r"hasLakeBand \? ([\d.]+)\*lakeStrandCoverage\(u.scale\) : 0.25\*focus", shader)
+assert strand and line and "tidal ? smoothstep(3.8,13.0,in.scale) : lakeStrandCoverage(in.scale)" in shader
+assert "bool hasLakeBand = u.pad3 == 1.0 || u.pad3 == 3.0;" in shader
+low, high = map(float, strand.groups())
+fade = float(line.group(1))
+assert 3.8 <= low < high <= 8.4 and 0.75 <= fade <= 0.80
+def strand_weights(scale):
+    t = min(1, max(0, (scale-low)/(high-low)))
+    body = t*t*(3-2*t)
+    return body, 1-fade*body
+previous = strand_weights(0)
+for step in range(1, 3401):
+    body, ink = strand_weights(step/100)
+    assert 0 <= body-previous[0] < 0.004 and 0 <= previous[1]-ink < 0.004
+    assert body+ink >= 1 and ink >= 0.19
+    previous = body, ink
+assert 0.28 < strand_weights(5.5)[0] < 0.35
+assert "drawRelief && highland > 0.42" in shader and "1.0 - smoothstep(0.20, 0.42, highland)" in shader
+print("PASS 3400 lake zoom steps, fallback ink, tidal and lowland transitions")
+
 swift = """
 import Foundation
 enum PalaceMesh { struct Vertex { var site: SIMD4<Float>; var paint: SIMD4<Float> } }

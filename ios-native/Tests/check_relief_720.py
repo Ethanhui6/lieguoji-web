@@ -26,6 +26,7 @@ def source():
     heap = symbol(travel, "struct MinHeap {").replace("let top = (c[0], i[0])", "pops += 1\n        let top = (c[0], i[0])")
     parts = [
         "import Foundation\nvar pops = 0", symbol(travel, "func jsHypot("), heap,
+        read("06_GrandStrategyAI/ManualHandoffPolicy"),
         "enum UnifiedMilitaryDirector {",
         next(line for line in director.splitlines() if "static let hysteresisRatio:" in line), "}",
         "public enum WarCouncil {", symbol(council, "public struct Force:"),

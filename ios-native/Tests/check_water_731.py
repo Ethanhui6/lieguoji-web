@@ -6,8 +6,10 @@ classifier and omit only its optional atlas lookup and non-map metadata.
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 from check_map_render import symbol
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +24,9 @@ def source():
     world = read(GEO / "WorldMap.swift")
     layers = read(GEO / "MapLayers.swift")
     water = read(GEO / "InlandWater.swift")
+    # LakeShelf uses the production quay clearance, not the policy's HUD layout.
+    policy = read(ROOT / "Render/CombatLayerPolicy.swift")
+    quay = next(line for line in policy.splitlines() if "static let harbourCornerProtectionRadius:" in line)
     shelf = read(ROOT / "Render/LakeShelf.swift").replace("import LieguojiCore", "")
     probe = read(ROOT / "Tests/RiverMouthProbe.swift").replace("import LieguojiCore", "")
     fixture = "let sample = try fixture(map.meta)"
@@ -93,6 +98,7 @@ enum MapResolutionTier { case ultra120K; var expectedCells: Int { 120000 } }
 }""",
         mesh, "}", "enum MapLayers {", ribbon, "}",
         mouth,
+        "enum CombatLayerPolicy {", quay, "}",
         read(ROOT / "Render/ShoreCornerSmoother.swift"), shelf,
         probe.replace(fixture, fixture + "\n        checkShelf(sample)"),
         """

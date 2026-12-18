@@ -692,6 +692,7 @@ enum ShotTour {
         }
         await shoot("04d-map-unrolled")
         await captureQuickWheel(model, water: true)
+        await captureScrollCorner(model)
         model.controller.resetRequest = UUID(); await settleFlight(model.controller, after: 0.8)
         // 战争晕染（墨场）：行军、围城、守军、攻占的演示，逐帧记录与压力测量（App/WashTour.swift）。
         await washTour(model)
@@ -762,6 +763,40 @@ enum ShotTour {
             return
         }
         await finishTour(reason: "missing-sui-tang")
+    }
+
+    /// Pair the full chart with a close-up of its actual upper left corner.
+    /// Only request the image once that corner is visibly inside a newer frame.
+    @MainActor private static func captureScrollCorner(_ model: GameModel) async {
+        let c = model.controller, world = model.worldID
+        guard on, !finishingTour, !Task.isCancelled, c.replayCameraReturn == nil,
+              let renderer = c.renderer?() else { return }
+        let previous = c.display.scrollMount
+        let pose = MapCamera(centerX: 0, centerY: 0, scale: 12)
+        let before = renderer.frameTime
+        c.display.scrollMount = true
+        defer {
+            if world == model.worldID { c.display.scrollMount = previous }
+            if let pending = c.replayCameraReturn, pending.world == world, pending.camera == pose {
+                c.replayCameraReturn = nil
+            }
+        }
+        c.replayCameraReturn = (world, pose)
+        let until = CACurrentMediaTime() + 2.4
+        while CACurrentMediaTime() < until {
+            await wait(0.10)
+            guard !Task.isCancelled, !finishingTour, world == model.worldID, c.renderer?() === renderer else { return }
+            let size = renderer.lastViewportSize
+            let vp = (width: Double(size.width), height: Double(size.height))
+            let camera = renderer.camera
+            guard c.replayCameraReturn == nil, renderer.frameTime > before, abs(camera.scale - pose.scale) < 0.01,
+                  min(vp.width, vp.height) > 0 else { continue }
+            let corner = camera.toScreen(x: 0, y: 0, viewport: vp)
+            let room = min(176, min(vp.width, vp.height) * 0.40)
+            guard abs(corner.x - room) < 1, abs(corner.y - room) < 1 else { continue }
+            _ = await requestShot("04g-scroll-corner", optional: true)
+            return
+        }
     }
 
     /// 只走长按的展示与取消路径。没有挂载实际菜单时不生成合格截图。

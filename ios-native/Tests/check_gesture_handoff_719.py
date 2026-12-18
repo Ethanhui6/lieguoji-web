@@ -1,17 +1,22 @@
 """Replay pointer transitions and the production camera curves without a UIKit event loop."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+from check_map_render import symbol
 
 base = Path(__file__).resolve().parents[1]
 render = base / "Render"
 motion = (render / "MapGestureMotion.swift").read_text(encoding="utf-8-sig").replace("import LieguojiCore", "")
 view = (render / "MapView.swift").read_text(encoding="utf-8-sig")
-probe = r"""
+renderer = (render / "MapRenderer.swift").read_text(encoding="utf-8-sig")
+probe = symbol(renderer, "struct ScrollMountLayout {") + r"""
 import Foundation
-let map = (width:1600.0, height:900.0)
+let chart = (width:1600.0, height:900.0)
 let viewport = (width:390.0, height:844.0)
-let bounds = MapCamera.scaleBounds(map:map, viewport:viewport)
+let bounds = MapCamera.scaleBounds(map:chart, viewport:viewport)
 let camera = MapCamera(centerX:800, centerY:450, scale:13)
     .oriented(heading:0.45, pitch:MapCamera.tabletopPitch(at:13))
 let stale = CGPoint(x:-1800,y:500)
@@ -109,7 +114,7 @@ func slide(_ hz: Int) -> MapCamera {
         steps += 1
         precondition(steps < 100)
         current = t.motion.advance(current, at:10.105 + Double(steps)/Double(hz),
-                                   map:map, viewport:viewport, margin:12)!
+                                   map:chart, viewport:viewport, margin:12)!
     }
     return current
 }
@@ -163,7 +168,9 @@ print("PASS touch-count changes, first delta, reverse, cancellation, 30/60/120 H
 # Editor brush/box selection and the draw link itself are outside this probe.
 pan_start = view.index("@objc private func handlePan(")
 callbacks = (
-    view[view.index("private func beginCameraGesture()"):pan_start]
+    symbol(view, "private func pageMargin(")
+    + next(line for line in view.splitlines(keepends=True) if "private var scrollEdgeMargin:" in line)
+    + view[view.index("private func beginCameraGesture()"):pan_start]
     + "func handlePan(_ g: UIPanGestureRecognizer) { guard let mtk else { return }\n"
     + view[view.index("guard !pinching else { return }", pan_start):view.index("@objc private func handleDoubleTap(")]
 ).replace("@objc private func ", "func ").replace("private func ", "func ")
@@ -187,13 +194,15 @@ final class UIRotationGestureRecognizer: Recognizer { var rotation = 0.0 }
 final class UIPinchGestureRecognizer: Recognizer { var scale = 1.0 }
 final class Controller {
     var isInteracting = false, interactive = true
+    var display = (scrollMount: Bool?.none, darkEdges: true)
     var onMapBrowsing: ((Bool) -> Void)?
 }
 struct Selection { func selectionChanged() {} }
 final class Coordinator {
     enum Pace { case full }
     let controller = Controller(), selection = Selection()
-    let mapSize = map
+    let mapSize = chart
+    let map = (width: Float(chart.width), height: Float(chart.height))
     var mtk: UIView? = UIView(), mapPan: UIPanGestureRecognizer?
     var panMotion = MapPanMotion(), gestureHandoff = GestureHandoff()
     var panning = false, pinching = false, rotating = false, pressing = false, pendingPurePan = false
@@ -203,7 +212,7 @@ final class Coordinator {
     var camera = MapCamera(centerX:800,centerY:450,scale:13).oriented(heading:0,pitch:MapCamera.tabletopPitch(at:13))
     var pendingCamera: MapCamera?, animation: MapCameraFlight?, link: Int?
     var gestureCamera: MapCamera { pendingCamera ?? camera }
-    var lastPinch = CGPoint.zero, scrollEdgeMargin = 12.0, landings = 0, reads = 0
+    var lastPinch = CGPoint.zero, landings = 0, reads = 0
     func stopMotion() { panMotion.stop(); animation = nil }
     func settleLabels(cameraOverride: MapCamera?) {
         if let cameraOverride { camera = cameraOverride }
@@ -280,6 +289,21 @@ interrupted.handleTurn(another)
 another.state = .cancelled
 interrupted.handleTurn(another)
 precondition(interrupted.landings == 1 && interrupted.animation == nil && !interrupted.isFlinging)
+// A pinch halves the scale while pinned against the left edge. Using the
+// previous scale's world margin would leave only half the screen clearance.
+let edge = Coordinator(), zoomOut = UIPinchGestureRecognizer()
+edge.camera = MapCamera(centerX:3, centerY:450, scale:13)
+edge.handlePinch(zoomOut)
+zoomOut.state = .changed
+zoomOut.scale = 0.5
+edge.handlePinch(zoomOut)
+let left = edge.gestureCamera.toScreen(x:0, y:450, viewport:viewport)
+precondition(abs(left.x - 156) < 1e-7 && edge.gestureCamera.scale == 6.5)
+zoomOut.state = .ended
+edge.handlePinch(zoomOut)
+precondition(edge.landings == 1 && edge.pendingCamera == nil)
+precondition(abs(edge.camera.toScreen(x:0, y:450, viewport:viewport).x - left.x) < 1e-7)
+print("PASS pinch at the left edge keeps 156pt at the new scale through lift-off")
 print("PASS production gesture callbacks, both recognizer orders, one deferred landing, pending heading, focus and cancellation")
 """
 

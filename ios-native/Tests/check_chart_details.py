@@ -35,6 +35,28 @@ precondition(mesh.count == 72 && mesh.allSatisfy { $0.site.w == -7 && hypot($0.s
 precondition(mesh.contains { $0.site.z == 0.16 } && mesh.allSatisfy { (0...0.16).contains($0.site.z) })
 print("PASS dry contiguous terrain, no ridge/green outliers, 24 sand triangles, eligible samples", density([6,6]))
 """
+palette = (ios/"Core/Sources/LieguojiCore/02_GeographyGIS/MapPalette.swift").read_text(encoding="utf8")
+ink = render("Ink.swift")
+assert "mix(float3(w.y),colours[o.nation].rgb,look.stateAlpha)" in ink
+assert "mapMineralDye(" in ink and "mapMineralDye(in.color.rgb, u)" in shader
+assert "MapPalette.srgbToLinear(color.r)" in ink and "setVertexBuffer(colours, offset: 0, index: 6)" in ink
+swift += "\nenum Dye {\n" + "\n".join(x for x in palette.splitlines() if any(
+    token in x for token in ("public static let stateAlpha:", "public static func heightGray(", "public static func srgbToLinear(", "public static func linearToSrgb("))) + """
+}
+var cases = 0
+for h in Int16(20)...100 {
+    let gray = Dye.heightGray(h)
+    for channel in 0...255 {
+        let value = Dye.srgbToLinear(Float(channel)/255)
+        let target = Dye.linearToSrgb(gray + (value-gray)*Dye.stateAlpha)
+        let mixed = gray*(1-Dye.stateAlpha) + value*Dye.stateAlpha
+        let actual: Float = mixed <= 0.0031308 ? 12.92*mixed : 1.055*powf(max(0,mixed),1/2.4)-0.055
+        precondition(abs(target-actual)<0.00001)
+        cases += 1
+    }
+}
+print("PASS height and sRGB channel mixing for political ink", cases)
+"""
 with tempfile.TemporaryDirectory(prefix="chart-") as tmp:
     main = Path(tmp)/"main.swift"
     out = Path(tmp)/("map.exe" if os.name == "nt" else "map")

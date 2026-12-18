@@ -33,15 +33,24 @@ struct InkPipelines {
     struct InkLook { float now; float reveal; float fade; float visible; float soft; float noise; float freq; float stateAlpha; float density; float nations; float2 pad; };
     struct InkCompositeOut {
         float4 position [[position]]; float2 world;
-        int nation [[flat]]; int owner [[flat]]; float gray [[flat]];
+        int nation [[flat]]; int owner [[flat]]; float3 pigment [[flat]];
         float shade; float3 terrain; float show; float fade; float amount;
     };
+    static float inkToSrgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
     vertex InkCompositeOut inkCompositeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* owners [[buffer(1)]],
                                               constant Uniforms& u [[buffer(2)]], const device float4* terrain [[buffer(3)]],
-                                              const device float4* ink [[buffer(4)]], constant InkLook& look [[buffer(5)]]) {
+                                              const device float4* ink [[buffer(4)]], constant InkLook& look [[buffer(5)]],
+                                              const device float4* colours [[buffer(6)]]) {
         InkCompositeOut o; o.world = positions[id]; o.position = clip(o.world, u, float2(0.0));
-        float4 w = owners[id]; o.owner = w.w > 0.5 ? int(w.x + 0.5) : -1; o.gray = w.y; o.shade = w.z; o.terrain = terrain[id].rgb;
+        float4 w = owners[id]; o.owner = w.w > 0.5 ? int(w.x + 0.5) : -1; o.shade = w.z; o.terrain = terrain[id].rgb;
         float4 k = ink[id]; o.nation = k.x > -0.5 ? int(k.x + 0.5) : -1;
+        // Identical to MapPalette.cellColor: the cell owns a single elevation
+        // and attacker, while terrain lighting interpolates across its vertices.
+        o.pigment = float3(0.0);
+        if (o.nation >= 0 && o.nation != o.owner && float(o.nation) < look.nations) {
+            float3 lin = mix(float3(w.y),colours[o.nation].rgb,look.stateAlpha);
+            o.pigment = float3(inkToSrgb(lin.r), inkToSrgb(lin.g), inkToSrgb(lin.b));
+        }
         // 先算顶点的墨量再插值，让持续留墨的顶点和正在退墨的顶点平滑相接。
         o.show = clamp((min(look.now, k.z) - k.y) / max(look.reveal, 1e-4), 0.0, 1.0);
         float fade = 1.0 - clamp((look.now - k.z) / max(look.fade, 1e-4), 0.0, 1.0);
@@ -49,9 +58,7 @@ struct InkPipelines {
         o.amount = k.w * o.show * fade;
         return o;
     }
-    static float inkToLinear(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
-    static float inkToSrgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
-    fragment float4 inkCompositeFragment(InkCompositeOut in [[stage_in]], constant InkLook& k [[buffer(0)]], const device float4* colours [[buffer(1)]]) {
+    fragment float4 inkCompositeFragment(InkCompositeOut in [[stage_in]], constant InkLook& k [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
         if (in.nation < 0 || in.owner < 0 || in.nation == in.owner || float(in.nation) >= k.nations) discard_fragment();
         float show = smoothstep(0.0, 1.0, in.show);
         float fade = smoothstep(0.0, 1.0, in.fade);
@@ -76,20 +83,11 @@ struct InkPipelines {
         float outAlpha = clamp((reached * (0.86 + 0.14 * show) * fade + waterRim * 0.12) * intensity, 0.0, 1.0);
         if (outAlpha < 0.004) discard_fragment();
         // 取进攻方真实国色调制宣纸彩墨，退墨后露出原属国与山川底色。
-        float3 e = colours[in.nation].rgb;
-        float3 lin = float3(inkToLinear(e.r), inkToLinear(e.g), inkToLinear(e.b));
-        lin = mix(float3(in.gray), lin, min(0.97, max(0.84, k.stateAlpha * 1.24)));
-        float3 col = float3(inkToSrgb(lin.r), inkToSrgb(lin.g), inkToSrgb(lin.b));
-        float luma = dot(col, float3(0.299, 0.587, 0.114));
-        col = clamp(mix(float3(luma), col, 1.30), 0.0, 1.0);
-        float paleDrop = smoothstep(0.74, 0.96, luma);
-        col = mix(col, col * float3(0.76, 0.74, 0.72), paleDrop * 0.55);
-        float darkLift = 1.0 - smoothstep(0.06, 0.22, luma);
-        float3 lifted = max(col, col * 1.45 + float3(0.055, 0.052, 0.058));
-        col = mix(col, lifted, darkLift * 0.65);
-        col = mix(in.terrain, col, max(0.86, k.density));
-        col = min(float3(1.0), col * in.shade);
-        outAlpha = clamp(outAlpha * mix(0.76, 0.94, reached * show * fade), 0.0, 0.95);
+        float3 base = mix(in.terrain, in.pigment, k.density);
+        float3 col = float3(mapMineralDye(min(float3(1.0),base * in.shade), u));
+        col *= studioLight(in.world / max(float2(u.mapWidth, u.mapHeight),float2(1.0)),u.lighting*0.90);
+        // Distinguish a wet advance by its edge, not by shifting the whole hue.
+        outAlpha *= mix(0.70, 0.91, reached * show * fade);
         // 与 revealFragment 一致的初湿墨沉 + 湿锋蓄墨深环（front = reached * (1 - reached) * 4.0）
         float fresh = clamp(1.0 - max(0.0, level - thresh) * 4.2, 0.0, 1.0) * reached * (1.0 - show * 0.45) * fade;
         float front = reached * (1.0 - reached) * 4.0;
@@ -97,7 +95,7 @@ struct InkPipelines {
         inkCol = mix(inkCol, inkCol * 0.60, front * (0.64 * fade + 0.20 * retreat));
         // 回染收水时泛出淡淡宣纸润白水际
         inkCol += float3(0.04 * front * retreat);
-        float3 haloCol = mix(col * 0.95, in.terrain * in.shade, 0.30);
+        float3 haloCol = mix(col * 0.95, in.terrain * in.shade * u.landTint.rgb, 0.30);
         float3 finalCol = mix(haloCol, inkCol, clamp(reached / max(outAlpha, 1e-4), 0.0, 1.0));
         return float4(clamp(finalCol, 0.0, 1.0), outAlpha);
     }
@@ -312,7 +310,9 @@ extension MapRenderer {
     private func rebuildInkColours(_ palette: [RGB]) {
         guard let ink else { return }
         guard ink.colours == nil || ink.colourValues != palette else { return }
-        var colours: [Float] = palette.flatMap { color -> [Float] in [color.r, color.g, color.b, 1] }
+        var colours: [Float] = palette.flatMap { color -> [Float] in
+            [MapPalette.srgbToLinear(color.r), MapPalette.srgbToLinear(color.g), MapPalette.srgbToLinear(color.b), 1]
+         }
         if colours.isEmpty { colours = [0.6, 0.6, 0.6, 1] }
         ink.colours = device.makeBuffer(bytes: colours, length: colours.count * 4, options: .storageModeShared)
         ink.colourValues = palette
@@ -352,7 +352,8 @@ extension MapRenderer {
         encoder.setVertexBuffer(data, offset: 0, index: 4)
         encoder.setVertexBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 5)
         encoder.setFragmentBytes(&look, length: MemoryLayout<InkField.Look>.stride, index: 0)
-        encoder.setFragmentBuffer(colours, offset: 0, index: 1)
+        encoder.setVertexBuffer(colours, offset: 0, index: 6)
+        encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 2)
         if let count = ink.sparseCount {
             guard count > 0, let sparse = ink.sparseIndices.buffer else { return }
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint32,

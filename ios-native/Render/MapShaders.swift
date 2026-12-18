@@ -966,9 +966,8 @@ extension MapRenderer {
 
     static float2 waterShore(float alpha, float mode);
 
-    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
-                                 texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]], texture2d<float> coastAtlas [[texture(11)]]) {
-        half3 rgb = half3(in.color.rgb * u.landTint.rgb);
+    static half3 mapMineralDye(float3 pigment, constant Uniforms& u) {
+        half3 rgb = half3(pigment * u.landTint.rgb);
         half lum = dot(rgb, half3(0.299h, 0.587h, 0.114h));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
         if (u.pad2 < 1.0) {
@@ -977,6 +976,13 @@ extension MapRenderer {
             half3 warmGray = half3(lum * 1.022h, lum * 0.996h, lum * 0.944h);
             rgb = mix(rgb, warmGray, soften * half(1.0 - u.pad2));
         }
+        return rgb;
+    }
+
+    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
+                                 texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]], texture2d<float> coastAtlas [[texture(11)]]) {
+        half3 rgb = mapMineralDye(in.color.rgb, u);
+        half lum = dot(rgb, half3(0.299h, 0.587h, 0.114h));
         float4 weather = localWeather(in.world, u, field);
         float seasonal = u.seasonWeights.x * u.lighting;
         float2 mapUV = in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight));

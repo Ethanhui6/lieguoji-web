@@ -44,7 +44,7 @@ enum InkContrastPolicy {
         )
     }
 
-    /// Mirrors `inkCompositeFragment` (`Ink.swift`) and `MarchInk.resolvePigment` (`MapRenderer.swift`):
+    /// Mirrors short-lived contact marks in `MarchInk.resolvePigment` (`MapRenderer.swift`):
     /// preserves true attacker hue while preventing ultra-pale nations from vanishing on paper
     /// and ultra-dark nations from crushing into featureless black.
     static func guardedAttackerPigment(_ raw: SIMD3<Float>) -> SIMD3<Float> {

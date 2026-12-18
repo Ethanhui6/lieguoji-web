@@ -1325,9 +1325,33 @@ func testFolio() {
                 let leaf = paper(pose)
                 let margin = Paper.margin(width: w, height: h, scale: pose.scale, viewport: vp, decorated: true)
                 precondition(leaf.x >= 0 && leaf.y >= 0 && leaf.z >= 0 && leaf.z <= last && last - leaf.z < 0.01)
-                precondition(margin * pose.scale <= 15.501)
-                if i >= 345 { precondition(leaf == .zero && margin == 0) }
+                let room = min(176, min(vp.width, vp.height) * 0.4)
+                precondition(margin >= 0 && margin * pose.scale <= room + 0.001)
+                if i >= 345 { precondition(leaf == .zero && abs(margin * pose.scale - room) < 0.001) }
                 last = leaf.z
+            }
+            precondition(Paper.margin(width:w, height:h, scale:0, viewport:vp, decorated:true) == 0)
+            for decorated in [false, true] {
+                for close in [6.0, 12, 34] {
+                    let zoom = min(close, MapCamera.scaleBounds(map: shape, viewport: vp).upperBound)
+                    let margin = Paper.margin(width:w, height:h, scale:zoom, viewport:vp, decorated:decorated)
+                    for x in [0.0,shape.width] {
+                        for y in [0.0,shape.height] {
+                            let request = MapCamera(centerX:x, centerY:y, scale:zoom)
+                                .oriented(heading:0, pitch:MapCamera.tabletopPitch(at:zoom))
+                            let corner = request.clamped(map:shape, viewport:vp, margin:margin)
+                            let p = corner.toScreen(x:x, y:y, viewport:vp)
+                            precondition(min(p.x, vp.width-p.x, p.y, vp.height-p.y) >= 96)
+                            precondition(corner == corner.clamped(map:shape, viewport:vp, margin:margin))
+                            let w0 = corner.toWorld(x:p.x, y:p.y, viewport:vp)
+                            precondition(hypot(w0.x-x,w0.y-y) < 1e-6)
+                        }
+                    }
+                    let r = Double(Paper.rollerWidth(chart:SIMD2(w,h)*Float(zoom)))
+                    let anchor = Paper.zoomAnchor(x:-r/zoom, y:0, width:w, height:h, scale:zoom, decorated:decorated)
+                    precondition(decorated ? anchor == .zero : anchor == nil)
+                    precondition(Paper.zoomAnchor(x:-(r+12)/zoom, y:0, width:w, height:h, scale:zoom, decorated:decorated) == nil)
+                }
             }
             for pose in [fit, fit.oriented(heading: 0.63, pitch: 0.55).panned(dx: 11, dy: -9)] {
                 let leaf = paper(pose)
@@ -1351,7 +1375,7 @@ func testFolio() {
             precondition(Paper.bands(width: .nan, height: h, camera: fit, viewport: screen, decorated: true) == .zero)
         }
     }
-    print("PASS 6400 folio zoom samples, portrait/landscape, tilted corners and paper hit exclusion")
+    print("PASS 6400 folio zoom samples, 384 corner landings, roller double taps and paper hit exclusion")
 }
 testFolio()
 testUpdates()

@@ -1073,12 +1073,22 @@ struct MapView: UIViewRepresentable {
                                              width: map.width, height: map.height) else { return nil }
             return (origin.world.x, origin.world.y)
         }
+        private func zoomAnchor(at point: CGPoint) -> CGPoint? {
+            guard let press = MapPressAnchor(screen: point, camera: camera, viewport: viewport),
+                  let anchor = ScrollMountLayout.zoomAnchor(x: press.world.x, y: press.world.y,
+                      width: map.width, height: map.height, scale: camera.scale,
+                      decorated: controller.display.scrollMount ?? controller.display.darkEdges) else { return nil }
+            let p = camera.toScreen(x: anchor.x, y: anchor.y, viewport: viewport)
+            return CGPoint(x: p.x, y: p.y)
+        }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             // Continuous camera gestures can span the two blank leaves on a
             // portrait phone. Editing and picking must start on the actual map.
             let editing = g is UIPanGestureRecognizer &&
                 (controller.terrainBrush || controller.paintNation != nil || controller.boxSelecting)
-            if editing || g is UITapGestureRecognizer || g is UIRotationGestureRecognizer {
+            if let tap = g as? UITapGestureRecognizer, tap.numberOfTapsRequired == 2 {
+                guard let mtk, zoomAnchor(at: touch.location(in: mtk)) != nil else { return false }
+            } else if editing || g is UITapGestureRecognizer || g is UIRotationGestureRecognizer {
                 guard let mtk, chartPoint(at: touch.location(in: mtk)) != nil else { return false }
             }
             if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
@@ -1823,7 +1833,7 @@ struct MapView: UIViewRepresentable {
                 }
                 atUnrollFloor = hitFloor
                 sampleGesture()
-                pendingCamera = nextCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+                pendingCamera = nextCam.clamped(map: mapSize, viewport: viewport, margin: pageMargin(at: nextCam.scale))
                 pendingPurePan = false
                 g.scale = 1; lastPinch = p
                 wakeForGesture()
@@ -1840,8 +1850,7 @@ struct MapView: UIViewRepresentable {
         }
         @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }
-            let p = g.location(in: mtk)
-            guard chartPoint(at: p) != nil else { return }
+            guard let p = zoomAnchor(at: g.location(in: mtk)) else { return }
             impact.impactOccurred()
             zoom(by: 2, around: p)
         }

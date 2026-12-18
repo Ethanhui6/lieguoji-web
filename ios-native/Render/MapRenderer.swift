@@ -157,14 +157,31 @@ struct ScrollMountLayout {
         return SIMD4(max(rim, space.x - inset), max(rim, space.y - inset), decorated ? show : 0, show)
     }
 
-    /// The previous fixed world margin could reveal 884 points of desk at 34x.
-    /// Keep the pan allowance small in screen points and retire it close up.
+    /// Leave room to examine the edges past the HUD. Keep the allowance in
+    /// screen points so deep zoom never exposes a whole viewport of desk.
     static func margin(width: Float, height: Float, scale: Double, viewport: (width: Double, height: Double),
                        decorated: Bool) -> Double {
         let show = visibility(width: width, height: height, scale: Float(scale),
                               viewport: SIMD2(Float(viewport.width), Float(viewport.height)))
-        guard show > 0 else { return 0 }
-        return min(decorated ? 26 : 12, Double(show) * (decorated ? 15.5 : 8) / scale)
+        guard width.isFinite, height.isFinite, scale.isFinite, viewport.width.isFinite,
+              viewport.height.isFinite, min(width, height) > 0, min(viewport.width, viewport.height, scale) > 0 else { return 0 }
+        let framed = min((decorated ? 26.0 : 12.0) * scale, decorated ? 15.5 : 8.0)
+        let room = min(176, min(viewport.width, viewport.height) * 0.40)
+        return (framed * Double(show) + room * (1 - Double(show))) / scale
+    }
+
+    /// A double tap on a roller targets the nearest edge. Blank backing
+    /// remains inert, and single taps/commands always require real map land or water.
+    static func zoomAnchor(x: Double, y: Double, width: Float, height: Float,
+                           scale: Double, decorated: Bool) -> SIMD2<Double>? {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, scale.isFinite,
+              min(width, height) > 0, scale > 0 else { return nil }
+        let edge = SIMD2(min(Double(width), max(0, x)), min(Double(height), max(0, y)))
+        if contains(x: x, y: y, width: width, height: height) { return edge }
+        guard decorated else { return nil }
+        let r = Double(rollerWidth(chart: SIMD2(width, height) * Float(scale)))
+        guard abs(x - edge.x) * scale <= r + 6, abs(y - edge.y) * scale <= r * 0.95 + 6 else { return nil }
+        return edge
     }
 
     static func contains(x: Double, y: Double, width: Float, height: Float) -> Bool {

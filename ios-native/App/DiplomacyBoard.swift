@@ -487,7 +487,14 @@ struct DiplomacyBoard: View {
                             openWars: openWars,
                             openChronicle: { openChronicle(r.id) },
                             onAction: { actionKind in
-                                guard !busy, targetsAlive([r.id], in: scope) else { return }
+                                guard !busy else { return }
+                                guard targetsAlive([r.id], in: scope) else {
+                                    if isScopeCurrent(scope) {
+                                        flash = "所选国家状态已变动，请核对最新邦交"
+                                        GameFeel.shared.notify(.error)
+                                    }
+                                    return
+                                }
                                 if actionKind == "war" {
                                     warConfirmTarget = r.id
                                 } else {

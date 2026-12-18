@@ -36,6 +36,7 @@ struct EnvoyTermsProbe {
         }
         precondition(threat.unavailable(peace) == nil && threat.dangerous)
         precondition(terms("peace").unavailable(war) == nil && terms("peace").unavailable(peace) != nil)
+        precondition(terms("peace").effect.contains("不割地、不赔款"))
         precondition(terms("alliance").unavailable(facts(ally: true)) != nil)
         precondition(terms("unknown").unavailable(peace) != nil)
         print("Envoy terms passed: 5 treaties, renewal, 2 covert costs, marriage, gifts, ultimatum, alliance and peace")

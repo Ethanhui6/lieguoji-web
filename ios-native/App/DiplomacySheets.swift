@@ -358,6 +358,13 @@ struct DiplomacySheet: View {
                 .presentationBackground { MemorialPaper() }
                 .presentationCornerRadius(Theme.Control.cornerSheet)
             }
+            .onReceive(NotificationCenter.default.publisher(for: ShotTour.inspectEnvoy)) { event in
+                guard ShotTour.on, event.object as? GameModel === model, tab == "board",
+                      draft == nil, warReview == nil, pair.source >= 0, pair.target >= 0 else { return }
+                draft = EnvoyTerms(world: worldKey.id, epoch: worldKey.epoch, source: pair.source,
+                                   target: pair.target, kind: "gift", sourceID: state.nations[pair.source].id,
+                                   targetID: state.nations[pair.target].id)
+            }
             .sheet(item: $warReview) { terms in
                 WarCompareSheet(model: model, attacker: terms.source, defender: terms.target, onConfirm: {
                     guard warReview?.id == terms.id, terms.world == model.worldID,

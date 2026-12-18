@@ -90,7 +90,7 @@ struct EnvoyTerms: Identifiable, Equatable {
             default: return "索取十年岁币，每月收取对方岁入的 8%。"
             }
         case "alliance": return r.atWar ? "先结束双方敌对战事，再缔结同盟。" : "缔结军事同盟。"
-        case "peace": return "结束双方当前的交战。"
+        case "peace": return "结束一场双方对立的战争。"
         default: return ""
         }
     }
@@ -107,7 +107,7 @@ struct EnvoyTerms: Identifiable, Equatable {
         case "covert":
             return (covert == "fundRebels" ? "削弱对方国运，可能引发叛乱。" : "挑拨世家与王室的关系。") + "一旦败露，两国交恶。"
         case "alliance": return "今后按盟约参战，不追加入盟前的战争。已有的联盟可能合并。"
-        case "peace": return "停战条件由当前战局决定，签订后不能撤回。"
+        case "peace": return "按现有疆界停战，不割地、不赔款。签订后不能撤回。"
         default: return ""
         }
     }

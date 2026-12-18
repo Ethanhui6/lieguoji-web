@@ -71,6 +71,12 @@ private struct EnvoyHeading: View {
 }
 
 extension EnvoyTerms {
+    func matches(_ state: GameState) -> Bool {
+        state.nations.indices.contains(source) && state.nations.indices.contains(target) && source != target
+            && state.nations[source].id == sourceID && state.nations[target].id == targetID
+            && state.nations[source].alive && state.nations[target].alive
+    }
+
     func relations(treasury: Double, atWar: Bool, info: DiplomacyOverview?) -> Relations {
         Relations(treasury: treasury, atWar: atWar, allied: info?.allies.contains(target) == true,
                   subject: info?.overlord != nil, ownsTarget: info?.vassals.contains(target) == true,
@@ -115,9 +121,7 @@ struct EnvoyReview: View {
 
     private func facts(in state: GameState) -> EnvoyTerms.Relations? {
         let a = terms.source, b = terms.target
-        guard current, state.nations.indices.contains(a), state.nations.indices.contains(b),
-              state.nations[a].id == terms.sourceID, state.nations[b].id == terms.targetID,
-              state.nations[a].alive, state.nations[b].alive else { return nil }
+        guard current, terms.matches(state) else { return nil }
         let war = state.wars.contains { WarParticipants($0, nationCount: state.nations.count).opposed(a, b) }
         return terms.relations(treasury: state.nations[a].gold, atWar: war, info: info)
     }
@@ -137,6 +141,10 @@ struct EnvoyReview: View {
                                 .font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
                         EnvoyClauses(terms: terms, facts: details)
+                            .onAppear { if ShotTour.on { ShotTour.visibleEnvoy = terms.id } }
+                            .onDisappear {
+                                if ShotTour.on && ShotTour.visibleEnvoy == terms.id { ShotTour.visibleEnvoy = nil }
+                            }
                         if let error { Text(error).font(Theme.label).foregroundStyle(Theme.seal) }
                         SealButton(title: "确认" + terms.title, busy: sending,
                                    disabled: terms.unavailable(details) != nil, destructive: terms.dangerous) {
@@ -174,22 +182,27 @@ struct EnvoyReview: View {
             defer { sending = false }
             guard let state = model.state, let live = facts(in: state), terms.unavailable(live) == nil else { return }
             let a = terms.source, b = terms.target
-            let result: String?
+            let reply: (ok: Bool, reason: String, state: Data?)
             switch terms.kind {
-            case "peace": result = await model.makePeace(a, b)
-            case "alliance": result = await model.alliance(a, with: b)
-            case "gift": result = await model.gift(a, to: b, gold: terms.gold)
-            case "ultimatum": result = await model.sendUltimatum(a, to: b, demand: terms.demand)
-            case "covert": result = await model.covertAction(a, target: b, kind: terms.covert)
-            default: result = await model.treaty(a, b, years: terms.duration, kind: terms.kind)
+            case "peace": reply = await model.native.politics(declare: false, a, b)
+            case "alliance": reply = await model.native.alliance(a, with: b)
+            case "gift": reply = await model.native.gift(a, to: b, gold: terms.gold)
+            case "ultimatum":
+                reply = await model.native.edit("sendUltimatum", ["from": a, "to": b, "demand": terms.demand])
+            case "covert":
+                reply = await model.native.edit("covertAction", ["from": a, "target": b, "kind": terms.covert])
+            default: reply = await model.native.treaty(a, b, years: terms.duration, kind: terms.kind)
             }
+            // Apply the acknowledged state even if the player has already closed this page.
+            guard model.worldID == terms.world, model.worldEpoch == terms.epoch else { return }
+            let refusal = await model.finish(reply)
             guard current else { return }
-            if let result {
-                error = result
+            if let refusal {
+                error = refusal
                 GameFeel.shared.notify(.error)
             } else {
                 selected = nil
-                say(terms.title + "已送达")
+                say(reply.reason.isEmpty ? terms.title + "已送达" : reply.reason)
                 GameFeel.shared.notify(.success)
             }
         }

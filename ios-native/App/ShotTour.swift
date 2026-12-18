@@ -63,6 +63,8 @@ enum ShotTour {
     @MainActor static var receivedOrders: Int?
     @MainActor static var inspectingRecord = false
     @MainActor static var inspectingPlace = false
+    static let inspectEnvoy = Notification.Name("Lieguoji.tour.inspectEnvoy")
+    @MainActor static var visibleEnvoy: UUID?
 
     /// Waits until the workflow has taken the screenshot `name` (or a minute has passed).
     @MainActor static func shoot(_ name: String) async {
@@ -753,6 +755,24 @@ enum ShotTour {
         for (name, panel) in panels {
             if case .army = panel, model.state?.armies.isEmpty ?? true { continue }
             show(panel); await wait(1.4); await shoot(name)
+            if case .diplomacy = panel {
+                // Exercise the same draft as a gift from the list. No dispatch.
+                visibleEnvoy = nil
+                let world = model.worldID
+                NotificationCenter.default.post(name: inspectEnvoy, object: model)
+                for _ in 0..<25 {
+                    if visibleEnvoy != nil || Task.isCancelled { break }
+                    await wait(0.2)
+                }
+                if let id = visibleEnvoy {
+                    await wait(0.55)
+                    if visibleEnvoy == id, model.worldID == world {
+                        _ = await requestShot("14a-envoy", optional: true)
+                    }
+                }
+                show(nil)
+                await wait(0.7)
+            }
         }
         await inspectAtlas(model, show: show)
         MilitarySheet.tourFilter = "navy"

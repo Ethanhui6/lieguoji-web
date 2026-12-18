@@ -231,6 +231,8 @@ struct WarCompareSheet: View {
     let onConfirm: () -> Void
     let onCancel: () -> Void
     @State private var data: WarCompareData?
+    @State private var failed = false
+    @State private var attempt = 0
 
     var body: some View {
         ScrollView {
@@ -354,14 +356,25 @@ struct WarCompareSheet: View {
                     .buttonStyle(.giltStandard)
                     .padding(.horizontal, Theme.Layout.pageInset)
                 } else {
-                    PanelPending(failed: false, busy: true) { Task { data = await model.warCompare(attacker: attacker, defender: defender) } }
+                    PanelPending(failed: failed, reason: "未能取得双方军情，请重试或暂缓用兵。", busy: !failed) {
+                        attempt &+= 1
+                    }
+                    Button(action: onCancel) { SecondaryLabel(title: "暂缓用兵", symbol: "xmark") }
+                        .buttonStyle(.giltStandard)
+                        .padding(.horizontal, Theme.Layout.pageInset)
                 }
             }
             .padding(.bottom, 32)
         }
         .scrollContentBackground(.hidden)
         .ignoresSafeArea(.container, edges: .bottom)
-        .task { data = await model.warCompare(attacker: attacker, defender: defender) }
+        .task(id: attempt) {
+            failed = false
+            let report = await model.warCompare(attacker: attacker, defender: defender)
+            guard !Task.isCancelled else { return }
+            data = report
+            failed = report == nil
+        }
     }
 
     private func compareRow(_ label: String, _ left: String, _ right: String, leftWins: Bool) -> some View {

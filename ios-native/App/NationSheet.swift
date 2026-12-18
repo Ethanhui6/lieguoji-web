@@ -48,6 +48,7 @@ struct NationSheet: View {
     @State private var cultureChoice = ""
     @State private var pactYears = 10
     @State private var giftText = "500"
+    @State private var nationDraft: EnvoyTerms?
     @State private var cedeProvince = -1
     @State private var religionChoice = ""
     private typealias DateMark = NationPageRead.DateMark
@@ -193,13 +194,27 @@ struct NationSheet: View {
         case pact = "互不侵犯条约", marriage = "王室联姻", trade = "通商协定", defense = "共同防御条约"
         case gift = "赠送金帛", cede = "割让州郡", ultimatum = "发出最后通牒", covert = "谍报暗动", coalition = "反霸权包围网"
         var id: String { rawValue }
+        var envoyKind: String? {
+            switch self {
+            case .war: return "war"
+            case .pact: return "pact"
+            case .marriage: return "marriage"
+            case .alliance: return "alliance"
+            case .trade: return "trade"
+            case .defense: return "defense"
+            case .gift: return "gift"
+            case .ultimatum: return "ultimatum"
+            case .covert: return "covert"
+            case .annex, .vassal, .coalition, .cede: return nil
+            }
+        }
         var prompt: String {
             switch self {
             case .war: return "选择目标国家"; case .alliance: return "选择结盟国家"; case .vassal: return "选择成为附庸的国家"; case .annex: return "选择被吞并的国家（全部领土并入本国）"
-            case .pact: return "选择缔约国家与年限，期内双方不会相互宣战"; case .marriage: return "两国王室联姻（礼聘 150 金），十年免战并互留王位宣称"
+            case .pact: return "选择缔约国家与年限，期内双方不会相互宣战"; case .marriage: return "两国王室联姻，国库足额时拨礼金 150 金，十年免战并互留王位宣称"
             case .trade: return "双方互开商埠，每月财政各额外增收 6%"; case .defense: return "任一方遇袭时，缔约伙伴自动出兵协防"
             case .gift: return "选择受赠国家与金额（大幅提升双边好感）"; case .cede: return "选择割让的州郡与接收国家"
-            case .ultimatum: return "以兵压境迫使对方割地、纳贡或称臣；拒绝则当场宣战！"
+            case .ultimatum: return "要求对方割地、纳贡或称臣，遭拒时可能立即开战。"
             case .covert: return "暗中资助敌国叛军或离间其朝堂世家（有败露风险）"
             case .coalition: return "选择要联手遏制的霸主，号召对其敌视的诸国签署共同防御"
             }
@@ -3610,29 +3625,9 @@ struct NationSheet: View {
                     }
                     Divider2()
                     Button {
-                        let t = target, years = pactYears, gold = Double(giftText) ?? 0, province = cedeProvince
-                        let dem = ultimatumDemand, cov = covertKind; editor = nil
-                        Task { await run {
-                            switch pick {
-                            case .war: return await model.declareWar(nation, on: t)
-                            case .alliance: return await model.alliance(nation, with: t)
-                            case .vassal: return await model.makeVassal(t, of: nation)
-                            case .annex: return await model.annex(t, by: nation)
-                            case .pact: return await model.treaty(nation, t, years: years, kind: "pact")
-                            case .trade: return await model.treaty(nation, t, years: years, kind: "trade")
-                            case .defense: return await model.treaty(nation, t, years: years, kind: "defense")
-                            case .marriage: return await model.treaty(nation, t, years: 10, kind: "marriage")
-                            case .gift: return await model.gift(nation, to: t, gold: gold)
-                            case .ultimatum: return await model.sendUltimatum(nation, to: t, demand: dem)
-                            case .covert: return await model.covertAction(nation, target: t, kind: cov)
-                            case .coalition: return await model.formCoalition(nation, against: t)
-                            case .cede:
-                                if province < 0 { return "请选择要割让的州郡" }
-                                return await model.grant(province: province, to: t)
-                            }
-                        } }
+                        prepareDiplomacy(pick)
                     } label: {
-                        GameActionLabel(title: "确认\(pick.rawValue)", symbol: pick.icon).font(Theme.section).frame(maxWidth: .infinity).padding(.vertical, 13)
+                        GameActionLabel(title: (pick.envoyKind == nil ? "确认" : "核对") + pick.rawValue, symbol: pick.icon).font(Theme.section).frame(maxWidth: .infinity).padding(.vertical, 13)
                             .foregroundStyle(target < 0 ? Theme.ink2 : pick.hostile ? Theme.seal : Theme.jade)
                     }
                     .buttonStyle(.giltRow).disabled(target < 0)
@@ -3641,6 +3636,57 @@ struct NationSheet: View {
             }
             .padding(.bottom, 24)
         }
+        .sheet(item: $nationDraft) { terms in
+            Group {
+                if terms.kind == "war" {
+                    WarCompareSheet(model: model, attacker: terms.source, defender: terms.target, onConfirm: {
+                        guard nationDraft?.id == terms.id, model.worldID == terms.world,
+                              model.worldEpoch == terms.epoch, let live = model.state,
+                              terms.matches(live) else { nationDraft = nil; return }
+                        nationDraft = nil
+                        editor = nil
+                        Task { @MainActor in
+                            guard model.worldID == terms.world, model.worldEpoch == terms.epoch,
+                                  let latest = model.state, terms.matches(latest) else { return }
+                            await run { await model.declareWar(terms.source, on: terms.target) }
+                        }
+                    }, onCancel: { nationDraft = nil })
+                } else {
+                    EnvoyReview(model: model, terms: terms, selected: $nationDraft, say: { outcome in
+                        editor = nil
+                        flash = outcome
+                        refreshNonce &+= 1
+                    })
+                }
+            }
+            .presentationDetents([.medium, .fraction(0.89)])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+        }
+    }
+
+    private func prepareDiplomacy(_ pick: Pick) {
+        let t = target, province = cedeProvince
+        guard let live = model.state, live.nations.indices.contains(nation), live.nations.indices.contains(t),
+              live.nations[nation].alive, live.nations[t].alive, t != nation else { return }
+        if let kind = pick.envoyKind {
+            nationDraft = EnvoyTerms(world: model.worldID, epoch: model.worldEpoch, source: nation, target: t,
+                                     kind: kind, sourceID: live.nations[nation].id, targetID: live.nations[t].id,
+                                     years: pactYears, gold: Double(giftText) ?? 0, demand: ultimatumDemand, covert: covertKind)
+            return
+        }
+        editor = nil
+        Task { await run {
+            switch pick {
+            case .vassal: return await model.makeVassal(t, of: nation)
+            case .annex: return await model.annex(t, by: nation)
+            case .coalition: return await model.formCoalition(nation, against: t)
+            case .cede:
+                if province < 0 { return "请选择要割让的州郡" }
+                return await model.grant(province: province, to: t)
+            default: return "请重新选择外交行动。"
+            }
+        } }
     }
     /// Runs a command; a refusal shows its reason, a success the chronicle line.
     /// Runs a state-level order; a failure says why, a success says `success` (or the newest chronicle line).

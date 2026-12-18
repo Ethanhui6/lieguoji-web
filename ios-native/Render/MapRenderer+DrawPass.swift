@@ -853,8 +853,7 @@ extension MapRenderer {
 
             // 6.5. v14.0.0/v20.0.0 纯 Metal 都城/城名 + 120Hz 零延迟军牌兵力条（移除已弃用的每帧 160 军团 armyObstacles 投影空循环）
             if let ml = metalLabels {
-                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size,
-                              showSummits: chart && (mode == .terrain || (mode == .political && viewKey.isEmpty)))
+                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
                 if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(mapIconPoints)
                     let policy = TroopBadgePolicy(width: Double(size.width), height: Double(size.height),

@@ -273,9 +273,6 @@ final class MetalLabelRenderer {
     private var geoDetailGlyphs: [String: (entries: [GlyphEntry], totalAdv: Float)] = [:]
     private var geoTextGrid = MapLODLayout.SpatialGrid(cellSize: 64)
     private var macroOpacity: Float = 1
-    private var summitSource: (elevation: [Int16], sites: [Float], edges: [WorldMap.Edge])?
-    private var summitCancellation: CancellationFlag?
-    private var terrainLabels = MetalLabelTerrain()
     /// 后台山川水系标注就绪回调（可选供 MapRenderer 在静止画面主动触发一帧刷新）
     var onGeoLabelsReady: (() -> Void)? = nil
     /// 仅在地标批次重建后接收已上传的实例。平移和缩放不回读 Metal 缓冲区。
@@ -356,7 +353,7 @@ final class MetalLabelRenderer {
         let basis: SIMD4<Float>
         let cx, cy, scale, width, height, iconScale, nameScale, reveal: Float
         let selection: Int?
-        let names, icons, summits: Bool
+        let names, icons: Bool
         let layout: MapLODLayout.NationLabelLayout
         let density: MapLODLayout.LegendDensity
         let lod: MapLODLayout.ZoomLOD
@@ -510,17 +507,13 @@ final class MetalLabelRenderer {
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
         // v16.0.0/v39.1.9：预热数字、兵力/舰队军情前缀及 AI 战术调试视图字形，运行中零 CoreText 阻塞与零图集重建
-        for ch in "0123456789.×万千亿+-·[]T: 合艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打△" { _ = ensureGlyph(ch) }
+        for ch in "0123456789.×万千亿+-·[]T: 合艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
     }
 
     // MARK: - World Setup (Viewport-Independent!)
 
     func setWorld(map: WorldMap, fullNames: Bool, animated: Bool) {
         clearTroopBadges()
-        summitCancellation?.cancel()
-        summitCancellation = nil
-        terrainLabels = MetalLabelTerrain()
-        summitSource = (map.elevation, map.sites, map.edges)
         cityFrame = nil
         self.fullNames = fullNames
         let newProjection = map.meta.regionalMapRegion.flatMap { RegionalProjection(region: $0) }
@@ -537,24 +530,6 @@ final class MetalLabelRenderer {
         setNations(map: map, animated: animated)
         setCities(map: map)
         scheduleRegionalGeoFeatures()
-    }
-
-    private func prepareSummitsIfNeeded() {
-        guard let source = summitSource else { return }
-        summitSource = nil
-        let token = CancellationFlag()
-        summitCancellation = token
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let labels = MetalLabelTerrain(elevation: source.elevation, sites: source.sites, edges: source.edges,
-                cells: { (Int($0.a), Int($0.b)) }, cancelled: { token.isCancelled }) else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.summitCancellation === token else { return }
-                self.summitCancellation = nil
-                self.terrainLabels = labels
-                self.cityFrame = nil
-                if !labels.isEmpty { self.onGeoLabelsReady?() }
-            }
-        }
     }
 
     /// v42.1.8 按推演纪年更新历史山川水系名（可选接口；离主线程一次性准备并按年缓存）
@@ -1810,7 +1785,6 @@ final class MetalLabelRenderer {
         uniforms: inout MapRenderer.Uniforms,
         camera: MapCamera,
         viewport: CGSize,
-        showSummits: Bool = false,
         armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
         // Only a successful submission during this frame can obscure regional names.
@@ -1818,10 +1792,8 @@ final class MetalLabelRenderer {
         siegeMarkerFrame = nil
         cityNeedsFrame = false
         let hasCities = (showCities || showIcons) && !cityItems.isEmpty
-        let summits = showSummits && showCities && legendDensity != .minimal && camera.scale > 5.5
-        if summits { prepareSummitsIfNeeded() }
         let hasRegional = portraitOverview.showsRegionalNames && ((!macroInk.isEmpty && bakedGeoBuffer != nil) ||
-            (showCities && preparedRegionalFeatures?.detail.isEmpty == false) || (summits && !terrainLabels.isEmpty))
+            (showCities && preparedRegionalFeatures?.detail.isEmpty == false))
         guard revealAlpha > 0.01, hasCities || hasRegional else {
             drawnEmblems.clear()
             macroRuns.removeAll(keepingCapacity: true)
@@ -1863,7 +1835,6 @@ final class MetalLabelRenderer {
         let frame = CityFrame(basis: b, cx: cx, cy: cy, scale: scale, width: vpW, height: vpH,
                               iconScale: iconScale, nameScale: nameScale, reveal: revealAlpha,
                               selection: selectedProvince, names: showCities, icons: showIcons,
-                              summits: summits,
                               layout: labelLayout, density: legendDensity, lod: lod,
                               geoRevision: geoRevision)
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
@@ -2163,11 +2134,6 @@ final class MetalLabelRenderer {
                 needsLayout: &needsLayout
             )
         }
-        if summits && scale > 6 && !terrainLabels.isEmpty {
-            emitSummits(cx: cx, cy: cy, halfW: halfW, halfH: halfH, scale: scale,
-                        vpW: vpW, vpH: vpH, project: project)
-        }
-
         // 上传一次。先画城名与城徽，江河共享同一缓冲区的后半段，等军牌实际落位再决定是否绘制。
         let uploaded = submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer,
                               uniforms: &uniforms, params: &params, drawCount: cityVertexCount)
@@ -2177,33 +2143,6 @@ final class MetalLabelRenderer {
         }
         if uploaded && !cityNeedsFrame && !needsLayout {
             cityFrame = frame
-        }
-    }
-
-    /// 无地名的山顶只用地形图的空心三角记号，沿用山口墨色。点选仍落在原地图地块。
-    private func emitSummits(cx: Float, cy: Float, halfW: Float, halfH: Float, scale: Float,
-                             vpW: Float, vpH: Float, project: (Float, Float) -> SIMD2<Float>) {
-        guard let symbol = glyphs["△"] ?? (isInteracting ? nil : ensureGlyph("△")) else { return }
-        var remaining = legendDensity == .detailed ? 10 : 6
-        let entries = [symbol]
-        terrainLabels.visible(x: cx, y: cy, halfWidth: halfW, halfHeight: halfH) { peak in
-            let fade = MetalLabelTerrain.summitAlpha(at: scale, elevation: peak.elevation)
-            guard fade > 0.03 else { return true }
-            let p = project(peak.x - cx, peak.y - cy)
-            guard p.x >= 12, p.x <= vpW - 12, p.y >= 12, p.y <= vpH - 12 else { return true }
-            let box = MapLODLayout.ScreenRect(minX: p.x - 11, maxX: p.x + 11, minY: p.y - 11, maxY: p.y + 11)
-            guard !geoTextGrid.overlaps(box), !cityTextGrid.overlaps(box) else { return true }
-            let start = scratchVerts.count
-            emitGlyphEntries(entries, totalAdv: symbol.advanceEm, worldX: peak.x, worldY: peak.y,
-                             pxOffsetX: 0, pxOffsetY: 0, fontSizePx: 15, letterSpacingEm: 0,
-                             fillR: 0.30, fillG: 0.21, fillB: 0.13, alpha: fade * 0.78 * revealAlpha,
-                             haloStrength: 0.92)
-            if scratchVerts.count > start {
-                detailRuns.append(.init(vertices: start..<scratchVerts.count, box: box))
-                geoTextGrid.insert(box)
-                remaining -= 1
-            }
-            return remaining > 0
         }
     }
 

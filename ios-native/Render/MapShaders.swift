@@ -999,7 +999,13 @@ extension MapRenderer {
                     float lip = 1.0-smoothstep(0.025,0.14+footprint,abs(phase));
                     float shoulder = 1.0-smoothstep(0.035,0.19+footprint,abs(fract(strata-0.17)-0.5));
                     float layers = smoothstep(6.0,13.0,in.scale)*highland*incline*resolve;
-                    ridgeShade += layers*(0.052*shoulder - 0.078*lip);
+                    // Feather bedding into NW-facing shoulders and SE-facing hollows.
+                    // Relief follows the existing survey; plateaus stay free of symbols.
+                    float exposed = smoothstep(0.18,0.82,aspect);
+                    float broken = smoothstep(0.025,0.20,abs(groundRelief.g-0.81));
+                    ridgeShade += layers * (0.49+0.51*broken) *
+                        ((0.032+0.060*exposed)*shoulder - (0.106-0.070*exposed)*lip);
+                    ridgeShade += highland * landform * incline * (exposed-0.5)*0.085;
                 }
                 float landWeight = mix(0.82, 1.0, u.pad2) * k * clamp(u.fxParams.x, 0.0, 1.45);
                 half3 warmth = mix(half3(0.870h, 0.932h, 1.045h), half3(1.105h, 1.050h, 0.942h), half(aspect));

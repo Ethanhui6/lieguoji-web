@@ -13,6 +13,8 @@ def source(root):
     render = read("Render/MapRenderer.swift")
     draw = read("Render/MapRenderer+DrawPass.swift")
     labels = read("Render/MetalLabelRenderer.swift")
+    if "△" in labels or "emitSummits(" in labels or "showSummits:" in draw:
+        raise ValueError("Unnamed summits must read as relief, never as repeated glyphs.")
     start = draw.index("                if stage >= 0.99 && showArmies && showTroopBadges")
     end = draw.index("                ml.drawRegionalLabels", start)
     if "troopBadgeRevision &+= 1" not in symbol(render, "func rebuildArmies("):

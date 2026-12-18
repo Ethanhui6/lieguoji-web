@@ -80,6 +80,7 @@ struct GamePanelActions {
     let back: () -> Void
     let closePage: () -> Void
     let say: (String) -> Void
+    let revealArmy: (Int) -> Void
     let locateArmy: (Int) -> Void
     let orderMarch: (Int, Bool) -> Void
     let orderFleet: (Int) -> Void
@@ -255,6 +256,7 @@ struct GameView: View {
             back: { back() },
             closePage: { closePage() },
             say: { say($0) },
+            revealArmy: revealArmy,
             locateArmy: { locate(army: $0) },
             orderMarch: { army, retreat in
                 guard let current = model.resolveArmy(id: controller.selectedArmyId, fallback: army) else {
@@ -720,6 +722,18 @@ struct GameView: View {
         case .fleet: if let id = last.unitID { model.locateFleet(id: id) }
         default: break
         }
+    }
+
+    /// 共用军务总览和各详情页的选军入口。先把旧页和旧军团 ID 入栈。
+    private func revealArmy(_ index: Int) {
+        guard let live = model.resolveArmy(id: nil, fallback: index) else {
+            say("这支军团已不在编。")
+            return
+        }
+        open(.army(live.index))
+        controller.selectedArmyId = live.army.id
+        controller.selectedArmy = live.index
+        locate(army: live.index)
     }
 
     /// The camera to where the army is drawn now.
@@ -1696,18 +1710,6 @@ private struct GameEntityPanelRouter: View {
         controller.showSeat(alt)
     }
 
-    private func revealArmy(_ index: Int) {
-        guard let live = model.resolveArmy(id: nil, fallback: index) else {
-            actions.say("这支军团已不在编。")
-            return
-        }
-        // Save the old panel's identity before selecting the next unit.
-        actions.open(.army(index))
-        controller.selectedArmyId = live.army.id
-        controller.selectedArmy = index
-        actions.locateArmy(index)
-    }
-
     private func revealFleet(_ id: String) {
         guard let live = model.resolveFleet(id: id, fallback: nil) else {
             actions.say("这支舰队已不在编。")
@@ -1730,7 +1732,7 @@ private struct GameEntityPanelRouter: View {
                 openProvince: { actions.open(.province(p)) },
                 openNearbySeat: openNearbySeat,
                 openNation: { n in actions.open(.nation(n)) },
-                openArmy: revealArmy,
+                openArmy: actions.revealArmy,
                 close: actions.closePage
             )
         case .province(let p, let focus):
@@ -1739,7 +1741,7 @@ private struct GameEntityPanelRouter: View {
                 province: p,
                 openNearbySeat: openNearbySeat,
                 openNation: { n in actions.open(.nation(n)) },
-                openArmy: revealArmy,
+                openArmy: actions.revealArmy,
                 openFleet: revealFleet,
                 lower: actions.lowerSheet,
                 battleDetent: actions.provinceDetent,
@@ -1759,7 +1761,7 @@ private struct GameEntityPanelRouter: View {
                 army: a,
                 armyId: selected,
                 openCarrier: revealFleet,
-                openBattleArmy: revealArmy,
+                openBattleArmy: actions.revealArmy,
                 say: actions.say,
                 locate: {
                     guard let index = currentIndex() else { return }
@@ -1782,7 +1784,7 @@ private struct GameEntityPanelRouter: View {
                 model: model,
                 fleet: f,
                 fleetId: selected,
-                openPassenger: revealArmy,
+                openPassenger: actions.revealArmy,
                 pickOnMap: {
                     guard actions.isCurrent(panel), revision == model.entityPanelIdentity.worldRevision,
                           selected == controller.selectedFleetId,
@@ -1803,7 +1805,7 @@ private struct GameEntityPanelRouter: View {
                 paint: actions.paintNation,
                 placeArmy: actions.placeArmy,
                 pickProvince: { prompt, done in actions.pickProvince(n, prompt, done) },
-                openArmy: revealArmy,
+                openArmy: actions.revealArmy,
                 openFleet: revealFleet,
                 openPeople: { actions.open(.people(n)) },
                 openWars: { actions.open(.nationWars(n)) },
@@ -1846,7 +1848,7 @@ private struct GameWorldPanelRouter: View {
         case .military:
             MilitarySheet(
                 model: model,
-                select: revealArmy,
+                select: actions.revealArmy,
                 selectFleet: { fleet in
                     guard let live = model.resolveFleet(id: nil, fallback: fleet) else { return }
                     actions.open(.fleet(live.index))

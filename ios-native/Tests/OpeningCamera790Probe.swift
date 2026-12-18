@@ -20,7 +20,15 @@ import LieguojiCore
             precondition(poses[0] == .fit(map: map, viewport: vp))
             precondition(poses[0].scale < poses[1].scale && poses[1].scale < poses[2].scale)
             precondition(poses[2].scale < poses[3].scale && poses[3].scale > poses[4].scale)
-            precondition(poses[4].scale > poses[5].scale && poses[5].scale > target.scale)
+            precondition(poses[4].scale > poses[5].scale && poses[5] == target)
+            precondition(flight.sample(0.12) == poses[0])
+            precondition(flight.sample(0.85) == target)
+            // Follow a country near the far coast, not just a central capital.
+            let coast = MapCamera(centerX: 1460, centerY: 220, scale: target.scale * 1.85)
+            let across = OpeningCameraFlight(target: coast, map: map, viewport: vp, capitals: [])
+            let start = across.sample(0.12), mid = across.sample(0.34), peak = across.sample(0.56)
+            precondition(mid.centerX > (start.centerX + peak.centerX) / 2 && mid.centerX < peak.centerX)
+            precondition(across.sample(0.85) == coast && across.sample(1) == coast)
             let near = flight.sample(0.58)
             precondition(near.scale >= target.scale * 1.25 - 1e-8)
             precondition(abs(near.centerX - anchor.x) < 1e-8)
@@ -40,6 +48,8 @@ import LieguojiCore
                         for i in 0...ticks {
                             let t = Double(i) / Double(ticks)
                             let phase = Float(easing ? 0.76 * t + 0.24 * (1 - pow(1 - t, 2)) : t)
+                            let time = OpeningCameraFlight.elapsed(at: phase, duration: entrance.duration, eased: easing)
+                            precondition(abs(time - t * entrance.duration) < 0.000001)
                             let next = flight.sample(phase)
                             precondition(next.isValid && bounds.contains(next.scale))
                             if next.scale < previous.scale { falling = true }

@@ -1876,12 +1876,31 @@ import LieguojiCore
         if ShotTour.capturingScenario { controller.reveal = 1; return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.19, "02a-sea"), (0.42, "02b-rise"), (0.60, "02c-ink"), (0.75, "02d-states"), (0.90, "02e-borders")]
+        ShotTour.openingCamera.removeAll(keepingCapacity: true)
         for shot in shots {
             guard worldEpoch == epoch, !Task.isCancelled else { return }
+            let before = controller.renderer?()?.frameTime
+            let pinned = CACurrentMediaTime()
             controller.reveal = shot.at
             await Task.yield()
             try? await Task.sleep(nanoseconds: 120_000_000)
+            while let renderer = controller.renderer?(), let before,
+                  (renderer.frameTime <= before || renderer.reveal != shot.at),
+                  CACurrentMediaTime() - pinned < 1.2, worldEpoch == epoch, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
             guard worldEpoch == epoch, !Task.isCancelled else { return }
+            if let renderer = controller.renderer?() {
+                let pose = renderer.camera
+                let expected = OpeningCameraFlight.elapsed(at: shot.at, duration: entrance.duration,
+                                                           eased: controller.play.easeReveal)
+                ShotTour.openingCamera.append([
+                    "shot": shot.name, "stage": shot.at, "expectedSeconds": expected,
+                    "centre": [pose.centerX, pose.centerY], "scale": pose.scale,
+                    "pinnedWaitMs": (CACurrentMediaTime() - pinned) * 1000,
+                    "updated": renderer.reveal == shot.at && renderer.frameTime > (before ?? pinned)
+                ])
+            }
             await ShotTour.shoot(shot.name)
         }
         guard worldEpoch == epoch, !Task.isCancelled else { return }

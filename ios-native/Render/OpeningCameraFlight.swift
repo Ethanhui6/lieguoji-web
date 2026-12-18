@@ -8,7 +8,18 @@ struct OpeningCameraFlight {
     let target: MapCamera
     private let overview: MapCamera
     private let approach: MapCamera
-    static let settled: Float = 0.935
+    // At 6.8 s this reserves just over a second at rest for the first
+    // country names. The reveal clock also controls colour and borders.
+    static let settled: Float = 0.85
+    static let departure: Float = 0.12
+
+    /// The tour pins stages for screenshots. Invert the live clock to record
+    /// the intended time separately from the host's screenshot delay.
+    static func elapsed(at stage: Float, duration: Double, eased: Bool) -> Double {
+        let t = min(1, max(0, Double(stage)))
+        let position = eased ? 2 * t / (1.24 + sqrt(1.24 * 1.24 - 0.96 * t)) : t
+        return position * duration
+    }
 
     init(target: MapCamera, map: (width: Double, height: Double),
          viewport: (width: Double, height: Double), capitals: [SIMD2<Double>]) {
@@ -30,7 +41,9 @@ struct OpeningCameraFlight {
         // Extremely narrow custom maps can span nearly the entire 180× zoom
         // range. Bound the travel without increasing the launch duration.
         var wide = fit
-        if nearScale > fit.scale * 5.5 {
+        // Compare the chart aspect itself. A chosen capital deliberately
+        // lands closer than cover and must not turn a phone into a strip map.
+        if cover.scale > fit.scale * 5.5 {
             wide = target
             wide.scale = nearScale / 5.5
         }
@@ -64,9 +77,20 @@ struct OpeningCameraFlight {
             let t = min(1, max(0, Double(stage - a) / Double(b - a)))
             return t * t * (3 - 2 * t)
         }
-        if stage < 0.575 {
-            return MapCamera.interpolate(overview, approach, ease(0.095, 0.575))
+        if stage < 0.56 {
+            let progress = ease(Self.departure, 0.56)
+            var frame = MapCamera.interpolate(overview, approach, progress)
+            // A distant capital otherwise crosses the screen fastest at the
+            // highest zoom. Cover more distance while the chart is still wide.
+            let ratio = approach.scale / overview.scale
+            let travel = hypot(overview.centerX - approach.centerX, overview.centerY - approach.centerY)
+            if ratio > 1.01, travel * overview.scale > 48, progress > 0, progress < 1 {
+                let passage = (1 - pow(ratio, -progress)) / (1 - 1 / ratio)
+                frame.centerX = overview.centerX + (approach.centerX - overview.centerX) * passage
+                frame.centerY = overview.centerY + (approach.centerY - overview.centerY) * passage
+            }
+            return frame
         }
-        return MapCamera.interpolate(approach, target, ease(0.59, Self.settled))
+        return MapCamera.interpolate(approach, target, ease(0.585, Self.settled))
     }
 }

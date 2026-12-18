@@ -65,6 +65,7 @@ enum ShotTour {
     @MainActor static var inspectingPlace = false
     static let inspectEnvoy = Notification.Name("Lieguoji.tour.inspectEnvoy")
     @MainActor static var visibleEnvoy: UUID?
+    @MainActor static var openingCamera = [[String: Any]]()
 
     /// Waits until the workflow has taken the screenshot `name` (or a minute has passed).
     @MainActor static func shoot(_ name: String) async {
@@ -437,6 +438,7 @@ enum ShotTour {
                 "troopHit": ["checked": hitChecked, "inViewport": hitInViewport, "passed": hitPassed]
             ] as [String: Any]
         }
+        report["openingCamera"] = openingCamera
         report["endDay"] = model.state?.day ?? -1
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
             try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)

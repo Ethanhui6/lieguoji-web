@@ -39,6 +39,13 @@ palette = (ios/"Core/Sources/LieguojiCore/02_GeographyGIS/MapPalette.swift").rea
 ink = render("Ink.swift")
 assert "mix(float3(w.y),colours[o.nation].rgb,look.stateAlpha)" in ink
 assert "mapMineralDye(" in ink and "mapMineralDye(in.color.rgb, u)" in shader
+assert shader.count("mapSeasonFinish(") == 2 and ink.count("mapSeasonFinish(") == 1
+finish = shader[shader.index("static float3 mapSeasonFinish"):shader.index("fragment float4 landFragment")]
+assert all(token in finish for token in ("u.seasonWeights", "inMoonlightHalf", "weatherShadow", "meltingSnow"))
+assert ink.index("if (outAlpha < 0.004)") < ink.index("reliefAtlas.sample")
+draw = render("MapRenderer+DrawPass.swift")
+for index in (7,8,10):
+    assert f"[[texture({index})]]" in ink and f", index: {index})" in draw
 assert "MapPalette.srgbToLinear(color.r)" in ink and "setVertexBuffer(colours, offset: 0, index: 6)" in ink
 swift += "\nenum Dye {\n" + "\n".join(x for x in palette.splitlines() if any(
     token in x for token in ("public static let stateAlpha:", "public static func heightGray(", "public static func srgbToLinear(", "public static func linearToSrgb("))) + """

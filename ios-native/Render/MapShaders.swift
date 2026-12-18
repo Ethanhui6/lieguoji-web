@@ -1012,6 +1012,77 @@ extension MapRenderer {
         return rgb;
     }
 
+    // Both the political ground and a temporary occupation must respond
+    // to the same winter cover, rain, cloud shadows and night intensity.
+    static float3 mapSeasonFinish(half3 rgb, half lum, float2 world, float scale, float2 mapUV,
+                                  float4 groundRelief, float4 weather, constant Uniforms& u,
+                                  texture2d<float> drifts) {
+        float seasonal = u.seasonWeights.x * u.lighting;
+        float k = u.lighting;
+        if (k > 0.01) {
+            // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
+            float sScale = mix(0.24, 1.0, u.pad2);
+            float wSpring = u.seasonWeights.y;
+            float wSummer = u.seasonWeights.z;
+            float wAutumn = u.seasonWeights.w;
+            // Printed grassland keeps the value variation of the ground.
+            // In winter only vegetation shifts to dry grass and bare loam,
+            // leaving political fills, water, rock and snow unaffected.
+            if (u.pad2 > 0.0) {
+                half green = rgb.g - max(rgb.r, rgb.b);
+                half cover = smoothstep(0.035h,0.28h,green) * half(u.pad2);
+                half light = dot(rgb,half3(0.299h,0.587h,0.114h));
+                half3 hay = light*half3(1.14h,1.01h,0.75h) + half3(0.028h,0.014h,0.004h);
+                half3 meadow = mix(rgb,light*half3(1.012h,1.018h,0.82h),0.53h);
+                half cold = half(saturate(u.seasonWeights.x*1.18 + wAutumn*0.38));
+                rgb = mix(rgb,mix(meadow,hay,cold),cover);
+            }
+            if (wSpring > 0.02) {
+                float valleyMist = (1.0 - smoothstep(0.10, 0.54, groundRelief.a)) * smoothstep(0.08, 0.45, mapUV.y);
+                rgb = mix(rgb, rgb * half3(0.96h, 1.07h, 0.98h) + half3(0.010h, 0.020h, 0.010h), half(wSpring * valleyMist * 0.26 * sScale * k));
+            }
+            if (wSummer > 0.02) {
+                float sunBelt = smoothstep(0.15, 0.72, mapUV.y);
+                rgb = mix(rgb, rgb * half3(1.06h, 1.03h, 0.92h) + half3(0.016h, 0.012h, -0.006h), half(wSummer * sunBelt * 0.22 * sScale * k));
+            }
+            if (wAutumn > 0.02) {
+                float midLat = smoothstep(0.04, 0.34, mapUV.y) * (1.0 - smoothstep(0.54, 0.96, mapUV.y));
+                float foliage = (sin(world.x * 0.022 + cos(world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
+                rgb = mix(rgb, rgb * half3(1.13h, 0.94h, 0.76h) + half3(0.032h, 0.012h, -0.012h), half(wAutumn * midLat * foliage * 0.36 * sScale * k));
+            }
+        }
+
+        half strength = half(mix(0.46, 1.0, u.pad2) * u.fxParams2.y);
+        if (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0) {
+            float height = groundRelief.a;
+            float shade = 1.0 - smoothstep(0.72, 0.99, groundRelief.g);
+            float deposited = meltingSnow(world,height,shade,u,drifts);
+            float organic = (vnoise(world * 0.12) - 0.5) * 0.14;
+            float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
+            float snow = max(max(weather.r,deposited) * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
+            snow *= 1.0 - max(weather.b, weather.g);
+            rgb = mix(rgb, half3(0.95h, 0.97h, 0.99h) - half(shade * 0.09), min(0.81h, half(snow) * strength));
+        }
+        if (weather.g > 0.005) {
+            half3 parched = rgb * half3(1.10h, 0.93h, 0.72h) + half3(0.048h, 0.020h, -0.014h);
+            float cN = abs(fbm2(world * 0.14) - 0.5);
+            float crack = (1.0 - smoothstep(0.0, 0.036, cN)) * smoothstep(0.85, 2.4, scale) * 0.18;
+            rgb = mix(rgb, parched * half(1.0 - crack), min(0.78h, half(weather.g * 0.56) * strength));
+        }
+        if (weather.b > 0.005) {
+            half3 wet = rgb * half3(0.79h, 0.85h, 0.91h) + half3(-0.012h, 0.006h, 0.020h);
+            rgb = mix(rgb, wet, min(0.68h, half(weather.b * 0.48) * strength));
+        }
+        if (weather.a < -0.005) {
+            rgb = mix(rgb, half3(lum * 0.86h, lum * 0.90h, lum * 0.77h), min(0.65h, half(-weather.a * 0.46) * strength));
+        } else if (weather.a > 0.005) {
+            rgb = mix(rgb, rgb * half3(1.07h, 1.03h, 0.88h) + half3(0.032h, 0.024h, -0.006h), min(0.60h, half(weather.a * 0.40) * strength));
+        }
+        float wShad = weatherShadow(world, weather, u);
+        if (wShad > 0.0005) rgb *= half(1.0 - wShad);
+        return float3(clamp(inMoonlightHalf(rgb, half(u.landTint.w), 0.0h), 0.0h, 1.0h));
+    }
+
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
                                  texture2d<float> coverAtlas [[texture(9)]], texture2d<float> drifts [[texture(10)]], texture2d<float> coastAtlas [[texture(11)]]) {
         half3 rgb = mapMineralDye(in.color.rgb, u);
@@ -1113,67 +1184,8 @@ extension MapRenderer {
                 }
             }
 
-            // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
-            float sScale = mix(0.24, 1.0, u.pad2);
-            float wSpring = u.seasonWeights.y;
-            float wSummer = u.seasonWeights.z;
-            float wAutumn = u.seasonWeights.w;
-            // Printed grassland keeps the value variation of the ground.
-            // In winter only vegetation shifts to dry grass and bare loam,
-            // leaving political fills, water, rock and snow unaffected.
-            if (u.pad2 > 0.0) {
-                half green = rgb.g - max(rgb.r, rgb.b);
-                half cover = smoothstep(0.035h,0.28h,green) * half(u.pad2);
-                half light = dot(rgb,half3(0.299h,0.587h,0.114h));
-                half3 hay = light*half3(1.14h,1.01h,0.75h) + half3(0.028h,0.014h,0.004h);
-                half3 meadow = mix(rgb,light*half3(1.012h,1.018h,0.82h),0.53h);
-                half cold = half(saturate(u.seasonWeights.x*1.18 + wAutumn*0.38));
-                rgb = mix(rgb,mix(meadow,hay,cold),cover);
-            }
-            if (wSpring > 0.02) {
-                float valleyMist = (1.0 - smoothstep(0.10, 0.54, groundRelief.a)) * smoothstep(0.08, 0.45, mapUV.y);
-                rgb = mix(rgb, rgb * half3(0.96h, 1.07h, 0.98h) + half3(0.010h, 0.020h, 0.010h), half(wSpring * valleyMist * 0.26 * sScale * k));
-            }
-            if (wSummer > 0.02) {
-                float sunBelt = smoothstep(0.15, 0.72, mapUV.y);
-                rgb = mix(rgb, rgb * half3(1.06h, 1.03h, 0.92h) + half3(0.016h, 0.012h, -0.006h), half(wSummer * sunBelt * 0.22 * sScale * k));
-            }
-            if (wAutumn > 0.02) {
-                float midLat = smoothstep(0.04, 0.34, mapUV.y) * (1.0 - smoothstep(0.54, 0.96, mapUV.y));
-                float foliage = (sin(in.world.x * 0.022 + cos(in.world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
-                rgb = mix(rgb, rgb * half3(1.13h, 0.94h, 0.76h) + half3(0.032h, 0.012h, -0.012h), half(wAutumn * midLat * foliage * 0.36 * sScale * k));
-            }
         }
-
-        half strength = half(mix(0.46, 1.0, u.pad2) * u.fxParams2.y);
-        if (weather.r > 0.005 || seasonal > 0.02 || u.snowState.x >= 0.0) {
-            float height = groundRelief.a;
-            float shade = 1.0 - smoothstep(0.72, 0.99, groundRelief.g);
-            float deposited = meltingSnow(in.world,height,shade,u,drifts);
-            float organic = (vnoise(in.world * 0.12) - 0.5) * 0.14;
-            float ridge = smoothstep(0.36, 0.86, height + organic + shade * 0.08);
-            float snow = max(max(weather.r,deposited) * (0.39 + 0.30 * ridge + 0.11 * shade), seasonal * ridge * 0.52);
-            snow *= 1.0 - max(weather.b, weather.g);
-            rgb = mix(rgb, half3(0.95h, 0.97h, 0.99h) - half(shade * 0.09), min(0.81h, half(snow) * strength));
-        }
-        if (weather.g > 0.005) {
-            half3 parched = rgb * half3(1.10h, 0.93h, 0.72h) + half3(0.048h, 0.020h, -0.014h);
-            float cN = abs(fbm2(in.world * 0.14) - 0.5);
-            float crack = (1.0 - smoothstep(0.0, 0.036, cN)) * smoothstep(0.85, 2.4, in.scale) * 0.18;
-            rgb = mix(rgb, parched * half(1.0 - crack), min(0.78h, half(weather.g * 0.56) * strength));
-        }
-        if (weather.b > 0.005) {
-            half3 wet = rgb * half3(0.79h, 0.85h, 0.91h) + half3(-0.012h, 0.006h, 0.020h);
-            rgb = mix(rgb, wet, min(0.68h, half(weather.b * 0.48) * strength));
-        }
-        if (weather.a < -0.005) {
-            rgb = mix(rgb, half3(lum * 0.86h, lum * 0.90h, lum * 0.77h), min(0.65h, half(-weather.a * 0.46) * strength));
-        } else if (weather.a > 0.005) {
-            rgb = mix(rgb, rgb * half3(1.07h, 1.03h, 0.88h) + half3(0.032h, 0.024h, -0.006h), min(0.60h, half(weather.a * 0.40) * strength));
-        }
-        float wShad = weatherShadow(in.world, weather, u);
-        if (wShad > 0.0005) rgb *= half(1.0 - wShad);
-        float3 base = float3(clamp(inMoonlightHalf(rgb, half(u.landTint.w), 0.0h), 0.0h, 1.0h));
+        float3 base = mapSeasonFinish(rgb,lum,in.world,in.scale,mapUV,groundRelief,weather,u,drifts);
         if (u.halfWidth > 0.0) {
             // Match the UNorm land write before the old destination-color blend.
             base = rint(base * 255.0) * (1.0 / 255.0) * reliefMultiplier(groundRelief.rgb, u.halfWidth);

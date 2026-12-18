@@ -58,7 +58,9 @@ struct InkPipelines {
         o.amount = k.w * o.show * fade;
         return o;
     }
-    fragment float4 inkCompositeFragment(InkCompositeOut in [[stage_in]], constant InkLook& k [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+    fragment float4 inkCompositeFragment(InkCompositeOut in [[stage_in]], constant InkLook& k [[buffer(0)]], constant Uniforms& u [[buffer(2)]],
+                                          texture2d<float> field [[texture(7)]], texture2d<float> reliefAtlas [[texture(8)]],
+                                          texture2d<float> drifts [[texture(10)]]) {
         if (in.nation < 0 || in.owner < 0 || in.nation == in.owner || float(in.nation) >= k.nations) discard_fragment();
         float show = smoothstep(0.0, 1.0, in.show);
         float fade = smoothstep(0.0, 1.0, in.fade);
@@ -87,7 +89,28 @@ struct InkPipelines {
         // 取进攻方真实国色调制宣纸彩墨，退墨后露出原属国与山川底色。
         float3 base = mix(in.terrain, in.pigment, k.density);
         float3 col = float3(mapMineralDye(min(float3(1.0),base * in.shade), u));
-        col *= studioLight(in.world / max(float2(u.mapWidth, u.mapHeight),float2(1.0)),u.lighting*0.90);
+        float2 mapUV = in.world / max(float2(u.mapWidth, u.mapHeight),float2(1.0));
+        float4 weather = localWeather(in.world, u, field);
+        half lum = dot(half3(col),half3(0.299h,0.587h,0.114h));
+        bool relief = u.fxParams2.z > 0.5 && u.lighting > 0.01 && u.fxParams.x > 0.05;
+        float4 hill = float4(1.0,1.0,1.0,0.0);
+        if (u.weatherState.y > 0.5 && (relief || weather.r > 0.005 ||
+            u.seasonWeights.x * u.lighting > 0.02 || u.snowState.x >= 0.0)) {
+            // One filtered look-up only on surviving ink. Reuse the ground
+            // relief instead of recalculating terrain noise and contours.
+            constexpr sampler hillSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            hill = reliefAtlas.sample(hillSampler,mapUV);
+            if (relief) {
+                float aspect = smoothstep(-0.045,0.060,hill.r-hill.b);
+                float landform = smoothstep(3.5,13.0,u.scale) * smoothstep(0.02,0.48,hill.a);
+                float shade = clamp((hill.g - mix(0.76,0.84,landform))*(1.65+0.65*landform),-0.26-0.08*landform,0.20+0.05*landform);
+                float weight = mix(0.82,1.0,u.pad2)*u.lighting*clamp(u.fxParams.x,0.0,1.45)
+                             * (0.54+0.46*smoothstep(0.10,0.68,hill.a));
+                float3 tint = mix(float3(0.87,0.932,1.045),float3(1.105,1.05,0.942),aspect);
+                col *= mix(float3(1.0),tint,weight)*(1.0+shade*weight);
+            }
+        }
+        col *= studioLight(mapUV,u.lighting*0.90);
         // Distinguish a wet advance by its edge, not by shifting the whole hue.
         outAlpha *= mix(0.70, 0.91, reached * show * fade);
         // 与 revealFragment 一致的初湿墨沉 + 湿锋蓄墨深环（front = reached * (1 - reached) * 4.0）
@@ -99,7 +122,8 @@ struct InkPipelines {
         inkCol += float3(0.04 * front * retreat);
         float3 haloCol = mix(col * 0.95, in.terrain * in.shade * u.landTint.rgb, 0.30);
         float3 finalCol = mix(haloCol, inkCol, clamp(reached / max(outAlpha, 1e-4), 0.0, 1.0));
-        return float4(clamp(finalCol, 0.0, 1.0), outAlpha);
+        float3 surface = mapSeasonFinish(half3(finalCol), lum, in.world, u.scale, mapUV, hill, weather, u, drifts);
+        return float4(surface, outAlpha);
     }
     """
 }

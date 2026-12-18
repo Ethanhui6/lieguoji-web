@@ -276,7 +276,6 @@ private struct HistoricalScenarioThumb: View {
     var gisFingerprint: String? = nil
     var identityRevision: UInt64 = 0
     var height: CGFloat = 176
-    var interactiveZoom: Bool = false
     var onLoaded: ((UIImage?) -> Void)? = nil
 
     @State private var image: UIImage?
@@ -314,20 +313,20 @@ private struct HistoricalScenarioThumb: View {
             return HistoricalThumbnailCache.shared.image(for: currentKey)
         }()
         ZStack {
-            Theme.seaColor("warmPaper")
+            Theme.commandSurface
             if let img = displayedImage {
                 Color.clear
                     .overlay {
                         Image(uiImage: img)
                             .resizable()
                             .interpolation(.high)
-                            .scaledToFill()
+                            .scaledToFit()
                     }
                     .clipped()
             } else {
                 VStack(spacing: 6) {
                     InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.onAccent.opacity(0.75))
-                    Text("铺宣勘舆中……").font(Theme.caption).foregroundStyle(Theme.onAccent)
+                    Text(loadedTaskId == currentTaskId ? "暂无疆域预览" : "正在绘制疆域…").font(Theme.caption).foregroundStyle(Theme.onAccent)
                 }
             }
         }
@@ -372,7 +371,8 @@ private struct HistoricalScenarioThumb: View {
                 HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
             }.value
             await ScenarioThumbLimiter.shared.release()
-            guard !Task.isCancelled, let rendered else { return }
+            guard !Task.isCancelled else { return }
+            guard let rendered else { loadedTaskId = currentTaskId; return }
             HistoricalThumbnailCache.shared.store(rendered, for: currentKey)
             loadedTaskId = currentTaskId
             image = rendered
@@ -381,46 +381,6 @@ private struct HistoricalScenarioThumb: View {
     }
 }
 
-/// 历史地域过滤选项（覆盖全部 7 大真实地理战区，含 v22 M3 新增地中海古典与十字军史诗剧本）。
-private enum AtlasRegionFilter: String, CaseIterable, Identifiable {
-    case all = "all"
-    case huaxia = "huaxia"
-    case china = "china"
-    case europe = "europe"
-    case mediterranean = "mediterranean"
-    case eastAsiaJapan = "east_asia_japan"
-    case japanDetail = "japan_detail"
-    case world = "world"
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .all: return "全部"
-        case .huaxia: return "华夏精图"
-        case .china: return "中国"
-        case .europe: return "欧洲"
-        case .mediterranean: return "地中海"
-        case .eastAsiaJapan: return "东亚日本"
-        case .japanDetail: return "日本列岛"
-        case .world: return "世界"
-        }
-    }
-
-    func matches(_ region: HistoricalRegion) -> Bool {
-        switch self {
-        case .all: return true
-        case .huaxia: return region == .huaxia
-        case .china: return region == .china
-        case .europe: return region == .europe
-        case .mediterranean: return region == .mediterranean
-        case .eastAsiaJapan: return region == .eastAsiaJapan
-        case .japanDetail: return region == .japanDetail
-        case .world: return region == .world
-        }
-    }
-}
-
-/// 政体样式中文展示名（优先匹配细分样式，回退基础政体）。
 private func historicalStyleLabel(style: String, polity: String) -> String {
     if let match = Regimes.styles.first(where: { $0.id == style }) {
         return match.label
@@ -451,44 +411,89 @@ private func historicalRegionSeal(_ region: HistoricalRegion) -> String {
 
 // MARK: - 1. 官方历史舆图剧本浏览器
 
-/// 每次展开只解一次名册。切换剧本或替换内容包会销毁原有列表和读取任务。
+/// 搜索只过滤显示行。用原序号展开人物志，开局镜头则按国家标识定位。
 private struct ScenarioNationList: View {
     let scenario: HistoricalScenario
+    let countries: ScenarioChronicle.Nations
+    let focus: String?
+    let choose: (String) -> Void
     @State private var loaded: [HistoricalNationRoster]?
+    @State private var search = ""
 
     var body: some View {
-        Group {
+        LazyVStack(alignment: .leading, spacing: 10) {
+            TextField("搜索国名、都城或执政者", text: $search)
+                .paperField().accessibilityIdentifier("scenario.search")
             if let loaded {
-                ForEach(Array(scenario.nations.enumerated()), id: \.element.id) { index, nation in
-                    ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: nation,
-                                        rosters: loaded,
-                                        polity: historicalStyleLabel(style: nation.style, polity: nation.polity))
-                    if index + 1 < scenario.nations.count { Divider2() }
+                let indices = countries.matching(search, rosters: loaded)
+                if indices.isEmpty {
+                    Text("没有找到相符的国家。").font(Theme.body).foregroundStyle(Theme.ink2)
+                    Button("清空搜索") { search = "" }
+                        .buttonStyle(.giltSubtle).frame(minHeight: GiltTokens.Space.minTouch)
+                } else {
+                    Text("共 \(indices.count) 国 · 展开可查人物与史事，或选为开局视角。")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    ForEach(indices, id: \.self) { index in
+                        let nation = scenario.nations[index]
+                        Divider2()
+                        ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: nation,
+                                            rosters: loaded,
+                                            polity: historicalStyleLabel(style: nation.style, polity: nation.polity),
+                                            focused: focus == nation.id,
+                                            toggleFocus: scenario.isOfficial && countries.nation(nation.id) != nil
+                                                ? { choose(nation.id) } : nil)
+                    }
                 }
             } else {
-                Text("正在读取开局人物…")
-                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+                Text("正在读取开局人物…").font(Theme.caption).foregroundStyle(Theme.ink2)
             }
         }
         .task {
             guard loaded == nil else { return }
-            let id = scenario.id
+            let source = scenario
             let entries = await Task.detached(priority: .userInitiated) {
-                HistoricalRoster.roster(scenarioId: id)
+                ScenarioChronicle.rosters(for: source)
             }.value
             if !Task.isCancelled { loaded = entries }
         }
     }
 }
 
+/// 目录只绘制卷首一张舆图。翻到剧本后，详览与缩略图共用档位、州郡和图集来源。
+@MainActor
+private struct ScenarioAtlasSource {
+    let inputs: PreviewWorld.Inputs?
+    let tier: MapResolutionTier
+    let granularity: String
+    let fingerprint: String
+    let revision: UInt64
+
+    func previewKey(_ scenario: HistoricalScenario) -> String {
+        let key = HistoricalThumbnailCache.cacheKey(for: scenario,
+            width: HistoricalScenarioFullPreviewSheet.hdPreviewWidth,
+            tier: tier, granularity: granularity, gisFingerprint: fingerprint)
+        return "\(key)|r\(revision)|\(scenario.customCoverFilename ?? "")"
+    }
+
+    func thumbnail(_ scenario: HistoricalScenario, height: CGFloat = 0,
+                   onLoaded: ((UIImage?) -> Void)? = nil) -> some View {
+        HistoricalScenarioThumb(scenario: scenario, inputs: inputs, tier: tier,
+            granularity: granularity, gisFingerprint: fingerprint, identityRevision: revision,
+            height: height, onLoaded: onLoaded)
+    }
+}
+
 struct HistoricalAtlasBrowserView: View {
     let inputs: PreviewWorld.Inputs?
-    let onPlayScenario: (HistoricalScenario) -> Void
+    let importEntry: ViewBoundary
+    let onPlayScenario: (HistoricalScenario, String?) -> Void
     var onEditScenario: ((HistoricalScenario) -> Void)? = nil
     var onTierChanged: (() -> Void)? = nil
 
     @State private var filter: AtlasRegionFilter = .all
-    @State private var expandedId: String? = nil
+    @State private var selectedID: String?
+    @State private var lastID: String?
+    @State private var situation: ScenarioChronicle.Situation = .all
     @State private var showArchivedScenarios: Bool = false
     @State private var rebelMode: String = "historical"
     @State private var historicalRoute: String = "historical"
@@ -535,31 +540,6 @@ struct HistoricalAtlasBrowserView: View {
         .padding(.horizontal, Theme.Layout.pageInset)
     }
 
-    private struct ScenarioEraBucket: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let items: [HistoricalScenario]
-    }
-
-    private var eraGroupedScenarios: [ScenarioEraBucket] {
-        let list = filteredScenarios
-        let ancient = list.filter { $0.year < 1500 }
-        let earlyModern = list.filter { $0.year >= 1500 && $0.year < 1900 }
-        let modern = list.filter { $0.year >= 1900 }
-        var buckets: [ScenarioEraBucket] = []
-        if !modern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "一战 · 九一八 · 大战前夜 · 欧亚烽火 · 冷战", items: modern))
-        }
-        if !earlyModern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1812）", subtitle: "日本战国 · 拿破仑远征", items: earlyModern))
-        }
-        if !ancient.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "ancient", title: "上古与中古卷（前260–1142）", subtitle: "战国长平 · 三国赤壁 · 盛唐安史 · 宋金绍兴", items: ancient))
-        }
-        return buckets
-    }
-
     private var ruleSummary: String {
         let tierText = selectedTier == .standard20K ? "20K" : (selectedTier == .high60K ? "60K" : "120K")
         let granText = selectedGranularity.shortTitle
@@ -579,42 +559,10 @@ struct HistoricalAtlasBrowserView: View {
         return copy
     }
 
-    var body: some View {
-        let effectivePreviewTier: MapResolutionTier = inputs.map {
-            ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count)
-        } ?? selectedTier
-        let matchingInputs = effectivePreviewTier == selectedTier && !hotPack.isMountingGIS ? inputs : nil
-        let activeGISFingerprint = HotPackManager.activeGISFingerprint(for: selectedTier)
-        let activeGranularity = selectedGranularity.rawValue
-        let activeIdentityRevision = hotPack.gisIdentityRevision
-
-        LazyVStack(alignment: .leading, spacing: 14) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(AtlasRegionFilter.allCases) { item in
-                        let on = filter == item
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.tap) { filter = item }
-                        } label: {
-                            Text(item.title)
-                                .font(Theme.label)
-                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
-                                .lineLimit(1)
-                                .padding(.horizontal, 13)
-                                .frame(height: 32)
-                                .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-            }
-
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 14) {
             historySelection
-
-            FoldSection("推演规则与精图档位", expanded: false, summary: ruleSummary) {
+            FoldSection("推演规则与精图档位", expanded: true, summary: ruleSummary) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 6) {
@@ -667,7 +615,7 @@ struct HistoricalAtlasBrowserView: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
+                                    .frame(minHeight: GiltTokens.Space.minTouch)
                                     .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
@@ -709,7 +657,7 @@ struct HistoricalAtlasBrowserView: View {
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.78)
                                         .frame(maxWidth: .infinity)
-                                        .frame(height: 32)
+                                        .frame(minHeight: GiltTokens.Space.minTouch)
                                         .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
@@ -743,119 +691,29 @@ struct HistoricalAtlasBrowserView: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
+        }
+    }
 
-            // 按时代分卷呈现 12 部官方真实历史剧本
-            ForEach(eraGroupedScenarios) { bucket in
-                EditorialSectionHeader(
-                    title: bucket.title,
-                    icon: .chronicle,
-                    trailing: "\(bucket.items.count) 卷"
-                )
-                .padding(.horizontal, Theme.Layout.pageInset)
-                .padding(.top, 4)
+    var body: some View {
+        let effectivePreviewTier: MapResolutionTier = inputs.map {
+            ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count)
+        } ?? selectedTier
+        let matchingInputs = effectivePreviewTier == selectedTier && !hotPack.isMountingGIS ? inputs : nil
+        let activeGISFingerprint = HotPackManager.activeGISFingerprint(for: selectedTier)
+        let activeGranularity = selectedGranularity.rawValue
+        let activeIdentityRevision = hotPack.gisIdentityRevision
 
-                ForEach(bucket.items) { sc in
-                    HistoricalScenarioCard(
-                        scenario: scenarioWithRebelMode(sc),
-                        inputs: matchingInputs,
-                        tier: selectedTier,
-                        granularity: activeGranularity,
-                        gisFingerprint: activeGISFingerprint,
-                        identityRevision: activeIdentityRevision,
-                        expanded: expandedId == sc.id,
-                        onToggleExpand: {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.panel) {
-                                expandedId = (expandedId == sc.id) ? nil : sc.id
-                            }
-                        },
-                        onPlay: {
-                            GameFeel.shared.tap()
-                            onPlayScenario(scenarioWithRebelMode(sc))
-                        },
-                        onEdit: onEditScenario.map { edit in
-                            {
-                                GameFeel.shared.tap()
-                                edit(scenarioWithRebelMode(sc))
-                            }
-                        }
-                    )
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                }
-            }
-
-            let archived = filteredArchivedScenarios
-            if !archived.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.panel) {
-                            showArchivedScenarios.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            PhosphorIcon(glyph: .chronicle, size: 16, weight: .light)
-                                .foregroundStyle(Theme.ink2)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(showArchivedScenarios ? "收起历史归档剧本" : "更多历史归档剧本（\(archived.count) 卷）")
-                                    .font(Theme.label)
-                                    .foregroundStyle(Theme.ink)
-                                Text("主馆优先专注打磨最初 12 部经典，其余扩展完整保留于此")
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.ink2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            Spacer(minLength: 8)
-                            InkIcon(glyph: .chevronDown, size: 13, weight: 1.7)
-                                .foregroundStyle(Theme.ink2)
-                                .rotationEffect(.degrees(showArchivedScenarios ? 180 : 0))
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(minHeight: 54)
-                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                                .strokeBorder(Theme.folioBorder, lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(PressStyle())
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                    .padding(.top, 8)
-
-                    if showArchivedScenarios {
-                        ForEach(archived) { sc in
-                            HistoricalScenarioCard(
-                                scenario: scenarioWithRebelMode(sc),
-                                inputs: matchingInputs,
-                                tier: selectedTier,
-                                granularity: activeGranularity,
-                                gisFingerprint: activeGISFingerprint,
-                                identityRevision: activeIdentityRevision,
-                                expanded: expandedId == sc.id,
-                                onToggleExpand: {
-                                    GameFeel.shared.tap()
-                                    withAnimation(Motion.panel) {
-                                        expandedId = (expandedId == sc.id) ? nil : sc.id
-                                    }
-                                },
-                                onPlay: {
-                                    GameFeel.shared.tap()
-                                    onPlayScenario(scenarioWithRebelMode(sc))
-                                },
-                                onEdit: onEditScenario.map { edit in
-                                    {
-                                        GameFeel.shared.tap()
-                                        edit(scenarioWithRebelMode(sc))
-                                    }
-                                }
-                            )
-                            .padding(.horizontal, Theme.Layout.pageInset)
-                        }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
+        let source = ScenarioAtlasSource(inputs: matchingInputs, tier: selectedTier, granularity: activeGranularity,
+                                         fingerprint: activeGISFingerprint, revision: activeIdentityRevision)
+        let classics = ScenarioChronicle.volumes(filteredScenarios, situation: situation)
+        let archive = ScenarioChronicle.volumes(filteredArchivedScenarios, situation: situation)
+        Group {
+            if let selectedID,
+               let scenario = (classics + archive).flatMap(\.items).first(where: { $0.id == selectedID }) {
+                reading(scenario, source: source)
+                    .id("\(scenario.id)/\(activeIdentityRevision)")
+            } else {
+                catalog(classics: classics, archive: archive, source: source)
             }
         }
         .onChange(of: hotPack.gisIdentityRevision) { _, _ in
@@ -863,399 +721,340 @@ struct HistoricalAtlasBrowserView: View {
             onTierChanged?()
         }
     }
+
+    private func reading(_ scenario: HistoricalScenario, source: ScenarioAtlasSource) -> some View {
+        let configured = scenarioWithRebelMode(scenario)
+        return ScenarioReading(scenario: configured, source: source, rules: ViewBoundary { controls },
+            ruleSummary: ruleSummary, busy: hotPack.isMountingGIS, back: { selectedID = nil },
+            onPlay: { nation in
+                guard !hotPack.isMountingGIS, selectedID == scenario.id else { return }
+                onPlayScenario(configured, nation)
+            },
+            onEdit: onEditScenario.map { edit in { edit(configured) } })
+    }
+
+    private func open(_ scenario: HistoricalScenario) {
+        GameFeel.shared.tap()
+        lastID = scenario.id
+        selectedID = scenario.id
+    }
+
+    private func catalog(classics: [ScenarioChronicle.Volume], archive: [ScenarioChronicle.Volume],
+                         source: ScenarioAtlasSource) -> some View {
+        let count = classics.reduce(0) { $0 + $1.items.count }
+        let extra = archive.reduce(0) { $0 + $1.items.count }
+        let front = classics.flatMap(\.items)
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    filters
+                    if let cover = front.first(where: { $0.id == lastID }) ?? front.first {
+                        frontispiece(cover, source: source)
+                        Text("经典剧本 · \(count) 部").font(Theme.section).foregroundStyle(Theme.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        entries(classics)
+                    } else if extra > 0 {
+                        Text("符合条件的 \(extra) 部剧本都收在扩展卷中。")
+                            .font(Theme.body).foregroundStyle(Theme.ink2)
+                    } else {
+                        Text("没有符合这组地区和局势的剧本。")
+                            .font(Theme.body).foregroundStyle(Theme.ink2)
+                        Button("查看全部剧本") { filter = .all; situation = .all }
+                            .buttonStyle(.giltSubtle).frame(minHeight: GiltTokens.Space.minTouch)
+                    }
+                    if extra > 0 {
+                        Divider2()
+                        Button {
+                            GameFeel.shared.tap()
+                            showArchivedScenarios.toggle()
+                        } label: {
+                            HStack {
+                                Text("扩展卷 · \(extra) 部").font(Theme.section).foregroundStyle(Theme.ink)
+                                Spacer()
+                                Text(showArchivedScenarios ? "收起" : "展开归档")
+                                    .font(Theme.label).foregroundStyle(Theme.tealInk)
+                                InkIcon(glyph: .chevronDown, size: 14, weight: 1.6)
+                                    .foregroundStyle(Theme.tealInk)
+                                    .rotationEffect(.degrees(showArchivedScenarios ? 180 : 0))
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                        .accessibilityIdentifier("scenario.archive")
+                        if showArchivedScenarios { entries(archive) }
+                    }
+                    Divider2()
+                    importEntry
+                }
+                .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 12)
+            }
+            .onAppear {
+                if let lastID { reader.scrollTo(lastID, anchor: .center) }
+            }
+        }
+    }
+
+    private var filters: some View {
+        HStack(spacing: 14) {
+            GameMenuButton(title: "选择地区", seal: "域", rowStyle: true, actions: {
+                AtlasRegionFilter.allCases.map { item in
+                    .normal(item == .all ? "全部地区" : item.title, selected: filter == item) { filter = item }
+                }
+            }) {
+                filterLabel(filter == .all ? "全部地区" : filter.title)
+            }
+            .accessibilityIdentifier("scenario.region")
+            GameMenuButton(title: "开局局势", seal: "势", rowStyle: true, actions: {
+                ScenarioChronicle.Situation.allCases.map { item in
+                    .normal(item.rawValue, selected: situation == item) { situation = item }
+                }
+            }) {
+                filterLabel(situation.rawValue)
+            }
+            .accessibilityIdentifier("scenario.situation")
+        }
+    }
+
+    private func filterLabel(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).font(Theme.label).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            InkIcon(glyph: .chevronDown, size: 13, weight: 1.6).accessibilityHidden(true)
+        }
+        .foregroundStyle(Theme.tealInk)
+        .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
+        .overlay(alignment: .bottom) { Divider2() }.contentShape(Rectangle())
+    }
+
+    private func frontispiece(_ scenario: HistoricalScenario, source: ScenarioAtlasSource) -> some View {
+        Button { open(scenario) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                source.thumbnail(scenario)
+                    .frame(maxWidth: 640).frame(maxWidth: .infinity).accessibilityHidden(true)
+                Text("\(ScenarioChronicle.date(scenario)) · \(scenario.region.title)")
+                    .font(Theme.caption).foregroundStyle(Theme.tealInk).monospacedDigit()
+                HStack {
+                    Text(scenario.title).font(Theme.serif(21)).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 4)
+                    Text("开卷").font(Theme.label).foregroundStyle(Theme.tealInk)
+                }
+                Text(scenario.subtitle).font(Theme.body).foregroundStyle(Theme.ink2)
+            }
+            .multilineTextAlignment(.leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow).accessibilityIdentifier("scenario.cover")
+    }
+
+    private func entries(_ volumes: [ScenarioChronicle.Volume]) -> some View {
+        ForEach(volumes) { volume in
+            Section {
+                ForEach(volume.items) { item in
+                    Button { open(item) } label: {
+                        ScenarioChronicleRow(year: item.yearDisplayText, title: item.title,
+                                             region: item.region.title, situation: ScenarioChronicle.situation(item))
+                            .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                            .multilineTextAlignment(.leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow).id(item.id)
+                    .accessibilityIdentifier("scenario.open.\(item.id)")
+                }
+            } header: {
+                HStack {
+                    Text(volume.era.rawValue).font(Theme.serif(17)).foregroundStyle(Theme.tealInk)
+                        .accessibilityAddTraits(.isHeader)
+                    Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true)
+                }
+            }
+        }
+    }
 }
 
-private struct HistoricalScenarioCard: View {
+private struct ScenarioReading: View {
+    enum Chapter: String, CaseIterable { case opening = "局势", nations = "列国", rules = "规则" }
+
     let scenario: HistoricalScenario
-    let inputs: PreviewWorld.Inputs?
-    let tier: MapResolutionTier
-    let granularity: String
-    let gisFingerprint: String
-    let identityRevision: UInt64
-    let expanded: Bool
-    let onToggleExpand: () -> Void
-    let onPlay: () -> Void
+    let source: ScenarioAtlasSource
+    let rules: ViewBoundary
+    let ruleSummary: String
+    let busy: Bool
+    let back: () -> Void
+    let onPlay: (String?) -> Void
     let onEdit: (() -> Void)?
 
-    @State private var frameTier: Int = 0 // 0=176pt, 1=296pt, 2=436pt
-    @State private var cachedImage: UIImage? = nil
-    @State private var showFullMapPreview: Bool = false
-
-    private var mapFrameHeight: CGFloat {
-        switch frameTier {
-        case 1: return 296
-        case 2: return 436
-        default: return expanded ? 248 : 0
-        }
-    }
-
-    private var frameToggleTitle: String {
-        switch frameTier {
-        case 0: return "展幅"
-        case 1: return "巨幅"
-        default: return "收窄"
-        }
-    }
+    @State private var chapter = Chapter.opening
+    @State private var focusID: String?
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                HistoricalScenarioThumb(
-                    scenario: scenario,
-                    inputs: inputs,
-                    tier: tier,
-                    granularity: granularity,
-                    gisFingerprint: gisFingerprint,
-                    identityRevision: identityRevision,
-                    height: mapFrameHeight,
-                    interactiveZoom: frameTier > 0 || expanded,
-                    onLoaded: { cachedImage = $0 }
-                )
-
-                LinearGradient(
-                    colors: [GiltTokens.Palette.mapScrim.opacity(0.0), GiltTokens.Palette.mapScrim.opacity(0.45)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 58)
-                .allowsHitTesting(false)
-
-                HStack(spacing: 6) {
-                    Text(scenario.yearDisplayText)
-                        .font(Theme.caption)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(Theme.goldDeep)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
-
-                    if !scenario.eraName.isEmpty {
-                        Text(scenario.eraName)
-                            .font(Theme.caption)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                            .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    }
-                    Spacer(minLength: 4)
-                    if !scenario.openingWars.isEmpty {
-                        HStack(spacing: 4) {
-                            InkIcon(glyph: .war, size: 11, weight: 1.7).foregroundStyle(Theme.onAccent)
-                            Text("开局 \(scenario.openingWars.count) 战")
-                                .font(Theme.caption)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .foregroundStyle(Theme.onAccent)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(GiltTokens.Palette.mapScrim.opacity(0.84), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .fixedSize(horizontal: true, vertical: false)
+        let countries = ScenarioChronicle.Nations(scenario)
+        let selected = countries.nation(focusID)
+        VStack(spacing: 0) {
+            navigation
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    heading
+                    ScenarioMapPlate(scenario: scenario, source: source,
+                                     onPlay: { onPlay(selected?.id) })
+                        .id(source.previewKey(scenario))
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    ChipPicker(items: Chapter.allCases.map { ($0, $0.rawValue) }, selection: $chapter)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    switch chapter {
+                    case .opening:
+                        ScenarioOpeningGuide(scenario: scenario, countries: countries,
+                                             focus: selected?.id, choose: select)
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                    case .nations:
+                        ScenarioNationList(scenario: scenario, countries: countries,
+                                           focus: selected?.id, choose: select)
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                    case .rules: rules
                     }
                 }
-                .padding(10)
+                .padding(.bottom, Theme.Layout.sectionGap)
             }
-            .overlay(alignment: .topLeading) {
+            .scrollDismissesKeyboard(.interactively)
+            Divider2()
+            launch(selected)
+        }
+    }
+
+    private func select(_ id: String) {
+        GameFeel.shared.tap()
+        focusID = id == focusID ? nil : id
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 8) {
+            Button(action: back) {
                 HStack(spacing: 4) {
-                    Button {
-                        withAnimation(GiltMotion.cardOpen) { frameTier = (frameTier + 1) % 3 }
-                    } label: {
-                        Text(frameToggleTitle)
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 9).padding(.vertical, 6)
-                            .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                    PhosphorIcon(glyph: .chevronLeft, size: 14, weight: .light).accessibilityHidden(true)
+                    Text("目录")
+                }
+                .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow).accessibilityIdentifier("scenario.back")
+            Spacer(minLength: 2)
+            if let onEdit {
+                Button(action: onEdit) {
+                    HStack(spacing: 5) {
+                        InkIcon(glyph: .brush, size: 14, weight: 1.7).accessibilityHidden(true)
+                        Text("载入编辑器")
                     }
-                    .buttonStyle(.giltStandard)
+                    .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+                }
+                .buttonStyle(.giltRow).disabled(busy)
+            }
+        }
+        .font(Theme.label).foregroundStyle(Theme.tealInk)
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-                    Button {
-                        GameFeel.shared.tap()
-                        showFullMapPreview = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            InkIcon(glyph: .zoomIn, size: 12, weight: 1.65)
-                            Text("详览").font(Theme.caption)
-                        }
-                        .foregroundStyle(Theme.tealInk)
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel("全屏详览地图")
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
-            }
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 4) {
-                    Text(scenario.region.badge)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.goldDeep)
-                        .lineLimit(1)
-                    Text("·")
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                    Text(scenario.region.title)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
-                .padding(10)
-            }
-            .sheet(isPresented: $showFullMapPreview) {
-                let resolvedTier = inputs.map { ScenarioMapInputIdentity.tier(forMeshCellCount: $0.grid.points.count) } ?? tier
-                let resolvedFP = (resolvedTier == tier) ? gisFingerprint : HotPackManager.activeGISFingerprint(for: resolvedTier)
-                let hdIdentityKey = "\(HistoricalThumbnailCache.cacheKey(for: scenario, width: HistoricalScenarioFullPreviewSheet.hdPreviewWidth, tier: resolvedTier, granularity: granularity, gisFingerprint: resolvedFP))|r\(identityRevision)"
-                HistoricalScenarioFullPreviewSheet(
-                    scenario: scenario,
-                    image: cachedImage,
-                    inputs: inputs,
-                    mapIdentityKey: hdIdentityKey,
-                    onPlay: {
-                        showFullMapPreview = false
-                        onPlay()
-                    }
-                )
-                .presentationDetents([.fraction(0.89)])
-                .presentationCornerRadius(Theme.Control.cornerSheet)
-                .presentationBackground { MemorialPaper() }
-                .presentationDragIndicator(.hidden)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if frameTier == 0 {
-                    onToggleExpand()
-                }
-            }
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(ScenarioChronicle.date(scenario)) · \(scenario.region.title)")
+                .font(Theme.label).foregroundStyle(Theme.tealInk).monospacedDigit()
+            Text(scenario.title).font(Theme.serif(22)).foregroundStyle(Theme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(scenario.subtitle).font(Theme.body).foregroundStyle(Theme.ink2)
+            let difficulty = HistoricalScenarios.briefing(for: scenario.id).map { " · 难度 \($0.difficultyStars)/5" } ?? ""
+            Text(ScenarioChronicle.situation(scenario) + difficulty)
+                .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Button(action: onToggleExpand) {
-                    HStack(alignment: .top, spacing: 10) {
-                        FrontispieceShieldEmblem(width: 24, height: 34, mini: true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(scenario.title)
-                                    .font(Theme.serif(17))
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                InkIcon(glyph: .chevronDown, size: 14, weight: 1.7)
-                                    .foregroundStyle(Theme.ink2)
-                                    .rotationEffect(.degrees(expanded ? 180 : 0))
-                            }
-                            Text(scenario.subtitle)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink2)
-                                .lineLimit(2)
-                        }
+    private func launch(_ selected: HistoricalNationSpec?) -> some View {
+        HStack(spacing: 12) {
+            if let selected {
+                Button { focusID = nil } label: {
+                    HStack(spacing: 6) {
+                        Text("聚焦 · \(selected.name)").font(Theme.label).foregroundStyle(Theme.tealInk)
+                        InkIcon(glyph: .close, size: 13, weight: 1.6)
+                            .foregroundStyle(Theme.ink2).accessibilityHidden(true)
                     }
+                    .frame(minHeight: GiltTokens.Space.minTouch)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltRow)
-
-                // 核心规模与格局标签条（v10.0.0：开放式地理密度细分，不再把真实历史剧本写死为固定州数）
-                HStack(spacing: 6) {
-                    scenarioChip("\(scenario.nations.count) 列国", tint: Theme.ink)
-                    scenarioChip("真实地理细分", tint: Theme.ink2)
-                    if !scenario.openingAlliances.isEmpty {
-                        scenarioChip("\(scenario.openingAlliances.count) 阵营同盟", tint: Theme.goldDeep)
-                    }
-                    Spacer(minLength: 0)
-                    Button(action: onToggleExpand) {
-                        Text(expanded ? "收起列国" : "列国名录 ›")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.tealInk)
-                    }
-                    .buttonStyle(.giltSubtle)
-                }
-
-                if !scenario.description.isEmpty {
-                    Text(scenario.description)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                // v17.5.0 战略简报与推荐势力卡（#137 / #167，严格遵循 docs/UI_DESIGN_SPEC.md 宣纸规范）
-                if let brief = HistoricalScenarios.briefing(for: scenario.id) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 6) {
-                            InkIcon(glyph: .strategy, size: 12.5, weight: 1.7)
-                                .foregroundStyle(Theme.gold)
-                            Text("战略焦点")
-                                .font(Theme.sans(11.5, weight: .medium))
-                                .foregroundStyle(Theme.gold)
-                            Text(brief.keyFocus)
-                                .font(Theme.sans(11.5))
-                                .foregroundStyle(Theme.ink)
-                                .giltMarkHighlight()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.76)
-                            Spacer(minLength: 4)
-                            HStack(spacing: 1.5) {
-                                ForEach(0..<5, id: \.self) { idx in
-                                    InkIcon(glyph: .star, size: 10, weight: 1.6, filled: idx < brief.difficultyStars)
-                                        .foregroundStyle(idx < brief.difficultyStars ? Theme.goldDeep : Theme.hairline)
-                                }
-                            }
-                            .accessibilityLabel("剧本难度 \(brief.difficultyStars) 星")
-                        }
-
-                        if expanded {
-                            EditorialDivider(inset: 0)
-                            Text(brief.preface)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink)
-                                .lineSpacing(3.5)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("推荐执政势力")
-                                    .font(Theme.sans(11.5, weight: .medium))
-                                    .foregroundStyle(Theme.gold)
-                                ForEach(brief.recommended) { rec in
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                        Text(rec.name)
-                                            .font(Theme.serif(13))
-                                            .foregroundStyle(Theme.ink)
-                                            .lineLimit(1)
-                                        Text(rec.tag)
-                                            .font(Theme.sans(10.5))
-                                            .foregroundStyle(Theme.tealInk)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1.5)
-                                            .background(Theme.mark, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                        Text(rec.tip)
-                                            .font(Theme.sans(11.5))
-                                            .foregroundStyle(Theme.ink2)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.85))
-                }
-
-                if expanded {
-                    Divider2()
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("开局势力与执政人物（\(scenario.nations.count) 国）")
-                            .font(Theme.label)
-                            .foregroundStyle(Theme.ink)
-
-                        ScenarioNationList(scenario: scenario)
-                            .id("\(scenario.id)/\(identityRevision)")
-
-                        if !scenario.openingWars.isEmpty {
-                            let nameById = Dictionary(scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) }, uniquingKeysWith: { first, _ in first })
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("开局既定战火")
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.seal)
-                                ForEach(Array(scenario.openingWars.enumerated()), id: \.offset) { _, w in
-                                    let atk = nameById[w.attackerId] ?? w.attackerId
-                                    let def = nameById[w.defenderId] ?? w.defenderId
-                                    Text("• \(atk) ⚔ \(def)（\(w.casusBelli)）")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.seal.opacity(0.06), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-                        }
-
-                        if !scenario.openingAlliances.isEmpty {
-                            let nameById = Dictionary(scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) }, uniquingKeysWith: { first, _ in first })
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("开局阵营同盟")
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.jade)
-                                ForEach(Array(scenario.openingAlliances.enumerated()), id: \.offset) { _, al in
-                                    let members = al.memberIds.map { nameById[$0] ?? $0 }.joined(separator: " · ")
-                                    Text("• \(al.name)：\(members)")
-                                        .font(Theme.caption)
-                                        .foregroundStyle(Theme.ink)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.jade.opacity(0.07), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-                        }
-                    }
-                    .transition(.opacity)
-                }
-
-                HStack(spacing: 8) {
-                    Button(action: onPlay) {
-                        HStack(spacing: 6) {
-                            InkIcon(glyph: .play, size: 13, weight: 1.8).foregroundStyle(Theme.onAccent)
-                            Text("开卷启世")
-                                .font(Theme.serif(15))
-                                .foregroundStyle(Theme.onAccent)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    }
-                    .buttonStyle(PressStyle())
-
-                    if let onEdit {
-                        Button(action: onEdit) {
-                            HStack(spacing: 5) {
-                                InkIcon(glyph: .brush, size: 13, weight: 1.7).foregroundStyle(Theme.ink)
-                                Text("载入编辑器微调")
-                                    .font(Theme.label)
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.84)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 42)
-                            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-                .padding(.top, 2)
+                .accessibilityHint("取消聚焦，恢复全局视野")
+                .accessibilityIdentifier("scenario.clearFocus")
+            } else {
+                Text(ruleSummary).font(Theme.caption).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(13)
-            .background(Theme.paperLight)
+            Spacer(minLength: 0)
+            BrassCapsuleCTA(title: busy ? "载入中" : "开启推演", glyph: .play, height: 46, disabled: busy) {
+                onPlay(selected?.id)
+            }
+            .frame(width: 142).accessibilityIdentifier("scenario.play")
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+        .padding(.vertical, verticalSize == .compact ? 2 : 8)
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+}
+
+private struct ScenarioMapPlate: View {
+    let scenario: HistoricalScenario
+    let source: ScenarioAtlasSource
+    let onPlay: () -> Void
+
+    @State private var frameTier = 0
+    @State private var cachedImage: UIImage?
+    @State private var showFullMapPreview = false
+    @State private var pendingPlay = false
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if frameTier == 0 {
+                mapButton(height: 0)
+            } else {
+                // 宽幅地图横向阅读，保持原图比例，避免手机上只增加上下留白。
+                let height: CGFloat = frameTier == 1 ? 296 : 436
+                ScrollView(.horizontal) {
+                    mapButton(height: height).frame(width: height * 16 / 9)
+                }
+                .defaultScrollAnchor(.center)
+            }
+            HStack(spacing: 16) {
+                Text("开局疆域").font(Theme.caption).foregroundStyle(Theme.ink2)
+                Spacer(minLength: 0)
+                Button {
+                    frameTier = (frameTier + 1) % 3
+                } label: {
+                    Text(["展幅", "巨幅", "收窄"][frameTier]).frame(minWidth: 44, minHeight: 44)
+                }
+                Button { showFullMapPreview = true } label: {
+                    Text("高清详览").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("scenario.hd")
+            }
+            .buttonStyle(.giltRow).font(Theme.label).foregroundStyle(Theme.tealInk)
+        }
+        .sheet(isPresented: $showFullMapPreview, onDismiss: {
+            guard pendingPlay else { return }
+            pendingPlay = false
+            onPlay()
+        }) {
+            HistoricalScenarioFullPreviewSheet(scenario: scenario, image: cachedImage, inputs: source.inputs,
+                                                mapIdentityKey: source.previewKey(scenario)) {
+                pendingPlay = true
+                showFullMapPreview = false
+            }
+            .presentationDetents([.fraction(0.89)])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+        }
     }
 
-    private func scenarioChip(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(Theme.sans(11.5))
-            .monospacedDigit()
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.09), in: Capsule())
+    private func mapButton(height: CGFloat) -> some View {
+        Button { showFullMapPreview = true } label: {
+            source.thumbnail(scenario, height: height, onLoaded: { cachedImage = $0 })
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow).accessibilityLabel("查看\(scenario.title)的高清疆域图")
     }
 }
 

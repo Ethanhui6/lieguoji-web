@@ -179,20 +179,13 @@ struct MenuSheet: View {
             NewWorldSheet(
                 start: { options in activeModal = nil; close(); model.launchNewWorld(options) },
                 draw: { options in activeModal = nil; close(); model.openEditor(options) },
-                startScenario: { scenario in
-                    let cacheKey = HistoricalThumbnailCache.cacheKey(for: scenario)
-                    let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
+                startScenario: { scenario, focusNationID in
                     activeModal = nil; close()
-                    model.launchHistoricalScenario(scenario, preview: cachedPreview)
+                    model.launchHistoricalScenario(scenario, focusNationID: focusNationID)
                 },
                 drawScenario: { scenario in
                     activeModal = nil; close()
-                    var opts = GameModel.NewWorld()
-                    let cap = NativeHost.selectedResolutionTier.maxProvinces
-                    opts.historicalScenario = scenario
-                    opts.nations = max(2, min(100, scenario.nations.count))
-                    opts.provinces = String(max(opts.nations, min(cap, scenario.provinceCount)))
-                    model.openEditor(opts)
+                    model.openEditor(NewWorldSheet.editorOptions(for: scenario))
                 },
                 inputs: model.previewInputs,
                 previewRevision: model.previewInputsRevision,

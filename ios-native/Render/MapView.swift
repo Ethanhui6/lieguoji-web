@@ -1160,7 +1160,15 @@ struct MapView: UIViewRepresentable {
                 if weather.frame != b { weather.frame = b }
                 CATransaction.commit()
             }
-            if !placed { renderer.camera = MapCamera.opening(for: map, viewport: viewport); placed = true }
+            if !placed {
+                // 开卷前直接摆好落点，沿用同一段飞行、跳过和手势接管。
+                if let site = controller.takeOpeningSite(for: worldID) {
+                    renderer.camera = ScenarioOpeningFocus.camera(at: site, map: mapSize, viewport: viewport)
+                } else {
+                    renderer.camera = MapCamera.opening(for: map, viewport: viewport)
+                }
+                placed = true
+            }
             // UIKit can lay out a metrics label or another sibling mid-flight.
             // Only a new viewport should interrupt the moving canvas with a full layout.
             if mapFrozenForSheet {

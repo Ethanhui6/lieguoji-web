@@ -10,6 +10,14 @@ import LieguojiCore
     /// 彻底杜绝 `flushSync()` / `scheduleSync()` 在新 `MapView #2` 挂载前把新世界数据错投进旧渲染器引发的
     /// `terrain[v * 4 + j]` 越界 (`SIGTRAP`) 或 Metal GPU 越界读闪退。
     var activeWorldID = UUID()
+    private var scenarioOpeningSite: SIMD2<Double>?
+
+    func takeOpeningSite(for world: UUID) -> SIMD2<Double>? {
+        guard world == activeWorldID else { return nil }
+        defer { scenarioOpeningSite = nil }
+        return scenarioOpeningSite
+    }
+
     private weak var syncOwner: AnyObject?
     private var syncWorldID: UUID?
     private var onNeedsSync: (() -> Void)?
@@ -20,9 +28,10 @@ import LieguojiCore
     private var scheduledSync: UInt64?
     private var deliveringSync = false
 
-    func prepareForWorldSwitch(to nextWorldID: UUID) {
+    func prepareForWorldSwitch(to nextWorldID: UUID, openingSite: SIMD2<Double>? = nil) {
         let changedWorld = activeWorldID != nextWorldID
         activeWorldID = nextWorldID
+        scenarioOpeningSite = openingSite
         framePacing = MapFramePacing()
         lens.update(visible: false)
         // One-shot camera requests carry positions and zoom deltas in the old

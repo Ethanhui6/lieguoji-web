@@ -740,9 +740,9 @@ import LieguojiCore
     /// 统一原子切换世界：先推进 `controller.activeWorldID` 并静默/清理旧地图重型瞬态资源，再发布新 `map` 与 `worldID`，
     /// 彻底杜绝切换瞬间 `flushSync()` / `scheduleSync()` 将新世界状态喂给濒死旧渲染器。
     @discardableResult
-    private func switchWorld(to nextMap: WorldMap) -> UUID {
+    private func switchWorld(to nextMap: WorldMap, openingSite: SIMD2<Double>? = nil) -> UUID {
         let nextID = UUID()
-        controller.prepareForWorldSwitch(to: nextID)
+        controller.prepareForWorldSwitch(to: nextID, openingSite: openingSite)
         armyRoutes = VisibleRouteCache()
         fleetRoutes = VisibleRouteCache()
         clearLanes()
@@ -968,13 +968,15 @@ import LieguojiCore
         }
     }
 
-    func launchHistoricalScenarioAfterSheetDismiss(_ scenario: HistoricalScenario, preview: UIImage? = nil) {
+    func launchHistoricalScenarioAfterSheetDismiss(_ scenario: HistoricalScenario, preview: UIImage? = nil,
+                                                  focusNationID: String? = nil) {
         guard !launchStore.launchInFlight else { return }
         launchTask?.cancel()
+        let epoch = worldEpoch
         launchTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 240_000_000)
-            guard let self, !Task.isCancelled else { return }
-            self.launchHistoricalScenario(scenario, preview: preview)
+            guard let self, !Task.isCancelled, self.worldEpoch == epoch else { return }
+            self.launchHistoricalScenario(scenario, preview: preview, focusNationID: focusNationID)
         }
     }
 
@@ -1025,7 +1027,8 @@ import LieguojiCore
         }
     }
 
-    func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage? = nil) {
+    func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage? = nil,
+                                  focusNationID: String? = nil) {
         guard !launchStore.launchInFlight else { return }
         nextLaunchToken &+= 1
         let token = nextLaunchToken
@@ -1042,7 +1045,8 @@ import LieguojiCore
                     self.launchStore.launchInFlight = false
                 }
             }
-            await self?.generateHistorical(scenario, preview: preview)
+            guard let self, !Task.isCancelled, self.launchStore.activeToken == token else { return }
+            await self.generateHistorical(scenario, preview: preview, focusNationID: focusNationID)
         }
     }
 
@@ -1267,6 +1271,8 @@ import LieguojiCore
         var rebelMode: String = "historical"
         /// 真实历史剧本或创意工坊自定义地图（非空时跳过随机模板并直接按剧本山河/列国开局）。
         var historicalScenario: HistoricalScenario? = nil
+        /// 剧本馆的观察对象。只跟随本次开局和降精度重试，不写入推演参数或快照。
+        var focusNationID: String? = nil
         /// v16.0.0 建世前预览缩略图（同步带入加载页背景，杜绝切屏闪回随机标题地图）。
         var launchPreview: UIImage? = nil
         /// 每州一城，标准架空数量上限取自当前地图网格的统一配置。
@@ -1463,9 +1469,11 @@ import LieguojiCore
     }
 
     /// 一键开局历史剧本或创意工坊地图（v19.0.0 严格尊重剧本自身州郡规模，不再按全局区间硬截断）。
-    func generateHistorical(_ scenario: HistoricalScenario, preview: UIImage? = nil) async {
+    func generateHistorical(_ scenario: HistoricalScenario, preview: UIImage? = nil,
+                            focusNationID: String? = nil) async {
         var nw = NewWorld()
         nw.historicalScenario = scenario
+        nw.focusNationID = focusNationID
         nw.launchPreview = preview
         nw.rebelMode = scenario.rebelMode ?? "historical"
         nw.nations = max(2, min(100, scenario.nations.count))
@@ -1613,6 +1621,15 @@ import LieguojiCore
             let world: WorldMap
             let mountBefore: Int
             var loadedFromScenarioCache = false
+            func openingSite(_ map: WorldMap, _ state: GameState, revision: UInt64) async throws -> SIMD2<Double>? {
+                guard let specID = options.focusNationID, let scenario = options.historicalScenario,
+                      ScenarioOpeningFocus.accepts(specID, in: scenario) else { return nil }
+                let id = await native.openingNationID(scenarioID: scenario.id, specID: specID, revision: revision)
+                try checkWorld(epoch)
+                try cancelFlag.throwIfCancelled()
+                try Task.checkCancellation()
+                return id.flatMap { ScenarioOpeningFocus.site(nationID: $0, map: map, state: state) }
+            }
             do {
                 if let cacheKey = scenarioCacheKey,
                    let cachedData = await Task.detached(priority: .userInitiated, operation: { ScenarioSnapshotCache.load(key: cacheKey) }).value,
@@ -1654,6 +1671,7 @@ import LieguojiCore
                         }
                     }.value
                     try checkWorld(epoch)
+                    let site = try await openingSite(loaded.0, loaded.1, revision: opened.revision)
                     MapLabelsView.clearImages()
                     BundleArt.clearCache()
                     InkPlayerHostView.clearCache()
@@ -1661,7 +1679,7 @@ import LieguojiCore
                     mountBefore = controller.mapMountToken
                     state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.garrisons = [:]; controller.effects = MapEffects(); controller.seaPorts = []
                     controller.reveal = openingReveal
-                    switchWorld(to: loaded.0)
+                    switchWorld(to: loaded.0, openingSite: site)
                     controller.snapArmies = true
                     apply(loaded.1)
                     lastSavedDay = loaded.1.day
@@ -1682,12 +1700,13 @@ import LieguojiCore
                     InkPlayerHostView.clearCache()
                     let loaded = try await decodeFinalNative(created, epoch: epoch, prepareLayers: true, rebelMode: options.rebelMode, cancelFlag: cancelFlag)
                     guard epoch == worldEpoch else { return }
+                    let site = try await openingSite(loaded.world, loaded.state, revision: created.revision)
                     CrashBreadcrumb.mark("gen.decoded")
                     if let layers = loaded.layers { MapRenderer.prepared = layers }
                     mountBefore = controller.mapMountToken
                     state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.garrisons = [:]; controller.effects = MapEffects(); controller.seaPorts = []
                     controller.reveal = openingReveal
-                    switchWorld(to: loaded.world)
+                    switchWorld(to: loaded.world, openingSite: site)
                     controller.snapArmies = true
                     apply(loaded.state)
                     lastSavedDay = loaded.state.day

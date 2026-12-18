@@ -2063,6 +2063,11 @@ actor NativeHost {
     nonisolated func historicalEventStatuses() async -> Data? {
         await cachedRead("historicalEventStatuses", key: "historicalEventStatuses")
     }
+    /// 只读本局创建时固化的剧本编号对照。云端接管与否不改变这份开局身份。
+    func openingNationID(scenarioID: String, specID: String, revision: UInt64) -> String? {
+        guard advances.revision == revision, let run = service.engine?.run else { return nil }
+        return ScenarioOpeningFocus.nationID(in: run, scenarioID: scenarioID, specID: specID)
+    }
     func setDoctrine(nation: Int, doctrineId: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setDoctrine", ["n": nation, "doctrineId": doctrineId])
     }

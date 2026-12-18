@@ -9,6 +9,8 @@ struct ScenarioNationEntry: View {
     let nation: HistoricalNationSpec
     let rosters: [HistoricalNationRoster]
     let polity: String
+    let focused: Bool
+    let toggleFocus: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var preview: ScenarioNationPreview?
@@ -31,6 +33,9 @@ struct ScenarioNationEntry: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(nation.name)
                             .font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                        if focused {
+                            Text("开局聚焦").font(Theme.caption).foregroundStyle(Theme.tealInk)
+                        }
                         if let leader = ScenarioOpeningLeader(nation: nation, index: index, rosters: rosters) {
                             Text("\(leader.title) \(leader.name) · 都城 \(nation.capitalName)")
                                 .font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -62,6 +67,16 @@ struct ScenarioNationEntry: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 9) {
+                    if let toggleFocus {
+                        Button(action: toggleFocus) {
+                            Text(focused ? "恢复全局视野" : "开局聚焦\(nation.name)")
+                                .font(Theme.label).foregroundStyle(Theme.tealInk)
+                                .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                        .accessibilityIdentifier("scenario.focus.\(scenarioID).\(nation.id)")
+                    }
                     if let preview {
                         if preview.isEmpty {
                             Text("剧本暂无更多人物或直接相关的事件。")

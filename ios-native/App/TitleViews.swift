@@ -608,18 +608,12 @@ struct TitleView: View {
                     draw: { options in
                         launchEditorAfterDismiss(options)
                     },
-                    startScenario: { scenario in
-                        let cacheKey = HistoricalThumbnailCache.cacheKey(for: scenario)
-                        let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
+                    startScenario: { scenario, focusNationID in
                         activeSheet = nil
-                        model.launchHistoricalScenarioAfterSheetDismiss(scenario, preview: cachedPreview)
+                        model.launchHistoricalScenarioAfterSheetDismiss(scenario, focusNationID: focusNationID)
                     },
                     drawScenario: { scenario in
-                        var opts = GameModel.NewWorld()
-                        opts.historicalScenario = scenario
-                        opts.nations = max(2, min(100, scenario.nations.count))
-                        opts.provinces = String(max(opts.nations, scenario.provinceCount))
-                        launchEditorAfterDismiss(opts)
+                        launchEditorAfterDismiss(NewWorldSheet.editorOptions(for: scenario))
                     },
                     inputs: model.previewInputs,
                     previewRevision: model.previewInputsRevision,
@@ -637,11 +631,7 @@ struct TitleView: View {
                         model.launchHistoricalScenarioAfterSheetDismiss(scenario, preview: nil)
                     },
                     onEditScenario: { scenario in
-                        var opts = GameModel.NewWorld()
-                        opts.historicalScenario = scenario
-                        opts.nations = max(2, min(100, scenario.nations.count))
-                        opts.provinces = String(max(opts.nations, scenario.provinceCount))
-                        launchEditorAfterDismiss(opts)
+                        launchEditorAfterDismiss(NewWorldSheet.editorOptions(for: scenario))
                     },
                     onDismiss: { activeSheet = nil }
                 )
@@ -957,7 +947,16 @@ struct NewWorldSheet: View {
     /// 自绘地图 with these options.
     var draw: ((GameModel.NewWorld) -> Void)? = nil
     /// 直接开启官方或工坊历史剧本。
-    var startScenario: ((HistoricalScenario) -> Void)? = nil
+    var startScenario: ((HistoricalScenario, String?) -> Void)? = nil
+    static func editorOptions(for scenario: HistoricalScenario) -> GameModel.NewWorld {
+        var options = GameModel.NewWorld()
+        options.historicalScenario = scenario
+        options.rebelMode = scenario.rebelMode ?? "historical"
+        options.nations = max(2, min(100, scenario.nations.count))
+        let cap = NativeHost.selectedResolutionTier.maxProvinces
+        options.provinces = String(max(options.nations, min(cap, scenario.provinceCount)))
+        return options
+    }
     /// 将历史剧本载入自绘地图编辑器微调。
     var drawScenario: ((HistoricalScenario) -> Void)? = nil
     /// The original grid, for the picture of the land this seed makes.
@@ -1133,7 +1132,12 @@ struct NewWorldSheet: View {
             let short = bounds.size.height < 420
             VStack(spacing: 0) {
                 setupHeader(short: short)
-                if split {
+                if launchMode == .historical {
+                    HistoricalAtlasBrowserView(inputs: inputs, importEntry: ViewBoundary { importEntry },
+                                               onPlayScenario: { sc, nation in startScenario?(sc, nation) },
+                                               onEditScenario: drawScenario, onTierChanged: { syncTier() })
+                        .atlasTabTransition(id: launchMode)
+                } else if split {
                     HStack(alignment: .top, spacing: 0) {
                         ScrollView {
                             VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
@@ -1209,7 +1213,7 @@ struct NewWorldSheet: View {
                     showMapChartImport = false
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 220_000_000)
-                        startScenario?(scenario)
+                        startScenario?(scenario, nil)
                     }
                 },
                 onEditScenario: drawScenario.map { handler in
@@ -1252,7 +1256,7 @@ struct NewWorldSheet: View {
     @ViewBuilder
     private func setupHeader(short: Bool) -> some View {
         if !short {
-            GiltNavBar(title: "新世界", subtitle: launchMode.subtitle, courtMark: CourtMark(rawValue: launchMode.seal),
+            GiltNavBar(title: launchMode == .historical ? "历史剧本馆" : "新世界", subtitle: launchMode.subtitle, courtMark: CourtMark(rawValue: launchMode.seal),
                        trailingText: "关闭", onTrailing: { dismiss() })
         }
         HStack(spacing: 8) {
@@ -1287,14 +1291,10 @@ struct NewWorldSheet: View {
                                 standardControlsOnly
                             }
                         }
-                    case .historical:
-                        ViewBoundary {
-                            HistoricalAtlasBrowserView(inputs: inputs, onPlayScenario: { sc in startScenario?(sc) },
-                                                       onEditScenario: drawScenario, onTierChanged: { syncTier() })
-                        }
+                    case .historical: EmptyView() // 剧本馆有独立的编年目录与开卷页。
                     case .workshop:
                         ViewBoundary {
-                            PlayerWorkshopBrowserView(inputs: inputs, onPlayScenario: { sc in startScenario?(sc) },
+                            PlayerWorkshopBrowserView(inputs: inputs, onPlayScenario: { sc in startScenario?(sc, nil) },
                                                       onOpenEditor: { draw?(chosen) }, onEditScenario: drawScenario)
                         }
                     }

@@ -1305,7 +1305,7 @@ struct MapView: UIViewRepresentable {
                 enabled: shownBattleFX && effects.showCombatStatus)
             let arrows = battleArrows.update(shownWarArrows && !renderer.portraitOverview.active ? shownEffects.arrows : [],
                 camera: renderer.camera, viewport: mtk?.bounds.size ?? .zero,
-                military: controller.viewKey == "military", changed: true, settled: true)
+                military: controller.viewKey == "military", changed: true, settled: true, protecting: controller.route)
             renderer.setGPUWarFrame(frame, arrows: arrows ?? [])
         }
         private func layoutBattleEffects(camera: MapCamera, viewport: CGSize, changed: Bool = false) {
@@ -1395,7 +1395,7 @@ struct MapView: UIViewRepresentable {
             if !mapFrozenForSheet, shownWarArrows, !renderer.portraitOverview.active,
                !shownEffects.arrows.isEmpty,
                let selected = battleArrows.update(shownEffects.arrows, camera: clamped, viewport: vpSize,
-                   military: controller.viewKey == "military", changed: false, settled: !activelyMoving) {
+                   military: controller.viewKey == "military", changed: false, settled: !activelyMoving, protecting: controller.route) {
                 renderer.setGPUArrows(selected)
             }
             let pureMetalLabels = (renderer.metalLabels != nil)
@@ -2659,6 +2659,12 @@ struct MapView: UIViewRepresentable {
                     renderer.tweenEase = false
                     renderer.deathDelays = controller.deathDelays
                     renderer.setArmies(armies, route: controller.route, snap: snapped)
+                    if shownWarArrows, !renderer.portraitOverview.active, !shownEffects.arrows.isEmpty,
+                       let selected = battleArrows.update(shownEffects.arrows, camera: renderer.camera,
+                           viewport: mtk?.bounds.size ?? .zero, military: controller.viewKey == "military",
+                           changed: false, settled: false, protecting: controller.route) {
+                        renderer.setGPUArrows(selected)
+                    }
                     controller.snapArmies = false
                     dirty = true
                     if renderer.reveal >= 0.99 {

@@ -7,11 +7,13 @@ struct BattleArrowSelection {
     private var anchor: MapCamera?
     private var size = CGSize.zero
     private var military = false
+    private var route = [SIMD2<Float>]()
     private var chosen: [MapEffects.Arrow] = []
 
     mutating func update(_ arrows: [MapEffects.Arrow], camera: MapCamera, viewport: CGSize,
-                         military detail: Bool, changed: Bool, settled: Bool) -> [MapEffects.Arrow]? {
-        if !changed, size == viewport, military == detail, let old = anchor {
+                         military detail: Bool, changed: Bool, settled: Bool,
+                         protecting order: [SIMD2<Float>] = []) -> [MapEffects.Arrow]? {
+        if !changed, size == viewport, military == detail, route == order, let old = anchor {
             if old == camera || (chosen.isEmpty && arrows.isEmpty) { return nil }
             if !settled, old.isValid, camera.isValid {
                 let delta = camera.screenDelta(old.centerX-camera.centerX, old.centerY-camera.centerY)
@@ -22,18 +24,46 @@ struct BattleArrowSelection {
         anchor = camera
         size = viewport
         military = detail
-        let selected = Self.visible(arrows,camera:camera,viewport:viewport,military:detail)
+        route = order
+        let selected = Self.visible(arrows,camera:camera,viewport:viewport,military:detail,protecting:order)
         if !changed && selected == chosen { return nil }
         chosen = selected
         return selected
     }
 
     static func visible(_ arrows: [MapEffects.Arrow], camera: MapCamera, viewport: CGSize,
-                        military: Bool) -> [MapEffects.Arrow] {
+                        military: Bool, protecting order: [SIMD2<Float>] = []) -> [MapEffects.Arrow] {
         guard !arrows.isEmpty, camera.isValid, viewport.width > 0, viewport.height > 0 else { return [] }
         let w = Double(viewport.width)*0.5, h = Double(viewport.height)*0.5
         let limit = military ? 14 : (viewport.width < 460 ? 5 : 9)
         let separation: Double = military ? 20 : 46
+        // Front arrows never stand for individual orders. For a long route
+        // protect its first and last legs without drawing a shortcut across
+        // the omitted turns or scanning every waypoint on each camera move.
+        var focus: [(SIMD2<Double>,SIMD2<Double>)] = []
+        if order.count >= 2 {
+            focus.reserveCapacity(32)
+            func project(_ p: SIMD2<Float>) -> SIMD2<Double> {
+                let xy = camera.screenDelta(Double(p.x) - camera.centerX, Double(p.y) - camera.centerY)
+                return SIMD2(xy.x,xy.y)
+            }
+            for slot in 0..<min(order.count-1,32) {
+                let i = slot < 16 || order.count <= 33 ? slot : order.count - 33 + slot
+                let a = project(order[i]), b = project(order[i+1])
+                guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { continue }
+                focus.append((a,b-a))
+            }
+        }
+        let clearance: Double = military ? 10 : 20
+        func masksRoute(_ point: SIMD2<Double>) -> Bool {
+            for (a,v) in focus {
+                let w = point-a
+                let t = max(0, min(1, (w.x*v.x + w.y*v.y) / max(0.0001, v.x*v.x + v.y*v.y)))
+                let diff = w - v * t
+                if diff.x*diff.x + diff.y*diff.y < clearance*clearance { return true }
+            }
+            return false
+        }
         var tips: [SIMD2<Double>] = []
         var result: [MapEffects.Arrow] = []
         tips.reserveCapacity(limit)
@@ -59,6 +89,14 @@ struct BattleArrowSelection {
                 let d = p-tip
                 return d.x*d.x + d.y*d.y < separation*separation
             }) { continue }
+            if !focus.isEmpty {
+                if masksRoute(tip) { continue }
+                if !military {
+                    let mid = SIMD2(0.25*start.x + 0.5*control.x + 0.25*end.x,
+                                    0.25*start.y + 0.5*control.y + 0.25*end.y)
+                    if masksRoute(mid) { continue }
+                }
+            }
             tips.append(tip)
             result.append(a)
             if result.count == limit { break }

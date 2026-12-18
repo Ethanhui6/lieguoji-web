@@ -64,6 +64,18 @@ source = [
     let detailRoutes = arrows.update(routes,camera:origin,viewport:viewport,military:true,changed:false,settled:true)!
     precondition(detailRoutes.count == 14)
     precondition(arrows.update([],camera:origin,viewport:viewport,military:true,changed:true,settled:true) == [])
+    let fought = [arrow(1,120,200),arrow(2,120,280)]
+    var focused = BattleArrowSelection()
+    let normal = focused.update(fought,camera:origin,viewport:viewport,military:false,changed:true,settled:true)!
+    precondition(normal.count == 2)
+    let order: [SIMD2<Float>] = [SIMD2(100,165),SIMD2(100,235)]
+    let protected = focused.update(fought,camera:origin,viewport:viewport,military:false,changed:false,settled:true,protecting:order)!
+    precondition(protected.map { $0.key } == ["2"])
+    precondition(focused.update(fought,camera:origin,viewport:viewport,military:false,changed:false,settled:true,protecting:order) == nil)
+    precondition(focused.update(fought,camera:origin,viewport:viewport,military:false,changed:false,settled:true) == normal)
+    let long = Array(repeating: SIMD2<Float>(270,165), count: 4096) + order
+    precondition(BattleArrowSelection.visible(fought,camera:origin,viewport:viewport,military:false,protecting:long).count == 1)
+    print("PASS priority for selected route, stationary camera, dismissal and unchanged orders")
     print("PASS 76 front arrows, crowded targets, pan and military view")
     var world = MapEffects()
     var rings = [SIMD2<Float>]()

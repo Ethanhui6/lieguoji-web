@@ -320,7 +320,7 @@ struct TitleView: View {
         let epoch: Int
         let revision: Int
     }
-    @State private var resume: (key: ResumeKey, info: TitleSavePreview)?
+    @State private var resume: (key: ResumeKey, info: TitleSavePreview, image: CGImage?)?
     private var resumeKey: ResumeKey? {
         guard model.phase == .title, model.failure == nil, !model.titleSavePending, titleScenePhase == .active,
               !anySheetOpen else { return nil }
@@ -330,9 +330,11 @@ struct TitleView: View {
         guard !Task.isCancelled, resumeKey == key else { return }
         resume = nil
         guard let key,
-              let info = await TitleSavePreview.load(primary: GameModel.saveURL),
+              let info = await TitleSavePreview.load(primary: GameModel.saveURL, includeMiniature: true),
               !Task.isCancelled, resumeKey == key else { return }
-        resume = (key, info)
+        let image = await Task.detached(priority: .utility) { TitleMapMiniature.decode(info.miniature) }.value
+        guard !Task.isCancelled, resumeKey == key else { return }
+        resume = (key, info, image)
     }
     @State private var importing = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
@@ -390,7 +392,11 @@ struct TitleView: View {
             // 横向把操作区收到右页，左页保留地图。竖向把地图留在题签上方。
             let spread = size.width >= 640 && size.width > size.height && !titleTypeSize.isAccessibilitySize
             let width = spread ? min(480, size.width * 0.59) : size.width
-            let mapHeight = spread ? 12 : min(210, size.height * (titleTypeSize.isAccessibilitySize ? 0.12 : 0.23))
+            // Reserve room for the real save title and date before the
+            // asynchronous preview arrives. Keep the continue button steady.
+            let hasSave = model.hasSave
+            let resumeSpace: CGFloat = (hasSave || model.titleSavePending) ? 56 : 0
+            let mapHeight = spread ? 12 : max(24, min(210, size.height * (titleTypeSize.isAccessibilitySize ? 0.12 : 0.23)) - resumeSpace)
             ZStack {
                 LinearGradient(
                     stops: [
@@ -406,7 +412,7 @@ struct TitleView: View {
                 .allowsHitTesting(false)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    titleContent(width: width, mapHeight: mapHeight, compact: spread || size.height < 675)
+                    titleContent(width: width, mapHeight: mapHeight, compact: spread || size.height < 675, hasSave: hasSave)
                         .frame(width: width)
                         .frame(maxWidth: .infinity, minHeight: size.height, alignment: spread ? .trailing : .center)
                 }
@@ -459,8 +465,8 @@ struct TitleView: View {
         }
     }
 
-    private func titleContent(width: CGFloat, mapHeight: CGFloat, compact: Bool) -> some View {
-        let saved = resume?.key == resumeKey ? resume?.info : nil
+    private func titleContent(width: CGFloat, mapHeight: CGFloat, compact: Bool, hasSave: Bool) -> some View {
+        let saved = hasSave && resume?.key == resumeKey ? resume?.info : nil
         let stackCards = width < 360 || titleTypeSize >= .xxLarge
         let cards = stackCards ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         let splitTools = width < 370 || titleTypeSize.isAccessibilitySize
@@ -484,10 +490,11 @@ struct TitleView: View {
                 HotpatchSyncBanner(platform: platform, hotPack: hotPack)
 
                 TitleAtlasHeading(motto: motto, saveTitle: saved?.title,
-                                  saveDate: saved?.dateText, compact: compact)
+                                  saveDate: saved?.dateText, compact: compact,
+                                  miniature: saved == nil ? nil : resume?.image)
 
                 Group {
-                    if model.titleSavePending || model.hasSave {
+                    if model.titleSavePending || hasSave {
                         VStack(spacing: 9) {
                             BrassCapsuleCTA(
                                 title: model.titleSavePending ? "正在保存…" : "继续推演",

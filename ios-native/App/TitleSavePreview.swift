@@ -6,10 +6,11 @@ import LieguojiCore
 struct TitleSavePreview: Equatable, Sendable {
     let title: String
     let dateText: String
+    var miniature: Data? = nil
 
-    static func load(primary: URL) async -> Self? {
+    static func load(primary: URL, includeMiniature: Bool = false) async -> Self? {
         guard !Task.isCancelled else { return nil }
-        let reader = Task.detached(priority: .utility) { read(primary) }
+        let reader = Task.detached(priority: .utility) { read(primary, includeMiniature: includeMiniature) }
         let result = await withTaskCancellationHandler {
             await reader.value
         } onCancel: {
@@ -31,12 +32,12 @@ struct TitleSavePreview: Equatable, Sendable {
         return file
     }
 
-    private static func read(_ primary: URL) -> Self? {
+    private static func read(_ primary: URL, includeMiniature: Bool) -> Self? {
         guard !Task.isCancelled, let before = localFile(primary),
               let handle = try? FileHandle(forReadingFrom: primary) else { return nil }
         defer { try? handle.close() }
-        // LGC4 v1. Only the 38-byte directory and bounded JSON are needed.
-        // Skip even the thumbnail, which readHeaderOnly would require in memory.
+        // Read the directory and bounded JSON. The title can also request
+        // the small map from this same handle, never a separate archive.
         guard let bytes = try? handle.read(upToCount: 38), bytes.count == 38,
               SaveFormatV4.isLGC4(bytes), bytes[4] == SaveFormatV4.currentVersion else { return nil }
         func size(_ offset: Int) -> Int {
@@ -56,9 +57,14 @@ struct TitleSavePreview: Equatable, Sendable {
         }
         let title = header.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let date = header.dateText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var image: Data?
+        if includeMiniature, (1...16_384).contains(thumbnail), !Task.isCancelled,
+           let data = try? handle.read(upToCount: thumbnail), data.count == thumbnail {
+            image = data
+        }
         guard !title.isEmpty, !date.isEmpty, title != header.scenarioId,
               title.utf8.count <= 512, date.utf8.count <= 512,
               !Task.isCancelled, localFile(primary) == before else { return nil }
-        return Self(title: title, dateText: date)
+        return Self(title: title, dateText: date, miniature: image)
     }
 }

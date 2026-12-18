@@ -148,6 +148,40 @@ enum ShotTour {
         return views
     }
 
+    /// Check the city while 20e is still on screen. Use the submitted positions,
+    /// including the actual spread and selection size, and the normal tap path.
+    @MainActor private static func cityContactAudit(_ renderer: MapRenderer) -> [String: Any] {
+        guard let frame = renderer.submittedTroops, frame.markers, frame.viewport == renderer.lastViewportSize,
+              frame.icon.isFinite, frame.icon > 0 else { return ["status": "no-marker-frame"] }
+        let vp = (width: Double(frame.viewport.width), height: Double(frame.viewport.height))
+        var visible = [(key: String, point: CGPoint, size: Double)]()
+        for item in renderer.lastEvaluatedSprites {
+            let s = item.sprite
+            guard s.army >= 0, !s.key.isEmpty, s.siege != nil || s.fighting else { continue }
+            let p = frame.camera.toScreen(x: Double(item.pos.x), y: Double(item.pos.y), viewport: vp)
+            let size = s.selected ? frame.icon * 1.3 : frame.icon
+            let x = p.x + Double(item.spread.x) * size, y = p.y + Double(item.spread.y) * size
+            guard x >= 0, x <= vp.width, y >= 0, y <= vp.height else { continue }
+            visible.append((s.key, CGPoint(x: x, y: y), size))
+        }
+        var firstHits = 0, tooClose = 0, closest = Double.infinity
+        let samples = visible.prefix(64)
+        for (i, a) in samples.enumerated() {
+            if renderer.renderedArmies(at: a.point).first?.key == a.key { firstHits += 1 }
+            for b in samples.dropFirst(i + 1) {
+                let d = Double(hypot(a.point.x - b.point.x, a.point.y - b.point.y))
+                let normalized = 2 * d / (a.size + b.size)
+                closest = min(closest, normalized)
+                if normalized < 1 { tooClose += 1 }
+            }
+        }
+        var data: [String: Any] = ["status": samples.isEmpty ? "no-visible-contact" : "sampled",
+                                   "visible": visible.count, "sampled": samples.count, "nearestHitMatches": firstHits,
+                                   "pairsUnderOneIcon": tooClose, "scale": frame.camera.scale]
+        if closest.isFinite { data["minCenterDistanceInIcons"] = closest }
+        return data
+    }
+
     /// Inspect the same ridge at three scales. The only inputs are actual generated map cells
     /// and paused army positions. A town with no active front must stay an empty state.
     @MainActor private static func inspectAtlas(_ model: GameModel, show: (Panel?) -> Void) async {
@@ -279,6 +313,7 @@ enum ShotTour {
         let p = map.meta.provinces[province]
         await move(SIMD2(Float(p.x), Float(p.y)))
         await frame("20e-city", 5.5)
+        if let renderer = c.renderer?() { report["cityContact"] = cityContactAudit(renderer) }
         report["cameras"] = positions
         for expanded in [false, true] {
             ProvinceSheet.tourBattle = expanded

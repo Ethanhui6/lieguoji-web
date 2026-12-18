@@ -292,6 +292,7 @@ struct ThermalScalePolicy: Equatable, Sendable {
     private var lastAutoCool: Bool = true
     private var pendingTarget: Double?
     private var pendingSince: Double?
+    private(set) var recheckAt: Double?
 
     static func targetScale(preferred: Double, deviceScale: Double, thermalLevel: Int, autoCool: Bool) -> Double {
         let safeDevice = deviceScale.isFinite && deviceScale >= 1 ? min(4.0, deviceScale) : 2.0
@@ -327,17 +328,18 @@ struct ThermalScalePolicy: Equatable, Sendable {
             currentScale = desired
             pendingTarget = nil
             pendingSince = nil
+            recheckAt = nil
             return currentScale
         }
 
-        // Never reallocate the Metal drawable scale mid-gesture.
-        guard !interactive, now.isFinite else {
-            return currentScale
-        }
+        // Keep measuring heat through a drag. A cool interval during the
+        // gesture must invalidate the old deadline even if no frame was drawn.
+        guard now.isFinite else { return currentScale }
 
         if abs(desired - currentScale) < Self.minDelta {
             pendingTarget = nil
             pendingSince = nil
+            recheckAt = nil
             return currentScale
         }
 
@@ -349,15 +351,18 @@ struct ThermalScalePolicy: Equatable, Sendable {
             requiredDwell = Self.recoverUpDwell
         }
 
-        if let prev = pendingTarget, abs(prev - desired) < Self.minDelta, let since = pendingSince, now >= since {
-            if now - since >= requiredDwell {
-                currentScale = desired
-                pendingTarget = nil
-                pendingSince = nil
-            }
-        } else {
+        if pendingTarget != desired || pendingSince == nil || now < (pendingSince ?? now) {
             pendingTarget = desired
             pendingSince = now
+        }
+        let deadline = (pendingSince ?? now) + requiredDwell
+        recheckAt = deadline
+        // Never reallocate a drawable under a finger or while coasting.
+        if !interactive && now >= deadline {
+            currentScale = desired
+            pendingTarget = nil
+            pendingSince = nil
+            recheckAt = nil
         }
         return currentScale
     }

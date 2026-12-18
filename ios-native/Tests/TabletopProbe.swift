@@ -3,7 +3,7 @@ import Foundation
 @main
 struct TabletopProbe {
     static func main() {
-        var worst = 0.0, count = 0
+        var worst = 0.0, count = 0, corners = 0
         let map = (width: 1600.0, height: 900.0)
         for vp in [(390.0,844.0), (844,390), (430,932), (1024,768)] {
             let bounds = MapCamera.scaleBounds(map: map, viewport: vp)
@@ -34,6 +34,21 @@ struct TabletopProbe {
                     precondition(out.pitch == 0 && out.heading == 0)
                     let clamped = MapCamera(centerX: 1,centerY: 1,scale: scale).oriented(heading: angle,pitch: cam.pitch).clamped(map:map, viewport:vp)
                     precondition(clamped.centerX >= e.x - 1e-6 && clamped.centerY >= e.y - 1e-6)
+                    let room = min(176, min(vp.0, vp.1) * 0.40)
+                    for x in [0.0, map.width] {
+                        for y in [0.0, map.height] {
+                            let ask = MapCamera(centerX: x, centerY: y, scale: scale)
+                                .oriented(heading: angle, pitch: cam.pitch)
+                            let landed = ask.clamped(map: map, viewport: vp, margin: room / scale)
+                            let p = landed.toScreen(x: x, y: y, viewport: vp)
+                            precondition(min(p.x, vp.0 - p.x) >= room - 1e-6)
+                            precondition(min(p.y, vp.1 - p.y) >= room * cam.basis.z - 1e-6)
+                            precondition(landed.clamped(map: map, viewport: vp, margin: room / scale) == landed)
+                            let picked = landed.toWorld(x: p.x, y: p.y, viewport: vp)
+                            precondition(hypot(picked.x - x, picked.y - y) < 1e-6)
+                            corners += 1
+                        }
+                    }
                 }
             }
         }
@@ -47,6 +62,7 @@ struct TabletopProbe {
         precondition(edge.toWorld(x: 0, y: 0, viewport: phone).x < 0 && edge.exposesDesk(map: map, viewport: phone))
         precondition(!edge.clamped(map: map, viewport: phone).exposesDesk(map: map, viewport: phone))
         precondition(worst < 0.01)
+        print("PASS \(corners) rotated corner landings, margin, repeated clamp and inverse pick")
         print("PASS \(count) projection, inverse, pan and zoom samples, 360 headings, 4 viewports, worst projected error \(worst) pt")
     }
 }

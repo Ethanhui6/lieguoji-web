@@ -1690,6 +1690,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         nextSmoothSpread.removeAll(keepingCapacity: false)
         arrowMeshScratch.removeAll(keepingCapacity: false)
         scratchSiegeIndices.removeAll(keepingCapacity: false)
+        contactMarkers = ContactMarkerLayout()
         siegeProjections.removeAll(keepingCapacity: false)
         siegeView = nil
         stationarySince.removeAll(keepingCapacity: false)
@@ -2299,6 +2300,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var speedPerSimDay: Float
         var phaseAdjustment: Float = 0
         private var catchUpVelocity: Float = 0
+        private var limitedStride: Float = 0
         private(set) var displayedSpeed: Float = 0
         private(set) var confirmedDist: Float = 0
         var lastAnchor: SIMD2<Float>
@@ -2361,6 +2363,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func resetClock(_ instant: Double) {
             lastUpdateTime = instant
             catchUpVelocity = 0
+            limitedStride = 0
             displayedSpeed = 0
             phaseAdjustment = 0
         }
@@ -2476,6 +2479,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let arc, length, direction: Float
             let duration: Double
             let manualStep: Bool
+            private let carriesPace: Bool
             private(set) var elapsed: Double = 0
             var lastFrame: Double
 
@@ -2503,7 +2507,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 self.arc = abs(along)
                 self.direction = along < 0 ? -1 : 1
                 self.length = distance
-                self.duration = min(0.85, 0.115 + Double(distance) * max(0.1, scale) / 630)
+                let regular = min(0.85, 0.115 + Double(distance) * max(0.1, scale) / 630)
+                // If a slow frame limited a forward correction, include the
+                // remaining approach in that correction. Compressing it into
+                // the usual stop would simply move the jump to first contact.
+                if !manualStep, along > 0, let path, path.limitedStride > 0, path.needsConfirmedStep {
+                    let pace = max(path.displayedSpeed, Float(510 / max(0.20, scale)))
+                    let approach = min(1.35, Double(distance) / Double(pace) * 8 / 7)
+                    self.carriesPace = approach > regular
+                    self.duration = max(regular, approach)
+                } else {
+                    self.carriesPace = false
+                    self.duration = regular
+                }
                 self.lastFrame = now
                 self.manualStep = manualStep
             }
@@ -2513,7 +2529,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if done { return target }
                 if elapsed <= 0 { return origin }
                 let t = Float(elapsed / duration)
-                let d = length * (t + t * t * (1 - t))
+                let d: Float
+                if carriesPace {
+                    // Cruise for 3/4, then brake linearly to zero. The area
+                    // under the speed curve is 7/8 of pace × duration.
+                    d = length * (t <= 0.75 ? 8 * t / 7 : 1 - 16 * (1 - t) * (1 - t) / 7)
+                } else {
+                    d = length * (t + t * t * (1 - t))
+                }
                 if let path, d < arc {
                     return path.sample(atDist: path.localDist + direction * d).pos
                 }
@@ -2557,11 +2580,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 advanceStep(dt: interval, baseVel: baseVel, end: end)
             }
             // Bound only the extra catch-up distance. Never slow the chosen
-            // game rate. Spread larger gaps over a one-second time constant.
+            // game rate. On slow displays keep the previous limited stride
+            // as the gap shrinks so even multi-screen corrections can finish.
             let gap = confirmedDist - prior
+            let previousStride = limitedStride
+            limitedStride = 0
             if gap > 0 {
                 let nominal = Float(baseVel * 1.50)
-                let ceiling = max(nominal, Float(510 / max(0.20, scale)), gap)
+                let floor = max(nominal, Float(510 / max(0.20, scale)))
+                let ceiling: Float
+                if dt > MarchFrame.step + 0.000001 && gap > floor {
+                    // Keep at least 60% of the proportional correction and
+                    // leave room to gain on a continuously moving target.
+                    let stride = gap * Float(max(MarchFrame.step, dt * 0.60))
+                    limitedStride = min(gap * Float(dt), max(previousStride, stride))
+                    ceiling = max(floor, limitedStride / Float(dt), min(gap, Float(2 * baseVel)))
+                } else {
+                    ceiling = max(floor, gap)
+                }
                 let budget = ceiling * Float(dt)
                 localDist = min(localDist, prior + budget)
                 catchUpVelocity = min(catchUpVelocity, ceiling)
@@ -2882,10 +2918,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var nextSmoothSpread: [String: SIMD2<Float>] = [:]
     var arrowMeshScratch: [GPUArrowVertex] = []
     private var scratchSiegeIndices = [Int]()
+    private var contactMarkers = ContactMarkerLayout()
     private(set) var siegeProjections = [SiegeMarker.Projection]()
     private var siegeView: SiegeMarker.View?
 
     func siegeLayoutChanged() -> Bool {
+        if contactMarkers.needsLayout(camera: camera) { return true }
         guard !siegeProjections.isEmpty else { return false }
         if let previous = siegeView, previous.camera == camera, previous.viewport == lastViewportSize { return false }
         let view = SiegeMarker.View(camera: camera, viewport: lastViewportSize, icon: Float(mapIconPoints))
@@ -2987,8 +3025,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let squared = dx * dx + dy * dy
             let limit = max(22, size * 0.78)
             let tx = screen.x - Double(point.x), ty = screen.y - Double(point.y)
-            // A separated siege marker has no second hit target on the city.
-            if squared <= limit * limit || (item.sprite.siege == nil && tx * tx + ty * ty <= limit * limit) {
+            // Only ordinary stacks can also be expanded at their original
+            // anchor. Split land contacts leave that point free for the city.
+            let landContact = item.sprite.army >= 0 && item.sprite.unit != "Fleet" && item.sprite.fighting
+            if squared <= limit * limit || (item.sprite.siege == nil && !landContact && tx * tx + ty * ty <= limit * limit) {
                 hits.append((squared, item.sprite))
             }
         }
@@ -3908,6 +3948,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
 
         scratchSiegeIndices.removeAll(keepingCapacity: true)
+        contactMarkers.begin()
         siegeProjections.removeAll(keepingCapacity: true)
         siegeView = nil
 
@@ -3937,11 +3978,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 if !cullRect.isNull && !a.selected &&
                     (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
-                if a.siege != nil, !evaluatedMoving[i], (!hasArriving || arriving[a.key] == nil),
+                if a.siege != nil || a.fighting, a.army >= 0, a.unit != "Fleet",
+                   !a.crossing, !a.embarked, !a.retreating, !a.reorganizing,
+                   !evaluatedMoving[i], (!hasArriving || arriving[a.key] == nil),
                    (cityMarches[a.key]?.progress ?? 1) >= 1 {
                     // Keep a stable ordinary stack slot while the city formation
                     // expands or contracts. Never reshuffle its neighbours on pan.
-                    scratchSiegeIndices.append(i)
+                    if a.siege != nil { scratchSiegeIndices.append(i) }
+                    contactMarkers.add(index: i, key: a.key, position: e, selected: a.selected)
                 } else if evaluatedMoving[i] {
                     if !stationarySince.isEmpty { stationarySince.removeValue(forKey: a.key) }
                 } else {
@@ -3969,6 +4013,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        contactMarkers.resolve(camera: camera, icon: Float(mapIconPoints), offsets: &scratchTargetSpreadVec)
         if !scratchSiegeIndices.isEmpty {
             let view = SiegeMarker.View(camera: camera, viewport: lastViewportSize, icon: Float(mapIconPoints))
             siegeView = view

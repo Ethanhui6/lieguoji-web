@@ -60,7 +60,8 @@ def source(root, march_only=False):
                                     symbol(TESTS, "func testMarchCadence()"),
                                     symbol(TESTS, "func testRouteHandoff()"),
                                     symbol(TESTS, "func testMarchRecovery()"),
-                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()\ntestMarchRecovery()"])
+                                    symbol(TESTS, "func testLateMarchContact()"),
+                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()\ntestMarchRecovery()\ntestLateMarchContact()"])
 
     # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
     root_view = read("App/LieguojiApp.swift")
@@ -912,6 +913,83 @@ func testMarchRecovery() {
     }
 }
 testMarchRecovery()
+func testLateMarchContact() {
+    typealias P = SIMD2<Float>
+    // Replay the same delayed order through both outcomes: continued
+    // movement, or contact at frame seven of a 15 Hz display.
+    for (hz, gap) in [(15,40), (24,40), (30,40), (60,40), (120,40), (15,200)] {
+        let dt = 1 / Double(hz)
+        let distance = Float(gap)
+        let target = P(distance,0)
+        var path = PathMotionState(hash: 1, start: .zero, waypoints: [P(5000,0)],
+                                   speedPerSimDay: 1, anchor: .zero, now: 0)!
+        path.confirmAnchor(target, distance: distance, at: 0)
+        var stride: Float = 0, contact: Float = 0
+        var travelTime = 0.0, stopTime = 0.0
+        for i in 1...hz*5 {
+            let now = Double(i) * dt
+            let prior = path.localDist
+            path.advance(to: now, simDaysPerSec: 2, scale: 34)
+            precondition(path.localDist >= prior && path.localDist <= distance)
+            stride = max(stride, 34 * (path.localDist - prior))
+            if i == hz/2 {
+                let visible = path.sample(atDist: path.localDist).pos
+                var stop = PathMotionState.Arrival(path: path, visible: visible, target: target,
+                                                   scale: 34, now: now, manualStep: false)!
+                precondition(stop.position == visible)
+                for j in 1...hz*2 {
+                    let before = stop.position
+                    stop.advance(to: now + Double(j) * dt, playing: true)
+                    let after = stop.position
+                    precondition(after.x >= before.x && after.x <= distance && after.y == 0)
+                    contact = max(contact, 34 * (after.x - before.x))
+                    if stop.done { stopTime = Double(j) * dt; break }
+                }
+                precondition(stop.done && stop.position == target && stopTime <= 1.35 + dt)
+                if hz == 15 && gap == 40 {
+                    // A manual step and a real reversal retain the normal stop.
+                    for (destination, manual) in [(target,true), (P.zero,false)] {
+                        var other = PathMotionState.Arrival(path: path, visible: visible, target: destination,
+                                                           scale: 34, now: now, manualStep: manual)!
+                        precondition(other.duration <= 0.85)
+                        for j in 1...hz { other.advance(to: now + Double(j) * dt, playing: !manual) }
+                        precondition(other.done && other.position == destination)
+                    }
+                }
+            }
+            if !path.needsConfirmedStep { travelTime = now; break }
+        }
+        precondition(path.localDist == distance && travelTime > 0 && stopTime > 0)
+        if hz == 15 && gap == 40 { precondition(stride <= 55 && contact <= 56 && travelTime <= 2.7) }
+        if hz == 60 {
+            precondition(abs(stride - 22.6667) < 0.005 && abs(contact - 21.4687) < 0.005)
+            precondition(abs(stopTime - 0.85) < 0.00001)
+        }
+        if gap == 200 { precondition(travelTime <= 4.3 && stride <= 273 && contact <= 277) }
+        print("PASS late march/contact Hz", hz, "gap", gap, "peaks pt", stride, contact, "seconds", travelTime, stopTime)
+    }
+    var bend = PathMotionState(hash: 2, start: .zero, waypoints: [P(20,0), P(20,20)],
+                               speedPerSimDay: 1, anchor: .zero, now: 0)!
+    bend.acknowledge(40)
+    for i in 1...7 { bend.advance(to: Double(i)/15, simDaysPerSec: 2, scale: 34) }
+    let at = bend.sample(atDist: bend.localDist).pos
+    var tail = PathMotionState.Arrival(path: bend, visible: at, target: P(20,20), scale: 34,
+                                       now: 7.0/15, manualStep: false)!
+    tail.advance(to: 2, playing: false)
+    precondition(tail.position == at)
+    var passedTurn = false
+    for i in 1...23 {
+        let before = tail.position
+        tail.advance(to: 2 + Double(i)/15, playing: true)
+        let after = tail.position
+        if after.y > 0 { passedTurn = true }
+        precondition(after.x == 20 || after.y == 0)
+        let along = (after.x - before.x) + (after.y - before.y)
+        precondition(along >= 0 && along * 34 <= 56)
+    }
+    precondition(passedTurn && tail.done && tail.position == P(20,20))
+}
+testLateMarchContact()
 func testArrivalAndOffscreenContact() {
     typealias Unit = BattleFronts.Unit
     let units = [Unit(id: "A", nation: 0, point: SIMD2(5, 5)),

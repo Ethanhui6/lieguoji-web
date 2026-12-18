@@ -37,7 +37,6 @@ struct NationSheet: View {
     }
     @Environment(\.panelSubPage) private var panelSubPage
     @State private var subPageOwner = UUID()
-    @State private var editing: NationInfo.Person?
     @State private var pickingLivelihood = false
     @State private var tree: TreePick?
     struct TreePick: Identifiable { let id: String; let name: String }
@@ -45,7 +44,6 @@ struct NationSheet: View {
     @State private var destinyValue = 0.0
     @State private var levyProvince = -1
     /// 任命: the office whose candidates are listed.
-    @State private var appointing: AppointTarget?
     struct AppointTarget: Identifiable { let office: String; var post: GameModel.PostInfo? = nil; var id: String { office } }
     @State private var cultureChoice = ""
     @State private var pactYears = 10
@@ -132,7 +130,6 @@ struct NationSheet: View {
     @State private var tab: Tab = .overview
     @State private var overviewSub: OverviewSub? = nil
     @State private var governSub = "decrees"
-    @State private var enthroning = false
     @State private var confirmWarNeighbors = false
     @State private var pressMenu: PressMenu?
     @State private var flash: String?
@@ -156,20 +153,37 @@ struct NationSheet: View {
     @State private var styleConfirm: String?
     /// CI 巡游：自定义页直接打开某一类。
     static var tourPane: CustomPane?
-    /// 点数字即改: the value being edited.
-    @State private var numberEdit: NumberEdit?
+    // 首屏只挂一个编辑入口，按本次点击构建内容。族谱单独保留关闭后重读的行为。
+    @State private var editor: Editor?
+    private enum Editor: Identifiable {
+        case appoint(AppointTarget)
+        case person(NationInfo.Person)
+        case diplomacy(Pick)
+        case number(NumberEdit)
+        case party(PartyEdit)
+        case house, enthrone, breakdown
+
+        var id: String {
+            switch self {
+            case .appoint(let target): return "appoint-\(target.id)"
+            case .person(let person): return "person-\(person.key)"
+            case .diplomacy(let pick): return "diplomacy-\(pick.id)"
+            case .number(let edit): return "number-\(edit.id)"
+            case .party(let party): return "party-\(party.id)"
+            case .house: return "house"
+            case .enthrone: return "enthrone"
+            case .breakdown: return "breakdown"
+            }
+        }
+    }
     struct NumberEdit: Identifiable { let id = UUID(); let title: String; let unit: String; let value: Double; let apply: (Double) async -> String? }
-    @State private var partyEdit: PartyEdit?
     struct PartyEdit: Identifiable { let id: Int; let name: String; let seats: Int }
-    @State private var creatingHouse = false
     @State private var newHouseProvince = -1
     @State private var newHouseSurname = ""
-    @State private var picking: Pick?
     @State private var target = -1
     @State private var transitionConfirm: NationInfo.PolityDetail.Transition?
     @State private var ultimatumDemand = "tribute"
     @State private var covertKind = "fundRebels"
-    @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var showAllCourtLogs = false
     enum Pick: String, Identifiable {
@@ -221,17 +235,17 @@ struct NationSheet: View {
                     StatStrip(tiles: [
                         StatTile(label: "疆域", value: "\(s.provinces)\(lex.adminUnit)", edit: s.alive ? { paint(nation) } : nil),
                         StatTile(label: "人口", value: Names.wan(s.population), edit: s.alive ? {
-                            numberEdit = NumberEdit(title: "全国人口", unit: "人", value: Double(s.population)) { v in await model.scaleTotal(nation, key: "population", value: v) }
+                            editor = .number(NumberEdit(title: "全国人口", unit: "人", value: Double(s.population)) { v in await model.scaleTotal(nation, key: "population", value: v) })
                         } : nil),
                         StatTile(label: "兵力", value: Names.wan(s.troops), edit: s.alive ? {
-                            numberEdit = NumberEdit(title: "全国兵力", unit: "人", value: Double(s.troops)) { v in await model.scaleTotal(nation, key: "troops", value: v) }
+                            editor = .number(NumberEdit(title: "全国兵力", unit: "人", value: Double(s.troops)) { v in await model.scaleTotal(nation, key: "troops", value: v) })
                         } : nil),
                         StatTile(label: "国库", value: Names.wan(Int(s.gold)), warn: (shownInfo?.goldPerMonth ?? 0) < 0, edit: s.alive ? {
                             guard let now = model.state, now.nations.indices.contains(nation),
                                   now.nations[nation].id == s.id, now.nations[nation].alive else { return }
-                            numberEdit = NumberEdit(title: "国库", unit: "金", value: now.nations[nation].gold) { v in
+                            editor = .number(NumberEdit(title: "国库", unit: "金", value: now.nations[nation].gold) { v in
                                 await model.editNation(nation, gold: v, destiny: nil, polity: nil)
-                            }
+                            })
                         } : nil),
                     ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
@@ -302,86 +316,12 @@ struct NationSheet: View {
                 panelSubPage?.clear(owner: subPageOwner)
                 leaveMapEntry()
             }
-            .sheet(item: $appointing) { target in
-                AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in
-                    appointing = nil
-                    if let post = target.post {
-                        Task { await run(success: "已任命\(name)为\(post.title)") { await model.appointPost(nation, post: post.id, person: person) } }
-                    } else {
-                        Task { await run(success: "已任命\(name)为\((target.office.hasPrefix("WarCommander") ? "征伐主将" : Self.title(String(target.office.split(separator: ":").first ?? ""), info)))") { await model.appointOffice(nation, office: target.office, person: person) } }
-                    }
-                }
-                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+            .sheet(item: $editor) { choice in
+                ViewBoundary { editorContent(choice, map: map, state: state, s: s, meta: meta) }
             }
-            .sheet(item: $editing) { p in
-                PersonEditor(person: p) { skills, traits, first, last, age in
-                    editing = nil
-                    Task {
-                        await run(success: "\(p.name)已修改") {
-                            if let e = await model.renamePerson(p.key, first: first, last: last, age: age) { return e }
-                            return await model.editPerson(p.key, skills: skills, traits: traits)
-                        }
-                    }
-                }
-                .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
-            }
-            .sheet(item: $picking) { pick in ViewBoundary { pickSheet(pick, map, state) }.presentationDetents([.medium]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section) }
             .sheet(item: $tree, onDismiss: { Task { await reload() } }) { t in
                 FamilyTreeSheet(model: model, family: t.id, name: t.name)
                     .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
-            }
-            .sheet(item: $numberEdit) { e in
-                NumberEditSheet(title: e.title, unit: e.unit, value: e.value) { v in
-                    numberEdit = nil
-                    Task { await run(success: "\(e.title)已改为 \(Int(v))\(e.unit)") { await e.apply(v) } }
-                }
-                .presentationDetents([.height(370)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
-            }
-            .sheet(item: $partyEdit) { p in
-                PartyEditSheet(name: p.name, seats: p.seats) { name, seats in
-                    partyEdit = nil
-                    Task { await run(success: "\(name)已修改") { await model.editParty(nation, party: p.id, name: name, seats: seats) } }
-                }
-                .presentationDetents([.height(340)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
-            }
-            .sheet(isPresented: $creatingHouse) {
-                ViewBoundary {
-                    let lex = LocalizationEngine.lexicon(culture: info?.culture ?? s.culture ?? meta?.culture, polity: info?.polity ?? s.polity ?? meta?.polity, style: info?.style)
-                    let owned = state.owners.indices.filter { state.owners[$0] == nation && $0 < map.meta.provinces.count }
-                    VStack(alignment: .leading, spacing: 14) {
-                        SheetHeader(title: "扶立新\(lex.houseUnitLabel)", subtitle: lex.isRepublican ? "在指定\(lex.adminUnit)设立新地方派系与财团" : "赐封\(lex.adminUnit)，册立新门阀", seal: "政")
-                        Group2 {
-                            PaperMenu(title: "选定\(lex.adminUnit)", items: owned.map { ($0, map.meta.provinces[$0].name) }, selection: $newHouseProvince)
-                        }
-                        .padding(.horizontal, 16)
-                        TextField("", text: $newHouseSurname, prompt: Text("名称／族姓（留空按本国文化自动取名）").foregroundColor(Theme.ink2.opacity(0.6)))
-                            .paperField().padding(.horizontal, 16)
-                        SealButton(title: lex.isRepublican ? "核准设立" : "颁诏册立", disabled: !owned.contains(newHouseProvince)) {
-                            let p = newHouseProvince
-                            let s = newHouseSurname.trimmingCharacters(in: .whitespacesAndNewlines)
-                            creatingHouse = false
-                            Task {
-                                await run(success: "新\(lex.houseUnitLabel)已设立") {
-                                    await model.edit("createHouse", ["n": nation, "province": p, "surname": s.isEmpty ? NSNull() as Any : s as Any])
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    .padding(.bottom, 22)
-                }
-                .presentationDetents([.height(340)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
-            }
-            .sheet(isPresented: $enthroning) {
-                EnthroneSheet(model: model, nation: nation, stateName: meta?.name ?? info?.name ?? "", culture: info?.culture ?? s.culture, polity: info?.polity ?? s.polity, style: info?.style) { personId, name in
-                    enthroning = false
-                    Task { await run(success: "已推举\(name)就任执政") { await model.enthronePerson(nation, person: personId) } }
-                }
-                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
-            }
-            .sheet(isPresented: $showingBreakdown) {
-                NationBreakdownSheet(model: model, nation: nation, nationName: meta?.name ?? info?.name ?? "")
-                    .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
             .gameDialog(
                 item: $confirmNukeProvince,
@@ -415,6 +355,83 @@ struct NationSheet: View {
                 }
             )
             }
+        }
+    }
+
+    @ViewBuilder private func editorContent(_ choice: Editor, map: WorldMap, state: GameState,
+                                            s: GameState.Nation, meta: WorldMeta.Nation?) -> some View {
+        switch choice {
+        case .appoint(let target):
+            AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in
+                editor = nil
+                if let post = target.post {
+                    Task { await run(success: "已任命\(name)为\(post.title)") { await model.appointPost(nation, post: post.id, person: person) } }
+                } else {
+                    Task { await run(success: "已任命\(name)为\((target.office.hasPrefix("WarCommander") ? "征伐主将" : Self.title(String(target.office.split(separator: ":").first ?? ""), info)))") { await model.appointOffice(nation, office: target.office, person: person) } }
+                }
+            }
+            .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .person(let p):
+            PersonEditor(person: p) { skills, traits, first, last, age in
+                editor = nil
+                Task {
+                    await run(success: "\(p.name)已修改") {
+                        if let e = await model.renamePerson(p.key, first: first, last: last, age: age) { return e }
+                        return await model.editPerson(p.key, skills: skills, traits: traits)
+                    }
+                }
+            }
+            .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .diplomacy(let pick):
+            ViewBoundary { pickSheet(pick, map, state) }.presentationDetents([.medium]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .number(let e):
+            NumberEditSheet(title: e.title, unit: e.unit, value: e.value) { v in
+                editor = nil
+                Task { await run(success: "\(e.title)已改为 \(Int(v))\(e.unit)") { await e.apply(v) } }
+            }
+            .presentationDetents([.height(370)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .party(let p):
+            PartyEditSheet(name: p.name, seats: p.seats) { name, seats in
+                editor = nil
+                Task { await run(success: "\(name)已修改") { await model.editParty(nation, party: p.id, name: name, seats: seats) } }
+            }
+            .presentationDetents([.height(340)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .house:
+            ViewBoundary {
+                let lex = LocalizationEngine.lexicon(culture: info?.culture ?? s.culture ?? meta?.culture, polity: info?.polity ?? s.polity ?? meta?.polity, style: info?.style)
+                let owned = state.owners.indices.filter { state.owners[$0] == nation && $0 < map.meta.provinces.count }
+                VStack(alignment: .leading, spacing: 14) {
+                    SheetHeader(title: "扶立新\(lex.houseUnitLabel)", subtitle: lex.isRepublican ? "在指定\(lex.adminUnit)设立新地方派系与财团" : "赐封\(lex.adminUnit)，册立新门阀", seal: "政")
+                    Group2 {
+                        PaperMenu(title: "选定\(lex.adminUnit)", items: owned.map { ($0, map.meta.provinces[$0].name) }, selection: $newHouseProvince)
+                    }
+                    .padding(.horizontal, 16)
+                    TextField("", text: $newHouseSurname, prompt: Text("名称／族姓（留空按本国文化自动取名）").foregroundColor(Theme.ink2.opacity(0.6)))
+                        .paperField().padding(.horizontal, 16)
+                    SealButton(title: lex.isRepublican ? "核准设立" : "颁诏册立", disabled: !owned.contains(newHouseProvince)) {
+                        let p = newHouseProvince
+                        let s = newHouseSurname.trimmingCharacters(in: .whitespacesAndNewlines)
+                        editor = nil
+                        Task {
+                            await run(success: "新\(lex.houseUnitLabel)已设立") {
+                                await model.edit("createHouse", ["n": nation, "province": p, "surname": s.isEmpty ? NSNull() as Any : s as Any])
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.bottom, 22)
+            }
+            .presentationDetents([.height(340)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .enthrone:
+            EnthroneSheet(model: model, nation: nation, stateName: meta?.name ?? info?.name ?? "", culture: info?.culture ?? s.culture, polity: info?.polity ?? s.polity, style: info?.style) { personId, name in
+                editor = nil
+                Task { await run(success: "已推举\(name)就任执政") { await model.enthronePerson(nation, person: personId) } }
+            }
+            .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+        case .breakdown:
+            NationBreakdownSheet(model: model, nation: nation, nationName: meta?.name ?? info?.name ?? "")
+                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
         }
     }
 
@@ -746,7 +763,7 @@ struct NationSheet: View {
             // 4.3 扁平宣纸快捷指令条（零重影零折字）
             HStack(spacing: 8) {
                 EditorialTactileButton(title: "国力", icon: .info, compact: true, fullWidth: true) {
-                    showingBreakdown = true
+                    editor = .breakdown
                 }
                 if info.alive {
                     if let capital {
@@ -1275,7 +1292,7 @@ struct NationSheet: View {
                         let baseRuler = (r.styledName.flatMap { $0.isEmpty ? nil : $0 }) ?? r.name
                         let displayRuler = baseRuler + "（\(HistoryRosterLabel.age(r.age, evidence: r.ageEvidence))）" + eraSuffix + (info.heads?.premierRules == true ? " · 虚位" : "")
                         EditRow(label: r.title, value: displayRuler) {
-                            if let id = r.id { editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence) }
+                            if let id = r.id { editor = .person(NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence)) }
                         }
                         if let summary = r.traitSummary, !summary.isEmpty {
                             HStack(alignment: .top, spacing: 6) {
@@ -1303,11 +1320,11 @@ struct NationSheet: View {
                     Divider2()
                     EditRow(label: "文化 · 宗教", value: "\(Names.culture[info.culture] ?? info.culture) · \(Names.religion[info.religion] ?? info.religion)") { overviewSub = nil; governSub = "custom"; customPane = .faith; tab = .govern }; Divider2()
                     EditRow(label: "月入", value: "\(Int(info.goldPerMonth).formatted()) 金" + Self.percent(info.bonus?["income"])) {
-                        numberEdit = NumberEdit(title: "月入加成（%）", unit: "%", value: info.bonus?["income"] ?? 0) { v in await model.setBonus(nation, key: "income", value: v) }
+                        editor = .number(NumberEdit(title: "月入加成（%）", unit: "%", value: info.bonus?["income"] ?? 0) { v in await model.setBonus(nation, key: "income", value: v) })
                     }
                     Divider2()
                     EditRow(label: "国运", value: String(format: "%.0f", info.destiny)) {
-                        numberEdit = NumberEdit(title: "国运（0–100）", unit: "", value: info.destiny) { v in await model.editNation(nation, gold: nil, destiny: v, polity: nil) }
+                        editor = .number(NumberEdit(title: "国运（0–100）", unit: "", value: info.destiny) { v in await model.editNation(nation, gold: nil, destiny: v, polity: nil) })
                     }
                     Divider2()
                     EditRow(label: "生计", value: Livelihood.name(info.livelihood ?? "")) { pickingLivelihood = true }
@@ -1470,7 +1487,7 @@ struct NationSheet: View {
                         HStack(alignment: .top, spacing: 16) {
                             Button {
                                 if let r = info.ruler, let id = r.id {
-                                    editing = NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence)
+                                    editor = .person(NationInfo.Person(id: id, role: r.title, name: r.name, age: r.age, female: r.female ?? false, traits: r.traits ?? [], skills: r.skills ?? [50, 50, 50, 50], ageEvidence: r.ageEvidence))
                                 }
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
@@ -1503,7 +1520,7 @@ struct NationSheet: View {
                                     if let hid = h.premierHouseId, !hid.isEmpty {
                                         tree = TreePick(id: hid, name: info.court?.actualRuler?.houseName ?? lex.houseUnitLabel)
                                     } else {
-                                        appointing = AppointTarget(office: "Chancellor")
+                                        editor = .appoint(AppointTarget(office: "Chancellor"))
                                     }
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
@@ -1671,7 +1688,7 @@ struct NationSheet: View {
                         } label: { paneAction("补齐\(lex.governorTitle)", "person.badge.plus") }.buttonStyle(PressStyle())
                         Button {
                             GiltHaptics.shared.selection()
-                            enthroning = true
+                            editor = .enthrone
                         } label: { paneAction(lex.successionAction, "crown") }.buttonStyle(PressStyle())
                         Button {
                             GiltHaptics.shared.selection()
@@ -1689,7 +1706,7 @@ struct NationSheet: View {
                     FoldSection("\(lex.adminPlural)\(lex.governorTitle)（\(filled)/\(list.count)）", expanded: false, summary: filled == list.count ? "全部满员" : "空缺 \(list.count - filled) \(lex.adminUnit)") {
                         Group2 {
                             ForEach(Array(list.enumerated()), id: \.offset) { i, g in
-                                Button { appointing = AppointTarget(office: "Governor:\(g.province)") } label: {
+                                Button { editor = .appoint(AppointTarget(office: "Governor:\(g.province)")) } label: {
                                     HStack(spacing: 10) {
                                         Text(g.name).font(Theme.body).foregroundStyle(Theme.ink).frame(width: 96, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
                                         Text(g.holder ?? "空缺").font(Theme.body).foregroundStyle(g.holder == nil ? Theme.ink2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
@@ -1744,7 +1761,7 @@ struct NationSheet: View {
                     FoldSection("\(lex.officialsSectionTitle)（\(filledPosts)/\(postList.count)）", expanded: false, summary: "在任 \(filledPosts) 席") {
                         Group2 {
                             ForEach(Array(postList.enumerated()), id: \.offset) { i, p in
-                                Button { appointing = AppointTarget(office: "post-" + p.id, post: p) } label: {
+                                Button { editor = .appoint(AppointTarget(office: "post-" + p.id, post: p)) } label: {
                                     HStack(spacing: 10) {
                                         Text(p.title).font(Theme.body).foregroundStyle(Theme.ink).frame(width: 108, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
                                         Text(p.holder?.name ?? "空缺").font(Theme.body).foregroundStyle(p.holder == nil ? Theme.ink2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
@@ -1756,7 +1773,7 @@ struct NationSheet: View {
                                 }
                                 .buttonStyle(.giltRow)
                                 if let person = p.holder, person.key >= 0 {
-                                    Button { editing = person } label: { Row(label: "修改" + person.name + "的属性", value: "能力与天赋 ›") }.buttonStyle(.giltRow)
+                                    Button { editor = .person(person) } label: { Row(label: "修改" + person.name + "的属性", value: "能力与天赋 ›") }.buttonStyle(.giltRow)
                                 }
                                 if i < postList.count - 1 { Divider2() }
                             }
@@ -2464,7 +2481,7 @@ struct NationSheet: View {
         VStack(spacing: 10) {
             StatStrip(tiles: [
                 StatTile(label: "施政", value: "\(Int((c.governance * 100).rounded()))", fraction: c.governance, warn: c.governance < 0.3, edit: {
-                    numberEdit = NumberEdit(title: "施政（0–100；-1 恢复自动）", unit: "", value: c.governance * 100) { v in await model.editCourt(nation, key: "governance", value: v) }
+                    editor = .number(NumberEdit(title: "施政（0–100；-1 恢复自动）", unit: "", value: c.governance * 100) { v in await model.editCourt(nation, key: "governance", value: v) })
                 }),
                 StatTile(label: "中枢增收", value: String(format: "%+.0f%%", (c.centralIncome - 1) * 100), warn: c.centralIncome < 1),
                 StatTile(label: "地方官", value: "\(c.governors)/\(c.provinces)", fraction: c.provinces > 0 ? Double(c.governors) / Double(c.provinces) : 0),
@@ -2490,7 +2507,7 @@ struct NationSheet: View {
             Group2 {
                 ForEach(Array(c.offices.enumerated()), id: \.offset) { i, o in
                     let person = info?.people?.first(where: { $0.id == o.person })
-                    Button { if !PressGuard.consume() { appointing = AppointTarget(office: o.office) } } label: {
+                    Button { if !PressGuard.consume() { editor = .appoint(AppointTarget(office: o.office)) } } label: {
                         HStack(spacing: 10) {
                             Text(Self.title(o.office, info)).font(Theme.body).foregroundStyle(o.name.isEmpty ? Theme.ink2 : Theme.onSemanticFill).lineLimit(1).minimumScaleFactor(0.6)
                                 .frame(width: 70, height: 26).background(o.name.isEmpty ? Theme.wash : Theme.seal, in: Capsule(style: .continuous))
@@ -2507,8 +2524,8 @@ struct NationSheet: View {
                     }
                     .buttonStyle(.giltRow)
                     .pressMenu({
-                        var items = [PressMenuItem(title: "改任他人", symbol: "person.crop.circle.badge.plus") { appointing = AppointTarget(office: o.office) }]
-                        if let person, person.key >= 0 { items.append(PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editing = person }) }
+                        var items = [PressMenuItem(title: "改任他人", symbol: "person.crop.circle.badge.plus") { editor = .appoint(AppointTarget(office: o.office)) }]
+                        if let person, person.key >= 0 { items.append(PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editor = .person(person) }) }
                         return PressMenu(title: Self.title(o.office, info), subtitle: o.name.isEmpty ? "空缺" : o.name, items: items)
                     }, present: { pressMenu = $0 })
                     if i < c.offices.count - 1 { Divider2() }
@@ -2543,7 +2560,7 @@ struct NationSheet: View {
                     }
                     ForEach(Array(c.commanders.enumerated()), id: \.offset) { i, w in
                         let person = info?.people?.first(where: { $0.id == w.person })
-                        Button { if !PressGuard.consume() { appointing = AppointTarget(office: "WarCommander:\(w.enemy)") } } label: {
+                        Button { if !PressGuard.consume() { editor = .appoint(AppointTarget(office: "WarCommander:\(w.enemy)")) } } label: {
                             HStack(spacing: 10) {
                                 InkIcon(glyph: .war, size: 14, weight: 1.75).foregroundStyle(Theme.seal)
                                 Text("征讨").font(Theme.label).foregroundStyle(Theme.ink2)
@@ -2556,7 +2573,7 @@ struct NationSheet: View {
                         .buttonStyle(.giltRow)
                         .pressMenu({
                             guard let person, person.key >= 0 else { return nil }
-                            return PressMenu(title: "征讨主将", subtitle: w.name, items: [PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editing = person }])
+                            return PressMenu(title: "征讨主将", subtitle: w.name, items: [PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editor = .person(person) }])
                         }, present: { pressMenu = $0 })
                         if i < c.commanders.count - 1 { Divider2() }
                     }
@@ -2640,7 +2657,7 @@ struct NationSheet: View {
                                     Task { await run(success: "已制衡\(h.name)") { await model.edit("houseDiplomacy", ["a": id, "b": NSNull(), "kind": "suppress"]) } }
                                 })
                                 items.append(PressMenuItem(title: "修改协作关系（现 \(Int(h.relation ?? 0))）", symbol: "slider.horizontal.3") {
-                                    numberEdit = NumberEdit(title: h.name + (lex.isRepublican ? "与执政阵营关系（-100–100）" : "对宗室关系（-100–100）"), unit: "", value: h.relation ?? 0) { v in await model.editCourt(nation, key: "house:" + id, value: v) }
+                                    editor = .number(NumberEdit(title: h.name + (lex.isRepublican ? "与执政阵营关系（-100–100）" : "对宗室关系（-100–100）"), unit: "", value: h.relation ?? 0) { v in await model.editCourt(nation, key: "house:" + id, value: v) })
                                 })
                             }
                             return PressMenu(title: h.name, subtitle: fiefAllowed ? "\(h.members) 人 · \(h.provinces) \(lex.adminUnit) · 势力 \(Int(h.influence))" : "\(h.members) 人 · \(lex.fiefRuleLabel) · 势力 \(Int(h.influence))", items: items)
@@ -2657,7 +2674,7 @@ struct NationSheet: View {
                         GiltHaptics.shared.selection()
                         newHouseProvince = firstOwned
                         newHouseSurname = ""
-                        creatingHouse = true
+                        editor = .house
                     } label: {
                         HStack(spacing: 6) {
                             InkIcon(glyph: .house, size: 15, weight: 1.8)
@@ -2737,7 +2754,7 @@ struct NationSheet: View {
                                         Task { await run { await model.partyAction(nation, party: index, action: "appoint") } }
                                     },
                                     PressMenuItem(title: "自定义党名与议席", symbol: "pencil") {
-                                        partyEdit = PartyEdit(id: index, name: p.name, seats: p.seats)
+                                        editor = .party(PartyEdit(id: index, name: p.name, seats: p.seats))
                                     },
                                     PressMenuItem(title: "查禁此党（国运 −3）", symbol: "xmark.octagon", destructive: true) {
                                         Task { await run { await model.partyAction(nation, party: index, action: "ban") } }
@@ -2745,7 +2762,7 @@ struct NationSheet: View {
                                 ]
                             )
                         } else {
-                            partyEdit = PartyEdit(id: index, name: p.name, seats: p.seats)
+                            editor = .party(PartyEdit(id: index, name: p.name, seats: p.seats))
                         }
                     } label: {
                         HStack(spacing: 8) {
@@ -2938,7 +2955,7 @@ struct NationSheet: View {
             ForEach(Array(list.enumerated()), id: \.offset) { i, p in
                 // One compact card: name and age with a small brush to edit, the four skills as short
                 // numbers, the traits as tags (their full descriptions are in the editor).
-                Button { if p.key >= 0 { editing = p } } label: {
+                Button { if p.key >= 0 { editor = .person(p) } } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Text(p.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
@@ -3033,7 +3050,7 @@ struct NationSheet: View {
                     polity: info.polity,
                     style: info.style,
                     onFly: { p in lower(); fly(p) },
-                    onAppointGovernor: { p in appointing = AppointTarget(office: "Governor:\(p)") },
+                    onAppointGovernor: { p in editor = .appoint(AppointTarget(office: "Governor:\(p)")) },
                     onToast: { flash = $0 },
                     onReload: { await reload() },
                     onPresentMenu: { pressMenu = $0 }
@@ -3058,7 +3075,7 @@ struct NationSheet: View {
                     info: info,
                     onToast: { flash = $0 },
                     onReload: { await reload() },
-                    onEnthrone: { enthroning = true }
+                    onEnthrone: { editor = .enthrone }
                 )
             }
         }
@@ -3354,7 +3371,7 @@ struct NationSheet: View {
                         EditRow(label: b.label, value: Self.percent(info.bonus?[b.key], zero: "无") + " · " + b.note) {
                             // 引擎自己的范围（Regimes.setBonus），滑条正好覆盖它（支持小国最高 +300% 强兵富国加成）。
                             let r = b.key == "income" ? "-50–300" : b.key == "growth" ? "-20–100" : b.key == "speed" ? "-50–150" : "-50–300"
-                            numberEdit = NumberEdit(title: b.label + "（\(r)%）", unit: "%", value: info.bonus?[b.key] ?? 0) { v in await model.setBonus(nation, key: b.key, value: v) }
+                            editor = .number(NumberEdit(title: b.label + "（\(r)%）", unit: "%", value: info.bonus?[b.key] ?? 0) { v in await model.setBonus(nation, key: b.key, value: v) })
                         }
                         if i < Self.bonuses.count - 1 { Divider2() }
                     }
@@ -3500,13 +3517,13 @@ struct NationSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("邦交与条约").font(Theme.caption).foregroundStyle(Theme.ink2)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        action("缔结盟约", "person.2.fill", Theme.ink, disabled: vassal) { target = -1; picking = .alliance }
+                        action("缔结盟约", "person.2.fill", Theme.ink, disabled: vassal) { target = -1; editor = .diplomacy(.alliance) }
                         action("退出同盟", "person.badge.minus", Theme.ink, disabled: info.alliance == nil) { Task { await run { await model.alliance(nation, with: -1) } } }
-                        action("互不侵犯", "doc.text", Theme.ink, disabled: false) { target = -1; picking = .pact }
-                        action("通商协定", "shippingbox.fill", Theme.ink, disabled: false) { target = -1; picking = .trade }
-                        action("共同防御", "shield.lefthalf.filled", Theme.ink, disabled: vassal) { target = -1; picking = .defense }
-                        action(lex.isRepublican ? "联姻缔约" : "王室联姻", "heart.circle", Theme.ink, disabled: false) { target = -1; picking = .marriage }
-                        action("赠送金帛", "dollarsign.circle", Theme.ink, disabled: false) { target = -1; picking = .gift }
+                        action("互不侵犯", "doc.text", Theme.ink, disabled: false) { target = -1; editor = .diplomacy(.pact) }
+                        action("通商协定", "shippingbox.fill", Theme.ink, disabled: false) { target = -1; editor = .diplomacy(.trade) }
+                        action("共同防御", "shield.lefthalf.filled", Theme.ink, disabled: vassal) { target = -1; editor = .diplomacy(.defense) }
+                        action(lex.isRepublican ? "联姻缔约" : "王室联姻", "heart.circle", Theme.ink, disabled: false) { target = -1; editor = .diplomacy(.marriage) }
+                        action("赠送金帛", "dollarsign.circle", Theme.ink, disabled: false) { target = -1; editor = .diplomacy(.gift) }
                         action("解除附庸", "link.badge.plus", Theme.ink, disabled: !vassal) { Task { await run { await model.releaseVassal(nation) } } }
                     }
                 }
@@ -3515,13 +3532,13 @@ struct NationSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("军事与博弈").font(Theme.caption).foregroundStyle(Theme.ink2)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        action("宣战", "flag.2.crossed", Theme.seal, disabled: vassal) { target = -1; picking = .war }
-                        action("最后通牒", "flame.fill", Theme.seal, disabled: vassal) { target = -1; picking = .ultimatum }
-                        action("反霸包围网", "person.3.fill", Theme.seal, disabled: vassal) { target = -1; picking = .coalition }
-                        action("收为附庸", "crown", Theme.ink, disabled: vassal) { target = -1; picking = .vassal }
-                        action("吞并", "map", Theme.seal, disabled: false) { target = -1; picking = .annex }
-                        action("割让\(lex.adminUnit)", "rectangle.portrait.and.arrow.right", Theme.seal, disabled: false) { target = -1; cedeProvince = -1; picking = .cede }
-                        action("谍报资敌", "eye.slash", Theme.ink, disabled: false) { target = -1; picking = .covert }
+                        action("宣战", "flag.2.crossed", Theme.seal, disabled: vassal) { target = -1; editor = .diplomacy(.war) }
+                        action("最后通牒", "flame.fill", Theme.seal, disabled: vassal) { target = -1; editor = .diplomacy(.ultimatum) }
+                        action("反霸包围网", "person.3.fill", Theme.seal, disabled: vassal) { target = -1; editor = .diplomacy(.coalition) }
+                        action("收为附庸", "crown", Theme.ink, disabled: vassal) { target = -1; editor = .diplomacy(.vassal) }
+                        action("吞并", "map", Theme.seal, disabled: false) { target = -1; editor = .diplomacy(.annex) }
+                        action("割让\(lex.adminUnit)", "rectangle.portrait.and.arrow.right", Theme.seal, disabled: false) { target = -1; cedeProvince = -1; editor = .diplomacy(.cede) }
+                        action("谍报资敌", "eye.slash", Theme.ink, disabled: false) { target = -1; editor = .diplomacy(.covert) }
                         action("触发内战", "flame", Theme.seal, disabled: false) { Task { await run { await model.triggerCivilWar(nation) } } }
                         action("煽动叛乱", "flame.fill", Theme.seal, disabled: !info.alive) { Task { await run { await model.inciteRebellion(nation) } } }
                         action("绘制疆域", "paintbrush.pointed.fill", Theme.ink, disabled: false) { paint(nation) }
@@ -3588,7 +3605,7 @@ struct NationSheet: View {
                     Divider2()
                     Button {
                         let t = target, years = pactYears, gold = Double(giftText) ?? 0, province = cedeProvince
-                        let dem = ultimatumDemand, cov = covertKind; picking = nil
+                        let dem = ultimatumDemand, cov = covertKind; editor = nil
                         Task { await run {
                             switch pick {
                             case .war: return await model.declareWar(nation, on: t)

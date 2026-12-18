@@ -27,6 +27,7 @@ source = [
     read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera"),
     read("Render/MapOverlayProjection").replace("import LieguojiCore", ""),
     read("Render/PortraitFramePolicy"),
+    symbol(read("Render/Energy"), "struct ThermalScalePolicy:"),
     symbol(read("Render/MapAnnotationLayout"), "struct MapHUDLayout:"),
     symbol(read("Render/MapRenderer"), "struct ScrollMountLayout {"),
     symbol(view, "extension MapHUDLayout {"),
@@ -115,6 +116,14 @@ source = [
         struct Spot { var pendingSeat: Int? }
         var pendingOutlineControls = false, lensUpdates = 0, spotUpdates = 0
         var spot: Spot?
+        var thermalScalePolicy = ThermalScalePolicy()
+        var scaleChecks = 0
+        func syncRenderScale() -> Bool {
+            scaleChecks += 1
+            let before = thermalScalePolicy.currentScale
+            return before != thermalScalePolicy.evaluate(preferred: 2, deviceScale: 3, thermalLevel: 3,
+                interactive: false, autoCool: true, at: 10)
+        }
         func placeSpot() { if spot?.pendingSeat != nil { spotUpdates += 1 } }
         func updateLens(for renderer: Renderer, viewport: (width:Double,height:Double)) { lensUpdates += 1 }
         func scheduleClearPresentsWithTransactionIfIdle() {}
@@ -171,6 +180,17 @@ source = [
     section(view, "private func stopMotion()", "private var canPresent:"),
     symbol(view, "private func wakeForGesture("),
     """
+        func testThermalLanding() {
+            _ = thermalScalePolicy.evaluate(preferred: 2, deviceScale: 3, thermalLevel: 0,
+                interactive: false, autoCool: true, at: 0)
+            _ = thermalScalePolicy.evaluate(preferred: 2, deviceScale: 3, thermalLevel: 3,
+                interactive: true, autoCool: true, at: 1)
+            settleLabels()
+            precondition(scaleChecks == 1 && thermalScalePolicy.currentScale < 1.5 && sharp == 1)
+            settleLabels()
+            precondition(scaleChecks == 1)
+            print("PASS thermal downgrade at lift-off, one scale check when no further clock is needed")
+        }
         func testFraming() {
             controller.labelHUD = MapHUDLayout(top:64, bottom:130)
             let overview = MapCamera.fit(map:mapSize, viewport:viewport)
@@ -273,6 +293,7 @@ source = [
             print("PASS paused landing, four deferred flags, translated/rotated/zoomed overlays, freeze, long drag, queued director, interruption and explicit focus")
         }
     }
+    Fixture().testThermalLanding()
     Fixture().testFraming()
     Fixture().test()
     """

@@ -7,6 +7,7 @@ enum ThermalMirror746Probe {
         var assertions = 0
         testThermalScaleHysteresis15Minutes(assertions: &assertions)
         testThermalGestureLockAndPlayerOverride(assertions: &assertions)
+        testThermalDeadlineAcrossGesture(assertions: &assertions)
         testMirroredSolidCubeWinding360Degrees(assertions: &assertions)
         testMountainAndFarmlandCanonicalWinding(assertions: &assertions)
         testDoubleSidedThinGeometryAndBatchChunking(assertions: &assertions)
@@ -102,6 +103,32 @@ enum ThermalMirror746Probe {
         // 玩家把设置调到 1.5：立即跟随
         let lowered = policy.evaluate(preferred: 1.5, deviceScale: 3.0, thermalLevel: 0, interactive: false, autoCool: false, at: 12.0)
         expect(abs(lowered - 1.5) < 1e-6, "explicit player preferred change applies immediately", assertions: &assertions)
+    }
+
+    private static func testThermalDeadlineAcrossGesture(assertions: inout Int) {
+        var p = ThermalScalePolicy()
+        @discardableResult func sample(_ t: Double, _ heat: Int, dragging: Bool = true) -> Double {
+            p.evaluate(preferred: 2, deviceScale: 3, thermalLevel: heat, interactive: dragging, autoCool: true, at: t)
+        }
+        sample(0, 0, dragging: false)
+        sample(1, 3)
+        let held = sample(6, 3)
+        expect(held == 2 && p.recheckAt == 2.5, "overdue while held, scale locked", assertions: &assertions)
+        let released = sample(6.1, 3, dragging: false)
+        expect(released < 1.5 && p.recheckAt == nil, "critical applies on release", assertions: &assertions)
+        sample(10, 0, dragging: false)
+        sample(17, 3)
+        expect(p.recheckAt == nil, "renewed heat interrupts recovery while held", assertions: &assertions)
+        sample(19, 0)
+        let stillHot = sample(25, 0, dragging: false)
+        expect(stillHot == released && p.recheckAt == 31, "only six seconds of new recovery", assertions: &assertions)
+        let recovered = sample(31, 0, dragging: false)
+        expect(recovered == 2 && p.recheckAt == nil, "restore on the remaining deadline", assertions: &assertions)
+        sample(40, 2)
+        sample(43.5, 2, dragging: false)
+        expect(p.recheckAt == 44, "release must only wait the remaining half second", assertions: &assertions)
+        let serious = sample(44, 2, dragging: false)
+        expect(serious < 2 && serious > released, "serious downgrade once", assertions: &assertions)
     }
 
     /// 对闭合 3D 建筑实体在 360° 朝向 × 俯仰角 × 正向/镜像（basis.z = ±1）下逐面验证绕序与背面剔除正确性。

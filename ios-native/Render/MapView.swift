@@ -216,7 +216,7 @@ struct MapView: UIViewRepresentable {
         private var thermalObservers: [NSObjectProtocol] = []
         private var thermalScalePolicy = ThermalScalePolicy()
         private var scaleRecheck: DispatchWorkItem?
-        private var scheduledScale: Double?
+        private var scheduledScaleDeadline: Double?
 
         @discardableResult
         private func syncRenderScale(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
@@ -226,23 +226,19 @@ struct MapView: UIViewRepresentable {
             let level = Energy.level
             let scale = thermalScalePolicy.evaluate(preferred: preferred, deviceScale: deviceScale,
                 thermalLevel: level, interactive: cameraInteractive, autoCool: Energy.autoCool, at: now)
-            let target = ThermalScalePolicy.targetScale(preferred: preferred, deviceScale: deviceScale,
-                thermalLevel: level, autoCool: Energy.autoCool)
-            let pending = abs(target - scale) >= ThermalScalePolicy.minDelta ? target : nil
-            if scheduledScale != pending {
+            let pending = cameraInteractive ? nil : thermalScalePolicy.recheckAt
+            if scheduledScaleDeadline != pending {
                 scaleRecheck?.cancel()
                 scaleRecheck = nil
-                scheduledScale = nil
-                if let pending, !cameraInteractive {
-                    let delay = pending > scale ? ThermalScalePolicy.recoverUpDwell :
-                        (level >= 3 ? ThermalScalePolicy.criticalDownDwell : ThermalScalePolicy.seriousDownDwell)
+                scheduledScaleDeadline = pending
+                if let pending {
+                    let delay = max(0, pending - now)
                     let work = DispatchWorkItem { [weak self] in
-                        guard let self else { return }
-                        self.scheduledScale = nil
+                        guard let self, self.scheduledScaleDeadline == pending else { return }
+                        self.scheduledScaleDeadline = nil
                         self.scaleRecheck = nil
                         self.controller.scheduleSync()
                     }
-                    scheduledScale = pending
                     scaleRecheck = work
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
                 }
@@ -1523,13 +1519,14 @@ struct MapView: UIViewRepresentable {
                     }
                 }
             }
-            if hadDeferred {
-                sync()
-            }
+            // A paused map can go straight to sleep on lift-off. Apply a
+            // matured thermal change here or arm only its remaining delay.
+            let scaleChanged = !mapFrozenForSheet && thermalScalePolicy.recheckAt != nil && syncRenderScale()
+            if hadDeferred { sync() }
             if let renderer, !mapFrozenForSheet {
                 updateLens(for: renderer, viewport: viewport)
             }
-            if !mapFrozenForSheet && (endedGesture || wasTransformed || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
+            if !mapFrozenForSheet && (scaleChanged || endedGesture || wasTransformed || needsFullLabelUpdate || hadDeferred || lastOverlayCamera != camera) {
                 syncPresentCameraFrame(skipLabels: false, purePan: false, forceSync: true)
             }
             if !mapFrozenForSheet && !controller.highSpeed {
@@ -3167,7 +3164,7 @@ struct MapView: UIViewRepresentable {
             thermalObservers.removeAll()
             scaleRecheck?.cancel()
             scaleRecheck = nil
-            scheduledScale = nil
+            scheduledScaleDeadline = nil
             for name in [UIScene.willDeactivateNotification, UIScene.didActivateNotification] {
                 NotificationCenter.default.removeObserver(self, name: name, object: nil)
             }

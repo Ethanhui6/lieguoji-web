@@ -17,59 +17,97 @@ struct NationRosterSource: Equatable {
     }
 }
 
-struct NationsSheet: View {
-    private struct RankingKey: Equatable {
-        let source: NationRosterSource
-        let query: String
-        let sortBy: String
+/// 只保留当前名册。搜索沿用已排好的次序，切换到「全部」时才解析亡国的名字。
+final class NationRosterRanking {
+    enum Metric: Hashable { case power, provinces, troops }
+    struct Source: Equatable {
+        let world: UUID
+        let epoch: Int
+        let year: Int
+        let yearOffset: Int?
+        let era: String?
+        let localeID: String
+        let roster: NationRosterSource
+    }
+    private struct Order: Hashable {
+        let metric: Metric
         let livingOnly: Bool
     }
-    private struct RankedNation: Identifiable {
+    private struct Filter: Equatable {
+        let order: Order
+        let query: String
+    }
+    struct Row: Identifiable {
         let id: Int
         let metric: Double
+        let name: String
     }
-    private struct Ranking {
-        let rows: [RankedNation]
-        let aliveCount: Int
-    }
-    @State private var rankings = PanelReading<RankingKey, Ranking>()
-    @State private var search = ""
-    @State private var livingOnly = true
-    @State private var sortBy = "power"
-    @ObservedObject var model: GameModel
-    let select: (Int) -> Void
+    let aliveCount: Int
+    private let nations: [GameState.Nation]
+    private let locale: Locale
+    private var names: [String?]
+    private var orders: [Order: [Row]] = [:]
+    private let filtered = PanelReading<Filter, [Row]>()
 
-    private func ranking(_ state: GameState, map: WorldMap) -> Ranking {
-        let key = RankingKey(source: NationRosterSource(nations: state.nations, metadata: map.meta.nations),
-                             query: search.trimmingCharacters(in: .whitespacesAndNewlines),
-                             sortBy: sortBy, livingOnly: livingOnly)
-        return rankings.read(key) {
-            var rows = [RankedNation]()
-            rows.reserveCapacity(state.nations.count)
-            var aliveCount = 0
-            for (i, nation) in state.nations.enumerated() {
-                if nation.alive { aliveCount += 1 }
-                guard !key.livingOnly || nation.alive,
-                      let name = MilitaryOverview.resolvedNationName(i, state: state, map: map),
-                      key.query.isEmpty || name.localizedCaseInsensitiveContains(key.query) else { continue }
-                let value: Double
-                switch key.sortBy {
-                case "provinces": value = Double(nation.provinces)
-                case "troops": value = Double(nation.troops)
-                default: value = nation.compositePower ?? Double(nation.provinces * 120 + nation.troops / 25)
-                }
-                rows.append(RankedNation(id: i, metric: value))
-            }
-            rows.sort { $0.metric == $1.metric ? $0.id < $1.id : $0.metric > $1.metric }
-            return Ranking(rows: rows, aliveCount: aliveCount)
+    init(_ source: Source) {
+        nations = source.roster.nations
+        locale = Locale(identifier: source.localeID)
+        aliveCount = nations.reduce(0) { $0 + ($1.alive ? 1 : 0) }
+        names = Array(repeating: nil, count: nations.count)
+    }
+
+    func rows(metric: Metric, livingOnly: Bool, search: String, resolveName: (Int) -> String?) -> [Row] {
+        let order = Order(metric: metric, livingOnly: livingOnly)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return filtered.read(Filter(order: order, query: query)) {
+            let rows = ordered(order, resolveName: resolveName)
+            guard !query.isEmpty else { return rows }
+            return rows.filter { $0.name.range(of: query, options: .caseInsensitive, locale: locale) != nil }
         }
     }
 
+    private func ordered(_ order: Order, resolveName: (Int) -> String?) -> [Row] {
+        if let rows = orders[order] { return rows }
+        var rows = [Row]()
+        rows.reserveCapacity(order.livingOnly ? aliveCount : nations.count)
+        for (i, nation) in nations.enumerated() where !order.livingOnly || nation.alive {
+            // nil 尚未读取，空串代表实时国名和地图备用名都缺失。
+            if names[i] == nil { names[i] = resolveName(i) ?? "" }
+            guard let name = names[i], !name.isEmpty else { continue }
+            let value: Double
+            switch order.metric {
+            case .provinces: value = Double(nation.provinces)
+            case .troops: value = Double(nation.troops)
+            case .power: value = nation.compositePower ?? Double(nation.provinces * 120 + nation.troops / 25)
+            }
+            rows.append(Row(id: i, metric: value, name: name))
+        }
+        rows.sort { $0.metric == $1.metric ? $0.id < $1.id : $0.metric > $1.metric }
+        orders[order] = rows
+        return rows
+    }
+}
+
+struct NationsSheet: View {
+    @Environment(\.locale) private var locale
+    @State private var rankings = PanelReading<NationRosterRanking.Source, NationRosterRanking>()
+    @State private var search = ""
+    @State private var livingOnly = true
+    @State private var sortBy = NationRosterRanking.Metric.power
+    @ObservedObject var model: GameModel
+    let select: (Int) -> Void
+
     var body: some View {
         if let map = model.map, let state = model.state {
-            let result = ranking(state, map: map)
-            let order = result.rows
             let world = model.worldID, epoch = model.worldEpoch
+            let source = NationRosterRanking.Source(
+                world: world, epoch: epoch, year: state.date.year, yearOffset: state.yearOffset,
+                era: state.historicalEra, localeID: locale.identifier,
+                roster: NationRosterSource(nations: state.nations, metadata: map.meta.nations))
+            let result = rankings.read(source) { NationRosterRanking(source) }
+            let order = result.rows(metric: sortBy, livingOnly: livingOnly, search: search) {
+                MilitaryOverview.resolvedNationName($0, state: state, map: map)
+            }
             ScrollView {
                 LazyVStack(spacing: 16) {
                     let worldEra = HistoricalEra(rawValue: state.historicalEra ?? "") ?? .medieval
@@ -84,7 +122,7 @@ struct NationsSheet: View {
                         .padding(.horizontal, 14).frame(height: 40)
                         .background(Theme.paperLight, in: Capsule(style: .continuous))
                         .overlay(Capsule(style: .continuous).stroke(Theme.line, lineWidth: 0.85))
-                        ChipPicker(items: [("power", "综合国力"), ("provinces", "疆土州郡"), ("troops", "常备兵力")], selection: $sortBy)
+                        ChipPicker(items: [(.power, "综合国力"), (.provinces, "疆土州郡"), (.troops, "常备兵力")], selection: $sortBy)
                         ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly, style: .pill)
                         if order.isEmpty { Text("没有符合条件的国家").font(Theme.label).foregroundStyle(Theme.ink2) }
                     }.padding(.horizontal, Theme.Layout.pageInset)
@@ -99,9 +137,7 @@ struct NationsSheet: View {
                             let meta = map.meta.nations.indices.contains(i) ? map.meta.nations[i] : nil
                             let culture = s.culture ?? meta?.culture ?? ""
                             let polity = s.polity ?? meta?.polity ?? ""
-                            let nLex = LocalizationEngine.lexicon(culture: culture, polity: polity, style: nil)
                             let nColor = MilitaryOverview.resolvedNationColor(i, state: state, map: map)
-                            let name = MilitaryOverview.resolvedNationName(i, state: state, map: map) ?? "未明"
                             let metricVal = row.metric
                             Button {
                                 guard model.worldID == world, model.worldEpoch == epoch,
@@ -115,7 +151,7 @@ struct NationsSheet: View {
                                         Rectangle().fill(nColor).frame(width: 3.5, height: 40)
                                         VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
-                                                Text(name).font(Theme.serif(16)).foregroundStyle(s.alive ? Theme.ink : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
+                                                Text(row.name).font(Theme.serif(16)).foregroundStyle(s.alive ? Theme.ink : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
                                                 if !s.alive { PaperTag(text: "已亡", color: Theme.ink2, size: 10.5) }
                                                 else if !s.enemies.isEmpty { PaperTag(text: "交战", color: Theme.seal, size: 10.5) }
                                                 if s.alive, let mt = s.milTech, mt > 0 {
@@ -134,9 +170,10 @@ struct NationsSheet: View {
                                         }
                                         Spacer(minLength: 8)
                                         VStack(alignment: .trailing, spacing: 3) {
-                                            if sortBy == "power", let cp = s.compositePower, cp > 0 {
+                                            if sortBy == .power, let cp = s.compositePower, cp > 0 {
                                                 EditorialValueText("国力 \(Int(cp.rounded()))", size: 14.5, color: Theme.ink)
                                             } else {
+                                                let nLex = LocalizationEngine.lexicon(culture: culture, polity: polity, style: nil)
                                                 EditorialValueText("\(s.provinces) \(nLex.adminUnit)", size: 15.5, color: Theme.ink)
                                             }
                                             Text("\(s.provinces)州 · \(Names.wan(s.troops))兵")

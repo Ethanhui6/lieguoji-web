@@ -151,3 +151,105 @@ struct SiegeMarker: Equatable {
         return fallback + (targetShift - fallback) * (t * t * (3 - 2 * t))
     }
 }
+
+/// Contact on the approaches to a city can be outside the siege slots and
+/// straddle two ordinary stack cells. Work in screen space without changing
+/// the world anchors. The resulting offsets are also the siege fallback.
+struct ContactMarkerLayout {
+    private typealias Point = SIMD2<Float>
+    private struct Member {
+        let index: Int
+        let key: String
+        let world: Point
+        let size: Float
+        var start = Point.zero
+        var point = Point.zero
+    }
+    private var members = [Member]()
+    private var lens: MapCamera?
+
+    mutating func begin() {
+        members.removeAll(keepingCapacity: true)
+        lens = nil
+    }
+
+    mutating func add(index: Int, key: String, position: SIMD2<Float>, selected: Bool) {
+        members.append(Member(index: index, key: key, world: position, size: selected ? 1.3 : 1))
+    }
+
+    // Translation cancels between two contacts. Accumulate sub-pixel changes
+    // against the last built frame, so panning alone never rebuilds the mesh.
+    func needsLayout(camera: MapCamera) -> Bool {
+        guard let lens, max(lens.scale, camera.scale) > 1.2 else { return false }
+        let turn = camera.basis - lens.basis
+        return abs(camera.scale / lens.scale - 1) > 0.012 ||
+            max(abs(turn.x), abs(turn.y), abs(turn.z)) > 0.012
+    }
+
+    mutating func resolve(camera: MapCamera, icon: Float, offsets: inout [SIMD2<Float>]) {
+        guard members.count > 1, icon.isFinite, icon > 0 else { return }
+        lens = camera
+        guard camera.scale > 1.2 else { return }
+        let t = Float(min(1, camera.scale - 1.2))
+        let weight = t * t * (3 - 2 * t)
+        // World order is independent of the input roster, heading and selection.
+        members.sort {
+            if $0.world.x != $1.world.x { return $0.world.x < $1.world.x }
+            if $0.world.y != $1.world.y { return $0.world.y < $1.world.y }
+            return $0.key < $1.key
+        }
+        let reference = members[0].world
+        for i in members.indices {
+            let m = members[i]
+            let d = m.world - reference
+            let projected = camera.screenDelta(Double(d.x), Double(d.y))
+            let start = Point(Float(projected.x), Float(projected.y)) / icon + offsets[m.index] * m.size
+            members[i].start = start
+            members[i].point = start
+        }
+        // Sweep the nearby world-X interval. At maximum pitch even selected
+        // tokens with the largest ordinary spread and correction fit this bound.
+        // Very dense battles get a bounded local pass, never an all-pairs scan.
+        let reach = 13 * icon / Float(camera.scale)
+        for pass in 0..<6 {
+            var moved = false
+            for i in members.indices {
+                for j in (i + 1)..<min(members.count, i + 25) {
+                    guard members[j].world.x - members[i].world.x <= reach else { break }
+                    let d = members[j].point - members[i].point
+                    let spacing = (members[i].size + members[j].size) * 0.56
+                    let distance2 = d.x * d.x + d.y * d.y
+                    guard distance2 < spacing * spacing - 0.0001 else { continue }
+                    let shift: Point
+                    if pass == 0, members[i].world != members[j].world,
+                       offsets[members[i].index] != .zero || offsets[members[j].index] != .zero {
+                        // A cell's spiral can exactly cancel the map separation
+                        // during a pinch. Push along the true axis in that case,
+                        // preserving the component perpendicular to it.
+                        let delta = members[j].world - members[i].world
+                        let p = camera.screenDelta(Double(delta.x), Double(delta.y))
+                        let axis = Point(Float(p.x), Float(p.y)) / Float(hypot(p.x, p.y))
+                        let along = d.x * axis.x + d.y * axis.y
+                        let target = (spacing * spacing - distance2 + along * along).squareRoot()
+                        shift = axis * ((target - along) * 0.5)
+                    } else {
+                        let distance = distance2.squareRoot()
+                        let axis = distance > 0.0001 ? d / distance : (j.isMultiple(of: 2) ? Point(0, 1) : Point(1, 0))
+                        shift = axis * ((spacing - distance) * 0.5)
+                    }
+                    members[i].point -= shift
+                    members[j].point += shift
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+        for m in members {
+            let d = m.point - m.start
+            let length2 = d.x * d.x + d.y * d.y
+            guard length2 > 0 else { continue }
+            let limit: Float = length2 > 4 ? 2 / length2.squareRoot() : 1
+            offsets[m.index] += d * (weight * limit / m.size)
+        }
+    }
+}

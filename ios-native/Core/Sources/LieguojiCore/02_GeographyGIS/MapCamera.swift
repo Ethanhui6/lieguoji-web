@@ -131,11 +131,23 @@ public struct MapCamera: Equatable, Sendable {
         let safeScale = (scale.isFinite && scale > 1e-6) ? min(b.upperBound, max(b.lowerBound, scale)) : b.lowerBound
         var c = self
         c.scale = safeScale
-        let ext = c.halfExtents(width: vw, height: vh)
-        let inset = margin * max(0, 1 - abs(c.heading) * 9)
+        var ext = c.halfExtents(width: vw, height: vh)
+        if margin.isFinite && margin > 0 {
+            // A rotated viewport's bounding box has four corners outside the
+            // screen. Inscribe the allowed corner offsets in the usable screen
+            // instead, so pulling to any map corner leaves it clear of the HUD.
+            // Zero-margin cameras continue to cover the entire viewport.
+            let room = min(margin, 0.40 * min(vw, vh) / safeScale)
+            let w = vw / (2 * safeScale) - room
+            let h = vh / (2 * safeScale * c.basis.z) - room
+            let a = abs(c.basis.x), b = abs(c.basis.y)
+            let x = a * w + b * h, y = b * w + a * h
+            let fit = min(1, w / (a * x + b * y), h / (b * x + a * y))
+            ext = (x * fit, y * fit)
+        }
         func axis(_ value: Double, _ size: Double, _ half: Double) -> Double {
             let v = value.isFinite ? value : size / 2
-            return size + 2 * inset <= half * 2 ? size / 2 : min(size + inset - half, max(half - inset, v))
+            return size <= half * 2 ? size / 2 : min(size - half, max(half, v))
         }
         c.centerX = axis(centerX, mw, ext.x)
         c.centerY = axis(centerY, mh, ext.y)

@@ -50,6 +50,41 @@ import Foundation
             sustained.record(at: time, drawSeconds: 0.002, gpuSeconds: 0.025, interactive: true, cruising: false)
         }
         print("PASS GPU-bound steady cruise and immediate interactive budget")
+        var drag = Stream()
+        drag.requested = 60
+        drag.run(2, milliseconds: 53)
+        precondition(!drag.defers(2))
+        drag.run(1, milliseconds: 2)
+        drag.run(2, milliseconds: 53)
+        precondition(!drag.defers(2))
+        drag.run(1, milliseconds: 53)
+        for speed in [1, 2, 4, 8, 16, 32, 64] {
+            precondition(drag.defers(speed))
+            precondition(!drag.defers(speed, remote: true))
+            precondition(!drag.defers(speed, dragging: false))
+        }
+        precondition(!drag.defers(0) && drag.rate() == 60)
+        drag.run(5, milliseconds: 2)
+        precondition(drag.defers(2))
+        drag.run(6, milliseconds: 2)
+        precondition(!drag.defers(2))
+        drag.requested = 30
+        drag.run(50, milliseconds: 34)
+        precondition(!drag.defers(2))
+        for _ in 0..<3 {
+            drag.now += 0.062
+            drag.pacing.record(at: drag.now, drawSeconds: 0.002, gpuSeconds: 0.061,
+                               interactive: true, cruising: false)
+        }
+        precondition(drag.defers(2))
+        drag.interactive = false
+        precondition(drag.rate() == 30 && !drag.defers(2))
+        drag.interactive = true
+        precondition(drag.rate() == 30 && !drag.defers(2))
+        drag.run(3, milliseconds: 55)
+        drag.now += 0.5
+        precondition(!drag.defers(2))
+        print("PASS 1x–64x foreground drag, short spike, GPU overrun, release, 30 Hz, remote and pause")
         var stream = Stream()
         stream.run(60, milliseconds: 2, interval: 1.0 / 15) // Intentional throttling.
         stream.run(1, milliseconds: 65)

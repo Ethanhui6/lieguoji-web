@@ -56,6 +56,8 @@ struct MapFramePacing {
     private var lastSample: Double?
     private var changedAt = -Double.infinity
     private var expensiveFrames = 0
+    private var lateInteractionFrames = 0
+    private var yieldUntil = -Double.infinity
     private var lightSince: Double?
     private var lightFrames = 0
 
@@ -101,6 +103,16 @@ struct MapFramePacing {
             return
         }
         lastSample = now
+        // During a drag, shed speculative simulation work before asking for
+        // fewer frames. Ignore isolated stalls and the normal cadence of a
+        // 30 Hz setting. GPU and drawable waits overlap with CPU work.
+        if interactive {
+            let cost = gpuSeconds.isFinite && gpuSeconds > 0 && gpuSeconds < 1
+                ? max(drawSeconds, gpuSeconds) : drawSeconds
+            let overdue = cost >= max(0.025, 1.5 / Double(fps))
+            lateInteractionFrames = overdue ? min(3, lateInteractionFrames + 1) : 0
+            if lateInteractionFrames == 3 { yieldUntil = now + 0.15 }
+        }
         // The GPU and CPU overlap. Never add the two intervals or transfer
         // pressure from a previous cruise to an active gesture.
         let gpu = cruising && gpuSeconds.isFinite && gpuSeconds > 0 && gpuSeconds < 1 ? gpuSeconds : 0
@@ -129,8 +141,9 @@ struct MapFramePacing {
 
     /// Only defer speculative local work during a currently overloaded gesture.
     func deferPrefetch(at now: Double, dragging: Bool, speed: Int, remote: Bool) -> Bool {
-        !remote && speed >= 16 && dragging && interactive && lastSample != nil && !stale(at: now)
-            && (fps < ceiling || expensiveFrames == 8)
+        guard !remote, speed > 0, dragging, interactive, lastSample != nil,
+              now.isFinite, !stale(at: now) else { return false }
+        return now < yieldUntil || (speed >= 16 && (fps < ceiling || expensiveFrames == 8))
     }
 }
 

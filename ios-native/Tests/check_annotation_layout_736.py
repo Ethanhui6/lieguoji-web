@@ -142,7 +142,19 @@ precondition(ink.overviewNationIndices == [0,2,5])
 let originalRuns = ink.nationRuns
 ink.nationRuns = [run(6, "edge", 42, rect(-180, 0, 30), 150)]
 ink.projectNationRuns(camera: cam, viewport: portrait)
-precondition(ink.overviewNationIndices == [6])
+precondition(ink.overviewNationIndices.isEmpty)
+for side in [-1.0, 1.0] {
+    for x in stride(from: 182.0, through: 122.0, by: -0.5) {
+        ink.nationRuns = [run(6, "edge", 42, rect(Float(side*x), 0, 30), 150)]
+        ink.projectNationRuns(camera: cam, viewport: portrait)
+        if x >= 165 { precondition(ink.overviewNationIndices.isEmpty) }
+        if x <= 150 { precondition(ink.overviewNationIndices == [6]) }
+        for title in ink.acceptedNations {
+            precondition(ink.annotationLayout.allowsChrome(title.box))
+        }
+    }
+}
+print("PASS 242 edge positions, clipped empire hidden and complete name restored")
 ink.nationRuns = originalRuns
 ink.portraitOverview = .init(stage: .overview, nameLimit: 1)
 ink.projectNationRuns(camera: cam, viewport: portrait)

@@ -958,6 +958,11 @@ extension MapRenderer {
             encoder.setFragmentTexture(scrollArt?.silk ?? blank, index: 0)
             encoder.setFragmentTexture(scrollArt?.roller ?? blank, index: 1)
             encoder.setFragmentTexture(scrollArt?.corner ?? blank, index: 2)
+            let backing = scrollArt?.backing
+            var crop = ScrollMountLayout.backingCrop(viewport: u.viewport,
+                texture: SIMD2(Float(backing?.width ?? 0), Float(backing?.height ?? 0)))
+            encoder.setFragmentBytes(&crop, length: MemoryLayout<SIMD2<Float>>.stride, index: 5)
+            encoder.setFragmentTexture(backing ?? blank, index: 3)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 4)
         }
 

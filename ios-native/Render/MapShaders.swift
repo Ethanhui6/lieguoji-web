@@ -36,7 +36,7 @@ extension MapRenderer {
     struct FlatOut { float4 position [[position]]; };
     struct QuadOut { float4 position [[position]]; float2 uv; };
     struct SeaOut { float4 position [[position]]; float2 uv; float2 world; float scale; float2 slope; };
-    struct ScrollRingOut { float4 position [[position]]; float2 world; };
+    struct ScrollRingOut { float4 position [[position]]; float2 world; float2 screenUV; };
 
     static float2 groundDelta(float2 d, constant Uniforms& u) {
         float4 b = u.cameraBasis;
@@ -1536,6 +1536,7 @@ extension MapRenderer {
         ScrollRingOut out;
         out.world = select(lo,hi,corners[id] > float2(0.5));
         out.position = clip(out.world,u,float2(0.0));
+        out.screenUV = out.position.xy * float2(0.5,-0.5) + 0.5;
         return out;
     }
 
@@ -1555,7 +1556,8 @@ extension MapRenderer {
     fragment float4 mountFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    constant float4& b [[buffer(3)]], constant float4& style [[buffer(4)]],
                                    texture2d<float> silk [[texture(0)]], texture2d<float> roller [[texture(1)]],
-                                   texture2d<float> corner [[texture(2)]]) {
+                                   texture2d<float> corner [[texture(2)]], texture2d<float> backing [[texture(3)]],
+                                   constant float2& crop [[buffer(5)]]) {
         float2 p = in.world * u.scale;
         float2 chart = float2(u.mapWidth,u.mapHeight) * u.scale;
         float2 leaf = chart + 2.0*b.xy;
@@ -1566,6 +1568,25 @@ extension MapRenderer {
         float inset = folioRim(p,chart,float2(0.0));
         bool isDark = style.x > 0.5;
         bool isAtlas = style.y > 0.5;
+        float2 q = min(p, chart-p);
+        float3 textile = float3(0.0);
+        float clothWeight = crop.x > 0.0 ? smoothstep(0.0,0.96,b.z) : 0.0;
+        if (clothWeight > 0.0) {
+            // Keep the desk still while the scroll slides, tilts and zooms.
+            // The same four map-exterior triangles clip the whole backing.
+            constexpr sampler backingSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            float2 uv = (in.screenUV - 0.5) * crop + 0.5;
+            textile = backing.sample(backingSampler,uv).rgb;
+            if (!isDark) {
+                float relief = saturate((dot(textile,float3(0.299,0.587,0.114))-0.072)*3.35);
+                float3 paper = isAtlas ? float3(0.903,0.953,0.937) : float3(0.958,0.925,0.858);
+                float3 wash = isAtlas ? float3(0.36,0.56,0.55) : float3(0.49,0.48,0.39);
+                textile = mix(paper,wash,relief*0.58) + (textile-float3(textile.g))*0.26;
+            }
+            if (clothWeight >= 1.0 && (q.x <= -1.65*style.w || q.y <= -1.48*style.w)) {
+                return float4(textile,1.0);
+            }
+        }
         float3 deskLow = isDark ? float3(12,13,16) : isAtlas ? float3(200,221,215) : float3(223,215,200);
         float3 deskHigh = isDark ? float3(18,20,25) : isAtlas ? float3(220,236,231) : float3(234,227,213);
         float3 matLow = isDark ? float3(23,26,33) : isAtlas ? float3(231,243,239) : float3(244,239,228);
@@ -1600,7 +1621,7 @@ extension MapRenderer {
         // Keep the silk's weave at its native aspect and use explicit gradients
         // on the collars so zooming never switches levels at a mirrored join.
         float r = style.w, trim = r * 0.58, cap = r * 0.37;
-        float2 q = min(p, chart-p);
+        sheet = mix(sheet,textile,clothWeight);
         if (b.z > 0.001 && r > 0.0 && q.x > -1.65*r && q.y > -1.48*r) {
             constexpr sampler rollSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
             constexpr sampler silkSampler(coord::normalized, address::mirrored_repeat, filter::linear, mip_filter::linear);

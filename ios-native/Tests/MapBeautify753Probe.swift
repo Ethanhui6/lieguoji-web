@@ -79,11 +79,11 @@ struct MapBeautify753Probe {
             let behindTopHUD = MapLODLayout.ScreenRect(minX: 140, maxX: 240, minY: 10, maxY: 42)
             expect(!layout.allowsNation(behindTopHUD), "nation name behind top HUD stays rejected")
 
-            // Default pass rejects edge-clipped long title so unclipped short name wins;
-            // edge-bleed fallback still keeps wide empires visible during panning if >= 50% inside.
+            // Do not bring back a clipped name on the second pass.
             let nearEdge = MapLODLayout.ScreenRect(minX: -20, maxX: 100, minY: 380, maxY: 416)
             expect(!layout.allowsNation(nearEdge), "strict pass rejects edge-clipped title so short alias wins")
-            expect(layout.allowsNation(nearEdge, allowEdgeBleed: true), "edge-bleed fallback keeps wide empire visible while panning")
+            let rightEdge = MapLODLayout.ScreenRect(minX: 300, maxX: 395, minY: 380, maxY: 416)
+            expect(!layout.allowsNation(rightEdge), "rightmost glyph stays inside the screen")
 
             // Coastal/archipelago relaxed territorial containment (>= 55% inside).
             expect(MapClutterPolicy.nationTerritoryAccepts(insideCount: 4, totalCount: 4, relaxed: false), "strict accepts 4/4")

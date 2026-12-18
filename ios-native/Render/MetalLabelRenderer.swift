@@ -1656,17 +1656,17 @@ final class MetalLabelRenderer {
         var seen = Set<String>()
         let safe = annotationLayout.safeRect
         let portraitFit = portraitOverview.active && viewport.height > viewport.width
-        func place(_ run: NationRun, edgeBleed: Bool) -> Bool {
+        func place(_ run: NationRun) -> Bool {
             let raw = run.ink.em * scale
             let wasVisible = previous.contains(run.index)
             let minPx = MountainClusterPolicy.pinchMinPixelThreshold(
                 baseMinPx: run.ink.minPx, wasVisible: wasVisible, interacting: isInteracting)
             guard raw > minPx, raw < 176 else { return false }
             let box = MapAnnotationLayout.screenBounds(run.ink.box, camera: camera, viewport: viewport)
-            if !edgeBleed && portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
+            if portraitFit && (box.minY < safe.minY + 4 || box.maxY > safe.maxY - 4) { return false }
             // A few points of entry hysteresis protect a complete name on a
             // moving edge. Its position stays fixed to the territorial spine.
-            guard annotationLayout.allowsNation(box, padding: wasVisible ? 0 : 4, allowEdgeBleed: edgeBleed),
+            guard annotationLayout.allowsNation(box, padding: wasVisible ? 0 : 4),
                   !nationGrid.overlaps(box), seen.insert(run.text).inserted else { return false }
             nationGrid.insert(box)
             acceptedNations.append(.init(vertices: run.vertices, box: box))
@@ -1693,14 +1693,13 @@ final class MetalLabelRenderer {
         func tryGroup(_ group: (title: NationRun, brief: NationRun?)) {
             if portraitOverview.limitsNames && acceptedNations.count >= portraitOverview.nameLimit { return }
             guard let brief = group.brief else {
-                if !place(group.title, edgeBleed: false) { _ = place(group.title, edgeBleed: true) }
+                _ = place(group.title)
                 return
             }
             let preferBrief = MapAnnotationLayout.prefersBrief(title: group.title.ink.em * scale,
                 brief: brief.ink.em * scale, hadBrief: priorRuns.contains(brief.vertices.lowerBound))
-            for edgeBleed in [false, true] {
-                if place(preferBrief ? brief : group.title, edgeBleed: edgeBleed)
-                    || place(preferBrief ? group.title : brief, edgeBleed: edgeBleed) { break }
+            if !place(preferBrief ? brief : group.title) {
+                _ = place(preferBrief ? group.title : brief)
             }
         }
         if !previous.isEmpty {

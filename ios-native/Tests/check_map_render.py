@@ -1188,6 +1188,15 @@ func testHarbours() {
 testHarbours()
 func testFolio() {
     typealias Paper = ScrollMountLayout
+    let cloth = SIMD2<Float>(841,1870)
+    for frame in [SIMD2<Float>(320,568),SIMD2(430,932),SIMD2(360,884),SIMD2(844,390),SIMD2(1024,1366)] {
+        let crop = Paper.backingCrop(viewport: frame, texture: cloth)
+        precondition(max(crop.x,crop.y) == 1 && min(crop.x,crop.y) > 0)
+        let factor = (crop*cloth)/frame
+        precondition(abs(factor.x - factor.y) < 0.00001)
+    }
+    precondition(Paper.backingCrop(viewport: cloth, texture: .zero) == .zero)
+    print("PASS 5 aspect-safe stationary silk backings and missing-texture fallback")
     for vp: (width: Double, height: Double) in [(390,844),(844,390),(320,568),(1024,1366)] {
         let screen = SIMD2(Float(vp.width), Float(vp.height))
         for shape: (width: Double, height: Double) in [(1600,900),(2048,1024),(320,320),(650,1300)] {

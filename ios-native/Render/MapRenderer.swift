@@ -123,6 +123,15 @@ struct ScrollMountLayout {
         return 1 - t * t * (3 - 2 * t)
     }
 
+    // Crop the backing to the display, independently of the map camera.
+    // Zero is the fallback when the optional silk cannot be loaded.
+    static func backingCrop(viewport: SIMD2<Float>, texture: SIMD2<Float>) -> SIMD2<Float> {
+        guard min(viewport.x,viewport.y,texture.x,texture.y) > 0 else { return .zero }
+        let ratio = viewport.x * texture.y / (viewport.y * texture.x)
+        guard ratio.isFinite, ratio > 0 else { return .zero }
+        return SIMD2(min(1,ratio),min(1,1/ratio))
+    }
+
     // The fitted camera already leaves 5.5 percent on each side. Measure
     // the rollers against that reserve, never against an expanding desk.
     static func rollerWidth(chart: SIMD2<Float>) -> Float {
@@ -908,6 +917,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
     struct ScrollArt {
         let silk, roller, corner: MTLTexture
+        let backing: MTLTexture?
         init?(loader: MTKTextureLoader) {
             func load(_ name: String) -> MTLTexture? {
                 guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art")
@@ -919,6 +929,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.silk = silk
             self.roller = roller
             self.corner = corner
+            backing = load("scroll-court-silk")
         }
     }
     private struct SharedMetalAssets {

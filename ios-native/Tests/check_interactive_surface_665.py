@@ -241,22 +241,79 @@ checks = r"""
             surface.didEncode(false, in: view)
             precondition(view.wakes == 5)
             let gate = renderer.submissions
-            precondition(gate.begin() && gate.begin() && gate.begin())
-            let previousReads = layer.reads
-            for step in 1...120 {
-                pendingCamera = 1000 + step
-                precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
-            }
-            precondition(surface.isAwaitingFrame && TestQueue.work.isEmpty && layer.reads == previousReads)
-            precondition(!surface.delayingGesture(at: CACurrentMediaTime() + 1))
-            precondition(probe.interactionDeferrals == 120 && probe.pendingAcquisitions == 0)
-            precondition(!gate.finish() && surface.isAwaitingFrame && pendingCamera == 1120)
-            precondition(gate.finish() && gate.consumeWake() && !surface.isAwaitingFrame)
-            gestureTime = 4
             let policy = InputPolicy()
             policy.syncOwner = renderer
             policy.renderer = { renderer }
             policy.syncWorldID = policy.activeWorldID
+            @MainActor func defers(_ time: Double) -> Bool {
+                gestureTime = time
+                return policy.deferLocalPrefetch(speed: 16, remote: false)
+            }
+            precondition(gate.begin() && gate.begin() && gate.begin())
+            let previousReads = layer.reads
+            for step in 1...120 {
+                gestureTime = 2 + Double(step - 1) * 0.0005
+                pendingCamera = 1000 + step
+                precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
+            }
+            precondition(surface.isAwaitingFrame && TestQueue.work.isEmpty && layer.reads == previousReads)
+            precondition(!surface.joinCurrentFrame(in: view))
+            precondition(!defers(2.074) && defers(2.076), "gate retries lost the first gesture")
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: true))
+            precondition(!policy.deferLocalPrefetch(speed: 0, remote: false))
+            precondition(probe.interactionDeferrals == 120 && probe.pendingAcquisitions == 0)
+            precondition(!gate.finish() && surface.isAwaitingFrame && pendingCamera == 1120)
+            precondition(defers(2.08))
+            precondition(gate.finish() && gate.consumeWake() && !surface.isAwaitingFrame)
+            precondition(!gate.consumeWake() && defers(2.09))
+            request()
+            precondition(defers(2.10) && surface.joinCurrentFrame(in: view))
+            TestQueue.advance()
+            precondition(!defers(2.11) && pendingCamera == nil && renderer.lastCamera == 1120)
+
+            // A regular redraw filled the queue first. Only time spent after
+            // the changed pose counts, even when a normal draw takes over.
+            precondition(gate.begin() && gate.begin())
+            gestureTime = 3
+            request()
+            precondition(surface.isAwaitingFrame && !defers(3.2))
+            pendingCamera = 1150
+            surface.notePendingGesture()
+            gestureTime = 3.24
+            pendingCamera = 1151
+            surface.notePendingGesture()
+            request()
+            precondition(!defers(3.25) && gate.finish() && gate.consumeWake())
+            request()
+            precondition(!defers(3.274) && defers(3.276), "gate time lost on ordinary acquisition")
+            TestQueue.advance()
+            precondition(!defers(3.3) && renderer.lastCamera == 1151 && pendingCamera == nil)
+
+            // Cancellation must leave the GPU wake intact. A replacement
+            // world and an inline UIKit draw must not inherit the wait.
+            precondition(gate.begin())
+            request()
+            surface.notePendingGesture()
+            precondition(defers(3.38))
+            surface.clearGestureWait()
+            precondition(surface.isAwaitingFrame && !defers(3.48))
+            surface.notePendingGesture()
+            precondition(!defers(3.54) && defers(3.56))
+            surface.invalidate()
+            precondition(!surface.isAwaitingFrame && !defers(3.65))
+            request()
+            precondition(!defers(3.75))
+            surface.notePendingGesture()
+            precondition(defers(3.83))
+            view.presentsWithTransaction = true
+            precondition(!surface.request(in: view, renderer: renderer, probe: probe))
+            precondition(surface.isAwaitingFrame && !defers(3.84))
+            view.presentsWithTransaction = false
+            precondition(gate.finish() && gate.consumeWake() && !gate.finish())
+            precondition(TestQueue.work.isEmpty && probe.pendingAcquisitions == 0)
+            print("PASS \(samples)x gate: 120 retries, ordinary takeover, 74/76ms, cancellation and inline fallback")
+
+            gestureTime = 4
             request()
             gestureTime = 4.1
             precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))

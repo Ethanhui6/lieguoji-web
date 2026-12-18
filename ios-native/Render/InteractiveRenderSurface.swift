@@ -36,19 +36,33 @@ final class InteractiveRenderSurface {
     private let worker = DispatchQueue(label: "lieguoji.map.acquire", qos: .userInteractive)
     private var pacer = InteractiveRenderPacer()
     private weak var blockedGate: FrameSubmissionGate?
+    // A rejected submission owns no drawable ticket. Keep the original input
+    // time through the queued wake, until an acquisition takes over.
+    private var blockedGestureStart: Double?
     /// Only a configured async path can sample input immediately before encoding.
     @MainActor var samplesBeforeEncoding: Bool { enabled && beforeEncoding != nil }
     @MainActor var isAwaitingFrame: Bool {
         pacer.isAcquiring || blockedGate?.awaitingCapacity == true
     }
     @MainActor func delayingGesture(at now: Double) -> Bool {
-        enabled && pacer.delayingGesture(at: now)
+        guard enabled else { return false }
+        if blockedGate != nil {
+            return InteractiveRenderPacer.delayingGesture(since: blockedGestureStart, at: now)
+        }
+        return pacer.delayingGesture(at: now)
     }
     @MainActor func notePendingGesture() {
-        guard samplesBeforeEncoding, pacer.isAcquiring else { return }
-        pacer.notePendingGesture(at: CACurrentMediaTime())
+        guard samplesBeforeEncoding else { return }
+        if pacer.isAcquiring {
+            pacer.notePendingGesture(at: CACurrentMediaTime())
+        } else if blockedGestureStart == nil, blockedGate?.awaitingCapacity == true {
+            blockedGestureStart = CACurrentMediaTime()
+        }
     }
-    @MainActor func clearGestureWait() { pacer.clearGestureWait() }
+    @MainActor func clearGestureWait() {
+        blockedGestureStart = nil
+        pacer.clearGestureWait()
+    }
 
     /// The worker has not read the camera or scene yet. An outstanding GPU
     /// capacity wait alone has no drawable callback and must keep its wake.
@@ -99,6 +113,7 @@ final class InteractiveRenderSurface {
     func invalidate(release: Bool = false) {
         pacer.invalidate()
         blockedGate = nil
+        blockedGestureStart = nil
         retriedEncoding = false
         if release {
             depth = nil
@@ -134,26 +149,31 @@ final class InteractiveRenderSurface {
         let desired = Self.pixelSize(view)
         guard desired.width > 0, desired.height > 0 else { return true }
         if view.presentsWithTransaction && !pacer.isAcquiring {
+            blockedGestureStart = nil
             resizeIfIdle(view)
             return false
         }
         let gateStart = CACurrentMediaTime()
-        guard let ticket = pacer.request(interactiveAt: interactive ? gateStart : nil) else {
+        let gate = renderer.submissions
+        let previous = blockedGate === gate ? blockedGestureStart : nil
+        let gestureStart = previous ?? (interactive ? gateStart : nil)
+        guard let ticket = pacer.request(interactiveAt: gestureStart) else {
             probe?.combinedRequests += 1
             return true
         }
-        let gate = renderer.submissions
         guard gate.begin(interactive: interactive) else {
             _ = pacer.finish(ticket, available: false, visible: false)
             // No drawable or command buffer belongs to this request. Leave
             // pending input untouched until the GPU frees enough capacity.
             blockedGate = gate
+            blockedGestureStart = gestureStart
             PerfLog.stages.recordGPUBackpressure()
             if interactive { probe?.interactionDeferrals += 1 }
             else { probe?.saturated += 1 }
             return true
         }
         blockedGate = nil
+        blockedGestureStart = nil
         if view.drawableSize != desired { view.drawableSize = desired }
         let queued = CACurrentMediaTime()
         probe?.gateMs.append((queued - gateStart) * 1000)

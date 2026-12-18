@@ -60,8 +60,12 @@ struct InteractiveRenderPacer: Sendable {
     /// 主线程尚未收到取图结果时，已完成帧的统计看不到这段等待。
     /// 合并手势不重置起点，换局或回调完成后立刻失效。
     func delayingGesture(at now: Double) -> Bool {
-        guard let ticket = activeTicket, ticket.generation == generation,
-              let start = gestureStart, now.isFinite else { return false }
+        guard activeTicket?.generation == generation else { return false }
+        return Self.delayingGesture(since: gestureStart, at: now)
+    }
+
+    static func delayingGesture(since start: Double?, at now: Double) -> Bool {
+        guard let start, start.isFinite, now.isFinite else { return false }
         return now - start >= 0.075
     }
 

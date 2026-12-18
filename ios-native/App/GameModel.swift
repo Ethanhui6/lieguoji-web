@@ -1215,6 +1215,11 @@ import LieguojiCore
         return dir.appendingPathComponent("当前世界.lgj")
     }
     var hasSave: Bool { FileManager.default.fileExists(atPath: Self.saveURL.path) }
+    // Phase publication exposes the pending state. Only finishing the exit
+    // save refreshes the title, never the normal autosaves during play.
+    private var returningSaveEpoch: Int?
+    var titleSavePending: Bool { returningSaveEpoch == worldEpoch }
+    @Published private(set) var titleSaveRevision = 0
 
     // MARK: worlds
 
@@ -1789,7 +1794,8 @@ import LieguojiCore
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
                 guard self.worldEpoch == epoch, self.phase == .playing, self.remoteAddress == nil else { return }
                 guard !self.playing else { return }
-                if let snapData = await self.native.save() {
+                if let info = self.currentCard(),
+                   let snapData = await self.native.save(title: info.title, dateText: info.date) {
                     guard self.worldEpoch == epoch, self.phase == .playing else { return }
                     if shouldCacheSnapshot, let key = scenarioCacheKey,
                        (self.state?.day ?? openingDay) == openingDay,
@@ -1797,8 +1803,7 @@ import LieguojiCore
                         ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
                     }
                     let dayNow = self.state?.day ?? 0
-                    guard let info = self.currentCard(),
-                          await self.commitCurrent(snapData, card: info, ticket: WorldSaveStore.nextTicket()) else { return }
+                    guard await self.commitCurrent(snapData, card: info, ticket: WorldSaveStore.nextTicket()) else { return }
                     self.lastSavedDay = dayNow
                     self.lastSaveTime = Date()
                 }
@@ -2219,7 +2224,7 @@ import LieguojiCore
         lastRouteQueryKey = ""
         pause(saving: false, fetchFullState: false); dismissHerald()
         if remoteAddress == nil {
-            save()
+            save(returningToTitle: true)
         } else {
             Task { [weak self] in _ = await self?.native.parkForBackground() }
         }
@@ -2294,14 +2299,19 @@ import LieguojiCore
     /// One front per pair of nations at a location, even when a third joins.
     var battleFronts = BattleFronts()
 
-    func save() {
+    func save(returningToTitle: Bool = false) {
         guard state != nil, phase != .title else { return }
         // Leaving the map clears the controls synchronously. Freeze the
         // inspection before yielding, and never pair it with a later world.
         let pose = captureVisit(), epoch = worldEpoch, records = bookmarks.exportRecords()
+        if returningToTitle { returningSaveEpoch = epoch }
         Task { [weak self] in
             guard let self, self.worldEpoch == epoch else { return }
             await self.saveNow(isAutosave: true, embedStatics: false, visit: pose, bookmarkSnapshot: records)
+            guard returningToTitle, self.returningSaveEpoch == epoch else { return }
+            self.returningSaveEpoch = nil
+            // On failure the old primary still belongs to Continue.
+            if self.worldEpoch == epoch, self.phase == .title { self.titleSaveRevision &+= 1 }
         }
     }
     /// Saves and waits for the file (export needs a self-contained single-file archive on disk).

@@ -224,51 +224,6 @@ struct SealMark: View {
 
 // MARK: - title
 
-/// 标题和三个入口共用同一套制图线稿。图案无时钟依赖，地图移动时无需重算路径。
-private struct AtlasFrontispiece: View {
-    let motto: String
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                rule
-                Text("列國紀")
-                    .font(Theme.serif(56)).tracking(9)
-                    .padding(.leading, 9)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
-                    .layoutPriority(1)
-                    .accessibilityAddTraits(.isHeader)
-                rule.rotationEffect(.degrees(180))
-            }
-            Text(motto)
-                .font(Theme.serif(18)).tracking(1.25)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-        }
-        .padding(.horizontal, 6)
-        .padding(.bottom, 7)
-        .background {
-            // 背景随主题变色，短屏和有存档时标题上移也能读清。
-            RadialGradient(colors: [GiltTokens.Palette.canvas.opacity(0.80), GiltTokens.Palette.canvas.opacity(0)],
-                           center: .center, startRadius: 24, endRadius: 245)
-                .frame(width: 490, height: 490)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private var rule: some View {
-        HStack(spacing: 5) {
-            Rectangle().fill(LinearGradient(colors: [Theme.gold.opacity(0), Theme.gold],
-                                            startPoint: .leading, endPoint: .trailing)).frame(height: 1)
-            Rectangle().fill(Theme.goldDeep).frame(width: 4, height: 4).rotationEffect(.degrees(45))
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 private enum AtlasPlate {
     case pass, hills, meridian
 }
@@ -361,6 +316,24 @@ struct TitleView: View {
     @ObservedObject var model: GameModel
     @State private var activeSheet: ActiveSheet?
     @State private var pendingContinue: String?
+    private struct ResumeKey: Equatable {
+        let epoch: Int
+        let revision: Int
+    }
+    @State private var resume: (key: ResumeKey, info: TitleSavePreview)?
+    private var resumeKey: ResumeKey? {
+        guard model.phase == .title, model.failure == nil, !model.titleSavePending, titleScenePhase == .active,
+              !anySheetOpen else { return nil }
+        return ResumeKey(epoch: model.worldEpoch, revision: model.titleSaveRevision)
+    }
+    @MainActor private func readResume(_ key: ResumeKey?) async {
+        guard !Task.isCancelled, resumeKey == key else { return }
+        resume = nil
+        guard let key,
+              let info = await TitleSavePreview.load(primary: GameModel.saveURL),
+              !Task.isCancelled, resumeKey == key else { return }
+        resume = (key, info)
+    }
     @State private var importing = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
     @State private var archiveDetent: PresentationDetent = .fraction(0.89)
@@ -412,28 +385,30 @@ struct TitleView: View {
     }
 
     var body: some View {
-        ZStack {
-            // 全幅实时舆图舞台上下暗场柔光过渡（顶部保清晰、中段充分亮出山河、底缘无缝融于曜金玄案 #0B0A08）
-            LinearGradient(
-                stops: [
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.76), location: 0.0),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.24), location: 0.14),
-                    .init(color: Color.clear, location: 0.30),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.22), location: 0.44),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.68), location: 0.56),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.92), location: 0.67),
-                    .init(color: GiltTokens.Palette.canvas, location: 0.79)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+        GeometryReader { geo in
+            let size = geo.size
+            // 横向把操作区收到右页，左页保留地图。竖向把地图留在题签上方。
+            let spread = size.width >= 640 && size.width > size.height && !titleTypeSize.isAccessibilitySize
+            let width = spread ? min(480, size.width * 0.59) : size.width
+            let mapHeight = spread ? 12 : min(210, size.height * (titleTypeSize.isAccessibilitySize ? 0.12 : 0.23))
+            ZStack {
+                LinearGradient(
+                    stops: [
+                        .init(color: GiltTokens.Palette.canvas.opacity(spread ? 0.06 : 0.62), location: 0),
+                        .init(color: Color.clear, location: spread ? 0.30 : 0.12),
+                        .init(color: Color.clear, location: spread ? 0.39 : 0.32),
+                        .init(color: GiltTokens.Palette.canvas.opacity(0.84), location: spread ? 0.56 : 0.59),
+                        .init(color: GiltTokens.Palette.canvas, location: spread ? 0.72 : 0.76)
+                    ],
+                    startPoint: spread ? .leading : .top, endPoint: spread ? .trailing : .bottom
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-            GeometryReader { geo in
                 ScrollView(.vertical, showsIndicators: false) {
-                    titleContent(width: geo.size.width)
-                        .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    titleContent(width: width, mapHeight: mapHeight, compact: spread || size.height < 675)
+                        .frame(width: width)
+                        .frame(maxWidth: .infinity, minHeight: size.height, alignment: spread ? .trailing : .center)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -449,6 +424,7 @@ struct TitleView: View {
             pendingSheetTask?.cancel()
             pendingSheetTask = nil
         }
+        .task(id: resumeKey) { [key = resumeKey] in await readResume(key) }
         .task(id: mayCheckRelease) { await observeTitleRelease() }
         .onChange(of: anySheetOpen) { _, open in
             model.controller.sheetOpen = open
@@ -483,7 +459,8 @@ struct TitleView: View {
         }
     }
 
-    private func titleContent(width: CGFloat) -> some View {
+    private func titleContent(width: CGFloat, mapHeight: CGFloat, compact: Bool) -> some View {
+        let saved = resume?.key == resumeKey ? resume?.info : nil
         let stackCards = width < 360 || titleTypeSize >= .xxLarge
         let cards = stackCards ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         let splitTools = width < 370 || titleTypeSize.isAccessibilitySize
@@ -501,23 +478,22 @@ struct TitleView: View {
             .padding(.horizontal, width < 370 ? 12 : GiltTokens.Space.pageMargin)
             .padding(.top, 10)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: mapHeight)
 
-            // 底部悬浮式主舞台指令区（无生硬实黑横切块，自然融于舆图暮色暗场，按拍错峰弹簧入场）
-            VStack(spacing: 13) {
+            VStack(spacing: compact ? 10 : 13) {
                 HotpatchSyncBanner(platform: platform, hotPack: hotPack)
 
-                AtlasFrontispiece(motto: motto)
+                TitleAtlasHeading(motto: motto, saveTitle: saved?.title,
+                                  saveDate: saved?.dateText, compact: compact)
 
-                // 每屏唯一锻打香槟古金胶囊主按钮（简洁居中，告别双行拥挤与平面香蕉黄）
                 Group {
-                    if model.hasSave {
+                    if model.titleSavePending || model.hasSave {
                         VStack(spacing: 9) {
                             BrassCapsuleCTA(
-                                title: "继续推演",
+                                title: model.titleSavePending ? "正在保存…" : "继续推演",
                                 glyph: .play,
                                 height: 52,
-                                disabled: model.launchStore.launchInFlight
+                                disabled: model.titleSavePending || model.launchStore.launchInFlight
                             ) {
                                 Task { await model.continueGame() }
                             }

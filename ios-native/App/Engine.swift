@@ -227,6 +227,7 @@ struct ProvinceInfo: Decodable {
         let participants: [Participant]?
     }
     var recentCampaigns: [CampaignRecord]? = nil
+    var activeBattle: ProvinceExchangeReport? = nil
     var reportDay: Int? = nil
     /// 常备城防守备军与新占巩固期剩余天数。
     var garrison: Int? = nil; var garrisonMax: Int? = nil; var consolidationDays: Int? = nil

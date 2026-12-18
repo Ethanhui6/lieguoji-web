@@ -149,6 +149,9 @@ extension NativeEngine {
         // demand, never scan the whole world every frame or consult live survivors.
         o.reportDay = JS(w.day.asInt)
         let book = r.regimes.campaigns
+        if let battle = ArmyLedger.provinceExchange(book, province: id, day: w.day.asInt) {
+            o.activeBattle = battle
+        }
         if !book.list.isNull {
             var reports = [JS]()
             for c in book.list.asArray.suffix(128).reversed() where c.province.optionalString == id ||
@@ -770,4 +773,46 @@ extension NativeEngine {
         return (true, label)
     }
     public func setRebelMode(mode: String) -> (ok: Bool, reason: String) { setRebelMode(mode) }
+}
+
+extension ArmyLedger {
+    /// This is a cumulative exchange between two named formations, not the
+    /// difference between their establishment and today's headcount. Gate
+    /// battles have a separate ledger and must not be added to the city.
+    static func provinceExchange(_ book: JS, province: String, day: Int) -> JS? {
+        guard !book.isNull, !book.active.isNull, !book.list.isNull,
+              let index = book.active[province].safeOptionalInt, index >= 0, index < book.list.length else { return nil }
+        let campaign = book.list[index]
+        guard campaign.end.isNull, campaign.gateArea.isNull, campaign.province.optionalString == province,
+              campaign.pairedReports.isTruthy, !campaign.participants.isNull,
+              let start = campaign.start.safeOptionalInt, start >= 0, start <= day else { return nil }
+        let members = campaign.participants
+        var pairs: [JS] = []
+        for key in members.objectKeys.prefix(128) where !key.isEmpty {
+            let a = members[key]
+            guard let joined = a.day.safeOptionalInt, (start...day).contains(joined),
+                  let nation = a.nationId.optionalString, !nation.isEmpty, !a.duels.isNull else { continue }
+            for other in a.duels.objectKeys.prefix(duelLimit) where key < other {
+                let b = members[other]
+                guard !b.isNull, let entry = b.day.safeOptionalInt, (start...day).contains(entry),
+                      let opponent = b.nationId.optionalString, !opponent.isEmpty, opponent != nation,
+                      !b.duels.isNull else { continue }
+                // The per-army journal is bounded. Never count a one-sided
+                // row or count both copies of the same exchange.
+                let ab = a.duels[other], ba = b.duels[key]
+                guard !ab.isNull, !ba.isNull,
+                      let left = ab.losses.safeOptionalInt, left >= 0, left == ba.inflicted.safeOptionalInt,
+                      let right = ba.losses.safeOptionalInt, right >= 0, right == ab.inflicted.safeOptionalInt else { continue }
+                let pair = JS.object()
+                pair.first = JS(key); pair.second = JS(other)
+                pair.firstNation = JS(nation); pair.secondNation = JS(opponent)
+                pair.firstLoss = JS(left); pair.secondLoss = JS(right)
+                pairs.append(pair)
+            }
+        }
+        guard !pairs.isEmpty else { return nil }
+        let result = JS.object()
+        result.start = JS(start); result.day = JS(day); result.pairs = .array(pairs)
+        return result
+    }
 }

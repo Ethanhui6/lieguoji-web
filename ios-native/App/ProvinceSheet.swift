@@ -342,15 +342,6 @@ struct ProvinceSheet: View {
         if !visit.restore(model, detent: battleDetent) { flash = "视图已变更，保留当前观察点。" }
     }
 
-    private func revealProvince(_ source: ProvinceAnnexReadKey) {
-        guard source.world == model.worldID, source.epoch == model.worldEpoch,
-              model.phase == .playing, !model.replayActive, !model.controller.replayLocked,
-              model.map?.meta.provinces.indices.contains(province) == true,
-              battleDetent(province, nil) != nil else { return }
-        lower()
-        model.controller.showSeat(province)
-    }
-
     private func revealArmy(_ army: GameState.Army, in world: UUID, epoch: Int) {
         // Stable ID only. A unit may have left since this row was drawn.
         guard world == model.worldID, epoch == model.worldEpoch else { return }
@@ -427,6 +418,21 @@ struct ProvinceSheet: View {
         header = ProvinceAnnexRead(key: key, value: Header(report: report, region: name))
     }
 
+    private func battleBoard(_ state: GameState, reading: ProvinceBattleSnapshot,
+                             map: WorldMap, request: ProvinceAnnexReadKey) -> some View {
+        let report = info
+        let visit: (() -> Void)? = battleVisit == nil ? { visitBattle(request.world, request.epoch) } : nil
+        let refresh: (() -> Void)? = (report?.reportDay ?? state.day) < state.day ? {
+            guard request.accepts(reportKey) else { return }
+            refreshNonce &+= 1
+        } : nil
+        return BattleBoard(province: province, state: state, map: map,
+                           openArmy: { revealArmy($0, in: request.world, epoch: request.epoch) },
+                           reading: reading, locate: visit, showEmpty: tab == .military,
+                           battleFocus: battleFocus, report: report?.activeBattle, refreshReport: refresh)
+            .id("\(request.world)/\(request.epoch)/\(province)")
+    }
+
     var body: some View {
         if let map = model.map, let request = reportKey {
             let p = map.meta.provinces[province]
@@ -501,12 +507,7 @@ struct ProvinceSheet: View {
                         }
 
                         if let s = model.state, let reading {
-                            BattleBoard(province: province, state: s, map: map,
-                                        openArmy: { [epoch = model.worldEpoch] in
-                                            revealArmy($0, in: world, epoch: epoch)
-                                        }, reading: reading,
-                                        locate: { revealProvince(request) }, showEmpty: tab == .military,
-                                        battleFocus: battleFocus)
+                            battleBoard(s, reading: reading, map: map, request: request)
                                 .id("province-battle")
                             if tab == .military || !reading.fronts.isEmpty || !reading.borderContacts.isEmpty {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],

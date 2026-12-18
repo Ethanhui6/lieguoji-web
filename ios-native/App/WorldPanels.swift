@@ -111,6 +111,8 @@ struct BattleBoard: View {
     var locate: (() -> Void)? = nil
     var showEmpty = false
     var battleFocus: ProvinceBattleFocus? = nil
+    var report: ProvinceExchangeReport? = nil
+    var refreshReport: (() -> Void)? = nil
     @State private var selectedID: String?
 
     private func name(_ nation: Int) -> String {
@@ -188,16 +190,25 @@ struct BattleBoard: View {
                         if fronts.count > 1 {
                             conflictPicker(fronts, current: front)
                         }
-                        ProvinceFrontDetail(front: front, day: snapshot.day, name: name, tint: tint, openArmy: openArmy)
+                        ProvinceFrontDetail(front: front, day: snapshot.day,
+                                            siege: front.isSiege ? snapshot.siege : nil,
+                                            losses: report?.losses(for: front, in: state),
+                                            refreshReport: refreshReport,
+                                            name: name, tint: tint, openArmy: openArmy)
                             .id("\(snapshot.province)/\(front.id)")
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             } else if showEmpty && snapshot.borderContacts.isEmpty {
-                Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
-                    .font(Theme.body).foregroundStyle(Theme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Theme.Layout.pageInset)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\(place) · 暂无野战军对阵").font(Theme.section).foregroundStyle(Theme.ink)
+                    if let siege = snapshot.siege {
+                        Text("尚有围城记录，城防余 \(Int((siege.progress * 100).rounded()))%。")
+                            .font(Theme.body).foregroundStyle(Theme.ink2)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
             if !fronts.isEmpty, !snapshot.borderContacts.isEmpty, border == nil {
                 ProvinceBorderDetail(snapshot: snapshot, preferred: nil, map: map, place: place,
@@ -370,6 +381,9 @@ private struct ProvinceBorderDetail: View {
                     .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                 Text("\(name(army.nation)) · \(unit)")
                     .font(Theme.body).foregroundStyle(Theme.ink)
+                if let command = ProvinceExchangeReport.command(of: army) {
+                    Text(command).font(Theme.label).foregroundStyle(Theme.ink2)
+                }
             }
             Spacer(minLength: 0)
             if openArmy != nil {
@@ -401,6 +415,9 @@ private struct ProvinceFrontDetail: View {
 
     let front: ProvinceBattleSnapshot.Front
     let day: Int
+    let siege: GameState.Siege?
+    let losses: ProvinceExchangeReport.Losses?
+    let refreshReport: (() -> Void)?
     let name: (Int) -> String
     let tint: (Int) -> Color
     let openArmy: ((GameState.Army) -> Void)?
@@ -424,24 +441,15 @@ private struct ProvinceFrontDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            summary(front.left, title: leftTitle)
-            summary(front.right, title: rightTitle)
+            strength
             comparison
-            if let share = front.engagedShare {
-                let percent = Int((share * 100).rounded())
-                Text("已接战 · \(leftTitle) \(front.left.engagedTroops.formatted()) 人（\(percent)%），\(rightTitle) \(front.right.engagedTroops.formatted()) 人（\(100 - percent)%）")
-                    .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            BattleFactorNotes(items: factorNotes).id(front.id)
-            Text("仅计本地在场野战军。城防守军、在途和撤离部队不计入。")
-                .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            exchange
             Rectangle().fill(Theme.hairline).frame(height: 1)
             Button {
                 withAnimation(reduced ? nil : GiltMotion.segmentSlide) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Text(expanded ? "收起部队与归属" : "部队与归属").font(Theme.body)
+                    Text(expanded ? "收起参战详情" : "参战部队与将领").font(Theme.body)
                     Spacer(minLength: 0)
                     Text("在场 \(count) 支").font(Theme.label).monospacedDigit()
                     InkIcon(glyph: .chevronDown, size: 14, weight: 1.8)
@@ -451,14 +459,10 @@ private struct ProvinceFrontDetail: View {
             }
             .buttonStyle(.giltRow)
             .accessibilityValue(expanded ? "已展开" : "已收起")
+            .accessibilityIdentifier("battle.roster.toggle")
             if expanded {
                 ChipPicker(items: [(0, "全部"), (1, leftTitle), (2, rightTitle)], selection: $filter, style: .pill)
                     .id("province-roster")
-                if let war = front.war {
-                    let since = front.elapsedWarDays.map { $0 == 0 ? "今日开战" : "开战已过 \($0) 日" } ?? "开战日期待核"
-                    Text("\(since) · 战争攻方 \(name(war.attacker)) · 战争守方 \(name(war.defender))")
-                        .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                }
                 if front.contactCount > 0 {
                     Button {
                         withAnimation(reduced ? nil : Motion.fade) { engagedOnly.toggle() }
@@ -483,6 +487,8 @@ private struct ProvinceFrontDetail: View {
                 }
                 if filter != 2 { roster(front.left, title: leftTitle) }
                 if filter != 1 { roster(front.right, title: rightTitle) }
+                engagementNotes
+                BattleFactorNotes(items: factorNotes).id(front.id)
             }
         }
         .onAppear {
@@ -531,40 +537,93 @@ private struct ProvinceFrontDetail: View {
         expandedOpponents.removeAll()
     }
 
-    private func summary(_ side: Side, title: String) -> some View {
-        let lead = side.nations.first ?? -1
-        let more = max(0, side.nations.count - 1)
-        let stack = typeSize >= .xxLarge
-        let arrangement = stack ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        return HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(tint(lead)).frame(width: 5, height: 36).accessibilityHidden(true)
-            arrangement {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title + (more > 0 ? " · 另 \(more) 国" : ""))
-                        .font(Theme.label).foregroundStyle(Theme.ink2)
-                    Text(name(lead)).font(Theme.body).foregroundStyle(Theme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: stack ? .leading : .trailing, spacing: 4) {
-                    Text("\(side.troops.formatted()) 人")
-                        .font(Theme.numeral(21)).foregroundStyle(Theme.ink).monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(movements(side)).font(Theme.label).foregroundStyle(Theme.ink2)
-                        .multilineTextAlignment(stack ? .leading : .trailing)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let pressure = ContactPressure.summary(encircled: side.encircledCount,
-                                                              cutSupply: side.cutSupplyCount) {
-                        Text(pressure).font(Theme.label).foregroundStyle(Theme.danger)
-                            .multilineTextAlignment(stack ? .leading : .trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+    /// Both headings, counts and losses share a baseline whenever the names
+    /// fit. Fall back to a full-width entry per side for accessibility sizes.
+    private var strength: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 12) {
+                summary(front.left, title: leftTitle, loss: losses?.left)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                summary(front.right, title: rightTitle, loss: losses?.right, trailing: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                summary(front.left, title: leftTitle, loss: losses?.left)
+                summary(front.right, title: rightTitle, loss: losses?.right)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summary(_ side: Side, title: String, loss: Int?, trailing: Bool = false) -> some View {
+        let lead = side.nations.first ?? -1
+        let more = max(0, side.nations.count - 1)
+        let mark = Circle().fill(tint(lead)).frame(width: 8, height: 8).accessibilityHidden(true)
+        return VStack(alignment: trailing ? .trailing : .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                if !trailing { mark }
+                Text(title + (more > 0 ? " · 另 \(more) 国" : ""))
+                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                if trailing { mark }
+            }
+            Text(name(lead)).font(Theme.body).foregroundStyle(Theme.ink)
+            Text("\(side.troops.formatted()) 人")
+                .font(Theme.numeral(22)).foregroundStyle(Theme.ink).monospacedDigit()
+            if let loss {
+                Text("已损 \(loss.formatted()) 人").font(Theme.label).monospacedDigit()
+                    .foregroundStyle(loss > 0 ? Theme.danger : Theme.ink2)
+            }
+            if front.contactCount > 0 {
+                Text("接战 \(side.engagedTroops.formatted()) 人").font(Theme.label)
+                    .foregroundStyle(Theme.ink2).monospacedDigit()
+            }
+        }
+        .multilineTextAlignment(trailing ? .trailing : .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var exchange: some View {
+        if let siege {
+            Text("城防余 \(Int((siege.progress * 100).rounded()))%")
+                .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+        }
+        if let losses {
+            Text("在场各军交手损失 · 第 \(losses.start) 至 \(losses.day) 日已录 \(losses.contacts) 组")
+                .font(Theme.label).foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if front.contactCount > 0 {
+            Text("双方交手损失待报").font(Theme.label).foregroundStyle(Theme.ink2)
+        }
+        if let refreshReport, front.contactCount > 0 || losses != nil {
+            Button(action: refreshReport) {
+                Text("更新战报").font(Theme.body).foregroundStyle(Theme.tealInk)
+                    .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+        }
+    }
+
+    private var engagementNotes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            if let war = front.war {
+                let since = front.elapsedWarDays.map { $0 == 0 ? "今日开战" : "开战已过 \($0) 日" } ?? "开战日期待核"
+                Text("\(since) · 战争攻方 \(name(war.attacker)) · 战争守方 \(name(war.defender))")
+            }
+            if let share = front.engagedShare {
+                let percent = Int((share * 100).rounded())
+                Text("接战兵力比 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
+            }
+            Text("兵力仅计在场野战军，城防守军、在途和撤离部队不计入。")
+            if losses != nil {
+                Text("只统计双方都留有记录的交锋。已离场军团、其他战线和城防损失不在其中。")
+            }
+        }
+        .font(Theme.label).foregroundStyle(Theme.ink2)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func movements(_ side: Side) -> String {
@@ -578,7 +637,7 @@ private struct ProvinceFrontDetail: View {
         if let share = front.leftShare {
             let percent = Int((share * 100).rounded())
             VStack(alignment: .leading, spacing: 6) {
-                Text("在场兵力比 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
+                Text("在场野战军 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
                     .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                 GeometryReader { geo in
@@ -618,6 +677,12 @@ private struct ProvinceFrontDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(title) · \(side.nations.map(name).joined(separator: "、"))")
                 .font(Theme.section).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            Text(movements(side)).font(Theme.label).foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pressure = ContactPressure.summary(encircled: side.encircledCount, cutSupply: side.cutSupplyCount) {
+                Text(pressure).font(Theme.label).foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let others = coalition(side) {
                 Text(others).font(Theme.label).foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -826,6 +891,13 @@ private struct ProvinceFrontDetail: View {
                 .foregroundStyle(Theme.ink)
                 Text("\(name(a.nation)) · \(Names.unit[a.unit] ?? a.unit) · \(action)")
                     .font(Theme.label).foregroundStyle(Theme.ink2)
+                if let command = ProvinceExchangeReport.command(of: a) {
+                    Text(command).font(Theme.label).foregroundStyle(Theme.ink)
+                }
+                if let recorded = losses?.byArmy[a.id] {
+                    Text("本役已录损失 \(recorded.formatted()) 人").font(Theme.label)
+                        .foregroundStyle(Theme.ink2).monospacedDigit()
+                }
                 if !foes.isEmpty {
                     let summary: String = {
                         if foesExpanded {
@@ -976,9 +1048,11 @@ struct ProvinceBattleRecords: View {
 
     var body: some View {
         let news = recent
+        let archive = records.filter { $0.start >= 0 && $0.start <= $0.end && $0.end <= reading.day }
+            .sorted { $0.end > $1.end }
         let scope = Scope(world: world, epoch: epoch, province: reading.province)
         Group {
-            if !news.isEmpty || !records.isEmpty {
+            if !news.isEmpty || !archive.isEmpty {
                 Group2 {
                     VStack(alignment: .leading, spacing: 8) {
                         Button {
@@ -986,7 +1060,7 @@ struct ProvinceBattleRecords: View {
                         } label: {
                             HStack(spacing: 8) {
                                 InkIcon(glyph: .chronicle, size: 17).foregroundStyle(Theme.goldDeep)
-                                Text("本地战报").font(Theme.section).foregroundStyle(Theme.ink)
+                                Text("本州战事经过").font(Theme.section).foregroundStyle(Theme.ink)
                                 Spacer(minLength: 0)
                                 Text(expanded ? "收起" : "展开").font(Theme.label).foregroundStyle(Theme.tealInk)
                                 InkIcon(glyph: .chevronDown, size: 14).foregroundStyle(Theme.tealInk)
@@ -996,28 +1070,18 @@ struct ProvinceBattleRecords: View {
                         }
                         .buttonStyle(.giltRow)
                         .accessibilityValue(expanded ? "已展开" : "已收起")
-                        if let latest = news.first, !expanded {
-                            newsLine(latest.day, latest.text)
-                        } else if !expanded, let last = records.first {
-                            newsLine(last.end, "\(last.title)结案")
+                        .accessibilityIdentifier("battle.chronicle.toggle")
+                        if !expanded {
+                            if let last = archive.first, last.end > (news.first?.day ?? -1) {
+                                newsLine(last.end, "\(last.title)结案")
+                            } else if let latest = news.first {
+                                newsLine(latest.day, latest.text)
+                            }
                         }
                         if expanded {
-                            ForEach(records.indices, id: \.self) { i in
-                                let r = records[i]
-                                Rectangle().fill(Theme.hairline).frame(height: 1)
-                                Text(r.title).font(Theme.section).foregroundStyle(Theme.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text("第 \(r.start) 日开战 · 第 \(r.end) 日结案")
-                                    .font(Theme.label).foregroundStyle(Theme.ink2)
-                                Text("曾参战 \(r.armies) 支 · 同时交战峰值 \(r.peak.formatted()) 人")
-                                    .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
-                                    .fixedSize(horizontal: false, vertical: true)
-                                CampaignTransferRoster(model: model, world: world, epoch: epoch, record: r, openArmy: openArmy)
-                                    .id("\(world)/\(epoch)/\(reading.province)/\(r.start)/\(r.end)/\(r.title)")
-                            }
                             if !news.isEmpty {
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
-                                Text("本省军情 · 各场合列").font(Theme.section).foregroundStyle(Theme.ink)
+                                Text("各路军情 · 由近及远").font(Theme.section).foregroundStyle(Theme.ink)
                                 ForEach(0..<(showAllNews ? news.count : min(3, news.count)), id: \.self) { i in
                                     newsLine(news[i].day, news[i].text)
                                 }
@@ -1032,6 +1096,19 @@ struct ProvinceBattleRecords: View {
                                     }
                                     .buttonStyle(.giltRow)
                                 }
+                            }
+                            ForEach(archive.indices, id: \.self) { i in
+                                let r = archive[i]
+                                Rectangle().fill(Theme.hairline).frame(height: 1)
+                                Text(r.title).font(Theme.section).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("第 \(r.start) 日开战 · 第 \(r.end) 日结案")
+                                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                                Text("曾参战 \(r.armies) 支 · 同时交战峰值 \(r.peak.formatted()) 人")
+                                    .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                CampaignTransferRoster(model: model, world: world, epoch: epoch, record: r, openArmy: openArmy)
+                                    .id("\(world)/\(epoch)/\(reading.province)/\(r.start)/\(r.end)/\(r.title)")
                             }
                             Button { locate(world, epoch) } label: {
                                 HStack(spacing: 6) {
@@ -1069,8 +1146,20 @@ struct ProvinceBattleRecords: View {
     }
 
     private func newsLine(_ day: Int, _ text: String) -> some View {
-        Text("第 \(day) 日 · \(text)").font(Theme.body).foregroundStyle(Theme.ink)
-            .fixedSize(horizontal: false, vertical: true)
+        let date = Text("第 \(day) 日").font(Theme.label).monospacedDigit().foregroundStyle(Theme.ink2)
+        let event = Text(text).font(Theme.body).foregroundStyle(Theme.ink)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                date.fixedSize()
+                event.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                date
+                event
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 

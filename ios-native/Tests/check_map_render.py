@@ -1057,6 +1057,19 @@ func testMultiScreenMarch() {
     for frame in [1, 2, 4, 7, 15, 25, 36, 42, 50] {
         let result = replay(200, intervals: [slow], contact: frame)
         precondition(result.peak <= 140 && result.stop <= 179)
+        if frame == 7 { precondition(result.stop <= 153.2 && result.delay <= 2.801) }
+        if frame == 25 { precondition(result.stop <= 137 && result.delay <= 1.94) }
+        if frame == 36 { precondition(result.stop <= 135 && result.delay <= 1.201) }
+        if frame == 42 { precondition(result.stop <= 134 && result.delay <= 0.87) }
+    }
+    for hz in [15, 24, 30, 60, 120] {
+        for frame in [hz / 2, 5 * hz / 3, 12 * hz / 5, 14 * hz / 5] {
+            let result = replay(200, intervals: [1 / Double(hz)], contact: frame)
+            let limit = frame == hz / 2 ? 2.75 : (frame < 2 * hz ? 1.96 : frame == 12 * hz / 5 ? 1.22 : 0.86)
+            precondition(result.delay <= limit + 1 / Double(hz))
+            precondition(result.stop * Float(hz) <= (frame == hz / 2 ? 2299 : 2093))
+            print("PASS approach Hz", hz, "frame", frame, "peak pt", result.stop, "seconds", result.delay)
+        }
     }
     let normal = 1.0 / 60, fast = 1.0 / 120
     let periods = [slow, normal, fast, 1.0 / 24]

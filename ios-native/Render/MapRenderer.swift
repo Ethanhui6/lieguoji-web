@@ -2504,6 +2504,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             private let carriesPace: Bool
             private var entrySpeed: Float = 0
             private var cruiseSpeed: Float = 0
+            private var entryRamp = PathMotionState.rampSeconds
             private(set) var elapsed: Double = 0
             var lastFrame: Double
 
@@ -2549,11 +2550,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let start = path.displayedSpeed
                     let left = distance - 0.5 * ramp * start
                     let approach = Double(ramp + left / max(path.recoverySpeed, start))
-                    let limit = min(PathMotionState.contactSeconds, max(regular, approach))
+                    // Leave room to slow down on a late handoff instead of
+                    // holding catch-up speed all the way to the final brake.
+                    let reserve = min(0.10, max(0, (PathMotionState.contactSeconds - approach) * 0.25))
+                    let limit = min(PathMotionState.contactSeconds, max(regular, approach + reserve))
                     stop += Double(path.recoveryBlend) * (limit - stop)
                     if Float(stop) >= 2 * ramp {
                         self.entrySpeed = start
-                        self.cruiseSpeed = left / (Float(stop) - ramp)
+                        // Carry the actual incoming speed. A slower cruise can
+                        // start sooner, while keeping the full braking distance.
+                        // Integrating the two linear ramps must still cover
+                        // exactly the remaining path, including every turn.
+                        let steady = left / (Float(stop) - ramp)
+                        let change = abs(start - steady) / max(0.001, steady)
+                        if steady > start || approach >= regular {
+                            // Never compress a large change into a short step.
+                            let shortest = min(ramp, max(0.10, ramp * change * 1.15))
+                            entryRamp = ramp + (shortest - ramp) * path.recoveryBlend
+                        }
+                        let span = Float(stop) - 0.5 * (entryRamp + ramp)
+                        self.cruiseSpeed = (distance - 0.5 * entryRamp * start) / span
                     }
                 }
                 self.duration = stop
@@ -2570,12 +2586,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if cruiseSpeed > 0 {
                     let ramp = PathMotionState.rampSeconds
                     let time = Float(elapsed), left = Float(duration - elapsed)
-                    if time < ramp {
-                        d = time * (entrySpeed + (cruiseSpeed - entrySpeed) * 0.5 * time / ramp)
+                    if time < entryRamp {
+                        d = time * (entrySpeed + (cruiseSpeed - entrySpeed) * 0.5 * time / entryRamp)
                     } else if left < ramp {
                         d = length - 0.5 * cruiseSpeed * left * left / ramp
                     } else {
-                        d = 0.5 * entrySpeed * ramp + cruiseSpeed * (time - 0.5 * ramp)
+                        d = 0.5 * entrySpeed * entryRamp + cruiseSpeed * (time - 0.5 * entryRamp)
                     }
                 } else if carriesPace {
                     // Cruise for 3/4, then brake linearly to zero. The area

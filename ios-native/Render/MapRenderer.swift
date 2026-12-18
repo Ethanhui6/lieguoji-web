@@ -4028,7 +4028,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     if port, hypot(shift.x, shift.y) > 0.0001 { axis = shift / hypot(shift.x, shift.y) }
                     else { axis = dir }
                     let model = PalaceAssets.Placement(scene: SIMD4(at.x, at.y, c.b, size),
-                        basis: SIMD4(axis.x, axis.y, c.r, c.g), offset: SIMD4(shift.x, shift.y, k * extra, port ? -2 : -1))
+                        basis: SIMD4(axis.x, axis.y, c.r, c.g), offset: SIMD4(shift.x, shift.y, k * extra, port ? -2 : (key.kind.water ? -1 : -0.75)))
                     fieldSlotBuckets[figurineSlot].append(model)
                     if let kind = studyKind {
                         let current = fieldSlotStudyCounts[figurineSlot]

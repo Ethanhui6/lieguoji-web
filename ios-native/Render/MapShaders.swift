@@ -167,6 +167,13 @@ extension MapRenderer {
             float2 shift = mooring ? float2(0.0) : offset.xy*px;
             o.position = clip(anchor + loc.xy, u, shift + float2(0.0,-loc.z*u.cameraBasis.w*u.scale));
             o.position.z = 0.67 + min(0.29,loc.z*0.051);
+            if (a.w == -8.0) {
+                o.position.z = 0.669;
+                o.place = float3(anchor + loc.xy, 0.0);
+                o.color = float4(v[id].paint.xy, 0.0, presence);
+                o.finish = float3(0.0, -8.0, 0.0);
+                return o;
+            }
             float4 pigment = v[id].paint;
             float3 livery = saturate(float3(turn.z,turn.w,scene.z)*0.86+0.135);
             float3 day = mix(pigment.xyz, livery*(0.57 + pigment.y*0.55), saturate(-pigment.w));
@@ -174,7 +181,7 @@ extension MapRenderer {
             float3 lamps = a.w*night*float3(0.96,0.55,0.15);
             o.color = float4(day * mix(float3(1.0),float3(0.53,0.62,0.77),night) + lamps, presence);
             o.place = float3(anchor + loc.xy, loc.z);
-            o.finish = float3(a.z,a.w,night);
+            o.finish = float3(a.z,offset.w == -0.75 ? -9.0 : a.w,night);
             return o;
         }
         // Quarter turns in the two north courtyards. Rotate roofs, walls,
@@ -239,6 +246,18 @@ extension MapRenderer {
     static float surfaceGrain(float2 p, float light) {
         if (light > 0.5) return vnoise(p) * 0.65 + 0.175;
         return fbm2(p);
+    }
+    // Scale soldiers in both detail paths with one light model. Cloth and
+    // metal need ground occlusion and sky light, never masonry or glazed tiles.
+    static float4 fieldCloth(float4 albedo, float z, float3 normal, float gloss, float night,
+                             float light, float shelter, float4 weather, float moisture) {
+        float diffuse = saturate(dot(normal,float3(-0.62,-0.58,0.53))*0.5+0.5);
+        float3 sun = mix(float3(0.76,0.81,0.89),float3(1.15,1.09,1.0),diffuse);
+        float3 dye = albedo.rgb * mix(float3(1.0),sun,light*(1.0-0.64*night));
+        dye += float3(0.10,0.09,0.07)*gloss*smoothstep(0.87,1.0,diffuse)*light*(1.0-night);
+        dye *= (1.0-shelter)*(1.0-0.09*weather.b*moisture);
+        dye *= mix(0.71,1.0,smoothstep(0.0,0.19,z));
+        return float4(saturate(dye),albedo.a);
     }
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
@@ -398,6 +417,12 @@ extension MapRenderer {
             rock *= u.landTint.rgb;
             return float4(inMoonlight(rock, u.landTint.w, 0.0),cover*mix(0.43,0.94,u.pad2));
         }
+        if (in.finish.y == -8.0) {
+            float falloff = saturate(1.0 - dot(in.color.xy, in.color.xy));
+            float alpha = in.color.w * falloff * falloff * 0.29;
+            if (alpha < 0.002) discard_fragment();
+            return float4(0.115, 0.090, 0.066, alpha);
+        }
         if (in.finish.y == -7.0) {
             float pigment = smoothstep(0.0,0.14,in.color.w) * smoothstep(9.0,19.0,u.scale);
             if (pigment < 0.012) discard_fragment();
@@ -414,6 +439,10 @@ extension MapRenderer {
         float4 cb = u.cameraBasis;
         float3 viewDir = normalize(float3(cb.y * cb.w, cb.x * cb.w, max(0.05, cb.z)));
         if (dot(gNormal, viewDir) < 0.0) gNormal = -gNormal;
+        if (in.finish.y == -9.0) {
+            return fieldCloth(in.color,in.finish.x,gNormal,0.0,in.finish.z,
+                              u.lighting,float(shelter),weather,u.fxParams2.y);
+        }
         float up = abs(gNormal.z);
 
         half3 rgb = half3(in.color.rgb);
@@ -503,7 +532,7 @@ extension MapRenderer {
             float3 lamps = a.w*night*float3(0.96,0.55,0.15);
             o.color = float4(day * mix(float3(1.0),float3(0.53,0.62,0.77),night) + lamps, presence);
             o.place = float3(anchor + loc.xy, loc.z);
-            o.finish = float3(a.z,a.w,night);
+            o.finish = float3(a.z,offset.w == -0.75 ? -9.0 : a.w,night);
             float3 wn = float3(nrm.x*turn.x - nrm.y*turn.y, nrm.x*turn.y + nrm.y*turn.x, nrm.z);
             o.smoothNormal = normalize(wn + float3(0.0, 0.0, 1e-5));
             return o;
@@ -555,6 +584,10 @@ extension MapRenderer {
             float3 rawNormal = cross(dfdx(in.place), dfdy(in.place));
             gNormal = rawNormal * rsqrt(max(1e-18, dot(rawNormal, rawNormal)));
             if (dot(gNormal, viewDir) < 0.0) gNormal = -gNormal;
+        }
+        if (in.finish.y == -9.0) {
+            return fieldCloth(in.color,in.finish.x,gNormal,in.gloss,in.finish.z,
+                              u.lighting,float(shelter),weather,u.fxParams2.y);
         }
         float up = abs(gNormal.z);
         half gloss = half(in.gloss);
@@ -1616,6 +1649,16 @@ extension MapRenderer {
             float2(-0.5,  0.5), float2( 0.5, -0.5), float2( 0.5, 0.5)
         };
         SpriteInstance s = inst[iid];
+        // The 3D placement already covers this badge. Collapse its six
+        // vertices before animation and the nine-tap outline fragment pass.
+        if (s.sizePad.z > 0.5 && u.scale >= 17.0) {
+            SpriteOut hidden;
+            hidden.position = float4(0.0,0.0,0.0,1.0);
+            hidden.uv = float2(0.0);
+            hidden.tint = float4(0.0);
+            hidden.outline = 0.0;
+            return hidden;
+        }
         float2 baseCorner = kCorners[vid % 6];
         float pixels = s.sizePad.x * u.iconZoom;
         float4 tint = s.tint;

@@ -791,6 +791,27 @@ enum FieldMiniatures {
         }
     }
 
+    // Ground-space ellipses share the exact heading, scale and formation
+    // offset used by both the atlas sculpt and the high-detail study mesh.
+    private static func impression(_ x: Float, _ y: Float) -> [Vertex] {
+        let uv: [SIMD2<Float>] = [SIMD2(-1,-1), SIMD2(1,-1), SIMD2(-1,1),
+                                   SIMD2(-1,1), SIMD2(1,-1), SIMD2(1,1)]
+        return uv.map { p in
+            Vertex(site: SIMD4(p.x * x, p.y * y, 0, -8), paint: SIMD4(p.x, p.y, 0, 0))
+        }
+    }
+    private static let foot = impression(0.25, 0.23)
+    private static let hoof = impression(0.51, 0.27)
+    private static let broad = impression(0.69, 0.38)
+    static func contact(_ kind: Kind) -> [Vertex]? {
+        switch kind {
+        case .pier, .beacon, .fleet, .merchant, .transport: return nil
+        case .cavalry, .heavy, .horseArcher: return hoof
+        case .elephant, .motor, .tracked: return broad
+        default: return foot
+        }
+    }
+
     static func mesh(_ key: Key) -> [Vertex] {
         let m = Sculpt()
         switch key.kind {

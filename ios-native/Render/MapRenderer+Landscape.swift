@@ -50,6 +50,27 @@ extension MapRenderer {
         encoder.setRenderPipelineState(assets.pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
+        // Draw at grade before the figures, never over armour or banners.
+        // One immutable quad per occupied class, no per-frame shadow geometry.
+        for key in fieldOrder {
+            guard let quad = FieldMiniatures.contact(key.kind),
+                  let placements = fieldBatches[key], !placements.isEmpty else { continue }
+            quad.withUnsafeBytes { vertices in
+                guard let points = vertices.baseAddress else { return }
+                encoder.setVertexBytes(points, length: vertices.count, index: 0)
+            }
+            placements.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                let stride = MemoryLayout<PalaceAssets.Placement>.stride
+                var start = 0
+                while start < placements.count {
+                    let count = min(64, placements.count - start)
+                    encoder.setVertexBytes(base.advanced(by: start * stride), length: count * stride, index: 3)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: quad.count, instanceCount: count)
+                    start += count
+                }
+            }
+        }
         // Normal units share a single vertex buffer. Detailed study figures use
         // the smooth-normal studyPipeline and bind vertices + normals on slots 0/1.
         var atlasBound = false

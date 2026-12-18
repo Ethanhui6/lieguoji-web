@@ -12,6 +12,20 @@ import Foundation
         var bytes = Data()
         for key in keys {
             let vertices=FieldMiniatures.mesh(key)
+            let shore = key.kind.water || key.kind == .pier || key.kind == .beacon
+            let contact = FieldMiniatures.contact(key.kind)
+            precondition((contact == nil) == shore)
+            if let contact {
+                precondition(contact.count == 6)
+                for edge in contact {
+                    let p = edge.site
+                    precondition(p.z == 0 && p.w == -8 && edge.paint.x * p.x > 0 && edge.paint.y * p.y > 0)
+                    precondition(abs(edge.paint.x) == 1 && abs(edge.paint.y) == 1)
+                }
+                let rx = abs(contact[0].site.x), ry = abs(contact[0].site.y)
+                let feet = vertices.filter { $0.site.z < 0.011 }
+                precondition(!feet.isEmpty && feet.contains { abs($0.site.x) < rx && abs($0.site.y) < ry }, key.name)
+            }
             precondition(!vertices.isEmpty && vertices.count%3 == 0)
             let era = [16:"ww1",17:"ww2",18:"modern"][key.family] ?? "medieval"
             let style = key.family<16 ? key.family : 0

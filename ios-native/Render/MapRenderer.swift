@@ -2346,13 +2346,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let needsBridge = gap.isFinite && (gap > 28 || (overland && gap > 0.0001))
             var path = [SIMD2<Float>]()
             if needsBridge, overland, let old = previous {
-                let from = old.project(point: visible), to = old.project(point: anchor)
+                let from = old.project(point: visible, near: old.localDist)
+                let to = old.project(point: anchor, near: max(old.localDist, old.confirmedDist))
                 // A delayed gate update may arrive after the flag crossed it.
                 // Stay on the shared forward leg instead of walking back.
                 if from.dist > to.dist, from.perpErr < 0.02, to.perpErr < 0.02,
                    var ahead = Self(hash: hash, start: anchor, waypoints: waypoints,
                                     speedPerSimDay: speed, anchor: anchor, now: now) {
-                    let projected = ahead.project(point: visible)
+                    let projected = ahead.project(point: visible, near: from.dist - to.dist)
                     // Compare distance along the old shore, not the straight
                     // chord across a bend. A different branch or U-turn must
                     // still rejoin at the order's actual point of departure.
@@ -2379,7 +2380,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             path.append(contentsOf: waypoints)
             guard var next = Self(hash: hash, start: visible, waypoints: path,
                                   speedPerSimDay: speed, anchor: anchor, now: now) else { return nil }
-            if prefixCount > 0 { next.acknowledge(next.project(point: anchor).dist) }
+            if prefixCount > 0 {
+                // A bridge can pass through the anchor before it reaches the
+                // intended junction. Count the nondegenerate legs built above.
+                var previous = visible
+                var leg = 0
+                for p in path.prefix(prefixCount) where hypot(p.x - previous.x, p.y - previous.y) > 0.0001 {
+                    previous = p
+                    leg += 1
+                }
+                next.acknowledge(next.cumDist[leg])
+            }
             return next
         }
 
@@ -2400,7 +2411,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 var end = visible
                 var along: Float = 0
                 if let path {
-                    let projection = path.project(point: target)
+                    let projection = path.project(point: target, near: max(path.confirmedDist, path.localDist))
                     // 接战点落在刚走过的路段时，回到确认点也须沿弯道收步。
                     let forward = projection.dist > path.localDist && projection.perpErr <= 3
                     let reverse = projection.dist < path.localDist && projection.perpErr < 0.02
@@ -2555,7 +2566,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return (pos, tan, false, seg)
         }
 
-        func project(point p: SIMD2<Float>) -> (dist: Float, perpErr: Float) {
+        func project(point p: SIMD2<Float>, near progress: Float? = nil) -> (dist: Float, perpErr: Float) {
             var bestDist: Float = 0
             var bestErrSq: Float = .greatestFiniteMagnitude
             let n = points.count
@@ -2574,9 +2585,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let proj = a + ab * t
                 let dx = p.x - proj.x, dy = p.y - proj.y
                 let errSq = dx * dx + dy * dy
-                if errSq < bestErrSq {
+                // At a ford or an out-and-back, the same point belongs to
+                // multiple legs. Only break true geometric ties by progress.
+                let along = cumDist[i] + t * (cumDist[i + 1] - cumDist[i])
+                let better: Bool
+                if let progress, abs(errSq - bestErrSq) <= 1e-8 {
+                    let delta = abs(along - progress), prior = abs(bestDist - progress)
+                    better = delta < prior || (delta == prior && along > bestDist)
+                } else {
+                    better = errSq < bestErrSq
+                }
+                if better {
                     bestErrSq = errSq
-                    bestDist = cumDist[i] + t * (cumDist[i + 1] - cumDist[i])
+                    bestDist = along
                 }
             }
             return (bestDist, bestErrSq.squareRoot())
@@ -3274,7 +3295,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 existing = rebuilt
                             }
                         } else if anchorMoved {
-                            let proj = existing.project(point: target)
+                            let proj = existing.project(point: target, near: max(existing.confirmedDist, existing.localDist))
                             let phaseErr = proj.dist - existing.localDist
                             let perpTol: Float = isFleet ? 48 : 28
                             if proj.perpErr > perpTol {

@@ -778,6 +778,22 @@ func testRouteHandoff() {
         }
         precondition(late.totalDist - late.localDist < 0.001)
     }
+    var returning = PathMotionState(hash: 12, start: .zero,
+        waypoints: [SIMD2(10,0),SIMD2(0,0),SIMD2(0,5)], speedPerSimDay: 1, anchor: .zero, now: 0)!
+    let ford = SIMD2<Float>(4,0)
+    precondition(returning.project(point: ford, near: 2).dist == 4)
+    precondition(returning.project(point: ford, near: 10).dist == 16)
+    precondition(returning.project(point: ford, near: 14).dist == 16)
+    returning.localDist = 14
+    returning.acknowledge(14)
+    let rejoin = PathMotionState.Arrival(path: returning, visible: SIMD2(6,0), target: ford, scale: 19, now: 0, manualStep: false)!
+    precondition(rejoin.arc == 2 && rejoin.direction == 1)
+    let retreating = PathMotionState.Arrival(path: returning, visible: SIMD2(6,0), target: SIMD2(7,0), scale: 19, now: 0, manualStep: false)!
+    precondition(retreating.arc == 1 && retreating.direction == -1)
+    let parallel = PathMotionState(hash: 13, start: .zero, waypoints: [SIMD2(10,0),SIMD2(10,0.1),SIMD2(0,0.1)],
+                                   speedPerSimDay: 1, anchor: .zero, now: 0)!
+    precondition(parallel.project(point: ford, near: 14).dist == 4)
+    print("PASS out-and-back ford, genuine retreat and distinct parallel banks")
     print("PASS zoomed 14-leg correction at 15/24/30/60/120 Hz, bounded extra strides")
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }

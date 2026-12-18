@@ -8,7 +8,7 @@ struct ScenarioNationEntry: View {
     let index: Int
     let nation: HistoricalNationSpec
     let rosters: [HistoricalNationRoster]
-    let polity: String
+    let detail: ScenarioNationPreviewDirectory.Row
     let focused: Bool
     let toggleFocus: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,23 +31,32 @@ struct ScenarioNationEntry: View {
                         .overlay(Circle().stroke(Theme.ink.opacity(0.24), lineWidth: 0.6))
                         .padding(.top, 5).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(nation.name)
+                        Text(detail.sharesNationName ? "\(nation.name) · 第 \(index + 1) 国" : nation.name)
                             .font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
                         if focused {
                             Text("开局聚焦").font(Theme.caption).foregroundStyle(Theme.tealInk)
                         }
-                        if let leader = ScenarioOpeningLeader(nation: nation, index: index, rosters: rosters) {
-                            Text("\(leader.title) \(leader.name) · 都城 \(nation.capitalName)")
+                        Text("剧本都城 \(nation.capitalName)")
+                            .font(Theme.label).foregroundStyle(Theme.tealInk)
+                        if let printed = detail.atlasCapital {
+                            Text("图集标注 \(printed)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
+                        if detail.sharesCapitalName {
+                            Text("本剧本有同名都城，按所属国家聚焦。")
                                 .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
+                        if let leader = ScenarioOpeningLeader(nation: nation, index: index, rosters: rosters) {
+                            Text("\(leader.title) \(leader.name) · 武\(leader.military) 政\(leader.administrative)")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                .monospacedDigit()
                             if let secondary = leader.secondary {
                                 Text(secondary).font(Theme.caption).foregroundStyle(Theme.ink2)
                             }
-                            Text("\(polity) · 武\(leader.military) 政\(leader.administrative)")
-                                .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                         } else {
-                            Text("\(polity) · 都城 \(nation.capitalName) · 名册有重复条目")
+                            Text("名册有重复条目")
                                 .font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
+                        Text(detail.polity).font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 2)
@@ -67,6 +76,9 @@ struct ScenarioNationEntry: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 9) {
+                    if !detail.territory.isEmpty {
+                        section("剧本要地", [detail.territory.joined(separator: " · ")])
+                    }
                     if let toggleFocus {
                         Button(action: toggleFocus) {
                             Text(focused ? "恢复全局视野" : "开局聚焦\(nation.name)")

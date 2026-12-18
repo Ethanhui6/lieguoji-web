@@ -55,12 +55,20 @@ enum ScenarioChronicle {
         return "\(base)\(day)日"
     }
 
-    /// 名册中的序号对应内置剧本。外部包可能增删或重排国家，不能按当前序号直接取人。
-    nonisolated static func rosters(for scenario: HistoricalScenario) -> [HistoricalNationRoster] {
-        guard scenario.isOfficial else { return [] }
+    /// 内置名册与图集中的序号都对应原剧本。外部包可能增删或重排国家。
+    nonisolated static func original(for scenario: HistoricalScenario) -> HistoricalScenario? {
+        guard scenario.isOfficial else { return nil }
         let catalogs = [HistoricalScenarios.officialScenarios, HistoricalScenarios.expansionScenarios,
                         HistoricalScenarios.expansionScenariosV23, HistoricalScenarios.expansionScenariosV39]
-        guard let original = catalogs.joined().first(where: { $0.id == scenario.id }) else { return [] }
+        return catalogs.joined().first(where: { $0.id == scenario.id })
+    }
+
+    nonisolated static func rosters(for scenario: HistoricalScenario) -> [HistoricalNationRoster] {
+        rosters(for: scenario, original: original(for: scenario))
+    }
+
+    nonisolated static func rosters(for scenario: HistoricalScenario, original: HistoricalScenario?) -> [HistoricalNationRoster] {
+        guard scenario.isOfficial, let original, original.id == scenario.id else { return [] }
         let rows = HistoricalRoster.roster(scenarioId: scenario.id)
         let bySlot = Dictionary(grouping: rows, by: \.nationIndex)
         let source = Nations(original), current = Nations(scenario)
@@ -88,7 +96,7 @@ enum ScenarioChronicle {
             indicesByID = indices
         }
 
-        fileprivate nonisolated func index(for id: String?) -> Int? {
+        nonisolated func index(for id: String?) -> Int? {
             guard let id, let index = indicesByID[id], index >= 0 else { return nil }
             return index
         }
@@ -103,12 +111,16 @@ enum ScenarioChronicle {
             return country.shortName.isEmpty ? country.name : country.shortName
         }
 
-        func matching(_ search: String, rosters: [HistoricalNationRoster]) -> [Int] {
+        func matching(_ search: String, rosters: [HistoricalNationRoster],
+                      additionalTerms: [Int: [String]] = [:]) -> [Int] {
             let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !term.isEmpty else { return Array(nations.indices) }
             return nations.indices.filter { index in
                 let n = nations[index]
                 if [n.name, n.shortName, n.capitalName].contains(where: { $0.localizedCaseInsensitiveContains(term) }) {
+                    return true
+                }
+                if additionalTerms[index]?.contains(where: { $0.localizedCaseInsensitiveContains(term) }) == true {
                     return true
                 }
                 let leader = ScenarioOpeningLeader(nation: n, index: index, rosters: rosters)
@@ -157,5 +169,3 @@ enum AtlasRegionFilter: String, CaseIterable, Identifiable {
         }
     }
 }
-
-/// 政体样式中文展示名（优先匹配细分样式，回退基础政体）。

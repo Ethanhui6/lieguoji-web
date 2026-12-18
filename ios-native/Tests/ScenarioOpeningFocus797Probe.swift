@@ -66,11 +66,19 @@ import LieguojiCore
         var sites = [String: SIMD2<Double>]()
         for spec in scenario.nations.reversed() {
             precondition(Focus.accepts(spec.id, in: scenario))
+            let selected = Focus.Selection(spec.id, in: scenario)!
+            precondition(selected.nation(in: scenario) == spec)
             let id = Focus.nationID(in: engine.run, scenarioID: scenario.id, specID: spec.id)!
             let index = state.nations.firstIndex { $0.id == id }!
             let capital = map.meta.cities[state.nations[index].capital!]
             let site = Focus.site(nationID: id, map: map, state: state)!
             precondition(site == SIMD2(Double(capital.x), Double(capital.y)) && state.owners[capital.province] == index)
+            let slot = scenario.nations.firstIndex(where: { $0.id == spec.id })!
+            if let label = HistoricalBasemaps.scenarioAnchors(id: scenario.id).first(where: {
+                $0.role == .capital && Int($0.nationIndex) == slot && $0.name != spec.capitalName
+            }) {
+                print("\(scenario.id) \(spec.id) 剧本 \(spec.capitalName) 图集 \(label.name) 落城 \(capital.name) \(site)")
+            }
             sites[spec.id] = site
             for viewport in [(390.0, 844.0), (844.0, 390.0), (1024.0, 1366.0)] {
                 let target = Focus.camera(at: site, map: size, viewport: viewport)
@@ -81,6 +89,21 @@ import LieguojiCore
                 precondition(screen.x == viewport.0 / 2 && screen.y == viewport.1 / 2)
             }
             if spec.id == first.id {
+                var switching = scenario
+                switching.id += "-other"
+                precondition(selected.nation(in: switching) == nil)
+                switching = scenario
+                switching.nations.reverse()
+                precondition(selected.nation(in: switching) == spec)
+                switching.nations[switching.nations.count - 1].capitalName += "改"
+                precondition(selected.nation(in: switching) == nil)
+                switching = scenario
+                switching.nations.append(first)
+                precondition(selected.nation(in: switching) == nil)
+                precondition(Focus.Selection(first.id, in: switching) == nil)
+                var duplicateMap = map
+                duplicateMap.meta.nations.append(map.meta.nations[index])
+                precondition(Focus.site(nationID: id, map: duplicateMap, state: state) == nil)
                 var lost = state
                 lost.owners[capital.province] = -1
                 let fallback = Focus.site(nationID: id, map: map, state: lost)

@@ -13,6 +13,8 @@ struct ScenarioNationPreview: Equatable, Sendable {
         let validIDs = Self.clean(scenarioID) == scenarioID && Self.clean(nationID) == nationID
             && canonical?.nations.indices.contains(nationIndex) == true
             && canonical?.nations[nationIndex].id == nationID
+            && canonical?.nations.firstIndex(where: { $0.id == nationID }) == nationIndex
+            && canonical?.nations.lastIndex(where: { $0.id == nationID }) == nationIndex
         let roster = validIDs ? Self.uniqueRoster(for: nationIndex, in: rosters) : nil
         self.people = roster.map { Self.projectPeople($0.notables) } ?? []
         self.successors = roster.map { Self.projectSuccessors($0.successors) } ?? []

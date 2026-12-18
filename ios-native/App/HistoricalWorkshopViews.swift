@@ -381,13 +381,6 @@ private struct HistoricalScenarioThumb: View {
     }
 }
 
-private func historicalStyleLabel(style: String, polity: String) -> String {
-    if let match = Regimes.styles.first(where: { $0.id == style }) {
-        return match.label
-    }
-    return Names.polity[polity] ?? polity
-}
-
 private func historicalYearText(_ year: Int) -> String {
     year < 0 ? "公元前\(-year)年" : "公元\(year)年"
 }
@@ -417,28 +410,28 @@ private struct ScenarioNationList: View {
     let countries: ScenarioChronicle.Nations
     let focus: String?
     let choose: (String) -> Void
-    @State private var loaded: [HistoricalNationRoster]?
+    @Binding var directory: ScenarioNationPreviewDirectory?
     @State private var search = ""
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 10) {
-            TextField("搜索国名、都城或执政者", text: $search)
+            TextField("查国名、地名、人物或政体", text: $search)
                 .paperField().accessibilityIdentifier("scenario.search")
-            if let loaded {
-                let indices = countries.matching(search, rosters: loaded)
+            if let directory, directory.matches(scenario) {
+                let indices = countries.matching(search, rosters: directory.rosters,
+                                                 additionalTerms: directory.searchTerms)
                 if indices.isEmpty {
                     Text("没有找到相符的国家。").font(Theme.body).foregroundStyle(Theme.ink2)
                     Button("清空搜索") { search = "" }
                         .buttonStyle(.giltSubtle).frame(minHeight: GiltTokens.Space.minTouch)
                 } else {
-                    Text("共 \(indices.count) 国 · 展开可查人物与史事，或选为开局视角。")
+                    Text("共 \(indices.count) 国 · 展开可查疆域与人物。开局镜头跟随所选国家的实控都城。")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                     ForEach(indices, id: \.self) { index in
                         let nation = scenario.nations[index]
                         Divider2()
                         ScenarioNationEntry(scenarioID: scenario.id, index: index, nation: nation,
-                                            rosters: loaded,
-                                            polity: historicalStyleLabel(style: nation.style, polity: nation.polity),
+                                            rosters: directory.rosters, detail: directory.rows[index],
                                             focused: focus == nation.id,
                                             toggleFocus: scenario.isOfficial && countries.nation(nation.id) != nil
                                                 ? { choose(nation.id) } : nil)
@@ -448,13 +441,13 @@ private struct ScenarioNationList: View {
                 Text("正在读取开局人物…").font(Theme.caption).foregroundStyle(Theme.ink2)
             }
         }
-        .task {
-            guard loaded == nil else { return }
-            let source = scenario
+        .task(id: ScenarioNationPreviewDirectory.Source(scenario)) {
+            guard directory?.matches(scenario) != true else { return }
+            let source = scenario, names = Names.polity
             let entries = await Task.detached(priority: .userInitiated) {
-                ScenarioChronicle.rosters(for: source)
+                ScenarioNationPreviewDirectory(source, polityNames: names)
             }.value
-            if !Task.isCancelled { loaded = entries }
+            if !Task.isCancelled { directory = entries }
         }
     }
 }
@@ -727,7 +720,8 @@ struct HistoricalAtlasBrowserView: View {
         return ScenarioReading(scenario: configured, source: source, rules: ViewBoundary { controls },
             ruleSummary: ruleSummary, busy: hotPack.isMountingGIS, back: { selectedID = nil },
             onPlay: { nation in
-                guard !hotPack.isMountingGIS, selectedID == scenario.id else { return }
+                guard !hotPack.isMountingGIS, selectedID == scenario.id,
+                      source.revision == hotPack.gisIdentityRevision else { return }
                 onPlayScenario(configured, nation)
             },
             onEdit: onEditScenario.map { edit in { edit(configured) } })
@@ -883,19 +877,19 @@ private struct ScenarioReading: View {
     let onEdit: (() -> Void)?
 
     @State private var chapter = Chapter.opening
-    @State private var focusID: String?
+    @State private var selection: ScenarioOpeningFocus.Selection?
+    @State private var directory: ScenarioNationPreviewDirectory?
     @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         let countries = ScenarioChronicle.Nations(scenario)
-        let selected = countries.nation(focusID)
+        let selected = selection?.nation(in: scenario)
         VStack(spacing: 0) {
             navigation
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     heading
-                    ScenarioMapPlate(scenario: scenario, source: source,
-                                     onPlay: { onPlay(selected?.id) })
+                    ScenarioMapPlate(scenario: scenario, source: source, onPlay: play)
                         .id(source.previewKey(scenario))
                         .padding(.horizontal, Theme.Layout.pageInset)
                     ChipPicker(items: Chapter.allCases.map { ($0, $0.rawValue) }, selection: $chapter)
@@ -907,7 +901,7 @@ private struct ScenarioReading: View {
                             .padding(.horizontal, Theme.Layout.pageInset)
                     case .nations:
                         ScenarioNationList(scenario: scenario, countries: countries,
-                                           focus: selected?.id, choose: select)
+                                           focus: selected?.id, choose: select, directory: $directory)
                             .padding(.horizontal, Theme.Layout.pageInset)
                     case .rules: rules
                     }
@@ -918,11 +912,21 @@ private struct ScenarioReading: View {
             Divider2()
             launch(selected)
         }
+        .onChange(of: ScenarioNationPreviewDirectory.Source(scenario)) { _, _ in
+            if selection?.nation(in: scenario) == nil { selection = nil }
+            if directory?.matches(scenario) != true { directory = nil }
+        }
     }
 
     private func select(_ id: String) {
+        guard let next = ScenarioOpeningFocus.Selection(id, in: scenario) else { return }
         GameFeel.shared.tap()
-        focusID = id == focusID ? nil : id
+        selection = next == selection ? nil : next
+    }
+
+    private func play() {
+        guard !busy else { return }
+        onPlay(selection?.nation(in: scenario)?.id)
     }
 
     private var navigation: some View {
@@ -968,9 +972,13 @@ private struct ScenarioReading: View {
     private func launch(_ selected: HistoricalNationSpec?) -> some View {
         HStack(spacing: 12) {
             if let selected {
-                Button { focusID = nil } label: {
+                Button { selection = nil } label: {
                     HStack(spacing: 6) {
-                        Text("聚焦 · \(selected.name)").font(Theme.label).foregroundStyle(Theme.tealInk)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("聚焦 · \(selected.name)").font(Theme.label).foregroundStyle(Theme.tealInk)
+                            Text("剧本都城 \(selected.capitalName)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
+                        .multilineTextAlignment(.leading)
                         InkIcon(glyph: .close, size: 13, weight: 1.6)
                             .foregroundStyle(Theme.ink2).accessibilityHidden(true)
                     }
@@ -986,7 +994,7 @@ private struct ScenarioReading: View {
             }
             Spacer(minLength: 0)
             BrassCapsuleCTA(title: busy ? "载入中" : "开启推演", glyph: .play, height: 46, disabled: busy) {
-                onPlay(selected?.id)
+                play()
             }
             .frame(width: 142).accessibilityIdentifier("scenario.play")
         }

@@ -3,6 +3,28 @@ import LieguojiCore
 
 /// 剧本馆选国只改变首帧构图。目录顺序和国名都会变，始终按本局的国家 ID 找城。
 enum ScenarioOpeningFocus {
+    /// 两个年代可以沿用同一个国家 ID。只允许原剧本内的同一份国家设定继续聚焦。
+    struct Selection: Equatable {
+        private let scenarioID: String
+        private let region: HistoricalRegion
+        private let country: HistoricalNationSpec
+
+        init?(_ id: String, in scenario: HistoricalScenario) {
+            guard ScenarioOpeningFocus.accepts(id, in: scenario),
+                  let nation = scenario.nations.first(where: { $0.id == id }) else { return nil }
+            scenarioID = scenario.id
+            region = scenario.region
+            country = nation
+        }
+
+        func nation(in scenario: HistoricalScenario) -> HistoricalNationSpec? {
+            guard scenario.id == scenarioID, scenario.region == region,
+                  ScenarioOpeningFocus.accepts(country.id, in: scenario),
+                  scenario.nations.contains(country) else { return nil }
+            return country
+        }
+    }
+
     private static func validID(_ id: String) -> Bool {
         !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -17,6 +39,11 @@ enum ScenarioOpeningFocus {
         guard validID(scenarioID), validID(specID), run.regimes.historicalScenarioId.optionalString == scenarioID,
               let id = HistoricalEvents.nationId(run, specId: specID), validID(id),
               run.regimes.historicalSpecIds[id].optionalString == specID else { return nil }
+        // 拒绝不完整的双向映射，不能由字典遍历顺序决定同名国家的镜头。
+        let reverse = run.regimes.historicalSpecIds
+        let forward = run.regimes.historicalSpecToNation
+        guard !reverse.objectKeys.contains(where: { $0 != id && reverse[$0].optionalString == specID }),
+              !forward.objectKeys.contains(where: { $0 != specID && forward[$0].optionalString == id }) else { return nil }
         return id
     }
 
@@ -25,7 +52,8 @@ enum ScenarioOpeningFocus {
               let index = state.nations.firstIndex(where: { $0.id == nationID }),
               index == state.nations.lastIndex(where: { $0.id == nationID }),
               state.nations[index].alive, map.meta.nations.indices.contains(index),
-              map.meta.nations[index].id == nationID else { return nil }
+              map.meta.nations[index].id == nationID,
+              !map.meta.nations.indices.contains(where: { $0 != index && map.meta.nations[$0].id == nationID }) else { return nil }
         func owned(_ province: Int) -> Bool {
             state.owners.indices.contains(province) && state.owners[province] == index
                 && map.meta.provinces.indices.contains(province) && map.meta.provinces[province].nation == index

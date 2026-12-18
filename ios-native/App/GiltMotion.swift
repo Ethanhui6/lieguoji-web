@@ -206,7 +206,7 @@ private struct GiltSpringButtonBody: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pressedScale: CGFloat {
-        if reading { return variant == .standard || variant == .primary ? 0.991 : 1 }
+        if reading { return 1 }
         switch variant {
         case .standard: return 0.965
         case .primary:  return 0.942
@@ -216,7 +216,7 @@ private struct GiltSpringButtonBody: View {
     }
 
     private var pressedOpacity: Double {
-        if reading { return variant == .subtle ? 0.91 : 1 }
+        if reading { return variant == .row ? 1 : 0.94 }
         switch variant {
         case .standard: return 0.88
         case .primary:  return 0.92

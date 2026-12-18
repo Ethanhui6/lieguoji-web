@@ -3085,9 +3085,8 @@ struct NationSheet: View {
                 customBar(pane)
                 ViewBoundary { customPaneBody(pane, info, map, state, owned: owned, current: current) }
                     .id(pane)
-                    .transition(.opacity.combined(with: .offset(x: 10)))
+                    .transition(reduceMotion ? .identity : .opacity)
             }
-            .animation(Motion.fade, value: pane)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 // 2.8.4 新增：天命笔 · 上帝导演神迹台（一键天降雄主 / 天降神兵 / 天赐巨帑 / 共主邦联 / 大乱分裂）
@@ -3150,8 +3149,14 @@ struct NationSheet: View {
         case .offices: return "宰辅与将帅的称号"
         }
     }
+    private func selectCustomPane(_ next: CustomPane?) {
+        guard next != customPane else { return }
+        GiltHaptics.shared.selection()
+        withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { customPane = next }
+    }
+
     private func customCard(_ p: CustomPane, summary: String, tint: Color?) -> some View {
-        Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = p } } label: {
+        Button { selectCustomPane(p) } label: {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
@@ -3179,7 +3184,7 @@ struct NationSheet: View {
     private func customBar(_ pane: CustomPane) -> some View {
         HStack(spacing: 10) {
             if !(hasBackBar && panelSubPage != nil) {
-                Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = nil } } label: {
+                Button { selectCustomPane(nil) } label: {
                     HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
                         .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
                 }
@@ -3190,21 +3195,25 @@ struct NationSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(CustomPane.allCases) { p in
-                            Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = p } } label: {
+                            Button { selectCustomPane(p) } label: {
                                 Text(p.rawValue).font(Theme.label).foregroundStyle(p == pane ? Theme.onAccent : Theme.ink)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(p == pane ? Theme.commandSurface : Theme.paper2.opacity(0.75), in: Capsule())
                                     .overlay(Capsule().stroke(p == pane ? Theme.commandSurface : Theme.line))
                                     .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
                             }
-                            .buttonStyle(PressStyle()).id(p)
+                            .buttonStyle(PressStyle(variant: .subtle))
+                            .accessibilityAddTraits(p == pane ? .isSelected : [])
+                            .id(p)
                         }
                     }
                     .padding(.vertical, 1).padding(.trailing, 8)
                 }
                 .clipped()
                 .onAppear { reader.scrollTo(pane, anchor: .center) }
-                .onChange(of: pane) { _, p in withAnimation(Motion.fade) { reader.scrollTo(p, anchor: .center) } }
+                .onChange(of: pane) { _, p in
+                    withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { reader.scrollTo(p, anchor: .center) }
+                }
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)

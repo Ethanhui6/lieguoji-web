@@ -193,12 +193,16 @@ struct PaperStepper: View {
 /// Gilt Frontispiece 典籍方润开关（彻底淘汰老式大圆胶囊与厚阴影，采用 6pt 细槽 + 4pt 素白滑块 + 弹簧回弹与刻度触觉）。
 /// Only the brass slider moves. A settings change must not animate the entire parent sheet.
 struct PaperSwitch: View {
+    @Environment(\.nationReading) private var reading
     let title: String
     @Binding var on: Bool
     var body: some View {
         Button {
             on.toggle()
-            if GameFeel.shared.haptics { GiltHaptics.shared.tapLight() }
+            if GameFeel.shared.haptics {
+                if reading { GiltHaptics.shared.selection() }
+                else { GiltHaptics.shared.tapLight() }
+            }
         } label: {
             HStack(spacing: 10) {
                 Glyph.icon(title, size: 15, fallback: .settings)
@@ -214,12 +218,13 @@ struct PaperSwitch: View {
 
 private struct PaperLeverStyle: ButtonStyle {
     let on: Bool
+    @Environment(\.nationReading) private var reading
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.layoutDirection) private var direction
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let held = configuration.isPressed && !reduced
+        let held = configuration.isPressed && !reduced && !reading
         let sign: CGFloat = (on == (direction == .leftToRight)) ? 1 : -1
         return HStack(spacing: 12) {
             configuration.label
@@ -237,7 +242,8 @@ private struct PaperLeverStyle: ButtonStyle {
             }
             .frame(width: 47, height: 26)
             .animation(reduced ? nil : GiltMotion.pressDown, value: held)
-            .animation(reduced ? nil : GiltMotion.segmentSlide, value: on)
+            .opacity(reading && configuration.isPressed ? 0.92 : 1)
+            .animation(reduced ? nil : (reading ? GiltMotion.readingChange : GiltMotion.segmentSlide), value: on)
             .accessibilityHidden(true)
         }
         .padding(.horizontal, 16)
@@ -250,6 +256,8 @@ private struct PaperLeverStyle: ButtonStyle {
 
 /// Nation chips in a wrapping grid (replaces the system menu picker).
 struct NationGrid: View {
+    @Environment(\.nationReading) private var reading
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let map: WorldMap
     let nations: [Int]
     @Binding var selection: Int
@@ -257,16 +265,21 @@ struct NationGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
             ForEach(nations, id: \.self) { n in
                 let on = n == selection
-                Button { withAnimation(Motion.tap) { selection = n } } label: {
+                Button {
+                    guard !on else { return }
+                    if reading { GiltHaptics.shared.selection() }
+                    withAnimation(reduced ? nil : (reading ? GiltMotion.readingChange : Motion.tap)) { selection = n }
+                } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Names.color(map.meta.nations[n].color)).frame(width: 12, height: 12)
                         Text(map.meta.nations[n].name).font(Theme.body).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(minHeight: 40)
+                    .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(minHeight: GiltTokens.Space.minTouch)
                     .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.1 : 0.8))
                 }
                 .buttonStyle(PressStyle())
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
     }

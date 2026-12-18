@@ -7,6 +7,13 @@ private struct EnvoyHeading: View {
     let targetColor: Color
     let action: String
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var swatchWidth: CGFloat = 3
+
+    private var effectiveSwatchWidth: CGFloat {
+        min(max(swatchWidth, 3), 5)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
@@ -14,29 +21,16 @@ private struct EnvoyHeading: View {
                 Text("外交照会")
                     .font(Theme.section)
                     .foregroundStyle(Theme.ink2)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                 rule(0.5)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 10) {
-                    party("发起国", source, sourceColor, .leading, singleLine: true)
-                    HStack(spacing: 6) {
-                        rule(0.5).frame(minWidth: 12, maxWidth: .infinity)
-                        Text(action).font(Theme.label).foregroundStyle(Theme.tealInk)
-                            .fixedSize(horizontal: true, vertical: false)
-                        rule(0.5).frame(minWidth: 12, maxWidth: .infinity)
-                    }
-                    party("对方", target, targetColor, .trailing, singleLine: true)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    party("发起国", source, sourceColor, .leading, singleLine: false)
-                    HStack(spacing: 6) {
-                        rule(0.5).frame(width: 14)
-                        Text(action).font(Theme.label).foregroundStyle(Theme.tealInk)
-                            .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-                        rule(0.5).frame(maxWidth: .infinity)
-                    }
-                    party("对方", target, targetColor, .leading, singleLine: false)
+            if dynamicTypeSize.isAccessibilitySize {
+                stackedParties
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    inlineParties
+                    stackedParties
                 }
             }
             rule(1)
@@ -45,28 +39,84 @@ private struct EnvoyHeading: View {
         .accessibilityLabel("外交照会，发起国\(source)，\(action)，对方\(target)")
     }
 
-    private func party(_ role: String, _ name: String, _ color: Color, _ align: HorizontalAlignment, singleLine: Bool) -> some View {
-        VStack(alignment: align, spacing: 2) {
-            Text(role).font(Theme.caption).foregroundStyle(Theme.ink2)
-                .fixedSize(horizontal: singleLine, vertical: true)
-            HStack(alignment: .center, spacing: 6) {
-                if align == .leading { swatch(color) }
-                Text(name).font(Theme.serif(17)).foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(align == .trailing ? .trailing : .leading)
-                    .fixedSize(horizontal: singleLine, vertical: true)
-                if align == .trailing { swatch(color) }
+    private var inlineParties: some View {
+        HStack(alignment: .center, spacing: 10) {
+            party("发起国", source, sourceColor, .leading, singleLine: true)
+            HStack(spacing: 6) {
+                rule(0.5).frame(minWidth: 12, idealWidth: 12, maxWidth: .infinity)
+                Text(action)
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.tealInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+                rule(0.5).frame(minWidth: 12, idealWidth: 12, maxWidth: .infinity)
             }
+            .layoutPriority(-1)
+            party("对方", target, targetColor, .trailing, singleLine: true)
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var stackedParties: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            party("发起国", source, sourceColor, .leading, singleLine: false)
+            HStack(alignment: .center, spacing: 6) {
+                rule(0.5).frame(width: 14)
+                Text(action)
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.tealInk)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                rule(0.5).frame(maxWidth: .infinity)
+            }
+            party("对方", target, targetColor, .leading, singleLine: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func party(
+        _ role: String,
+        _ name: String,
+        _ color: Color,
+        _ align: HorizontalAlignment,
+        singleLine: Bool
+    ) -> some View {
+        let isTrailing = align == .trailing
+        return VStack(alignment: align, spacing: 2) {
+            Text(role)
+                .font(Theme.caption)
+                .foregroundStyle(Theme.ink2)
+                .lineLimit(singleLine ? 1 : nil)
+                .multilineTextAlignment(isTrailing ? .trailing : .leading)
+                .fixedSize(horizontal: singleLine, vertical: true)
+            Text(name)
+                .font(Theme.serif(17))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(singleLine ? 1 : nil)
+                .multilineTextAlignment(isTrailing ? .trailing : .leading)
+                .fixedSize(horizontal: singleLine, vertical: true)
+                .padding(isTrailing ? .trailing : .leading, effectiveSwatchWidth + 6)
+                .overlay(alignment: isTrailing ? .trailing : .leading) {
+                    swatch(color)
+                        .padding(.vertical, 2)
+                }
+        }
+        .frame(maxWidth: singleLine ? nil : .infinity, alignment: isTrailing ? .trailing : .leading)
     }
 
     private func swatch(_ color: Color) -> some View {
-        Rectangle().fill(color).frame(width: 3, height: 14)
+        Rectangle()
+            .fill(color)
+            .frame(width: effectiveSwatchWidth)
             .overlay(Rectangle().strokeBorder(Theme.hairline, lineWidth: 0.5))
-            .accessibilityHidden(true)
     }
 
     private func rule(_ height: CGFloat) -> some View {
-        Rectangle().fill(Theme.hairline).frame(height: height).accessibilityHidden(true)
+        Rectangle()
+            .fill(Theme.hairline)
+            .frame(height: height)
     }
 }
 
@@ -95,6 +145,11 @@ struct EnvoyClauses: View {
                     .font(Theme.caption).foregroundStyle(Theme.tealInk).monospacedDigit()
             }
             Text(terms.conditions(facts)).font(Theme.body).foregroundStyle(Theme.ink)
+            if let balance = terms.projectedTreasury(facts) {
+                Text("预计余款 · \(balance.formatted()) 金")
+                    .font(Theme.label).foregroundStyle(Theme.tealInk).monospacedDigit()
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }
             Text(terms.effect).font(Theme.label).foregroundStyle(terms.dangerous ? Theme.seal : Theme.ink2)
             if let reason = terms.unavailable(facts) {
                 Text(reason).font(Theme.label).foregroundStyle(Theme.seal)

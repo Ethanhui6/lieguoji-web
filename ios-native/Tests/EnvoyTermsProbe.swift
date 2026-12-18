@@ -21,6 +21,14 @@ struct EnvoyTermsProbe {
         }
         precondition(terms("marriage").conditions(facts(149)).contains("免收"))
         precondition(terms("marriage").conditions(facts(150)).contains("拨礼金"))
+        precondition(terms("marriage").projectedTreasury(facts(149)) == 149)
+        precondition(terms("marriage").projectedTreasury(facts(150)) == 0)
+        precondition(terms("marriage").projectedTreasury(war) == nil)
+        precondition(terms("covert").projectedTreasury(facts(200)) == 80)
+        precondition(terms("gift").projectedTreasury(facts(48505.88)) == 48305.88)
+        precondition(terms("gift").projectedTreasury(facts(199)) == nil)
+        precondition(terms("gift").projectedTreasury(facts(.infinity)) == nil)
+        precondition(terms("peace").projectedTreasury(war) == nil)
         for invalid in [Double.nan, .infinity, -1, 0, 200.01] {
             precondition(terms("gift", invalid).unavailable(peace) != nil)
         }

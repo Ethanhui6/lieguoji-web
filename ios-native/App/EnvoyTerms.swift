@@ -45,6 +45,18 @@ struct EnvoyTerms: Identifiable, Equatable {
     var dangerous: Bool { kind == "ultimatum" || kind == "covert" || (kind == "gift" && gold >= 500) }
     var operationCost: Double { covert == "fundRebels" ? 120 : 80 }
 
+    /// Only an immediately payable order can have a projected balance.
+    /// No future tribute, diplomatic outcome or refund is assumed here.
+    func projectedTreasury(_ r: Relations) -> Double? {
+        guard r.treasury.isFinite, unavailable(r) == nil else { return nil }
+        switch kind {
+        case "gift": return r.treasury - gold
+        case "covert": return r.treasury - operationCost
+        case "marriage": return r.treasury >= 150 ? r.treasury - 150 : r.treasury
+        default: return nil
+        }
+    }
+
     func unavailable(_ r: Relations) -> String? {
         if source == target || source < 0 || target < 0 { return "请选两个不同的国家。" }
         if r.atWar && isTreaty { return "双方仍在交战，议和后才能签约。" }

@@ -539,19 +539,29 @@ private struct ProvinceFrontDetail: View {
 
     /// Both headings, counts and losses share a baseline whenever the names
     /// fit. Fall back to a full-width entry per side for accessibility sizes.
-    private var strength: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                summary(front.left, title: leftTitle, loss: losses?.left)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                summary(front.right, title: rightTitle, loss: losses?.right, trailing: true)
-                    .fixedSize(horizontal: true, vertical: false)
+    @ViewBuilder private var strength: some View {
+        if typeSize.isAccessibilitySize {
+            stackedStrength
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    summary(front.left, title: leftTitle, loss: losses?.left)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    summary(front.right, title: rightTitle, loss: losses?.right, trailing: true)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                stackedStrength
             }
-            VStack(alignment: .leading, spacing: 10) {
-                summary(front.left, title: leftTitle, loss: losses?.left)
-                summary(front.right, title: rightTitle, loss: losses?.right)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var stackedStrength: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            summary(front.left, title: leftTitle, loss: losses?.left)
+            Rectangle().fill(Theme.hairline).frame(height: 1).accessibilityHidden(true)
+            summary(front.right, title: rightTitle, loss: losses?.right)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -568,11 +578,13 @@ private struct ProvinceFrontDetail: View {
                 if trailing { mark }
             }
             Text(name(lead)).font(Theme.body).foregroundStyle(Theme.ink)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             Text("\(side.troops.formatted()) 人")
                 .font(Theme.numeral(22)).foregroundStyle(Theme.ink).monospacedDigit()
             if let loss {
-                Text("已损 \(loss.formatted()) 人").font(Theme.label).monospacedDigit()
+                Text("\(title)已损 \(loss.formatted()) 人").font(Theme.label).monospacedDigit()
                     .foregroundStyle(loss > 0 ? Theme.danger : Theme.ink2)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             if front.contactCount > 0 {
                 Text("接战 \(side.engagedTroops.formatted()) 人").font(Theme.label)

@@ -2301,6 +2301,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var phaseAdjustment: Float = 0
         private var catchUpVelocity: Float = 0
         private var limitedStride: Float = 0
+        private var recoverySpeed: Float = 0
+        private var recoveryBlend: Float = 0
+        private static let rampSeconds: Float = 0.25
+        private static let correctionSeconds: Float = 3.25
+        private static let contactSeconds = 2.75
         private(set) var displayedSpeed: Float = 0
         private(set) var confirmedDist: Float = 0
         var lastAnchor: SIMD2<Float>
@@ -2480,6 +2485,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let duration: Double
             let manualStep: Bool
             private let carriesPace: Bool
+            private var entrySpeed: Float = 0
+            private var cruiseSpeed: Float = 0
             private(set) var elapsed: Double = 0
             var lastFrame: Double
 
@@ -2511,15 +2518,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // If a slow frame limited a forward correction, include the
                 // remaining approach in that correction. Compressing it into
                 // the usual stop would simply move the jump to first contact.
+                var stop = regular
                 if !manualStep, along > 0, let path, path.limitedStride > 0, path.needsConfirmedStep {
                     let pace = max(path.displayedSpeed, Float(510 / max(0.20, scale)))
-                    let approach = min(1.35, Double(distance) / Double(pace) * 8 / 7)
-                    self.carriesPace = approach > regular
-                    self.duration = max(regular, approach)
-                } else {
-                    self.carriesPace = false
-                    self.duration = regular
+                    stop = max(stop, min(1.35, Double(distance) / Double(pace) * 8 / 7))
                 }
+                self.carriesPace = stop > regular
+                if !manualStep, along > 0, let path, path.recoverySpeed > 0, path.needsConfirmedStep,
+                   distance > 1.5 * max(path.recoverySpeed, path.displayedSpeed) * PathMotionState.rampSeconds {
+                    // Preserve the incoming stride, then cruise and brake on the
+                    // remaining arc. Area under these ramps is the distance.
+                    let ramp = PathMotionState.rampSeconds
+                    let start = path.displayedSpeed
+                    let left = distance - 0.5 * ramp * start
+                    let approach = Double(ramp + left / max(path.recoverySpeed, start))
+                    let limit = min(PathMotionState.contactSeconds, max(regular, approach))
+                    stop += Double(path.recoveryBlend) * (limit - stop)
+                    if Float(stop) >= 2 * ramp {
+                        self.entrySpeed = start
+                        self.cruiseSpeed = left / (Float(stop) - ramp)
+                    }
+                }
+                self.duration = stop
                 self.lastFrame = now
                 self.manualStep = manualStep
             }
@@ -2530,7 +2550,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if elapsed <= 0 { return origin }
                 let t = Float(elapsed / duration)
                 let d: Float
-                if carriesPace {
+                if cruiseSpeed > 0 {
+                    let ramp = PathMotionState.rampSeconds
+                    let time = Float(elapsed), left = Float(duration - elapsed)
+                    if time < ramp {
+                        d = time * (entrySpeed + (cruiseSpeed - entrySpeed) * 0.5 * time / ramp)
+                    } else if left < ramp {
+                        d = length - 0.5 * cruiseSpeed * left * left / ramp
+                    } else {
+                        d = 0.5 * entrySpeed * ramp + cruiseSpeed * (time - 0.5 * ramp)
+                    }
+                } else if carriesPace {
                     // Cruise for 3/4, then brake linearly to zero. The area
                     // under the speed curve is 7/8 of pace × duration.
                     d = length * (t <= 0.75 ? 8 * t / 7 : 1 - 16 * (1 - t) * (1 - t) / 7)
@@ -2588,7 +2618,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if gap > 0 {
                 let nominal = Float(baseVel * 1.50)
                 let floor = max(nominal, Float(510 / max(0.20, scale)))
-                let ceiling: Float
+                var ceiling: Float
                 if dt > MarchFrame.step + 0.000001 && gap > floor {
                     // Keep at least 60% of the proportional correction and
                     // leave room to gain on a continuously moving target.
@@ -2597,6 +2627,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     ceiling = max(floor, limitedStride / Float(dt), min(gap, Float(2 * baseVel)))
                 } else {
                     ceiling = max(floor, gap)
+                }
+                if recoverySpeed > 0 || gap > floor * 3 {
+                    // Enter progressively across three to seven seconds of
+                    // ordinary correction. Keep that pace in world units.
+                    if gap > floor * 3 {
+                        let u = min(1, (gap / floor - 3) / 4)
+                        recoveryBlend = max(recoveryBlend, u * u * (3 - 2 * u))
+                    }
+                    if recoverySpeed == 0 { recoverySpeed = 2 * floor }
+                    recoverySpeed = max(recoverySpeed, gap / Self.correctionSeconds)
+                    let accel = recoverySpeed / Self.rampSeconds
+                    let accelerating = displayedSpeed + accel * Float(dt)
+                    let braking = (2 * accel * gap).squareRoot()
+                    let pace = max(nominal, min(recoverySpeed, accelerating, braking))
+                    ceiling += recoveryBlend * (pace - ceiling)
                 }
                 let budget = ceiling * Float(dt)
                 localDist = min(localDist, prior + budget)
@@ -2614,6 +2659,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     localDist = confirmedDist
                     catchUpVelocity = 0
                 }
+            }
+            if recoverySpeed > 0 && !needsConfirmedStep {
+                recoverySpeed = 0
+                recoveryBlend = 0
             }
             displayedSpeed = (localDist - prior) / max(0.001, Float(dt))
         }

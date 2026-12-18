@@ -44,6 +44,12 @@ final class InteractiveRenderSurface {
     @MainActor func delayingGesture(at now: Double) -> Bool {
         enabled && pacer.delayingGesture(at: now)
     }
+    @MainActor func notePendingGesture() {
+        guard samplesBeforeEncoding, pacer.isAcquiring else { return }
+        pacer.notePendingGesture(at: CACurrentMediaTime())
+    }
+    @MainActor func clearGestureWait() { pacer.clearGestureWait() }
+
     /// The worker has not read the camera or scene yet. An outstanding GPU
     /// capacity wait alone has no drawable callback and must keep its wake.
     @MainActor func joinCurrentFrame(in view: MTKView) -> Bool {

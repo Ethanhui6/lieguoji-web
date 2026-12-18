@@ -257,12 +257,26 @@ checks = r"""
             policy.syncOwner = renderer
             policy.renderer = { renderer }
             policy.syncWorldID = policy.activeWorldID
+            request()
+            gestureTime = 4.1
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            surface.notePendingGesture()
+            gestureTime = 4.16
+            surface.notePendingGesture()
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            gestureTime = 4.18
+            precondition(policy.deferLocalPrefetch(speed: 16, remote: false))
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: true))
+            surface.clearGestureWait()
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            TestQueue.advance()
+            gestureTime = 5
             precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
             pendingCamera = 1200
             precondition(surface.isAwaitingFrame)
-            gestureTime = 4.06
+            gestureTime = 5.06
             precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
-            gestureTime = 4.25
+            gestureTime = 5.25
             precondition(policy.deferLocalPrefetch(speed: 16, remote: false))
             precondition(!policy.deferLocalPrefetch(speed: 16, remote: true))
             precondition(!policy.deferLocalPrefetch(speed: 0, remote: false))

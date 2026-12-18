@@ -83,6 +83,9 @@ source = [
     }
     final class Renderer {
         var surface: Renderer { self }
+        var gestureWaiting = false
+        func notePendingGesture() { gestureWaiting = isAwaitingFrame }
+        func clearGestureWait() { gestureWaiting = false }
         var isAwaitingFrame = false, settlementLayout: Int?
         var camera = initial, metalLabels: Sink? = Sink(), reveal = 1.0
     }
@@ -288,6 +291,14 @@ source = [
             pendingCamera = initial
             wakeForGesture()
             precondition(animation == nil && camera == initial)
+            renderer!.isAwaitingFrame = true
+            pendingCamera = MapCamera(centerX: initial.centerX + 3, centerY: initial.centerY, scale: initial.scale)
+            wakeForGesture()
+            precondition(renderer!.gestureWaiting && pendingCamera != nil)
+            pendingCamera = initial
+            wakeForGesture()
+            precondition(!renderer!.gestureWaiting && pendingCamera == nil)
+            renderer!.isAwaitingFrame = false
             controller.fly(x: 340, y: 450)
             yieldDirectorToTouch()
             consumeFocus()

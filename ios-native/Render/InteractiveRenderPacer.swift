@@ -7,7 +7,6 @@ struct InteractiveRenderPacer: Sendable {
         fileprivate let ownerID: UUID
         fileprivate let id: UInt64
         fileprivate let generation: UInt64
-        fileprivate let gestureStart: Double?
     }
 
     enum Action: Equatable, Sendable { case draw, retry, discard }
@@ -16,6 +15,9 @@ struct InteractiveRenderPacer: Sendable {
     private var generation: UInt64 = 0
     private var nextTicketID: UInt64 = 0
     private var activeTicket: Ticket?
+    // A finger can land after an ordinary map update started acquiring.
+    // Timing belongs to this wait, never to the ticket echoed by the worker.
+    private var gestureStart: Double?
     private var hasPendingRequest = false
     private var consecutiveEmptyCount = 0
 
@@ -39,24 +41,34 @@ struct InteractiveRenderPacer: Sendable {
             return nil
         }
         nextTicketID &+= 1
-        let ticket = Ticket(ownerID: ownerID, id: nextTicketID, generation: generation,
-                            gestureStart: now?.isFinite == true ? now : nil)
+        let ticket = Ticket(ownerID: ownerID, id: nextTicketID, generation: generation)
+        gestureStart = now?.isFinite == true ? now : nil
         activeTicket = ticket
         hasPendingRequest = false
         return ticket
     }
 
+    /// Only a changed camera pose counts. Ordinary view invalidations and
+    /// coalesced refreshes must not promote an idle ticket on their own.
+    mutating func notePendingGesture(at time: Double) {
+        guard gestureStart == nil, time.isFinite, activeTicket?.generation == generation else { return }
+        gestureStart = time
+    }
+
+    mutating func clearGestureWait() { gestureStart = nil }
+
     /// 主线程尚未收到取图结果时，已完成帧的统计看不到这段等待。
     /// 合并手势不重置起点，换局或回调完成后立刻失效。
     func delayingGesture(at now: Double) -> Bool {
         guard let ticket = activeTicket, ticket.generation == generation,
-              let start = ticket.gestureStart, now.isFinite else { return false }
+              let start = gestureStart, now.isFinite else { return false }
         return now - start >= 0.075
     }
 
     /// 冻结、换局或画布变化时作废待回任务与此前合并；不抢占在途任务，也不提前释放 isAcquiring。
     mutating func invalidate() {
         generation &+= 1
+        gestureStart = nil
         hasPendingRequest = false
         consecutiveEmptyCount = 0
     }
@@ -68,6 +80,7 @@ struct InteractiveRenderPacer: Sendable {
         guard activeTicket == ticket else { return .discard }
         let hadPendingRequest = hasPendingRequest
         activeTicket = nil
+        gestureStart = nil
         hasPendingRequest = false
         guard visible else {
             consecutiveEmptyCount = 0

@@ -1685,6 +1685,7 @@ struct MapView: UIViewRepresentable {
         }
         private func interruptGestureTiming() {
             firstGestureSample = nil
+            renderer?.surface.clearGestureWait()
             renderer?.sampledGesture = nil
             renderer?.gestureReadout?.interrupt()
         }
@@ -2222,8 +2223,12 @@ struct MapView: UIViewRepresentable {
                 pendingCamera = nil
                 pendingPurePan = false
                 firstGestureSample = nil
+                renderer?.surface.clearGestureWait()
                 return
             }
+            // A pre-existing drawable will consume this gesture. It won't
+            // get a new request, so start the wait at the first changed pose.
+            renderer?.surface.notePendingGesture()
             // Submit the first change now. The active link coalesces further samples for VSync.
             let waking = link == nil || linkPace != .full
             startLink()

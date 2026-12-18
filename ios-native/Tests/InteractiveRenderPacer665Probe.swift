@@ -181,7 +181,17 @@ import Foundation
         var p = Pacer()
         let idle = begin(&p)
         precondition(p.request(interactiveAt: 1) == nil && !p.delayingGesture(at: 2))
+        p.notePendingGesture(at: .nan)
+        p.notePendingGesture(at: 2)
+        for i in 1...120 { p.notePendingGesture(at: 2 + Double(i) / 1000) }
+        precondition(!p.delayingGesture(at: 2.074) && p.delayingGesture(at: 2.076))
+        p.clearGestureWait()
+        precondition(!p.delayingGesture(at: 3))
+        p.notePendingGesture(at: 3)
+        precondition(!p.delayingGesture(at: 3.05) && p.delayingGesture(at: 3.1))
         expect(&p, idle, .draw)
+        p.notePendingGesture(at: 4)
+        precondition(!p.delayingGesture(at: 5))
         let first = p.request(interactiveAt: 10)!
         precondition(!p.delayingGesture(at: 10.074) && !p.delayingGesture(at: 9))
         precondition(p.request(interactiveAt: 10.07) == nil && p.joinCurrentFrame())
@@ -192,6 +202,7 @@ import Foundation
         expect(&p, first, .discard, stillBusy: true)
         precondition(!p.delayingGesture(at: 12.05) && p.delayingGesture(at: 12.2))
         p.invalidate()
+        p.notePendingGesture(at: 12.3)
         precondition(!p.delayingGesture(at: 13))
         expect(&p, retry, .discard)
         let bad = p.request(interactiveAt: .nan)!

@@ -57,6 +57,41 @@ for h in Int16(20)...100 {
 }
 print("PASS height and sRGB channel mixing for political ink", cases)
 """
+from check_map_render import symbol
+motion = render("MapRenderer.swift").replace("private ", "")
+swift += "\ntypealias CFTimeInterval = Double\n" + symbol(motion, "struct TrajectoryClock {")
+swift += "\nstruct Track {\n" + "\n".join(symbol(motion, key) for key in (
+    "struct TrajectorySample {", "static func pruneTrajectory(", "func sampleTrajectory("))
+swift += """
+}
+var clock = TrajectoryClock()
+var then: Double = -1
+for i in 0..<1200 {
+    let frame = Double(i)/60
+    let delay: Double = i % 60 < 30 ? 0.06 : 0.28
+    let t = clock.advance(frame,delay:delay)
+    precondition(t >= then && t <= frame)
+    if i > 0 { precondition(t-then < 0.021) }
+    precondition(clock.advance(frame - 0.003, delay: delay) == t)
+    then = t
+}
+var history = (0...24).map { Track.TrajectorySample(t:Double($0)/120,pos:SIMD2(Float($0),0)) }
+Track.pruneTrajectory(&history, sampledThrough:0.04)
+precondition(history.first!.t < 0.04 && history.count > 15 && history.last!.pos.x == 24)
+let bends: [Track.TrajectorySample] = [
+    .init(t:0,pos:[0,0]), .init(t:1,pos:[10,7]), .init(t:2,pos:[20,7]), .init(t:3,pos:[30,-2]),
+    .init(t:4,pos:[15,-2])]
+let track = Track()
+for k in 0..<4000 {
+    let i = k / 1000
+    let p = track.sampleTrajectory(bends,at:Double(k)/1000).pos
+    for axis in 0...1 {
+        let a = bends[i].pos[axis], b = bends[i+1].pos[axis]
+        precondition(p[axis] >= min(a,b)-0.00001 && p[axis] <= max(a,b)+0.00001)
+    }
+}
+print("PASS 1200 jitter changes, burst history, 4000 turn/stop/reverse samples")
+"""
 # Compare the two closed intervals where paper texture is provably irrelevant.
 assert "abs(k.noise) * 1.141" in ink and "max(soft,1.0/4.2)" in ink
 outside = inside = 0

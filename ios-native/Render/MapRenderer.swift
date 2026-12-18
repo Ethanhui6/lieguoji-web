@@ -1620,6 +1620,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         legTo.removeAll(keepingCapacity: false)
         legLead.removeAll(keepingCapacity: false)
         trajectories.removeAll(keepingCapacity: false)
+        trajectoryClock = TrajectoryClock()
         smoothSpread.removeAll(keepingCapacity: false)
         nextSmoothSpread.removeAll(keepingCapacity: false)
         arrowMeshScratch.removeAll(keepingCapacity: false)
@@ -2675,6 +2676,32 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var deathDelays: [String: Double] = [:]
     private var routePoints: [SIMD2<Float>] = []
     /// v14.0.0：每军 4 点时间戳轨迹环 + Render-Behind Fritsch-Carlson 单调三次 Hermite 插值 + 平滑航向/散开阻尼 + 稳定 FNV1a 动画相位种子！
+    // One playout clock for presentation, route handoff and hit testing.
+    // Jitter estimates can move in either direction, the sampled time cannot.
+    struct TrajectoryClock {
+        private(set) var frame: Double?
+        private(set) var sample: Double = 0
+
+        func time(_ now: Double, delay: Double) -> Double {
+            guard now.isFinite else { return sample }
+            let target = now - min(0.30, max(0, delay))
+            guard let frame else { return target }
+            let elapsed = max(0, now - frame)
+            if elapsed > 0.65 { return max(sample, target) }
+            return min(now < frame ? sample : now,
+                       min(sample + elapsed*1.22, max(sample + elapsed*0.46, target)))
+        }
+
+        mutating func advance(_ now: Double, delay: Double) -> Double {
+            let t = time(now, delay: delay)
+            if now.isFinite, now > (frame ?? -.infinity) {
+                frame = now
+                sample = t
+            }
+            return t
+        }
+    }
+    private var trajectoryClock = TrajectoryClock()
     private struct TrajectorySample {
         let t: CFTimeInterval
         let pos: SIMD2<Float>
@@ -2857,7 +2884,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return phase
     }
 
-    /// Fritsch-Carlson 单调三次 Hermite 轨迹采样：C¹ 速度连续、绝对无超调、无折返回弹！
+    // Keep the active segment and its preceding tangent during packet bursts.
+    // Four samples at 60 Hz span only 50 ms; presentation may lag by 280 ms.
+    private static func pruneTrajectory(_ ring: inout [TrajectorySample], sampledThrough t: Double) {
+        var drop = max(0, ring.count - 48)
+        while drop+3 < ring.count && ring[drop+2].t <= t { drop += 1 }
+        if drop > 0 { ring.removeFirst(drop) }
+    }
+
+    /// A turn can have positive vector dot product but an opposite component.
+    /// Limit each component separately to keep an axial stop exactly still.
     private func sampleTrajectory(_ samples: [TrajectorySample], at evalT: CFTimeInterval) -> (pos: SIMD2<Float>, vel: SIMD2<Float>, moving: Bool) {
         guard let first = samples.first, let last = samples.last else { return (.zero, .zero, false) }
         if samples.count == 1 || evalT <= first.t {
@@ -2892,11 +2928,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if la < 1e-4 || lb < 1e-4 { return .zero }
                 let cosAng = (a.x * b.x + a.y * b.y) / (la * lb)
                 if cosAng < -0.2 { return .zero }
-                var avg = (a + b) * 0.5
-                let avgLen = (avg.x * avg.x + avg.y * avg.y).squareRoot()
-                let cap = min(la, lb) * 1.35
-                if avgLen > cap && avgLen > 1e-5 { avg *= cap / avgLen }
-                return avg
+                func slope(_ x: Float, _ y: Float) -> Float {
+                    guard (x > 0 && y > 0) || (x < 0 && y < 0) else { return 0 }
+                    let cap = min(abs(x),abs(y)) * 1.35
+                    return min(cap,max(-cap,0.5*(x+y)))
+                }
+                return SIMD2(slope(a.x,b.x), slope(a.y,b.y))
             case (let a?, nil): return a * 0.85
             case (nil, let b?): return b * 0.85
             case (nil, nil): return .zero
@@ -2949,8 +2986,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return pm.sample(atDist: pm.localDist).pos
         }
         if !s.key.isEmpty, let samples = trajectories[s.key] {
-            if s.unit == "Merchant" { return sampleLinear(samples, at: now - renderDelay) }
-            return sampleTrajectory(samples, at: now - renderDelay).pos
+            if s.unit == "Merchant" { return sampleLinear(samples, at: trajectoryClock.time(now, delay: renderDelay)) }
+            return sampleTrajectory(samples, at: trajectoryClock.time(now, delay: renderDelay)).pos
         }
         return (s.x.isFinite && s.y.isFinite) ? SIMD2(s.x, s.y) : .zero
     }
@@ -3001,7 +3038,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return cachedPlacedSprites
             }
         }
-        let evalT = now - renderDelay
+        let evalT = trajectoryClock.time(now, delay: renderDelay)
         let result = armySprites.map { s -> (sprite: ArmySprite, x: Float, y: Float) in
             if let walk = cityMarches[s.key] { return (s, walk.position.x, walk.position.y) }
             if let tail = arriving[s.key] {
@@ -3107,7 +3144,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             nextPaths.reserveCapacity(min(sprites.count, 160))
             var fading = Set<String>()
             var from = [String: SIMD2<Float>](), to = [String: SIMD2<Float>]()
-            let evalTNow = now - renderDelay
+            if snap { trajectoryClock = TrajectoryClock() }
+            let evalTNow = trajectoryClock.time(now, delay: renderDelay)
 
             settlementDependencies.beginRoster()
             for s in sprites where !s.key.isEmpty {
@@ -3220,7 +3258,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 if let sx = s.startX, let sy = s.startY, sx.isFinite, sy.isFinite {
                     let origin = SIMD2(sx, sy)
-                    nextTraj[s.key] = [TrajectorySample(t: now - renderDelay, pos: origin), TrajectorySample(t: now, pos: target)]
+                    nextTraj[s.key] = [TrajectorySample(t: evalTNow, pos: origin), TrajectorySample(t: now, pos: target)]
                     from[s.key] = origin; to[s.key] = target
                     continue
                 }
@@ -3272,7 +3310,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 ring[ring.count - 1] = TrajectorySample(t: last.t + 0.001, pos: target)
                             } else {
                                 ring.append(TrajectorySample(t: now, pos: target))
-                                if ring.count > 4 { ring.removeFirst(ring.count - 4) }
+                                Self.pruneTrajectory(&ring, sampledThrough: trajectoryClock.frame == nil ? evalTNow : trajectoryClock.sample)
                             }
                         }
                     }
@@ -3293,7 +3331,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             var gone = [ArmySprite]()
             if !snap && !portraitOverview.compactUnits && simDaysPerSecond <= 20.0 {
                 let keys = Set(sprites.lazy.map(\.key))
-                let evalT = now - renderDelay
+                let evalT = trajectoryClock.time(now, delay: renderDelay)
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
                     guard !sprites.contains(where: { $0.passenger == s.key }) else { continue }
                     var g = s
@@ -3579,7 +3617,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if frameNow.isFinite && frameNow > lastEvalFrameTime { lastEvalFrameTime = frameNow }
         let dampFactor = Float(1.0 - exp(-dt * 12.0))
         let gaitDamping = marchInterval == dt ? dampFactor : Float(1.0 - exp(-marchInterval * 12.0))
-        let evalT = frameNow - renderDelay
+        let evalT = trajectoryClock.advance(frameNow, delay: renderDelay)
 
         // 双向限斜率流速平滑：单日推演偶发尖刺不再引起全图军队集体急刹再猛冲。
         let rawRate = (simDaysPerSecond.isFinite && simDaysPerSecond > 0) ? simDaysPerSecond : 0.0

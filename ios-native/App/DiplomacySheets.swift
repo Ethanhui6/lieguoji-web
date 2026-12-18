@@ -143,6 +143,8 @@ struct DiplomacySheet: View {
     @State private var pairInfoKey: PairInfoKey? = nil
     @State private var pairRefreshNonce = 0
     @State private var pendingAction: UUID?
+    @State private var draft: EnvoyTerms?
+    @State private var warReview: EnvoyTerms?
 
     private struct WorldKey: Equatable {
         let id: UUID
@@ -216,6 +218,8 @@ struct DiplomacySheet: View {
 
     private func resetForWorldChange(alive: [Int]) {
         pendingAction = nil
+        draft = nil
+        warReview = nil
         pickingRole = nil
         pairInfo = nil
         pairInfoKey = nil
@@ -291,6 +295,7 @@ struct DiplomacySheet: View {
                         DiplomacyBoard(
                             model: model, map: map, state: state, nation: pair.source,
                             fly: fly, openNation: openNation, openWars: openWars, openChronicle: openChronicle,
+                            review: { draft = $0 },
                             onSwitchNation: alive.count > 1 ? { pickingRole = .board } : nil
                         )
                     } else if tab == "actions" {
@@ -311,6 +316,8 @@ struct DiplomacySheet: View {
                 }
                 .onChange(of: pair) { _, next in
                     pendingAction = nil
+                    draft = nil
+                    warReview = nil
                     if pairInfoKey?.nation != next.source {
                         pairInfo = nil
                         pairInfoKey = nil
@@ -318,6 +325,8 @@ struct DiplomacySheet: View {
                 }
                 .onChange(of: tab) { _, _ in
                     pendingAction = nil
+                    draft = nil
+                    warReview = nil
                 }
                 .onChange(of: worldKey) { _, _ in
                     resetForWorldChange(alive: alive)
@@ -339,6 +348,30 @@ struct DiplomacySheet: View {
                 guard livePair.source == key.nation else { return }
                 pairInfo = fetched
                 pairInfoKey = fetched == nil ? nil : key
+            }
+            .sheet(item: $draft) { terms in
+                EnvoyReview(model: model, terms: terms, selected: $draft, say: { message in
+                    pairRefreshNonce &+= 1
+                    say(message)
+                })
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationBackground { MemorialPaper() }
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+            }
+            .sheet(item: $warReview) { terms in
+                WarCompareSheet(model: model, attacker: terms.source, defender: terms.target, onConfirm: {
+                    guard warReview?.id == terms.id, terms.world == model.worldID,
+                          terms.epoch == model.worldEpoch, let live = model.state,
+                          live.nations.indices.contains(terms.source), live.nations.indices.contains(terms.target),
+                          live.nations[terms.source].id == terms.sourceID,
+                          live.nations[terms.target].id == terms.targetID else { return }
+                    warReview = nil
+                    runWarAction(EnvoyPair(source: terms.source, target: terms.target),
+                                 in: WorldKey(id: terms.world, epoch: terms.epoch), declareWar: true)
+                }, onCancel: { warReview = nil })
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationBackground { MemorialPaper() }
+                .presentationCornerRadius(Theme.Control.cornerSheet)
             }
             .sheet(item: $pickingRole) { role in
                 nationPickerSheet(role: role, map: map, state: state, alive: alive, pair: pair)
@@ -410,11 +443,14 @@ struct DiplomacySheet: View {
                             Spacer()
                         }
                         Button {
-                            runWarAction(pair, in: world, declareWar: !atWar)
+                            let request = EnvoyTerms(world: world.id, epoch: world.epoch,
+                                                     source: src, target: dst, kind: atWar ? "peace" : "war",
+                                                     sourceID: state.nations[src].id, targetID: state.nations[dst].id)
+                            if atWar { draft = request } else { warReview = request }
                         } label: {
                             HStack(spacing: 5) {
                                 InkIcon(glyph: atWar ? .peace : .war, size: 14, weight: 1.85)
-                                Text(busy ? "正在遣使" : atWar ? "立即议和" : "立即宣战")
+                                Text(busy ? "正在遣使" : atWar ? "议和条件" : "战前评估")
                             }
                             .font(Theme.label).foregroundStyle(busy ? Theme.ink2 : Theme.onSemanticFill)
                             .padding(.horizontal, 14).frame(minHeight: 36)
@@ -433,7 +469,8 @@ struct DiplomacySheet: View {
 
         if validPair {
             SectionLabel("条约、联姻与博弈")
-            DiplomaticActions(model: model, source: src, target: dst, say: say)
+            DiplomaticActions(model: model, source: src, target: dst, info: activeInfo,
+                              atWar: atWar, busy: busy, review: { draft = $0 })
                 .id("\(model.worldID)-\(model.worldEpoch)-\(src)-\(dst)")
                 .padding(.horizontal, Theme.Layout.pageInset)
         }

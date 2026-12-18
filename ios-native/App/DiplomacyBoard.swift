@@ -11,6 +11,7 @@ struct DiplomacyBoard: View {
     let openNation: (Int) -> Void
     let openWars: () -> Void
     let openChronicle: (Int) -> Void
+    let review: (EnvoyTerms) -> Void
     var onSwitchNation: (() -> Void)? = nil
 
     private enum RelationFilter: String, CaseIterable {
@@ -486,26 +487,13 @@ struct DiplomacyBoard: View {
                             openWars: openWars,
                             openChronicle: { openChronicle(r.id) },
                             onAction: { actionKind in
-                                switch actionKind {
-                                case "peace": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))议和停战") { await model.makePeace(scope.nation, r.id) }
-                                case "war":
-                                    guard !busy else { return }
-                                    guard targetsAlive([r.id], in: scope) else {
-                                        if isScopeCurrent(scope) {
-                                            flash = "所选国家状态已变动，请核对最新邦交"
-                                            GameFeel.shared.notify(.error)
-                                        }
-                                        return
-                                    }
+                                guard !busy, targetsAlive([r.id], in: scope) else { return }
+                                if actionKind == "war" {
                                     warConfirmTarget = r.id
-                                case "alliance": runQuick(scope: scope, targets: [r.id], fallback: "已邀\(name(r.id))缔结同盟") { await model.alliance(scope.nation, with: r.id) }
-                                case "marriage": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结王室联姻") { await model.treaty(scope.nation, r.id, years: 10, kind: "marriage") }
-                                case "gift": runQuick(scope: scope, targets: [r.id], fallback: "已遣使赠予\(name(r.id)) 200 金") { await model.gift(scope.nation, to: r.id, gold: 200) }
-                                case "trade": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))签署通商协定") { await model.treaty(scope.nation, r.id, years: 10, kind: "trade") }
-                                case "defense": runQuick(scope: scope, targets: [r.id], fallback: "已与\(name(r.id))缔结共同防御条约") { await model.treaty(scope.nation, r.id, years: 10, kind: "defense") }
-                                case "ultimatum": runQuick(scope: scope, targets: [r.id], fallback: "已向\(name(r.id))发出最后通牒") { await model.sendUltimatum(scope.nation, to: r.id, demand: "tribute") }
-                                case "covert": runQuick(scope: scope, targets: [r.id], fallback: "已派密使资助\(name(r.id))反对派") { await model.covertAction(scope.nation, target: r.id, kind: "fundRebels") }
-                                default: break
+                                } else {
+                                    review(EnvoyTerms(world: scope.world, epoch: scope.epoch,
+                                                      source: scope.nation, target: r.id, kind: actionKind,
+                                                      sourceID: state.nations[scope.nation].id, targetID: state.nations[r.id].id))
                                 }
                             }
                         )
@@ -745,13 +733,13 @@ private struct RelationRow: View {
                     if relation.atWar {
                         if typeSize >= .xxLarge {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 6) {
-                                quickDipBtn("立即议和", color: Theme.jade) { onAction("peace") }
+                                quickDipBtn("商议停战", color: Theme.jade) { onAction("peace") }
                                 quickDipBtn("查看战局", color: Theme.seal) { openWars() }
                                 quickDipBtn("本国纪事", color: Theme.ink2) { openChronicle() }
                             }
                         } else {
                             HStack(spacing: 7) {
-                                quickDipBtn("立即议和", color: Theme.jade) { onAction("peace") }
+                                quickDipBtn("商议停战", color: Theme.jade) { onAction("peace") }
                                 quickDipBtn("查看战局", color: Theme.seal) { openWars() }
                                 quickDipBtn("本国纪事", color: Theme.ink2) { openChronicle() }
                             }

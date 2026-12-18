@@ -108,6 +108,28 @@ for retreat in range(101):
             inside += 1
 assert outside and inside
 print("PASS ink noise bounds", outside, inside)
+swift += "\n" + render("FormationCandidates.swift") + """
+var candidates = FormationCandidates()
+var positions = [SIMD2<Float>]()
+for i in 0..<4000 { positions.append(SIMD2(Float(i%100),Float(i/100))) }
+var retained = 0
+for camera in 0...99 {
+    let r = CGRect(x: camera-5, y: 10, width: 10, height: 12)
+    let keep: (Int)->Bool = { $0 == 0 || $0 == 3999 || $0 == 219 }
+    candidates.prepare(positions, rect:r, keep:keep)
+    let expected = positions.indices.filter { i in
+        let p = positions[i]
+        return keep(i) || (p.x >= Float(r.minX) && p.x <= Float(r.maxX) && p.y >= 10 && p.y <= 22)
+    }
+    precondition(Array(candidates) == expected)
+    retained += candidates.count
+}
+candidates.prepare(positions,rect:.null) { _ in false }
+precondition(Array(candidates) == Array(positions.indices))
+candidates.prepare([],rect:.null) { _ in true }
+precondition(candidates.isEmpty)
+print("PASS formation pan, protected IDs, full view and empty roster", retained, "of 400000")
+"""
 with tempfile.TemporaryDirectory(prefix="chart-") as tmp:
     main = Path(tmp)/"main.swift"
     out = Path(tmp)/("map.exe" if os.name == "nt" else "map")

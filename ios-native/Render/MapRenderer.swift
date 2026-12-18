@@ -1630,6 +1630,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scratchClusterHead.removeAll(keepingCapacity: false)
         scratchClusterNext.removeAll(keepingCapacity: false)
         scratchClusterScratch.removeAll(keepingCapacity: false)
+        formationCandidates = FormationCandidates()
         culledWorldRect = .null
         invalidateSettlements()
         pathMotions.removeAll(keepingCapacity: false)
@@ -2631,6 +2632,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var scratchClusterHead: [Int64: Int] = [:]
     private var scratchClusterNext: [Int] = []
     private var scratchClusterScratch: [Int] = []
+    private var formationCandidates = FormationCandidates()
     /// v42.0.6：每军团静态渲染元数据预索引缓存（仅在兵团列表/时代/图集变化时重建，120Hz 行军/交战帧循环零字符串开关、零样式查表、零稳定种子哈希）。
     private struct SpriteStaticMeta {
         let isGhost: Bool
@@ -3796,15 +3798,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinX = Float(cullRect.minX), cullMaxX = Float(cullRect.maxX)
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
+        // Position/arrival/gate clocks above still advance for every unit.
+        // Reuse the padded visible set for the presentation passes only.
+        formationCandidates.prepare(evaluatedPos, rect: cullRect) { i in
+            sprites[i].selected || sprites[i].fighting || sprites[i].crossing
+        }
+        let candidates = formationCandidates
         compactArmies = usesCompactArmies
         if markerGroups.scale > 0 {
-            for i in armySprites.indices {
+            for i in candidates where i < armySprites.count {
                 let a = sprites[i]
                 guard a.army > -100_000, a.nation >= 0, !a.key.isEmpty, !metaList[i].isGhost,
                       !a.selected, !a.manual, !a.watched, !a.fighting, !a.retreating,
                       !a.crossing, !a.reorganizing, a.siege == nil, a.army < 0 || a.banner == 0 else { continue }
                 let e = evaluatedPos[i]
-                if !cullRect.isNull && (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) { continue }
                 markerGroups.add(i, nation: a.nation, naval: a.army < 0, position: e)
             }
             let icon = Self.iconPoints(markerGroups.scale, iconScale: Double(iconScale)) * regionalIconFactor
@@ -3819,7 +3826,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scratchTargetSpreadVec = [SIMD2<Float>](repeating: .zero, count: sprites.count)
             scratchSpreadVec = [SIMD2<Float>](repeating: .zero, count: sprites.count)
         } else {
-            for i in 0..<sprites.count {
+            for i in candidates {
                 scratchTargetSpreadVec[i] = .zero
                 scratchSpreadVec[i] = .zero
             }
@@ -3833,7 +3840,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             // Only the entries linked from this frame's empty head table are
             // visited. Every link is assigned on insertion, including -1.
-            for i in 0..<sprites.count {
+            for i in candidates {
                 let a = sprites[i]
                 if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) || markerGroups.hidden.contains(i) { continue }
                 let e = evaluatedPos[i]
@@ -3885,7 +3892,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             gangwayBasis = camera.basis
             gangwayScale = camera.scale
             let points = mapIconPoints
-            for i in 0..<sprites.count where sprites[i].crossing {
+            for i in candidates where sprites[i].crossing {
                 let a = sprites[i]
                 if let transfer = gangways[a.key] {
                     scratchTargetSpreadVec[i] = transfer.offset(at: evaluatedPos[i], camera: camera,
@@ -3900,7 +3907,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let hadSmoothSpread = !smoothSpread.isEmpty
         nextSmoothSpread.removeAll(keepingCapacity: true)
         if hadSmoothSpread { nextSmoothSpread.reserveCapacity(smoothSpread.count) }
-        for i in 0..<sprites.count {
+        for i in candidates {
             let a = sprites[i]
             if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) { continue }
             let tgt = scratchTargetSpreadVec[i]
@@ -3928,7 +3935,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let invLegLen = 1.0 / max(0.05, legLength)
         let baseIconScale = iconSize * iconScale
 
-        for idx in 0..<sprites.count {
+        for idx in candidates {
             let a = sprites[idx]
             let m = metaList[idx]
             let isGhost = m.isGhost

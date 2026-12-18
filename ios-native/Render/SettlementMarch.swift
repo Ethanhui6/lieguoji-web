@@ -75,6 +75,7 @@ struct SettlementMarch {
     private(set) var gate: CityGate
     private(set) var progress: Float
     private(set) var exiting = false
+    private var departureProgress: Float = 1
     private(set) var position: Point
     private(set) var pending = false
     private var lastFrame: Double
@@ -176,19 +177,23 @@ struct SettlementMarch {
                 gate = abs(first.x) > abs(first.y) ? (first.x > 0 ? .east : .west)
                                                   : (first.y > 0 ? .south : .north)
             }
+            departureProgress = progress
             exiting = true
             pending = false
         }
         let street = Street(gate: gate, palace: site.shape == 3, medium: site.medium)
         let end = street.apron
         let edge = max(abs(end.x), abs(end.y))
-        progress = min(progress, max(0, 1 - distance / edge))
+        // A half-entered column starts retracing immediately. Subtracting
+        // from a full street first used to hold it still until the raw march
+        // had covered the unvisited half of that street.
+        progress = min(progress, departureProgress * max(0, 1 - distance / edge))
         if progress > 0 {
             position = site.center + street.local(progress) * site.factor
         } else {
             let t = min(1, max(0, (distance - edge) / 2))
             let outside = site.center + end * site.factor
-            position = outside + (raw - outside) * t
+            position = outside + (raw - outside) * (t * t * (3 - 2 * t))
             if t >= 1 { return false }
         }
         return true

@@ -3895,6 +3895,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+        let calmCombat = display.reducedMapFX == true || UIAccessibility.isReduceMotionEnabled
+        let snapFormation = calmCombat || rawRate <= 0.001
         let hadSmoothSpread = !smoothSpread.isEmpty
         nextSmoothSpread.removeAll(keepingCapacity: true)
         if hadSmoothSpread { nextSmoothSpread.reserveCapacity(smoothSpread.count) }
@@ -3903,8 +3905,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) { continue }
             let tgt = scratchTargetSpreadVec[i]
             if !hadSmoothSpread && tgt == .zero { continue }
-            let cur = hadSmoothSpread ? (smoothSpread[a.key] ?? tgt) : tgt
-            let blended = a.crossing || a.siege != nil ? tgt : cur + (tgt - cur) * dampFactor
+            let blended = MarchFrame.separate(previous: hadSmoothSpread ? smoothSpread[a.key] : nil,
+                                              destination: tgt, weight: gaitDamping,
+                                              immediate: snapFormation || a.crossing || a.siege != nil)
             if (blended.x * blended.x + blended.y * blended.y) > 1e-5 {
                 scratchSpreadVec[i] = blended
                 nextSmoothSpread[a.key] = blended
@@ -3916,7 +3919,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
         lastEvaluatedSprites.reserveCapacity(sprites.count)
         let drawingInk = allowsMarchInk
-        let calmCombat = display.reducedMapFX == true || UIAccessibility.isReduceMotionEnabled
         let inkScale = Float(max(0.001, camera.scale))
         let hasCityMarches = !cityMarches.isEmpty
         let hasPierOffsets = !pierOffsets.isEmpty

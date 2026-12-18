@@ -6,6 +6,15 @@ import Foundation
 enum MarchFrame {
     static let step = 1.0 / 30
 
+    // Missing from the sparse offset table means centred on the actual
+    // formation. Start a newly split stack there instead of jumping outward.
+    static func separate(previous: SIMD2<Float>?, destination: SIMD2<Float>,
+                         weight: Float, immediate: Bool) -> SIMD2<Float> {
+        if immediate { return destination }
+        let origin = previous ?? .zero
+        return origin + (destination - origin) * weight
+    }
+
     static func elapsed(_ wall: Double) -> Double {
         guard wall.isFinite, wall > 0 else { return 0 }
         if wall <= 0.08 { return wall }

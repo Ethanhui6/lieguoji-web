@@ -621,6 +621,33 @@ func testMarchCadence() {
     func onRoad(_ p: P) -> Bool {
         p.y == 0 || p.x == 1.25 || p.y == 2.75 || p.x == 8
     }
+    var leaving = SettlementMarch(site: site, nation: 1, gate: .north, arrived: false, now: 0)
+    for i in 1...15 {
+        leaving.enter(site: site,raw: .zero,arrived: true,closingTail: false,
+                      now: Double(i)/60,playing: true,reduced: false)
+    }
+    let inside = leaving.progress
+    precondition(inside > 0.2 && inside < 0.5)
+    precondition(leaving.leave(site: site, raw: .zero, waypoints: [P(1,0)]))
+    precondition(leaving.progress == inside && leaving.gate == .north)
+    for i in 1...40 {
+        let before = leaving.progress
+        let d = 0.1 * Float(i)
+        precondition(leaving.leave(site: site, raw: P(0,-d*site.factor), waypoints: [P(1,0)]))
+        precondition(leaving.progress < before && leaving.progress >= 0)
+        let offset = leaving.position - (site.center + street.local(leaving.progress)*site.factor)
+        precondition(hypot(offset.x,offset.y) < 0.0001)
+    }
+    for fps in [15,24,30,60,120] {
+        let weight = Float(1 - exp(-12 / Double(fps)))
+        var spread: P? = nil
+        for i in 1...fps {
+            spread = MarchFrame.separate(previous: spread,destination: P(1,-1),weight: weight,immediate: false)
+            precondition(abs(spread!.x - Float(1-exp(-12*Double(i)/Double(fps)))) < 0.00001)
+        }
+        precondition(MarchFrame.separate(previous: spread,destination: .zero,weight: weight,immediate: true) == .zero)
+    }
+    print("PASS interrupted gate approach and newly separated stack, five cadences")
     var reference: (rate: Double, travel: Double, coast: Float)?
     for fps in [120, 60, 30, 24, 15] {
         let dt = 1.0 / Double(fps)

@@ -335,6 +335,7 @@ struct GameView: View {
                 model: model,
                 controller: controller,
                 size: geo.size,
+                safeInsets: geo.safeAreaInsets,
                 landscape: landscape,
                 barHeight: barHeight,
                 chromeIn: chromeIn,
@@ -839,6 +840,7 @@ private struct GameRootStage: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let size: CGSize
+    let safeInsets: EdgeInsets
     let landscape: Bool
     let barHeight: CGFloat
     let chromeIn: Bool
@@ -874,6 +876,10 @@ private struct GameRootStage: View {
     private var trailSafe: CGFloat { panelW > 0 ? (panelW + 20) : 12 }
     private var leadSafe: CGFloat { landscape ? 62 : 12 }
     private var hiddenByMode: Bool { wallpaper || model.replayActive }
+    private var mapInsets: MapHUDLayout.Insets {
+        .init(top: safeInsets.top, bottom: safeInsets.bottom, leading: safeInsets.leading,
+              trailing: safeInsets.trailing, sidebar: panelW > 0 ? trailSafe : 0, rail: landscape)
+    }
 
     var body: some View {
         GameHudCanvas(
@@ -903,6 +909,10 @@ private struct GameRootStage: View {
             onEntered: onEntered,
             onTourShow: onTourShow
         )
+        .onChange(of: mapInsets, initial: true) { _, insets in
+            controller.labelHUD.insets = insets
+            GameMapNotice.refresh(controller)
+        }
         .overlay(alignment: .trailing) {
             GameSidePanelOverlay(
                 model: model,
@@ -937,6 +947,7 @@ private struct GameRootStage: View {
         .onChange(of: model.replayActive) { _, active in if active { radialWheel = nil } }
         .overlay(alignment: .bottom) {
             GameToastOverlay(
+                controller: controller,
                 toast: radialWheel == nil ? toast : nil,
                 toastSerial: toastSerial,
                 landscape: landscape,
@@ -1004,7 +1015,7 @@ private struct GameHudCanvas: View {
                     hudVisible: hudVisible,
                     hiddenByMode: hiddenByMode,
                     leadSafe: leadSafe,
-                    trailSafe: 12,
+                    trailSafe: trailSafe,
                     panel: panel,
                     viewsOpen: $viewsOpen,
                     cleanMap: $cleanMap,
@@ -1072,6 +1083,7 @@ private struct GameHudCanvas: View {
                 )
                 .onGeometryChange(for: CGFloat.self) { MapHUDLayout.measured($0.size.height) } action: { height in
                     controller.labelHUD.bottom = height
+                    GameMapNotice.refresh(controller)
                 }
             }
             .overlay(alignment: .leading) {
@@ -1124,7 +1136,7 @@ private struct GameHudCanvas: View {
                     viewsOpen: $viewsOpen,
                     landscape: landscape,
                     barHeight: barHeight,
-                    trailSafe: 12,
+                    trailSafe: trailSafe,
                     hideSwitcher: hiddenByMode || !hudVisible
                 )
             }
@@ -1199,11 +1211,21 @@ private struct GameViewSwitcherOverlay: View {
                     .ignoresSafeArea()
                     .onTapGesture { withAnimation(reduceMotion ? GiltMotion.fade : Motion.popupClose) { viewsOpen = false } }
             }
-            MapViewSwitcher(mode: $model.mapView, open: $viewsOpen, controller: controller, model: model)
-                .opacity(hideSwitcher ? 0 : 1)
-                .allowsHitTesting(viewsOpen && !hideSwitcher)
-                .padding(.top, barHeight + (landscape ? 10 : 12))
-                .padding(.trailing, trailSafe)
+            let switcher = MapViewSwitcher(mode: $model.mapView, open: $viewsOpen, controller: controller, model: model)
+            // A six-icon row can exceed the remaining map width beside a wide
+            // drawer. Keep its regular tap targets and scroll only when needed.
+            ViewThatFits(in: .horizontal) {
+                switcher
+                ScrollView(.horizontal) { switcher }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            .opacity(hideSwitcher ? 0 : 1)
+            .allowsHitTesting(viewsOpen && !hideSwitcher)
+            .accessibilityHidden(!viewsOpen || hideSwitcher)
+            .padding(.top, barHeight + (landscape ? 10 : 12))
+            .padding(.leading, landscape ? 62 : 12)
+            .padding(.trailing, trailSafe)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
@@ -1211,6 +1233,7 @@ private struct GameViewSwitcherOverlay: View {
 
 private struct GameToastOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let controller: MapController
     let toast: String?
     let toastSerial: Int
     let landscape: Bool
@@ -1223,6 +1246,7 @@ private struct GameToastOverlay: View {
         if let toast {
             BrassDynamicPillToast(message: toast, accent: GiltTokens.Palette.amber, onDismiss: onDismiss)
                 .frame(maxWidth: 360)
+                .modifier(GameMapNotice(controller: controller, kind: .toast))
                 .padding(.leading, landscape ? 64 : 20)
                 .padding(.trailing, landscape && hasPanel ? (panelWidth + 18) : 20)
                 .padding(.bottom, landscape ? (hasMicroDock ? 116 : 48) : (hasMicroDock ? 174 : 76))
@@ -1927,6 +1951,7 @@ private struct GameLifecycleModifier: ViewModifier {
 
     private func teardownMapHandlers() {
         radialWheel = nil
+        controller.onMapBrowsing = nil
         controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         controller.onMapTap = nil
         controller.onGroupTarget = nil
@@ -1942,7 +1967,10 @@ private struct GameLifecycleModifier: ViewModifier {
     private func installMapHandlers() {
         CrashBreadcrumb.mark("play.hudReady")
         controller.drifting = false
-        controller.onMapBrowsing = nil
+        controller.onMapBrowsing = { [weak controller] moving in
+            guard !moving, let controller else { return }
+            GameMapNotice.refresh(controller)
+        }
         controller.onMapTap = { isSea in
             if weatherDrawerOpen { withAnimation(reduceMotion ? GiltMotion.fade : Motion.tap) { weatherDrawerOpen = false } }
             if viewsOpen { withAnimation(reduceMotion ? GiltMotion.fade : Motion.popupClose) { viewsOpen = false } }

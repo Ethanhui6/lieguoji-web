@@ -8,6 +8,18 @@ struct MapHUDLayout: Equatable {
     var mode: Mode = .visible
     var top: CGFloat = 0
     var bottom: CGFloat = 0
+    // The Metal map fills the glass. SwiftUI measures the bars *inside* the
+    // safe area. Keep the two separate so opening a panel never moves the lens.
+    struct Insets: Equatable {
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+        var sidebar: CGFloat = 0
+        var rail: Bool?
+    }
+    var insets = Insets()
+    var dockLift: CGFloat = 0
     var visible: Bool { mode == .visible }
 
     static func measured(_ extent: CGFloat) -> CGFloat {
@@ -78,19 +90,24 @@ struct MapAnnotationLayout {
         swap(&markers, &pending)
         masks.removeAll(keepingCapacity: true)
         let w = Float(size.width), h = Float(size.height)
-        let wide = w > h
-        let left: Float = hud && wide ? 62 : 0
-        let top: Float = hud ? max(wide ? 47 : 48, Float(next.top)) : 0
-        let standard: Float = hud && !wide ? (w < 364 ? 116 : 58) : 0
-        let bottom = max(standard, Float(next.bottom))
-        safe = .init(minX: left, maxX: w, minY: top, maxY: h - bottom)
+        let margins = next.insets
+        let wide = margins.rail ?? (w > h)
+        let left: Float = hud ? Float(margins.leading) + (wide ? 62 : 0) : 0
+        let right: Float = hud ? Float(margins.trailing + margins.sidebar) : 0
+        let top: Float = hud ? max(wide ? 47 : 48, Float(next.top)) + Float(margins.top) : 0
+        let standard: Float = hud && !wide ? (w - left - right < 364 ? 116 : 58) : 0
+        let bottom = next.mode == .hidden ? 0 : max(standard, Float(next.bottom)) +
+            (hud || next.bottom > 0 ? Float(margins.bottom + next.dockLift) : 0)
+        safe = .init(minX: left, maxX: w - right, minY: top, maxY: h - bottom)
         if top > 0 { masks.append(.init(minX: 0, maxX: w, minY: 0, maxY: top)) }
         if left > 0 { masks.append(.init(minX: 0, maxX: left, minY: 0, maxY: h)) }
+        if right > 0 { masks.append(.init(minX: w-right, maxX: w, minY: 0, maxY: h)) }
         if bottom > 0 { masks.append(.init(minX: 0, maxX: w, minY: h-bottom, maxY: h)) }
         occupied.clear()
         if next.mode == .expandOnly {
             // The rest of the top edge is available in clean-map mode.
-            let expand = Box(minX: max(0, w - 94), maxX: w, minY: 0, maxY: 54)
+            let expand = Box(minX: max(0, w - Float(margins.trailing) - 94), maxX: w,
+                             minY: 0, maxY: Float(margins.top) + 54)
             masks.append(expand)
             occupied.insert(expand)
         }

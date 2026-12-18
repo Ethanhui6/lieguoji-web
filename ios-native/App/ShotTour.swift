@@ -52,6 +52,12 @@ enum ShotTour {
     static let on = ProcessInfo.processInfo.environment["LGJ_SHOT"] == "1"
     private static var dir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     @MainActor static var heldHeraldText: String?
+    // A view-only specimen for 04g. Never replace a live herald or its queue.
+    @MainActor @Observable final class ScrollCornerPreview {
+        var herald: GameModel.Herald?
+        @ObservationIgnored var mounted: UUID?
+    }
+    @MainActor static let scrollCornerPreview = ScrollCornerPreview()
     // Only the simulator tour opts into these panels. No generated orders or battles.
     @MainActor static var inspectionArmy: String?
     @MainActor static var receivedOrders: Int?
@@ -828,6 +834,19 @@ enum ShotTour {
             let y = min(312, vp.height * 0.40)
             let x = min(y, vp.width * 0.40)
             guard abs(corner.x - x) < 1, abs(corner.y - y) < 1 else { continue }
+            let preview = GameModel.Herald(kind: .peace, text: "两国议和，边境将士撤回各自驻地",
+                                           nations: [], dateText: "巡览演示")
+            scrollCornerPreview.herald = preview
+            defer {
+                if scrollCornerPreview.herald?.id == preview.id {
+                    scrollCornerPreview.herald = nil
+                    scrollCornerPreview.mounted = nil
+                }
+            }
+            await wait(0.35)
+            guard !Task.isCancelled, !finishingTour, world == model.worldID,
+                  scrollCornerPreview.mounted == preview.id, c.renderer?() === renderer,
+                  renderer.camera == camera, renderer.lastViewportSize == size else { return }
             _ = await requestShot("04g-scroll-corner", optional: true)
             return
         }

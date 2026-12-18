@@ -3,6 +3,75 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
+/// Re-evaluate only on placement, selection, layout changes or gesture release.
+/// There is no display link, SwiftUI timer or per-frame camera publication.
+struct GameMapNotice: ViewModifier {
+    let controller: MapController
+    let kind: MapNoticePlacement.Kind
+    @State private var anchor = CGRect.zero
+    @State private var shift = CGSize.zero
+    @State private var serial = 0
+
+    private static let reposition = Notification.Name("Lieguoji.mapNoticeReposition")
+    static func refresh(_ controller: MapController) {
+        NotificationCenter.default.post(name: reposition, object: controller)
+    }
+
+    private struct Request: Equatable {
+        let frame: CGRect
+        let serial: Int
+        let army: Int?
+        let fleet: Int?
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(shift)
+            // Measure the unshifted parent slot. Measuring the translated child
+            // instead would feed its new position back into the next layout.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor = $0 }
+            .onReceive(NotificationCenter.default.publisher(for: Self.reposition)) { note in
+                if note.object as? MapController === controller { serial &+= 1 }
+            }
+            .task(id: Request(frame: anchor, serial: serial, army: controller.selectedArmy, fleet: controller.selectedFleet)) {
+                guard !anchor.isEmpty else { return }
+                // Let the incoming projection and the dock's height reach the same
+                // frame. A pan can still be coasting after its recognizer ends.
+                try? await Task.sleep(nanoseconds: 32_000_000)
+                while !Task.isCancelled && controller.isInteracting {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                guard !Task.isCancelled, let renderer = controller.renderer?() else { return }
+                let vp = renderer.lastViewportSize
+                let map = CGSize(width: CGFloat(renderer.map.width), height: CGFloat(renderer.map.height))
+                let cam = renderer.camera
+                let roller = ScrollMountLayout.rollerWidth(
+                    chart: SIMD2(Float(map.width), Float(map.height)) * Float(cam.scale),
+                    viewport: SIMD2(Float(vp.width), Float(vp.height)))
+                let next = MapNoticePlacement.offset(
+                    kind: kind, anchor: anchor, viewport: vp, hud: controller.labelHUD,
+                    camera: cam, map: map, roller: CGFloat(roller), troops: renderer.scratchProjectedTroops,
+                    selected: { index in
+                        guard renderer.lastEvaluatedSprites.indices.contains(index) else { return false }
+                        let unit = renderer.lastEvaluatedSprites[index].sprite
+                        return unit.selected || (unit.army >= 0 && unit.army == controller.selectedArmy)
+                    },
+                    route: controller.route, previous: shift)
+                if next != shift { shift = next }
+                if kind == .dock && controller.labelHUD.dockLift != -next.height {
+                    controller.labelHUD.dockLift = -next.height
+                    Self.refresh(controller)
+                }
+            }
+            .onDisappear {
+                if kind == .dock && controller.labelHUD.dockLift != 0 {
+                    controller.labelHUD.dockLift = 0
+                    Self.refresh(controller)
+                }
+            }
+    }
+}
+
 struct GameTopChrome: View {
     let totalWidth: CGFloat
     @ObservedObject var model: GameModel
@@ -49,7 +118,9 @@ struct GameTopChrome: View {
                     landscape: landscape,
                     panel: panel,
                     barHeight: barHeight,
-                    trailInset: trailSafe,
+                    // The side panel starts below this row. Only the rows under
+                    // it share their width with the panel.
+                    trailInset: 12,
                     viewsOpen: $viewsOpen,
                     weatherDrawerOpen: $weatherDrawerOpen,
                     cloudPickerOpen: $cloudPickerOpen,
@@ -106,12 +177,15 @@ struct GameTopChrome: View {
                         model: model,
                         controller: controller,
                         barHeight: barHeight,
-                        leadInset: leadSafe,
-                        trailInset: trailSafe,
+                        leadInset: 0,
+                        trailInset: 0,
                         marchRetreat: marchRetreat,
                         rtsDefend: $rtsDefend,
                         say: say
                     )
+                    .modifier(GameMapNotice(controller: controller, kind: .news))
+                    .padding(.leading, leadSafe)
+                    .padding(.trailing, trailSafe)
                 } else if showWeatherDrawer {
                     GameWeatherOverflowBar(
                         model: model,
@@ -131,7 +205,8 @@ struct GameTopChrome: View {
             // Ephemeral herald/express news toasts float beneath persistent chrome without
             // mutating labelHUD.top so northern nation names never blink during war playback.
             if !hasPersistentOverlay {
-                if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
+                let preview = ShotTour.on ? ShotTour.scrollCornerPreview.herald : nil
+                if hudVisible, let express = model.expressEventToast, preview == nil, model.pendingHistoricalModal == nil {
                     HistoricalExpressBanner(
                         modal: express,
                         onTapOpen: {
@@ -143,19 +218,36 @@ struct GameTopChrome: View {
                             model.expressEventToast = nil
                         }
                     )
+                    .frame(maxWidth: 358)
+                    .modifier(GameMapNotice(controller: controller, kind: .news))
+                    .id(express.id)
                     .padding(.leading, leadSafe)
                     .padding(.trailing, trailSafe)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                } else if hudVisible && model.pendingHistoricalModal == nil {
-                    GameHeraldHost(
-                        model: model,
-                        controller: controller,
-                        hudVisible: hudVisible,
-                        panelOpen: panel != nil,
-                        viewsOpen: viewsOpen,
-                        leadInset: leadSafe,
-                        trailInset: trailSafe
-                    )
+                } else if hudVisible && model.pendingHistoricalModal == nil && (model.herald != nil || preview != nil) &&
+                            panel == nil && !viewsOpen && !model.pageOpen {
+                    Group {
+                        if let preview, let map = model.map {
+                            HeraldBanner(herald: preview, map: map, playVideo: false)
+                                .allowsHitTesting(false)
+                                .onAppear { ShotTour.scrollCornerPreview.mounted = preview.id }
+                        } else {
+                            GameHeraldHost(
+                                model: model,
+                                controller: controller,
+                                hudVisible: hudVisible,
+                                panelOpen: panel != nil,
+                                viewsOpen: viewsOpen,
+                                leadInset: 0,
+                                trailInset: 0
+                            )
+                        }
+                    }
+                    .frame(maxWidth: 358)
+                    .modifier(GameMapNotice(controller: controller, kind: .news))
+                    .id(preview?.id ?? model.herald?.id)
+                    .padding(.leading, leadSafe)
+                    .padding(.trailing, trailSafe)
                 }
             }
         }

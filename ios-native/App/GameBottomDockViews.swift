@@ -70,26 +70,31 @@ struct GameBottomChrome: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let undo = model.recentUndoOrder, showUndo {
-                undoBar(undo)
-                    .padding(.bottom, (!showMicroDock && !showPortraitBar) ? 8 : 0)
-                    .allowsHitTesting(showUndo)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if showMicroDock {
-                GameTacticalMicroDock(
-                    model: model,
-                    controller: controller,
-                    landscape: landscape,
-                    totalWidth: totalWidth,
-                    leadSafe: leadSafe,
-                    trailSafe: trailSafe,
-                    marchRetreat: $marchRetreat,
-                    show: show,
-                    say: say
-                )
-                .allowsHitTesting(showMicroDock)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            if showUndo || showMicroDock {
+                // These two controls travel together. Keep the tab bar and time
+                // controls anchored even when a selected regiment is near them.
+                VStack(spacing: 8) {
+                    if let undo = model.recentUndoOrder, showUndo {
+                        undoBar(undo)
+                            .padding(.bottom, (!showMicroDock && !showPortraitBar) ? 8 : 0)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if showMicroDock {
+                        GameTacticalMicroDock(
+                            model: model,
+                            controller: controller,
+                            landscape: landscape,
+                            totalWidth: totalWidth,
+                            leadSafe: leadSafe,
+                            trailSafe: trailSafe,
+                            marchRetreat: $marchRetreat,
+                            show: show,
+                            say: say
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .modifier(GameMapNotice(controller: controller, kind: .dock))
             }
             if showPortraitBar {
                 GamePortraitBottomBar(model: model, activeTab: panel?.tab, totalWidth: totalWidth, tabMarker: tabMarker, show: show)

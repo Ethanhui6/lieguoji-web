@@ -147,7 +147,38 @@ import Foundation
         print("InteractiveRenderPacer665Probe passed", presented, "samples", draws, "draws", retries, "retries, tail recovered")
     }
 
+    static func checkRedrawsBeforeUIKit() {
+        var p = Pacer()
+        precondition(!p.joinCurrentFrame() && !p.isAcquiring)
+        var wakes = 0, displayed = 0
+        for frame in 1...120 {
+            let ticket = begin(&p)
+            for _ in 1...5 {
+                if !p.joinCurrentFrame() { wakes += 1 }
+            }
+            expect(&p, ticket, .draw)
+            displayed = frame * 5
+            precondition(!p.joinCurrentFrame())
+        }
+        precondition(wakes == 0 && displayed == 600)
+        let resized = begin(&p)
+        p.invalidate()
+        precondition(!p.joinCurrentFrame())
+        merge(&p)
+        expect(&p, resized, .retry)
+        let missing = begin(&p)
+        precondition(p.joinCurrentFrame())
+        expect(&p, missing, .retry, available: false)
+        let retry = begin(&p)
+        precondition(!p.joinCurrentFrame())
+        expect(&p, retry, .discard, available: false)
+        let last = begin(&p)
+        expect(&p, last, .draw)
+        print("PASS 600 overlapping redraws joined 120 drawable requests; resize, failed retry and final wake")
+    }
+
     static func main() {
+        checkRedrawsBeforeUIKit()
         checkOwnership()
         checkSceneChanges()
         checkMissingDrawable()

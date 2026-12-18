@@ -41,6 +41,13 @@ final class InteractiveRenderSurface {
     @MainActor var isAwaitingFrame: Bool {
         pacer.isAcquiring || blockedGate?.awaitingCapacity == true
     }
+    /// The worker has not read the camera or scene yet. An outstanding GPU
+    /// capacity wait alone has no drawable callback and must keep its wake.
+    @MainActor func joinCurrentFrame(in view: MTKView) -> Bool {
+        guard samplesBeforeEncoding, pacer.isAcquiring, !view.presentsWithTransaction,
+              view.drawableSize == Self.pixelSize(view) else { return false }
+        return pacer.joinCurrentFrame()
+    }
     private var depth: MTLTexture?
     private var multisample: MTLTexture?
     private var enabled = false

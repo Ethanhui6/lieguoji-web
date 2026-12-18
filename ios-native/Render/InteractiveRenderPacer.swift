@@ -21,6 +21,16 @@ struct InteractiveRenderPacer: Sendable {
     var isAcquiring: Bool { activeTicket != nil }
     init() { ownerID = UUID() }
 
+    /// Absorb redraws before UIKit schedules another draw(in:). Never create a
+    /// ticket here. A retry is the last chance to present an idle gesture, so
+    /// leave new input on that path with UIKit even if this attempt fails.
+    mutating func joinCurrentFrame() -> Bool {
+        guard let activeTicket, activeTicket.generation == generation,
+              consecutiveEmptyCount == 0 else { return false }
+        hasPendingRequest = true
+        return true
+    }
+
     /// 无在途任务时签发新票；已有在途任务时记录合并并返回 nil，始终最多单个进行中的取图。
     mutating func request() -> Ticket? {
         if activeTicket != nil {

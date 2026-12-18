@@ -1185,6 +1185,10 @@ struct MapView: UIViewRepresentable {
             } else {
                 sheetMapRefresh.cancel()
             }
+            // The pending drawable will sample the latest pose, troop data and
+            // effects together. Skip a second UIKit draw for that same frame.
+            if !isDrawingInline, let renderer, renderer.metalLabels != nil,
+               renderer.surface.joinCurrentFrame(in: mtk) { return }
             if !mtk.enableSetNeedsDisplay && !isDrawingInline { mtk.enableSetNeedsDisplay = true }
             mtk.setNeedsDisplay()
         }

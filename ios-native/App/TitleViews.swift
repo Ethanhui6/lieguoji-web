@@ -4,7 +4,7 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
-/// 题签先收笔，稳定的底纸再与已上屏的首页交接。
+/// 晨光先照见关城，题字随后落在纸面。首帧可见后再交接首页。
 struct SplashView: View {
     let world: UUID?
     let frameIsVisible: (UUID) -> Bool
@@ -25,90 +25,43 @@ struct SplashView: View {
         }
     }
 
+    // The illustration occupies its own field. Lettering and the optional
+    // loading status always sit on opaque theme paper, never over the sky.
     var body: some View {
-        ZStack {
-            GiltTokens.Palette.canvas
-                .ignoresSafeArea()
-
-            // 暖钨丝暗房顶光晕（呼应 Brass Fretlight 舞台光感，零离屏模糊）
-            RadialGradient(
-                colors: [
-                    GiltTokens.Palette.amber.opacity(revealed || reduceMotion ? 0.16 : 0.0),
-                    GiltTokens.Palette.gold.opacity(revealed || reduceMotion ? 0.05 : 0.0),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.5, y: 0.42),
-                startRadius: 12,
-                endRadius: 320
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
-                Spacer()
-
-                BrassEmblemMark(size: 78, glowing: true)
-                    .scaleEffect(revealed || reduceMotion ? 1.0 : 0.96)
-                    .opacity(revealed || reduceMotion ? 1.0 : 0.0)
-
-                Spacer().frame(height: 28)
-
-                HStack(spacing: 18) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Text(Self.title[i])
-                            .font(GiltTokens.Typography.serif(40))
-                            .foregroundStyle(GiltTokens.Palette.ink)
-                            .giltEntrance(visible: revealed, delay: Double(i) * 0.035, offsetY: 5, scale: 1)
-                    }
-                }
-
-                Spacer().frame(height: 18)
-
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(LinearGradient(colors: [Color.clear, GiltTokens.Palette.goldDeep.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: 46, height: 1.0)
-                        .scaleEffect(x: lineExpanded || reduceMotion ? 1 : 0.12, y: 1, anchor: .center)
-                    Rectangle()
-                        .fill(GiltTokens.Palette.goldDeep)
-                        .frame(width: 5.5, height: 5.5)
-                        .rotationEffect(.degrees(45))
-                        .scaleEffect(lineExpanded || reduceMotion ? 1.0 : 0.2)
-                    Rectangle()
-                        .fill(LinearGradient(colors: [GiltTokens.Palette.goldDeep.opacity(0.85), Color.clear], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: 46, height: 1.0)
-                        .scaleEffect(x: lineExpanded || reduceMotion ? 1 : 0.12, y: 1, anchor: .center)
-                }
-                .opacity(lineExpanded || reduceMotion ? 1.0 : 0.0)
-
-                Spacer().frame(height: 14)
-
-                Text("山河万象 · 列国兴衰")
-                    .font(GiltTokens.Typography.label)
-                    .tracking(3.2)
-                    .foregroundStyle(GiltTokens.Palette.secondary)
-                    .opacity(subtitleShown || reduceMotion ? 1.0 : 0.0)
-                    .offset(y: subtitleShown || reduceMotion ? 0 : 6)
-
-                Spacer()
-
+        GeometryReader { proxy in
+            let size = proxy.size
+            let layout = LaunchArtworkLayout(size)
+            let wide = layout.wide
+            let paper = GiltTokens.Palette.canvas
+            let artWidth = layout.art.width
+            let artHeight = layout.art.height
+            let visible = revealed || reduceMotion || ShotTour.on
+            ZStack(alignment: .topLeading) {
+                paper.ignoresSafeArea()
                 ZStack {
-                    if waitingForMap {
-                        VStack(spacing: 8) {
-                            BrassPlaybackLine(indeterminate: true)
-                                .frame(width: 118)
-                            Text("正在铺展山河舆图…")
-                                .font(GiltTokens.Typography.meta)
-                                .tracking(1.6)
-                                .foregroundStyle(GiltTokens.Palette.tertiary)
-                        }
-                    }
+                    paper
+                    Image("DawnPass")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: artWidth, height: artHeight)
+                        .clipped()
+                    LinearGradient(stops: [
+                        .init(color: paper.opacity(0), location: 0.74),
+                        .init(color: paper.opacity(0.30), location: 0.88),
+                        .init(color: paper, location: 1)
+                    ], startPoint: wide ? .leading : .top, endPoint: wide ? .trailing : .bottom)
                 }
-                .frame(height: 44)
-                .padding(.bottom, 40)
+                .frame(width: artWidth, height: artHeight)
+                .opacity(visible ? 1 : 0)
+                .accessibilityHidden(true)
+                colophon(compact: layout.compact)
+                    .frame(width: layout.title.width, height: layout.title.height)
+                    .offset(x: wide ? artWidth : 0, y: wide ? 0 : artHeight)
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .opacity(finished ? 0 : 1)
         }
+        .background(GiltTokens.Palette.canvas.ignoresSafeArea())
         .contentShape(Rectangle())
         .task(id: finished) {
             guard finished else { return }
@@ -153,12 +106,55 @@ struct SplashView: View {
                 do { try await Task.sleep(nanoseconds: 240_000_000) } catch { return }
             } else {
                 withAnimation(.easeOut(duration: 0.52)) { revealed = true }
-                withAnimation(.easeOut(duration: 0.48).delay(0.15)) { lineExpanded = true }
-                withAnimation(.easeOut(duration: 0.38).delay(0.29)) { subtitleShown = true }
+                withAnimation(.easeOut(duration: 0.42).delay(0.26)) { lineExpanded = true }
+                withAnimation(.easeOut(duration: 0.32).delay(0.44)) { subtitleShown = true }
                 do { try await Task.sleep(nanoseconds: 940_000_000) } catch { return }
             }
             if !Task.isCancelled { minBeatDone = true }
         }
+    }
+
+    private func colophon(compact: Bool) -> some View {
+        let still = reduceMotion || ShotTour.on
+        return VStack(spacing: compact ? 10 : 15) {
+            HStack(spacing: compact ? 14 : 21) {
+                ForEach(0..<Self.title.count, id: \.self) { index in
+                    Text(Self.title[index])
+                        .font(Theme.serif(compact ? 40 : 50))
+                        .foregroundStyle(Theme.ink)
+                        .giltEntrance(visible: revealed || still, delay: still ? 0 : 0.12 + Double(index) * 0.075,
+                                      offsetY: still ? 0 : 7, scale: 1)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("列国纪")
+            Rectangle()
+                .fill(LinearGradient(colors: [Theme.gold.opacity(0), Theme.goldDeep, Theme.gold.opacity(0)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: compact ? 138 : 176, height: 1)
+                .scaleEffect(x: lineExpanded || still ? 1 : 0.01, y: 1)
+                .accessibilityHidden(true)
+            Text("山河万象 · 列国兴衰")
+                .font(Theme.label)
+                .tracking(compact ? 2 : 3.2)
+                .foregroundStyle(Theme.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .opacity(subtitleShown || still ? 1 : 0)
+            ZStack {
+                if waitingForMap {
+                    if still {
+                        Text("正在准备舆图").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    } else {
+                        BrassPlaybackLine(indeterminate: true)
+                            .frame(width: 110)
+                            .accessibilityLabel("正在准备舆图")
+                    }
+                }
+            }
+            .frame(height: 20)
+        }
+        .padding(.horizontal, 12)
     }
 }
 
@@ -2782,22 +2778,7 @@ struct LaunchingBackdropView: View {
             let note = launchStore.note
 
             ZStack {
-                // 纯装饰底纸与远山独立铺满屏幕边缘，不剥夺前景交互控件的系统安全区。
-                ZStack {
-                    GiltTokens.Palette.canvas
-                    RadialGradient(
-                        colors: [
-                            GiltTokens.Palette.amber.opacity(0.14),
-                            GiltTokens.Palette.gold.opacity(0.04),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.25),
-                        startRadius: 16,
-                        endRadius: 560
-                    )
-                    .allowsHitTesting(false)
-                }
-                .ignoresSafeArea()
+                GiltTokens.Palette.canvas.ignoresSafeArea()
 
                 GeometryReader { geo in
                     let isCompactH = geo.size.height < 520
@@ -3002,7 +2983,8 @@ private struct LaunchMapPlate: View {
                     .transition(.opacity)
             } else {
                 VStack(spacing: 14) {
-                    BrassEmblemMark(size: 36, glowing: false)
+                    InkHills(seed: 31).fill(Theme.tealInk.opacity(0.28))
+                        .frame(width: 144, height: 42).clipped().accessibilityHidden(true)
                     HStack(spacing: 8) {
                         Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
                         Text(badge)
@@ -3020,39 +3002,99 @@ private struct LaunchMapPlate: View {
     }
 }
 
+/// A surveying plate for generation. Contours, a watercourse, and a route
+/// are drawn in sequence by the real stage changes, without a frame timer.
+private struct SurveyPlate: View, Equatable {
+    let stage: Int
+    let total: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.stage == rhs.stage && lhs.total == rhs.total }
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                context.scaleBy(x: size.width / 320, y: size.height / 136)
+                for i in 0..<10 {
+                    let d = CGFloat(i)
+                    var ridge = Path()
+                    ridge.move(to: CGPoint(x: -6, y: 26 + 11 * d))
+                    ridge.addCurve(to: CGPoint(x: 125 + 4 * d, y: 18 + 9 * d),
+                                   control1: CGPoint(x: 60, y: 100 + 4 * d),
+                                   control2: CGPoint(x: 76, y: -28 + 10 * d))
+                    ridge.addCurve(to: CGPoint(x: 329, y: 38 + 8 * d),
+                                   control1: CGPoint(x: 201, y: 109 + 3 * d),
+                                   control2: CGPoint(x: 254, y: -46 + 9 * d))
+                    context.stroke(ridge, with: .color(Theme.tealInk.opacity(i % 3 == 0 ? 0.42 : 0.19)),
+                                   lineWidth: i % 3 == 0 ? 1.1 : 0.62)
+                }
+                var river = Path()
+                river.move(to: CGPoint(x: 183, y: -3))
+                river.addCurve(to: CGPoint(x: 158, y: 68), control1: CGPoint(x: 235, y: 32),
+                               control2: CGPoint(x: 137, y: 20))
+                river.addCurve(to: CGPoint(x: 95, y: 139), control1: CGPoint(x: 180, y: 114),
+                               control2: CGPoint(x: 77, y: 88))
+                context.stroke(river, with: .color(GiltTokens.Palette.canvas), lineWidth: 8)
+                context.stroke(river, with: .color(Theme.jade), lineWidth: 2.2)
+            }
+            .clipped()
+            SurveyRoad()
+                .trim(from: 0, to: min(1, CGFloat(max(1, stage)) / CGFloat(max(1, total))))
+                .stroke(Theme.goldDeep, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [5, 4]))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: stage)
+        }
+        .mask(LinearGradient(stops: [
+            .init(color: Theme.ink.opacity(0), location: 0),
+            .init(color: Theme.ink, location: 0.16),
+            .init(color: Theme.ink, location: 0.84),
+            .init(color: Theme.ink.opacity(0), location: 1)
+        ], startPoint: .leading, endPoint: .trailing))
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct SurveyRoad: Shape {
+    func path(in rect: CGRect) -> Path {
+        var road = Path()
+        let w = rect.width, h = rect.height
+        road.move(to: CGPoint(x: w * 0.06, y: h * 0.81))
+        road.addCurve(to: CGPoint(x: w * 0.5, y: h * 0.56),
+                      control1: CGPoint(x: w * 0.21, y: h * 0.97),
+                      control2: CGPoint(x: w * 0.33, y: h * 0.27))
+        road.addCurve(to: CGPoint(x: w * 0.94, y: h * 0.19),
+                      control1: CGPoint(x: w * 0.68, y: h * 0.86),
+                      control2: CGPoint(x: w * 0.73, y: h * 0.13))
+        return road
+    }
+}
+
 struct GeneratingView: View {
     let launchStore: LaunchStore
     var body: some View {
         let note = launchStore.note
-        ZStack {
-            GiltTokens.Palette.canvas.ignoresSafeArea()
-            VStack(spacing: 18) {
-                VStack(spacing: 16) {
-                    BrassEmblemMark(size: 50, glowing: true)
-                    VStack(spacing: 5) {
-                        Text(note.isEmpty ? "正在展开世界，请稍候" : note)
-                            .font(Theme.serif(19))
-                            .foregroundStyle(GiltTokens.Palette.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Text(launchStore.backdrop?.title ?? "山川海陆、江河州郡与列国邦交依次成形")
-                            .font(Theme.caption)
-                            .foregroundStyle(GiltTokens.Palette.secondary)
-                            .lineLimit(1)
-                    }
-                    BrassPlaybackLine(indeterminate: true)
-                        .frame(width: 210)
+        let step = min(max(0, launchStore.stageIndex) + 1, max(1, launchStore.stageTotal))
+        GeometryReader { proxy in
+            VStack(spacing: 14) {
+                SurveyPlate(stage: step, total: launchStore.stageTotal)
+                    .equatable()
+                    .frame(maxWidth: 480)
+                    .frame(height: min(184, proxy.size.height * 0.29))
+                Text(note.isEmpty ? "正在准备舆图" : note)
+                    .font(Theme.serif(21))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                if let title = launchStore.backdrop?.title, !title.isEmpty {
+                    Text(title).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 26)
-                .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
-                        .strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0)
-                )
+                CreationStageRule(step: step, total: launchStore.stageTotal)
+                    .frame(maxWidth: 212)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
+            .padding(.top, 44)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .background(GiltTokens.Palette.canvas.ignoresSafeArea())
     }
 }
 
@@ -3113,11 +3155,8 @@ struct FoundingView: View {
                 Spacer(minLength: 52)
                 Group {
                     VStack(alignment: .leading, spacing: 11) {
-                        HStack(alignment: .center, spacing: 10) {
-                            InkDotMatrixLoader(gridSize: 7, side: 32, tint: GiltTokens.Palette.goldDeep)
-                            FoundingCartoucheHeader(meta: headerMeta, prevTitle: nil)
-                                .equatable()
-                        }
+                        FoundingCartoucheHeader(meta: headerMeta, prevTitle: nil)
+                            .equatable()
                         CreationStageRule(step: prepIndex + 1, total: stepTotal)
                         LoadingSlowRecoveryBar(
                             launchStore: launchStore,
@@ -3163,6 +3202,17 @@ struct FoundingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                GeometryReader { space in
+                    if space.size.height > 450 {
+                        SurveyPlate(stage: prepIndex + 1, total: stepTotal)
+                            .equatable()
+                            .frame(maxWidth: 540)
+                            .frame(height: min(210, space.size.height * 0.28))
+                            .position(x: space.size.width * 0.5, y: space.size.height * 0.32)
+                    }
+                }
+            }
             .background(GiltTokens.Palette.canvas.ignoresSafeArea())
         }
         .onAppear { started = Date() }

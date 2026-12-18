@@ -1,6 +1,20 @@
 // swiftc App/LaunchCeremony.swift Tests/LaunchCeremonyProbe.swift -o /tmp/launch-probe
+import Foundation
+
 @main enum LaunchCeremonyProbe {
     static func main() {
+        for w in [320, 375, 390, 430, 460, 540, 568, 844, 1024, 1366] {
+            for h in [280, 320, 390, 507, 568, 640, 844, 932, 1024, 1366] {
+                let layout = LaunchArtworkLayout(CGSize(width: w, height: h))
+                precondition(layout.art.width > 0 && layout.art.height > 0)
+                precondition(layout.title.width >= (layout.compact ? 172 : 216))
+                precondition(layout.title.height >= (layout.compact ? 158 : 184))
+                let painted = layout.art.width * layout.art.height
+                let paper = layout.title.width * layout.title.height
+                precondition(abs(painted + paper - CGFloat(w*h)) < 0.001)
+            }
+        }
+        print("PASS 100 splash layouts, compact height, split screen and portrait/landscape")
         for reduceMotion in [true, false] {
             for earlySkip in [true, false] {
                 var entry = LaunchCeremony()

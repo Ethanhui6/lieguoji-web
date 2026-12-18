@@ -1,3 +1,28 @@
+import Foundation
+
+/// Reserve opaque paper for the title and the waiting message. A narrow iPad
+/// split can be landscape without having room for the usual two columns.
+struct LaunchArtworkLayout {
+    let wide: Bool
+    let art: CGSize
+    let title: CGSize
+    let compact: Bool
+
+    init(_ size: CGSize) {
+        let w = max(0, size.width), h = max(0, size.height)
+        wide = w > h && w >= 460
+        compact = min(w, h) < 360 || (wide && w < 540) || (!wide && h < 590)
+        if wide {
+            art = CGSize(width: w * 0.56, height: h)
+            title = CGSize(width: w - art.width, height: h)
+        } else {
+            let room = min(h, max(compact ? 158 : 184, h * 0.33))
+            art = CGSize(width: w, height: h - room)
+            title = CGSize(width: w, height: room)
+        }
+    }
+}
+
 /// One value per entrance. A queued skip bypasses only the presentation, never
 /// generation, save validation or the first displayed frame of the new world.
 struct LaunchCeremony {

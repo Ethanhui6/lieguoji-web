@@ -86,8 +86,8 @@ struct NationSheet: View {
               publishedDay: model.panelReadDay, edit: refreshNonce)
     }
     private var shownReading: Reading? {
-        guard let reading, reading.key.owner == readKey.owner, let day = model.state?.day,
-              day >= reading.end.day, reading.key.edit == readKey.edit || failedRead != readKey else { return nil }
+        guard let reading, let day = model.state?.day, day >= reading.end.day,
+              reading.key.mayDisplay(whileReading: readKey, currentEdit: refreshNonce) else { return nil }
         return reading
     }
     private var info: NationInfo? { shownReading?.info }
@@ -235,7 +235,8 @@ struct NationSheet: View {
             let meta = nation < map.meta.nations.count ? map.meta.nations[nation] : nil
             let s = state.nations[nation]
             let key = readKey
-            let extra = extraRead
+            // The overview's supplement starts only when its own row comes into view.
+            let extra: NationPageRead.Extra? = extraRead.flatMap { $0.section == .spirits ? nil : $0 }
             let shownInfo = info ?? (key.edit == 0 ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil)
             let section = displayedSection(canCustomize: shownInfo?.alive ?? s.alive)
             ScrollViewReader { scrollProxy in
@@ -266,6 +267,9 @@ struct NationSheet: View {
                         } : nil),
                     ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
+                    if tab == .overview, overviewSub == nil {
+                        quickActions(state: state, map: map, owner: key.owner)
+                    }
                     if showBody {
                         if let shownInfo {
                             tabContent(shownInfo, map, state)
@@ -451,7 +455,7 @@ struct NationSheet: View {
             }
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
         case .breakdown:
-            NationBreakdownSheet(model: model, nation: nation, nationName: meta?.name ?? info?.name ?? "")
+            NationBreakdownSheet(model: model, nation: nation, nationName: s.name ?? info?.name ?? meta?.name ?? "")
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
         }
     }
@@ -701,12 +705,36 @@ struct NationSheet: View {
             ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
         } else {
             ViewBoundary { overviewLead(info, map, state) }
+            ViewBoundary {
+                NationCommandDeckView(
+                    model: model,
+                    nationIndex: nation,
+                    day: state.day,
+                    warCount: info.wars.count,
+                    allianceName: info.alliance?.name,
+                    onSwitchTab: { target in
+                        switch target {
+                        case "military": tab = .military
+                        case "diplomacy": tab = .diplomacy
+                        case "govern": tab = .govern
+                        case "financeTrade": overviewSub = .financeTrade
+                        default: break
+                        }
+                    },
+                    onSay: { msg in say(msg) }
+                )
+            }
+            if info.alive {
+                let request = extraRead
+                ViewBoundary { overviewBrief(info, map, state) }
+                    .task(id: request) {
+                        guard let request, request.section == .spirits else { return }
+                        await loadSupplement(request)
+                    }
+            }
             if info.alive, let snap = shownSupplement?.spirits, !snap.spirits.isEmpty {
                 ViewBoundary { nationalSpiritsOverviewCard(snap) }
                     .padding(.horizontal, Theme.Layout.pageInset)
-            }
-            if info.alive {
-                ViewBoundary { overviewBrief(info, map, state) }
             }
             ViewBoundary { overviewAssessment(info) }
             if let parties = info.parties, !parties.isEmpty {
@@ -780,27 +808,39 @@ struct NationSheet: View {
                     urgent: false
                 )
             }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-            // 4.3 扁平宣纸快捷指令条（零重影零折字）
-            HStack(spacing: 8) {
-                EditorialTactileButton(title: "国力", icon: .info, compact: true, fullWidth: true) {
-                    editor = .breakdown
+    // The map, current nation and live capital are already available before
+    // the full court report. Do not move the controls when the reply arrives.
+    private func quickActions(state: GameState, map: WorldMap, owner: NationPageRead.Owner) -> some View {
+        let capital = NationLiveSeat.resolve(nation: nation, state: state, map: map)
+        return HStack(spacing: 8) {
+            EditorialTactileButton(title: "国力", icon: .info, compact: true, fullWidth: true) {
+                guard isCurrent(), owner == readKey.owner,
+                      model.state?.nations.indices.contains(nation) == true else { return }
+                editor = .breakdown
+            }
+            if state.nations[nation].alive {
+                if let capital {
+                    EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
+                        guard isCurrent(), owner == readKey.owner, let current = model.state, let currentMap = model.map,
+                              NationLiveSeat.resolve(nation: nation, state: current, map: currentMap) == capital else { return }
+                        let city = currentMap.meta.cities[capital.city]
+                        lower()
+                        model.controller.showPlace(x: Double(city.x), y: Double(city.y))
+                    }
                 }
-                if info.alive {
-                    if let capital {
-                        EditorialTactileButton(title: "都城", icon: .locate, compact: true, fullWidth: true) {
-                            guard let current = model.state, let currentMap = model.map,
-                                  NationLiveSeat.resolve(nation: nation, state: current, map: currentMap) == capital else { return }
-                            let city = currentMap.meta.cities[capital.city]
-                            lower(); model.controller.showPlace(x: Double(city.x), y: Double(city.y))
-                        }
-                    }
-                    EditorialTactileButton(title: "划疆", icon: .brush, compact: true, fullWidth: true) {
-                        paint(nation)
-                    }
-                    EditorialTactileButton(title: "放兵", icon: .military, accent: true, compact: true, fullWidth: true) {
-                        placeArmy(nation)
-                    }
+                EditorialTactileButton(title: "划疆", icon: .brush, compact: true, fullWidth: true) {
+                    guard isCurrent(), owner == readKey.owner, let live = model.state,
+                          live.nations.indices.contains(nation), live.nations[nation].alive else { return }
+                    paint(nation)
+                }
+                EditorialTactileButton(title: "放兵", icon: .military, accent: true, compact: true, fullWidth: true) {
+                    guard isCurrent(), owner == readKey.owner, let live = model.state,
+                          live.nations.indices.contains(nation), live.nations[nation].alive else { return }
+                    placeArmy(nation)
                 }
             }
         }
@@ -3022,27 +3062,6 @@ struct NationSheet: View {
     @ViewBuilder private func tabContent(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         switch tab {
         case .overview:
-            if overviewSub == nil {
-                ViewBoundary {
-                    NationCommandDeckView(
-                        model: model,
-                        nationIndex: nation,
-                        day: state.day,
-                        warCount: info.wars.count,
-                        allianceName: info.alliance?.name,
-                        onSwitchTab: { target in
-                            switch target {
-                            case "military": tab = .military
-                            case "diplomacy": tab = .diplomacy
-                            case "govern": tab = .govern
-                            case "financeTrade": overviewSub = .financeTrade
-                            default: break
-                            }
-                        },
-                        onSay: { msg in say(msg) }
-                    )
-                }
-            }
             overviewTab(info, map, state)
         case .court: ViewBoundary { courtTab(info, map, state) }
         case .military: ViewBoundary { militaryTab(info, map, state) }

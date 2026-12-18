@@ -742,10 +742,10 @@ enum ShotTour {
         show(nil); await wait(0.4)
         model.pause(saving: false)
         await captureQuickWheel(model)
-        if !openingPanels {
-            await profilePausedPanels(model, show: show, phase: "afterPlay")
-            show(nil); await wait(0.9)
-        }
+        // Profile the same paused campaign after the war as well as day zero.
+        // Keep the opening report and save intact for comparisons across builds.
+        await profilePausedPanels(model, show: show, phase: "afterPlay", supplement: openingPanels)
+        show(nil); await wait(0.9)
         views(true); await wait(1.0); await shoot("07-views"); views(false); await wait(0.6)
         let nation = model.state?.nations.indices.max { (model.state?.nations[$0].provinces ?? 0) < (model.state?.nations[$1].provinces ?? 0) } ?? 0
         let liveArmy = model.state?.armies.firstIndex { $0.troops > 0 && $0.status != "destroyed" } ?? 0
@@ -1639,7 +1639,8 @@ enum ShotTour {
 
     /// Keep one world frozen across all panel measurements. Saving is outside the measured window;
     /// the before/after bytes ensure a background tail or an inspection query did not change it.
-    @MainActor private static func profilePausedPanels(_ model: GameModel, show: (Panel?) -> Void, phase: String) async {
+    @MainActor private static func profilePausedPanels(_ model: GameModel, show: (Panel?) -> Void,
+                                                       phase: String, supplement: Bool = false) async {
         let deadline = Date().addingTimeInterval(15)
         var stable = 0, day = -1
         while Date() < deadline, stable < 3 {
@@ -1650,16 +1651,21 @@ enum ShotTour {
         }
         let frozenKey = model.panelSnapshotKey(tab: "tour")
         let before = await model.native.save()
-        if let before { try? before.write(to: dir.appendingPathComponent("ci-panel-world.lgj"), options: .atomic) }
-        let scenes: [(String, Panel)] = [("nation", .nation(0)), ("province", .province(0)),
-                                         ("army", .army(0)), ("ranking", .statistics),
+        if let before, !supplement {
+            try? before.write(to: dir.appendingPathComponent("ci-panel-world.lgj"), options: .atomic)
+        }
+        let liveArmy = model.state?.armies.firstIndex { $0.troops > 0 && $0.status != "destroyed" }
+        let nation = supplement ? (model.state?.nations.firstIndex { $0.alive } ?? 0) : 0
+        let scenes: [(String, Panel)] = [("nation", .nation(nation)), ("province", .province(0)),
+                                         ("army", .army(liveArmy ?? 0)), ("ranking", .statistics),
                                          ("nations", .nations), ("military", .military),
                                          ("diplomacy", .diplomacy), ("chronicle", .chronicle),
                                          ("menu", .menu), ("edicts", .edicts), ("editor", .editor)]
         var rows = [[String: Any]]()
         let meter = HitchMeter()
         for (name, panel) in scenes {
-            if name == "army", model.state?.armies.isEmpty ?? true { continue }
+            if supplement && !["nation", "army", "nations", "military"].contains(name) { continue }
+            if name == "army", liveArmy == nil { continue }
             meter.start()
             // Prime the display link before the first open so its first callback cannot
             // swallow the entire cold hitch. Measure the same link across all cycles.
@@ -1727,8 +1733,16 @@ enum ShotTour {
         let report: [String: Any] = ["version": 2, "phase": phase, "frozen": frozen, "day": day, "endDay": engineDay,
                                      "contentSHA256": stateDigest, "armies": model.state?.armies.count ?? 0,
                                      "worldSHA256": digest, "panels": rows]
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys) {
-            try? data.write(to: dir.appendingPathComponent("panel-profile.json"), options: .atomic)
+        let url = dir.appendingPathComponent("panel-profile.json")
+        var combined = report
+        if supplement {
+            guard let data = try? Data(contentsOf: url),
+                  let opening = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            combined = opening
+            combined["afterPlay"] = report
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: combined, options: .sortedKeys) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 

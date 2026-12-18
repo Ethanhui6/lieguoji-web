@@ -218,6 +218,7 @@ struct ArmyRecordScope: Hashable {
     private struct Observation: Equatable {
         let session: UnitOrderLedger.Session
         let reading: UnitOrderReading
+        let nation: Int?
         let active: Bool
     }
     let model: GameModel
@@ -229,16 +230,23 @@ struct ArmyRecordScope: Hashable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var rows: [UnitOrderLedger.Change] = []
-    @State private var book: ArmyOrderBook?
+    @State private var response: (key: Refresh, day: Int, book: ArmyOrderBook)?
     @State private var attempt = 0
 
     private struct Refresh: Equatable {
         let observation: Observation
+        let edit: UInt64
         let period: Int
         let attempt: Int
+
+        func accepts(day: Int, requestedDay: Int, edit: UInt64, nation: Int, reading: UnitOrderReading) -> Bool {
+            day >= requestedDay && day / 15 == period && self.edit == edit &&
+                observation.nation == nation && observation.reading == reading
+        }
     }
 
-    init(model: GameModel, reading: UnitOrderReading, summaryTitle: String? = nil, currentTarget: String? = nil) {
+    init(model: GameModel, reading: UnitOrderReading, nation: Int? = nil,
+         summaryTitle: String? = nil, currentTarget: String? = nil) {
         self.model = model
         self.summaryTitle = summaryTitle
         self.currentTarget = currentTarget
@@ -246,7 +254,7 @@ struct ArmyRecordScope: Hashable {
         receiveDate = model.state?.pureDateText ?? ""
         observed = Observation(
             session: .init(world: model.worldID, epoch: model.worldEpoch),
-            reading: reading, active: model.phase == .playing && !model.replayActive
+            reading: reading, nation: nation, active: model.phase == .playing && !model.replayActive
         )
     }
 
@@ -257,7 +265,7 @@ struct ArmyRecordScope: Hashable {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                if !expanded { book = nil }
+                if !expanded { response = nil }
                 withAnimation(reduceMotion ? nil : Motion.fade) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
@@ -286,9 +294,9 @@ struct ArmyRecordScope: Hashable {
             }
         }
         .onChange(of: observed, initial: true) { old, now in
-            if old.session != now.session || old.reading.key != now.reading.key || old.active != now.active {
+            if old.session != now.session || old.reading.key != now.reading.key || old.nation != now.nation || old.active != now.active {
                 expanded = false
-                book = nil
+                response = nil
                 attempt = 0
                 rows = []
             }
@@ -318,12 +326,18 @@ struct ArmyRecordScope: Hashable {
             } else if reading.key.kind == .army {
                 let scope = ArmyRecordScope(model, reading.key.id)
                 // 状态或目标变化立即重查，无变化沿用履历的半月刷新间隔。
-                armyHistory
-                    .task(id: Refresh(observation: observed, period: receiveDay / 15, attempt: attempt)) {
+                let key = Refresh(observation: observed, edit: model.panelEditRevision,
+                                  period: receiveDay / 15, attempt: attempt)
+                armyHistory(for: key)
+                    .task(id: key) {
                         guard scope.world == observed.session.world, scope.epoch == observed.session.epoch else { return }
                         await scope.load(model) { service in
-                            let result = ArmyOrderBook(service, day: model.state?.day ?? receiveDay)
-                            book = result
+                            guard let day = model.state?.day,
+                                  let live = model.resolveArmy(id: reading.key.id, fallback: nil),
+                                  key.accepts(day: day, requestedDay: receiveDay, edit: model.panelEditRevision,
+                                              nation: live.army.nation, reading: UnitOrderReading(army: live.army)) else { return }
+                            let result = ArmyOrderBook(service, day: day)
+                            response = (key, day, result)
                             if ShotTour.on, ShotTour.inspectionArmy == scope.id, service != nil {
                                 ShotTour.receivedOrders = result.orders.count
                             }
@@ -338,14 +352,15 @@ struct ArmyRecordScope: Hashable {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var armyHistory: some View {
+    private func armyHistory(for key: Refresh) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let book {
+            if let response, response.key == key, response.day <= receiveDay {
+                let book = response.book
                 if book.failed {
                     Text("暂时无法读取军令记录。")
                     Button {
                         GameFeel.shared.tap()
-                        self.book = nil
+                        self.response = nil
                         attempt &+= 1
                     } label: {
                         Text("重试读取").font(Theme.body).foregroundStyle(Theme.tealInk)
@@ -745,12 +760,9 @@ struct ArmySheet: View {
                 let tint = LiveNationLookup.color(a.nation, state: state, map: map)
                 let fighting = a.status == "fighting"
                 let report = ArmyDispatch(a, state: state, map: map)
-                // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
+                // The first viewport uses only the selected unit. Roster-wide work belongs to its own row.
                 let roster = RosterKey(scope: scope, index: armyIndex, culture: nationCulture ?? "", stateRevision: model.stateRevision)
                 let unitNumber = drawerSettled ? designation.read(roster) { Echelon.designation(state, map, army: armyIndex, culture: nationCulture) } : Echelon.name(troops: a.troops, culture: nationCulture ?? "")
-                let canMerge = drawerSettled && tab == .orders && !report.hasPassage && !fighting && a.province >= 0
-                    && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a, passages: state.passages) } }
-
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 11) {
                         SheetGrabber()
@@ -834,9 +846,18 @@ struct ArmySheet: View {
 
                         switch tab {
                         case .orders:
-                            ViewBoundary { ordersSection(scope: scope, map: map, state: state, a: a, report: report, canMerge: canMerge) }
+                            ViewBoundary { orderHistory(scope: scope, report: report) }
                                 .id("army-dispatch")
-                            // Keep the offscreen battle report out of the order card's layout pass.
+                            if drawerSettled {
+                                // Each section is a lazy sibling. Opening the order record no longer
+                                // mounts the whole tactical panel or scans every army for a merge.
+                                if state.passages?.isEmpty == false {
+                                    ViewBoundary { PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier) }
+                                }
+                                ViewBoundary { commandGrid(roster: roster, state: state, army: a, report: report) }
+                                ViewBoundary { readinessCard(scope: scope, map: map, state: state, army: a) }
+                                ViewBoundary { tactics(scope: scope, map: map, army: a) }
+                            }
                             if (drawerSettled || fighting), a.province >= 0, a.embarked != true, a.status != "embarked" {
                                 ViewBoundary { localBattle(roster: roster, map: map, state: state, a: a) }
                             }
@@ -1018,23 +1039,26 @@ struct ArmySheet: View {
         }
     }
 
-    @ViewBuilder
-    private func ordersSection(scope: ArmyScope, map: WorldMap, state: GameState, a: GameState.Army,
-                               report: ArmyDispatch, canMerge: Bool) -> some View {
-        let sending = isSending(for: scope)
-        let fighting = a.status == "fighting"
-        let transit = report.hasPassage
+    private func orderHistory(scope: ArmyScope, report: ArmyDispatch) -> some View {
         Group2 {
-            OrderExplanation(model: model, reading: report.reading,
+            OrderExplanation(model: model, reading: report.reading, nation: scope.nation,
                              summaryTitle: report.blocked || report.atSea ? "调度说明与军令记录" : nil,
                              currentTarget: report.destination ?? (report.localMove ? report.origin : "未标明"))
-                .id(ArmyRecordScope(model, a.id))
+                .id(scope)
                 .padding(.horizontal, 14).padding(.vertical, 9)
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-        if state.passages?.isEmpty == false {
-            PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
+    @ViewBuilder
+    private func commandGrid(roster: RosterKey, state: GameState, army a: GameState.Army,
+                             report: ArmyDispatch) -> some View {
+        let scope = roster.scope
+        let sending = isSending(for: scope)
+        let fighting = a.status == "fighting"
+        let transit = report.hasPassage
+        let canMerge = !transit && !fighting && a.province >= 0 && mergeAvailable.read(roster) {
+            state.armies.contains { Self.canMerge($0, into: a, passages: state.passages) }
         }
         if transit {
             Text("接驳期间保留原编制。靠岸或取消候船后可补员、分兵、合兵和解散。")
@@ -1063,7 +1087,10 @@ struct ArmySheet: View {
             ArmyChip(title: "解散", symbol: "xmark.circle", disabled: transit || fighting || sending, danger: true) { disbanding = true }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
+    private func readinessCard(scope: ArmyScope, map: WorldMap, state: GameState, army a: GameState.Army) -> some View {
+        let sending = isSending(for: scope)
         let curSeason = WorldSeason.of(month: state.date.month)
         let supplyState: (text: String, color: Color) = {
             let text = ArmyOrderExplanationModel.supplyLabel(a.supplies, encircled: a.encircled == true)
@@ -1078,7 +1105,7 @@ struct ArmySheet: View {
             if a.morale < 35 || a.supplies < 25 { return ("疲惫低迷", Theme.seal) }
             return ("战备齐整", Theme.ink)
         }()
-        Group2 {
+        return Group2 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     PaperTag(text: readiness.text, color: readiness.color, size: 11)
@@ -1153,8 +1180,9 @@ struct ArmySheet: View {
             .padding(.horizontal, 16).padding(.vertical, 11)
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
-        // 深度战术体系：精锐勋阶 + 实时补给线 + 兵种克制 + 五阵型 + 四野战指令
+    private func tactics(scope: ArmyScope, map: WorldMap, army a: GameState.Army) -> some View {
         ArmyTacticsPanel(model: model, army: a, map: map) { msg in
             guard model.worldID == scope.world,
                   model.worldEpoch == scope.epoch,

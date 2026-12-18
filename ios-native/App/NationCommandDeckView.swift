@@ -13,19 +13,19 @@ struct NationCommandDeckView: View {
     let onSay: (String) -> Void
 
     private struct FinanceRequest: Equatable {
-        let world: UUID
-        let epoch: Int
-        let nation: Int
+        let owner: NationPageRead.Owner
         let period: Int
-        let edit: UInt64
         let attempt: UInt64
+
+        func accepts(current: FinanceRequest, started: Int, finished: Int, cancelled: Bool) -> Bool {
+            !cancelled && self == current && finished >= started && finished / 15 == period
+        }
     }
     private var request: FinanceRequest {
-        FinanceRequest(world: model.worldID, epoch: model.worldEpoch, nation: nationIndex,
-                       period: day / 15, edit: model.panelEditRevision, attempt: attempt)
+        FinanceRequest(owner: model.nationReportOwner(nationIndex), period: day / 15, attempt: attempt)
     }
     @State private var attempt: UInt64 = 0
-    @State private var response: (key: FinanceRequest, value: FinanceOverview?)?
+    @State private var response: (key: FinanceRequest, day: Int, value: FinanceOverview?)?
     @State private var activeDeckTab: Int = 0
     @State private var busy = false
     @Namespace private var deckNS
@@ -41,7 +41,7 @@ struct NationCommandDeckView: View {
     ]
 
     private var activeFinance: FinanceOverview? {
-        guard let response, response.key == request else { return nil }
+        guard let response, response.key == request, response.day <= day else { return nil }
         return response.value
     }
 
@@ -74,7 +74,7 @@ struct NationCommandDeckView: View {
 
             Divider2()
 
-            if response?.key == key && curFinance == nil && activeDeckTab != 2 {
+            if let response, response.key == key, response.day <= day, curFinance == nil, activeDeckTab != 2 {
                 Button { attempt &+= 1 } label: {
                     Text("未能读取财政，点此重试").font(Theme.caption).foregroundStyle(Theme.tealInk)
                         .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
@@ -98,14 +98,16 @@ struct NationCommandDeckView: View {
         )
         .padding(.horizontal, 16)
         .task(id: key) {
-            if key.attempt == 0, let exact = model.cachedFinanceInfo(nationIndex, maxAgeDays: 0),
-               !Task.isCancelled, request == key {
-                response = (key, exact)
-                return
-            }
+            // Reuse this deck's verified result on scroll. The shared finance
+            // preview is keyed by index only within a map revision.
+            if let response, response.key == key, response.day <= day { return }
+            guard !Task.isCancelled, key == request, let startedDay = model.state?.day,
+                  model.state?.nations.indices.contains(nationIndex) == true, startedDay / 15 == key.period else { return }
             let fresh = await model.financeInfo(nationIndex)
-            guard !Task.isCancelled, request == key else { return }
-            response = (key, fresh)
+            guard let receivedDay = model.state?.day,
+                  key.accepts(current: request, started: startedDay, finished: receivedDay,
+                              cancelled: Task.isCancelled) else { return }
+            response = (key, receivedDay, fresh)
         }
     }
 
@@ -274,9 +276,9 @@ struct NationCommandDeckView: View {
 
     /// 金线卷首淡金浅晕 + 1pt 淡金细框 + 交互青文字次级激活态，配滑动选块反馈。
     private func quickPill(title: String, active: Bool, groupNS: Namespace.ID, matchId: String, action: @escaping () async -> Void) -> some View {
-        Button {
-            guard !busy, !active, activeFinance != nil else { return }
-            let key = request
+        let key = request
+        return Button {
+            guard !busy, !active, key == request, activeFinance != nil else { return }
             busy = true
             GiltHaptics.shared.selection()
             Task { @MainActor in

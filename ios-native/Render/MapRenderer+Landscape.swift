@@ -158,6 +158,7 @@ extension MapRenderer {
     struct CultivatedGround {
         let vertices: MTLBuffer
         let visibility: ViewportBackingCachePlanner
+        let exits: SettlementRoads.FieldExits?
 
         init?(_ sites: LandscapePlots, relief: UnsafeBufferPointer<PalaceMesh.Vertex>? = nil,
               indices: UnsafeBufferPointer<UInt32>? = nil, device: MTLDevice) {
@@ -169,6 +170,8 @@ extension MapRenderer {
             }
             guard let buffer else { return nil }
             vertices = buffer
+            let ends = FieldBanks.exits(sites)
+            exits = ends.isEmpty ? nil : SettlementRoads.FieldExits(ends)
             visibility = ViewportBackingCachePlanner(tiles:mesh.tiles.map { ($0.bounds,$0.range) })
         }
     }

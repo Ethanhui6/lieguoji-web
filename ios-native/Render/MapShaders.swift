@@ -410,6 +410,23 @@ extension MapRenderer {
                 float driftEdge = smoothstep(0.06, 0.43, snow) * (1.0 - snow);
                 snow += nearRock * driftEdge * shelterLine * (0.35 + 0.38 * gouge);
                 rock *= 1.0 + nearRock * (scree * 0.16 - gouge * slope * 0.13);
+                if (u.lightGrain < 0.5) {
+                    // Broad beds follow the elevation, with only a little
+                    // erosion along their edge. Pair a sunlit broken rim
+                    // with a wider undercut, then lose both in the scree.
+                    float bed = alt*0.235 + (ridge-0.5)*0.46;
+                    float px = fwidth(bed);
+                    float shelf = fract(bed)-0.5;
+                    float wall = smoothstep(0.21,0.64,slope);
+                    float bedding = nearRock*wall*(1.0-smoothstep(0.115,0.34,px))
+                                  * smoothstep(0.17,0.57,ridge*0.65+debris*0.35);
+                    float lip = 1.0-smoothstep(0.022,0.105+px,abs(shelf-0.096));
+                    float recess = 1.0-smoothstep(0.038,0.205+px,abs(shelf+0.079));
+                    rock *= 1.0+bedding*((0.16+litFace*0.19)*lip-0.31*recess);
+                    float foot = nearRock*(1.0-wall)*smoothstep(0.08,0.28,slope)
+                               * (1.0-smoothstep(52.0,68.0,alt));
+                    rock = mix(rock,mix(woodland,slate,0.77)*1.14,foot*(0.34+0.51*scree));
+                }
             }
             rock = mix(rock,float3(0.931,0.965,1.0),snow);
             float3 shade = mix(float3(0.32,0.43,0.595),float3(1.25,1.19,1.092),litFace);
@@ -798,6 +815,7 @@ extension MapRenderer {
         float grain = vnoise(in.world*float2(4.1,5.3)+bay*1.9);
         float shelf = smoothstep(0.14,0.86,bay*0.76+grain*0.24);
         float span = 0.35 + 0.63*shelf;
+        float bankDetail = smoothstep(8.0,18.0,in.scale);
         // Adjacent cells agree at the surveyed edge. Ease each endpoint to
         // zero before the midpoint so two nearby bends never fill a strait.
         float2 profile = sign(in.turns)*smoothstep(float2(0.50),float2(0.89),abs(in.turns));
@@ -812,7 +830,7 @@ extension MapRenderer {
         float seam = 1.0-smoothstep(0.045,0.32,t);
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
         float across = (2.0*wet-1.0)*t + (tidal ? 0.72 : 0.52)*curl;
-        float channel = ((bay-0.5)*0.31 + (grain-0.5)*0.10)*(1.0-0.76*reach);
+        float channel = ((bay-0.5)*(0.31+0.32*bankDetail) + (grain-0.5)*0.10)*(1.0-0.76*reach);
         if (tidal) {
             sand = saturate(sand-0.29*curl);
             float tide = smoothstep(-0.27,0.29,across+channel);
@@ -825,11 +843,20 @@ extension MapRenderer {
             float lace = smoothstep(0.53,0.80,grain+bay*0.15)
                        * (1.0-smoothstep(0.02,0.10,abs(across+channel-0.24)));
             beach = beach*(1.0h-0.19h*half(damp)) + half((grain-0.50)*0.18 + lace*0.16);
+            if (bankDetail > 0.0 && u.lightGrain < 0.5) {
+                // A sand spit projects into the shallows on low banks.
+                // High headlands retain a darker, narrow submerged shelf.
+                float contour = across+channel - (0.24+0.19*sand+0.22*(bay-0.5));
+                float bar = 1.0-smoothstep(0.03,0.17,abs(contour));
+                float toe = 1.0-smoothstep(0.025,0.145,abs(contour-0.17));
+                float shingle = smoothstep(0.28,0.76,grain+0.14*bay);
+                beach *= 1.0h + half(bankDetail*(bar*sand*shingle*0.32-toe*(0.12+0.14*steep)));
+            }
             if (wet < 0.5 && wash > 0.0 && u.weatherState.w > 0.5) {
                 float dry = smoothstep(0.045,0.40,t+(grain-0.5)*0.08)*(1.0-tide)*(1.0-0.68*damp);
                 beach = half3(snowOnBank(float3(beach),in.world,dry,grain,localWeather(in.world,u,field),u,reliefAtlas,drifts));
             }
-            float full = 1.0-0.48*smoothstep(0.0,0.74,t)*(1.0-seam);
+            float full = 1.0-0.48*smoothstep(0.0,0.74,t)*(1.0-max(seam,reach));
             return float4(float3(inMoonlightHalf(beach,half(u.landTint.w),hTide)),focus*wash*full);
         }
         half hSand = half(sand);
@@ -1203,7 +1230,12 @@ extension MapRenderer {
                             float cap = 1.0-smoothstep(0.02,0.12+ledgeFootprint,abs(layer-0.085));
                             float foot = 1.0-smoothstep(0.045,0.18+ledgeFootprint,abs(layer+0.068));
                             float weight = ledgeWeight * band * k * saturate(u.fxParams.x) * mix(0.61,1.0,u.pad2);
-                            rgb *= half(1.0 + weight*(0.145*cap - 0.19*foot));
+                            // Use the already sampled strata for a warmer
+                            // exposed ledge and a cooler talus apron below.
+                            float cliff = smoothstep(0.085,0.22,abs(groundRelief.g-0.81));
+                            float talus = (1.0-cliff)*smoothstep(0.28,0.72,fleck);
+                            rgb *= half(1.0 + weight*((0.23+0.11*cliff)*cap - (0.25+0.09*cliff)*foot));
+                            rgb += half3(0.028h,0.012h,-0.018h)*half(weight*(cap-1.3*talus));
                         }
                     } else if (in.scale > 10.0 && u.lightGrain < 0.5) {
                         // Keep the high-frequency tooth and furrows on low ground only.

@@ -327,6 +327,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var routeInFlightSites: [SettlementLayout.Instance]?
     var routeInFlightLayoutGeneration: UInt = 0
     var routePendingRequest: RouteBuildRequest?
+    private var routeFieldExits: SettlementRoads.FieldExits?
     private let routeBuildQueue = DispatchQueue(label: "lgj.settlement.routes", qos: .userInitiated)
 
     func cancelSettlementRoutesBuild() {
@@ -339,6 +340,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     func clearSettlementRoutes() {
         cancelSettlementRoutesBuild()
+        routeFieldExits = nil
         if visibleRoutes != nil || approachVertexCount > 0 || !roadSites.isEmpty {
             visibleRoutes = nil
             approachVertexCount = 0
@@ -349,6 +351,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     func requestSettlementRoutes(for cities: [SettlementLayout.Instance], roads: SettlementRoads) {
+        var roads = roads
+        if wantsTerrainCover, fills == nil, extraRivers == nil,
+           mode == .terrain || (mode == .political && viewKey.isEmpty) {
+            roads.fieldExits = cultivatedGround?.exits
+        }
+        if routeFieldExits !== roads.fieldExits {
+            // Keep the last projected army positions until the replacement
+            // mesh arrives. A late field upload only invalidates the key.
+            cancelSettlementRoutesBuild()
+            roadSites.removeAll(keepingCapacity:true)
+            routeFieldExits = roads.fieldExits
+        }
         let currentLayoutGen = layoutGeneration
         if cities == roadSites && visibleRoutes != nil {
             if routeActiveWorkerID != 0 || routePendingRequest != nil {

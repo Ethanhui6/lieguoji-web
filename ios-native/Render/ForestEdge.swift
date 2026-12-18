@@ -433,11 +433,11 @@ struct LandscapePlots {
         var basins = [SIMD2<Int>:[Int]]()
         func bucket(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/8),Int(p.y/8)) }
         var catchment = [Int:P]()
+        var capitals = [SIMD2<Int>:[P]]()
+        func district(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/20),Int(p.y/20)) }
         if historical, relief != nil, woods != nil, !seats.isEmpty, !map.rivers.isEmpty {
             // At close zoom the visible valley can cross a provincial
             // boundary. Keep the actual capital in reach on either bank.
-            var capitals = [SIMD2<Int>:[P]]()
-            func district(_ p: P) -> SIMD2<Int> { SIMD2(Int(p.x/20),Int(p.y/20)) }
             for nation in map.meta.nations.prefix(1024) {
                 guard let lot = footprint(nation.capital) else { continue }
                 let p = P(lot.x,lot.y), key = district(p)
@@ -649,6 +649,42 @@ struct LandscapePlots {
             }
             return true
         }
+        // A reserved approach often runs through a lowland cell's centre.
+        // Try a smaller dry bed inside that same polygon, facing town. The
+        // neighbouring hill can veto the centre, not a surveyed level inset.
+        var insets = [Site]()
+        func townField(_ i: Int, center: P) {
+            guard insets.count < 2048, !cliff[i], hypot(grades[i].x,grades[i].y) < 2.9,
+                  let town = capitals[district(center)]?.first(where: { hypot($0.x-center.x,$0.y-center.y) < 16 })
+            else { return }
+            let start = Int(map.offsets[i]), end = Int(map.offsets[i+1])
+            guard end-start >= 3, end <= map.vertices.count/2 else { return }
+            let size: Float = 0.69, radius = 1.51*size
+            func consider(_ q: P) {
+                guard insets.count < 2048, q.x > radius, q.y > radius,
+                      q.x < map.width-radius, q.y < map.height-radius,
+                      spaceForField(q), inside(q,i,radius:radius),
+                      water.nearest(to:q,within:radius+0.12) == nil else { return }
+                let direction = town-q
+                insets.append(Site(q.x,q.y,size,atan2(direction.y,direction.x)))
+            }
+            for j in start..<min(end,start+10) {
+                let corner = P(map.vertices[j*2],map.vertices[j*2+1])
+                let k = j+1 == end ? start : j+1
+                let edge = P(map.vertices[k*2],map.vertices[k*2+1])-corner
+                let middle = center + (corner+edge*0.5-center)*0.62
+                consider(middle)
+                consider(center + (corner-center)*0.46)
+                // A channel can clip the middle of a long side but leave
+                // dry ground between it and the reserved street corner.
+                let quarter = edge*(0.62*0.25)
+                if quarter.x*quarter.x+quarter.y*quarter.y >= radius*radius*0.25 {
+                    consider(middle-quarter)
+                    consider(middle+quarter)
+                }
+                if insets.count == 2048 { break }
+            }
+        }
         cells.take(1024) { i in
             if let terrace = terraces[i] {
                 let p = P(terrace.x,terrace.y)
@@ -663,10 +699,12 @@ struct LandscapePlots {
                 claim(p)
                 return true
             }
-            guard plain(i), !unsuitable[i] else { return false }
+            guard plain(i) else { return false }
+            let p = P(map.sites[2*i],map.sites[2*i+1])
+            if historical, unsuitable[i] || woods?.contains(p) == true { townField(i,center:p) }
+            guard !unsuitable[i] else { return false }
             let h = hash(i)
             guard h & 3 != 0 else { return false }
-            let p = P(map.sites[2*i],map.sites[2*i+1])
             let base = 0.76 + 0.004*Float((h >> 8) & 63)
             let radius = 1.51 * base
             guard p.x > radius, p.y > radius, p.x < map.width-radius, p.y < map.height-radius,
@@ -716,6 +754,53 @@ struct LandscapePlots {
             result.fields.append(Site(p.x,p.y,scale,turn))
             claim(p)
             return true
+        }
+        // The two-unit occupancy grid rejects an entire square even when
+        // the road only clips its corner. Test the actual setback for these
+        // few small insets. They never displace an existing field or grove.
+        if !insets.isEmpty && result.fields.count < 1024 {
+            let index = UniformGrid2D(points:insets.map { (Double($0.x),Double($0.y)) },
+                                      minX:0,minY:0,maxX:Double(map.width),maxY:Double(map.height))
+            var excluded = [Bool](repeating:false,count:insets.count)
+            func protect(_ a: P, _ b: P, _ radius: Float = 2) {
+                let d = b-a, size = max(1e-6,d.x*d.x+d.y*d.y)
+                index.forEachInBox(minX:Double(min(a.x,b.x)-radius),minY:Double(min(a.y,b.y)-radius),
+                                   maxX:Double(max(a.x,b.x)+radius),maxY:Double(max(a.y,b.y)+radius)) { i in
+                    guard !excluded[i] else { return }
+                    let v = P(insets[i].x,insets[i].y)-a
+                    let delta = v-d*min(1,max(0,(v.x*d.x+v.y*d.y)/size))
+                    excluded[i] = delta.x*delta.x+delta.y*delta.y <= radius*radius
+                }
+            }
+            for (i,city) in map.meta.cities.enumerated() {
+                let p = P(city.x,city.y)
+                guard let lot = footprint(i) else { protect(p,p,15); continue }
+                let q = P(lot.x,lot.y)
+                protect(p,q)
+                protect(q,q,lot.z+1.55)
+            }
+            for road in map.cityRoads {
+                protect(road.start,road.crossing)
+                protect(road.crossing,road.end)
+                protect(road.start,road.end)
+                if let up = road.upstream {
+                    protect(up.start,up.crossing)
+                    protect(up.crossing,road.start)
+                }
+                if let lot = footprint(road.city) {
+                    let q = P(lot.x,lot.y)
+                    protect(road.start,q)
+                    protect(road.crossing,q)
+                }
+            }
+            let limit = min(1024,result.fields.count+96)
+            for (i,site) in insets.enumerated() where !excluded[i] {
+                let q = P(site.x,site.y)
+                guard spaceForField(q) else { continue }
+                result.fields.append(site)
+                claim(q)
+                if result.fields.count == limit { break }
+            }
         }
         // Drop unused supports when a nearby patch or the global field
         // quota wins. Only confirmed visible landforms survive preparation.

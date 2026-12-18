@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import LieguojiCore
 
 @main enum FieldBanksProbe {
@@ -10,6 +11,19 @@ import LieguojiCore
         let dry = Patch(site:SIMD4(50,60,1,0), intake:nil, onRidge:false)
         let wet = Patch(site:SIMD4(150,60,1,-Float.pi/2), intake:P(153,60), onRidge:false)
         let plains = FieldBanks.surface([wet,dry])
+        var plots = LandscapePlots()
+        plots.fields = [dry.site,wet.site,SIMD4(42,60,1,0)]
+        plots.fieldIntakes[wet.center] = wet.intake
+        plots.supports[P(42,60)] = SIMD4(0,0,1,51)
+        let exits = FieldBanks.exits(plots)
+        precondition(exits.count == 2 && exits[0].x < dry.center.x && exits[1].x > dry.center.x)
+        for e in exits {
+            let u = e.z, v = e.w, bend = LandscapePlots.soilSeed(dry.center)-0.5
+            let x = u+(0.09+0.23*bend)*v+0.09*v*v
+            let y = v-(0.12+0.30*bend)*u*u+0.14*bend*u
+            let seam = x < 0 ? y-0.24-0.23*bend+0.096*x : y+0.20-0.20*bend-0.105*x
+            precondition(abs(seam) < 0.001)
+        }
         precondition(plains.tiles.map(\.range) == [0..<6,6..<18])
         precondition(plains.vertices.prefix(6).allSatisfy { $0.paint.w == 0 && $0.site.z == 0 })
         precondition(plains.vertices.suffix(12).allSatisfy { $0.paint.w == 3 && $0.site.z == 0 })
@@ -49,6 +63,59 @@ import LieguojiCore
         print("FIELD734 plain, intake, tile visibility, open and closed ridge fans PASS")
     }
 
+    static func roads(_ plots: LandscapePlots, _ layout: SettlementLayout, map: WorldMap,
+                      picker: CellPicker) -> Int {
+        guard var roads = layout.roads else { return 0 }
+        let exits = FieldBanks.exits(plots)
+        roads.fieldExits = SettlementRoads.FieldExits(exits)
+        let camera = MapCamera(centerX:Double(map.width)*0.5,centerY:Double(map.height)*0.5,scale:34)
+            .oriented(heading:0,pitch:MapCamera.tabletopPitch(at:34))
+        let viewport = ((Double(map.width)+32)*34,(Double(map.height)+32)*34)
+        var capitals = [Int:Bool]()
+        for n in map.meta.nations { capitals[n.capital] = n.culture == "chinese" }
+        let sites = layout.visible(camera:camera,viewport:viewport,modern:false,capitals:capitals,previous:[])
+        var paths = 0, candidates = 0
+        let begin = DispatchTime.now().uptimeNanoseconds
+        var checks: UInt64 = 0
+        for site in sites {
+            for road in roads.links[site.city] ?? [] {
+                guard let lane = roads.approach(road,site:site) else { continue }
+                candidates += 1
+                let end = roads.countryEnd(lane,at:site)
+                let start = DispatchTime.now().uptimeNanoseconds
+                let connection = roads.fieldPath(lane,at:site,end:end)
+                checks += DispatchTime.now().uptimeNanoseconds-start
+                guard let path = connection else { continue }
+                precondition(lane.bridges.isEmpty && !lane.finalLegOnly)
+                precondition(exits.contains { $0.x == path.bank.x && $0.y == path.bank.y })
+                for step in 0...24 {
+                    let point = path.bank+(path.road-path.bank)*(Float(step)/24)
+                    precondition(picker.cell(atX:point.x,y:point.y).map { map.isLand($0) } == true)
+                }
+                paths += 1
+                if paths > 1 { continue }
+                let base = SettlementRoutes([site],roads:layout.roads!)
+                let linked = SettlementRoutes([site],roads:roads,previous:base)
+                let restored = SettlementRoutes([site],roads:layout.roads!,previous:linked)
+                precondition(linked.mesh(for:[site]).count >= base.mesh(for:[site]).count+12*7)
+                precondition(restored.mesh(for:[site]) == base.mesh(for:[site]))
+                for scale in [5.0,12.0,34.0] {
+                    let view = MapCamera(centerX:Double(site.center.x),centerY:Double(site.center.y),scale:scale)
+                        .oriented(heading:0.32,pitch:MapCamera.tabletopPitch(at:scale))
+                    for point in [road.start,road.crossing,road.end] {
+                        let before = base.position(city:site.city,gate:lane.gate,confirmed:point,display:point,camera:view)
+                        let after = linked.position(city:site.city,gate:lane.gate,confirmed:point,display:point,camera:view)
+                        precondition(before == after)
+                    }
+                }
+            }
+        }
+        print("FIELD802",sites.count,"towns",exits.count,"bank ends",paths,"dry paths",
+              candidates,"lanes",Double(checks)/1e6,"ms in path queries",
+              Double(DispatchTime.now().uptimeNanoseconds-begin)/1e6,"ms with lane setup and checks")
+        return paths
+    }
+
     static func main() throws {
         geometry()
         if CommandLine.arguments.count == 1 { return }
@@ -67,12 +134,14 @@ import LieguojiCore
                 lots[city] = SIMD3(center.x,center.y,radius)
             }
             let relief = MountainRelief(map)
-            let historical = file.contains("sui_tang_618") || file.contains("china_1931")
+            let historical = ["sui_tang_618","china_1931","zhanguo_260bce","modern_2025"].contains { file.contains($0) }
             func build() -> LandscapePlots {
                 relief.vertices.withUnsafeBufferPointer { LandscapePlots.prepare(map,relief:$0,lots:lots,historical:historical) }
             }
             let plots = build(), replay = build()
             precondition(plots.fields == replay.fields && plots.fieldIntakes == replay.fieldIntakes)
+            let paths = roads(plots,towns,map:map,picker:picker)
+            if file.hasSuffix("sui_tang_618.lgj") { precondition(paths > 0) }
             precondition(plots.fields.count <= 1024 && plots.supports.count <= 2048)
             let ground = relief.vertices.withUnsafeBufferPointer { v in
                 relief.indices.withUnsafeBufferPointer { FieldBanks.surface(plots,relief:v,indices:$0) }
@@ -97,7 +166,8 @@ import LieguojiCore
                         return p.x >= 0 && p.x < 402 && y >= 0 && y < 874
                     }
                     if file.hasSuffix("sui_tang_618.lgj"), city.name == "长安" { precondition(!visible.isEmpty) }
-                    print("capital",city.name,"fields in 402x874 pt at scale",scale,min(32,visible.count))
+                    print("capital",city.name,city.x,city.y,"seed",map.meta.seed,
+                          "fields in 402x874 pt at scale",scale,visible.count,"first",visible.first as Any)
                 }
             }
             let settled = Set(map.meta.cities.map(\.province))

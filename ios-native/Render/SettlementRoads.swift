@@ -29,6 +29,14 @@ struct SettlementRoads: Sendable {
     private var towns: [(city: Int, center: P, radius: Float)] = []
     private var townRadius: Float = 0
 
+    /// Immutable flat-field exits sorted by x. zw points out of the parcel.
+    /// The same snapshot lives as long as the corresponding Metal buffer.
+    final class FieldExits: Sendable {
+        let sorted: [SIMD4<Float>]
+        init(_ sorted: [SIMD4<Float>]) { self.sorted = sorted }
+    }
+    var fieldExits: FieldExits?
+
     init(map: WorldMap, picker: CellPicker, roads: [CityRoad]) {
         self.map = map
         dry = picker
@@ -89,6 +97,65 @@ struct SettlementRoads: Sendable {
 
     struct CountryEnd {
         let upstream: CityRoad.Upstream?
+    }
+
+    /// A footpath is decoration in the existing road batch, never a Lane.
+    /// Check the entire strip against rivers, sea, lakes and reserved towns.
+    func fieldPath(_ lane: Lane, at site: SettlementLayout.Instance, end: CountryEnd?) -> FieldPath? {
+        guard let exits = fieldExits?.sorted, !exits.isEmpty, !towns.isEmpty,
+              !lane.finalLegOnly, lane.bridges.isEmpty, lane.points.count >= 3 else { return nil }
+        let points = end?.upstream.map { [$0.start,$0.crossing] + lane.points } ?? lane.points
+        var nearest: FieldPath?
+        var limit: Float = 7.5
+        for i in 0..<(points.count-2) {
+            let a = points[i], b = points[i+1], d = b-a
+            let length = hypot(d.x,d.y)
+            // Leave the taper, bend, and the entire raised city ramp untouched.
+            let start: Float = i == 0 && end != nil ? min(2.8,length*0.78)+0.12 : 0.22
+            let stop = length - (i == points.count-3 ? 1.2 : 0.22)
+            guard stop > start else { continue }
+            let axis = d/length
+            let left = min(a.x,b.x)-limit, right = max(a.x,b.x)+limit
+            var lo = 0, hi = exits.count
+            while lo < hi {
+                let mid = (lo+hi)/2
+                if exits[mid].x < left { lo = mid+1 } else { hi = mid }
+            }
+            for e in exits[lo...] {
+                if e.x > right { break }
+                let q = P(e.x,e.y), offset = q-a
+                let t = min(stop,max(start,offset.x*axis.x+offset.y*axis.y))
+                let foot = a+axis*t, v = foot-q
+                let sq = v.x*v.x+v.y*v.y
+                guard sq < limit*limit, sq > 0.25, v.x*e.z+v.y*e.w > 0,
+                      abs(axis.x*v.y-axis.y*v.x) > 0.55,
+                      clearGround(q,foot,width:FieldPath.radius,at:site) else { continue }
+                nearest = FieldPath(bank:q,road:foot)
+                limit = sqrt(sq)
+            }
+        }
+        return nearest
+    }
+
+    struct FieldPath {
+        static let radius: Float = 0.072
+        let bank, road: P
+
+        func appendMesh(to data: inout [Float]) {
+            let d = road-bank
+            let n = P(-d.y,d.x)/hypot(d.x,d.y)
+            func verge(_ width: Float, _ paint: SIMD4<Float>) {
+                func vertex(_ p: P) {
+                    data.append(p.x); data.append(p.y); data.append(0)
+                    data.append(paint.x); data.append(paint.y); data.append(paint.z); data.append(paint.w)
+                }
+                let a = n*(width*0.56), b = n*width
+                vertex(bank-a); vertex(bank+a); vertex(road+b)
+                vertex(road+b); vertex(road-b); vertex(bank-a)
+            }
+            verge(Self.radius,SIMD4(0.32,0.32,0.18,0.66))
+            verge(0.046,SIMD4(0.76,0.63,0.42,0.85))
+        }
     }
 
     /// Only the mesh follows the preceding link. The gate, unit progress
@@ -551,6 +618,7 @@ struct SettlementRoutes: Sendable {
         let checksNeighbours: Bool
     }
     private var byCity: [Int:Entry] = [:]
+    private var fieldExits: SettlementRoads.FieldExits?
     /// A small paved turning space or a common opening between rendered
     /// roads. It is intentionally absent from movement and path selection.
     struct StreetEnd: Sendable {
@@ -626,10 +694,12 @@ struct SettlementRoutes: Sendable {
         isCancelled: () -> Bool
     ) -> Bool {
         guard !isCancelled() else { return false }
+        fieldExits = roads.fieldExits
         byCity.reserveCapacity(sites.count)
         for site in sites {
             if isCancelled() { return false }
-            if let hit = previous?.byCity[site.city], hit.site == site, !hit.checksNeighbours {
+            if previous?.fieldExits === fieldExits,
+               let hit = previous?.byCity[site.city], hit.site == site, !hit.checksNeighbours {
                 byCity[site.city] = hit
                 continue
             }
@@ -654,7 +724,11 @@ struct SettlementRoutes: Sendable {
             for lane in lanes {
                 if isCancelled() { return false }
                 let count = data.count
-                lane.appendMesh(to:&data,countryEnd:roads.countryEnd(lane,at:site))
+                let end = roads.countryEnd(lane,at:site)
+                if roads.fieldExits != nil, let path = roads.fieldPath(lane,at:site,end:end) {
+                    path.appendMesh(to:&data)
+                }
+                lane.appendMesh(to:&data,countryEnd:end)
                 if data.count > count { gates |= 1 << (lane.gate.rawValue-1) }
             }
             byCity[site.city] = Entry(site:site,lanes:lanes,vertices:data,drawnGates:gates,

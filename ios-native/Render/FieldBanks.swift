@@ -25,6 +25,32 @@ enum FieldBanks {
         var tiles = [Tile]()
     }
 
+    /// Place the two exits on the outer halves of the planted banks.
+    /// Invert the same contour warp used by palaceFragment, so a path
+    /// ends on the ridge between parcels, never in the middle of a crop.
+    static func exits(_ plots: LandscapePlots) -> [Site] {
+        var ends = [Site]()
+        ends.reserveCapacity(plots.fields.count*2)
+        for site in plots.fields {
+            let p = P(site.x,site.y)
+            guard plots.supports[p] == nil, plots.fieldIntakes[p] == nil else { continue }
+            let bend = LandscapePlots.soilSeed(p)-0.5
+            let axis = P(cos(site.w),sin(site.w))*site.z
+            for sign: Float in [-1,1] {
+                let x = sign*0.46
+                let y: Float = sign < 0 ? 0.24+0.23*bend-0.096*x : -0.20+0.20*bend+0.105*x
+                var u = x, v = y
+                for _ in 0..<3 {
+                    v = y + (0.12+0.30*bend)*u*u - 0.14*bend*u
+                    u = x - (0.09+0.23*bend)*v - 0.09*v*v
+                }
+                let d = axis*u + P(-axis.y,axis.x)*v
+                ends.append(Site(p.x+d.x,p.y+d.y,d.x,d.y))
+            }
+        }
+        return ends.sorted { $0.x < $1.x }
+    }
+
     /// The painted flatland is inside the surveyed radius of 1.51.
     /// No visible rectangle is drawn. Its transparent margin accommodates
     /// staggered end parcels. The feeder is a narrow extension of the same

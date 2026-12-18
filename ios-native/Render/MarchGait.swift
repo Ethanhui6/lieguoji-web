@@ -6,6 +6,17 @@ import Foundation
 enum MarchFrame {
     static let step = 1.0 / 30
 
+    /// Metal lays out both the army and its count during encoding. A timestamp
+    /// taken before acquiring the drawable would transfer queue jitter directly
+    /// into the stride. Only UIKit needs the earlier, already placed badge pose.
+    static func timestamp(now: Double, previous: Double, layerPose: Double?) -> Double {
+        let floor = previous.isFinite ? previous : 0
+        guard now.isFinite, now >= floor else { return floor }
+        guard let pose = layerPose, pose.isFinite, pose >= floor, pose <= now,
+              now - pose < 0.05 else { return now }
+        return pose
+    }
+
     // Missing from the sparse offset table means centred on the actual
     // formation. Start a newly split stack there instead of jumping outward.
     static func separate(previous: SIMD2<Float>?, destination: SIMD2<Float>,

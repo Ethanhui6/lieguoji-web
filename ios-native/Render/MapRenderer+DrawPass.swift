@@ -127,11 +127,8 @@ extension MapRenderer {
             }
         }
         let now = CACurrentMediaTime()
-        if let pinned = pinnedFrameTime, pinned.isFinite, abs(now - pinned) < 0.05 {
-            frameTime = pinned
-        } else {
-            frameTime = now
-        }
+        frameTime = MarchFrame.timestamp(now: now, previous: frameTime,
+                                         layerPose: metalLabels == nil ? pinnedFrameTime : nil)
         pinnedFrameTime = nil
         combatClock.tick(frameTime, moving: simDaysPerSecond > 0.001)
         if gpuAirCount > 0 { flights.tick(frameTime, playing: simDaysPerSecond > 0.001) }

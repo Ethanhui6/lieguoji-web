@@ -191,7 +191,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// 统一单调渲染时钟（秒）。
     let clockStart = CACurrentMediaTime()
     func clock(_ t: CFTimeInterval = CACurrentMediaTime()) -> Float { Float(t - clockStart) }
-    /// 本帧时刻（draw 开头取一次，各图层共用；同事务拖拽缩放时由 MapView 钉住同一时刻，确保军队与兵力数字 0px 错位）。
+    /// Metal 在拿到画面后统一取时。仅 UIKit 回退需要同步已摆好的军牌。
     var frameTime: CFTimeInterval = CACurrentMediaTime()
     var pinnedFrameTime: CFTimeInterval?
     var fading: Bool { previousColors != nil && landFade.fading(at: clock()) }

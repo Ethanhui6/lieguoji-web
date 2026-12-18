@@ -84,6 +84,33 @@ print("PASS height and sRGB channel mixing for political ink", cases)
 from check_map_render import symbol
 motion = render("MapRenderer.swift").replace("private ", "")
 swift += "\ntypealias CFTimeInterval = Double\n" + symbol(motion, "struct TrajectoryClock {")
+assert "layerPose: metalLabels == nil ? pinnedFrameTime : nil" in draw
+swift += "\n" + symbol(render("MarchGait.swift"), "enum MarchFrame {")
+swift += """
+do {
+    var previous = 1.0
+    var old = 1.0
+    var jump = 0.0
+    for i in 1...240 {
+        let now = 1 + Double(i) * 0.060
+        let pose = now - (i.isMultiple(of: 2) ? 0.051 : 0.049)
+        let legacy = now - pose < 0.050 ? pose : now
+        jump = max(jump, legacy-old)
+        old = legacy
+        let current = MarchFrame.timestamp(now: now, previous: previous, layerPose: nil)
+        precondition(abs(current-previous-0.060) < 1e-9)
+        previous = current
+    }
+    precondition(jump > 0.108)
+    precondition(MarchFrame.timestamp(now: 1.02,previous: 1,layerPose: 1.01) == 1.01)
+    for pose: Double in [0.99,1.03,.nan,.infinity] {
+        precondition(MarchFrame.timestamp(now: 1.02,previous: 1,layerPose: pose) == 1.02)
+    }
+    precondition(MarchFrame.timestamp(now: 1.2,previous: 1,layerPose: 1.01) == 1.2)
+    precondition(MarchFrame.timestamp(now: 0.99,previous: 1,layerPose: nil) == 1)
+    print("PASS 240 frames alternating 49/51 ms waits, longest legacy stride", jump, "new 0.060 + UIKit alignment")
+}
+"""
 swift += "\nstruct Track {\n" + "\n".join(symbol(motion, key) for key in (
     "struct TrajectorySample {", "static func pruneTrajectory(", "func sampleTrajectory("))
 swift += """

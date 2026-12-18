@@ -7,6 +7,7 @@ struct InteractiveRenderPacer: Sendable {
         fileprivate let ownerID: UUID
         fileprivate let id: UInt64
         fileprivate let generation: UInt64
+        fileprivate let gestureStart: Double?
     }
 
     enum Action: Equatable, Sendable { case draw, retry, discard }
@@ -32,16 +33,25 @@ struct InteractiveRenderPacer: Sendable {
     }
 
     /// 无在途任务时签发新票；已有在途任务时记录合并并返回 nil，始终最多单个进行中的取图。
-    mutating func request() -> Ticket? {
+    mutating func request(interactiveAt now: Double? = nil) -> Ticket? {
         if activeTicket != nil {
             hasPendingRequest = true
             return nil
         }
         nextTicketID &+= 1
-        let ticket = Ticket(ownerID: ownerID, id: nextTicketID, generation: generation)
+        let ticket = Ticket(ownerID: ownerID, id: nextTicketID, generation: generation,
+                            gestureStart: now?.isFinite == true ? now : nil)
         activeTicket = ticket
         hasPendingRequest = false
         return ticket
+    }
+
+    /// 主线程尚未收到取图结果时，已完成帧的统计看不到这段等待。
+    /// 合并手势不重置起点，换局或回调完成后立刻失效。
+    func delayingGesture(at now: Double) -> Bool {
+        guard let ticket = activeTicket, ticket.generation == generation,
+              let start = ticket.gestureStart, now.isFinite else { return false }
+        return now - start >= 0.075
     }
 
     /// 冻结、换局或画布变化时作废待回任务与此前合并；不抢占在途任务，也不提前释放 isAcquiring。

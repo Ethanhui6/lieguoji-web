@@ -48,6 +48,12 @@ final class NationRosterRanking {
     private var names: [String?]
     private var orders: [Order: [Row]] = [:]
     private let filtered = PanelReading<Filter, [Row]>()
+    // 切换榜单、显示亡国和退格时复用同一国名的匹配结果。未读过的亡国留空。
+    private final class SearchHits {
+        var byID: [Bool?]
+        init(count: Int) { byID = Array(repeating: nil, count: count) }
+    }
+    private var recent: [(query: String, hits: SearchHits)] = []
 
     init(_ source: Source) {
         nations = source.roster.nations
@@ -62,7 +68,23 @@ final class NationRosterRanking {
         return filtered.read(Filter(order: order, query: query)) {
             let rows = ordered(order, resolveName: resolveName)
             guard !query.isEmpty else { return rows }
-            return rows.filter { $0.name.range(of: query, options: .caseInsensitive, locale: locale) != nil }
+            let hits: SearchHits
+            if let saved = recent.first(where: { $0.query == query }) {
+                hits = saved.hits
+            } else {
+                hits = SearchHits(count: nations.count)
+                // 防止粘贴长文或连续输入无限保留文本。
+                if query.utf8.count <= 128 {
+                    if recent.count == 8 { recent.removeFirst() }
+                    recent.append((query, hits))
+                }
+            }
+            return rows.filter { row in
+                if let known = hits.byID[row.id] { return known }
+                let found = row.name.range(of: query, options: .caseInsensitive, locale: locale) != nil
+                hits.byID[row.id] = found
+                return found
+            }
         }
     }
 

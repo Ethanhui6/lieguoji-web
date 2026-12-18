@@ -148,7 +148,12 @@ import LieguojiCore
                            cruising: cruising && simDaysPerSecond > 0.001)
     }
     func deferLocalPrefetch(speed: Int, remote: Bool) -> Bool {
-        framePacing.deferPrefetch(at: CACurrentMediaTime(), dragging: isInteracting, speed: speed, remote: remote)
+        guard isInteracting, speed > 0, !remote else { return false }
+        let now = CACurrentMediaTime()
+        if syncWorldID == activeWorldID, syncOwner != nil, !sheetOpen, !modalOpen,
+           !drifting, revealClock == nil, reveal >= 0.99,
+           renderer?()?.surface.delayingGesture(at: now) == true { return true }
+        return framePacing.deferPrefetch(at: now, dragging: isInteracting, speed: speed, remote: remote)
     }
     /// 手势与惯性滑行彻底静稳后回调，通知 GameModel 立即补齐一次暂缓的 HUD 状态刷新。
     var onInteractionEnded: (() -> Void)?

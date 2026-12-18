@@ -177,7 +177,31 @@ import Foundation
         print("PASS 600 overlapping redraws joined 120 drawable requests; resize, failed retry and final wake")
     }
 
+    static func checkGestureWait() {
+        var p = Pacer()
+        let idle = begin(&p)
+        precondition(p.request(interactiveAt: 1) == nil && !p.delayingGesture(at: 2))
+        expect(&p, idle, .draw)
+        let first = p.request(interactiveAt: 10)!
+        precondition(!p.delayingGesture(at: 10.074) && !p.delayingGesture(at: 9))
+        precondition(p.request(interactiveAt: 10.07) == nil && p.joinCurrentFrame())
+        precondition(p.delayingGesture(at: 10.076) && p.delayingGesture(at: 10.382))
+        expect(&p, first, .retry, available: false)
+        precondition(!p.delayingGesture(at: 11))
+        let retry = p.request(interactiveAt: 12)!
+        expect(&p, first, .discard, stillBusy: true)
+        precondition(!p.delayingGesture(at: 12.05) && p.delayingGesture(at: 12.2))
+        p.invalidate()
+        precondition(!p.delayingGesture(at: 13))
+        expect(&p, retry, .discard)
+        let bad = p.request(interactiveAt: .nan)!
+        precondition(!p.delayingGesture(at: 14))
+        expect(&p, bad, .draw)
+        print("PASS live gesture delay, joined frames, retry, invalidation and idle")
+    }
+
     static func main() {
+        checkGestureWait()
         checkRedrawsBeforeUIKit()
         checkOwnership()
         checkSceneChanges()

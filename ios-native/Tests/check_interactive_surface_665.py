@@ -10,7 +10,8 @@ source = source[source.index("extension MapRenderer"): ]
 source = source.replace("DispatchQueue", "TestQueue").replace(".private", ".gpuPrivate")
 stubs = r"""
 import Foundation
-func CACurrentMediaTime() -> Double { ProcessInfo.processInfo.systemUptime }
+var gestureTime: Double?
+func CACurrentMediaTime() -> Double { gestureTime ?? ProcessInfo.processInfo.systemUptime }
 func autoreleasepool(_ body: () -> Void) { body() }
 enum PerfLog { static let stages = Trace() }
 class Trace { func recordGPUBackpressure() {} }
@@ -103,6 +104,7 @@ class MTLRenderPassDescriptor {
     var depthAttachment = Attachment()
 }
 class MapRenderer {
+    let surface = InteractiveRenderSurface()
     class FrameProbe {
         var attachmentFallbacks = 0, combinedRequests = 0, pendingAcquisitions = 0, saturated = 0, interactionDeferrals = 0, missingDrawable = 0
         var gateMs = [Double](), workerQueueMs = [Double](), commandBufferMs = [Double]()
@@ -132,6 +134,19 @@ class MapRenderer {
     }
 }
 """
+controller = (root / "MapController.swift").read_text(encoding="utf8")
+decision = controller[controller.index("    func deferLocalPrefetch("):]
+decision = decision[:decision.index("\n    }") + 6]
+energy = (root / "Energy.swift").read_text(encoding="utf8")
+stubs += energy[energy.index("struct MapFramePacing {"):energy.index("enum Energy {")]
+stubs += r"""
+@MainActor final class InputPolicy {
+    var syncWorldID: UUID?, activeWorldID = UUID()
+    var syncOwner: AnyObject?, renderer: (() -> MapRenderer?)?
+    var framePacing = MapFramePacing()
+    var isInteracting = true, sheetOpen = false, modalOpen = false, drifting = false
+    var revealClock: Double?, reveal = 1.0
+""" + decision + "\n}\n"
 checks = r"""
 @main enum Check {
     @MainActor static func main() async {
@@ -160,7 +175,8 @@ checks = r"""
         precondition(cancelled == nil && owner.captureRequest == nil)
         print("PASS capture rejects stale camera, rotation and cancellation")
         for samples in [1, 2] {
-            let view = MTKView(), surface = InteractiveRenderSurface(), renderer = MapRenderer()
+            let view = MTKView(), renderer = MapRenderer()
+            let surface = renderer.surface
             view.sampleCount = samples
             view.delegate = renderer
             var visible = true
@@ -232,13 +248,36 @@ checks = r"""
                 precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
             }
             precondition(surface.isAwaitingFrame && TestQueue.work.isEmpty && layer.reads == previousReads)
+            precondition(!surface.delayingGesture(at: CACurrentMediaTime() + 1))
             precondition(probe.interactionDeferrals == 120 && probe.pendingAcquisitions == 0)
             precondition(!gate.finish() && surface.isAwaitingFrame && pendingCamera == 1120)
             precondition(gate.finish() && gate.consumeWake() && !surface.isAwaitingFrame)
+            gestureTime = 4
+            let policy = InputPolicy()
+            policy.syncOwner = renderer
+            policy.renderer = { renderer }
+            policy.syncWorldID = policy.activeWorldID
             precondition(surface.request(in: view, renderer: renderer, probe: probe, interactive: true))
             pendingCamera = 1200
             precondition(surface.isAwaitingFrame)
+            gestureTime = 4.06
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            gestureTime = 4.25
+            precondition(policy.deferLocalPrefetch(speed: 16, remote: false))
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: true))
+            precondition(!policy.deferLocalPrefetch(speed: 0, remote: false))
+            policy.isInteracting = false
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            policy.isInteracting = true
+            policy.syncWorldID = UUID()
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            policy.syncWorldID = policy.activeWorldID
+            policy.revealClock = 0
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            policy.revealClock = nil
             TestQueue.advance()
+            precondition(!policy.deferLocalPrefetch(speed: 16, remote: false))
+            gestureTime = nil
             precondition(pendingCamera == nil && renderer.lastCamera == 1200 && !surface.isAwaitingFrame)
             precondition(!gate.finish() && !gate.consumeWake())
             surface.invalidate(release: true)

@@ -104,7 +104,13 @@ precondition(current().aliveCount == 4)
 precondition(rows().map(\.name) == ["Alpha", "南国", "北国"])
 precondition(rows().map(\.metric) == [242, 242, 0] && resolutions == 4)
 precondition(rows(.power, true, "  aLPha \n").map(\.id) == [0])
+precondition(rows(.power, true, "国").map(\.id) == [1, 4] && resolutions == 4)
 precondition(rows(.provinces, false, "国").map(\.id) == [4, 2, 1])
+precondition(rows(.troops, false, "国").map(\.id) == [2, 1, 4] && resolutions == 5)
+precondition(rows(.troops, true, "国").map(\.id) == [1, 4])
+for n in 0..<12 { precondition(rows(.power, true, "国\(n)").isEmpty) }
+precondition(rows(.power, true, String(repeating: "国", count: 150)).isEmpty)
+precondition(rows(.power, false, "国").map(\.id) == [2, 1, 4])
 precondition(rows(.troops, false).map(\.id) == [0, 2, 1, 4])
 for _ in 0..<3 {
     for metric: Ranking.Metric in [.power, .troops, .provinces] {

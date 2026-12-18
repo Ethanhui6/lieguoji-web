@@ -41,6 +41,9 @@ final class InteractiveRenderSurface {
     @MainActor var isAwaitingFrame: Bool {
         pacer.isAcquiring || blockedGate?.awaitingCapacity == true
     }
+    @MainActor func delayingGesture(at now: Double) -> Bool {
+        enabled && pacer.delayingGesture(at: now)
+    }
     /// The worker has not read the camera or scene yet. An outstanding GPU
     /// capacity wait alone has no drawable callback and must keep its wake.
     @MainActor func joinCurrentFrame(in view: MTKView) -> Bool {
@@ -129,7 +132,7 @@ final class InteractiveRenderSurface {
             return false
         }
         let gateStart = CACurrentMediaTime()
-        guard let ticket = pacer.request() else {
+        guard let ticket = pacer.request(interactiveAt: interactive ? gateStart : nil) else {
             probe?.combinedRequests += 1
             return true
         }

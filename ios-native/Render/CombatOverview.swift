@@ -57,6 +57,9 @@ struct CombatOverview {
         }
         for (i, mark) in marks.enumerated() where mark.expires > now {
             if !distant && layout.isFull { break }
+            // Far away an unconfirmed heading adds no directional information.
+            // Keep routed retreats and named outcomes, and the near-view summary.
+            if distant && mark.role == .retreat && mark.heading == nil { continue }
             // MapCamera falls back to the centre on invalid input. Such a
             // fallback would announce an incident at the wrong location.
             guard mark.x.isFinite, mark.y.isFinite, camera.scale >= mark.minimumScale else { continue }

@@ -64,18 +64,20 @@ struct InkPipelines {
         float fade = smoothstep(0.0, 1.0, in.fade);
         float amount = in.amount;
         if (amount < 0.008) discard_fragment();
-        // 还原「生成地图开卷 revealFragment」同款生宣水墨漫渗：
-        // 大尺度有机毛细脉络（0.015 级低频 fbm2 × 0.27 强扰动）+ 利落清透湿墨前沿 + 墨锋蓄色深边；
-        // 敌军踏境时如滴墨落宣层层氤氲，我军路过回染时沿纸纹自然收水回卷、还我国色。
-        float2 q = in.world;
-        float macro = fbm2(q * k.freq + float2(31.7, 11.3));
-        float fiber = vnoise(q * (k.freq * 3.1) + float2(5.1, 1.7));
-        float paperMod = (macro - 0.5) * 2.0 * k.noise + (fiber - 0.5) * (k.noise * 0.28);
-        float level = amount + paperMod;
         float retreat = 1.0 - fade;
         float thresh = k.visible + retreat * 0.34;
         float soft = k.soft * (1.0 + retreat * 0.30);
-        // 类似 revealFragment 的 smoothstep(-0.02, 0.07, ew)：边缘清锐且充满宣纸有机花瓣状渗痕，毫不发糊
+        // vnoise and fbm2 are bounded by [0,1]. Beyond these bounds
+        // neither the wet front nor the fresh pigment can vary with noise.
+        float extent = abs(k.noise) * 1.141 + 0.00001;
+        if (amount + extent < thresh - soft * 1.15) discard_fragment();
+        float level = amount;
+        if (amount - extent < thresh + max(soft,1.0/4.2)) {
+            float2 q = in.world * k.freq;
+            float macro = fbm2(q + float2(31.7, 11.3));
+            float fiber = vnoise(q * 3.1 + float2(5.1, 1.7));
+            level += (macro - 0.5) * 2.0 * k.noise + (fiber - 0.5) * (k.noise * 0.28);
+        }
         float reached = smoothstep(thresh - soft * 0.35, thresh + soft, level);
         // 水先墨行：推进锋面外缘极轻的润纸水痕
         float waterRim = smoothstep(thresh - soft * 1.15, thresh - soft * 0.25, level) * (1.0 - reached) * (1.0 - show * 0.65) * fade;

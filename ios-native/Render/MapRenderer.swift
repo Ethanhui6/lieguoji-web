@@ -1621,6 +1621,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         legLead.removeAll(keepingCapacity: false)
         trajectories.removeAll(keepingCapacity: false)
         smoothSpread.removeAll(keepingCapacity: false)
+        nextSmoothSpread.removeAll(keepingCapacity: false)
+        arrowMeshScratch.removeAll(keepingCapacity: false)
         siegeProjections.removeAll(keepingCapacity: false)
         siegeView = nil
         stationarySince.removeAll(keepingCapacity: false)
@@ -2680,6 +2682,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var trajectories: [String: [TrajectorySample]] = [:]
     private var stableSeeds: [String: Float] = [:]
     private var smoothSpread: [String: SIMD2<Float>] = [:]
+    private var nextSmoothSpread: [String: SIMD2<Float>] = [:]
+    var arrowMeshScratch: [GPUArrowVertex] = []
     private(set) var siegeProjections = [SiegeMarker.Projection]()
     private var siegeView: SiegeMarker.View?
 
@@ -3707,9 +3711,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scratchClusterHead.removeAll(keepingCapacity: true)
             if scratchClusterNext.count < sprites.count {
                 scratchClusterNext = [Int](repeating: -1, count: sprites.count)
-            } else {
-                for i in 0..<sprites.count { scratchClusterNext[i] = -1 }
             }
+            // Only the entries linked from this frame's empty head table are
+            // visited. Every link is assigned on insertion, including -1.
             for i in 0..<sprites.count {
                 let a = sprites[i]
                 if a.army <= -100_000 || metaList[i].isGhost || !showsMarker(a) || markerGroups.hidden.contains(i) { continue }
@@ -3773,7 +3777,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         let hadSmoothSpread = !smoothSpread.isEmpty
-        var nextSmoothSpread: [String: SIMD2<Float>] = [:]
+        nextSmoothSpread.removeAll(keepingCapacity: true)
         if hadSmoothSpread { nextSmoothSpread.reserveCapacity(smoothSpread.count) }
         for i in 0..<sprites.count {
             let a = sprites[i]
@@ -3787,8 +3791,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 nextSmoothSpread[a.key] = blended
             }
         }
-        smoothSpread = nextSmoothSpread
-        self.spread = nextSmoothSpread
+        swap(&smoothSpread, &nextSmoothSpread)
+        self.spread = smoothSpread
 
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
         lastEvaluatedSprites.reserveCapacity(sprites.count)

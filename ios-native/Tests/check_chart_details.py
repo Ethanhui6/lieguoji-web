@@ -57,6 +57,22 @@ for h in Int16(20)...100 {
 }
 print("PASS height and sRGB channel mixing for political ink", cases)
 """
+# Compare the two closed intervals where paper texture is provably irrelevant.
+assert "abs(k.noise) * 1.141" in ink and "max(soft,1.0/4.2)" in ink
+outside = inside = 0
+for retreat in range(101):
+    threshold = 0.38 + 0.34*retreat/100
+    soft = 0.062 * (1 + 0.30*retreat/100)
+    for n in range(1001):
+        amount = n / 1000
+        if amount + 0.265*1.141 + 0.00001 < threshold - 1.15*soft:
+            assert amount + 0.265*1.14 < threshold - 1.15*soft
+            outside += 1
+        elif amount - (0.265*1.141 + 0.00001) >= threshold + max(soft, 1/4.2):
+            assert (amount-0.265*1.14-threshold)*4.2 >= 1
+            inside += 1
+assert outside and inside
+print("PASS ink noise bounds", outside, inside)
 with tempfile.TemporaryDirectory(prefix="chart-") as tmp:
     main = Path(tmp)/"main.swift"
     out = Path(tmp)/("map.exe" if os.name == "nt" else "map")

@@ -102,8 +102,15 @@ extension MapRenderer {
         // v38.5.5：屏幕空间自适应精工行军箭（18 点三次/二次平滑贝塞尔 + 首尾退让留白 + 屏幕像素恒宽绝不挡视角 + 实心锐利三角箭簇 + 象牙白晕流动光纹）
         if !arrows.isEmpty {
             var arrowVerts = [GPUArrowVertex]()
+            swap(&arrowVerts, &arrowMeshScratch)
+            arrowVerts.removeAll(keepingCapacity: true)
+            defer { swap(&arrowVerts, &arrowMeshScratch) }
             let segs = 16
-            let cappedArrows = Array(arrows.prefix(14))
+            let cappedArrows = arrows.prefix(14)
+            var pts = [SIMD2<Float>]()
+            var dirs = [SIMD2<Float>]()
+            pts.reserveCapacity(segs + 1)
+            dirs.reserveCapacity(segs + 1)
             arrowVerts.reserveCapacity(cappedArrows.count * (segs * 6 + 6))
             for ar in cappedArrows {
                 guard ar.sx.isFinite, ar.sy.isFinite, ar.cx.isFinite, ar.cy.isFinite, ar.ex.isFinite, ar.ey.isFinite else { continue }
@@ -117,10 +124,8 @@ extension MapRenderer {
                 let deepCol = SIMD3<Float>(Float(ar.deep.0), Float(ar.deep.1), Float(ar.deep.2))
 
                 // 首尾退让留白（t ∈ [0.14, 0.78]），永不压盖出发军牌与目标城标
-                var pts = [SIMD2<Float>]()
-                var dirs = [SIMD2<Float>]()
-                pts.reserveCapacity(segs + 1)
-                dirs.reserveCapacity(segs + 1)
+                pts.removeAll(keepingCapacity: true)
+                dirs.removeAll(keepingCapacity: true)
                 for s in 0...segs {
                     let k = Float(s) / Float(segs)
                     let t = 0.14 + 0.64 * k
@@ -151,7 +156,12 @@ extension MapRenderer {
                     let r0 = GPUArrowVertex(worldPos: p0, screenDir: d0, offsetPx: SIMD2(0, -w0), uv: SIMD2(k0, -1.0), color: c0)
                     let l1 = GPUArrowVertex(worldPos: p1, screenDir: d1, offsetPx: SIMD2(0, w1), uv: SIMD2(k1, 1.0), color: c1)
                     let r1 = GPUArrowVertex(worldPos: p1, screenDir: d1, offsetPx: SIMD2(0, -w1), uv: SIMD2(k1, -1.0), color: c1)
-                    arrowVerts.append(contentsOf: [l0, r0, l1, l1, r0, r1])
+                    arrowVerts.append(l0)
+                    arrowVerts.append(r0)
+                    arrowVerts.append(l1)
+                    arrowVerts.append(l1)
+                    arrowVerts.append(r0)
+                    arrowVerts.append(r1)
                 }
 
                 // 实心锐利燕尾三角箭簇（1:1 等比屏幕空间 SDF 四边形：1.0 单位 = 8.0pt，四边均带均匀象牙白晕与细墨轮廓）
@@ -164,7 +174,12 @@ extension MapRenderer {
                 let hBR = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMax * hUnit, -lyMax * hUnit), uv: SIMD2(2.0 + lxMax, -lyMax), color: headCol)
                 let hTL = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMin * hUnit, lyMax * hUnit), uv: SIMD2(2.0 + lxMin, lyMax), color: headCol)
                 let hTR = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMax * hUnit, lyMax * hUnit), uv: SIMD2(2.0 + lxMax, lyMax), color: headCol)
-                arrowVerts.append(contentsOf: [hBL, hBR, hTL, hTL, hBR, hTR])
+                arrowVerts.append(hBL)
+                arrowVerts.append(hBR)
+                arrowVerts.append(hTL)
+                arrowVerts.append(hTL)
+                arrowVerts.append(hBR)
+                arrowVerts.append(hTR)
             }
             if !arrowVerts.isEmpty {
                 let bLen = arrowVerts.count * MemoryLayout<GPUArrowVertex>.stride

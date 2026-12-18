@@ -600,7 +600,8 @@ extension MapRenderer {
                     let appearance = traits[GameAppearanceTrait.self]
                     marchInk.compose(now: combatClock.phase, scale: Float(max(0.001, camera.scale)),
                                      atlas: appearance == .atlas,
-                                     dark: appearance.resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark))
+                                     dark: appearance.resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark),
+                                     visible: detailWorldRect)
                     let length = marchInk.vertices.count * MemoryLayout<Float>.stride
                     if length > 0, let marks = marchInkPool.write(device: device, length: length, capacity: max(8192, length + length / 4), { target in
                         marchInk.vertices.withUnsafeBytes { data in

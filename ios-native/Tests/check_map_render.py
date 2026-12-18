@@ -1013,6 +1013,32 @@ func testContactImprint() {
 testContactImprint()
 
 func testMarchInk() {
+    var trail = MarchInk()
+    let frame = CGRect(x: 20, y: 40, width: 12, height: 15)
+    for i in 0..<24 {
+        for j in 0...10 {
+            trail.sample("far\(i)", point: SIMD2(Float(j * 2), Float(100 + i * 4)), now: Double(j) * 0.04,
+                         scale: 2, moving: true, controlled: true, contact: false)
+        }
+    }
+    trail.compose(now: 0.41, scale: 2, atlas: false, dark: false)
+    let before = trail.vertices
+    precondition(before.count == 24 * 10 * 12 * 6 && trail.animating(at: 0.41))
+    trail.compose(now: 0.41, scale: 2, atlas: false, dark: false, visible: frame)
+    precondition(trail.vertices.isEmpty && !trail.animating(at: 0.41) && trail.trails.count == 24)
+    trail.compose(now: 0.41, scale: 2, atlas: false, dark: false)
+    precondition(before == trail.vertices)
+    trail.compose(now: 1.6, scale: 2, atlas: false, dark: false, visible: frame)
+    precondition(!trail.active && trail.vertices.isEmpty)
+    for x: Float in [10, 40, 44] {
+        trail.sample("cross", point: SIMD2(x, 50), now: Double(x) / 400, scale: 2,
+                     moving: true, controlled: true, contact: false)
+    }
+    trail.compose(now: 0.2, scale: 2, atlas: false, dark: false)
+    let crossing = Array(trail.vertices.suffix(72))
+    trail.compose(now: 0.2, scale: 2, atlas: false, dark: false, visible: frame)
+    precondition(trail.vertices == crossing && crossing.count == 72 && trail.animating(at: 0.2))
+    print("PASS 24 offscreen trails, 2880 -> 0 vertices, no idle repaint, reentry, crossing and expiry")
     var front = MarchInk()
     let middle = SIMD2<Float>(5, 8)
     front.engage("a", against: "b", at: middle, now: 0, scale: 14, onset: true)

@@ -2012,8 +2012,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             finishContacts(now: now, paused: paused)
         }
 
+        // A lone anchor or a clipped trail has no fading triangles to repaint.
+        // Keep all world samples so panning back can reconstruct the same tail.
+        private var drewTrail = false
         func animating(at now: Double) -> Bool {
-            !trails.isEmpty || blooms.contains { $0.pair == nil || $0.released != nil || now - $0.time < 0.86 }
+            drewTrail || blooms.contains { $0.pair == nil || $0.released != nil || now - $0.time < 0.86 }
         }
 
         /// A live contact keeps one quiet stain. Resuming a saved fight
@@ -2090,7 +2093,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             vertices.append(a)
         }
 
-        mutating func compose(now: Double, scale: Float, atlas: Bool, dark: Bool) {
+        mutating func compose(now: Double, scale: Float, atlas: Bool, dark: Bool, visible: CGRect = .null) {
+            drewTrail = false
             vertices.removeAll(keepingCapacity: true)
             guard now.isFinite, scale.isFinite && scale > 0 else { return }
             for (key, trail) in trails where (trail.marks.last?.time ?? 0) + 0.92 <= now {
@@ -2121,6 +2125,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             let fallback = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
             let rim = atlas ? SIMD3<Float>(0.71, 0.89, 0.81) : SIMD3<Float>(0.96, 0.79, 0.52)
+            // Expand by the maximum stroke half-width. Reject only if both ends
+            // lie beyond the same side, including after a large change in zoom.
+            let clip = !visible.isNull && !visible.isInfinite
+            let pad = 4 / scale
+            let minX = Float(visible.minX) - pad, maxX = Float(visible.maxX) + pad
+            let minY = Float(visible.minY) - pad, maxY = Float(visible.maxY) + pad
             for trail in trails.values where trail.marks.count >= 2 {
                 let pigment = resolvePigment(trail.color, fallback: fallback)
                 var distance: Float = 0
@@ -2131,6 +2141,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     let delta = b.point - a.point
                     let length = hypot(delta.x, delta.y)
                     if length < 0.00001 { continue }
+                    if clip && (max(a.point.x, b.point.x) < minX || min(a.point.x, b.point.x) > maxX ||
+                                max(a.point.y, b.point.y) < minY || min(a.point.y, b.point.y) > maxY) {
+                        // Clipped length still counts towards the 64-point falloff.
+                        distance += length * scale
+                        continue
+                    }
                     let strength = (1 - age) * (1 - distance / 64)
                     let width = (1.5 + 2.2 * strength) / scale
                     let normal = SIMD2(-delta.y, delta.x) / length * width
@@ -2147,6 +2163,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     distance += length * scale
                 }
             }
+            drewTrail = !vertices.isEmpty
             for bloom in blooms {
                 let bloomPigment = resolvePigment(bloom.color, fallback: fallback)
                 let bloomRim = bloomPigment * 0.58 + rim * 0.42

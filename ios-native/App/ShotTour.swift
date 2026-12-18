@@ -770,13 +770,11 @@ enum ShotTour {
     @MainActor private static func captureScrollCorner(_ model: GameModel) async {
         let c = model.controller, world = model.worldID
         guard on, !finishingTour, !Task.isCancelled, c.replayCameraReturn == nil,
+              c.display.scrollMount ?? c.display.darkEdges,
               let renderer = c.renderer?() else { return }
-        let previous = c.display.scrollMount
         let pose = MapCamera(centerX: 0, centerY: 0, scale: 12)
         let before = renderer.frameTime
-        c.display.scrollMount = true
         defer {
-            if world == model.worldID { c.display.scrollMount = previous }
             if let pending = c.replayCameraReturn, pending.world == world, pending.camera == pose {
                 c.replayCameraReturn = nil
             }

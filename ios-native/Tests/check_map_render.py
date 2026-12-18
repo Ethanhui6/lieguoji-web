@@ -45,12 +45,22 @@ def source(root, march_only=False):
         read("Render/MarchGait.swift"),
         symbol(read("Render/SettlementMarch.swift"), "struct SettlementMarch {"),
         symbol(renderer, "struct PathMotionState {"),
+        """struct MarchDemandFixture {
+            var needsArmyPresentation = true, gateAnimating = false, finishingConfirmedMarch = false
+            var simDaysPerSecond = 2.0, lastArrivalTime = 0.0
+            var pinnedFrameTime: Double?
+            var arriving = [String: PathMotionState.Arrival]()
+            var pathMotions = [String: PathMotionState]()
+            func CACurrentMediaTime() -> Double { fatalError("missing playback time") }
+        """,
+        symbol(renderer, "var hasActivePathMotions:"), "}",
     ]
     if march_only:
         return "\n".join(march + [symbol(TESTS, "func testMarchClock()"),
                                     symbol(TESTS, "func testMarchCadence()"),
                                     symbol(TESTS, "func testRouteHandoff()"),
-                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()"])
+                                    symbol(TESTS, "func testMarchRecovery()"),
+                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()\ntestMarchRecovery()"])
 
     # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
     root_view = read("App/LieguojiApp.swift")
@@ -833,6 +843,75 @@ func testRouteHandoff() {
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()
+func testMarchRecovery() {
+    typealias P = SIMD2<Float>
+    let gate = P(14, 0), fix = P(6, 0.06), seen = P(10, 0)
+    var old = PathMotionState(hash: 1, start: P(0,-5), waypoints: [.zero, gate, P(18,1)],
+                              speedPerSimDay: 6, anchor: P(6,0), now: 0)!
+    old.localDist = 15
+    old.acknowledge(11)
+    let turn = PathMotionState.joined(hash: 2, visible: seen, anchor: fix, waypoints: [P(6,5)],
+                                      speed: 6, now: 1, overland: true, previous: old)!
+    precondition(turn.points[1] == fix && turn.sample(atDist: 0.1).pos.x < seen.x)
+    for hz in [15, 24, 30, 60, 120] {
+        var held = old
+        var repeatPath = PathMotionState(hash: 1, start: .zero, waypoints: [P(100,0)],
+                                         speedPerSimDay: 1, anchor: .zero, now: 0)!
+        var silent = repeatPath
+        for i in 1...hz*4 {
+            let t = Double(i) / Double(hz)
+            let hash = UInt32(i + 1)
+            let end = Float(i % 2)
+            held = PathMotionState.joined(hash: hash, visible: seen, anchor: fix, waypoints: [gate, P(18,end)],
+                                          speed: 6, now: t + 1, overland: true, previous: held)!
+            held.advance(to: t + 1 + 0.5 / Double(hz), simDaysPerSec: 2, scale: 34)
+            precondition(held.sample(atDist: held.localDist).pos == seen && !held.needsConfirmedStep)
+            repeatPath.advance(to: t, simDaysPerSec: 2, scale: 34)
+            silent.advance(to: t, simDaysPerSec: 2, scale: 34)
+            let point = repeatPath.sample(atDist: repeatPath.localDist).pos
+            repeatPath = PathMotionState.joined(hash: hash, visible: point, anchor: .zero,
+                waypoints: [P(100,0), P(100,end)], speed: 1, now: t, overland: true, previous: repeatPath)!
+            precondition(repeatPath.lastServerTime == 0 && abs(repeatPath.localDist - silent.localDist) < 0.0001)
+        }
+        precondition(silent.displayedSpeed == 0 && silent.localDist < 0.36)
+        var stop = PathMotionState.Arrival(path: repeatPath, visible: repeatPath.sample(atDist: repeatPath.localDist).pos,
+                                           target: .zero, scale: 34, now: 4, manualStep: false)!
+        for i in 1...hz { stop.advance(to: 4 + Double(i) / Double(hz), playing: true) }
+        precondition(stop.done && stop.position == .zero)
+
+        var late = PathMotionState(hash: 3, start: .zero, waypoints: [P(100,0)],
+                                   speedPerSimDay: 1, anchor: .zero, now: 0)!
+        late.confirmAnchor(P(40,0), distance: 40, at: 0)
+        var demand = MarchDemandFixture()
+        var peak: Float = 0
+        for i in 1...hz*4 {
+            let t = Double(i) / Double(hz)
+            demand.pinnedFrameTime = t
+            demand.pathMotions["a"] = late
+            guard demand.hasActivePathMotions else { break }
+            let prior = late.localDist
+            late.advance(to: t, simDaysPerSec: demand.simDaysPerSecond, scale: 34)
+            demand.finishingConfirmedMarch = late.needsConfirmedStep
+            precondition(late.localDist >= prior && late.localDist <= 40)
+            peak = max(peak, 34 * (late.localDist - prior))
+            if i == hz {
+                precondition(demand.finishingConfirmedMarch)
+                demand.simDaysPerSecond = 0
+                precondition(!demand.hasActivePathMotions)
+                late.resetClock(t)
+                demand.simDaysPerSecond = 0.002
+                precondition(demand.hasActivePathMotions)
+            }
+        }
+        precondition(peak <= 1360 / Float(hz) + 0.001)
+        precondition(late.localDist == 40 && !demand.hasActivePathMotions)
+        demand.finishingConfirmedMarch = true
+        demand.pathMotions.removeAll()
+        precondition(!demand.hasActivePathMotions)
+        print("PASS march recovery Hz", hz, "held", seen.x, "silent travel", silent.localDist, "peak pt", peak)
+    }
+}
+testMarchRecovery()
 func testArrivalAndOffscreenContact() {
     typealias Unit = BattleFronts.Unit
     let units = [Unit(id: "A", nation: 0, point: SIMD2(5, 5)),

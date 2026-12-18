@@ -2362,7 +2362,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let to = old.project(point: anchor, near: max(old.localDist, old.confirmedDist))
                 // A delayed gate update may arrive after the flag crossed it.
                 // Stay on the shared forward leg instead of walking back.
-                if from.dist > to.dist, from.perpErr < 0.02, to.perpErr < 0.02,
+                if from.dist > to.dist, from.perpErr < 0.02, to.perpErr < 0.125,
                    var ahead = Self(hash: hash, start: anchor, waypoints: waypoints,
                                     speedPerSimDay: speed, anchor: anchor, now: now) {
                     let projected = ahead.project(point: visible, near: from.dist - to.dist)
@@ -2370,10 +2370,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     // chord across a bend. A different branch or U-turn must
                     // still rejoin at the order's actual point of departure.
                     let travelled = from.dist - to.dist
-                    if projected.dist > 0, projected.perpErr < 0.02,
+                    let fresh = to.dist > old.confirmedDist && anchor != old.lastAnchor
+                    if to.perpErr < 0.02, projected.dist > 0, projected.perpErr < 0.02,
                        abs(projected.dist - travelled) < 0.04 {
                         ahead.localDist = projected.dist
+                        // A refreshed route window can change its hash while
+                        // the actual order is still at the same gate.
+                        if !fresh { ahead.lastServerTime = old.lastServerTime }
                         return ahead
+                    }
+                    // A slightly off-line fix behind the flag is harmless
+                    // only on the same straight leg with the same next gate.
+                    // Keep the exact visible point and the entire road ahead.
+                    let leg = old.sample(atDist: from.dist).leg
+                    if to.dist >= old.cumDist[leg], to.perpErr < travelled * 0.05,
+                       ahead.points[1] == old.points[leg + 1],
+                       var shared = Self(hash: hash, start: old.points[leg], waypoints: waypoints,
+                                         speedPerSimDay: speed, anchor: anchor, now: now) {
+                        shared.localDist = from.dist - old.cumDist[leg]
+                        shared.acknowledge(to.dist - old.cumDist[leg])
+                        if !fresh { shared.lastServerTime = old.lastServerTime }
+                        return shared
                     }
                 }
                 if from.perpErr < 0.02 && to.perpErr < 0.02 && from.dist < to.dist {
@@ -2470,6 +2487,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
 
+        // Unlike extrapolation, confirmed travel must finish even after
+        // updates go quiet. Allow for Float rounding on long routes.
+        var needsConfirmedStep: Bool {
+            confirmedDist - localDist > max(0.0005, 8 * confirmedDist.ulp)
+        }
+
         mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double, scale: Double = 1) {
             let dt = MarchFrame.elapsed(now - lastUpdateTime)
             guard dt > 0 else { return }
@@ -2489,11 +2512,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 advanceStep(dt: interval, baseVel: baseVel, end: end)
             }
             // Bound only the extra catch-up distance. Never slow the chosen
-            // game rate. A multi-screen backlog still drains proportionally.
+            // game rate. Spread larger gaps over a one-second time constant.
             let gap = confirmedDist - prior
             if gap > 0 {
                 let nominal = Float(baseVel * 1.50)
-                let ceiling = max(nominal, Float(510 / max(0.20, scale)), gap * 2.2)
+                let ceiling = max(nominal, Float(510 / max(0.20, scale)), gap)
                 let budget = ceiling * Float(dt)
                 localDist = min(localDist, prior + budget)
                 catchUpVelocity = min(catchUpVelocity, ceiling)
@@ -2505,6 +2528,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                        cumDist[leg + 1] > prior + 0.0001 {
                         localDist = cumDist[leg + 1]
                     }
+                }
+                if localDist < confirmedDist && !needsConfirmedStep {
+                    localDist = confirmedDist
+                    catchUpVelocity = 0
                 }
             }
             displayedSpeed = (localDist - prior) / max(0.001, Float(dt))
@@ -2719,12 +2746,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             armyLOD.compact(scale: camera.scale, wasCompact: compactArmies))
     }
     var pathMotions: [String: PathMotionState] = [:]
+    private var finishingConfirmedMarch = false
     var hasActivePathMotions: Bool {
         guard needsArmyPresentation else { return false }
         if gateAnimating && simDaysPerSecond > 0.001 { return true }
         if !arriving.isEmpty &&
             (simDaysPerSecond > 0.001 || arriving.values.contains(where: { $0.manualStep })) { return true }
         guard simDaysPerSecond > 0.001, !pathMotions.isEmpty else { return false }
+        if finishingConfirmedMarch { return true }
         let now = pinnedFrameTime ?? CACurrentMediaTime()
         // 核心在 0.35 s 后停止外推。只额外保留短暂收步时间，不让停驻的军团持续唤醒六秒。
         let horizon = MotionSmoothingV178.WeakNetMotion.maxExtrapolationSec + 0.22
@@ -3754,6 +3783,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let hasArriving = !arriving.isEmpty
         let hasPathMotions = !pathMotions.isEmpty
         let hasTrajectories = !trajectories.isEmpty
+        var pendingMarch = false
 
         // 1. 逐军评估（复用实例级 Scratch 数组，120Hz 零每帧堆分配）
         scratchEvalPos.removeAll(keepingCapacity: true)
@@ -3777,6 +3807,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 else { arriving[a.key] = tail }
             } else if hasPathMotions, !a.key.isEmpty, var pm = pathMotions[a.key] {
                 pm.advance(to: frameNow, simDaysPerSec: simRate, scale: camera.scale)
+                if pm.needsConfirmedStep { pendingMarch = true }
                 let sampled = pm.sample(atDist: pm.localDist)
                 pm.visibleLeg = sampled.leg
                 pathMotions[a.key] = pm
@@ -3795,6 +3826,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 scratchEvalMoving.append(false)
             }
         }
+        finishingConfirmedMarch = pendingMarch
         settlementDependencies.beginArmyFrame()
         if !cityMarches.isEmpty || (settlementDependencies.hasGates && !marchSites.isEmpty) {
             projectCityMarches(sprites, now: frameNow, dt: max(0.001, marchInterval), playing: rawRate > 0.001)

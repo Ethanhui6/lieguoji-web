@@ -211,6 +211,13 @@ extension MapRenderer {
         // (pitch is always below 90 degrees). Use the same origin for every
         // city so neighbouring roofs can overlap without reversing the depth.
         o.position.z = onRidge ? 0.075 + point.z*0.041 : 0.45 + point.z * 0.055;
+        if (a.w == -7.0) {
+            // A continuous edge weight, independent of camera pitch and instance growth.
+            o.place = float3(scene.xy + point.xy, point.z);
+            o.color = float4(v[id].paint.rgb * u.landTint.rgb, a.z);
+            o.finish = float3(0.0, -7.0, 0.0);
+            return o;
+        }
         // In the optional night preview each district lights in order.
         // Keep a stable lag relative to the city, not the camera or owner.
         float dusk = saturate(u.landTint.w);
@@ -390,6 +397,11 @@ extension MapRenderer {
             rock *= mix(float3(1.0),shade,u.lighting)*(1.0-shelter);
             rock *= u.landTint.rgb;
             return float4(inMoonlight(rock, u.landTint.w, 0.0),cover*mix(0.43,0.94,u.pad2));
+        }
+        if (in.finish.y == -7.0) {
+            float pigment = smoothstep(0.0,0.14,in.color.w) * smoothstep(9.0,19.0,u.scale);
+            if (pigment < 0.012) discard_fragment();
+            return float4(inMoonlight(in.color.rgb,u.landTint.w,0.0),pigment*mix(0.24,0.55,u.pad2));
         }
         float4 weather = localWeather(in.place.xy, u, field);
         float shelter = weatherShadow(in.place.xy, weather, u);

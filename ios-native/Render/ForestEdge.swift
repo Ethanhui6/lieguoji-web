@@ -335,6 +335,16 @@ struct LandscapePlots {
             let a = Int(edge.a), b = Int(edge.b)
             guard a >= 0, a < n, b >= 0, b < n else { continue }
             let treeA = wooded(a), treeB = wooded(b)
+            // A sand cell and a forest cell are disjoint. Reuse the same two
+            // bytes per site for neighbouring sand / total neighbours.
+            if map.biome[a] == 1 && cover[a].y < 255 {
+                cover[a].y += 1
+                if map.biome[b] == 1 && map.isLand(b) { cover[a].x += 1 }
+            }
+            if map.biome[b] == 1 && cover[b].y < 255 {
+                cover[b].y += 1
+                if map.biome[a] == 1 && map.isLand(a) { cover[b].x += 1 }
+            }
             if treeA || treeB {
                 let length = hypot(edge.x2-edge.x1,edge.y2-edge.y1)
                 let weight = UInt8(min(16,max(1,(length*edgeScale).rounded())))
@@ -459,6 +469,12 @@ struct LandscapePlots {
             let onRidge = map.elevation[i] >= 44
             guard onRidge || !unsuitable[i] else { return false }
             guard let kind = GroundPatch(map,cell:i), map.elevation[i] >= 21 else { return false }
+            if kind == .dune {
+                let j = 3*i
+                guard !cliff[i], map.biomeRGB.indices.contains(j+2),
+                      GroundPatch.drySand(red: map.biomeRGB[j], green: map.biomeRGB[j+1], blue: map.biomeRGB[j+2]),
+                      water.nearest(to: P(map.sites[2*i],map.sites[2*i+1]), within: 3.4) == nil else { return false }
+            }
             if kind.forest {
                 guard !cliff[i], onRidge ? map.elevation[i] <= 73 : (22...36).contains(map.elevation[i])
                 else { return false }
@@ -749,6 +765,10 @@ enum GroundPatch: Int, CaseIterable {
         if north || high { self = .pine }
     }
 
+    static func drySand(red: UInt8, green: UInt8, blue: UInt8) -> Bool {
+        Int(red) >= Int(green) + 3 && Int(green) >= Int(blue) + 8
+    }
+
     var radius: Float { self == .dune ? 1.22 : 0.85 }
 
     func placement(_ center: P, biome: UInt8, roll: UInt32, phase: Float,
@@ -777,10 +797,12 @@ enum GroundPatch: Int, CaseIterable {
             let scale = (dry ? 0.68 : 0.82) + size * 0.27
             return SIMD4(spot.x,spot.y,scale,bearing + band*0.45)
         case .dune:
-            guard chance < 0.52 + band*0.23 else { return nil }
+            guard biome == 1, !onRidge, cover.x >= 3, Int(cover.x)*3 >= Int(cover.y)*2 else { return nil }
+            let core = Float(cover.x)/Float(max(1,cover.y))
+            guard chance < (0.19 + 0.18*band)*core else { return nil }
             // A shared regional wind, with broken alignment at each dune.
             let wind = phase + 0.41*band + 0.16*sin(bearing)
-            return SIMD4(spot.x,spot.y,0.77 + size*0.33,wind)
+            return SIMD4(spot.x,spot.y,0.70 + size*0.48,wind)
         case .gravel:
             guard chance < 0.41 - band*0.17 else { return nil }
             return SIMD4(spot.x,spot.y,0.72 + size*0.42,bearing)
@@ -860,30 +882,23 @@ enum GroundPatch: Int, CaseIterable {
             tuft(V(0.07,-0.23,0),1.0,0.96,V(0.58,0.59,0.27))
             tuft(V(0.38,0.19,0),0.65,1.72,V(0.48,0.56,0.25))
         case .dune:
-            // A broad windward face, steep slip face and a second low tail.
-            // Both horns curve down to the ground instead of ending in a wall.
-            func dune(_ base: V, _ scale: Float) {
-                let crest = [V(-1.10,0.31,0),V(-0.64,-0.032,0.17),V(-0.106,-0.15,0.345),
-                             V(0.48,-0.047,0.26),V(1.06,0.42,0)]
-                for i in 0..<(crest.count-1) {
-                    let a = base + crest[i]*scale, b = base + crest[i+1]*scale
-                    let windA = a - V(0.32,1.83,1)*a.z, windB = b - V(0.32,1.83,1)*b.z
-                    let leeA = a + V(0.17,0.76,-1)*a.z, leeB = b + V(0.17,0.76,-1)*b.z
-                    let light = V(0.86,0.72,0.48) * (0.93+0.025*Float(i))
-                    let lee = V(0.66,0.49,0.315) * (1.04-0.038*Float(i))
-                    let rim = light + V(0.084,0.082,0.066)
-                    if a.z > 0 {
-                        face(b,a,windA,rim,light*0.90)
-                        face(a,b,leeA,lee*1.06,lee*0.84)
-                    }
-                    if b.z > 0 {
-                        face(windA,windB,b,light*0.90,rim)
-                        face(leeB,leeA,b,lee*0.84,lee*1.06)
-                    }
+            // One broad, asymmetric sand sheet. The foot is transparent on
+            // both slopes; height varies continuously towards either end.
+            let axis = [V(-1.14,0.16,0), V(-0.87,0.095,0.041), V(-0.57,0.014,0.105),
+                        V(-0.20,-0.058,0.16), V(0.16,-0.088,0.145), V(0.50,-0.061,0.116),
+                        V(0.88,-0.016,0.051), V(1.15,0.061,0)]
+            func sand(_ p: V, _ light: Float) {
+                out.append(.init(site: SIMD4(p,-7), paint: SIMD4(0.79*light,0.69*light,0.48*light,0)))
+            }
+            for i in 1..<axis.count {
+                let a = axis[i-1], b = axis[i]
+                for slope: Float in [-3.72, 1.92] {
+                    let c = V(a.x-0.36*a.z, a.y+slope*a.z, 0), d = V(b.x-0.36*b.z, b.y+slope*b.z, 0)
+                    let light: Float = slope < 0 ? 1.08 : 0.79
+                    if a.z > 0 { sand(a,light); sand(b,light); sand(c,0.97) }
+                    if b.z > 0 { sand(c,0.97); sand(b,light); sand(d,0.97) }
                 }
             }
-            dune(.zero,1)
-            dune(V(0.32,0.64,0),0.43)
         case .gravel:
             // Isolated flints on a colder, grey ochre desert floor.
             func flint(_ base: V, _ scale: V, _ dye: V) {

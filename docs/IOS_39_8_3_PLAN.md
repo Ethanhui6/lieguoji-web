@@ -4,7 +4,7 @@
 
 ## 43.6.4 至 43.7.3 · 山水舆图、真实军色与连续行军
 
-**进度 7/10。** 已确认 [43.6.3 / 762](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.6.3) 已发布，起点 7aeba249。此批由 Codex 独立制作，按玩家最新反馈恢复卷轴。沿用地图投影、游戏日期、存档、原有按钮和原速推演，逐版在本地提交，十版验收后统一发布。
+**进度 8/10。** 已确认 [43.6.3 / 762](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v43.6.3) 已发布，起点 7aeba249。此批由 Codex 独立制作，按玩家最新反馈恢复卷轴。沿用地图投影、游戏日期、存档、原有按钮和原速推演，逐版在本地提交，十版验收后统一发布。
 
 ### 这次要解决的实际问题
 
@@ -23,14 +23,14 @@
 | **43.6.8 / 767** | 行军改道、停走、接战时减少跳跃和回扯 | MapRenderer 行军与轨迹。慢帧、迟到样本、折返、暂停、到达与重新起步 | 已本地实现，见下方定向验证。待 iOS 构建。 |
 | **43.6.9 / 768** | 恢复旧版卷轴，卷绫、漆木、黄铜轴箍随图进退 | MapShaders、ScrollMountLayout。竖横屏、旋转、边缘点选和关闭装裱 | 已本地实现，见下方定向验证。待 iOS 构建。 |
 | **43.7.0 / 769** | 开局山水先显，国色从都城向外晕开 | GameModel、MapView、Reveal。检查正常新局、跳过、减弱动态、读档与后续易主 | 已本地实现，见下方定向验证。待 iOS 构建。 |
-| **43.7.1 / 770** | 国家页面连续点按时减少重震、过冲和整页晃动 | GiltMotion、国家详情和指令。点按、滑走取消、下钻、关闭触感 | 待做 |
+| **43.7.1 / 770** | 国家页面连续点按时减少重震、过冲和整页晃动 | GiltMotion、国家详情和指令。点按、滑走取消、下钻、关闭触感 | 已本地实现，见下方定向验证。待 iOS 构建。 |
 | **43.7.2 / 771** | 城下交锋时箭头、军标、战报的主次更清楚 | MapRenderer、MapEffects。选中、交战、军事视图、密集编队和真实命中 | 待做 |
 | **43.7.3 / 772** | 近景兵阵贴地，战斗中拖动与缩放减少无用负担 | 战场绘制与运行开销。近景步骑、城下战、低帧恢复、整批对照 | 待做 |
 
 ### 设计与验收依据
 
 - [故宫手卷结构](https://www.npm.gov.tw/NewChineseArtDownload.ashx?bid=4593#page=4)、[大都会艺术博物馆山水手卷](https://www.metmuseum.org/exhibitions/listings/2017/streams-and-mountains/exhibition-themes)用于检查裱件和山水层次。[瑞士地貌晕渲](https://www.shadedrelief.com/shading/Swiss.html)用于检查高低处对比。美术用游戏自己的材质与算法。
-- 沿用 UI 规范中玩家给的 [Stringers 分档抽屉](https://stringers.io/motion/?m=multi-detent-spring-sheet) 与仓库历史网页交互。核对 [Apple 触感指引](https://developer.apple.com/design/human-interface-guidelines/playing-haptics) 和[游戏图形性能分析](https://developer.apple.com/documentation/metal/improving-your-games-graphics-performance-and-settings)。
+- 沿用 UI 规范中玩家给的 [Stringers 分档抽屉](https://stringers.io/en/motion/multi-detent-spring-sheet/) 与仓库历史网页交互。核对 [Apple 触感指引](https://developer.apple.com/design/human-interface-guidelines/playing-haptics) 和[游戏图形性能分析](https://developer.apple.com/documentation/metal/improving-your-games-graphics-performance-and-settings)。
 - 实战测试固定世界、日期、军队、倍率及手势。分开记录 CPU 提交、GPU 耗时、实机上屏、卡顿与 15 分钟热态，原目标为超预算总时长降至十分之一。静态截图、离线测试或模拟器不证明手机达到该目标。按单次战斗核对选中的军队、实际兵力、归属、撤退、渡海和真实结束位置。
 
 ### 本地验证记录
@@ -48,6 +48,8 @@
 - 43.6.9 复用原版三张美术资源，在共享管线准备阶段加载。6,400 组几何、横竖屏、倾斜边角、边缘点选、材质开关检查通过。需在 Metal 画面检查细部。
 
 - 43.7.0 检查 762 开局定格，旧版主要国色集中在极短一段出现。调整国色扩散跨度，补齐预热时缺少地貌底色的路径。361 个时刻与首帧、跳过、减弱动态、切换世界测试通过。
+
+- 43.7.1 国家阅读区域关闭按下时的自动震动，已选页签忽略重复操作。抽屉手势回归和五个改动页面的 Swift 语法检查通过。触感强度需实机。
 
 <a id="batch762"></a>
 

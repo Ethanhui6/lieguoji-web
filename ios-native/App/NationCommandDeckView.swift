@@ -112,8 +112,9 @@ struct NationCommandDeckView: View {
     private func deckButton(index: Int, title: String, glyph: InkGlyph) -> some View {
         let active = (activeDeckTab == index)
         return Button {
-            GameFeel.shared.tap()
-            withAnimation(reduceMotion ? nil : Motion.tap) { activeDeckTab = index }
+            guard !active else { return }
+            GiltHaptics.shared.selection()
+            withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { activeDeckTab = index }
         } label: {
             HStack(spacing: 4) {
                 InkIcon(glyph: glyph, size: 13, weight: active ? 1.9 : 1.5, filled: active)
@@ -177,7 +178,7 @@ struct NationCommandDeckView: View {
                     EditorialValueText("\(Int((eff * 100).rounded()))%", size: 12.5, color: effColor)
                     Spacer(minLength: 4)
                     Button {
-                        GameFeel.shared.tap()
+                        GiltHaptics.shared.selection()
                         onSwitchTab("military")
                     } label: {
                         Text("点兵军务 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
@@ -208,7 +209,7 @@ struct NationCommandDeckView: View {
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
                     Button {
-                        GameFeel.shared.tap()
+                        GiltHaptics.shared.selection()
                         onSwitchTab("financeTrade")
                     } label: {
                         Text("完整明账 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
@@ -246,7 +247,7 @@ struct NationCommandDeckView: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    GameFeel.shared.tap()
+                    GiltHaptics.shared.selection()
                     onSwitchTab("diplomacy")
                 } label: {
                     Text("外交与和谈")
@@ -257,7 +258,7 @@ struct NationCommandDeckView: View {
                 }
                 .buttonStyle(PressStyle())
                 Button {
-                    GameFeel.shared.tap()
+                    GiltHaptics.shared.selection()
                     onSwitchTab("govern")
                 } label: {
                     Text("国策与内政")
@@ -277,7 +278,7 @@ struct NationCommandDeckView: View {
             guard !busy, !active, activeFinance != nil else { return }
             let key = request
             busy = true
-            GameFeel.shared.tap()
+            GiltHaptics.shared.selection()
             Task { @MainActor in
                 defer { busy = false }
                 guard key == request else { return }
@@ -309,7 +310,7 @@ struct NationCommandDeckView: View {
         }
         .buttonStyle(PressStyle())
         .disabled(activeFinance == nil || busy)
-        .animation(reduceMotion ? nil : Motion.tap, value: active)
+        .animation(reduceMotion ? nil : GiltMotion.readingChange, value: active)
     }
 
     private func metricChip(title: String, value: String, accent: Color) -> some View {

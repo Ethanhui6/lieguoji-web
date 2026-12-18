@@ -107,7 +107,7 @@ struct NationsSheet: View {
                                 guard model.worldID == world, model.worldEpoch == epoch,
                                       let live = model.state, live.nations.indices.contains(i),
                                       live.nations[i].id == s.id else { return }
-                                GameFeel.shared.tap()
+                                // Opening the detail already provides navigation feedback.
                                 select(i)
                             } label: {
                                 VStack(spacing: 7) {
@@ -166,6 +166,7 @@ struct NationsSheet: View {
                 }
                 .padding(.bottom, 36)
             }
+            .environment(\.nationReading, true)
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(.container, edges: .bottom)
         } else {

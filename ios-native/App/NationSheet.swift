@@ -248,6 +248,7 @@ struct NationSheet: View {
             }
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(.container, edges: .bottom)
+            .environment(\.nationReading, true)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
             // The title and live state strip are already usable. Mounting a
@@ -269,12 +270,12 @@ struct NationSheet: View {
             .onChange(of: section) { _, next in syncSubPageBar(next) }
             .onChange(of: overviewSub) { _, next in
                 if next != nil {
-                    withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
+                    withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
                 }
             }
             .onChange(of: tab) { _, next in
                 if next != .overview { overviewSub = nil }
-                withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
+                withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
             }
             .onAppear {
                 guard isCurrent() else { return }
@@ -529,7 +530,7 @@ struct NationSheet: View {
 
             if !breakdownRows.isEmpty {
                 Button {
-                    GameFeel.shared.tap()
+                    GiltHaptics.shared.selection()
                     withAnimation(Motion.tap) { showSpiritBreakdown.toggle() }
                 } label: {
                     HStack(spacing: 6) {
@@ -656,7 +657,7 @@ struct NationSheet: View {
             let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
             if !(hasBackBar && panelSubPage != nil) {
                 EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
-                    withAnimation(Motion.tap) { overviewSub = nil }
+                    withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = nil }
                 }
             }
             ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
@@ -799,7 +800,7 @@ struct NationSheet: View {
                 let nTitle = sNat.name ?? info.name
                 let pinned = model.dossierDock.tabs.contains(where: { $0.id == "nation:\(nId)" })
                 Button {
-                    GameFeel.shared.tap()
+                    GiltHaptics.shared.selection()
                     if pinned {
                         model.dossierDock.remove("nation:\(nId)")
                         say("已从左侧竖签取下「\(nTitle)」")
@@ -934,7 +935,7 @@ struct NationSheet: View {
                 }
                 Spacer()
                 Button {
-                    GameFeel.shared.tap()
+                    GiltHaptics.shared.selection()
                     withAnimation(Motion.tap) { tab = .court }
                 } label: {
                     HStack(spacing: 3) {
@@ -986,7 +987,7 @@ struct NationSheet: View {
                 badge: wonderBadge,
                 accentBadge: (gs?.wonderBuilding.isEmpty == false) || (gs?.wondersOwned ?? 0) > 0,
                 icon: .sparkle
-            ) { withAnimation(Motion.tap) { overviewSub = .wonders } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .wonders } }
             Divider2()
             EditorialSubMenuRow(
                 title: "四海探索与古迹远征",
@@ -994,7 +995,7 @@ struct NationSheet: View {
                 badge: expBadge,
                 accentBadge: !expActive.isEmpty || expDone > 0,
                 icon: .compass
-            ) { withAnimation(Motion.tap) { overviewSub = .exploration } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .exploration } }
             Divider2()
             EditorialSubMenuRow(
                 title: "霸业使命与黄金盛世",
@@ -1002,7 +1003,7 @@ struct NationSheet: View {
                 badge: missionBadge,
                 accentBadge: missionClaimable > 0 || (gs?.goldenAgeCanStart ?? false) || (gs?.goldenAgeLeft ?? 0) > 0,
                 icon: .medal
-            ) { withAnimation(Motion.tap) { overviewSub = .ambitions } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .ambitions } }
             Divider2()
             EditorialSubMenuRow(
                 title: "天下雇佣兵团",
@@ -1010,7 +1011,7 @@ struct NationSheet: View {
                 badge: "应急精兵",
                 accentBadge: !info.wars.isEmpty,
                 icon: .shieldStar
-            ) { withAnimation(Motion.tap) { overviewSub = .mercenaries } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .mercenaries } }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
     }
@@ -1025,7 +1026,7 @@ struct NationSheet: View {
                 badge: hasChain ? "待决事件" : (info.reputation.map { "信誉 \($0.score)" }),
                 accentBadge: hasChain,
                 icon: .culture
-            ) { withAnimation(Motion.tap) { overviewSub = .techCulture } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .techCulture } }
             Divider2()
             EditorialSubMenuRow(
                 title: "财政账本与特产商贸",
@@ -1033,7 +1034,7 @@ struct NationSheet: View {
                 badge: info.goldPerMonth < 0 ? "赤字" : nil,
                 accentBadge: info.goldPerMonth < 0,
                 icon: .economy
-            ) { withAnimation(Motion.tap) { overviewSub = .financeTrade } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .financeTrade } }
             Divider2()
             EditorialSubMenuRow(
                 title: "国势五维、档案与国史",
@@ -1041,7 +1042,7 @@ struct NationSheet: View {
                 badge: history.isEmpty ? nil : "\(history.count) 条史记",
                 accentBadge: false,
                 icon: .chronicle
-            ) { withAnimation(Motion.tap) { overviewSub = .profile } }
+            ) { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = .profile } }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
     }
@@ -1126,7 +1127,7 @@ struct NationSheet: View {
                                 ForEach(HistoricalDepthV176.GrandStrategy.allCases) { gs in
                                     let active = (info.grandStrategy == gs.rawValue)
                                     Button {
-                                        GameFeel.shared.tap()
+                                        GiltHaptics.shared.selection()
                                         Task {
                                             let res = await model.setGrandStrategy(nation: nation, strategy: gs.rawValue)
                                             flash = res.reason
@@ -1340,7 +1341,7 @@ struct NationSheet: View {
 
                 SectionLabel("国史编年（最近 20 条）")
                 Group2 {
-                    Button { withAnimation(Motion.tap) { overviewSub = nil; governSub = "history"; tab = .govern } } label: {
+                    Button { withAnimation(reduceMotion ? nil : GiltMotion.readingChange) { overviewSub = nil; governSub = "history"; tab = .govern } } label: {
                         HStack(spacing: 8) {
                             ArtEmblem(image: BundleArt.sealChronicle, size: 24, fallback: .chronicle)
                             Text("查看历代执政世系、强势评级与完整史册").font(Theme.body).foregroundStyle(Theme.seal)
@@ -1361,7 +1362,7 @@ struct NationSheet: View {
                             Spacer(minLength: 6)
                             if let p = e.province, map.meta.provinces.indices.contains(p) {
                                 Button {
-                                    GameFeel.shared.tap()
+                                    GiltHaptics.shared.selection()
                                     lower()
                                     let pr = map.meta.provinces[p]
                                     model.controller.showPlace(x: Double(pr.x), y: Double(pr.y))
@@ -1619,7 +1620,7 @@ struct NationSheet: View {
                                 Group2 {
                                     ForEach(Array(pd.transitions.enumerated()), id: \.element.id) { idx, tr in
                                         Button {
-                                            GameFeel.shared.tap()
+                                            GiltHaptics.shared.selection()
                                             transitionConfirm = tr
                                         } label: {
                                             HStack(spacing: 10) {
@@ -1665,15 +1666,15 @@ struct NationSheet: View {
 
                     HStack(spacing: 8) {
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             Task { await run(success: "已为\(lex.adminPlural)补齐\(lex.governorTitle)") { await model.edit("nationDiplomacyOrder", ["n": nation, "kind": "fillGovernors"]) } }
                         } label: { paneAction("补齐\(lex.governorTitle)", "person.badge.plus") }.buttonStyle(PressStyle())
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             enthroning = true
                         } label: { paneAction(lex.successionAction, "crown") }.buttonStyle(PressStyle())
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             openPeople()
                         } label: { paneAction("人物录", "person") }.buttonStyle(PressStyle())
                     }
@@ -2086,7 +2087,7 @@ struct NationSheet: View {
                             Spacer()
                             if info.alive {
                                 Button {
-                                    GameFeel.shared.tap()
+                                    GiltHaptics.shared.selection()
                                     Task { await run { await model.nationDecree(nation, kind: "navalDockyard") } }
                                 } label: {
                                     Text("扩建船坞 +2").font(Theme.caption).foregroundStyle(Theme.jade)
@@ -2125,7 +2126,7 @@ struct NationSheet: View {
                                     flash = "舰队已变动，请核对最新名册。"
                                     return
                                 }
-                                GameFeel.shared.tap()
+                                GiltHaptics.shared.selection()
                                 openFleet(f.id)
                             } label: {
                                 HStack(spacing: 10) {
@@ -2186,12 +2187,12 @@ struct NationSheet: View {
                 HStack(spacing: 10) {
                     if !info.enemies.isEmpty {
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             Task { await run(success: "已与全部敌国停战") { await model.edit("nationDiplomacyOrder", ["n": nation, "kind": "peaceAll"]) } }
                         } label: { paneAction("全面停战（\(info.enemies.count)）", "hand.raised") }.buttonStyle(PressStyle())
                     }
                     Button {
-                        GameFeel.shared.tap()
+                        GiltHaptics.shared.selection()
                         confirmWarNeighbors = true
                     } label: { paneAction("向周边邻国宣战", "flag.2.crossed") }.buttonStyle(PressStyle())
                 }
@@ -2277,7 +2278,7 @@ struct NationSheet: View {
                             let cmpText = ratio >= 1.35 ? "强于我" : ratio <= 0.72 ? "弱于我" : "势均"
                             let cmpColor: Color = ratio >= 1.35 ? Theme.seal : ratio <= 0.72 ? Theme.jade : Theme.ink2
                             Button {
-                                GameFeel.shared.tap()
+                                GiltHaptics.shared.selection()
                                 let capProv = map.meta.cities.indices.contains(om.capital) ? map.meta.cities[om.capital].province : 0
                                 var items: [PressMenuItem] = [
                                     PressMenuItem(title: "飞往\(om.name)都城", symbol: "map") { lower(); fly(capProv) }
@@ -2653,7 +2654,7 @@ struct NationSheet: View {
                 let owned = state.owners.indices.filter { state.owners[$0] == nation && $0 < map.meta.provinces.count }
                 if let firstOwned = owned.first {
                     Button {
-                        GameFeel.shared.tap()
+                        GiltHaptics.shared.selection()
                         newHouseProvince = firstOwned
                         newHouseSurname = ""
                         creatingHouse = true
@@ -2692,7 +2693,7 @@ struct NationSheet: View {
                 if info.alive {
                     HStack(spacing: 8) {
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             Task { await run { await model.regimeTransition(nation, action: "snapElection") } }
                         } label: {
                             Text("提前大选").font(Theme.caption).foregroundStyle(Theme.seal)
@@ -2704,7 +2705,7 @@ struct NationSheet: View {
                         }
                         .buttonStyle(PressStyle())
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             Task { await run { await model.partyAction(nation, party: -1, action: "found") } }
                         } label: {
                             Text("扶立新党").font(Theme.caption).foregroundStyle(Theme.jade)
@@ -3150,7 +3151,7 @@ struct NationSheet: View {
         }
     }
     private func customCard(_ p: CustomPane, summary: String, tint: Color?) -> some View {
-        Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = p } } label: {
+        Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = p } } label: {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
@@ -3178,7 +3179,7 @@ struct NationSheet: View {
     private func customBar(_ pane: CustomPane) -> some View {
         HStack(spacing: 10) {
             if !(hasBackBar && panelSubPage != nil) {
-                Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = nil } } label: {
+                Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = nil } } label: {
                     HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
                         .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
                 }
@@ -3189,7 +3190,7 @@ struct NationSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(CustomPane.allCases) { p in
-                            Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = p } } label: {
+                            Button { GiltHaptics.shared.selection(); withAnimation(Motion.fade) { customPane = p } } label: {
                                 Text(p.rawValue).font(Theme.label).foregroundStyle(p == pane ? Theme.onAccent : Theme.ink)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(p == pane ? Theme.commandSurface : Theme.paper2.opacity(0.75), in: Capsule())
@@ -3231,7 +3232,7 @@ struct NationSheet: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
                     ForEach(Self.palette, id: \.self) { hex in
                         let on = current?.color.uppercased() == hex
-                        Button { GameFeel.shared.tap(); Task { await run(success: "国色已更改") { await model.editIdentity(nation, name: nil, color: hex) } } } label: {
+                        Button { GiltHaptics.shared.selection(); Task { await run(success: "国色已更改") { await model.editIdentity(nation, name: nil, color: hex) } } } label: {
                             Circle().fill(Names.color(hex)).frame(height: 30)
                                 .overlay(Circle().stroke(on ? Theme.ink : Theme.line, lineWidth: on ? 2.5 : 1))
                         }
@@ -3271,7 +3272,7 @@ struct NationSheet: View {
                         ForEach(emblemChoices, id: \.self) { sym in
                             let on: Bool = (info.emblem ?? "国") == sym
                             Button {
-                                GameFeel.shared.tap()
+                                GiltHaptics.shared.selection()
                                 Task { await run(success: "旌旗纹章已改为「\(sym)」") { await model.nationDecree(nation, kind: "emblem:\(sym)") } }
                             } label: {
                                 SealFace(text: sym, size: 30, color: on ? Theme.tealInk : Theme.ink2.opacity(0.65))
@@ -3358,7 +3359,7 @@ struct NationSheet: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(Self.styles, id: \.id) { s in
                         let on = s.id == (info.style ?? "")
-                        Button { if !on { GameFeel.shared.tap(); styleConfirm = s.id } } label: {
+                        Button { if !on { GiltHaptics.shared.selection(); styleConfirm = s.id } } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.label).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                                 Text(s.note).font(Theme.caption).foregroundStyle(on ? Theme.onAccent.opacity(0.86) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.6)
@@ -3444,7 +3445,7 @@ struct NationSheet: View {
 
     private func powerPillarChip(_ label: String, pct: Int, color: Color, code: String) -> some View {
         Button {
-            GameFeel.shared.tap()
+            GiltHaptics.shared.selection()
             Task { await run { await model.nationDecree(nation, kind: "balancePower:\(code)") } }
         } label: {
             VStack(alignment: .leading, spacing: 3) {
@@ -3465,7 +3466,7 @@ struct NationSheet: View {
 
     private func miracleButton(title: String, note: String, glyph: InkGlyph, tint: Color, action: @escaping () -> Void) -> some View {
         Button {
-            GameFeel.shared.tap()
+            GiltHaptics.shared.selection()
             action()
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -3528,7 +3529,7 @@ struct NationSheet: View {
     private func action(_ title: String, _ icon: String, _ color: Color, disabled: Bool, _ perform: @escaping () -> Void) -> some View {
         let isHostile = (color == Theme.seal || color == Theme.danger)
         return Button {
-            GameFeel.shared.tap()
+            GiltHaptics.shared.selection()
             perform()
         } label: {
             GameActionLabel(title: title, symbol: icon).font(Theme.sans(13.5, weight: .medium))
@@ -3737,7 +3738,7 @@ struct NationSheet: View {
                     Spacer()
                     if logs.count > 6 {
                         Button {
-                            GameFeel.shared.tap()
+                            GiltHaptics.shared.selection()
                             withAnimation(Motion.panel) { showAllCourtLogs.toggle() }
                         } label: {
                             Text(showAllCourtLogs ? "收起实录" : "查看全部 \(logs.count) 条")

@@ -7,6 +7,8 @@ import UIKit
 enum GiltMotion {
     /// 按钮按下轻压缩（来源：`music-player-micro-controls` / `elastic-quantity-stepper`）
     static let pressDown = Animation.easeOut(duration: 0.09)
+    static let readingRelease = Animation.easeOut(duration: 0.14)
+    static let readingChange = Animation.easeInOut(duration: 0.17)
     /// 常规按钮松手弹簧回弹（来源：`shared-element-card-expand` / `contextual-quick-action-popover`）
     static let pressSpring = Animation.spring(response: 0.24, dampingFraction: 0.72)
     /// 主操作 / 落印按钮饱满回弹（来源：`music-player-micro-controls`）
@@ -185,13 +187,26 @@ struct GiltSpringButtonStyle: ButtonStyle {
     }
 }
 
+private struct NationReadingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var nationReading: Bool {
+        get { self[NationReadingKey.self] }
+        set { self[NationReadingKey.self] = newValue }
+    }
+}
+
 private struct GiltSpringButtonBody: View {
+    @Environment(\.nationReading) private var reading
     let configuration: ButtonStyle.Configuration
     let variant: GiltSpringButtonStyle.Variant
     let hapticEnabled: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pressedScale: CGFloat {
+        if reading { return variant == .standard || variant == .primary ? 0.991 : 1 }
         switch variant {
         case .standard: return 0.965
         case .primary:  return 0.942
@@ -201,6 +216,7 @@ private struct GiltSpringButtonBody: View {
     }
 
     private var pressedOpacity: Double {
+        if reading { return variant == .subtle ? 0.91 : 1 }
         switch variant {
         case .standard: return 0.88
         case .primary:  return 0.92
@@ -210,6 +226,7 @@ private struct GiltSpringButtonBody: View {
     }
 
     private var releaseAnimation: Animation {
+        if reading { return GiltMotion.readingRelease }
         switch variant {
         case .standard, .subtle: return GiltMotion.pressSpring
         case .primary:           return GiltMotion.primarySpring
@@ -224,17 +241,20 @@ private struct GiltSpringButtonBody: View {
                 if variant == .row {
                     RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
                         .fill(pressed ? GiltTokens.Palette.tealWash : Color.clear)
+                        .opacity(reading ? 0.52 : 1)
                 }
             }
             .scaleEffect(pressed && !reduceMotion ? pressedScale : 1.0)
-            .offset(y: pressed && !reduceMotion && variant == .primary ? 1.0 : 0)
+            .offset(y: pressed && !reduceMotion && !reading && variant == .primary ? 1.0 : 0)
             .opacity(pressed ? pressedOpacity : 1.0)
             .animation(
                 reduceMotion ? GiltMotion.fade : (pressed ? GiltMotion.pressDown : releaseAnimation),
                 value: pressed
             )
             .onChange(of: pressed) { _, isDown in
-                guard isDown, hapticEnabled else { return }
+                // Lists can become scroll gestures after touch-down. Wait for
+                // the committed selection instead of vibrating twice per row.
+                guard isDown, hapticEnabled, !reading else { return }
                 switch variant {
                 case .standard, .subtle:
                     GiltHaptics.shared.tapLight()

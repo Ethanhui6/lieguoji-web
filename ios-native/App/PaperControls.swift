@@ -12,9 +12,10 @@ struct ChipPicker<T: Hashable>: View {
     @Binding var selection: T
     var style: Style = .underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nationReading) private var reading
     @Namespace private var pill
     var body: some View {
-        strip.animation(reduceMotion ? nil : GiltMotion.segmentSlide, value: selection)
+        strip.animation(reduceMotion ? nil : (reading ? GiltMotion.readingChange : GiltMotion.segmentSlide), value: selection)
     }
     @ViewBuilder private var strip: some View {
         if style == .pill {
@@ -42,7 +43,7 @@ struct ChipPicker<T: Hashable>: View {
                         }
                         .onAppear { proxy.scrollTo(selection, anchor: .center) }
                         .onChange(of: selection) { _, next in
-                            withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) }
+                            withAnimation(reduceMotion ? nil : (reading ? GiltMotion.readingChange : Motion.tap)) { proxy.scrollTo(next, anchor: .center) }
                         }
                     }
                 } else {
@@ -60,6 +61,7 @@ struct ChipPicker<T: Hashable>: View {
         let on = item.0 == selection
         return Button {
             guard selection != item.0 else { return }
+            if reading { GiltHaptics.shared.selection() }
             selection = item.0
         } label: {
             Text(item.1)
@@ -89,6 +91,7 @@ struct ChipPicker<T: Hashable>: View {
         let on = item.0 == selection
         return Button {
             guard selection != item.0 else { return }
+            if reading { GiltHaptics.shared.selection() }
             selection = item.0
         } label: {
             VStack(spacing: 8) {

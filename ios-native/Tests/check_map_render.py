@@ -164,6 +164,14 @@ func testBattleFronts() {
     precondition(marching == SIMD2(-1, 0))
     precondition(BattleFronts(pairs: [], previous: held.facing, unit: unit).facing.isEmpty)
     let p = CGPoint(x: 160, y: 90), screen = CGSize(width: 320, height: 640)
+    let protected = CGRect(x: 136, y: 55, width: 48, height: 52)
+    let free = BattleFronts.badge(p, scale: 1, detail: true, occupied: [], viewport: screen,
+                                  blocked: { protected.intersects($0) })!
+    precondition(free != p && !protected.intersects(CGRect(x: free.x-30, y: free.y-43, width: 60, height: 73)))
+    let dense = BattleFronts.badge(p, scale: 1, detail: true, occupied: [], viewport: screen, blocked: { _ in true })
+    precondition(dense == nil)
+    precondition(BattleFronts.badge(p, scale: 1, detail: true, occupied: [], viewport: screen) == p)
+    print("PASS battle crest blocked by troop label, crowded fallback, restored original anchor")
     var occupied = [p]
     precondition(BattleFronts.badge(p, scale: 1, detail: false, occupied: occupied, viewport: screen) == nil)
     for _ in 0..<2 {

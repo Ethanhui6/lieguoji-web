@@ -1326,17 +1326,94 @@ final class EffectsView: UIView {
         }
     }
 
+    // UIKit may get the camera before Metal publishes labels. Use the
+    // current camera's obstacle grid only, and reconcile once it arrives.
+    private func positionCombatLayers(_ camera: MapCamera, viewport: CGSize, panOnly: Bool) {
+        scratchMarks.removeAll(keepingCapacity: true)
+        let frame = badgeSource?.combatObstacles
+        let grid = frame?.camera == camera && frame?.viewport == viewport ? badgeSource : nil
+        positionedAgainst = grid == nil ? nil : frame
+        positionedRevision = grid?.obstacleRevision
+        let vp = (width: Double(viewport.width), height: Double(viewport.height))
+        let visibleRect = CGRect(origin: .zero, size: viewport).insetBy(dx: -80, dy: -80)
+        let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
+        func screen(_ x: Double, _ y: Double) -> CGPoint {
+            let p = camera.toScreen(x: x, y: y, viewport: vp)
+            return CGPoint(x: p.x, y: p.y)
+        }
+        func blocked(_ rect: CGRect) -> Bool {
+            badgeSource?.allowsFloat(rect) == false || grid?.overlapsTroops(rect) == true
+        }
+        for key in battleOrder {
+            guard let v = battleLayers[key] else { continue }
+            if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
+            let pairedWithSiege = siegeLayers.values.contains { siege in
+                CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: siege.x, by: siege.y)
+            }
+            var p = screen(v.x, v.y)
+            p.y += CombatLayerPolicy.battleOffsetY(scale: camera.scale, badgeScale: k,
+                                                  nearCity: pairedWithSiege, pairedWithSiege: pairedWithSiege)
+            guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
+                visibility(v.layer, visible: false)
+                continue
+            }
+            let slot = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
+                                          occupied: scratchMarks, viewport: viewport, blocked: blocked)
+            visibility(v.layer, visible: slot != nil)
+            guard let slot else { continue }
+            scratchMarks.append(slot)
+            v.layer.position = slot
+            if !panOnly, let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
+                let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
+                badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 7.5)
+            }
+        }
+        for v in siegeLayers.values {
+            if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
+            let pairedWithBattle = battleLayers.values.contains { battle in
+                CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: battle.x, by: battle.y)
+            }
+            var p = screen(v.x, v.y)
+            p.y += CombatLayerPolicy.siegeOffsetY(scale: camera.scale, badgeScale: k, pairedWithBattle: pairedWithBattle)
+            var vis = p.x.isFinite && p.y.isFinite && visibleRect.contains(p)
+            if vis {
+                // Only the small horizontal stroke is painted by siegeLayer.
+                // Search vertically, keeping the stroke tied to its own city.
+                vis = false
+                for step in [0, 1, -1, 2, -2] {
+                    let y = p.y + CGFloat(step) * 9 * k
+                    let rect = CGRect(x: p.x - 17*k, y: y + 9*k, width: 34*k, height: 7*k)
+                    if blocked(rect) || scratchMarks.contains(where: { center in
+                        CGRect(x: center.x-30*k,y: center.y-43*k,width: 60*k,height: 73*k).intersects(rect)
+                    }) { continue }
+                    v.layer.position = CGPoint(x: p.x, y: y)
+                    vis = true
+                    break
+                }
+            }
+            visibility(v.layer, visible: vis)
+        }
+        positionCombatMarkers(camera, viewport: viewport)
+    }
+
     // UIKit can lay out the battle callouts before the map finishes
     // submitting its badges. Only reconsider labels affected by the new grid.
     func reconcileCombatLabels() {
-        guard showCombatStatus, !combatMarkers.isEmpty || !activeFloats.isEmpty, let camera else { return }
+        let hasCrests = !battleLayers.isEmpty || !siegeLayers.isEmpty
+        guard hasCrests || (showCombatStatus && (!combatMarkers.isEmpty || !activeFloats.isEmpty)),
+              let camera else { return }
         let frame = badgeSource?.combatObstacles
         let revision = badgeSource?.obstacleRevision
         guard frame != positionedAgainst || positionedRevision != revision else { return }
         if let frame, frame.camera != camera || frame.viewport != viewport { return }
         positionedRevision = revision
         defer { positionFloats(camera) }
-        if displacedByBadge || (frame != nil && overview.labels.contains(where: { badgeSource?.overlapsTroops($0.rect) == true })) {
+        if hasCrests {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            positionCombatLayers(camera, viewport: viewport, panOnly: true)
+            CATransaction.commit()
+        } else if displacedByBadge || (frame != nil && overview.labels.contains(where: { badgeSource?.overlapsTroops($0.rect) == true })) {
             positionCombatMarkers(camera, viewport: viewport)
         } else {
             positionedAgainst = frame
@@ -1759,7 +1836,6 @@ final class EffectsView: UIView {
             set(latestEffects)
             return
         }
-        scratchMarks.removeAll(keepingCapacity: true)
         positionFloats(camera)
         if !hasActiveLayers {
             pathLayoutCamera = nil
@@ -1773,45 +1849,6 @@ final class EffectsView: UIView {
         }
 
         let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))
-        func positionCombatLayers(panOnly: Bool) {
-            for key in battleOrder {
-                guard let v = battleLayers[key] else { continue }
-                if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
-                let pairedWithSiege = siegeLayers.values.contains { siege in
-                    CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: siege.x, by: siege.y)
-                }
-                var p = screen(v.x, v.y)
-                p.y += CombatLayerPolicy.battleOffsetY(scale: camera.scale, badgeScale: k,
-                                                      nearCity: pairedWithSiege, pairedWithSiege: pairedWithSiege)
-                guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
-                    visibility(v.layer, visible: false)
-                    continue
-                }
-                let slot = BattleFronts.badge(p, scale: k, detail: camera.scale >= 6,
-                                              occupied: scratchMarks, viewport: viewport)
-                visibility(v.layer, visible: slot != nil)
-                guard let slot else { continue }
-                scratchMarks.append(slot)
-                v.layer.position = slot
-                if !panOnly, let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
-                    let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
-                    badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 7.5)
-                }
-            }
-            for v in siegeLayers.values {
-                if !panOnly { v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k)) }
-                let pairedWithBattle = battleLayers.values.contains { battle in
-                    CombatLayerPolicy.sharesCityAnchor(ax: v.x, ay: v.y, bx: battle.x, by: battle.y)
-                }
-                var p = screen(v.x, v.y)
-                p.y += CombatLayerPolicy.siegeOffsetY(scale: camera.scale, badgeScale: k, pairedWithBattle: pairedWithBattle)
-                let vis = p.x.isFinite && p.y.isFinite && visibleRect.contains(p)
-                if vis { v.layer.position = p }
-                visibility(v.layer, visible: vis)
-            }
-            positionCombatMarkers(camera, viewport: viewport)
-        }
-
         // Pure-pan fast path: scale & viewport & effect set are unchanged — translate all existing CALayers
         // via `.position` only inside disabled-actions CATransaction, with ZERO CGPath rebuilds or array allocations!
         if !effectsChanged,
@@ -1833,7 +1870,7 @@ final class EffectsView: UIView {
                 let p = screen(w.x, w.y)
                 if p.x.isFinite && p.y.isFinite { w.layer.position = p }
             }
-            positionCombatLayers(panOnly: true)
+            positionCombatLayers(camera, viewport: viewport, panOnly: true)
             for v in clashLayers.values {
                 let m = screen(v.battle.x, v.battle.y)
                 let visible = m.x.isFinite && m.y.isFinite && visibleRect.contains(m)
@@ -1901,7 +1938,7 @@ final class EffectsView: UIView {
                 w.layer.setAffineTransform(CGAffineTransform(scaleX: z, y: z))
             }
         }
-        positionCombatLayers(panOnly: false)
+        positionCombatLayers(camera, viewport: viewport, panOnly: false)
         for v in clashLayers.values {
             let m = screen(v.battle.x, v.battle.y)
             let a = screen(v.battle.ax, v.battle.ay), b = screen(v.battle.bx, v.battle.by)

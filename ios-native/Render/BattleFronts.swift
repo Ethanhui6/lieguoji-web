@@ -72,7 +72,8 @@ struct BattleFronts {
     ]
 
     static func badge(_ anchor: CGPoint, scale: CGFloat, detail: Bool,
-                      occupied: [CGPoint], viewport: CGSize) -> CGPoint? {
+                      occupied: [CGPoint], viewport: CGSize,
+                      blocked: (CGRect) -> Bool = { _ in false }) -> CGPoint? {
         guard scale.isFinite, scale > 0, anchor.x.isFinite, anchor.y.isFinite,
               viewport.width.isFinite, viewport.height.isFinite else { return nil }
         let side = 30 * scale, top = 43 * scale, bottom = 30 * scale
@@ -87,7 +88,8 @@ struct BattleFronts {
             let p = CGPoint(x: x + dx * 62 * scale, y: y + dy * 75 * scale)
             guard p.x >= side, p.x <= right, p.y >= top, p.y <= lower else { continue }
             if !occupied.contains(where: { abs($0.x - p.x) < 2 * side && abs($0.y - p.y) < top + bottom }) {
-                return p
+                let footprint = CGRect(x: p.x - side, y: p.y - top, width: 2 * side, height: top + bottom)
+                if !blocked(footprint) { return p }
             }
         }
         return nil

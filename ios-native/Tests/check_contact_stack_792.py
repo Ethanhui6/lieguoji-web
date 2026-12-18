@@ -207,7 +207,106 @@ for step in 0...2800 {
 precondition(peak < 0.2)
 print("PASS 2801 opposed-spiral zoom samples, maximum correction step (pt)", peak)
 
-for n in [4, 24, 216] {
+// Two columns with sufficient room between rows. The corresponding member
+// lies half a roster away after sorting by world X, despite being the only
+// neighbor within a token. Include camera turns, pitch, and an outlying unit.
+func columns(_ count: Int, slope: Float) -> [ArmySprite] {
+    (0..<count).map { i in
+        let y = Float(i % (count / 2) - count / 4) * 9
+        var sprite = unit(i, 603, 1311)
+        sprite.x += (i < count / 2 ? -1.2 : 1.2) + y * slope
+        sprite.y += y
+        return sprite
+    }
+}
+var checked = 0, hits = 0
+for count in [64, 216, 1000] {
+    for slope: Float in [0, 0.001] {
+        var both = columns(count, slope: slope)
+        if slope != 0 { both.append(unit(count, 90000, 1311)) }
+        for heading in [0.0, 0.67, 1.57, -2.15] {
+            scene.camera = lens.oriented(heading: heading, pitch: 0.5)
+            let raw = scene.layout(both)
+            let baseline = scene.centers(raw)
+            let current = scene.centers()
+            for i in 0..<(count / 2) {
+                let gap = baseline[i] - baseline[i + count / 2]
+                let actual = current[i] - current[i + count / 2]
+                precondition(hypot(gap.x, gap.y) < 15 && hypot(actual.x, actual.y) > 29)
+                checked += 1
+            }
+            let report = Tour.cityContactAudit(scene)
+            let visible = report["sampled"] as! Int
+            precondition(visible >= 2 && report["nearestHitMatches"] as? Int == visible)
+            precondition(report["pairsUnderOneIcon"] as? Int == 0)
+            hits += visible
+            _ = scene.layout(both.reversed())
+            precondition(Array(scene.centers().reversed()) == current)
+        }
+    }
+}
+print("PASS vertical / inclined columns, separation and reversed roster", checked, "pairs,", hits, "submitted taps")
+
+// Crossing a row boundary, even at a turn through 45 degrees, must preserve
+// ordering and produce no step larger than normal pinch/rotation travel.
+let rows = columns(64, slope: 0.001)
+// At less than half a token between adjacent anchors, recomputing the axis
+// after each correction used to swap rows even on a subpixel pinch.
+let packed = (0..<216).map { i -> ArmySprite in
+    var s = unit(i, 603, 1311)
+    s.x = Float(i % 12) * 2.2
+    s.y = Float(i / 12) * 2.2
+    return s
+}
+// Joining/leaving at the far edge of the padded frustum cannot change how
+// stationary neighbors are separated. Include the former 25/26 cutoff.
+var remoteStep: Float = 0
+for count in [4, 25, 64] {
+    for shared in [false, true] {
+        var group = Array(packed.prefix(count))
+        if shared {
+            for i in group.indices { group[i].x = 0; group[i].y = 0 }
+        }
+        for heading in [0.0, 0.67, 1.57, -2.15] {
+            scene.camera = MapCamera(centerX: 0, centerY: 0, scale: 5.5)
+                .oriented(heading: heading, pitch: 0.46)
+            _ = scene.layout(group)
+            let local = scene.centers()
+            for far in [Point(500,100), Point(-500,100), Point(0,500)] {
+                var arrival = unit(9999, 603, 1311)
+                arrival.x = far.x; arrival.y = far.y
+                _ = scene.layout(group + [arrival])
+                let changed = scene.centers()
+                for i in local.indices {
+                    let d = changed[i] - local[i]
+                    remoteStep = max(remoteStep, hypot(d.x, d.y))
+                }
+            }
+        }
+    }
+}
+precondition(remoteStep < 0.01)
+print("PASS remote join / leave, packed and shared anchors, maximum correction step (pt)", remoteStep)
+for group in [rows, packed] {
+    var saved = [Point]()
+    peak = 0
+    for step in 0...600 {
+        let z = 4.5 + Double(step) * 0.005
+        scene.camera = MapCamera(centerX: 12, centerY: 19, scale: z)
+            .oriented(heading: Double(step) * 0.0025, pitch: 0.46)
+        _ = scene.layout(group)
+        let spreads = scene.lastEvaluatedSprites.map { $0.spread * Float(scene.mapIconPoints) }
+        for i in saved.indices {
+            let delta = spreads[i] - saved[i]
+            peak = max(peak, hypot(delta.x, delta.y))
+        }
+        saved = spreads
+    }
+    precondition(peak < 0.25)
+    print("PASS", group.count, "units, 601 pinch and turn frames, maximum correction step (pt)", peak)
+}
+
+for n in [4, 24, 216, 1000] {
     let names = (0..<n).map { "army-\($0)" }
     let positions = (0..<n).map { Point(Float($0 % 12) * 2.2, Float($0 / 12) * 2.2) }
     var corrections = [Point](repeating: .zero, count: n)

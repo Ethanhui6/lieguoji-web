@@ -162,11 +162,124 @@ struct ContactMarkerLayout {
         let key: String
         let world: Point
         let size: Float
-        var start = Point.zero
+        var anchor = Point.zero
         var point = Point.zero
     }
     private var members = [Member]()
     private var lens: MapCamera?
+
+    private var heads = [Int](repeating: 0, count: 256)
+    private var links = [Int]()
+    private struct Contact {
+        let i: Int, j: Int
+        let axis: Point
+        let spacing: Float, weight: Float
+    }
+    private var neighbors = [Contact]()
+
+    // Preserve the established spiral only within one shared anchor. Work
+    // at local zero so another army or a camera gesture cannot change it.
+    private mutating func separateShared(_ group: Range<Int>) {
+        for _ in 0..<6 {
+            var moved = false
+            for i in group {
+                for j in (i + 1)..<min(group.upperBound, i + 25) {
+                    let d = members[j].point - members[i].point
+                    let spacing = (members[i].size + members[j].size) * 0.56
+                    let distance2 = d.x * d.x + d.y * d.y
+                    guard distance2 < spacing * spacing - 0.0001 else { continue }
+                    let distance = distance2.squareRoot()
+                    let axis = distance > 0.0001 ? d / distance
+                        : ((j - group.lowerBound).isMultiple(of: 2) ? Point(0, 1) : Point(1, 0))
+                    let shift = axis * ((spacing - distance) * 0.5)
+                    members[i].point -= shift
+                    members[j].point += shift
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+    }
+
+    // Bin the screen axis mostly perpendicular to the world-X sweep. Merge
+    // the three row lists in original order, so crossing a bucket edge during
+    // a pinch or turn never changes the order of the collision corrections.
+    private mutating func separateRows(camera: MapCamera, icon: Float) {
+        let count = members.count
+        if links.count < count {
+            links = [Int](repeating: 0, count: max(count, links.count * 2))
+        }
+        for i in heads.indices { heads[i] = count }
+        neighbors.removeAll(keepingCapacity: true)
+        let vertical = abs(camera.basis.x) >= abs(camera.basis.y)
+        // Even two selected icons need only 1.456 diameters. Fade the
+        // remaining clearance before a pair crosses the edge of the search.
+        let radius: Float = 1.6
+        let mask = heads.count - 1
+        let reach = 13 * icon / Float(camera.scale)
+        func row(_ p: Point) -> Int {
+            let band = ((vertical ? p.y : p.x) / radius).rounded(.down)
+            return Int(max(-1_000_000, min(1_000_000, band))) & mask
+        }
+        var end = count
+        while end > 0 {
+            var start = end - 1
+            let world = members[start].world
+            while start > 0 && members[start - 1].world == world { start -= 1 }
+            if end - start > 1 { separateShared(start..<end) }
+            let projected = camera.screenDelta(Double(world.x), Double(world.y))
+            let anchor = Point(Float(projected.x), Float(projected.y)) / icon
+            for i in (start..<end).reversed() {
+                members[i].anchor = anchor
+                members[i].point += anchor
+                let p = members[i].point
+                let r = row(p)
+                var a = heads[(r - 1) & mask], b = heads[r], c = heads[(r + 1) & mask]
+                let first = neighbors.count
+                while neighbors.count - first < 12 {
+                    let j = min(a, b, c)
+                    guard j < count, members[j].world.x - members[i].world.x <= reach else { break }
+                    if j == a { a = links[j] }
+                    else if j == b { b = links[j] }
+                    else { c = links[j] }
+                    let d = members[j].point - p
+                    let distance2 = d.x * d.x + d.y * d.y
+                    guard distance2 < radius * radius else { continue }
+                    let length = distance2.squareRoot()
+                    let left = members[i], right = members[j]
+                    let raw = right.anchor - left.anchor
+                    let norm = (raw.x * raw.x + raw.y * raw.y).squareRoot()
+                    let axis = norm > 0.0001 ? raw / norm : Point(1, 0)
+                    let spacing = (left.size + right.size) * 0.56
+                    let weight = min(1, (radius - length) / (radius - spacing))
+                    neighbors.append(Contact(i: i, j: j, axis: axis, spacing: spacing, weight: weight))
+                }
+            }
+            // Only expose a stack to other anchors once all its own slots
+            // have been settled. Hash collisions are rejected by distance.
+            for i in (start..<end).reversed() {
+                let r = row(members[i].point)
+                links[i] = heads[r]
+                heads[r] = i
+            }
+            end = start
+        }
+        // Recomputing the direction after every push can swap two ranks
+        // under a tiny zoom change. Keep the original axis for all sweeps.
+        for _ in 0..<4 {
+            var moved = false
+            for pair in neighbors {
+                let d = members[pair.j].point - members[pair.i].point
+                let gap = pair.spacing - (d.x * pair.axis.x + d.y * pair.axis.y)
+                guard gap > 0.0001 else { continue }
+                let shift = pair.axis * (gap * 0.5 * pair.weight)
+                members[pair.i].point -= shift
+                members[pair.j].point += shift
+                moved = true
+            }
+            if !moved { break }
+        }
+    }
 
     mutating func begin() {
         members.removeAll(keepingCapacity: true)
@@ -198,54 +311,12 @@ struct ContactMarkerLayout {
             if $0.world.y != $1.world.y { return $0.world.y < $1.world.y }
             return $0.key < $1.key
         }
-        let reference = members[0].world
         for i in members.indices {
-            let m = members[i]
-            let d = m.world - reference
-            let projected = camera.screenDelta(Double(d.x), Double(d.y))
-            let start = Point(Float(projected.x), Float(projected.y)) / icon + offsets[m.index] * m.size
-            members[i].start = start
-            members[i].point = start
+            members[i].point = offsets[members[i].index] * members[i].size
         }
-        // Sweep the nearby world-X interval. At maximum pitch even selected
-        // tokens with the largest ordinary spread and correction fit this bound.
-        // Very dense battles get a bounded local pass, never an all-pairs scan.
-        let reach = 13 * icon / Float(camera.scale)
-        for pass in 0..<6 {
-            var moved = false
-            for i in members.indices {
-                for j in (i + 1)..<min(members.count, i + 25) {
-                    guard members[j].world.x - members[i].world.x <= reach else { break }
-                    let d = members[j].point - members[i].point
-                    let spacing = (members[i].size + members[j].size) * 0.56
-                    let distance2 = d.x * d.x + d.y * d.y
-                    guard distance2 < spacing * spacing - 0.0001 else { continue }
-                    let shift: Point
-                    if pass == 0, members[i].world != members[j].world,
-                       offsets[members[i].index] != .zero || offsets[members[j].index] != .zero {
-                        // A cell's spiral can exactly cancel the map separation
-                        // during a pinch. Push along the true axis in that case,
-                        // preserving the component perpendicular to it.
-                        let delta = members[j].world - members[i].world
-                        let p = camera.screenDelta(Double(delta.x), Double(delta.y))
-                        let axis = Point(Float(p.x), Float(p.y)) / Float(hypot(p.x, p.y))
-                        let along = d.x * axis.x + d.y * axis.y
-                        let target = (spacing * spacing - distance2 + along * along).squareRoot()
-                        shift = axis * ((target - along) * 0.5)
-                    } else {
-                        let distance = distance2.squareRoot()
-                        let axis = distance > 0.0001 ? d / distance : (j.isMultiple(of: 2) ? Point(0, 1) : Point(1, 0))
-                        shift = axis * ((spacing - distance) * 0.5)
-                    }
-                    members[i].point -= shift
-                    members[j].point += shift
-                    moved = true
-                }
-            }
-            if !moved { break }
-        }
+        separateRows(camera: camera, icon: icon)
         for m in members {
-            let d = m.point - m.start
+            let d = m.point - (m.anchor + offsets[m.index] * m.size)
             let length2 = d.x * d.x + d.y * d.y
             guard length2 > 0 else { continue }
             let limit: Float = length2 > 4 ? 2 / length2.squareRoot() : 1

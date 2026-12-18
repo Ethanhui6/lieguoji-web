@@ -730,7 +730,7 @@ func testRouteHandoff() {
     precondition(p.localDist == 0)
     for i in 2...31 {
         let before = p.localDist
-        p.advance(to: Double(i) / 100, simDaysPerSec: 2)
+        p.advance(to: Double(i) / 100, simDaysPerSec: 2, scale: 0.20)
         precondition(p.localDist >= before && p.localDist - before < 40)
     }
     precondition(p.localDist > 290 && p.localDist <= p.confirmedDist)
@@ -763,6 +763,22 @@ func testRouteHandoff() {
                                       waypoints: [.zero, SIMD2(2, 0), SIMD2(2, 4), SIMD2(6, 4)],
                                       speed: 2, now: 6, overland: true, previous: detour)!
     precondition(loop.localDist == 0 && loop.points[1] == bank[0])
+    for hz in [15,24,30,60,120] {
+        let steps = (1...14).map { i in SIMD2<Float>(Float((i+1)/2), Float(i/2)) }
+        var late = PathMotionState(hash: 11, start: .zero, waypoints: steps,
+                                   speedPerSimDay: 1, anchor: .zero, now: 0)!
+        late.acknowledge(late.totalDist)
+        for i in 1...(hz*2) {
+            let prior = late.localDist
+            late.advance(to: Double(i)/Double(hz), simDaysPerSec: 1, scale: 16)
+            let progress = late.localDist - prior
+            precondition(progress >= 0 && progress * 16 <= 510 / Float(hz) + 0.001)
+            let bends = late.cumDist.filter { $0 > prior + 0.10 && $0 <= late.localDist }
+            precondition(bends.count <= 1)
+        }
+        precondition(late.totalDist - late.localDist < 0.001)
+    }
+    print("PASS zoomed 14-leg correction at 15/24/30/60/120 Hz, bounded extra strides")
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()

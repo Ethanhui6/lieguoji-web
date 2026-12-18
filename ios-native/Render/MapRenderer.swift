@@ -2278,7 +2278,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.lastServerTime = now
         }
 
-        /// 同一路线上落后的里程可以补走，但不能从屏幕位置直接跳到新的进度。
         // Re-sending a moving order without positional progress is not a
         // fresh motion sample. Do not keep extending the prediction horizon.
         func anchorChanged(_ point: SIMD2<Float>, at now: Double) -> Bool {
@@ -2448,7 +2447,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double) {
+        mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double, scale: Double = 1) {
             let dt = MarchFrame.elapsed(now - lastUpdateTime)
             guard dt > 0 else { return }
             guard simDaysPerSec.isFinite, simDaysPerSec > 0.001 else {
@@ -2465,6 +2464,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for i in 0..<count {
                 let end = now - Double(count - 1 - i) * interval
                 advanceStep(dt: interval, baseVel: baseVel, end: end)
+            }
+            // Bound only the extra catch-up distance. Never slow the chosen
+            // game rate. A multi-screen backlog still drains proportionally.
+            let gap = confirmedDist - prior
+            if gap > 0 {
+                let nominal = Float(baseVel * 1.50)
+                let ceiling = max(nominal, Float(510 / max(0.20, scale)), gap * 2.2)
+                let budget = ceiling * Float(dt)
+                localDist = min(localDist, prior + budget)
+                catchUpVelocity = min(catchUpVelocity, ceiling)
+                // Keep the first leg beyond ordinary forward motion visible
+                // when a correction would skip multiple turns in one frame.
+                if localDist - prior > nominal * Float(dt), points.count > 2 {
+                    let leg = sample(atDist: prior + nominal * Float(dt)).leg
+                    if leg + 2 < cumDist.count, cumDist[leg + 2] <= localDist,
+                       cumDist[leg + 1] > prior + 0.0001 {
+                        localDist = cumDist[leg + 1]
+                    }
+                }
             }
             displayedSpeed = (localDist - prior) / max(0.001, Float(dt))
         }
@@ -3724,7 +3742,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if tail.done { arriving.removeValue(forKey: a.key) }
                 else { arriving[a.key] = tail }
             } else if hasPathMotions, !a.key.isEmpty, var pm = pathMotions[a.key] {
-                pm.advance(to: frameNow, simDaysPerSec: simRate)
+                pm.advance(to: frameNow, simDaysPerSec: simRate, scale: camera.scale)
                 let sampled = pm.sample(atDist: pm.localDist)
                 pm.visibleLeg = sampled.leg
                 pathMotions[a.key] = pm

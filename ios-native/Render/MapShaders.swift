@@ -1165,23 +1165,28 @@ extension MapRenderer {
         o.color = colors[id]; o.terrain = terrain[id]; o.world = positions[id]; o.field = fields[id];
         return o;
     }
-    fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]]) {
+    fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]],
+                                   constant float& radius [[buffer(1)]]) {
         // Fixed in world space. Ink picks up the paper grain without swimming as the camera settles.
         float t = clamp(r.w, 0.0, 1.0);
-        if (t >= 0.90) return float4(in.color.rgb, 1.0);
-        float heightRank = clamp(in.field.x, 0.0, 1.0);
-        float reach = clamp(in.field.y, 0.0, 1.0);
-        float fibre = fbm2(in.world * float2(0.078, 0.111)) - 0.5;
-        // Keep the land silhouette visible from the first frame. Follow the actual coast-to-ridge field.
-        float coast = 0.085 + 0.28 * heightRank + fibre * 0.064;
-        float relief = smoothstep(coast, coast + 0.19, t);
-        float3 primer = mix(in.terrain.rgb, r.rgb, 0.47);
-        float3 rgb = mix(primer, in.terrain.rgb, relief);
-        // A soft capillary front and a narrow pigment rim, staggered by distance from each capital.
-        float front = t - (0.565 + 0.205 * reach + 0.052 * fibre);
-        float wet = smoothstep(-0.065, 0.070, front);
-        float rim = wet * (1.0 - wet);
-        rgb = mix(rgb, in.color.rgb, wet) * (1.0 - 0.23 * rim);
+        if (t >= 0.935) return float4(in.color.rgb, 1.0);
+        float heightRank = saturate(in.field.x);
+        float reach = saturate(in.field.y);
+        float fibre = fbm2(in.world * float2(0.078,0.111)) - 0.5;
+        float coast = 0.024 + 0.19*heightRank + fibre*0.046;
+        float relief = smoothstep(coast,coast+0.13,t);
+        float luma = dot(in.terrain.rgb,float3(0.299,0.587,0.114));
+        float3 primer = mix(r.rgb,float3(luma),0.20) * (1.0+fibre*0.048);
+        float3 sketch = mix(float3(luma),in.terrain.rgb,0.50);
+        float3 ground = mix(primer,sketch,relief);
+        // Keep the origin at the capital. Vary just the rim with the map's
+        // fibres, and retire the wet band completely before the final handoff.
+        float edge = radius-reach + fibre * 0.109 * smoothstep(0.0,0.12,reach);
+        float wet = smoothstep(-0.047,0.039,edge);
+        float wick = smoothstep(-0.076,-0.044,edge)*(1.0-wet);
+        float pool = wet*(1.0-wet);
+        float3 rgb = mix(ground,in.color.rgb,wet)*(1.0-0.48*pool-0.068*wick);
+        rgb += float3(0.023,0.019,0.012)*wick;
         return float4(rgb, 1.0);
     }
 

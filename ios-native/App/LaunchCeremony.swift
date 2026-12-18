@@ -4,6 +4,12 @@ struct LaunchCeremony {
     static let duration = 3.6
     static let reducedFade = 0.16
 
+    // Radius in capital-to-border units. Advance over most of the existing
+    // ceremony instead of colouring the whole realm in the last few frames.
+    static func pigmentFront(_ stage: Float) -> Float {
+        (min(1, max(0, stage)) - 0.215) / 0.625
+    }
+
     enum Presentation: Equatable {
         case unfold
         case dissolve

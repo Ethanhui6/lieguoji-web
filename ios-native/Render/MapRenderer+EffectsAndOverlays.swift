@@ -636,7 +636,22 @@ extension MapRenderer {
     }
     func revealBuffers() -> (fields: MTLBuffer, terrain: MTLBuffer)? {
         guard let base else { return nil }
-        if revealTerrain == nil { revealTerrain = Self.makeSafeBuffer(device: device, base.terrain, minLength: 16) }
+        if revealTerrain == nil {
+            // A prewarmed political map can have only unshaded terrain. An
+            // empty 16-byte placeholder otherwise bypasses the entire reveal.
+            let required = vertexCount * 4
+            guard required > 0 else { return nil }
+            if base.terrain.count == required {
+                revealTerrain = Self.makeSafeBuffer(device: device, base.terrain, minLength: 16)
+            } else if let terrainBase, terrainBase.count == required {
+                revealTerrain = Self.makeSafeBuffer(device: device, terrainBase, minLength: 16)
+            } else {
+                let ground = CellMesh.colors(map: map, mode: .terrain, nationColors: nationColors)
+                guard ground.count == required else { return nil }
+                terrainBase = ground
+                revealTerrain = Self.makeSafeBuffer(device: device, ground, minLength: 16)
+            }
+        }
         if revealFields == nil {
             var data = revealFieldData ?? []
             if data.count != map.vertices.count { data = MapLayers.revealFields(map) }

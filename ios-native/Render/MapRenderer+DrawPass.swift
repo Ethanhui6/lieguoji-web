@@ -436,10 +436,12 @@ extension MapRenderer {
                 guard canDrawLand else { return }
                 if stage < 1, let rb = revealBuffers(), rb.terrain.length >= minColorBytes, rb.fields.length >= minFieldBytes {
                     var r = SIMD4<Float>(Self.paper.r, Self.paper.g, Self.paper.b, stage)
+                    var radius = LaunchCeremony.pigmentFront(stage)
                     encoder.setRenderPipelineState(revealPipeline)
                     encoder.setVertexBuffer(rb.terrain, offset: 0, index: 3)
                     encoder.setVertexBuffer(rb.fields, offset: 0, index: 4)
                     encoder.setFragmentBytes(&r, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+                    encoder.setFragmentBytes(&radius, length: MemoryLayout<Float>.stride, index: 1)
                 } else if fading, let previous = previousColors, previous.length >= minColorBytes {
                     var t = SIMD2<Float>(clock(frameTime), LandFade.duration)
                     encoder.setRenderPipelineState(fadePipeline)

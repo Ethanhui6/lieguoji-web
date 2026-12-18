@@ -18,6 +18,13 @@
             }
         }
         precondition(LaunchCeremony.duration == 3.6)
+        let radii = (0...360).map { LaunchCeremony.pigmentFront(Float($0)/360) }
+        precondition(zip(radii,radii.dropFirst()).allSatisfy { $0 <= $1 })
+        precondition(LaunchCeremony.pigmentFront(0.19) < 0)
+        precondition(LaunchCeremony.pigmentFront(0.42) > 0.30)
+        precondition(LaunchCeremony.pigmentFront(0.60) < 0.65)
+        precondition(LaunchCeremony.pigmentFront(0.935) > 1.10)
+        precondition(radii.filter { (0...1).contains($0) }.count >= 224)
         var gate = OpeningFrameWait()
         for _ in 0..<1000 {
             precondition(gate.poll(delta: 10, active: false, submitted: true, visible: true) == .wait)

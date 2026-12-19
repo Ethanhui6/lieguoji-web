@@ -118,25 +118,29 @@ struct QuickMapLabelEditor: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 SheetHeader(title: "添加地图标注", subtitle: name + " · 原长按位置", seal: "记")
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("写在地图上的文字", text: $text)
-                        .paperField().focused($typing).submitLabel(.done).onSubmit(save)
-                        .accessibilityIdentifier("quick.label.text")
-                    if let failure {
-                        Text(failure).font(Theme.body).foregroundStyle(Theme.seal)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 12) {
-                        Button { dismiss() } label: { SecondaryLabel(title: "取消", symbol: "xmark") }
-                        Button(action: save) {
-                            PrimaryLabel(title: saving ? "保存中" : "保存标注", symbol: "checkmark")
+                SectionLabel("标注文字")
+                Group2 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("写在地图上的文字", text: $text)
+                            .paperField().focused($typing).submitLabel(.done).onSubmit(save)
+                            .accessibilityIdentifier("quick.label.text")
+                        if let failure {
+                            Text(failure).font(Theme.body).foregroundStyle(Theme.seal)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .disabled(trimmed.isEmpty)
-                        .accessibilityIdentifier("quick.label.save")
+                        HStack(spacing: 12) {
+                            Button { dismiss() } label: { SecondaryLabel(title: "取消", symbol: "xmark") }
+                            Button(action: save) {
+                                PrimaryLabel(title: saving ? "保存中" : "保存标注", symbol: "checkmark")
+                            }
+                            .disabled(trimmed.isEmpty)
+                            .accessibilityIdentifier("quick.label.save")
+                        }
+                        .buttonStyle(.giltStandard)
                     }
-                    .buttonStyle(.giltStandard)
+                    .padding(14)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
@@ -144,7 +148,6 @@ struct QuickMapLabelEditor: View {
         }
         .disabled(saving)
         .interactiveDismissDisabled(saving)
-        .background(Theme.folioSurface.ignoresSafeArea())
         .onAppear { typing = true }
     }
 }
@@ -459,8 +462,10 @@ struct ProvinceQuickSheet: View {
                                     point: source.world, name: p.name) { label in
                     flash = "已在长按处标注“\(label)”"
                 }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
             }
             .sheet(item: $choice, onDismiss: finishPicker) { menu in
                 ScrollView {

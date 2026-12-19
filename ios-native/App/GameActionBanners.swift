@@ -55,15 +55,19 @@ struct GameWeatherOverflowBar: View {
                         }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 11).frame(height: 30)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
                     .background(GiltTokens.Palette.hudSurface, in: Capsule(style: .continuous))
                     .overlay(Capsule(style: .continuous).strokeBorder(meta.color.opacity(0.42), lineWidth: 0.75))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltStandard)
 
                 if weatherDrawerOpen && sorted.count > 1 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(sorted.prefix(6).enumerated()), id: \.offset) { _, z in
+                    VStack(alignment: .leading, spacing: 0) {
+                        let shownZones = Array(sorted.prefix(6))
+                        ForEach(Array(shownZones.enumerated()), id: \.offset) { idx, z in
+                            if idx > 0 { Divider2().padding(.horizontal, 4) }
                             let zm = weatherMeta(z.kind)
                             let pname = model.map.flatMap { $0.meta.provinces.indices.contains(z.province) ? $0.meta.provinces[z.province].name : nil } ?? "州郡"
                             Button {
@@ -73,21 +77,21 @@ struct GameWeatherOverflowBar: View {
                             } label: {
                                 HStack(spacing: 7) {
                                     Circle().fill(zm.color).frame(width: 6, height: 6)
-                                    Text(pname).font(GiltTokens.Typography.kai(12.5)).foregroundStyle(GiltTokens.Palette.ink)
+                                    Text(pname).font(GiltTokens.Typography.kai(13)).foregroundStyle(GiltTokens.Palette.ink).lineLimit(1)
                                     Spacer(minLength: 10)
-                                    Text(zm.label).font(GiltTokens.Typography.kai(11)).foregroundStyle(zm.color)
+                                    Text(zm.label).font(GiltTokens.Typography.kai(12)).foregroundStyle(zm.color)
                                     PhosphorIcon(glyph: .locate, size: 12, weight: .light).foregroundStyle(GiltTokens.Palette.tealInk)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
+                                .padding(.horizontal, 10).padding(.vertical, 9)
+                                .frame(minHeight: 40)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.giltRow)
                         }
                     }
-                    .frame(maxWidth: 214)
-                    .padding(7)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card + 2, style: .continuous))
+                    .frame(width: 214)
+                    .padding(6)
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
                     .transition(GiltTransitions.popover(anchor: .topLeading))
                 }
             }

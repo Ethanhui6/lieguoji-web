@@ -826,16 +826,20 @@ struct MapRadialQuickOverlay: View {
                 QuickWheelPreferences(model: model, worldID: press.worldID, point: press.world, epoch: snap.epoch, name: snap.name,
                                       province: press.province, water: press.water, unit: snap.unit,
                                       commands: snap.commands, preferenceKey: snap.preferenceKey)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .presentationDetents([.medium, .fraction(0.89)])
+                    .presentationCornerRadius(Theme.Control.cornerSheet)
+                    .presentationBackground { MemorialPaper() }
+                    .presentationDragIndicator(.hidden)
             }
             .sheet(isPresented: $writingLabel, onDismiss: close) {
                 QuickMapLabelEditor(model: model, worldID: press.worldID, epoch: snap.epoch,
                                     point: press.world, name: snap.name) { label in
                     actions.say("已在长按处标注“\(label)”")
                 }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
             }
             .onDisappear { controller.onLongPressDrag = nil }
         } else {
@@ -871,8 +875,10 @@ struct ProvincePlaceButton: View {
                                       epoch: target.epoch, name: name, province: target.province,
                                       water: false, unit: nil, commands: choices,
                                       preferenceKey: alive ? "map.quick.favorite.province" : "map.quick.favorite.vacant")
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .presentationDetents([.medium, .fraction(0.89)])
+                    .presentationCornerRadius(Theme.Control.cornerSheet)
+                    .presentationBackground { MemorialPaper() }
+                    .presentationDragIndicator(.hidden)
             }
         }
     }
@@ -1055,36 +1061,56 @@ private struct QuickWheelPreferences: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 SheetHeader(title: "常用指令与收藏", subtitle: name, seal: "记")
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("本档收藏").font(Theme.section).foregroundStyle(Theme.ink)
-                    Text("随本存档保留，重开此档可找回；切换世界自动隔离。")
-                        .font(Theme.body).foregroundStyle(Theme.ink2)
-                    ForEach(model.bookmarks.slots.values.sorted { $0.index < $1.index }) { slot in
-                        placeRow(slot)
-                    }
-                    if let free = (0..<QuickWheelReach.maxBookmarkSlots).first(where: { model.bookmarks.slots[$0] == nil }) {
-                        TextField("收藏名称（可选）", text: $placeName)
-                            .paperField().submitLabel(.done).onSubmit { save(free) }
-                        Button { save(free) } label: {
-                            PrimaryLabel(title: saveTitle, symbol: "bookmark")
+                SectionLabel("本档收藏")
+                Group2 {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("随本存档保留，重开此档可找回；切换世界自动隔离。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let slots = model.bookmarks.slots.values.sorted { $0.index < $1.index }
+                        ForEach(Array(slots.enumerated()), id: \.element.id) { idx, slot in
+                            if idx > 0 { Divider2() }
+                            placeRow(slot)
                         }
-                        .buttonStyle(.giltStandard).accessibilityIdentifier("quick.place.save")
-                    } else {
-                        Text("已有四项收藏。移除一项后可以继续收藏。").font(Theme.body).foregroundStyle(Theme.ink2)
+                        if let free = (0..<QuickWheelReach.maxBookmarkSlots).first(where: { model.bookmarks.slots[$0] == nil }) {
+                            if !slots.isEmpty { Divider2() }
+                            TextField("收藏名称（可选）", text: $placeName)
+                                .paperField().submitLabel(.done).onSubmit { save(free) }
+                            Button { save(free) } label: {
+                                PrimaryLabel(title: saveTitle, symbol: "bookmark")
+                            }
+                            .buttonStyle(.giltStandard).accessibilityIdentifier("quick.place.save")
+                        } else {
+                            Text("已有四项收藏。移除一项后可以继续收藏。").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
                     }
-                    Text("常用指令").font(Theme.section).foregroundStyle(Theme.ink).padding(.top, 10)
-                    Text("选一项，下次长按同类目标时放在顺手的位置。再点一次恢复原顺序。")
-                        .font(Theme.body).foregroundStyle(Theme.ink2)
-                    ForEach(commands, id: \.rawValue) { command in commandRow(command) }
-                    Button { dismiss() } label: { SecondaryLabel(title: "完成", symbol: "checkmark") }
-                        .buttonStyle(.giltStandard)
+                    .padding(14)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
+
+                SectionLabel("常用指令")
+                Group2 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("选一项，下次长按同类目标时放在顺手的位置。再点一次恢复原顺序。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 8)
+                        ForEach(Array(commands.enumerated()), id: \.element.rawValue) { idx, command in
+                            if idx > 0 { Divider2() }
+                            commandRow(command)
+                        }
+                    }
+                    .padding(14)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                Button { dismiss() } label: { SecondaryLabel(title: "完成", symbol: "checkmark") }
+                    .buttonStyle(.giltStandard)
+                    .padding(.horizontal, Theme.Layout.pageInset)
             }
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(Theme.folioSurface.ignoresSafeArea())
         .onAppear { favorite = UserDefaults.standard.string(forKey: preferenceKey) }
         .gameDialog(isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
                     title: "无法定位", message: warning, seal: "记", cancelTitle: "知道了") { [] }
@@ -1139,8 +1165,8 @@ struct SailingChronicleTOC: View {
                             .frame(width: w, height: 18)
                             .offset(x: startX, y: 5)
 
-                        // 年份锚点
-                        ForEach(Array(shown.enumerated()), id: \.offset) { idx, yr in
+                        // 年份锚点（纯轨迹刻度，点选统一走下方易点年份胶囊）
+                        ForEach(Array(shown.enumerated()), id: \.offset) { idx, _ in
                             let frac = CGFloat(idx) / CGFloat(denom)
                             let px = startX + w * frac
                             let py = midY - CGFloat(sin(Double(frac) * Double.pi * 2.0) * 3.5)
@@ -1149,9 +1175,7 @@ struct SailingChronicleTOC: View {
                                 .fill(isCur ? Theme.tealInk : Theme.ink2.opacity(0.35))
                                 .frame(width: isCur ? 6 : 4, height: isCur ? 6 : 4)
                                 .position(x: px, y: py)
-                                .onTapGesture {
-                                    jump(to: yr, idx: idx)
-                                }
+                                .allowsHitTesting(false)
                         }
 
                         // 微型古帆船（随年份距离自适应航行时长）
@@ -1164,26 +1188,28 @@ struct SailingChronicleTOC: View {
                 .frame(height: 26)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         ForEach(Array(shown.enumerated()), id: \.offset) { idx, yr in
                             let on = (idx == clampedIdx)
                             Button {
                                 jump(to: yr, idx: idx)
                             } label: {
                                 Text(formatYear(yr))
-                                    .font(Theme.numeral(10.8))
+                                    .font(Theme.numeral(12))
                                     .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                    .padding(.horizontal, 7.5)
-                                    .frame(height: 24)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .frame(minWidth: 44, minHeight: 34)
                                     .background(
                                         on ? Theme.tealInk.opacity(0.10) : Theme.wash.opacity(0.48),
-                                        in: Capsule()
+                                        in: Capsule(style: .continuous)
                                     )
                                     .overlay(
-                                        Capsule().strokeBorder(on ? Theme.tealInk.opacity(0.45) : Theme.hairline, lineWidth: 0.6)
+                                        Capsule(style: .continuous).strokeBorder(on ? Theme.tealInk.opacity(0.45) : Theme.hairline, lineWidth: 0.65)
                                     )
+                                    .contentShape(Capsule(style: .continuous))
                             }
-                            .buttonStyle(PressStyle())
+                            .buttonStyle(.giltSubtle)
                         }
                     }
                 }

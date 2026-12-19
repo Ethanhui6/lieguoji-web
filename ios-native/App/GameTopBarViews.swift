@@ -598,7 +598,7 @@ struct GameCloudStatusPopover: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 32)
+            .frame(minHeight: 44)
             .background {
                 if selected {
                     // Concentric inside 20pt popover with 8pt padding (20 - 8 = 12pt).

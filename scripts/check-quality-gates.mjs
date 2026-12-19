@@ -523,6 +523,12 @@ function checkSwiftSources() {
           fail('map-relief-guard', `${rp}: 必须保留 excludedV1Regions 拦截 china / east_asia_japan 旧版 LGTR v1 错位瓦片`);
         }
       }
+      // v44.2.6 永久门禁：悬浮镜头栏包含无限宽 Divider2() 时外层必须显式锁宽，防放大夜景页横拉爆屏
+      if (rp === 'ios-native/App/MapLensTools.swift') {
+        if (text.includes('Divider2(') && !/\.frame\s*\(\s*width\s*:/.test(text)) {
+          fail('ui-overlay-width', `${rp}: 包含 Divider2() 的悬浮胶囊必须显式 .frame(width:) 约束宽度，否则放大城镇切换夜景时会被撑成全屏宽`);
+        }
+      }
       const lines = text.split(/\r?\n/);
       for (let li = 0; li < lines.length; li += 1) {
         const raw = lines[li];
@@ -532,6 +538,10 @@ function checkSwiftSources() {
         }
         if (codePart.includes('.buttonStyle(.plain)')) {
           fail('ui-button-motion', `${rp}:${li + 1} 严禁使用无弹簧触觉的 .buttonStyle(.plain)，请改用 .giltStandard / .giltPrimary / .giltRow / .giltSubtle`);
+        }
+        // v44.2.6 永久门禁：严禁 .presentationDragIndicator(.visible)（避免与 SheetHeader 撞出双重拖条和裸白灰弹窗）
+        if (/\.presentationDragIndicator\s*\(\s*\.visible\s*\)/.test(codePart)) {
+          fail('ui-sheet-indicator', `${rp}:${li + 1} 严禁使用 .presentationDragIndicator(.visible)，请统一配合 MemorialPaper() + .presentationDragIndicator(.hidden)`);
         }
         // v42.0.5 永久门禁：游戏内严禁任何 iOS 系统级弹窗/菜单（统一使用 PaperDialogs 游戏原生典籍浮窗）
         if (/(?:\.alert\(|\.confirmationDialog\(|\.contextMenu\b|\bUIAlertController\b|\bMenu\s*[{(])/.test(codePart)) {

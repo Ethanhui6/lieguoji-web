@@ -383,17 +383,18 @@ private struct MapOverlayQuickToggles: View {
                     Task { await model.setEventControl(next) }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("剧本事件").font(Theme.sans(10.2)).foregroundStyle(Theme.ink2)
+                        Text("剧本事件").font(Theme.sans(11.5)).foregroundStyle(Theme.ink2)
                         Spacer(minLength: 4)
-                        Text(modeLabel).font(Theme.sans(10.4)).foregroundStyle(Theme.tealInk)
+                        Text(modeLabel).font(Theme.sans(11.5)).foregroundStyle(Theme.tealInk)
                     }
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: compact ? 24 : 26)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, compact ? 6 : 7)
+                    .frame(maxWidth: .infinity, minHeight: 34)
                     .background(Theme.wash.opacity(0.48), in: Capsule(style: .continuous))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.65))
+                    .contentShape(Capsule(style: .continuous))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltSubtle)
             }
         }
     }
@@ -404,11 +405,12 @@ private struct MapOverlayQuickToggles: View {
             withAnimation(Motion.tap) { action() }
         } label: {
             Text(title)
-                .font(Theme.sans(compact ? 10 : 10.6))
+                .font(Theme.sans(compact ? 11 : 11.5))
                 .lineLimit(1)
+                .minimumScaleFactor(0.82)
                 .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
-                .frame(maxWidth: .infinity)
-                .frame(height: compact ? 24 : 26)
+                .padding(.vertical, compact ? 6 : 7)
+                .frame(maxWidth: .infinity, minHeight: 34)
                 .background(
                     active ? Theme.tealWash : Theme.folioSurface.opacity(0.55),
                     in: Capsule(style: .continuous)
@@ -417,8 +419,9 @@ private struct MapOverlayQuickToggles: View {
                     Capsule(style: .continuous)
                         .strokeBorder(active ? Theme.teal.opacity(0.55) : Theme.hairline, lineWidth: 0.75)
                 )
+                .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltSubtle)
     }
 }
 
@@ -484,15 +487,17 @@ struct MapViewLegend: View {
                         } label: {
                             InkIcon(glyph: .chevronRight, size: 11, weight: 1.8)
                                 .foregroundStyle(Theme.tealInk)
-                                .frame(width: 20, height: 20)
+                                .padding(7)
                                 .background(Theme.tealInk.opacity(0.10), in: Circle())
+                                .frame(minWidth: 34, minHeight: 34)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.giltRow)
                     }
                 }
-                .padding(.horizontal, 6).padding(.vertical, 3)
+                .padding(.horizontal, 6).padding(.vertical, 4)
                 .background(active ? Theme.tealInk.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .frame(minHeight: 22)
+                .frame(minHeight: 34)
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             }
         }

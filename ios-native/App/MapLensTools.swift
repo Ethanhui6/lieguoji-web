@@ -81,9 +81,9 @@ struct MapLensTools: View {
                 Button { controller.face(0) } label: {
                     VStack(spacing: 2) {
                         InkIcon(glyph: .compass, size: 18, weight: 1.6)
-                        Text("回正").font(Theme.caption)
+                        Text("回正").font(Theme.caption).lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    .frame(minWidth: 44, minHeight: 48)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltSubtle)
@@ -95,23 +95,27 @@ struct MapLensTools: View {
                         controller.display.palaceNight = !night
                     } label: {
                         VStack(spacing: 2) {
-                            Text(night ? "日景" : "夜景").font(Theme.caption)
-                            Text("预览").font(Theme.caption).foregroundStyle(Theme.goldDeep)
+                            Text(night ? "日景" : "夜景").font(Theme.caption).lineLimit(1).minimumScaleFactor(0.75)
+                            Text("预览").font(Theme.caption).foregroundStyle(Theme.goldDeep).lineLimit(1).minimumScaleFactor(0.75)
                         }
-                        .frame(minWidth: 44, minHeight: 48)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.giltSubtle)
                     .accessibilityLabel(night ? "城镇日景预览" : "城镇夜景预览")
                 }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                controller.onLensFrame?(frame)
-            }
-            .onDisappear { controller.onLensFrame?(nil) }
+            .frame(width: 56)
+            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             .foregroundStyle(Theme.ink)
             .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             .offset(lens.offset)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global).offsetBy(dx: lens.offset.width, dy: lens.offset.height)
+            } action: { frame in
+                controller.onLensFrame?(frame)
+            }
+            .onDisappear { controller.onLensFrame?(nil) }
         }
     }
 }

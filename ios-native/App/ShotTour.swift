@@ -1177,6 +1177,26 @@ enum ShotTour {
         }
     }
 
+    /// A slow simulator can still be rendering the previous heading after the
+    /// flight duration. Wait for the requested geometry without issuing a new flight.
+    @MainActor private static func waitForCapitalView(_ controller: MapController,
+                                                      at target: SIMD2<Float>, heading: Double) async -> Bool {
+        let deadline = CACurrentMediaTime() + 4
+        await wait(0.85)
+        while !Task.isCancelled, !finishingTour, CACurrentMediaTime() < deadline {
+            if let renderer = controller.renderer?(),
+               renderer.metalLabels?.palaceCenter == target,
+               renderer.camera.pitch > 0.02,
+               abs(sin((renderer.camera.heading - heading) / 2)) < 0.016,
+               renderer.submittedStudy(.gate, near: target),
+               renderer.submittedStudy(.imperialHall, near: target) {
+                return true
+            }
+            await wait(0.08)
+        }
+        return false
+    }
+
     /// Visit an actual historical world. Only acknowledge a viewpoint when the renderer
     /// submitted the palace mesh at the requested capital, never a fallback city icon.
     @MainActor private static func runCapitalTour(_ model: GameModel) async {
@@ -1201,14 +1221,11 @@ enum ShotTour {
             if let current = c.cameraScale?(), current.scale > 0 { c.zoom(34 / current.scale) }
             await wait(1.1)
             let angles: [(String, Double)] = [("south", 0), ("west", -.pi/2), ("north", .pi), ("east", .pi/2), ("day", -0.43)]
+            let target = SIMD2<Float>(city.x, city.y)
             for (side, heading) in angles {
+                guard !Task.isCancelled, !finishingTour else { return }
                 c.face(heading)
-                await wait(0.85)
-                if let renderer = c.renderer?(), let point = renderer.metalLabels?.palaceCenter,
-                   renderer.submittedStudy(.gate, near: point),
-                   renderer.submittedStudy(.imperialHall, near: point),
-                   point == SIMD2<Float>(city.x, city.y), renderer.camera.pitch > 0.02,
-                   abs(sin((renderer.camera.heading - heading) / 2)) < 0.016 {
+                if await waitForCapitalView(c, at: target, heading: heading) {
                     await shoot("55b-capital-" + side)
                 }
             }

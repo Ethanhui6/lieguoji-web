@@ -566,6 +566,17 @@ private struct ProvinceFrontDetail: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func troopLine(_ label: String, _ count: Int) -> some View {
+        let value = count.formatted() + " 人"
+        return ViewThatFits(in: .horizontal) {
+            Text("\(label) \(value)").fixedSize()
+            Text("\(label)\n\(value)").fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Theme.label).monospacedDigit().lineLimit(nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label)，\(value)")
+    }
+
     private func summary(_ side: Side, title: String, loss: Int?, trailing: Bool = false) -> some View {
         let lead = side.nations.first ?? -1
         let more = max(0, side.nations.count - 1)
@@ -582,13 +593,11 @@ private struct ProvinceFrontDetail: View {
             Text("\(side.troops.formatted()) 人")
                 .font(Theme.numeral(22)).foregroundStyle(Theme.ink).monospacedDigit()
             if let loss {
-                Text("\(title)已损 \(loss.formatted()) 人").font(Theme.label).monospacedDigit()
+                troopLine(title + "已损", loss)
                     .foregroundStyle(loss > 0 ? Theme.danger : Theme.ink2)
-                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             if front.contactCount > 0 {
-                Text("接战 \(side.engagedTroops.formatted()) 人").font(Theme.label)
-                    .foregroundStyle(Theme.ink2).monospacedDigit()
+                troopLine("接战", side.engagedTroops).foregroundStyle(Theme.ink2)
             }
         }
         .multilineTextAlignment(trailing ? .trailing : .leading)
@@ -907,8 +916,7 @@ private struct ProvinceFrontDetail: View {
                     Text(command).font(Theme.label).foregroundStyle(Theme.ink)
                 }
                 if let recorded = losses?.byArmy[a.id] {
-                    Text("本役已录损失 \(recorded.formatted()) 人").font(Theme.label)
-                        .foregroundStyle(Theme.ink2).monospacedDigit()
+                    troopLine("本役已录损失", recorded).foregroundStyle(Theme.ink2)
                 }
                 if !foes.isEmpty {
                     let summary: String = {

@@ -138,17 +138,26 @@ struct EnvoyClauses: View {
     let terms: EnvoyTerms
     let facts: EnvoyTerms.Relations
 
+    private func balanceLine(_ label: String, _ amount: Double) -> some View {
+        let value = amount.formatted() + " 金"
+        return ViewThatFits(in: .horizontal) {
+            Text("\(label) · \(value)").fixedSize()
+            Text("\(label)\n\(value)").fixedSize(horizontal: false, vertical: true)
+        }
+        .lineLimit(nil).monospacedDigit().foregroundStyle(Theme.tealInk)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label)，\(value)")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if ["gift", "marriage", "covert"].contains(terms.kind) {
-                Text("发起国国库 · \(facts.treasury.formatted()) 金")
-                    .font(Theme.caption).foregroundStyle(Theme.tealInk).monospacedDigit()
+                balanceLine("发起国国库", facts.treasury).font(Theme.caption)
             }
             Text(terms.conditions(facts)).font(Theme.body).foregroundStyle(Theme.ink)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             if let balance = terms.projectedTreasury(facts) {
-                Text("预计余款 · \(balance.formatted()) 金")
-                    .font(Theme.label).foregroundStyle(Theme.tealInk).monospacedDigit()
-                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                balanceLine("预计余款", balance).font(Theme.label)
             }
             Text(terms.effect).font(Theme.label).foregroundStyle(terms.dangerous ? Theme.seal : Theme.ink2)
             if let reason = terms.unavailable(facts) {

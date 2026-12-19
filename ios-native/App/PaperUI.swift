@@ -1554,8 +1554,11 @@ struct SealButton: View {
             HStack(spacing: 8) {
                 if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
                 Text(title).font(GiltTokens.Typography.numeral(15.5)).tracking(1.4)
+                    .lineLimit(nil).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(fg).frame(maxWidth: .infinity).frame(height: 48)
+            .padding(.horizontal, 16).padding(.vertical, 5)
+            .foregroundStyle(fg).frame(maxWidth: .infinity, minHeight: 48)
             .background {
                 if disabled {
                     Capsule().fill(GiltTokens.Palette.wash)

@@ -15,6 +15,14 @@ struct ScenarioNationEntry: View {
     @State private var expanded = false
     @State private var preview: ScenarioNationPreview?
 
+    private func capitalLine(_ label: String, _ name: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text("\(label) \(name)").fixedSize()
+            Text("\(label)\n\(name)").fixedSize(horizontal: false, vertical: true)
+        }
+        .lineLimit(nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -31,15 +39,23 @@ struct ScenarioNationEntry: View {
                         .overlay(Circle().stroke(Theme.ink.opacity(0.24), lineWidth: 0.6))
                         .padding(.top, 5).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(detail.sharesNationName ? "\(nation.name) · 第 \(index + 1) 国" : nation.name)
-                            .font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(detail.sharesNationName ? "\(nation.name) · 第 \(index + 1) 国" : nation.name)
+                                .font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            InkIcon(glyph: .chevronDown, size: 14, weight: 1.65)
+                                .foregroundStyle(Theme.tealInk)
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                                .accessibilityHidden(true)
+                        }
                         if focused {
                             Text("开局聚焦").font(Theme.caption).foregroundStyle(Theme.tealInk)
                         }
-                        Text("剧本都城 \(nation.capitalName)")
+                        capitalLine("剧本都城", nation.capitalName)
                             .font(Theme.label).foregroundStyle(Theme.tealInk)
                         if let printed = detail.atlasCapital {
-                            Text("图集标注 \(printed)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                            capitalLine("图集标注", printed).font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
                         if detail.sharesCapitalName {
                             Text("本剧本有同名都城，按所属国家聚焦。")
@@ -59,11 +75,7 @@ struct ScenarioNationEntry: View {
                         Text(detail.polity).font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 2)
-                    InkIcon(glyph: .chevronDown, size: 14, weight: 1.65)
-                        .foregroundStyle(Theme.tealInk)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .accessibilityHidden(true)
+                    .multilineTextAlignment(.leading)
                 }
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
@@ -83,6 +95,7 @@ struct ScenarioNationEntry: View {
                         Button(action: toggleFocus) {
                             Text(focused ? "恢复全局视野" : "开局聚焦\(nation.name)")
                                 .font(Theme.label).foregroundStyle(Theme.tealInk)
+                                .multilineTextAlignment(.leading).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
                                 .contentShape(Rectangle())
                         }

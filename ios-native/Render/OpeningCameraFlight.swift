@@ -1,6 +1,30 @@
 import Foundation
 import LieguojiCore
 
+/// Start the shared colour and camera clock with the overview submission.
+/// If drawing is suspended, the launch must still make progress on its own.
+struct OpeningFrameClock {
+    private let requested: Double
+    private let serial: Int
+    private var firstDraw: Double?
+    private static let limit = 0.45
+
+    init(requested: Double, serial: Int, moving: Bool) {
+        self.requested = requested
+        self.serial = serial
+        firstDraw = moving ? nil : requested
+    }
+
+    mutating func submitted(at time: Double, serial: Int) {
+        guard firstDraw == nil, serial == self.serial, time.isFinite, time >= requested else { return }
+        firstDraw = min(time, requested + Self.limit)
+    }
+
+    func elapsed(at now: Double) -> Double {
+        max(0, now - (firstDraw ?? (requested + Self.limit)))
+    }
+}
+
 /// A world-space route sampled by the same reveal value as the terrain and borders.
 /// Plan once per entrance. A slow drawable cannot leave a second animation running
 /// after the player takes control.

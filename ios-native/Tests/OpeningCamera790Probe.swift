@@ -8,6 +8,22 @@ import LieguojiCore
     static let stops: [Float] = [0.03, 0.19, 0.42, 0.60, 0.75, 0.90]
 
     static func main() {
+        for delay in [0.0, 0.016, 0.080, 0.23, 0.40, 0.55, 1.5] {
+            var clock = OpeningFrameClock(requested: 10, serial: 4, moving: true)
+            clock.submitted(at: 10, serial: 3)
+            clock.submitted(at: .nan, serial: 4)
+            clock.submitted(at: 9, serial: 4)
+            let first = 10 + delay
+            precondition(abs(clock.elapsed(at: first) - max(0, delay - 0.45)) < 1e-8)
+            clock.submitted(at: first, serial: 4)
+            clock.submitted(at: first + 0.25, serial: 4)
+            for duration in [3.2, 6.8] {
+                let end = 10 + min(0.45, delay) + duration
+                precondition(abs(clock.elapsed(at: end) - duration) < 1e-8)
+                let direct = OpeningFrameClock(requested: 10, serial: 4, moving: false)
+                precondition(abs(direct.elapsed(at: first) - delay) < 1e-8)
+            }
+        }
         var samples = 0
         for (w, h) in [(320.0, 568.0), (390, 844), (430, 932), (844, 390), (1024, 1366), (1194, 834)] {
             let vp = (width: w, height: h)

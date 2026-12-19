@@ -430,6 +430,12 @@ import LieguojiCore
     /// published `reveal` then only follows it coarsely for the panels. `push`: the camera eases in.
     private(set) var revealClock: (from: Float, to: Float, start: CFTimeInterval, duration: Double, push: Bool)?
     private(set) var revealClockSerial = 0
+    private var openingTiming = OpeningFrameClock(requested: 0, serial: 0, moving: false)
+
+    func submittedOverview(at time: CFTimeInterval, serial: Int) {
+        guard revealClock != nil else { return }
+        openingTiming.submitted(at: time, serial: serial)
+    }
     var mapMountToken = 0
     var submittedWorldID: UUID?
     var firstSubmitAt: CFTimeInterval?
@@ -441,7 +447,10 @@ import LieguojiCore
     var onHits: (([(x: Float, y: Float, text: String, naval: Bool)]) -> Void)?
     func animateReveal(from: Float = 0, to: Float = 1, duration: Double, push: Bool = false) {
         revealClockSerial &+= 1
-        revealClock = (from, to, CACurrentMediaTime(), max(0.05, duration), push)
+        let now = CACurrentMediaTime()
+        openingTiming = OpeningFrameClock(requested: now, serial: revealClockSerial,
+                                          moving: push && from == 0 && !UIAccessibility.isReduceMotionEnabled)
+        revealClock = (from, to, now, max(0.05, duration), push)
         onRevealClock?()
     }
     func skipReveal() {
@@ -452,12 +461,12 @@ import LieguojiCore
     /// The clock's value now (nil when none runs); it clears itself at the end.
     var revealNow: Float? {
         guard let c = revealClock else { return nil }
-        let x = max(0, min(1, (CACurrentMediaTime() - c.start) / max(0.05, c.duration)))
+        let x = max(0, min(1, openingTiming.elapsed(at: CACurrentMediaTime()) / max(0.05, c.duration)))
         // v12.0.0 柔和均匀成图曲线（避免 pow(1-x, 2.2) 把江河/州郡/分封压成 <100ms 瞬闪，确保每一笔细节清晰可赏）
         let e = play.easeReveal ? Float(0.76 * x + 0.24 * (1 - pow(1 - x, 2.0))) : Float(x)
         return c.from + (c.to - c.from) * e
     }
-    var revealDone: Bool { revealClock.map { CACurrentMediaTime() - $0.start >= $0.duration } ?? true }
+    var revealDone: Bool { revealClock.map { openingTiming.elapsed(at: CACurrentMediaTime()) >= $0.duration } ?? true }
     func endReveal() {
         guard revealClock != nil else { return }
         revealClock = nil

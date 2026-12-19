@@ -3152,6 +3152,9 @@ struct MapView: UIViewRepresentable {
         private func frameDrawn(_ t: CFTimeInterval, drawSeconds: CFTimeInterval) {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
+            if openingFlight != nil {
+                controller.submittedOverview(at: t, serial: appliedRevealSerial)
+            }
             redrawOutstanding = false
             if let pendingViewport, renderer?.lastViewportSize == pendingViewport,
                mtk?.bounds.size == pendingViewport {

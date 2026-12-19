@@ -31,16 +31,16 @@ import Foundation
                 precondition(entry.begin(reduceMotion: false) == .unfold)
             }
         }
-        precondition(LaunchCeremony.Entrance.newWorld.duration == 4.4)
-        precondition(LaunchCeremony.Entrance.savedWorld.duration == 2.6)
+        precondition(LaunchCeremony.Entrance.newWorld.duration == 3.0)
+        precondition(LaunchCeremony.Entrance.savedWorld.duration == 1.4)
         precondition(LaunchCeremony.reducedFade == 0.16)
         let radii = (0...360).map { LaunchCeremony.pigmentFront(Float($0)/360) }
         precondition(zip(radii,radii.dropFirst()).allSatisfy { $0 <= $1 })
-        precondition(LaunchCeremony.pigmentFront(0.19) < 0)
-        precondition(LaunchCeremony.pigmentFront(0.42) > 0.30)
-        precondition(LaunchCeremony.pigmentFront(0.60) < 0.65)
+        precondition(LaunchCeremony.pigmentFront(0.12) < 0)
+        precondition(LaunchCeremony.pigmentFront(0.42) > 0.35)
+        precondition(LaunchCeremony.pigmentFront(0.60) < 0.68)
         precondition(LaunchCeremony.pigmentFront(0.935) > 1.10)
-        precondition(radii.filter { (0...1).contains($0) }.count >= 224)
+        precondition(radii.filter { (0...1).contains($0) }.count >= 250)
         var gate = OpeningFrameWait()
         for _ in 0..<1000 {
             precondition(gate.poll(delta: 10, active: false, submitted: true, visible: true) == .wait)
@@ -58,6 +58,6 @@ import Foundation
         for _ in 0..<11 { _ = timeout.poll(delta: 0.1, active: true, submitted: true, visible: false) }
         precondition(timeout.poll(delta: 0, active: true, submitted: true, visible: false) == .timedOut)
         precondition(gate.poll(delta: 0, active: true, submitted: true, visible: true) == .ready)
-        print("PASS 4.4s founding, 2.6s restore, reduce motion, skip before and during reveal, one-shot handoff, next world, foreground gate and timeout")
+        print("PASS 3.0s founding, 1.4s restore, reduce motion, skip before and during reveal, one-shot handoff, next world, foreground gate and timeout")
     }
 }

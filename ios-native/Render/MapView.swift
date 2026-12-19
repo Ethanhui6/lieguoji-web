@@ -506,7 +506,7 @@ struct MapView: UIViewRepresentable {
         }
         private let selection = UISelectionFeedbackGenerator()
         private let impact = UIImpactFeedbackGenerator(style: .light)
-        private var lensControlSize = CGSize(width: 44, height: 96)
+        private var lensControlSize = CGSize(width: 56, height: 96)
         private var mountNotified = false
         private var appliedRevealSerial = -1
         private var openingFlight: OpeningCameraFlight?
@@ -2386,7 +2386,7 @@ struct MapView: UIViewRepresentable {
                 labels?.setInteracting(false)
             }
             guard next != camera || finish else { return false }
-            set(next, skipLabels: !finish && stage < 0.80)
+            set(next, skipLabels: !finish && stage < 0.72)
             return true
         }
 
@@ -2410,9 +2410,9 @@ struct MapView: UIViewRepresentable {
         private func advanceReveal() -> Bool {
             guard let t = controller.revealNow, let renderer else { return false }
             renderer.setReveal(t)
-            let labelRaw = max(0, min(1, (t - 0.80) / 0.20))
+            let labelRaw = max(0, min(1, (t - 0.72) / 0.26))
             let labelEase = 1 - pow(1 - labelRaw, 3)
-            let effectRaw = max(0, min(1, (t - 0.86) / 0.14))
+            let effectRaw = max(0, min(1, (t - 0.84) / 0.16))
             let effectEase = 1 - pow(1 - effectRaw, 3)
             labels?.alpha = CGFloat(labelEase)
             effects.alpha = CGFloat(effectEase)

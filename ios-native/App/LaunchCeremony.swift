@@ -34,18 +34,18 @@ struct LaunchCeremony {
 
         var duration: Double {
             switch self {
-            case .newWorld: return 4.4
-            case .savedWorld: return 2.6
+            case .newWorld: return 3.0
+            case .savedWorld: return 1.4
             }
         }
     }
 
     static let reducedFade = 0.16
 
-    // Radius in capital-to-border units. Advance over most of the existing
-    // ceremony instead of colouring the whole realm in the last few frames.
+    // Radius in capital-to-border units. Bloom softly from capitals early and
+    // finish cleanly before the final label and border settle.
     static func pigmentFront(_ stage: Float) -> Float {
-        (min(1, max(0, stage)) - 0.215) / 0.625
+        (min(1, max(0, stage)) - 0.14) / 0.72
     }
 
     enum Presentation: Equatable {

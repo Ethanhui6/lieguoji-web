@@ -103,8 +103,8 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "44.2.6"
-DEFAULT_LATEST_BUILD = 825
+DEFAULT_LATEST_VERSION = "44.2.7"
+DEFAULT_LATEST_BUILD = 826
 DEFAULT_RELEASE_NOTES: list[str] = [
     "【操作更顺手】剧本馆的地理图按当地高程绘出山影。竖屏全图有空位时，可以直接点下方地标，放大查看海峡、岛屿和城镇周边。",
     "【问题修复】修正汉武大帝剧本在 6 万格地图上可能无法开局的问题。湖边城镇会沿本州已有的陆路选址，避免落进水里。",

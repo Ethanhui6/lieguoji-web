@@ -108,9 +108,8 @@ struct GameBottomChrome: View {
         .animation(Motion.panel, value: controller.selectedArmy)
         .animation(Motion.panel, value: controller.selectedFleet)
         .allowsHitTesting(showUndo || showMicroDock || showPortraitBar)
-        .task {
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            onEntered()
+        .onAppear {
+            DispatchQueue.main.async { onEntered() }
         }
     }
 }

@@ -4,14 +4,14 @@
 
 ## 44.2.4 至 44.3.3 · 大战负载、军情追踪与可读性
 
-**进度 3/10。** 上批 [44.2.5（824）](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v44.2.5) 已正式发布。按用户批准的重构总计划表优先推进 44.2.6（P0 现网 UI 崩坏止血）、44.2.7（开局动画彻底重写）、44.2.8（军队策略反徘徊根治）并一并推送真机验收；原 825–827 计划顺延至后续批次。
+**进度 4/10。** 上批 [44.2.5（824）](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v44.2.5) 已正式发布。按用户批准的重构总计划表优先推进 44.2.6（P0 现网 UI 崩坏止血）、44.2.7（开局动画彻底重写）、44.2.8（军队策略反徘徊根治）并一并推送真机验收；原 825–827 计划顺延至后续批次。
 
 | 版本 / 构建 | 玩家能看到的功能 | 具体分工与验收 | 进度 |
 |---|---|---|---|
 | **44.2.4 / 823** | 大批部队围城时减轻拖动地图的负担 | Codex · SiegeMarker。相同输入核对每个军标位置及选中结果，对比稀疏和密集战局开销 | 已发布 · `5c5ffa85` |
 | **44.2.5 / 824** | 恢复鎏金开屏与流畅开局展卷，修复 UI 错乱、空白弹跳与背景跳动 | 反重力 · SplashView/TitleViews/TitleAtlasHeading、OpeningCameraFlight/MapView/MapRenderer、Menu/Editor/Nation/Chronicle/MapUnitPicker。CI Run 50444405601 全绿发布 | 已发布 · `5c5ffa85` |
-| **44.2.6 / 825** | 修复放大地图后“回正与夜景预览”浮窗横拉爆屏，清理 4 处裸系统双重拖条弹窗与 5 处浮层热区/卡中卡，补齐静态门禁 | 反重力 · MapLensTools、QuickSheet、RadialActionWheel、GameActionBanners、PaperUI、GameTopBarViews、check-quality-gates。严格门禁 0 违规 | 本次本地提交 |
-| **44.2.7 / 826** | 废除开局“先缩再放”运镜，重写为定焦 1.06×→1.00× 温润水墨展卷（新局 3.0s / 续玩 1.4s），移除 3.9MB 废弃静图 | 反重力 · OpeningCameraFlight、LaunchCeremony、MapShaders、MapView、GameBottomDockViews、DawnPass.imageset、探针测试 | 进行中 |
+| **44.2.6 / 825** | 修复放大地图后“回正与夜景预览”浮窗横拉爆屏，清理 4 处裸系统双重拖条弹窗与 5 处浮层热区/卡中卡，补齐静态门禁 | 反重力 · MapLensTools、QuickSheet、RadialActionWheel、GameActionBanners、PaperUI、GameTopBarViews、check-quality-gates。严格门禁 0 违规 | 本地已提交 · `530b2df7` |
+| **44.2.7 / 826** | 废除开局“先缩再放”运镜，重写为定焦 1.06×→1.00× 温润水墨展卷（新局 3.0s / 续玩 1.4s），移除 3.9MB 废弃静图 | 反重力 · OpeningCameraFlight、LaunchCeremony、MapShaders、MapView、GameBottomDockViews、DawnPass.imageset、探针测试 | 本次本地提交 |
 | **44.2.8 / 827** | 根治 7 大军队策略徘徊死循环（边界鬼畜进退、港口↔内陆拉扯、突出部往返、半路掉头、集结漂移、目标乱跳、追尾合编） | 反重力 · ArmyOrders、WarCouncil、UnifiedMilitaryDirector、OperationalAI、TheaterCommandAI、StrategicAI、AIWatchdog、MotionSmoothingV178、ArmyAntiOscillation4428Tests | 进行中 |
 | **44.2.9 / 828** | 回放途中记住一个地点，切换战区后可以回看 | Codex · ReplayOverlay。转屏、缩放和退出回放，确认不改世界状态 | 待做 |
 | **44.3.0 / 829** | 多个相似存档能凭战局时间和上次视野辨认 | Codex · MenuSheets、TitleAtlasHeading。复查重名、无缩图与旧档 | 待做 |

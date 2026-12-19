@@ -20,7 +20,7 @@ enum MapNoticePlacement {
     static func offset(kind: Kind, anchor: CGRect, viewport: CGSize, hud: MapHUDLayout,
                        camera: MapCamera, map: CGSize, roller: CGFloat,
                        troops: [MapAnnotationLayout.ProjectedTroop], selected: (Int) -> Bool,
-                       route: [SIMD2<Float>], previous: CGSize = .zero) -> CGSize {
+                       route: [SIMD2<Float>], previous: CGSize = .zero, positioned: Bool = false) -> CGSize {
         guard camera.isValid, !anchor.isEmpty, !anchor.isInfinite, !anchor.isNull,
               viewport.width.isFinite, viewport.height.isFinite,
               viewport.width >= anchor.width, viewport.height >= anchor.height else { return .zero }
@@ -105,13 +105,16 @@ enum MapNoticePlacement {
         var best = choices[0]
         for choice in choices.dropFirst() where choice.cost < best.cost ||
             (choice.cost == best.cost && choice.rect == old) { best = choice }
-        // A single crossing bystander should not send a displaced banner
-        // bouncing between resting places. Never trade away a clear route,
-        // a selected unit or a scroll end. Only reuse a current legal slot.
-        if previous != .zero, let settled = choices.first(where: { $0.rect == old }),
+        // The unshifted position is also a real resting place. Two nearby armies
+        // can straddle a slot boundary for several consecutive updates. Switch
+        // only for a meaningful improvement, except for protected targets.
+        if positioned || previous != .zero,
+           let settled = choices.first(where: {
+               abs($0.rect.minX - old.minX) < 0.5 && abs($0.rect.minY - old.minY) < 0.5
+           }),
            settled.selected == best.selected, settled.corner == best.corner,
-           settled.route == best.route, settled.troops <= best.troops + 1 {
-            return previous
+           settled.route == best.route, settled.troops <= best.troops + 2 {
+            return CGSize(width: settled.rect.minX - anchor.minX, height: settled.rect.minY - anchor.minY)
         }
         return CGSize(width: best.rect.minX - anchor.minX, height: best.rect.minY - anchor.minY)
     }

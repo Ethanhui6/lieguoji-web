@@ -1067,6 +1067,7 @@ extension GameModel {
                 let h = self.heraldQueue.removeFirst()
                 if let s = self.state, !Self.isHeraldTimely(h, state: s) { continue }
                 self.herald = h
+                if ShotTour.on { ShotTour.lastMapHerald = (self.worldID, h) }
                 switch h.kind {
                 case .war, .uprising, .house, .coup, .ultimatum, .blizzard, .drought, .flood, .plague: GameFeel.shared.news(.warning)
                 case .peace, .restoration, .marriage, .treaty, .regime, .harvest: GameFeel.shared.news(.success)

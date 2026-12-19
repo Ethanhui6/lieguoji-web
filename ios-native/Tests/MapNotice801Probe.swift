@@ -18,10 +18,10 @@ import Foundation
         }
         func placed(_ box: CGRect, _ kind: MapNoticePlacement.Kind, _ camera: MapCamera,
                     _ troops: [Troop] = [], _ route: [SIMD2<Float>] = [],
-                    hud: MapHUDLayout = portrait, viewport: CGSize = phone, previous: CGSize = .zero) -> CGRect {
+                    hud: MapHUDLayout = portrait, viewport: CGSize = phone, previous: CGSize = .zero, positioned: Bool = false) -> CGRect {
             let shift = MapNoticePlacement.offset(kind: kind, anchor: box, viewport: viewport,
                 hud: hud, camera: camera, map: world, roller: 84,
-                troops: troops, selected: { $0 == 1 }, route: route, previous: previous)
+                troops: troops, selected: { $0 == 1 }, route: route, previous: previous, positioned: positioned)
             return box.offsetBy(dx: shift.width, dy: shift.height)
         }
         precondition(placed(news, .news, flat) == news)
@@ -62,6 +62,17 @@ import Foundation
             let selected = placed(news, .news, flat, [icon(1, x, 230)], previous: down)
             precondition(selected.minY != held.minY)
         }
+        for frame in 0..<240 {
+            let y = Float(frame.isMultiple(of: 2) ? 140 : 230)
+            let passing = [icon(2, 154, y), icon(3, 182, y)]
+            precondition(placed(news, .news, flat, passing, positioned: true) == news)
+            let held = placed(news, .news, flat, passing, previous: down, positioned: true)
+            precondition(held.minY == news.minY + down.height)
+            let priority = placed(news, .news, flat, passing + [icon(1, 165, 140)], positioned: true)
+            precondition(priority.minY > news.maxY)
+        }
+        let crowd = (2...5).map { icon($0, 166, 140) }
+        precondition(placed(news, .news, flat, crowd, positioned: true).minY > news.maxY)
         let stale = placed(news, .news, flat, previous: CGSize(width: 320, height: 82))
         precondition(stale == news)
         let route: [SIMD2<Float>] = [SIMD2(620, 354), SIMD2(990, 354)]

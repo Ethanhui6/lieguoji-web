@@ -10,6 +10,7 @@ struct GameMapNotice: ViewModifier {
     let kind: MapNoticePlacement.Kind
     @State private var anchor = CGRect.zero
     @State private var shift = CGSize.zero
+    @State private var placedIn: CGSize?
     @State private var serial = 0
 
     private static let reposition = Notification.Name("Lieguoji.mapNoticeReposition")
@@ -56,7 +57,8 @@ struct GameMapNotice: ViewModifier {
                         let unit = renderer.lastEvaluatedSprites[index].sprite
                         return unit.selected || (unit.army >= 0 && unit.army == controller.selectedArmy)
                     },
-                    route: controller.route, previous: shift)
+                    route: controller.route, previous: shift, positioned: placedIn == vp)
+                if placedIn != vp { placedIn = vp }
                 if next != shift { shift = next }
                 if kind == .dock && controller.labelHUD.dockLift != -next.height {
                     controller.labelHUD.dockLift = -next.height
@@ -244,8 +246,8 @@ struct GameTopChrome: View {
                         }
                     }
                     .frame(maxWidth: 358)
-                    .modifier(GameMapNotice(controller: controller, kind: .news))
                     .id(preview?.id ?? model.herald?.id)
+                    .modifier(GameMapNotice(controller: controller, kind: .news))
                     .padding(.leading, leadSafe)
                     .padding(.trailing, trailSafe)
                 }

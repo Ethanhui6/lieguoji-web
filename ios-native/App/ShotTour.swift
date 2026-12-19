@@ -52,7 +52,10 @@ enum ShotTour {
     static let on = ProcessInfo.processInfo.environment["LGJ_SHOT"] == "1"
     private static var dir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     @MainActor static var heldHeraldText: String?
-    // A view-only specimen for 04g. Never replace a live herald or its queue.
+    // Remember an actual bulletin for the same simulation, without replaying its
+    // sound, adding a new event or clearing the live queue.
+    @MainActor static var lastMapHerald: (world: UUID, item: GameModel.Herald)?
+    @MainActor static var cornerNoticeSource = "not-captured"
     @MainActor @Observable final class ScrollCornerPreview {
         var herald: GameModel.Herald?
         @ObservationIgnored var mounted: UUID?
@@ -425,6 +428,7 @@ enum ShotTour {
                     }
                 }
             }
+            report["scrollCornerNotice"] = cornerNoticeSource
             report["layerAudit"] = [
                 "zOrdered": zOrdered,
                 "harbourProtectRadius": CombatLayerPolicy.harbourCornerProtectionRadius,
@@ -831,6 +835,7 @@ enum ShotTour {
     /// Pair the full chart with a close-up of its actual upper left corner.
     /// Only request the image once that corner is visibly inside a newer frame.
     @MainActor private static func captureScrollCorner(_ model: GameModel) async {
+        cornerNoticeSource = "not-captured"
         let c = model.controller, world = model.worldID
         guard on, !finishingTour, !Task.isCancelled, c.replayCameraReturn == nil,
               c.display.scrollMount ?? c.display.darkEdges,
@@ -856,8 +861,10 @@ enum ShotTour {
             let y = min(312, vp.height * 0.40)
             let x = min(y, vp.width * 0.40)
             guard abs(corner.x - x) < 1, abs(corner.y - y) < 1 else { continue }
-            let preview = GameModel.Herald(kind: .peace, text: "两国议和，边境将士撤回各自驻地",
-                                           nations: [], dateText: "巡览演示")
+            let recorded = lastMapHerald?.world == world ? lastMapHerald?.item : nil
+            let bulletin = model.herald ?? recorded
+            let preview = bulletin ?? GameModel.Herald(kind: .peace, text: "两国议和，边境将士撤回各自驻地",
+                                                       nations: [], dateText: "巡览演示")
             scrollCornerPreview.herald = preview
             defer {
                 if scrollCornerPreview.herald?.id == preview.id {
@@ -869,7 +876,9 @@ enum ShotTour {
             guard !Task.isCancelled, !finishingTour, world == model.worldID,
                   scrollCornerPreview.mounted == preview.id, c.renderer?() === renderer,
                   renderer.camera == camera, renderer.lastViewportSize == size else { return }
-            _ = await requestShot("04g-scroll-corner", optional: true)
+            if await requestShot("04g-scroll-corner", optional: true) {
+                cornerNoticeSource = bulletin == nil ? "example" : "campaign"
+            }
             return
         }
     }

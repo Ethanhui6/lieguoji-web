@@ -54,10 +54,6 @@ struct WorldEditorSheet: View {
         self.model = model
         self.close = close
         self.takeShot = takeShot
-        let key = model.panelSnapshotKey(tab: "brush")
-        if let cached = model.recentRebelMode, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
-            _rebelMode = State(initialValue: cached.mode)
-        }
     }
 
     private func report(_ e: String?, _ ok: String) { flash = e ?? ok; GameFeel.shared.notify(e == nil ? .success : .error) }
@@ -98,27 +94,7 @@ struct WorldEditorSheet: View {
         .task(id: tab) {
             guard !Task.isCancelled else { return }
             switch tab {
-            case .brush:
-                guard !rebelBusy else { return }
-                let key = model.panelSnapshotKey(tab: "brush")
-                if let cached = model.recentRebelMode, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
-                    if rebelMode != cached.mode { rebelMode = cached.mode }
-                    return
-                }
-                let revision = rebelRevision
-                let settings = await model.worldSettings()
-                guard !Task.isCancelled, !rebelBusy, revision == rebelRevision,
-                      key.world == model.worldID, key.epoch == model.worldEpoch, key.edit == model.panelEditRevision else { return }
-                if let ws = settings {
-                    if let m = ws.rebelMode, ["off", "historical", "classic"].contains(m) {
-                        rebelMode = m
-                    } else {
-                        rebelMode = ws.rebellion == false ? "off" : "historical"
-                    }
-                    if key.revision == model.stateRevision { model.recentRebelMode = (key, rebelMode) }
-                } else {
-                    flash = "叛乱规则暂时无法读取，请切回笔刷重试。"
-                }
+            case .brush: break // The rule picker loads only when it is mounted.
             case .labels: await model.refreshEditorPart(.labels, ifNeeded: true)
             case .map: await model.refreshEditorPart(.artwork, ifNeeded: true)
             case .culture: await model.refreshEditorPart(.catalog, ifNeeded: true)
@@ -135,23 +111,7 @@ struct WorldEditorSheet: View {
     @ViewBuilder private func modalContent(_ modal: ActiveModal) -> some View {
         switch modal {
         case .choice(let choice):
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    SheetHeader(title: choice.title, seal: "择")
-                    Group2 {
-                        ForEach(Array(choice.items.enumerated()), id: \.offset) { i, item in
-                            if i > 0 { Divider2() }
-                            Button { activeModal = nil; item.1() } label: {
-                                HStack { Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1); Spacer() }.padding(.horizontal, 14).frame(minHeight: 42).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.giltRow)
-                        }
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                }
-                .padding(.bottom, 20)
-            }
-            .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+            EditorChoiceList(title: choice.title, items: choice.items) { activeModal = nil }
         case .picking:
             if let map = model.map, let state = model.state {
                 ScrollView {
@@ -177,32 +137,32 @@ struct WorldEditorSheet: View {
     }
 
     // MARK: 笔刷
+    private func readRebelMode() async {
+        guard !rebelBusy else { return }
+        let key = model.panelSnapshotKey(tab: "brush")
+        if let cached = model.recentRebelMode, StatisticsRead.OpeningBudget.isFresh(cached: cached.key, current: key) {
+            if rebelMode != cached.mode { rebelMode = cached.mode }
+            return
+        }
+        rebelMode = ""
+        let revision = rebelRevision
+        let settings = await model.worldSettings()
+        guard !Task.isCancelled, !rebelBusy, revision == rebelRevision,
+              key.world == model.worldID, key.epoch == model.worldEpoch, key.edit == model.panelEditRevision else { return }
+        if let ws = settings {
+            if let m = ws.rebelMode, ["off", "historical", "classic"].contains(m) {
+                rebelMode = m
+            } else {
+                rebelMode = ws.rebellion == false ? "off" : "historical"
+            }
+            if key.revision == model.stateRevision { model.recentRebelMode = (key, rebelMode) }
+        } else {
+            flash = "叛乱规则暂时无法读取，请切回笔刷重试。"
+        }
+    }
+
     private var brushes: some View {
         LazyVStack(spacing: 14) {
-            quickSection("叛乱规则") {
-                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
-                    guard !rebelBusy else { return }
-                    rebelRevision &+= 1
-                    rebelBusy = true
-                    let world = model.worldID, epoch = model.worldEpoch
-                    Task {
-                        defer { rebelBusy = false }
-                        guard world == model.worldID, epoch == model.worldEpoch else { return }
-                        let err = await model.setRebelMode(nextMode)
-                        guard world == model.worldID, epoch == model.worldEpoch else { return }
-                        if err == nil {
-                            rebelMode = nextMode
-                            model.recentRebelMode = (model.panelSnapshotKey(tab: "brush"), nextMode)
-                        }
-                        let ok = nextMode == "off" ? "已关闭全局叛乱" : (nextMode == "historical" ? "已切为历史拟真叛乱" : "已切为经典乱世叛乱")
-                        report(err, ok)
-                    }
-                }
-                Text("可随时在局中实时切换「关闭叛乱 / 历史拟真 / 经典乱世」，即时生效。")
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
             quickSection("归属与文化") {
                 editorToolGrid(columns: 2) {
                     editorToolButton("绘制国家", glyph: .brush) { target = -1; activeModal = .picking }
@@ -220,6 +180,31 @@ struct WorldEditorSheet: View {
                 }
             }
             if mountDetails {
+                quickSection("叛乱规则") {
+                    RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
+                        guard !rebelBusy else { return }
+                        rebelRevision &+= 1
+                        rebelBusy = true
+                        let world = model.worldID, epoch = model.worldEpoch
+                        Task {
+                            defer { rebelBusy = false }
+                            guard world == model.worldID, epoch == model.worldEpoch else { return }
+                            let err = await model.setRebelMode(nextMode)
+                            guard world == model.worldID, epoch == model.worldEpoch else { return }
+                            if err == nil {
+                                rebelMode = nextMode
+                                model.recentRebelMode = (model.panelSnapshotKey(tab: "brush"), nextMode)
+                            }
+                            let ok = nextMode == "off" ? "已关闭全局叛乱" : (nextMode == "historical" ? "已切为历史拟真叛乱" : "已切为经典乱世叛乱")
+                            report(err, ok)
+                        }
+                    }
+                    Text("可随时在局中实时切换「关闭叛乱 / 历史拟真 / 经典乱世」，即时生效。")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .task(id: model.worldEpoch) { await readRebelMode() }
                 quickSection("城防与民生") {
                     editorToolGrid(columns: 2) {
                         editorToolButton("筑要塞", glyph: .fortress) { brush("筑要塞") { p in await model.editProvince(p, population: nil, fortress: true) } }

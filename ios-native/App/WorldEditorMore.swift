@@ -150,24 +150,43 @@ struct EditorChoiceList: View {
     let title: String
     let items: [(String, () -> Void)]
     let dismiss: () -> Void
+    @State private var query = ""
+
     var body: some View {
+        let matches = EditorReadPolicy.matches(query: query, count: items.count) { items[$0].0 }
         ScrollView {
             LazyVStack(spacing: 0) {
                 SheetHeader(title: title, seal: "择")
-                Group2 {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                        if i > 0 { Divider2() }
-                        Button { dismiss(); item.1() } label: {
-                            HStack { Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1); Spacer() }.padding(.horizontal, 14).frame(minHeight: 42).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.giltRow)
-                    }
+                if items.count > 12 {
+                    TextField("搜索名称", text: $query).paperField()
+                        .padding(.horizontal, Theme.Layout.pageInset).padding(.bottom, 10)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                if let matches {
+                    if matches.isEmpty {
+                        Text("没有匹配的名称").font(Theme.body).foregroundStyle(Theme.ink2).padding()
+                    }
+                    ForEach(matches, id: \.self) { index in choiceRow(index) }
+                } else {
+                    ForEach(items.indices, id: \.self) { index in choiceRow(index) }
+                }
             }
             .padding(.bottom, 20)
         }
         .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+    }
+
+    private func choiceRow(_ index: Int) -> some View {
+        let item = items[index]
+        return Button { dismiss(); item.1() } label: {
+            Text(item.0).font(Theme.body).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+        .overlay(alignment: .bottom) { Divider2() }
+        .padding(.horizontal, Theme.Layout.pageInset)
     }
 }
 

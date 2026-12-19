@@ -26,6 +26,14 @@ enum EditorRead717Probe {
             precondition(!reads.accepts(ticket, world: a, epoch: 4))
             precondition(reads.accepts(fresh, world: a, epoch: 4))
         }
+        let full = EditorReadPolicy.matches(query: "   ", count: 100_000) { _ in
+            preconditionFailure("the unfiltered sheet must not enumerate choices")
+        }
+        precondition(full == nil)
+        let rows = ["中州", "河北道", "华州", "河东道", "河北道", "ABC"]
+        let search = { (q: String) in EditorReadPolicy.matches(query: q, count: rows.count) { rows[$0] } }
+        precondition(search("  河北 ") == [1,4] && search("abc") == [5] && search("新城") == [])
+        print("PASS 100000 untouched choices, duplicate labels, original action indices and empty results")
         print("PASS 240 out-of-order labels, concurrent artwork and catalog, world, epoch and reset")
     }
 }

@@ -1,6 +1,14 @@
 import Foundation
 
 struct EditorReadPolicy: Sendable {
+    /// No search means the view can use the original range without visiting the list.
+    /// A filtered row still invokes the action at its original index, including duplicates.
+    static func matches(query: String, count: Int, label: (Int) -> String) -> [Int]? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return (0..<count).filter { label($0).localizedCaseInsensitiveContains(text) }
+    }
+
     enum Part: Hashable, Sendable {
         case labels
         case artwork

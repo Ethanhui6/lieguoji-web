@@ -51,6 +51,7 @@ public final class NativeEngine {
     var routeNoteCache: [String: MarchEstimate] = [:]
     var viewCityCache: (count: Int, cityIndex: [String: Int], cityProvIdx: ContiguousArray<Int32>)?
     var viewScProvCache: (count: Int, scProvIdx: ContiguousArray<Int32>)?
+    var viewPortCache: (count: Int, firstId: String, byId: [String: Naval.Port])?
     /// v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0：驻防静止军团视图静态键（按国真实内容指纹 `nationViewSig` 取代 3/5 日周期键，命中率由 ~53% 跃升至 ~98%+！）+ 数值增量修补缓存项。
     struct ArmyViewStaticKey: Equatable {
         let cell: Int

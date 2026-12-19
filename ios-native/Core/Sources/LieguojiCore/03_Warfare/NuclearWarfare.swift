@@ -224,7 +224,7 @@ public enum NuclearWarfare {
     }
 
     @discardableResult
-    private static func ensureNation(_ r: JS, nationId nid: String) -> JS {
+    private static func ensureNation(_ r: JS, nationId nid: String, provCountOverride: Int? = nil, atWarOverride: Bool? = nil) -> JS {
         if r.regimes.isNull { Regimes.enable(r) }
         if r.regimes.hoi4.isNull { ensureInitialized(r) }
         if r.regimes.hoi4.nations.isNull { r.regimes.hoi4.nations = JS.object() }
@@ -232,7 +232,7 @@ public enum NuclearWarfare {
         if !existing.isNull { return existing }
 
         let era = HistoricalEra.current(r)
-        let m = computeBaseNationMetrics(r, nationId: nid, era: era)
+        let m = computeBaseNationMetrics(r, nationId: nid, era: era, provCountOverride: provCountOverride, atWarOverride: atWarOverride)
         let row = JS.object()
         row.ic = JS((m.ic * 10).rounded() / 10)
         row.warSupport = JS((m.ws * 10).rounded() / 10)
@@ -318,11 +318,28 @@ public enum NuclearWarfare {
         if h.fallout.isNull { h.fallout = JS.object() }
         if h.nations.isNull { h.nations = JS.object() }
         guard !r.world.isNull, !r.world.nations.isNull else { return }
-        for n in r.world.nations.asArray {
+        let nationsArr = r.world.nations.asArray
+        var missingNids = [String]()
+        for n in nationsArr {
             let nid = n.id.asString
-            if h.nations[nid].isNull {
-                _ = ensureNation(r, nationId: nid)
+            if h.nations[nid].isNull { missingNids.append(nid) }
+        }
+        guard !missingNids.isEmpty else { return }
+        var provCountByNation = [String: Int](minimumCapacity: nationsArr.count)
+        for p in r.world.provinces.asArray {
+            if let ctrl = p.controller.optionalString, !ctrl.isEmpty {
+                provCountByNation[ctrl, default: 0] += 1
             }
+        }
+        var warringSet = Set<String>()
+        if !r.world.statecraft.isNull, !r.world.statecraft.relations.isNull {
+            for rel in r.world.statecraft.relations.asArray where rel.status.optionalString == "war" {
+                if let a = rel.a.optionalString { warringSet.insert(a) }
+                if let b = rel.b.optionalString { warringSet.insert(b) }
+            }
+        }
+        for nid in missingNids {
+            _ = ensureNation(r, nationId: nid, provCountOverride: provCountByNation[nid] ?? 0, atWarOverride: warringSet.contains(nid))
         }
     }
 
@@ -331,10 +348,10 @@ public enum NuclearWarfare {
         return clamp(r.regimes.hoi4.worldTension.optionalNumber ?? 0, 0, 100)
     }
 
-    static func displayMetrics(_ run: JS, nationId: String, era: HistoricalEra, provinces: Int?) -> (ic: Double, air: Double) {
+    static func displayMetrics(_ run: JS, nationId: String, era: HistoricalEra, provinces: Int?, atWar: Bool? = nil) -> (ic: Double, air: Double) {
         let row = run.regimes.hoi4.nations[nationId]
         if row.isNull {
-            let metrics = computeBaseNationMetrics(run, nationId: nationId, era: era, provCountOverride: provinces)
+            let metrics = computeBaseNationMetrics(run, nationId: nationId, era: era, provCountOverride: provinces, atWarOverride: atWar)
             return (metrics.ic, metrics.air)
         }
         return (clamp(row.optFieldNumber("ic") ?? 30, 10, 500), clamp(row.optFieldNumber("airPower") ?? 0, 0, 100))

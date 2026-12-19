@@ -629,13 +629,13 @@ extension NativeEngine {
                 if owner >= 0 && owner < nations.count { cityCount[owner] += 1 }
             }
         }
-        var largestArmyByNation = [String: JS]()
+        var largestArmyByNation = [String: (army: JS, troops: Double)](minimumCapacity: nations.count)
         for a in w.armies.asArray where a.fieldString("status") != "destroyed" {
             let tr = a.fieldNumber("troops")
             let nid = a.fieldString("nationId")
             if tr > 0, let n = ni[nid], tr.isFinite { troops[n] += max(0, tr) }
-            if let b = largestArmyByNation[nid], !(b.fieldNumber("troops") < tr) { continue }
-            largestArmyByNation[nid] = a
+            if let b = largestArmyByNation[nid], !(b.troops < tr) { continue }
+            largestArmyByNation[nid] = (a, tr)
         }
         var enemies = [[Int]](repeating: [], count: nations.count)
         var anyWarNow = false
@@ -694,7 +694,7 @@ extension NativeEngine {
         let useCachedTech = appTechActive && (nationTechCache?.key == techCacheKey)
         var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)]? = (appTechActive && !useCachedTech) ? [:] : nil
         nextTechRows?.reserveCapacity(nations.count)
-        let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
+        let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r, soa: stateSoA) : [:]
 
         let civNations = r.civilization.nations
         let finNations = r.finance.nations
@@ -733,7 +733,8 @@ extension NativeEngine {
                     let milT = WorldDepth.techLevel(r, nation: id, branch: .military)
                     let navT = WorldDepth.techLevel(r, nation: id, branch: .naval)
                     let metrics = NuclearWarfare.displayMetrics(r, nationId: id, era: eraNow,
-                                                                provinces: !id.isEmpty && ni[id] == i ? ownCount[i] : nil)
+                                                                provinces: !id.isEmpty && ni[id] == i ? ownCount[i] : nil,
+                                                                atWar: !rawEnemies.isEmpty)
                     let icV = Int(metrics.ic.rounded())
                     let indV = NuclearWarfare.industryIndex(r, nationId: id)
                     let airV = Int(metrics.air.rounded())
@@ -802,8 +803,28 @@ extension NativeEngine {
             }
             // 各国最大的一支军队：直接复用前置单遍军队循环结果（免二次遍历全图军团）。
             let largest = largestArmyByNation
-            // v15.0.0：单次遍历关系表预构建各国交战列表（O(R) 取代 O(N×R) 逐国调用 Offices.wars！）
-            if !w.statecraft.relations.isNull {
+            // v44.3.2：优先复用已解算的 SoA 交战列表（O(活跃战争) 取代扫描数百条 relations JS 对象）
+            if let soa = stateSoA {
+                var stateIdMemo = [String: Int]()
+                @inline(__always) func cachedStateId(_ nid: String) -> Int {
+                    if let v = stateIdMemo[nid] { return v }
+                    let v = Offices.stateId(r, nid)
+                    stateIdMemo[nid] = v
+                    return v
+                }
+                let limit = min(nations.count, soa.nationCount)
+                for aIdx in 0..<limit where !enemies[aIdx].isEmpty {
+                    let ra = soa.nationIds[aIdx]
+                    var list = [(enemy: String, scopeId: Int)]()
+                    list.reserveCapacity(enemies[aIdx].count)
+                    for bIdx in enemies[aIdx] where bIdx >= 0 && bIdx < limit {
+                        let rb = soa.nationIds[bIdx]
+                        let sb = cachedStateId(rb)
+                        if sb > 0 { list.append((rb, sb)) }
+                    }
+                    if !list.isEmpty { warsByNation[ra] = list }
+                }
+            } else if !w.statecraft.relations.isNull {
                 for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
                     let ra = rel.fieldString("a"), rb = rel.fieldString("b")
                     let sa = Offices.stateId(r, ra), sb = Offices.stateId(r, rb)
@@ -813,7 +834,7 @@ extension NativeEngine {
             }
             for n in nations {
                 let id = n.id.asString
-                guard let wars = warsByNation[id], !wars.isEmpty, let lead = largest[id] else { continue }
+                guard let wars = warsByNation[id], !wars.isEmpty, let lead = largest[id]?.army else { continue }
                 var general: JS?
                 if !r.offices47.isNull {
                     general = Offices.holder(r, id, "WarCommander", wars[0].scopeId) ?? Offices.holder(r, id, "Marshal", Offices.stateId(r, id))
@@ -1510,10 +1531,19 @@ extension NativeEngine {
         var fleetRows = [GameState.Fleet](), fleetPoint = [(Double, Double)]()
         if let bridge, !r.navy.isNull, !r.navy.fleets.isNull, r.navy.fleets.length > 0 {
             let manualFleets = r.voyages.manualFleets.length == 0 ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
-            var portById = [String: Naval.Port]()
-            if let seaPorts = Naval.sea?.ports {
-                portById.reserveCapacity(seaPorts.count)
-                for p in seaPorts { portById[p.id] = p }
+            let portById: [String: Naval.Port]
+            if let seaPorts = Naval.sea?.ports, !seaPorts.isEmpty {
+                let firstId = seaPorts[0].id
+                if let hit = viewPortCache, hit.count == seaPorts.count && hit.firstId == firstId {
+                    portById = hit.byId
+                } else {
+                    var built = [String: Naval.Port](minimumCapacity: seaPorts.count)
+                    for p in seaPorts { built[p.id] = p }
+                    viewPortCache = (seaPorts.count, firstId, built)
+                    portById = built
+                }
+            } else {
+                portById = [:]
             }
             let fleetPosRecords = r.fleetPositions.records
             let navalAutoFleets = r.navalAutonomy.isNull ? JS.null : r.navalAutonomy.fleets

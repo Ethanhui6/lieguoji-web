@@ -124,35 +124,57 @@ public enum War26 {
         )
     }
 
-    /// v20.0.0 单遍全图批量综合国力核算（O(N + P + A + F) 取代 O(N × (P + A + F))，与 `compositePower(_:_:)` 逐位等价！）。
-    public static func compositePowerBatch(_ r: JS) -> [String: CompositePower] {
+    /// v20.0.0/v44.3.2 单遍全图批量综合国力核算（透传 WorldSoA 零 JS 州扫描与零临时军队合并数组，与 `compositePower(_:_:)` 逐位等价！）。
+    public static func compositePowerBatch(_ r: JS, soa: WorldSoA? = nil) -> [String: CompositePower] {
         let nations = r.world.nations.asArray
         var armyRawByNation = [String: Double](minimumCapacity: nations.count)
-        let cargo = r.transports.cargo.isNull ? [] : r.transports.cargo.asArray.map(\.army)
-        for a in r.world.armies.asArray + cargo where a.status.asString != "destroyed" {
-            let nid = a.nationId.asString
-            let troops = max(0.0, a.troops.asNumber)
-            let morale = max(35.0, min(115.0, a.morale.optionalNumber ?? 80.0)) / 80.0
+        @inline(__always) func accumulateArmy(_ a: JS) {
+            guard a.fieldString("status") != "destroyed" else { return }
+            let nid = a.fieldString("nationId")
+            let troops = max(0.0, a.fieldNumber("troops"))
+            let morale = max(35.0, min(115.0, a.optFieldNumber("morale") ?? 80.0)) / 80.0
             armyRawByNation[nid, default: 0.0] += (troops / 2200.0) * morale
+        }
+        for a in r.world.armies.asArray { accumulateArmy(a) }
+        if !r.transports.isNull && !r.transports.cargo.isNull && r.transports.cargo.length > 0 {
+            for item in r.transports.cargo.asArray { accumulateArmy(item.army) }
         }
         var navyRawByNation = [String: Double](minimumCapacity: nations.count)
         if !r.navy.fleets.isNull {
-            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" {
-                let nid = fl.nationId.asString
-                navyRawByNation[nid, default: 0.0] += max(0.0, min(14.0, fl.ships.asNumber)) / 4.0
+            for fl in r.navy.fleets.asArray where fl.fieldString("status") != "lost" {
+                let nid = fl.fieldString("nationId")
+                navyRawByNation[nid, default: 0.0] += max(0.0, min(14.0, fl.fieldNumber("ships"))) / 4.0
             }
         }
         var ownedCountByNation = [String: Int](minimumCapacity: nations.count)
-        var provControllerById = [String: String](minimumCapacity: r.world.provinces.length)
-        for p in r.world.provinces.asArray {
-            let ctrl = p.fieldString("controller")
-            provControllerById[p.fieldString("id")] = ctrl
-            ownedCountByNation[ctrl, default: 0] += 1
-        }
         var totalPopByNation = [String: Double](minimumCapacity: nations.count)
-        for sp in r.world.statecraft.provinces.asArray {
-            if let ctrl = provControllerById[sp.provinceId.asString] {
-                totalPopByNation[ctrl, default: 0.0] += max(0.0, sp.population.optionalNumber ?? 0.0)
+        if let soa {
+            let nCount = soa.nationCount
+            for ni in 0..<nCount {
+                ownedCountByNation[soa.nationIds[ni]] = Int(soa.nationProvCount[ni])
+            }
+            let pIndex = soa.provIndex
+            let pCtrl = soa.provController
+            let nIds = soa.nationIds
+            for sp in r.world.statecraft.provinces.asArray {
+                if let pi = pIndex[sp.fieldString("provinceId")], pi >= 0 && pi < pCtrl.count {
+                    let ci = Int(pCtrl[pi])
+                    if ci >= 0 && ci < nCount {
+                        totalPopByNation[nIds[ci], default: 0.0] += max(0.0, sp.optFieldNumber("population") ?? 0.0)
+                    }
+                }
+            }
+        } else {
+            var provControllerById = [String: String](minimumCapacity: r.world.provinces.length)
+            for p in r.world.provinces.asArray {
+                let ctrl = p.fieldString("controller")
+                provControllerById[p.fieldString("id")] = ctrl
+                ownedCountByNation[ctrl, default: 0] += 1
+            }
+            for sp in r.world.statecraft.provinces.asArray {
+                if let ctrl = provControllerById[sp.fieldString("provinceId")] {
+                    totalPopByNation[ctrl, default: 0.0] += max(0.0, sp.optFieldNumber("population") ?? 0.0)
+                }
             }
         }
         var alliesByNation = [String: Int](minimumCapacity: nations.count)

@@ -127,10 +127,49 @@ public enum AIProfile {
         init(_ r: JS) { self.ref = r }
     }
 
-    private static var dayCache: (world: WeakWorldBox, key: CacheKey, map: [String: Profile], powerByNation: [String: Double])?
+    private static var dayCache: (world: WeakWorldBox, key: CacheKey, map: [String: Profile], powerByNation: [String: Double], coastalShareByNation: [String: Double])?
 
     public static func clearCache() {
         dayCache = nil
+    }
+
+    /// 单遍 O(P) 预聚合各国沿海港口占比（复用 WorldSoA 零 JS 州扫描），供当日 24+ 国 `traitVector` O(1) 复用。
+    private static func computeCoastalShares(_ r: JS, soa: WorldSoA?) -> [String: Double] {
+        guard let sea = Naval.sea, !sea.ports.isEmpty else { return [:] }
+        var portProvs = Set<String>()
+        portProvs.reserveCapacity(sea.ports.count)
+        for pt in sea.ports { portProvs.insert(pt.provinceId) }
+        if let soa {
+            let nCount = soa.nationCount
+            let pCount = soa.provinceCount
+            var ownedProvs = [Int](repeating: 0, count: nCount)
+            var ownedPorts = [Int](repeating: 0, count: nCount)
+            let pCtrl = soa.provController
+            let pIds = soa.provIds
+            for pi in 0..<pCount {
+                let ci = Int(pCtrl[pi])
+                guard ci >= 0 && ci < nCount else { continue }
+                ownedProvs[ci] += 1
+                if portProvs.contains(pIds[pi]) { ownedPorts[ci] += 1 }
+            }
+            var shares = [String: Double](minimumCapacity: nCount)
+            for ni in 0..<nCount where ownedProvs[ni] > 0 {
+                shares[soa.nationIds[ni]] = Double(ownedPorts[ni]) / Double(ownedProvs[ni])
+            }
+            return shares
+        }
+        var ownedProvs = [String: Int]()
+        var ownedPorts = [String: Int]()
+        for p in r.world.provinces.asArray {
+            guard let ctrl = p.controller.optionalString, !ctrl.isEmpty else { continue }
+            ownedProvs[ctrl, default: 0] += 1
+            if portProvs.contains(p.id.asString) { ownedPorts[ctrl, default: 0] += 1 }
+        }
+        var shares = [String: Double](minimumCapacity: ownedProvs.count)
+        for (nid, total) in ownedProvs where total > 0 {
+            shares[nid] = Double(ownedPorts[nid] ?? 0) / Double(total)
+        }
+        return shares
     }
 
     /// 轻量查询国家止损撤退阈值（供高频日结模块零开销读取）。
@@ -151,16 +190,17 @@ public enum AIProfile {
             if let existing = hit.map[nationId] {
                 return existing
             }
-            let built = buildProfile(r, nationId: nationId, diffScale: diffScale, aggScale: aggScale, powerByNation: hit.powerByNation, soa: soa)
+            let built = buildProfile(r, nationId: nationId, diffScale: diffScale, aggScale: aggScale, powerByNation: hit.powerByNation, coastalShare: hit.coastalShareByNation[nationId] ?? 0.0, soa: soa)
             dayCache?.map[nationId] = built
             return built
         }
 
         let powers = computeNationPowers(r)
+        let coastalShares = computeCoastalShares(r, soa: soa)
         var map = [String: Profile]()
-        let built = buildProfile(r, nationId: nationId, diffScale: diffScale, aggScale: aggScale, powerByNation: powers, soa: soa)
+        let built = buildProfile(r, nationId: nationId, diffScale: diffScale, aggScale: aggScale, powerByNation: powers, coastalShare: coastalShares[nationId] ?? 0.0, soa: soa)
         map[nationId] = built
-        dayCache = (WeakWorldBox(r), key, map, powers)
+        dayCache = (WeakWorldBox(r), key, map, powers, coastalShares)
         return built
     }
 
@@ -171,6 +211,7 @@ public enum AIProfile {
         diffScale: Double,
         aggScale: Double,
         powerByNation: [String: Double],
+        coastalShare: Double,
         soa: WorldSoA?
     ) -> Profile {
         let cfg = AIConfig.current
@@ -204,15 +245,17 @@ public enum AIProfile {
         let docId = MilitaryDoctrines.doctrineId(r, nationId: nationId)
         let era = HistoricalEra.current(r)
         let airEnabled = AirForceKernel.isAirWarfareEnabled(era: era)
-        let traits = traitVector(for: docId, r: r, nationId: nationId, airEnabled: airEnabled)
+        let traits = traitVector(for: docId, r: r, nationId: nationId, airEnabled: airEnabled, coastalShareOverride: coastalShare)
 
-        // 计算相对交战对手的国力比（国力 × 才能耦合）
+        // 计算相对交战对手的国力比（国力 × 才能耦合）：和平国命中 WorldSoA 直接 O(1) 跳过全关系表扫描
         let myPow = max(1.0, powerByNation[nationId] ?? 1.0)
         var maxEnemyPow = 0.0
-        if let soa, let myIdx = soa.nationIndex[nationId], soa.hasAnyWar[myIdx] != 0 {
-            for i in 0..<soa.nationCount where i != myIdx && soa.isAtWar(myIdx, i) {
-                let ep = powerByNation[soa.nationIds[i]] ?? 0
-                if ep > maxEnemyPow { maxEnemyPow = ep }
+        if let soa, let myIdx = soa.nationIndex[nationId] {
+            if soa.hasAnyWar[myIdx] != 0 {
+                for i in 0..<soa.nationCount where i != myIdx && soa.isAtWar(myIdx, i) {
+                    let ep = powerByNation[soa.nationIds[i]] ?? 0
+                    if ep > maxEnemyPow { maxEnemyPow = ep }
+                }
             }
         } else {
             for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
@@ -292,7 +335,7 @@ public enum AIProfile {
     }
 
     /// 14 大军事学说 + 海陆地理形态 → 归一化五维作战风格向量。
-    public static func traitVector(for docId: MilitaryDoctrines.DoctrineId, r: JS, nationId: String, airEnabled: Bool) -> TraitVector {
+    public static func traitVector(for docId: MilitaryDoctrines.DoctrineId, r: JS, nationId: String, airEnabled: Bool, coastalShareOverride: Double? = nil) -> TraitVector {
         var b = 0.20, n = 0.20, a = airEnabled ? 0.15 : 0.0, d = 0.25, g = 0.20
         switch docId {
         case .blitzkrieg:           b = 0.56; n = 0.08; a = 0.16; d = 0.08; g = 0.12
@@ -311,8 +354,12 @@ public enum AIProfile {
         case .classicalManeuver:    b = 0.30; n = 0.20; a = 0.05; d = 0.25; g = 0.20
         }
         if !airEnabled { a = 0.0 }
-        // 地理适应微调：多港口岛国/滨海国自动提高海权倾向
-        if let sea = Naval.sea, !sea.ports.isEmpty {
+        // 地理适应微调：多港口岛国/滨海国自动提高海权倾向（复用当日 O(P) 预聚合表，消除 O(N×P) 重复扫描）
+        if let coastalShare = coastalShareOverride {
+            if coastalShare >= 0.40 {
+                n += min(0.28, coastalShare * 0.32)
+            }
+        } else if let sea = Naval.sea, !sea.ports.isEmpty {
             var ownedProvs = 0, ownedPorts = 0
             var portProvs = Set<String>()
             for pt in sea.ports { portProvs.insert(pt.provinceId) }
